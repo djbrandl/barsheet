@@ -1,6 +1,6 @@
 # Craft: the hook, and shots written before anything is generated
 
-Used in step 1, when the beats and the plan are written (`pipelines/film/01-premise/references/beats.md`, `pipelines/film/01-premise/references/plan-format.md`).
+Used in Storyboard, when the beats and the plan are written (`pipelines/film/01-premise/references/beats.md`, `pipelines/film/01-premise/references/plan-format.md`).
 
 ## Flip the expectation in the first three seconds
 

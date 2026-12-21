@@ -12,7 +12,7 @@ The dry run lists each line it would speak (who, voice name and id, characters),
 billing unit), every problem, where each file would be written, and a hash of all of that. Lines that already have a
 current sound (fp.sound_is_current) are skipped unless named with --line. --go needs that hash back as --expect: it is
 refused when the lines, voices or model changed since the dry run, when there is a problem, when the key file is missing,
-or inside a Film Desk Claude turn (FILM_DESK_PANEL set at all). Per line: one request, the audio written to
+or inside a desk Claude turn (FILM_DESK_PANEL set at all). Per line: one request, the audio written to
 audio/voice/<sid>_<lNN>_<UTC stamp>.mp3 in the project (written under a temp name, then linked to its final name,
 never over a file: a final name only ever holds the whole audio), then `fp audio <p> <sid> add <file>
 --kind voice --label "<who>: <first words>" --line lNN --voice-id ID --model M [--at SEC]`. A failed line stops the
@@ -77,7 +77,7 @@ MAX_ERROR_BYTES = 64 * 1024
 MAX_VOICE_PAGES = 50
 LABEL_WORDS = 8
 FP_TIMEOUT_S = 120
-PANEL_REFUSAL = "a paid voice run cannot be started from the Film Desk's Claude panel. The director starts it."
+PANEL_REFUSAL = "a paid voice run cannot be started from the desk's Claude panel. The director starts it."
 
 
 class Refused(Exception):

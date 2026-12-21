@@ -8,5 +8,5 @@ Loaded every session. Hard rules only.
 - Review of rendered pictures and video is Gemini's report, facts only. A reviewed file is uploaded to Google: it starts only on my go.
 - The ComfyUI workspace is an outside tool. Its own rules hold there (workflow nodes by title, master workflows edited in place); a barsheet task changes nothing in it.
 - Subagents never run on Fable. Creative calls (QC, prompt writing, arbitration) stay in the main session; sonnet = defined implementation packets, haiku = lookups and mechanical edits. One exception: the `llm-council` skill's advisors, reviewers and chairman may run on Fable.
-- Git: this folder is a private repository. Commit and push only when I ask. Project folders and key files are never committed.
+- Git: this folder is a public repository. Commit and push only when I ask; everything pushed is public. Project folders and key files are never committed.
 - A learning is captured the same session: a project's with `fp learn`, one that holds for every film with `--platform`. A correction of mine is recorded where `pipelines/film-platform/CONTEXT.md` says.

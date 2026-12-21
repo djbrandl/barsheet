@@ -95,7 +95,7 @@ def test_refusals_are_one_line_and_append_nothing(capsys, inbox, monkeypatch):
         assert code == 1 and msg in err, (args, err)
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
     code, _, err = run(capsys, "rule", "P0001", "decline", "--words", "no")
-    assert code == 1 and "cannot be made from the Film Desk's Claude panel" in err
+    assert code == 1 and "cannot be made from the desk's Claude panel" in err
     monkeypatch.delenv("FILM_DESK_PANEL")
     assert len(lines(inbox)) == 2 and inbox.read_bytes().startswith(before)
     ok(capsys, "rule", "P0001", "decline", "--words", "no")

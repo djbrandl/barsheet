@@ -1,6 +1,6 @@
-// Film Desk: the Story tab (#/p/<name>/text). The story and the script side by side: their versions, the chosen
-// version's text as text, "Edit as a new version" (text.new), the verdict buttons on a version waiting on the
-// director, and Discuss (threads "story" and "script").
+// barsheet: the Idea step (#/p/<world>/f/<film>/idea). The film's idea (its `story` slot) beside the world's song
+// brief: their versions, the chosen version's text as text, "Edit as a new version" (text.new), the verdict buttons
+// on a version waiting on the director, and Discuss. The columns are shared with the Script step (textPage).
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, modal, spinner, discussButton } from "../ui.js";
@@ -8,25 +8,26 @@ import { askVerdict } from "./film.js";
 import { ramifyToggle, runOp } from "../form.js";
 import { routineButton } from "../routines.js";
 
-const KINDS = [["story", "Story"], ["script", "Script"], ["song", "Song brief"]];
+// kind -> [column title, the words for it in a sentence]
+const WORDS = { story: ["Idea", "the idea"], script: ["Script", "the script"], song: ["Song brief", "the song brief"] };
 const AUDIO_NAME = /\.(wav|mp3|flac|ogg|m4a)$/i;
 const arr = (x) => (Array.isArray(x) ? x : []);
 
-let live = null; // {el, ctx, project, data, sig, chosen: {story, script}, texts: Map path -> text, cols: {}, busy, seq}
+let live = null; // {el, ctx, project, film, kinds, data, sig, chosen: {kind: v}, texts: Map path -> text, cols: {}, busy, seq, extra}
 
 const verdictState = (v) => (v === "pending" ? "pending" : v === "approved" || v === "rejected" ? v : "none");
 const verdictWords = (v) => (v === "pending" ? "waiting on you" : v || "no verdict");
 
 async function refresh(L) {
   const mine = ++L.seq;
-  const d = await api.story(L.project);
+  const d = await api.story(L.project, L.film);
   if (live !== L || mine !== L.seq) return;
   const sig = JSON.stringify(d);
   if (sig === L.sig) return;
   L.sig = sig;
   L.data = d;
   L.texts = new Map();
-  for (const [kind] of KINDS) paintColumn(L, kind);
+  for (const kind of L.kinds) paintColumn(L, kind);
 }
 
 function chosenOf(L, kind) {
@@ -48,9 +49,16 @@ async function textOf(L, kind, version) {
   return L.texts.get(version.path);
 }
 
+/** The scope a verdict, a note or a new version names: the song is the world's; an idea or script is the film's
+ * (film:<fid>, as the story read gives it). */
+const scopeOf = (L, kind) => (kind === "song" ? "project" : L.data.scope);
+
+/** The thread a column is discussed in: film:<fid>/story or film:<fid>/script; the song's is the world's "song". */
+const threadOf = (L, kind) => (kind === "song" ? "song" : `${L.data.scope}/${kind}`);
+
 function paintColumn(L, kind) {
   const col = L.cols[kind];
-  const label = KINDS.find(([k]) => k === kind)[1];
+  const [label, words] = WORDS[kind];
   const block = L.data[kind] || { versions: [], current: null, text: null };
   const versions = arr(block.versions);
   const v = chosenOf(L, kind);
@@ -64,11 +72,11 @@ function paintColumn(L, kind) {
       h("h2", { class: "st-title" }, label),
       h("span", { class: "small muted" }, `${versions.length} ${versions.length === 1 ? "version" : "versions"}`),
       h("span", { class: "spacer" }),
-      discussButton(L.ctx, kind, kind === "song" ? "the song brief" : `the ${kind}`),
+      discussButton(L.ctx, threadOf(L, kind), words),
       button("Edit as a new version", { small: true, onClick: () => editNew(L, kind, version) })),
     kind === "song"
       ? h("div", { class: "row wrap" },
-          h("span", { class: "small faint" }, "The brief for the music you make by hand: style, lyrics or instrumental, length, where the hits fall."),
+          h("span", { class: "small faint" }, "The world's brief for the music you make by hand: style, lyrics or instrumental, length, where the hits fall. Every film of the world shares it."),
           button("Drop in the finished track", { small: true, onClick: () => dropTrack(L) }))
       : null,
     versions.length
@@ -78,7 +86,7 @@ function paintColumn(L, kind) {
               class: `lib-vchip${x.v === v ? " on" : ""}`, type: "button", dataset: { v: x.v }, attrs: { "aria-pressed": x.v === v ? "true" : "false" },
               on: { click: () => { L.chosen[kind] = x.v; paintColumn(L, kind); } },
             }, x.v, pill(verdictState(x.verdict), verdictWords(x.verdict)), x.v === block.current ? h("span", { class: "faint small" }, "current") : null)))
-      : [emptyState(`No ${kind} yet. Edit as a new version writes the first one.`),
+      : [emptyState(`No ${words.replace(/^the /, "")} yet. Edit as a new version writes the first one.`),
           kind === "story" ? h("div", { class: "row wrap st-routines" },
             routineButton(L.ctx, "story-from-idea", "Run the routine: story from an idea"),
             routineButton(L.ctx, "story-from-reference", "Run the routine: story from a reference clip")) : null],
@@ -116,8 +124,8 @@ function paintColumn(L, kind) {
 
 async function decide(L, kind, version, verdict) {
   if (L.busy) return;
-  const body = { scope: "project", kind, v: version.v, verdict };
-  const ans = await askVerdict(verdict, `the ${kind} ${version.v}`, (note) => api.review(L.project, note ? { ...body, note } : body));
+  const body = { scope: scopeOf(L, kind), kind, v: version.v, verdict };
+  const ans = await askVerdict(verdict, `${WORDS[kind][1]} ${version.v}`, (note) => api.review(L.project, note ? { ...body, note } : body));
   if (!ans || live !== L) return;
   toast(verdict === "approve" ? "Approved." : "Rejected.", "ok");
   await after(L);
@@ -137,7 +145,7 @@ async function editNew(L, kind, version) {
   const project = L.project;
   const start = version ? await textOf(L, kind, version) : "";
   if (live !== L) return;
-  const area = h("textarea", { class: "textarea st-edit", rows: 22, attrs: { "aria-label": `The new ${kind} version` } });
+  const area = h("textarea", { class: "textarea st-edit", rows: 22, attrs: { "aria-label": `The new version of ${WORDS[kind][1]}` } });
   area.value = typeof start === "string" ? start : "";
   const note = h("input", { class: "input", type: "text", attrs: { "aria-label": "Note (optional)" } });
   const out = h("div", { class: "fm-out" });
@@ -149,7 +157,7 @@ async function editNew(L, kind, version) {
     if (!area.value.trim()) return add(clear(out), h("div", { class: "hint red" }, "The text is empty."));
     busy = true;
     m.buttons[1].disabled = true;
-    const body = { op: "text.new", scope: "project", kind, text: area.value };
+    const body = { op: "text.new", scope: scopeOf(L, kind), kind, text: area.value };
     if (note.value.trim()) body.note = note.value.trim();
     if (version) body.parent = version.v;
     const res = await runOp(project, body, { host: out, ramify });
@@ -157,13 +165,13 @@ async function editNew(L, kind, version) {
     m.buttons[1].disabled = false;
     if (res) {
       m.close();
-      toast(`New ${kind} version registered, waiting on your verdict.`, "ok");
+      toast(`A new version of ${WORDS[kind][1]} is registered, waiting on your verdict.`, "ok");
       L.chosen[kind] = null; // show the new current version
       if (live === L) await after(L);
     }
   };
   m = modal({
-    title: `New ${kind} version${version ? ` from ${version.v}` : ""}`,
+    title: `A new version of ${WORDS[kind][1]}${version ? ` from ${version.v}` : ""}`,
     wide: true,
     body: [
       h("p", { class: "small muted" }, "Saved as the next version file beside the others and registered as waiting on your verdict. No file is written over."),
@@ -186,7 +194,7 @@ async function dropTrack(L) {
   let scenes = [];
   let inbox = [];
   try {
-    const [model, refs] = await Promise.all([api.model(project), api.refs(project)]);
+    const [model, refs] = await Promise.all([api.model(project, L.film), api.refs(project, L.film)]);
     scenes = arr(model && model.scenes);
     inbox = arr(refs && refs.inbox).filter((f) => f && f.exists && f.kind === "audio" && f.path);
   } catch (e) {
@@ -194,7 +202,7 @@ async function dropTrack(L) {
     return;
   }
   if (live !== L) return;
-  if (!scenes.length) return toast("The project has no scene to place a track on yet.", "info");
+  if (!scenes.length) return toast("This film has no scene to place a track on yet.", "info");
   const sceneSel = h("select", { class: "select", attrs: { "aria-label": "Scene" } }, scenes.map((s) => h("option", { value: s.sid }, s.name ? `${s.sid} ${s.name}` : s.sid)));
   const fileSel = h("select", { class: "select", attrs: { "aria-label": "Sound file" } });
   const fill = (keep) => {
@@ -259,33 +267,42 @@ async function dropTrack(L) {
   });
 }
 
-export default {
-  async mount(el, ctx) {
-    const L = { el, ctx, project: ctx.project, data: null, sig: "", chosen: { story: null, script: null, song: null }, texts: new Map(), cols: {}, busy: false, seq: 0 };
-    live = L;
-    L.cols.story = h("section", { class: "st-col", attrs: { "aria-label": "Story" } });
-    L.cols.script = h("section", { class: "st-col", attrs: { "aria-label": "Script" } });
-    L.cols.song = h("section", { class: "st-col", attrs: { "aria-label": "Song brief" } });
-    el.appendChild(h("div", { class: "st" }, L.cols.story, L.cols.script, L.cols.song));
-    add(L.cols.story, h("div", { class: "muted" }, spinner(), " Reading the story and the script..."));
-    ctx.setFocus({ view: "text", label: `the story and script of ${ctx.data ? ctx.data.title || ctx.project : ctx.project}` });
-    try {
-      await refresh(L);
-    } catch (e) {
-      if (live === L) clear(el).appendChild(h("div", { class: "banner red" }, errorText(e)));
-    }
-  },
-  async update(ctx) {
-    const L = live;
-    if (!L || ctx.project !== L.project) return;
-    L.ctx = ctx;
-    try {
-      await refresh(L);
-    } catch {
-      // the next poll says it again; the page keeps what it shows
-    }
-  },
-  unmount() {
-    live = null;
-  },
-};
+/**
+ * A text step: one column per kind (story, script, song), and `extra(L)` -> {el, load()} under them (Script's spoken
+ * lines). `focus` names the page for Claude.
+ */
+export function textPage(kinds, focus, extra = null) {
+  return {
+    async mount(el, ctx) {
+      const L = { el, ctx, project: ctx.project, film: ctx.film, kinds, data: null, sig: "", chosen: {}, texts: new Map(), cols: {}, busy: false, seq: 0, extra: null };
+      live = L;
+      for (const kind of kinds) L.cols[kind] = h("section", { class: "st-col", attrs: { "aria-label": WORDS[kind][0] } });
+      L.extra = extra ? extra(L) : null;
+      el.appendChild(h("div", { class: "st-page" }, h("div", { class: "st" }, kinds.map((k) => L.cols[k])), L.extra ? L.extra.el : null));
+      add(L.cols[kinds[0]], h("div", { class: "muted" }, spinner(), " Reading..."));
+      ctx.setFocus({ view: kinds[0] === "story" ? "idea" : "script", label: focus });
+      try {
+        await refresh(L);
+      } catch (e) {
+        if (live === L) clear(L.cols[kinds[0]]).appendChild(h("div", { class: "banner red" }, errorText(e)));
+      }
+      if (live === L && L.extra) L.extra.load();
+    },
+    async update(ctx) {
+      const L = live;
+      if (!L || ctx.project !== L.project) return;
+      L.ctx = ctx;
+      try {
+        await refresh(L);
+      } catch {
+        // the next poll says it again; the page keeps what it shows
+      }
+      if (live === L && L.extra) L.extra.load();
+    },
+    unmount() {
+      live = null;
+    },
+  };
+}
+
+export default textPage(["story", "song"], "the idea of the film and the world's song brief");

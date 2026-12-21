@@ -1,4 +1,4 @@
-"""Tests for scripts/film_production/desk/runs.py (the Film Desk's paid take).
+"""Tests for scripts/film_production/desk/runs.py (the desk's paid take).
 
 RunManager is driven directly over temp projects built with fp.py. The runner is tests/fake_seedance_runner.py only:
 nothing is sent anywhere and nothing is spent. Nothing under projects/ is touched.
@@ -22,6 +22,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
 from film_production import fp, takes  # noqa: E402
+
+sys.path.insert(0, str(REPO / "tests"))
+from test_film_desk import waive  # noqa: E402  (the director's waiver as fp writes it)
 
 _spec = importlib.util.spec_from_file_location(
     "film_desk_runs", REPO / "scripts" / "film_production" / "desk" / "runs.py")
@@ -70,11 +73,11 @@ def build(root: Path, name: str, cap: float | None = 10) -> Path:
         {"id": "j_old", "shots": [], "route": "fal-seedance", "duration_s": 5,
          "prompt": {"current": None, "versions": []}, "takes": []}]
     # j_a is final and passes the stage gate: the director's waiver covers the unmet rungs, its prompt v1 is approved
-    sc["jobs"][0]["waiver"] = {"date": "2026-11-01T00:00:00Z", "unmet": ["beats"], "words": "test fixture"}
     sc["jobs"][0]["prompt"] = {"current": "v1", "versions": [
         {"v": "v1", "path": "jobs/j_a/prompt.txt", "sha1": fp.file_sha1(p / "jobs/j_a/prompt.txt"),
          "verdict": "approved", "date": "2026-11-01T00:00:00Z", "note": ""}]}
     (p / "production.json").write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+    waive(p, "j_a", "test fixture")  # every rung fp would name: as fp job grade final --as-is writes it
     if cap is not None:
         assert takes.main(["log", str(p), "cap", "--job", "j_a", "--usd", str(cap)]) == 0
     return p
@@ -172,7 +175,8 @@ def test_quote_fields(desk):
     q = ready(desk.mgr)
     assert set(q) == {"id", "job", "usd", "usd_source", "take", "seconds", "res", "expires_s", "first_take",
                       "check_lines", "dry_lines", "route", "prompt", "files", "bytes", "size", "uploads", "sends",
-                      "gate_line", "notices"}
+                      "gate_line", "notices", "lock_notices"}
+    assert q["lock_notices"] == []
     assert (q["route"], q["prompt"], q["files"], q["bytes"]) == ("fal-seedance", {"v": "v1", "approved": True}, 1, 200)
     assert q["uploads"] == [{"kind": "video", "path": "jobs/j_a/clip.mp4", "bytes": 200, "size": "200 bytes",
                              "exists": True}]
@@ -561,9 +565,12 @@ def test_shutdown_never_kills_the_runner_and_the_next_look_finishes_it(desk, mon
 
 
 # --------------------------------------------------------------------------- a relaunched desk
-def test_a_second_desk_sees_the_run_and_never_spends_twice(desk, monkeypatch):
+@pytest.mark.parametrize("winner", ["second", "third"])
+def test_a_second_desk_sees_the_run_and_never_spends_twice(desk, monkeypatch, winner):
     """The first desk's runner is still uploading (no take_N.json yet): a relaunched desk refuses and adopts it.
-    The runner holds in its upload phase until the test releases it, so no step depends on how fast the PC is."""
+    The runner holds in its upload phase until the test releases it, so no step depends on how fast the PC is.
+    Two desks then watch the run; each order of who takes the finish lock is forced once, and the desk that loses
+    it reports what the winner recorded: done and logged, one log entry, one --go."""
     release = desk.tmp / "release_upload"
     held = touch(desk.tmp / "held_runner.py", f'''import os, subprocess, sys, time
 if "--go" in sys.argv:
@@ -590,9 +597,27 @@ sys.exit(subprocess.call([sys.executable, {str(FAKE)!r}, *sys.argv[1:]]))
         third = runs.RunManager(desk.projects, [sys.executable, str(FAKE)], TOOLS)
         refused(409, third.prepare, "beta", "j_a")
         assert not list((desk.alpha / "jobs/j_a").glob("take_*.json"))  # still held: nothing raced past the checks
+        assert third.status("alpha")["run"]["state"] == "running"  # the third desk watches the run too
+        win, lose = (second, third) if winner == "second" else (third, second)
+        won = threading.Event()
+        win_complete, lose_complete = win._complete, lose._complete
+
+        def winner_complete(run, code):
+            try:
+                win_complete(run, code)
+            finally:
+                won.set()
+
+        def loser_complete(run, code):
+            assert won.wait(60), "the winning desk never finished"
+            lose_complete(run, code)
+
+        monkeypatch.setattr(win, "_complete", winner_complete)
+        monkeypatch.setattr(lose, "_complete", loser_complete)
         touch(release)
-        run = wait_done(second)
-        assert (run["state"], run["take"], run["logged"]) == ("done", 1, True)
+        for mgr in (second, third):
+            run = wait_done(mgr)
+            assert (run["state"], run["take"], run["logged"]) == ("done", 1, True)
         assert len(desk.calls("--go")) == 1 and len(job_takes(desk.alpha)) == 1 and len(log_entries(desk.alpha)) == 1
         assert not third.busy()
         third.shutdown()
@@ -1414,9 +1439,10 @@ def edit_job(p: Path, jid: str, **fields) -> None:
 
 def test_check_facts_say_what_the_paid_check_uploads_without_running_it(desk):
     f = desk.mgr.check_facts("alpha", "j_a")
-    assert set(f) == {"job", "route", "uploads", "upload_count", "upload_bytes", "upload_size", "sends", "gate",
-                      "notices"}
+    assert set(f) == {"job", "route", "grade", "uploads", "upload_count", "upload_bytes", "upload_size", "sends",
+                      "gate", "notices", "lock_notices"}
     assert (f["job"], f["route"], f["upload_count"], f["upload_bytes"]) == ("j_a", "fal-seedance", 1, 200)
+    assert (f["grade"], f["lock_notices"]) == ("final", [])
     assert f["uploads"] == [{"kind": "video", "path": "jobs/j_a/clip.mp4", "bytes": 200, "size": "200 bytes",
                              "exists": True}]
     assert f["gate"]["ok"] and f["sends"]["prompt"]["v"] == "v1" and f["notices"] == []
@@ -1432,7 +1458,7 @@ def test_a_final_whose_gate_fails_uploads_nothing_and_never_starts(desk):
     assert str(desk.tmp) not in r["lines"][0] and r["sends"]["job"] == "j_a"
     assert desk.calls("") == []  # the runner's check (which uploads) never ran
     assert not desk.mgr.check_facts("alpha", "j_a")["gate"]["ok"]
-    edit_job(desk.alpha, "j_a", waiver={"date": "2026-11-01T00:00:00Z", "unmet": ["beats"], "words": "test"})
+    waive(desk.alpha, "j_a", "test")
     q = ready(desk.mgr)
     led = json.loads((desk.alpha / "production.json").read_text(encoding="utf-8"))
     led["scenes"][0]["jobs"][0]["prompt"]["versions"][0]["verdict"] = "pending"  # the approval withdrawn
@@ -1499,3 +1525,112 @@ def test_paid_sizes_never_round_to_zero(desk):
     assert (f["upload_bytes"], f["upload_size"], f["uploads"][0]["size"]) == (200, "200 bytes", "200 bytes")
     q = ready(desk.mgr)
     assert (q["bytes"], q["size"], q["uploads"][0]["size"]) == (200, "200 bytes", "200 bytes")
+
+
+# --------------------------------------------------------------------------- a job with no guide video
+def add_no_guide_job(p: Path, jid: str, grade: str) -> None:
+    """A Seedance job with no clip and no guide ref: job.json sends no video; its prompt v1 is approved."""
+    touch(p / f"jobs/{jid}/prompt.txt", "A door opens.\n")
+    job_json(p / "jobs" / jid, reference_videos=[])
+    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    led["scenes"][0]["jobs"].append(
+        {"id": jid, "shots": [], "route": "fal-seedance", "duration_s": 5, "grade": grade,
+         "prompt": {"current": "v1", "versions": [
+             {"v": "v1", "path": f"jobs/{jid}/prompt.txt", "sha1": fp.file_sha1(p / f"jobs/{jid}/prompt.txt"),
+              "verdict": "approved", "date": "2026-11-01T00:00:00Z", "note": ""}]},
+         "inputs": {"video": None, "images": 0, "audio": 0}, "takes": []})
+    (p / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+    assert takes.main(["log", str(p), "cap", "--job", jid, "--usd", "10"]) == 0
+
+
+def meet_gate_rungs(p: Path, track: str) -> None:
+    """The scene on `track` with every rung the final gate needs before prompt approved (blockout stays the clip's)."""
+    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    sc = led["scenes"][0]
+    sc["track"] = track
+    for r in fp.gate_rungs(sc):
+        fp.slot("scene", sc, r).update(current="v1", versions=[
+            {"v": "v1", "path": "blockout/s01/guide_v001.mp4", "note": "", "date": "2026-11-01T00:00:00Z",
+             "verdict": "approved"}])
+    (p / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+
+
+def test_a_draft_with_no_guide_video_quotes_and_runs_through_the_stand_in(desk):
+    add_no_guide_job(desk.alpha, "j_d", "draft")
+    f = desk.mgr.check_facts("alpha", "j_d")
+    assert (f["grade"], f["upload_count"], f["uploads"], f["gate"]["ok"]) == ("draft", 0, [], True)
+    assert "is a draft" in f["gate"]["line"]
+    q = ready(desk.mgr, job="j_d")
+    assert (q["files"], q["uploads"], q["seconds"]) == (0, [], 5) and "is a draft" in q["gate_line"]
+    assert any("dry run OK" in ln for ln in q["dry_lines"])
+    desk.mgr.start("alpha", q["id"], 1.32, "test", None)
+    run = wait_done(desk.mgr)
+    assert (run["state"], run["take"]) == ("done", 1)
+    (t,) = job_takes(desk.alpha, "j_d")
+    assert t["path"] == "jobs/j_d/take_1.mp4"
+    assert log_entries(desk.alpha)[-1]["guide"] == 0  # no guide seconds were sent
+
+
+def test_a_final_on_the_full_track_with_no_video_is_still_stopped_by_the_gate(desk):
+    add_no_guide_job(desk.alpha, "j_f", "final")
+    meet_gate_rungs(desk.alpha, "full")
+    ok, line = fp.run_gate(desk.alpha / "jobs/j_f", [])
+    assert not ok and "has no blockout clip (history)" in line
+    e = refused(409, desk.mgr.prepare, "alpha", "j_f")  # the desk never quotes it: not on the ladder
+    assert "not on the ladder" in e.message
+    assert desk.calls("") == []
+
+
+def test_a_final_on_the_direct_track_with_no_video_passes(desk):
+    add_no_guide_job(desk.alpha, "j_f", "final")
+    meet_gate_rungs(desk.alpha, "direct")
+    ok, line = fp.run_gate(desk.alpha / "jobs/j_f", [])
+    assert ok and "final on the direct track" in line, line
+    f = desk.mgr.check_facts("alpha", "j_f")
+    assert (f["grade"], f["upload_count"], f["gate"]["ok"]) == ("final", 0, True)
+    q = ready(desk.mgr, job="j_f")
+    assert q["uploads"] == [] and "direct track" in q["gate_line"]
+
+
+def test_check_facts_and_the_quote_name_a_locked_lock_missing_from_the_prompt(desk):
+    assert fp.main(["lock", str(desk.alpha), "add", "--kind", "lens", "--text", "a 35mm lens at eye height"]) in (0, None)
+    assert fp.main(["lock", str(desk.alpha), "state", "K001", "locked"]) in (0, None)
+    f = desk.mgr.check_facts("alpha", "j_a")
+    assert len(f["lock_notices"]) == 1 and "Lock K001 (lens) is locked" in f["lock_notices"][0]
+    assert f["gate"]["ok"]  # a notice, never a gate
+    assert ready(desk.mgr)["lock_notices"] == f["lock_notices"]
+
+
+def test_how_a_job_runs_is_read_with_the_prepares_own_checks(desk):
+    p = desk.alpha
+    add_no_guide_job(p, "j_d", "draft")                                    # a draft with no guide video
+    add_no_guide_job(p, "j_g", "draft")                                    # a draft with a guide video
+    touch(p / "jobs/j_g/clip.mp4", bytes(range(200)))
+    job_json(p / "jobs/j_g")
+    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    led["scenes"][0]["jobs"] += [{"id": "j_h3", "shots": [], "target": "h3", "route": "h3-local", "duration_s": 5,
+                                  "grade": "draft", "prompt": {"current": None, "versions": []}, "takes": []},
+                                 {"id": "j_h3b", "shots": [], "target": "h3", "route": "h3-local", "duration_s": 5,
+                                  "grade": "draft", "prompt": {"current": None, "versions": []}, "takes": []}]
+    (p / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+    touch(p / "jobs/j_h3/package.json", "{}")
+    L = fp.Ledger(str(p)).load()
+    jobs = {jb["id"]: jb for jb in L.data["scenes"][0]["jobs"]}
+
+    def view(jid):
+        return desk.mgr.run_view(p.resolve(), L, jobs[jid])
+
+    assert view("j_a") == {"kind": "paid", "route": "fal-seedance", "why_not": None}          # a ladder final
+    assert view("j_d") == {"kind": "paid", "route": "fal-seedance", "why_not": None}
+    assert view("j_g") == {"kind": "paid", "route": "fal-seedance", "why_not": None}
+    assert view("j_h3") == {"kind": "local", "route": "h3-local", "why_not": None}
+    assert view("j_h3b") == {"kind": "local", "route": None, "why_not": "job j_h3b has no folder in jobs/"}
+    v = view("j_old")                                                      # a final not on the ladder
+    e = refused(409, desk.mgr.prepare, "alpha", "j_old")
+    assert v == {"kind": "paid", "route": None, "why_not": e.message} and "not on the ladder" in v["why_not"]
+    job_json(p / "jobs/j_g", route="fal-kling")                            # the prepare's sentence, word for word
+    e = refused(409, desk.mgr.prepare, "alpha", "j_g")
+    assert view("j_g") == {"kind": "paid", "route": None, "why_not": e.message}
+    e = refused(409, desk.mgr.local_prepare, "alpha", "j_h3b")
+    assert view("j_h3b")["why_not"] == e.message
+    assert desk.calls("") == []                                            # nothing ran

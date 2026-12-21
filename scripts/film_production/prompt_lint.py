@@ -453,7 +453,8 @@ def conceit_from_sheet(sheet_path, shots):
 
 def job_conceit(job_dir):
     """The conceit texts for a job folder: job.json `handoff` (the sheet, relative to the project folder) and jobs.json
-    (the clip's shots). {} when either is absent; a runner passes the result as lint(..., conceit=...)."""
+    (the clip's shots). {} when either is absent or the job sends no video; a runner passes the result as
+    lint(..., conceit=...)."""
     import json
     job_dir = Path(job_dir)
     try:
@@ -462,7 +463,10 @@ def job_conceit(job_dir):
         if not sheet:
             return {}
         sheet_path = Path(sheet) if Path(sheet).is_absolute() else job_dir.parents[1] / sheet
-        clip = (job.get("inputs") or {}).get("reference_videos", [None])[0]
+        videos = (job.get("inputs") or {}).get("reference_videos") or []
+        if not videos:  # a job with no guide video (a draft, the direct track): no clip, so no clip's shots
+            return {}
+        clip = videos[0]
         jobs = json.loads((job_dir / "jobs.json").read_text(encoding="utf-8"))
         shots = next((c["shots"] for c in jobs.get("clips", []) if c.get("clip") == clip), [])
         return conceit_from_sheet(sheet_path, shots) if shots else {}

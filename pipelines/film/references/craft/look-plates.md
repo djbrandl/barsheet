@@ -1,6 +1,6 @@
 # Craft: look plates (lens and light) and their text locks
 
-Used in steps 2 and 5, and by the prompt in step 6. Local renders are Krea 2 on the director's go (`_shared/models/krea/depth-plates.md` for the per-shot plate workflow).
+Used in Storyboard and Assets, and by the prompt in Shots. Local renders are Krea 2 on the director's go (`_shared/models/krea/depth-plates.md` for the per-shot plate workflow).
 
 ## The principle
 
@@ -10,7 +10,7 @@ The video model copies what it SEES in a reference far more than what it READS i
 2. Hand the model only the slice of each image it needs, with one scoped line (`pipelines/film/references/craft/reference-scoping.md`).
 3. Back each image with a short text lock, reused word for word in every prompt.
 
-Inside prompts describe the look. Never write a camera, lens or film-stock brand name: a product name invites its logo into the picture.
+Prompts are written in English. Inside prompts describe the look. Never write a camera, lens or film-stock brand name: a product name invites its logo into the picture.
 
 ## Ask first
 
@@ -20,7 +20,7 @@ Inside prompts describe the look. Never write a camera, lens or film-stock brand
 
 ## Lens: pick it before the shot
 
-Design the place in whatever model handles that design best (hard-surface sets often need a cleaner one), then pass it through the look model so the lens character is in the frame. The video model reads those traits and carries them into the video. Here the lens profile goes into the golden set image (step 2) and every per-shot plate (step 5).
+Design the place in whatever model handles that design best (hard-surface sets often need a cleaner one), then pass it through the look model so the lens character is in the frame. The video model reads those traits and carries them into the video. Here the lens profile goes into the golden set image (Storyboard) and every per-shot plate (Assets).
 
 | Job | Focal length |
 |---|---|
@@ -35,11 +35,11 @@ Design the place in whatever model handles that design best (hard-surface sets o
 - **Focus:** one named focus point, the camera 1 to 3 m from it, lens wide open, and the layers that melt away named.
 - **Edges:** soft focus fall-off toward the frame edges and a slight barrel bend.
 - **Flare:** one restrained horizontal streak off one named bright source; blue for a cool source, warm orange for tungsten or fire. A plate with a blinding flare cannot drive a scene.
-- **Texture:** real film grain; a tungsten-balanced fast stock for night and interiors, a daylight-balanced medium stock for day.
+- **Texture:** real film grain; a tungsten-balanced fast stock (500-speed) for night and interiors, a daylight-balanced medium stock (250-speed) for day.
 - **Frame:** a three-quarter angle, the camera to one side looking diagonally into the depth, at knee, waist or chest height. The source frames 2.39:1; the house format is 16:9 (`pipelines/film/03-previs/references/blockout-rules.md`).
 - **Cherry-pick:** a trait the director does not want (barrel bend, colour fringing) is dropped, and the prompt says so.
 
-**Assembly order of a location prompt:** film still; the location in one line and its mood; angle and lens height; what is in frame from foreground to background; palette as a 60/30/10 split; the light (source, colour, direction, contrast); the focus point with its distance and what melts in front of and behind it; the bokeh and what it sits on; the one flare and its source; edge fall-off; grain and stock; one line of real physics (haze, dust or rain backlit in visible streaks); "indistinguishable from a real photograph"; an empty plate with no characters, no text, no logo; aspect ratio.
+**Assembly order of a location prompt:** film still; the location in one line and its mood; angle, focal length and lens height; what is in frame from foreground to background; palette as a 60/30/10 split; the light (source, colour, direction, contrast); the focus point with its distance and what melts in front of and behind it; the bokeh and what it sits on; the one flare and its source; edge fall-off; grain and stock; one line of real physics (haze, dust or rain backlit in visible streaks); "indistinguishable from a real photograph"; an empty plate with no characters, no text, no logo; aspect ratio.
 
 ## Light: fight the flattening
 

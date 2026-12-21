@@ -1,5 +1,5 @@
-// Film Desk: the routines (named procedures under pipelines/film/routines/). Choosing one sends exactly
-// "Run the routine <name>." as a do turn in the project conversation; Claude puts the routine's "Asks first" question
+// barsheet: the routines (named procedures under pipelines/film/routines/). Choosing one sends exactly
+// "Run the routine <name>." as a do turn in the world conversation; Claude puts the routine's "Asks first" question
 // to the director before acting.
 
 import { api } from "./api.js";
@@ -9,12 +9,12 @@ export const routineMessage = (name) => `Run the routine ${name}.`;
 
 /** Send the routine as a do turn in the project's general conversation. */
 export function runRoutine(ctx, name) {
-  if (ctx && ctx.discuss) ctx.discuss("project", "General conversation", { mode: "do", text: routineMessage(name), send: true });
+  if (ctx && ctx.discuss) ctx.discuss("project", "The world's conversation", { mode: "do", text: routineMessage(name), send: true });
 }
 
 /** A button on an empty state that offers one routine by name. */
 export function routineButton(ctx, name, words) {
-  return button(words, { small: true, title: `Runs the routine ${name} in the project conversation; Claude asks its first question before acting`, onClick: () => runRoutine(ctx, name) });
+  return button(words, { small: true, title: `Runs the routine ${name} in the world conversation; Claude asks its first question before acting`, onClick: () => runRoutine(ctx, name) });
 }
 
 /** The list of routines (title and its "Asks first" line); `choose(name)` is called with the one picked. */
@@ -25,7 +25,7 @@ export function openRoutines(choose) {
     const list = Array.isArray(d && d.routines) ? d.routines : [];
     clear(body);
     if (!list.length) return void body.appendChild(h("p", { class: "small muted" }, "No routines are set up."));
-    body.appendChild(h("p", { class: "small faint" }, "A routine runs as a Do turn in the project conversation. Claude asks its first question before acting."));
+    body.appendChild(h("p", { class: "small faint" }, "A routine runs as a Do turn in the world conversation. Claude asks its first question before acting."));
     const rows = list.map((r) => h("button", {
       class: "rt-row", type: "button",
       on: { click: () => { m.close(); choose(r.name); } },

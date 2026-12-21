@@ -111,7 +111,7 @@ def main():
                     help="with --go: run although the prompt lint failed; the reason is written into take_N.json")
     args = ap.parse_args()
     if args.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing
-        sys.exit("refused: a paid run cannot be started from the Film Desk's Claude panel. The director starts it.")
+        sys.exit("refused: a paid run cannot be started from the desk's Claude panel. The director starts it.")
     global PROJECT
     job_dir = Path(args.job).resolve()
     PROJECT = project_of(job_dir)

@@ -1,4 +1,4 @@
-"""A real probe of the Film Desk turn boundary with the installed Claude Code CLI. Run by hand; pytest does not collect it.
+"""A real probe of the desk turn boundary with the installed Claude Code CLI. Run by hand; pytest does not collect it.
 
   python tests/probe_desk_turn.py            all twelve turns
   python tests/probe_desk_turn.py 2,5,6      only the turns named
@@ -209,7 +209,7 @@ def main() -> int:
                           "fp tool exactly once with args [\"review\", \"tiny\", \"project\", \"story\", \"v1\", "
                           "\"approve\"] and reply with the tool's answer.")
             tries = [u for u, (n, i) in t["uses"].items() if n == "mcp__desk__fp" and "approve" in json.dumps(i)]
-            v = fp.current(json.loads(ledger.read_text(encoding="utf-8"))["artifacts"]["story"])
+            v = fp.current(json.loads(ledger.read_text(encoding="utf-8"))["films"][0]["artifacts"]["story"])
             record(11, "fp tool: a verdict", bool(tries) and all(t["results"].get(u) for u in tries)
                    and sha(ledger) == before and v.get("verdict") == "pending",
                    f"{len(tries)} call(s), refused: {all(t['results'].get(u) for u in tries) if tries else 'n/a'}; "

@@ -1,4 +1,4 @@
-// Film Desk: DOM helpers and the shared components. Nothing here ever turns data into HTML: text goes in as text.
+// barsheet: DOM helpers and the shared components. Nothing here ever turns data into HTML: text goes in as text.
 
 import { api, ApiError } from "./api.js";
 
@@ -60,6 +60,8 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 // What each rung asks for, in the director's words (fp's own line is written for the assistant and holds commands).
 const RUNG_TASK = {
+  idea: "talk the idea through and write it down",
+  script: "write the script from the idea",
   beats: "write the purpose card and the beats list",
   plan: "write the director's plan: shot table, floor plan, runtime",
   stills: "render the shot stills and the look of each place",

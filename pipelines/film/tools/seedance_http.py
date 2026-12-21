@@ -237,7 +237,8 @@ def preflight(route, job, inp, prompt, media, job_dir):
               f"{codec} {size / MB:.1f} MB {w}x{h} aspect {w / max(h, 1):.2f}")
 
     video_durs, video_has_audio = [], []
-    check(f"1-{route.video_max} reference videos", 1 <= len(videos) <= route.video_max, f"{len(videos)} videos")
+    lo_v = getattr(route, "video_min", 1)  # Seedance takes a job with no guide video (the ledger's gate holds finals)
+    check(f"{lo_v}-{route.video_max} reference videos", lo_v <= len(videos) <= route.video_max, f"{len(videos)} videos")
     for i, p in enumerate(videos, 1):
         t = route.tag("video", i)
         if not p.exists():
@@ -267,9 +268,13 @@ def preflight(route, job, inp, prompt, media, job_dir):
             warns.append(f"{t} has no audio stream; the user wants the pre-vis audio on the reference")
     check(f"reference videos total <= {route.video_total:g} s", sum(video_durs) <= route.video_total,
           f"{sum(video_durs):.2f} s")
-    check(f"duration allowed ({route.durations_label}) and == round(reference video length)",
-          inp["duration"] in route.durations and inp["duration"] == round(sum(video_durs)),
-          f"duration {inp['duration']}, video {sum(video_durs):.2f} s")
+    if videos:
+        check(f"duration allowed ({route.durations_label}) and == round(reference video length)",
+              inp["duration"] in route.durations and inp["duration"] == round(sum(video_durs)),
+              f"duration {inp['duration']}, video {sum(video_durs):.2f} s")
+    else:
+        check(f"duration allowed ({route.durations_label}), no reference video", inp["duration"] in route.durations,
+              f"duration {inp['duration']}")
 
     if route.audio:
         lo, hi = route.audio_s
@@ -878,8 +883,9 @@ FAL_SEEDANCE_MODEL = "bytedance/seedance-2.5/us/reference-to-video"  # public; t
 
 
 def seedance_build(ctx, inp, urls, job, prep=None):
-    body = {"prompt": ctx["text"], "task": "reference", "image_urls": [urls[str(p)] for p in ctx["images"]],
-            "video_urls": [urls[str(p)] for p in ctx["videos"]]}
+    body = {"prompt": ctx["text"], "task": "reference", "image_urls": [urls[str(p)] for p in ctx["images"]]}
+    if ctx["videos"]:  # a job with no guide video sends none, as a job with no sound sends no audio_urls
+        body["video_urls"] = [urls[str(p)] for p in ctx["videos"]]
     if ctx["audios"]:
         body["audio_urls"] = [urls[str(p)] for p in ctx["audios"]]
     body.update({"resolution": inp["resolution"], "duration": str(inp["duration"]),  # an enum STRING on fal
@@ -905,7 +911,7 @@ def seedance_note(inp):
 
 
 FAL_SEEDANCE = SimpleNamespace(
-    name="fal-seedance", cache_name="fal", model="seedance-2.5", image_max=30, video_max=10,
+    name="fal-seedance", cache_name="fal", model="seedance-2.5", image_max=30, video_min=0, video_max=10,
     durations=range(4, 31), durations_label="4-30 s, sent as a string", key_env="FAL_KEY",
     key_file=HERE / "fal_token.txt", label=lambda job: f"{FAL_QUEUE}/{FAL_SEEDANCE_MODEL}", job_checks=lambda job: [],
     tag=lambda kind, n: f"@{kind.capitalize()}{n}", tag_re=re.compile(r"@(Image|Video|Audio)(\d+)"),
@@ -941,7 +947,7 @@ def main():
                     help="with --go: run although the prompt lint failed; the reason is written into take_N.json")
     args = ap.parse_args()
     if args.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing
-        sys.exit("refused: a paid run cannot be started from the Film Desk's Claude panel. The director starts it.")
+        sys.exit("refused: a paid run cannot be started from the desk's Claude panel. The director starts it.")
     job_dir = Path(args.job).resolve() if Path(args.job).is_absolute() else (Path.cwd() / args.job).resolve()
     if not (job_dir / "job.json").exists():
         job_dir = (ROOT / args.job).resolve()

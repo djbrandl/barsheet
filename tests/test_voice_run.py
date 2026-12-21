@@ -243,7 +243,7 @@ def test_characters_left_come_from_the_voices_file(env, capsys):
 def test_panel_refuses_go_before_anything(env, capsys, monkeypatch):
     monkeypatch.setenv("FILM_DESK_PANEL", "")
     code, out = run(env.tmp / "no_such_project", "s01", "--go", "--expect", "x", capsys=capsys)
-    assert code == 3 and "Film Desk's Claude panel" in out
+    assert code == 3 and "the desk's Claude panel" in out
     code, out = run("voices", "--go", capsys=capsys)
     assert code == 3
     assert env.srv.calls == []

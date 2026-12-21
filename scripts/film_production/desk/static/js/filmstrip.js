@@ -1,9 +1,9 @@
-// Film Desk: the film as one strip. Scenes left to right in order, each as wide as its planned length; inside a scene
+// barsheet: a film as one strip. Scenes left to right in order, each as wide as its planned length; inside a scene
 // its current jobs on their shots' range, and the time no job covers as the scene itself. Each stretch shows the
 // furthest picture made for it (a take, the blockout guide, the pre-vis, the stills, a plate, else the words) and one
 // state line. Colour only where it needs someone: a filled amber lamp waits on the director, a hollow ring is worth a
 // look, cyan is running, red is refused or failed.
-// The big strip sits under Film's statement; the slim strip (frames and lamps only) under the top bar elsewhere.
+// The big strip sits under Film's statement; the slim strip (frames and lamps only) under the top bar on the other steps.
 
 import { api } from "./api.js";
 import { h, add, clear, missingText } from "./ui.js";
@@ -18,39 +18,41 @@ const SCENE_RUNGS = ["beats", "plan", "stills", "previs", "blockout", "refs"];
 const RUNG_WORDS = { beats: "beats", plan: "plan", stills: "stills", previs: "pre-vis", blockout: "blockout", refs: "references" };
 
 // ----------------------------------------------------------------------------- data
-const cache = { project: null, rev: null, film: null, pending: null };
+const cache = { key: null, rev: null, film: null, pending: null };
 
 /**
- * Everything the strip and Film read, for the project answer `d`: {d, editor, model, takes, run, aff}. Read again
- * when the ledger's rev moves; `fresh` reads again anyway (a run may have started without a ledger write).
+ * Everything the strip and Film read for one film of a world, for the project answer `d` (read with that film):
+ * {d, board, model, takes, run, aff}. Read again when the ledger's rev moves; `fresh` reads again anyway (a run may
+ * have started without a ledger write).
  */
-export async function loadFilm(project, d, { fresh = false } = {}) {
-  if (!fresh && cache.project === project && cache.rev === d.rev && cache.film) return cache.film;
-  if (!fresh && cache.pending && cache.project === project && cache.rev === d.rev) return cache.pending;
-  cache.project = project;
+export async function loadFilm(project, d, { fresh = false, film = null } = {}) {
+  const key = `${project}\n${film || ""}`;
+  if (!fresh && cache.key === key && cache.rev === d.rev && cache.film) return cache.film;
+  if (!fresh && cache.pending && cache.key === key && cache.rev === d.rev) return cache.pending;
+  cache.key = key;
   cache.rev = d.rev;
   const p = Promise.all([
-    api.editor(project).catch(() => null),
-    api.model(project).catch(() => null),
-    api.takes(project).catch(() => null),
+    api.storyboard(project, film).catch(() => null),
+    api.model(project, film).catch(() => null),
+    api.takes(project, film).catch(() => null),
     api.run(project).catch(() => null),
     api.affected(project).catch(() => null),
-  ]).then(([editor, model, takes, run, aff]) => {
-    const film = { d, editor, model, takes, run, aff };
-    if (cache.project === project && cache.rev === d.rev) {
-      cache.film = film;
+  ]).then(([board, model, takes, run, aff]) => {
+    const F = { d, film, board, model, takes, run, aff };
+    if (cache.key === key && cache.rev === d.rev) {
+      cache.film = F;
       cache.pending = null;
     }
-    return film;
+    return F;
   });
   cache.pending = p;
   cache.film = null;
   return p;
 }
 
-/** The last film read for this project, whatever its rev (for a first paint), or null. */
-export function lastFilm(project) {
-  return cache.project === project ? cache.film : null;
+/** The last read of this film, whatever its rev (for a first paint), or null. */
+export function lastFilm(project, film = null) {
+  return cache.key === `${project}\n${film || ""}` ? cache.film : null;
 }
 
 // ----------------------------------------------------------------------------- words
@@ -133,15 +135,16 @@ function jobPicture(job, tj, sceneFallback) {
 }
 
 /** The furthest picture made for a scene: blockout, pre-vis, stills, a plate, else its words. */
-function scenePicture(sc, edScene, msc, model) {
+function scenePicture(sc, bScene, msc, model) {
   const ladder = arr(sc.ladder);
   const cur = (rung) => (ladder.find((r) => r.rung === rung) || {}).current;
   const block = cur("blockout");
   if (block && block.file && block.file.kind === "video") return { kind: "video", file: block.file, what: "blockout" };
   const previs = cur("previs");
   if (previs && previs.file && (previs.file.kind === "video" || previs.file.kind === "image")) return { kind: previs.file.kind, file: previs.file, what: "pre-vis" };
-  const stills = edScene && edScene.cells && edScene.cells.stills && edScene.cells.stills.thumb;
-  if (stills) return { kind: "image", file: stills, what: "stills" };
+  // the stills: the first shot of the storyboard that has a still picture
+  const still = arr(bScene && bScene.shots).map((s) => s && s.pictures && s.pictures.still).find((f) => f && f.exists);
+  if (still) return { kind: "image", file: still, what: "stills" };
   const placeName = arr(msc && msc.shots).map((s) => s.location).find(Boolean);
   const place = placeName ? arr(model && model.locations).find((l) => l.name === placeName) : null;
   if (place && place.plate_file) return { kind: "image", file: place.plate_file, what: "plate" };
@@ -175,18 +178,20 @@ function jobAt(job, tj) {
 export function layFilm(F) {
   const d = F.d;
   const model = F.model || { scenes: [] };
-  const edScenes = new Map(arr(F.editor && F.editor.scenes).map((s) => [s.id, s]));
+  const bScenes = new Map(arr(F.board && F.board.scenes).map((s) => [s.id, s]));
   const mScenes = new Map(arr(model.scenes).map((s) => [s.sid, s]));
   const tJobs = new Map(arr(F.takes && F.takes.jobs).map((j) => [j.id, j]));
   const { byJob, byScene } = waitingFor(d);
   const runs = running(F.run);
   const refused = refusedRuns(F.run);
   const bar = barOf(d.format);
-  const target = num(d.format && d.format.target_length_s);
+  // the film's own target length when the answer names the film, else the format's
+  const ff = F.film && Array.isArray(d.films) ? d.films.find((f) => f.id === F.film) : null;
+  const target = num(ff && ff.target_length_s) ?? num(d.format && d.format.target_length_s);
   let t = 0;
   const scenes = [];
   for (const sc of arr(d.scenes)) {
-    const ed = edScenes.get(sc.id);
+    const bsc = bScenes.get(sc.id);
     const msc = mScenes.get(sc.id);
     const shots = new Map(arr(msc && msc.shots).map((s) => [s.id, s]));
     const mJobs = new Map(arr(msc && msc.jobs).map((j) => [j.id, j]));
@@ -196,13 +201,10 @@ export function layFilm(F) {
     const laddered = new Set(ladder.flatMap((j) => arr((mJobs.get(j.id) || {}).shots)));
     const jobs = arr(sc.jobs).filter((j) => j.on_ladder || ((mJobs.get(j.id) || {}).grade === "draft"
       && !arr((mJobs.get(j.id) || {}).shots).some((id) => laddered.has(id)) && !(ladder.length && !arr((mJobs.get(j.id) || {}).shots).length)));
-    // the scene's length: the plan's runtime, else the span of its shots, else its current jobs' total
-    const shotRanges = [...shots.values()].map((s) => s.range_s).filter((r) => Array.isArray(r) && r.length === 2);
-    let len = num(ed && ed.length_s);
-    if (len === null && shotRanges.length) len = Math.max(...shotRanges.map((r) => r[1])) - Math.min(0, ...shotRanges.map((r) => r[0]));
+    // the scene's length is the server's planned_s (null: no length yet)
+    const len = num(sc.planned_s);
     const durOf = (j) => num(j.duration_s) ?? num((mJobs.get(j.id) || {}).duration);
-    if (len === null && jobs.length && jobs.every((j) => durOf(j) !== null)) len = jobs.reduce((n, j) => n + durOf(j), 0);
-    const fallback = scenePicture(sc, ed, msc, model);
+    const fallback = scenePicture(sc, bsc, msc, model);
     // what waits on a job off the ladder (history) waits on the scene itself
     const sceneWaits = [...(byScene.get(sc.id) || []), ...arr(sc.jobs).filter((j) => !jobs.includes(j)).flatMap((j) => byJob.get(j.id) || [])];
     const sceneLamp = (() => {
@@ -248,8 +250,6 @@ export function layFilm(F) {
         state: `${jobAt(j, tj)}${draft ? ", draft" : ""}`, lamp, draft,
       });
     }
-    if (len === null && cursor > 0 && !shotRanges.length) len = cursor;
-    if (len !== null) len = Math.max(len, cursor);
     // the time no job covers: the scene itself at its furthest rung
     const covered = stretches.map((s) => [s.a, s.b]).sort((x, y) => x[0] - y[0]);
     const gaps = [];

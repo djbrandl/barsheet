@@ -1,6 +1,6 @@
 # Craft: designing a cast member, creature or prop
 
-Used in steps 2 (exploring) and 4 (locking). Renders are local Krea 2 on the director's go; a paid image model is its own spend. Krea wording: `_shared/models/krea/prompting.md` (for a person, its slot order governs slots 3 to 6 below).
+Used in Storyboard (exploring) and Assets (locking). The stills route is Krea 2 or Nano Banana 3 (`pipelines/film/references/craft/stills-nano-banana.md`). Renders are local Krea 2 on the director's go; a paid image model is its own spend. Krea wording: `_shared/models/krea/prompting.md` (for a person, its slot order governs slots 3 to 6 below).
 
 ## Why this method
 
@@ -29,8 +29,9 @@ A category noun alone ("a bear", "a knight", "a dragon") returns the model's ave
 5. **The wrong things, one to three.** For each: where it attaches, how many there are, what it is made of, what it ends in. ("From the base of each horn, four thin glass-clear tubes hang to the jaw; each ends in a small brass hook.")
 6. **Wear,** if it has lived a hard life: scars, sores, dirt, moss, dried blood, frayed cloth.
 7. **A scale object** on the floor beside it: "a life-sized helmet beside one paw for scale".
-8. **Backdrop, the same every time:** a seamless neutral studio background, even light, a portrait lens (85 mm; 35 or 50 mm for a very tall or very wide subject).
-9. **Settings last.** The aspect follows the subject's shape: wide for a long body or a group, tall for an upright figure. On a model with a stylisation setting: low for endearing, high for menace. Krea 2 has no such setting; no equivalent is tested here.
+8. **Backdrop, the same every time:** a seamless neutral studio background, even light, a portrait lens (85 mm; 50 mm for a full person-shaped figure; 35 or 50 mm for a very tall or very wide subject).
+9. **Close on the surface,** for a photoreal project: true-to-life skin with pores, real fabric weight and wear; photoreal, no computer-generated look, no text, no watermark.
+10. **Settings last.** The aspect follows the subject's shape: 16:9 for a long body, 7:3 for a group or a low, wide subject, 3:4 for an upright figure, 1:1 for a stout one. On a model with a stylisation setting: low for endearing, high for menace. Krea 2 has no such setting; no equivalent is tested here.
 
 ## Rules
 
@@ -38,7 +39,7 @@ A category noun alone ("a bear", "a knight", "a dragon") returns the model's ave
 - **Name the base.** Never "monster", "alien" or "fantasy creature" as the noun.
 - **The object, not the adjective.** "A second row of small hooked teeth behind the first" works; "terrifying teeth" does not.
 - **One backdrop for every design in a project,** so the video model takes the subject and nothing else. The standing ruling is white with a soft cast shadow (`pipelines/film/rules.md`, rule 5); the source uses seamless mid-grey.
-- **A location is its own image** with no subject in it.
+- **A location is its own image** with no subject in it, opened as "A real photograph, wide shot".
 - **A group in one image** (source practice): every member in one frame, each described differently (coat colour, ear shape, size), so it reads as a litter and not as copies. This departs from "one image, one purpose" (rule 4) and is not in use until the director rules.
 
 ## Patterns in the source's design set
@@ -48,10 +49,10 @@ A category noun alone ("a bear", "a knight", "a dragon") returns the model's ave
 - **One motif across species ties a world together:** the same growth, plating or sickness written in the same words on unrelated animals of one region.
 - **A sentient creature gets a mind and a culture:** a look ("wary, intelligent, a faint frown", "a sly grin, head tilted"), something worn, something carried.
 - **A person-shaped design stands in a neutral pose:** upright, facing the camera, arms at the sides, with one expression word.
-- **A face-only version** for a speaking humanoid: front-on, centred, filling the frame from crown to chin, macro detail of pores, veins and hairs.
+- **A face-only version** for a speaking humanoid: front-on, centred, filling the frame from crown to chin, on a 100 mm macro lens, with macro detail of pores, veins and hairs.
 - **The wrong thing can be a condition, not a body part:** an ordinary animal coated in, wearing or carrying something absurd.
 - **A hero set piece gets one wide image of the creature in its place,** as well as its studio design.
-- **Texture by reference:** separate close references for hair, skin, cloth and backdrop, each named in the prompt for the one thing taken from it.
+- **Texture by reference:** separate close references for hair, skin, cloth and backdrop, each named in the prompt for the one thing taken from it. Attach the images in the order the prompt names them, and set skin tone against the character image: paler than, warmer than or the same as.
 
 ## One image, or several views
 

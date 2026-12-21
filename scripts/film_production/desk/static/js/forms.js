@@ -1,4 +1,4 @@
-// Film Desk: the forms for the model's items, each in a wide dialog built from the shared field form (form.js):
+// barsheet desk: the forms for the model's items, each in a wide dialog built from the shared field form (form.js):
 // scene, shot, cast member, location, library entry, job. Every Save is one `set` op; vocabularies come from the
 // model's `vocab`; after a save the model is re-read and the forms take its values without dropping what was typed.
 
@@ -134,7 +134,8 @@ function removeAction(ctx, label, body, what, shown) {
 }
 
 // ----------------------------------------------------------------------------- scene
-const sceneValues = (sc) => ({ name: sc.name, purpose: sc.purpose, order: sc.order, track: sc.track, motion: sc.motion && sc.motion.mode, motion_note: sc.motion && sc.motion.note });
+const sceneValues = (sc) => ({ name: sc.name, purpose: sc.purpose, order: sc.order, track: sc.track, motion: sc.motion && sc.motion.mode, motion_note: sc.motion && sc.motion.note, film: sc.film || "" });
+const filmOptions = (data) => arr(data.model.films).map((f) => [f.id, f.title ? `${f.id} ${f.title}` : f.id]);
 
 function sceneFields(data, adding) {
   return [
@@ -142,6 +143,7 @@ function sceneFields(data, adding) {
     { key: "name", label: "Name", kind: "text", required: adding },
     { key: "purpose", label: "Purpose", kind: "area", rows: 2 },
     { key: "order", label: "Order", kind: "int" },
+    { key: "film", label: "Film", kind: "select", options: () => filmOptions(data), hint: adding ? "Empty: the only film." : "Moving a scene moves its shots, jobs and takes with it." },
     ...(adding ? [] : [
       { key: "track", label: "Track", kind: "select", options: () => vocab(data, "tracks") },
       { key: "motion", label: "Motion for a local H3 run", kind: "select", options: () => vocab(data, "motion_modes") },
@@ -172,7 +174,8 @@ export function openSceneAdd(ctx, onAdded) {
   return formDialog(ctx, "Add a scene", {
     build: (data, again, close, added) => {
       const form = fieldForm({
-        project: ctx.project, op: "scene.add", fields: sceneFields(data, true), values: {}, saveLabel: "Add the scene", model: data.model,
+        // the open film goes with the add (fixed) unless the director picks another one in the field
+        project: ctx.project, op: "scene.add", fixed: ctx.film ? { film: ctx.film } : {}, fields: sceneFields(data, true), values: { film: ctx.film || "" }, saveLabel: "Add the scene", model: data.model,
         onSaved: async (res) => {
           const sid = res.change && typeof res.change.item === "string" ? res.change.item.replace(/^scene:/, "") : null;
           added(res, sid && onAdded ? { then: { label: `Open ${sid}`, go: () => onAdded(sid) } } : {});
@@ -420,13 +423,26 @@ export function openLocationForm(ctx, name) {
 // ----------------------------------------------------------------------------- library entries
 const libEntry = (data, id) => arr(data.model.library).find((x) => x.id === id) || null;
 
-function libFields(data) {
+// How a library entry is or will be made, in words (the model's lib_routes).
+export const ROUTE_WORDS = {
+  krea2: "Krea 2 (this PC)", "nano-banana-3": "Nano Banana 3 (by hand, in Google's app)", blender: "Blender",
+  elevenlabs: "ElevenLabs", "by-hand": "by hand", other: "other",
+};
+const routeOptions = (data) => [["", "(none)"], ...vocab(data, "lib_routes").map((r) => [r, ROUTE_WORDS[r] || r])];
+
+function libFields(data, { made = true } = {}) {
   return [
     { key: "tags", label: "Tags", kind: "list", hint: "Lowercase words, comma separated (character, location, look, prop, voice...)." },
     { key: "about", label: "About: what it shows, in words", kind: "area", rows: 3 },
     { key: "cast", label: "Cast", kind: "checks", options: () => castNames(data), empty: "No cast yet." },
-    { key: "locations", label: "Places", kind: "checks", options: () => placeNames(data), empty: "No locations yet." },
+    { key: "locations", label: "Places", kind: "checks", options: () => placeNames(data), empty: "No places yet." },
     { key: "scenes", label: "Scenes", kind: "checks", options: () => arr(data.model.scenes).map((s) => [s.sid, s.name ? `${s.sid} ${s.name}` : s.sid]), empty: "No scenes yet." },
+    { key: "route", label: "Route: how it is or will be made", kind: "select", options: () => routeOptions(data) },
+    { key: "prompt", label: "Prompt: the words to make it with, or that made it", kind: "area", rows: 4 },
+    ...(made ? [
+      { key: "surface", label: "Made on", kind: "text", hint: "Where a hand-made picture was made, like Gemini app." },
+      { key: "uses", label: "Generations it took", kind: "int", clearable: true, hint: "Empty clears it." },
+    ] : []),
   ];
 }
 
@@ -440,8 +456,8 @@ export function openLibraryForm(ctx, id) {
       return {
         el: h("div", {},
           h("div", { class: "row wrap fm-libhead" },
-            mediaThumb({ exists: !!e.url || e.kind === "text", url: e.url, kind: e.kind, name: e.path }),
-            h("div", {}, h("div", { class: "mono small" }, e.path), h("div", { class: "small muted" }, [e.kind, arr(e.used_by).length ? `used by ${arr(e.used_by).join(", ")}` : "used by no job"].join(" · ")))),
+            e.wanted ? h("div", { class: "thumb placeholder" }, `wanted ${e.kind}`) : mediaThumb({ exists: !!e.url || e.kind === "text", url: e.url, kind: e.kind, name: e.path }),
+            h("div", {}, h("div", { class: "mono small" }, e.wanted ? "no file yet" : e.path), h("div", { class: "small muted" }, [e.kind, arr(e.used_by).length ? `used by ${arr(e.used_by).join(", ")}` : "used by no job"].join(" · ")))),
           form.el,
           h("div", { class: "fm-danger" }, removeAction(ctx, "Remove from the library", { op: "ref.remove", id }, `Remove ${id} from the library? The file stays where it is.`, (res) => added(res)))),
         refresh: (d) => { const x = libEntry(d, id); if (x) form.refresh(x); },
@@ -461,6 +477,92 @@ export function openLibraryAdd(ctx, file) {
       // an add with nothing typed is still an add: the file alone is enough
       const anyway = opAction({ project: ctx.project, label: "Add with no tags yet", body: { op: "ref.add", file: file.path }, onDone: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
       return { el: h("div", {}, h("p", { class: "small muted" }, "The file moves from the inbox to the references folder and gets a library id."), form.el, anyway.el) };
+    },
+  });
+}
+
+/**
+ * Add a wanted picture or file (ref.want): a library entry with no file yet, its prompt and route. `preset` fills
+ * the cast, places or scenes it is for.
+ */
+export function openWantedAdd(ctx, preset = {}) {
+  return formDialog(ctx, "Add a wanted asset", {
+    build: (data, again, close, added) => {
+      const fields = [
+        { key: "kind", label: "Kind", kind: "select", required: true, options: () => vocab(data, "ref_kinds") },
+        ...libFields(data, { made: false }).map((f) => (f.key === "about" ? { ...f, required: true } : f)),
+      ];
+      const form = fieldForm({
+        project: ctx.project, op: "ref.want", fields, saveLabel: "Add the wanted asset", model: data.model,
+        values: { kind: "image", cast: arr(preset.cast), locations: arr(preset.locations), scenes: arr(preset.scenes), route: preset.route || "" },
+        onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
+      });
+      return { el: h("div", {}, h("p", { class: "small muted" }, "It is listed as wanted until its file is dropped in. Nothing makes it by itself."), form.el) };
+    },
+  });
+}
+
+// ----------------------------------------------------------------------------- locks
+const lockEntry = (data, id) => arr(data.model.locks).find((k) => k.id === id) || null;
+// a lock's kind in words, and who may own it (fp.LOCK_KINDS)
+export const LOCK_WORDS = { lens: "lens", light: "light", voice: "voice", behaviour: "behaviour", other: "other" };
+const LOCK_OWNER_HINT = "Lens: none. Light: a place. Voice and behaviour: a cast member. Other: anyone, or none.";
+
+function lockFields(data, adding) {
+  const owners = () => [["", "(none)"], ...castNames(data).map((n) => [n, `${n} (cast)`]), ...placeNames(data).map((n) => [n, `${n} (place)`])];
+  return [
+    { key: "kind", label: "Kind", kind: "select", required: adding, options: () => vocab(data, "lock_kinds").map((k) => [k, LOCK_WORDS[k] || k]) },
+    { key: "owner", label: "Owner", kind: "select", options: owners, hint: LOCK_OWNER_HINT, says: ["owner"] },
+    { key: "title", label: "Title", kind: "text" },
+    { key: "text", label: "The exact words", kind: "area", rows: 4, required: adding, hint: "Every job's prompt that this lock applies to should carry these words as written." },
+  ];
+}
+
+const lockValues = (k) => ({ kind: k.kind, owner: k.owner || "", title: k.title || "", text: k.text || "" });
+
+/** One lock's earlier words and its state changes, newest first. */
+function lockHistory(k) {
+  const words = arr(k.history).slice().reverse();
+  const states = arr(k.state_log).slice().reverse();
+  return h("div", { class: "fm-history" },
+    h("div", { class: "fm-sub" }, "Earlier words"),
+    words.length
+      ? h("ol", { class: "fm-histlist" }, words.map((x) => h("li", {},
+          h("div", { class: "small faint" }, [x.by, x.date ? fmt.datetime(x.date) : ""].filter(Boolean).join(" · ")),
+          h("div", { class: "small fm-histtext" }, x.text))))
+      : h("p", { class: "small faint" }, "The words have not changed since the lock was added."),
+    h("div", { class: "fm-sub" }, "State changes"),
+    states.length
+      ? h("ol", { class: "fm-histlist" }, states.map((x) => h("li", { class: "small" },
+          h("b", {}, x.state), ` ${[x.by, x.date ? fmt.datetime(x.date) : ""].filter(Boolean).join(" · ")}`,
+          x.evidence ? h("div", { class: "faint" }, `evidence: ${x.evidence}`) : null,
+          x.note ? h("div", { class: "faint" }, x.note) : null)))
+      : h("p", { class: "small faint" }, "Still a draft; no state change yet."));
+}
+
+/** Add a lock (lock.add) when `id` is null; else edit its words (lock.set: the old words go to its history) or remove it. */
+export function openLockForm(ctx, id, preset = {}) {
+  return formDialog(ctx, id ? `Lock ${id}` : "Add a lock", {
+    build: (data, again, close, added) => {
+      if (!id) {
+        const form = fieldForm({
+          project: ctx.project, op: "lock.add", fields: lockFields(data, true), saveLabel: "Add the lock", model: data.model,
+          values: { kind: preset.kind || "", owner: preset.owner || "" },
+          onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
+        });
+        return { el: form.el };
+      }
+      const k = lockEntry(data, id);
+      if (!k) return { el: h("p", { class: "red" }, `There is no lock ${id}.`) };
+      const form = fieldForm({ project: ctx.project, op: "lock.set", fixed: { id }, fields: lockFields(data, false), values: lockValues(k), model: data.model, onSaved: again });
+      const hist = h("div", {}, lockHistory(k));
+      return {
+        el: h("div", {},
+          k.state === "locked" ? h("p", { class: "small amber" }, `${id} is locked: its words cannot change and it cannot be removed until it is unlocked.`) : null,
+          form.el, hist,
+          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this lock", { op: "lock.remove", id }, `Remove lock ${id}? Its words and history go with it.`, (res) => added(res)))),
+        refresh: (d) => { const x = lockEntry(d, id); if (x) { form.refresh(lockValues(x)); clear(hist).appendChild(lockHistory(x)); } },
+      };
     },
   });
 }
@@ -900,12 +1002,12 @@ export function openProjectFacts(ctx) {
           { key: "meter", label: "Metre", kind: "text", placeholder: "3/4", says: ["metre", "meter"] },
           { key: "video", label: "Video route", kind: "text", says: ["video route"] },
           { key: "platform", label: "Platform", kind: "text", says: ["platform route"] },
-          { key: "stills", label: "Stills route", kind: "text", says: ["stills route"] },
+          { key: "stills", label: "Stills route", kind: "select", options: () => [["", "(none)"], ...vocab(data, "stills_routes").map((r) => [r, ROUTE_WORDS[r] || r])], says: ["stills route"] },
           { key: "previs", label: "Pre-vis route", kind: "text", says: ["previs route"] },
         ],
       });
       return {
-        el: h("div", {}, form.el, h("p", { class: "small muted" }, "A spend cap is not a field of the project: it is set per job, in Takes.")),
+        el: h("div", {}, form.el, h("p", { class: "small muted" }, "A spend cap is not a field of the project: it is set per job, on Shots.")),
         // the project's own read, not the shell's copy, which catches up only after the save
         refresh: () => api.project(ctx.project).then((pd) => form.refresh(projectValues(pd)), () => {}),
       };
@@ -960,32 +1062,4 @@ export function openTextForm(ctx, scope, kind, { textUrl = null, version = null 
       };
     },
   });
-}
-
-// ----------------------------------------------------------------------------- an Edit for any item key
-/**
- * The Edit control for an item, by its thread key: it opens the item's form (or, for a take, its place in Takes, where
- * its verdict and note are given). `scene` names the scene a shot sits in. Null when the key has no form.
- */
-export function editControl(ctx, key, { scene = null, link = null, label = "Edit" } = {}) {
-  const k = String(key || "");
-  const i = k.indexOf(":");
-  const kind = i < 0 ? k : k.slice(0, i);
-  const id = i < 0 ? "" : k.slice(i + 1);
-  const b = (fn) => button(label, { small: true, title: `Edit ${k}`, onClick: fn });
-  switch (kind) {
-    case "scene": return b(() => openSceneForm(ctx, id));
-    case "shot": return scene ? b(() => openShotForm(ctx, scene, id)) : null;
-    case "job": return b(() => openJobForm(ctx, id));
-    case "cast": return b(() => openCastForm(ctx, id));
-    case "location": return b(() => openLocationForm(ctx, id));
-    case "library": return b(() => openLibraryForm(ctx, id));
-    case "line": { const [sid, lid] = id.split("/"); return b(() => openLineForm(ctx, sid, lid)); }
-    case "audio": { const [sid, aid] = id.split("/"); return b(() => openSoundForm(ctx, sid, aid)); }
-    case "take": {
-      const [jid, n] = id.split("/");
-      return h("a", { class: "btn small", href: link || `#/p/${encodeURIComponent(ctx.project)}/takes/${encodeURIComponent(jid)}/${encodeURIComponent(n)}`, title: "Its verdict and note are given in Takes" }, label);
-    }
-    default: return null;
-  }
 }

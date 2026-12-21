@@ -1,6 +1,6 @@
 # Craft: planning, running and reviewing generations
 
-Holds on every step; most of it bites at step 6. Its aim is fewer wasted generations. The price planner, the take log and the pre-generation check are `scripts/film_production/takes.py` (commands: `pipelines/film/references/craft/takes-tool.md`).
+Holds on every step; most of it bites at Shots. Its aim is fewer wasted generations. The price planner, the take log and the pre-generation check are `scripts/film_production/takes.py` (commands: `pipelines/film/references/craft/takes-tool.md`).
 
 ## Ask first
 

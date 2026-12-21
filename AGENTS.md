@@ -1,20 +1,20 @@
 # barsheet
 
-An AI video production platform for one director. An agent fills in a project's data model in conversation; the director can change every field by hand; the platform runs the model against the tools only on the director's press. This file routes. The house rules load with it:
+An AI video production platform for one director. An agent fills in a world's data model in conversation; the director can change every field by hand; the platform runs the model against the tools only on the director's press. This file routes. The house rules load with it:
 
 @_shared/house-rules/process.md
 @_shared/house-rules/creative-limits.md
 
 ## Start here
 
-- A project: `python scripts/film_production/fp.py status <project>`, then `next <project>`. The ledger (`projects/<name>/production.json`) is the project's state; never load it whole.
+- A world (one project folder, one ledger) holds films; a film is one script. `python scripts/film_production/fp.py status <project>`, then `next <project>`; `--film <id>` for one film; `ready <project>` for what each shot still needs. The ledger (`projects/<name>/production.json`) is the state; never load it whole.
 - The pipeline's entry page and its steps: `pipelines/film/CONTEXT.md`.
 - The director's app (the desk): `pipelines/film/references/desk.md`. Start it with `scripts/launch_film_desk.cmd`.
 - What the platform can and cannot do today, and the learnings inbox: `pipelines/film-platform/CONTEXT.md`.
 
 ## The flow
 
-Idea, script, storyboard, assets, shots, pick, cut. Cost against caps, what went out of date, and learnings run across every step.
+Seven steps per film: idea, script, storyboard, assets, shots, pick, cut (`pipelines/film/overview.md`). The order is the recommended path, never a wall: a draft runs on whatever exists; a final is held to its gates. Cost against caps, what went out of date, and learnings run across every step.
 
 ## Who owns what
 

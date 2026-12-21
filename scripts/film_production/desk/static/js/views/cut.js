@@ -1,4 +1,4 @@
-// Film Desk: the timeline (#/p/<name>/timeline[/<scene>]).
+// barsheet: the Cut step (#/p/<world>/f/<film>/cut[/<scene>]): one scene of the film at a time, and the film's finish.
 // The scene's cut as it stands, played in the page from the takes, the guide and the animatic, with the scene's sound
 // laid under it. Nothing is rendered, exported or written here except the director's own sound, note and add clicks.
 //
@@ -9,7 +9,8 @@
 // routed through its own GainNode in one AudioContext, made on the first Play (a user gesture).
 
 import { api } from "../api.js";
-import { linesPart } from "./lines.js";
+import { stepHref } from "../nav.js";
+import { runOp } from "../form.js";
 import { h, add, clear, fmt, button, section, field, emptyState, spinner, toast, attempt, modal, confirmDialog, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
 
 const DEFAULT_FPS = 24;
@@ -80,8 +81,9 @@ function lensWords(lens) {
   return finite(lens) ? `${Number(lens)} mm` : str(lens);
 }
 
-function hashTo(project, ...parts) {
-  return `#/p/${enc(project)}/${parts.map((p) => enc(p)).join("/")}`;
+/** An address in the open film: hashTo(project, step, item, more) -> #/p/<p>/f/<film>/<step>/<item>/<more>. */
+function hashTo(project, step, item, ...more) {
+  return stepHref(project, T ? T.film : null, step, item) + more.map((p) => `/${enc(p)}`).join("");
 }
 
 /** Rebuild `box` only when `sig` differs from the last build, so a refresh does not disturb focus or typing. */
@@ -142,6 +144,7 @@ function normalize(raw) {
     bpm: bpm > 0 ? bpm : null,
     meter: d.meter ? str(d.meter) : null,
     length: Math.max(0, num(d.length_s, 0)),
+    planned: typeof d.planned_s === "number" && Number.isFinite(d.planned_s) ? d.planned_s : null,
     structure: objs(d.structure).map((s) => {
       const sp = spanOf(s);
       return sp && { id: str(s.id), title: str(s.title), part: str(s.part), ...sp };
@@ -578,7 +581,7 @@ function announceFocus(mine) {
   const label = `the timeline of ${mine.D.scene.id} at ${fmt.tc(Math.min(clockNow(mine.eng), mine.D.length))}`;
   if (label === mine.focusKey) return;
   mine.focusKey = label;
-  mine.ctx.setFocus({ view: "timeline", label });
+  mine.ctx.setFocus({ view: "cut", label });
 }
 
 // ----------------------------------------------------------------------------- sound entries
@@ -781,7 +784,7 @@ function newState(el, ctx) {
     return v;
   };
   return {
-    root: el, ctx, project: ctx.project, D: null, seq: 0, built: false, dead: false,
+    root: el, ctx, project: ctx.project, film: ctx.film, D: null, seq: 0, built: false, dead: false,
     source: "cut", zoom: null, selected: null, insp: null, holds: new Map(), drag: null, rowsPending: false,
     focusKey: null, uploading: false, report: [], inbox: null, inboxSeq: 0, kindSeq: 0,
     els: {},
@@ -795,7 +798,7 @@ function newState(el, ctx) {
 
 async function load(mine, scene) {
   const seq = ++mine.seq;
-  const raw = await api.timeline(mine.project, scene || undefined);
+  const raw = await api.timeline(mine.project, scene || undefined, mine.film);
   if (T !== mine || seq !== mine.seq) return; // the director has moved on: drop it
   apply(mine, normalize(raw));
 }
@@ -848,8 +851,7 @@ function apply(mine, D) {
   renderRows(mine);
   renderInspector(mine);
   renderSound(mine);
-  // the scene's spoken lines: reread with the scene, and whenever the timeline is reread (a write, a new rev)
-  if (mine.lines) mine.lines.load(D.scene.id);
+  renderFinish(mine);
   // playing: the next frame applies any change without a stop; paused: park everything now
   if (!E.playing) sync(mine, true);
   paint(mine);
@@ -963,7 +965,7 @@ function build(mine) {
   const hint = h("div", { class: "faint small" }, "Space plays, left and right step a frame, shift steps a bar, Home goes to the start. Ctrl and the wheel zoom the lanes.");
   els.insp = h("div", { class: "tl-inspbox" });
   els.sound = h("div", {});
-  mine.lines = linesPart(mine.ctx);
+  els.finish = h("div", {});
 
   add(clear(mine.root),
     h("div", { class: "tl-view" },
@@ -975,9 +977,103 @@ function build(mine) {
       els.lanes,
       hint,
       els.insp,
-      mine.lines.el,
-      els.sound));
+      els.sound,
+      els.finish));
   mine.built = true;
+}
+
+/**
+ * The film's finish: the per-film gate as the project read gives it (finish {state, date, evidence}, finish_file),
+ * and its form (gate.finish). Pass and fail take an evidence file of this project, chosen from the inbox or uploaded
+ * now; pending clears the gate. It is the director's act: the server refuses it while a conversation turn runs, and
+ * its sentence shows under the form.
+ */
+function renderFinish(mine) {
+  const d = mine.ctx.data || {};
+  const f = (Array.isArray(d.films) ? d.films : []).find((x) => x.id === mine.film) || null;
+  const g = f && f.finish && typeof f.finish === "object" ? f.finish : null;
+  const file = f && f.finish_file && typeof f.finish_file === "object" ? f.finish_file : null;
+  patch(mine.els.finish, JSON.stringify([g, file, f && f.title]), () => section("Finish of this film", {},
+    g && g.state
+      ? h("dl", { class: "kv" },
+          h("dt", {}, "State"), h("dd", {}, g.state),
+          g.date ? [h("dt", {}, "Date"), h("dd", {}, fmt.date(g.date))] : null,
+          g.evidence ? [h("dt", {}, "Evidence"), h("dd", {}, file && file.exists && file.url
+            ? h("a", { class: "mono", href: file.url, target: "_blank", rel: "noopener" }, file.name || str(g.evidence))
+            : h("span", { class: "mono" }, `${str(g.evidence)}${file && !file.exists ? " (missing)" : ""}`))] : null)
+      : h("p", { class: "muted" }, `The finish gate of ${f ? f.title || f.id : "this film"} is not passed yet.`),
+    f ? finishForm(mine, g) : null));
+}
+
+function finishForm(mine, g) {
+  const project = mine.project;
+  const fid = mine.film;
+  const state = h("select", { class: "select", attrs: { "aria-label": "Finish state" } },
+    [["pass", "pass"], ["fail", "fail"], ["pending", "pending (clears it)"]].map(([v, label]) => h("option", { value: v }, label)));
+  // the ledger says passed / failed / pending; the op takes pass / fail / pending
+  state.value = { passed: "pass", failed: "fail", pending: "pending" }[g && g.state] || "pass";
+  const fileSel = h("select", { class: "select", attrs: { "aria-label": "Evidence file" } });
+  const picker = h("input", { type: "file", class: "tl-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" } });
+  const upState = h("span", { class: "small muted" });
+  const upload = button("Upload a file", { small: true, onClick: () => picker.click() });
+  const out = h("div", { class: "fm-out" });
+  let inbox = [];
+  const fill = (keep) => {
+    clear(fileSel).appendChild(h("option", { value: "" }, inbox.length ? "Choose a file..." : "No file in the inbox yet"));
+    if (g && g.evidence && !inbox.some((x) => x.path === g.evidence)) fileSel.appendChild(h("option", { value: g.evidence }, `${g.evidence} (the evidence now)`));
+    for (const x of inbox) fileSel.appendChild(h("option", { value: x.path }, x.name || x.path));
+    fileSel.value = keep || (g && g.evidence) || "";
+  };
+  fill();
+  api.refs(project).then((r) => {
+    inbox = objs(r && r.inbox).filter((x) => x.exists && x.path && x.kind !== "folder");
+    if (T === mine) fill(fileSel.value);
+  }, () => {});
+  picker.addEventListener("change", async () => {
+    const pickedFile = picker.files && picker.files[0];
+    picker.value = "";
+    if (!pickedFile) return;
+    try {
+      const r = await api.upload(project, pickedFile, (x) => { upState.textContent = `sending ${Math.round(x * 100)}%`; });
+      upState.textContent = "in the inbox";
+      if (r && r.file && r.file.path) {
+        inbox = [...inbox.filter((x) => x.path !== r.file.path), r.file];
+        fill(r.file.path);
+      }
+    } catch (e) {
+      upState.textContent = errorText(e);
+    }
+  });
+  const evidenceRow = h("div", { class: "field" }, h("label", {}, "Evidence (a file of this world)"), h("div", { class: "row wrap" }, fileSel, upload, upState, picker));
+  const sync = () => { evidenceRow.hidden = state.value === "pending"; };
+  state.addEventListener("change", sync);
+  sync();
+  let busy = false;
+  const save = button("Record the finish", {
+    kind: "primary small",
+    onClick: async () => {
+      if (busy) return;
+      const body = { op: "gate.finish", fid, state: state.value };
+      if (state.value !== "pending") {
+        if (!fileSel.value) return void add(clear(out), h("div", { class: "hint red", attrs: { role: "alert" } }, "Pass and fail need an evidence file."));
+        body.evidence = fileSel.value;
+      }
+      busy = true;
+      save.disabled = true;
+      const res = await runOp(project, body, { host: out });
+      busy = false;
+      save.disabled = false;
+      if (res && T === mine) {
+        toast(`The finish of ${fid} is ${state.value}.`, "ok");
+        await mine.ctx.refreshAll().catch(() => {}); // the view's update brings the new ctx and redraws the finish
+      }
+    },
+  });
+  return h("div", { class: "col tl-finish-form" },
+    h("div", { class: "field" }, h("label", {}, "Finish state"), state),
+    evidenceRow,
+    h("div", { class: "row" }, save),
+    out);
 }
 
 function renderHead(mine) {
@@ -986,17 +1082,17 @@ function renderHead(mine) {
   els.monitor.style.aspectRatio = String(D.ratio);
   els.monitor.style.width = `min(100%, calc(42vh * ${D.ratio.toFixed(4)}))`;
   setText(els.length, `of ${fmt.tc(D.length)}`);
-  patch(els.head, JSON.stringify([D.scene, D.scenes, D.length]), () => {
+  patch(els.head, JSON.stringify([D.scene, D.scenes, D.planned]), () => {
     const picker = D.scenes.length > 1
       ? h("select", {
           class: "select tl-scenepick", attrs: { "aria-label": "Scene" },
-          on: { change: (e) => mine.ctx.navigate(hashTo(mine.project, "timeline", e.target.value)) },
+          on: { change: (e) => mine.ctx.navigate(hashTo(mine.project, "cut", e.target.value)) },
         }, D.scenes.map((s) => h("option", { value: s.id, selected: s.id === D.scene.id }, s.name ? `${s.id} · ${s.name}` : s.id)))
       : null;
     return h("div", { class: "row wrap tl-head" },
       h("h2", { class: "tl-title" }, D.scene.name || D.scene.id || "Scene"),
       D.scene.name ? h("span", { class: "faint mono" }, D.scene.id) : null,
-      h("span", { class: "muted small" }, `length ${fmt.tc(D.length)}`),
+      h("span", { class: "muted small" }, D.planned === null ? "no length yet" : `planned ${fmt.tc(D.planned)}`),
       h("span", { class: "spacer" }),
       discussButton(mine.ctx, `timeline:${D.scene.id}`, `the timeline of ${D.scene.id}`),
       picker);
@@ -1115,7 +1211,7 @@ function rowsView(mine) {
     ? track(D.shots.map((s) => {
         const w = (s.end - s.start) * z;
         const facts = [s.size, lensWords(s.lens)].filter(Boolean).join(" · ");
-        const hash = hashTo(mine.project, "story", D.scene.id, s.id);
+        const hash = hashTo(mine.project, "storyboard", D.scene.id, s.id);
         return h("button", {
           class: "tl-block tl-shot", type: "button", style: place(s.start, s.end), dataset: { key: `shot:${s.id}` },
           title: [s.short, facts, s.move, `${fmt.tc(s.start)} to ${fmt.tc(s.end)}`].filter(Boolean).join(" · "),
@@ -1134,7 +1230,7 @@ function rowsView(mine) {
         const state = j.take ? "approved" : j.counts.pending > 0 ? "pending" : "none";
         const shown = j.take || j.newest;
         const counts = [`${j.counts.total} ${j.counts.total === 1 ? "take" : "takes"}`, j.counts.pending ? `${j.counts.pending} waiting` : null].filter(Boolean).join(", ");
-        const hash = hashTo(mine.project, "takes", j.id);
+        const hash = hashTo(mine.project, "shots", j.id);
         return h("button", {
           class: `tl-block tl-take ${state}`, type: "button", style: place(j.start, j.end), dataset: { key: `job:${j.id}` },
           title: `${j.id}: ${shown ? `take ${str(shown.n) || "?"}, ${verdictWords(shown.verdict)}; ` : ""}${counts}`,
@@ -1689,7 +1785,7 @@ export default {
     document.addEventListener("keyup", onKeyUp);
     document.addEventListener("dragover", dragGuard);
     document.addEventListener("drop", dragGuard);
-    add(el, h("div", { class: "muted" }, spinner(), " Loading the timeline..."));
+    add(el, h("div", { class: "muted" }, spinner(), " Loading the cut..."));
     try {
       await load(mine, ctx.params[0]);
     } catch (e) {

@@ -1,9 +1,9 @@
 # Location plates: the blockout-plate workflow
 
-## Location plates (step 5): the blockout-plate workflow
+## Location plates (Assets): the blockout-plate workflow
 **Purpose.** A location plate tells the video model what the place looks like. A plate whose framing disagrees with the
 guide clip wins over the guide (Seedance and H3 both, 2026-11-04: the bridge, dive and landing shots followed the
-step-2 inspiration stills, not the blockout). So every plate is painted FROM the shot camera it serves: same camera,
+Storyboard inspiration stills, not the blockout). So every plate is painted FROM the shot camera it serves: same camera,
 horizon and masses as the guide, in the approved look, with no people or creatures. Approved method, director
 2026-11-04 ("the 0.8 really nails it").
 
@@ -15,12 +15,12 @@ style LoRAs + its style text). It saves two plates per run, control 0.8 and 1.0,
 plate-vs-blockout wipe.
 
 **Inputs.**
-- The APPROVED blockout `.blend` (step 3), the shot id (camera `CAM_<shot>`) and a frame (0 = middle of the shot).
+- The APPROVED blockout `.blend` (Assets: the blockout), the shot id (camera `CAM_<shot>`) and a frame (0 = middle of the shot).
 - Optional set additions: a JSON of boxes `{name, min, max, becomes}` in metres, plus `hide` (blockout parts they
   replace). Used to close the set where the shot looks into a void; once approved, they belong in the scene's set file
   and the next blockout version, never left as test-only boxes.
 - Near clamp in metres (0 = automatic; 15-25 when the subject is far away).
-- The layout prompt (written per shot, below) and the look (LoRAs + style text) decided in step 2.
+- The layout prompt (written per shot, below) and the look (LoRAs + style text) decided in Storyboard.
 - Optional, for a place the blockout has not built: a concept still turned into blocks with
   `scripts/film_production/draft_set.py` (scale from one known-size object). draft_set works in the still's own
   coordinates; aligning its boxes to the blockout is a hand step (a rotation and offset matched on one shared feature,

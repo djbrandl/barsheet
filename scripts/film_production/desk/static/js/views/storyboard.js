@@ -1,5 +1,6 @@
-// Film Desk: the storyboard (#/p/<name>/story[/<scene>[/<shot>]]). One scene at a time: its five rungs, then its shots as
-// boards or its beats with the shots that cover them. A shot opens in a wide dialog, and the route holds that shot.
+// barsheet: the Storyboard step (#/p/<world>/f/<film>/storyboard[/<scene>[/<shot>]]). One scene of the film at a time:
+// its five rungs, then its shots as boards or its beats with the shots that cover them. A shot opens in a wide dialog,
+// and the route holds that shot.
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, mediaThumb, openFile, spinner, discussButton } from "../ui.js";
@@ -8,6 +9,7 @@ import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, o
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
 import { routineButton } from "../routines.js";
+import { stepHref } from "../nav.js";
 
 const enc = encodeURIComponent;
 const RUNGS = [["beats", "Beats"], ["plan", "Plan"], ["stills", "Stills"], ["previs", "Pre-vis"], ["blockout", "Blockout"]];
@@ -23,9 +25,12 @@ let layout = "boards"; // "boards" | "beats"; the route does not hold it, leavin
 
 // ----------------------------------------------------------------------------- small helpers
 const arr = (x) => (Array.isArray(x) ? x : []);
-const storyHref = (project, scene, shot) => `#/p/${enc(project)}/story${scene ? "/" + enc(scene) : ""}${shot ? "/" + enc(shot) : ""}`;
-const takesHref = (project, job, n) =>
-  `#/p/${enc(project)}/takes/${enc(job)}${n !== undefined && n !== null ? "/" + enc(n) : ""}`;
+// every link stays in the open film (live.film)
+const filmOf = () => (live ? live.film : null);
+const storyHref = (project, scene, shot) => `${stepHref(project, filmOf(), "storyboard", scene || null)}${scene && shot ? "/" + enc(shot) : ""}`;
+const takesHref = (project, job, n) => (n !== undefined && n !== null
+  ? `${stepHref(project, filmOf(), "pick", job)}/${enc(n)}`
+  : stepHref(project, filmOf(), "shots", job));
 const shortOf = (id) => String(id).replace(/^[^_]*_/, "");
 const num = (x) => String(Number(Number(x).toFixed(2)));
 const isPending = (v) => !!v && (v.pending === true || v.verdict === "pending");
@@ -95,7 +100,7 @@ const findShot = (scene, id) => (scene ? scene.shots.find((s) => s.id === id) ||
 /** Fetch, store, and paint what changed. A newer fetch makes an older answer drop. */
 async function refresh(L) {
   const mine = ++L.req;
-  const raw = await api.storyboard(L.project);
+  const raw = await api.storyboard(L.project, L.film);
   if (live !== L || mine !== L.req) return;
   L.sig = JSON.stringify(raw);
   L.data = normalize(raw);
@@ -193,7 +198,7 @@ function verdictButtons(L, target, keyBase) {
 // ----------------------------------------------------------------------------- the page
 function page(L, scene, missingShot) {
   if (!scene) {
-    return h("div", { class: "sb" }, emptyState("This project has no scenes yet."),
+    return h("div", { class: "sb" }, emptyState("This film has no scenes yet."),
       h("div", { class: "row wrap" },
         button("Add a scene", { onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(storyHref(L.project, sid))) }),
         routineButton(L.ctx, "script-to-scenes", "Run the routine: script to scenes")));
@@ -222,6 +227,7 @@ function head(L, scene) {
     h("div", { class: "row wrap" },
       h("h2", { class: "sb-title" }, scene.name || scene.id),
       h("span", { class: "mono muted small" }, scene.id),
+      h("span", { class: "muted small" }, Number.isFinite(scene.planned_s) ? `planned ${fmt.tc(scene.planned_s)}` : "no length yet"),
       scene.track ? pill("none", `track ${scene.track}`) : null,
       h("span", { class: "spacer" }),
       keyed(discussButton(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`), `discuss:scene:${scene.id}`),
@@ -376,7 +382,7 @@ function paintPicture(L, host, shot, focusKey) {
 function jobChip(L, shot) {
   const job = shot.job;
   if (!job) return h("span", { class: "small faint" }, "no job yet");
-  return h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: job.on_ladder === false ? `${job.id}: off the ladder` : `${job.id}: open in Takes` },
+  return h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: job.on_ladder === false ? `${job.id}: off the ladder` : `${job.id}: open in Shots` },
     h("span", { class: "mono" }, job.id),
     job.takes.length
       ? h("span", { class: "sb-dots" }, job.takes.map((t) => h("span", { class: `dot ${t.verdict === "approved" || t.verdict === "rejected" || t.verdict === "pending" ? t.verdict : ""}`.trim(), title: `take ${t.n}: ${t.verdict || "no verdict"}` })))
@@ -458,7 +464,7 @@ function routeShot() {
   } catch {
     return null;
   }
-  return parts[0] === "p" && parts[2] === "story" ? parts[4] || null : null;
+  return parts[0] === "p" && parts[2] === "f" && parts[4] === "storyboard" ? parts[6] || null : null;
 }
 
 function syncDetail(L, scene, want, missing) {
@@ -638,7 +644,7 @@ function jobBlock(L, shot) {
   if (!job) return block("Job", h("p", { class: "small faint" }, "No job covers this shot yet."));
   return block("Job",
     h("div", { class: "row wrap" },
-      h("a", { class: "sb-job", href: takesHref(L.project, job.id) }, h("span", { class: "mono" }, job.id)),
+      h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: `${job.id}: open in Shots` }, h("span", { class: "mono" }, job.id)),
       job.on_ladder === false ? pill("history", "off the ladder") : null,
       job.prompt ? h("span", { class: "small nowrap" }, `prompt ${job.prompt.v || ""} `, pill(job.prompt.verdict || "none", job.prompt.verdict || "no verdict")) : h("span", { class: "small faint" }, "no prompt yet")),
     job.takes.length
@@ -791,7 +797,7 @@ function attachDialog(L, d) {
 export default {
   async mount(el, ctx) {
     const L = {
-      el, project: ctx.project, ctx, data: null, sig: "", req: 0, paintKey: null, shown: null, focusLabel: null,
+      el, project: ctx.project, film: ctx.film, ctx, data: null, sig: "", req: 0, paintKey: null, shown: null, focusLabel: null,
       flip: new Map(), open: new Set(), busy: false, detail: null,
     };
     live = L;

@@ -1,33 +1,41 @@
-// Film Desk: the shell. Routes, the top bar (the project menu, the views, the spend and the tools), the head (the
-// slim strip of the film on every project view but Film, which draws its own), the Claude dock and the refresh poll.
-// Views live in ./views/ and follow one shape: export default { mount(el, ctx), update?(ctx), unmount?() }.
+// barsheet: the shell. Routes, the top bar (the world menu, the film menu, the steps of the film, the spend and the
+// tools), the head (the slim strip of the film on every step but Film, which draws its own), the Claude dock and the
+// refresh poll. Views live in ./views/ and follow one shape: export default { mount(el, ctx), update?(ctx), unmount?() }.
+//
+// Addresses: #/ the worlds; #/platform; #/p/<world> the world page; #/p/<world>/f enters the world (its only film's
+// strip, else the world page); #/p/<world>/f/<film>[/<step>[/<item>...]] a film's step (no step: its strip; a strip
+// selection is film/<job:jid | scene:sid>). The older addresses (text, refs, story, takes, timeline, editor, film)
+// are sent on to their new homes.
 
 import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, setThreadLookup, paintDiscussButtons } from "./ui.js";
 import { setRamifyStarter } from "./form.js";
+import { STEPS, STEP_LABELS, stepHref } from "./nav.js";
 import board, { newProject } from "./views/board.js";
 import film from "./views/film.js";
-import editor from "./views/editor.js";
+import world, { openFilmAdd } from "./views/world.js";
 import platform from "./views/platform.js";
-import story from "./views/story.js";
-import refs from "./views/refs.js";
-import takes from "./views/takes.js";
+import idea from "./views/idea.js";
+import script from "./views/script.js";
 import storyboard from "./views/storyboard.js";
-import timeline from "./views/timeline.js";
+import assets from "./views/assets.js";
+import shots from "./views/shots.js";
+import pick from "./views/pick.js";
+import cut from "./views/cut.js";
 import { mountPanel, PLATFORM_SPACE } from "./claude.js";
 import { loadFilm, layFilm, buildStrip } from "./filmstrip.js";
 
-const TABS = [
-  // #/p/<p>/film/<job:jid | scene:sid>: Film with that stretch selected (params ["film", key])
-  { id: "", label: "Film", view: film, focus: "the film" },
-  // #/p/<p>/editor/<scene or "project">/<part>: params [scene or "project", part]
-  { id: "editor", label: "Editor", view: editor, focus: "the editor" },
-  { id: "text", label: "Story", view: story, focus: "the story and script" },
-  { id: "refs", label: "References", view: refs, focus: "the references" },
-  { id: "story", label: "Storyboard", view: storyboard, focus: "the storyboard" },
-  { id: "takes", label: "Takes", view: takes, focus: "the takes" },
-  { id: "timeline", label: "Timeline", view: timeline, focus: "the timeline" },
-];
+// a film's pages: "" is its strip (Film); the rest are the steps in order
+const PAGES = {
+  "": { view: film, focus: "the strip" },
+  idea: { view: idea, focus: "the idea" },
+  script: { view: script, focus: "the script and its spoken lines" },
+  storyboard: { view: storyboard, focus: "the storyboard" },
+  assets: { view: assets, focus: "the assets" },
+  shots: { view: shots, focus: "the shots" },
+  pick: { view: pick, focus: "the takes to pick from" },
+  cut: { view: cut, focus: "the cut" },
+};
 const DOCK_KEY = "film-desk.dock";
 const POLL_MS = 5000;
 
@@ -42,35 +50,45 @@ const narrow = window.matchMedia("(max-width: 1099px)");
 
 const state = {
   health: null,
-  projects: null, // the last GET /api/projects answer
-  project: null, // the open project's name
-  data: null, // the last GET /api/projects/<p> answer
-  tab: "",
+  projects: null, // the last GET /api/projects answer (the worlds)
+  project: null, // the open world's folder name
+  film: null, // the open film's id; null on the world page
+  data: null, // the last GET /api/projects/<p>[?film=] answer
+  tab: "", // a key of PAGES, "world", "platform" or "board"
   params: [],
   view: null, // the mounted view module
   focus: null,
-  run: false, // a paid take is going for the open project (from the rev poll)
+  run: false, // a paid take is going for the open world (from the rev poll)
 };
 let panel = null;
 let routeSeq = 0;
 let polling = false;
-// The open project's discussions: one GET /threads answer, refreshed on project load and after each turn.
+// The open world's discussions: one GET /threads answer, refreshed on load and after each turn.
 const threads = { project: null, list: [], byKey: new Map(), seq: 0 };
 
 // ----------------------------------------------------------------------------- routes
-function parseHash() {
-  let parts;
+function hashParts() {
   try {
-    parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+    return location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   } catch {
-    parts = [];
+    return [];
   }
-  if (parts[0] === "platform") return { project: null, tab: "platform", params: [] };
-  if (parts[0] !== "p" || !parts[1]) return { project: null, tab: "", params: [] };
-  if (parts[2] === "film") return { project: parts[1], tab: "", params: parts.slice(2) };
-  const tab = TABS.some((t) => t.id && t.id === parts[2]) ? parts[2] : "";
-  // an address naming a tab this desk does not have goes to the project's Film address
-  return { project: parts[1], tab, params: parts.slice(tab ? 3 : 2), unknownTab: !tab && parts.length > 2 };
+}
+
+/** The address as {project, film, tab, params}; an older or partial address comes back as {project, legacy}. */
+function parseHash() {
+  const parts = hashParts();
+  if (parts[0] === "platform") return { project: null, film: null, tab: "platform", params: [] };
+  if (parts[0] !== "p" || !parts[1]) return { project: null, film: null, tab: "board", params: [] };
+  const project = parts[1];
+  if (parts.length === 2) return { project, film: null, tab: "world", params: [] };
+  if (parts[2] !== "f") return { project, legacy: { tab: parts[2], params: parts.slice(3) } };
+  if (!parts[3]) return { project, legacy: { tab: "enter", params: [] } };
+  const step = parts[4] || "";
+  // film/<key>: the strip with a stretch selected; params keep the old shape ["film", key]
+  if (step === "film") return { project, film: parts[3], tab: "", params: parts.slice(4) };
+  if (step && !STEPS.includes(step)) return { project, legacy: { tab: "unknown", params: [], film: parts[3] } };
+  return { project, film: parts[3], tab: step, params: parts.slice(5) };
 }
 
 function navigate(hash) {
@@ -78,15 +96,66 @@ function navigate(hash) {
   else location.hash = hash;
 }
 
-function projectHash(name, tab = "") {
-  return `#/p/${encodeURIComponent(name)}${tab ? "/" + tab : ""}`;
+/** Where an older address lands now, read against the world's films. */
+async function legacyTarget(project, { tab, params, film: named }) {
+  const W = await api.project(project);
+  const films = Array.isArray(W.films) ? W.films : [];
+  const known = (fid) => films.some((f) => f.id === fid);
+  const ofScene = (sid) => (films.find((f) => Array.isArray(f.scenes) && f.scenes.includes(sid)) || {}).id || null;
+  const ofJob = (jid) => {
+    const sc = (W.scenes || []).find((s) => Array.isArray(s.jobs) && s.jobs.some((j) => j.id === jid));
+    return sc ? sc.film || ofScene(sc.id) : null;
+  };
+  // no film in the item: the film open now in this world, else its only film, else the world page
+  const here = state.project === project && known(state.film) ? state.film : named && known(named) ? named : films.length === 1 ? films[0].id : null;
+  const fallback = (step) => stepHref(project, here, step);
+  const enc = encodeURIComponent;
+  switch (tab) {
+    case "enter":
+      return films.length === 1 ? stepHref(project, films[0].id) : stepHref(project, null);
+    case "film": {
+      const key = params[0] || "";
+      const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+      const fid = kind === "scene" ? ofScene(id) : kind === "job" ? ofJob(id) : null;
+      return fid ? stepHref(project, fid, "film", key) : fallback("");
+    }
+    case "text":
+      return fallback("idea");
+    case "refs":
+      return fallback("assets");
+    case "story": {
+      const fid = params[0] ? ofScene(params[0]) : null;
+      return fid ? stepHref(project, fid, "storyboard", params[0]) + (params[1] ? `/${enc(params[1])}` : "") : fallback("storyboard");
+    }
+    case "takes": {
+      const fid = params[0] ? ofJob(params[0]) : null;
+      if (!fid) return fallback("shots");
+      return params[1] ? `${stepHref(project, fid, "pick", params[0])}/${enc(params[1])}` : stepHref(project, fid, "shots", params[0]);
+    }
+    case "timeline": {
+      const fid = params[0] ? ofScene(params[0]) : null;
+      return fid ? stepHref(project, fid, "cut", params[0]) : fallback("cut");
+    }
+    default: // editor, an unknown step or page: the film's strip
+      return fallback("");
+  }
+}
+
+/** The open film's facts from the project read (film_facts), or null. */
+function filmFacts(d = state.data, fid = state.film) {
+  return d && Array.isArray(d.films) && fid ? d.films.find((f) => f.id === fid) || null : null;
 }
 
 function ctx() {
+  const p = state.params;
+  const onFilmPage = state.project && state.film;
   return {
     project: state.project,
-    params: state.params,
-    head: state.tab === "" && state.project ? els.head : null,
+    film: onFilmPage ? state.film : null,
+    step: onFilmPage ? state.tab || "film" : null,
+    item: onFilmPage && state.tab && p.length ? p.join("/") : null,
+    params: p,
+    head: state.tab === "" && onFilmPage ? els.head : null,
     runChanged: state.runChanged,
     data: state.data,
     health: state.health,
@@ -104,7 +173,7 @@ function ctx() {
   };
 }
 
-/** The open project's threads, newest first, as GET /threads lists them ([] before they load). */
+/** The open world's threads, newest first, as GET /threads lists them ([] before they load). */
 function threadList() {
   return threads.project === state.project ? threads.list : [];
 }
@@ -139,16 +208,31 @@ async function refreshThreads() {
   if (panel) panel.threadsChanged();
 }
 
+function moduleOf(r) {
+  if (r.tab === "platform") return platform;
+  if (r.tab === "board") return board;
+  if (r.tab === "world") return world;
+  return PAGES[r.tab].view;
+}
+
 async function route() {
   const seq = ++routeSeq;
   closeOverlays(); // an open dialog belongs to the page it was opened on: leaving cancels it
   const r = parseHash();
-  if (r.unknownTab) {
-    location.replace(projectHash(r.project)); // the hashchange routes again
+  if (r.legacy) {
+    let to;
+    try {
+      to = await legacyTarget(r.project, r.legacy);
+    } catch (e) {
+      toast(errorText(e), "error");
+      to = "#/";
+    }
+    if (seq === routeSeq) location.replace(to); // the hashchange routes again
     return;
   }
   const projectChanged = r.project !== state.project;
-  const module = r.project ? TABS.find((t) => t.id === r.tab).view : r.tab === "platform" ? platform : board;
+  const filmChanged = r.film !== state.film;
+  const module = moduleOf(r);
 
   // the director moved: a turn's Follow stands down for the rest of that turn
   if (location.hash !== follow.hash) follow.userNav++;
@@ -161,27 +245,33 @@ async function route() {
   }
   if (projectChanged) {
     state.project = r.project;
+    state.film = null;
     state.data = null;
     state.run = false;
     panel.setProject(space);
-    refreshThreads().catch(() => {}); // the lookups answer only for the open project, so old counts never show
-    if (r.project) {
-      try {
-        state.data = await api.project(r.project);
-        panel.retitle();
-      } catch (e) {
-        toast(errorText(e), "error");
-        if (seq === routeSeq) navigate("#/");
-        return;
-      }
+    refreshThreads().catch(() => {}); // the lookups answer only for the open world, so old counts never show
+  }
+  if (r.project && (projectChanged || filmChanged || !state.data)) {
+    let data;
+    try {
+      data = await api.project(r.project, r.film);
+    } catch (e) {
       if (seq !== routeSeq) return;
+      toast(errorText(e), "error");
+      // an unknown film: its world's page (which goes on to the worlds if the world is unknown too)
+      navigate(r.film ? stepHref(r.project, null) : "#/");
+      return;
     }
+    if (seq !== routeSeq) return;
+    state.film = r.film;
+    state.data = data;
+    panel.retitle();
   }
   state.tab = r.tab;
   state.params = r.params;
   renderTop();
 
-  if (projectChanged || module !== state.view) {
+  if (projectChanged || filmChanged || module !== state.view) {
     if (state.view && state.view.unmount) state.view.unmount();
     state.view = module;
     stopHead();
@@ -218,15 +308,28 @@ async function updateView() {
   }
 }
 
-function defaultFocus() {
-  if (!state.project) return null;
-  const tab = TABS.find((t) => t.id === state.tab);
-  return { view: tab.id || "film", label: `${tab.focus} of ${state.data ? state.data.title : state.project}` };
+function worldTitle() {
+  const d = state.data;
+  return d ? d.title || d.name : state.project;
 }
 
+function defaultFocus() {
+  if (!state.project) return null;
+  if (!state.film) return { view: "world", label: `the world ${worldTitle()}: its films, settings and assets` };
+  const page = PAGES[state.tab];
+  return { view: state.tab || "film", label: page.focus };
+}
+
+/** What Claude is told the director is looking at; the film is named in every label on a film's page. */
 function setFocus(focus) {
-  state.focus = focus;
-  if (panel) panel.setFocus(focus);
+  let f = focus;
+  const ff = filmFacts();
+  if (f && ff && typeof f.label === "string") {
+    const step = state.tab ? STEP_LABELS[state.tab] : "Film";
+    f = { ...f, label: `${f.label}, on the ${step} step of the film ${ff.title || ff.id} (${ff.id}) in ${worldTitle()}` };
+  }
+  state.focus = f;
+  if (panel) panel.setFocus(f);
 }
 
 /** The general conversation, in Do mode: prefill `text`, or send it at once with {send: true}. */
@@ -254,12 +357,13 @@ async function refreshProjects() {
   return state.projects;
 }
 
-/** Refetch the open project and redraw the shell around the view. Views call this after any write. */
+/** Refetch the open world (or film) and redraw the shell around the view. Views call this after any write. */
 async function refreshProject() {
   const name = state.project;
+  const fid = state.film;
   if (!name) return null;
-  const data = await api.project(name);
-  if (name !== state.project) return data;
+  const data = await api.project(name, fid);
+  if (name !== state.project || fid !== state.film) return data;
   state.data = data;
   if (panel) panel.retitle();
   renderTop();
@@ -269,8 +373,8 @@ async function refreshProject() {
 }
 
 /**
- * After a write from a form: refetch the project and update the open view. refreshProject alone takes the new rev, so
- * the poll would never see the change and the view would keep its old answer.
+ * After a write from a form: refetch and update the open view. refreshProject alone takes the new rev, so the poll
+ * would never see the change and the view would keep its old answer.
  */
 async function refreshAll() {
   const data = await refreshProject();
@@ -345,7 +449,7 @@ function followTo(link, mark) {
   return true;
 }
 
-/** A turn changed the model: reread the project and update the open view (at most every 800 ms). */
+/** A turn changed the model: reread the world and update the open view (at most every 800 ms). */
 function changed() {
   if (changedTimer) return;
   changedTimer = setTimeout(() => {
@@ -357,7 +461,7 @@ function changed() {
 
 /** A ramifications review in an item's discussion; resolves "started" or why it did not start. */
 function ramify(item, label, opts = {}) {
-  if (!state.project) return "There is no project open.";
+  if (!state.project) return "There is no world open.";
   return panel.ramify(item, label, opts);
 }
 
@@ -374,27 +478,18 @@ function toolLines() {
   return h("div", { class: "top-tools", attrs: { "aria-label": "What each tool is wired to" } }, out);
 }
 
-/** The project menu: every project with its step line, then All projects and New project. */
-function projectMenu() {
-  const list = (state.projects && state.projects.projects) || [];
-  const d = state.data;
-  const label = state.project ? (d ? d.title || d.name : state.project) : state.tab === "platform" ? "Platform" : "All projects";
+const topMenus = []; // the open menus close on a press anywhere outside them (one listener, set in start)
+
+/** A menu in the top bar: a summary that names what is open, then its items (links and buttons). */
+function topMenu(label, ariaLabel, items, { title = "" } = {}) {
   const menu = h("details", { class: "top-menu" });
-  const summary = h("summary", { title: d && d.format_line ? d.format_line : "", attrs: { "aria-label": `${label}: choose a project` } }, label);
+  const summary = h("summary", { title, attrs: { "aria-label": ariaLabel } }, label);
   const close = (focus) => { menu.open = false; if (focus) summary.focus(); };
-  const items = [
-    ...list.map((p) => h("a", { class: `top-menu-item${p.name === state.project ? " on" : ""}`, href: projectHash(p.name), title: p.format_line || p.name, on: { click: () => close(false) } },
-      h("span", {}, p.title || p.name, p.waiting ? h("span", { class: "wait" }, `  ${p.waiting} ${p.waiting === 1 ? "waits" : "wait"}`) : null),
-      h("span", { class: "sub" }, p.error ? "ledger problem" : p.next && p.next.step ? fmt.step(p.next.step) : "every step done"))),
-    list.length ? h("div", { class: "top-menu-rule" }) : null,
-    h("a", { class: `top-menu-item${!state.project && state.tab !== "platform" ? " on" : ""}`, href: "#/", on: { click: () => close(false) } }, "All projects"),
-    h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: () => { close(false); newProject(ctx()); } } }, "New project"),
-    h("div", { class: "top-menu-rule" }),
-    toolLines(),
-  ];
-  add(menu, summary, h("div", { class: "top-menu-list", attrs: { role: "menu" } }, items));
+  const list = h("div", { class: "top-menu-list", attrs: { role: "menu" } }, items(() => close(false)));
+  add(menu, summary, list);
   menu.addEventListener("toggle", () => {
     if (menu.open) {
+      for (const other of topMenus) if (other !== menu) other.open = false;
       const first = menu.querySelector(".top-menu-item.on") || menu.querySelector(".top-menu-item");
       if (first) first.focus();
     }
@@ -413,17 +508,82 @@ function projectMenu() {
     e.preventDefault();
     all[to].focus();
   });
-  topMenu = menu;
+  topMenus.push(menu);
   return menu;
 }
 
+/** The world menu: every world with its step line, then All worlds and New world. */
+function worldMenu() {
+  const list = (state.projects && state.projects.projects) || [];
+  const d = state.project ? state.data : null;
+  const label = state.project ? worldTitle() : state.tab === "platform" ? "Platform" : "All worlds";
+  return topMenu(label, `${label}: choose a world`, (close) => [
+    ...list.map((p) => h("a", { class: `top-menu-item${p.name === state.project ? " on" : ""}`, href: `#/p/${encodeURIComponent(p.name)}/f`, title: p.format_line || p.name, on: { click: close } },
+      h("span", {}, p.title || p.name, p.waiting ? h("span", { class: "wait" }, `  ${p.waiting} ${p.waiting === 1 ? "waits" : "wait"}`) : null),
+      h("span", { class: "sub" }, p.error ? "ledger problem" : `${p.scenes ?? 0} ${p.scenes === 1 ? "scene" : "scenes"}, ${fmt.money(p.spend_usd)} spent`))),
+    list.length ? h("div", { class: "top-menu-rule" }) : null,
+    h("a", { class: `top-menu-item${state.tab === "board" ? " on" : ""}`, href: "#/", on: { click: close } }, "All worlds"),
+    h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: () => { close(); newProject(ctx()); } } }, "New world"),
+    h("div", { class: "top-menu-rule" }),
+    toolLines(),
+  ], { title: d && d.format_line ? d.format_line : "" });
+}
+
+/** The film menu: the world's films in order, with their step and what waits, then All films and New film. */
+function filmMenu() {
+  const d = state.data;
+  const films = (d && Array.isArray(d.films) ? [...d.films] : []).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const ff = filmFacts();
+  const label = ff ? ff.title || ff.id : "All films";
+  return topMenu(label, `${label}: choose a film`, (close) => [
+    ...films.map((f) => h("a", { class: `top-menu-item${f.id === state.film ? " on" : ""}`, href: stepHref(state.project, f.id), on: { click: close } },
+      h("span", {}, f.title || f.id, f.waiting ? h("span", { class: "wait" }, `  ${f.waiting} ${f.waiting === 1 ? "waits" : "wait"}`) : null),
+      h("span", { class: "sub" }, [f.step ? fmt.step(f.step) : "", f.planned_s ? `${f.planned_s} s planned` : ""].filter(Boolean).join(" · ")))),
+    films.length ? h("div", { class: "top-menu-rule" }) : null,
+    h("a", { class: `top-menu-item${!state.film ? " on" : ""}`, href: stepHref(state.project, null), on: { click: close } }, "All films"),
+    h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: () => { close(); openFilmAdd(ctx()); } } }, "New film"),
+  ]);
+}
+
+// skipped: the film went past this step without a version of it; it blocks nothing
+const STATE_WORDS = { done: "done", current: "current step", ahead: "", skipped: "none yet" };
+const STATE_MARKS = ["done", "current", "skipped"];
+
+/** The steps of the open film: each one's state from the project read (done, current, skipped, waiting on the director). */
+function stepNav() {
+  const d = state.data;
+  const fid = state.film;
+  const byKey = new Map((d && Array.isArray(d.steps) ? d.steps : []).map((s) => [s.key, s]));
+  const ff = filmFacts();
+  const link = (key) => {
+    const st = key === "film" ? null : (byKey.get(key) || {}).films;
+    const mine = st && st[fid] ? st[fid] : null;
+    const waiting = key === "film" ? (ff && ff.waiting) || 0 : (mine && mine.waiting) || 0;
+    const s = mine ? mine.state : null;
+    const here = (key === "film" ? "" : key) === state.tab;
+    const words = [STEP_LABELS[key], s ? STATE_WORDS[s] : "", waiting ? `${waiting} waiting on you` : ""].filter(Boolean);
+    return h("a", {
+      class: `top-step${s ? ` ${s}` : ""}`,
+      href: stepHref(state.project, fid, key === "film" ? "" : key),
+      title: words.join(", "),
+      attrs: { "aria-label": words.join(", "), ...(here ? { "aria-current": "page" } : {}) },
+    },
+    STATE_MARKS.includes(s) ? h("span", { class: `top-step-mark ${s}`, attrs: { "aria-hidden": "true" } }) : null,
+    STEP_LABELS[key],
+    waiting ? h("span", { class: "top-step-wait", attrs: { "aria-hidden": "true" } }, String(waiting)) : null);
+  };
+  return h("nav", { class: "top-nav", attrs: { "aria-label": "Steps of the film" } }, ["film", ...STEPS].map(link));
+}
+
 let dockToggle = null;
-let topMenu = null; // the open project menu closes on a press anywhere outside it (one listener, set in start)
 
 function renderTop() {
+  topMenus.length = 0;
   clear(els.top);
   const d = state.project ? state.data : null;
-  const spent = d ? d.spend.takes_usd + d.spend.costs_usd : 0;
+  const ff = filmFacts();
+  const spent = ff && ff.spend ? ff.spend.total : d && d.spend ? d.spend.takes_usd + d.spend.costs_usd : 0;
+  const unpriced = ff && ff.spend ? ff.spend.unpriced : d && d.spend ? d.spend.unpriced : 0;
   const space = state.project || state.tab === "platform";
   const open = narrow.matches ? document.body.classList.contains("sheet-open") : !document.body.classList.contains("dock-closed");
   dockToggle = space ? button(narrow.matches ? "Claude" : open ? "Hide Claude" : "Claude", { kind: "ghost small", onClick: () => setDock(!open) }) : null;
@@ -432,14 +592,17 @@ function renderTop() {
     dockToggle.setAttribute("aria-controls", "dock");
   }
   add(els.top,
-    projectMenu(),
-    d ? h("nav", { class: "top-nav", attrs: { "aria-label": "Views of the project" } }, TABS.map((t) =>
-      h("a", { href: projectHash(d.name, t.id), attrs: t.id === state.tab ? { "aria-current": "page" } : {} }, t.label))) : null,
+    h("span", { class: "top-brand" }, "barsheet"),
+    h("div", { class: "top-where" },
+      worldMenu(),
+      d ? [h("span", { class: "top-sep", attrs: { "aria-hidden": "true" } }, "/"), filmMenu()] : null),
+    d && state.film ? stepNav() : null,
     h("div", { class: "top-right" },
-      d && state.run ? h("a", { class: "top-running", href: projectHash(d.name, "takes") }, "a take is rendering") : null,
-      d ? h("span", { class: "top-spend", title: d.spend.unpriced ? `${d.spend.unpriced} ${d.spend.unpriced === 1 ? "take" : "takes"} not priced` : "" }, h("b", {}, fmt.money(spent)), " spent") : null,
+      d && state.run ? h("a", { class: "top-running", href: stepHref(d.name, state.film, state.film ? "shots" : "") }, "a take is rendering") : null,
+      d ? h("span", { class: "top-spend", title: unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced` : "" },
+        h("b", {}, fmt.money(spent)), ff ? " spent on this film" : " spent in this world") : null,
       toolLines(),
-      h("a", { class: "top-platform", href: "#/platform", attrs: state.tab === "platform" && !state.project ? { "aria-current": "page" } : {} }, "Platform"),
+      h("a", { class: "top-platform", href: "#/platform", attrs: state.tab === "platform" ? { "aria-current": "page" } : {} }, "Platform"),
       dockToggle));
 }
 
@@ -452,11 +615,12 @@ function stopHead() {
   headStrip = null;
 }
 
-/** The slim strip under the top bar on every project view but Film (Film draws its statement and the big strip). */
+/** The slim strip under the top bar on every step of a film but Film (Film draws its statement and the big strip). */
 async function renderHead(fresh = false) {
   const name = state.project;
-  if (!name || state.tab === "" || !state.data) {
-    if (!name) {
+  const fid = state.film;
+  if (!name || !fid || state.tab === "" || !state.data) {
+    if (!name || !fid) {
       stopHead();
       clear(els.head);
     }
@@ -465,22 +629,22 @@ async function renderHead(fresh = false) {
   const mine = ++headSeq;
   let F;
   try {
-    F = await loadFilm(name, state.data, { fresh });
+    F = await loadFilm(name, state.data, { fresh, film: fid });
   } catch {
     return;
   }
-  if (mine !== headSeq || name !== state.project || state.tab === "") return;
+  if (mine !== headSeq || name !== state.project || fid !== state.film || state.tab === "") return;
   const tab = state.tab;
   const p = state.params;
-  const selected = tab === "takes" && p[0] ? `job:${p[0]}` : tab === "story" && p[0] ? `scene:${p[0]}` : null;
+  const selected = (tab === "shots" || tab === "pick") && p[0] ? `job:${p[0]}` : (tab === "storyboard" || tab === "cut") && p[0] ? `scene:${p[0]}` : null;
   stopHead();
   headStrip = buildStrip(layFilm(F), {
     slim: true,
     selected,
     onPick: (st) => {
-      if (state.tab === "story") navigate(`${projectHash(name, "story")}/${encodeURIComponent(st.sid)}`);
-      else if (state.tab === "takes" && st.kind === "job") navigate(`${projectHash(name, "takes")}/${encodeURIComponent(st.job.id)}`);
-      else navigate(`${projectHash(name)}/film/${encodeURIComponent(st.select)}`);
+      if (state.tab === "storyboard" || state.tab === "cut") navigate(stepHref(name, fid, state.tab, st.sid));
+      else if ((state.tab === "shots" || state.tab === "pick") && st.kind === "job") navigate(stepHref(name, fid, state.tab, st.job.id));
+      else navigate(stepHref(name, fid, "film", st.select));
     },
   });
   clear(els.head).appendChild(headStrip.el);
@@ -631,7 +795,9 @@ async function start() {
     setDock(false);
   });
   narrow.addEventListener("change", () => renderTop());
-  document.addEventListener("mousedown", (e) => { if (topMenu && topMenu.open && !topMenu.contains(e.target)) topMenu.open = false; });
+  document.addEventListener("mousedown", (e) => {
+    for (const m of topMenus) if (m.open && !m.contains(e.target)) m.open = false;
+  });
   try {
     await refreshProjects();
   } catch (e) {

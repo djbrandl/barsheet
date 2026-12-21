@@ -1,4 +1,4 @@
-"""A stand-in for pipelines/film/tools/seedance_http.py in the Film Desk's tests. It never touches the network.
+"""A stand-in for pipelines/film/tools/seedance_http.py in the desk's tests. It never touches the network.
 
     python tests/fake_seedance_runner.py <job folder>                 # dry run
     python tests/fake_seedance_runner.py <job folder> --go            # "paid": writes take_N.json, take_N.mp4, registers
@@ -72,7 +72,7 @@ def main() -> None:
     mode = os.environ.get("FAKE_RUNNER_MODE", "ok")
     wait = float(os.environ.get("FAKE_RUNNER_SECONDS", "2"))
     if args.go and os.environ.get("FILM_DESK_PANEL"):
-        sys.exit("refused: a paid run cannot be started from the Film Desk's Claude panel. The director starts it.")
+        sys.exit("refused: a paid run cannot be started from the desk's Claude panel. The director starts it.")
     job_dir = Path(args.job).resolve()
     job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
     usd = price(job)

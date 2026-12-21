@@ -1,4 +1,4 @@
-// Film Desk: every call the page makes to its own server. Errors arrive as ApiError with a message safe to show.
+// barsheet: every call the page makes to its own server. Errors arrive as ApiError with a message safe to show.
 
 export class ApiError extends Error {
   constructor(message, status, lines) {
@@ -8,6 +8,8 @@ export class ApiError extends Error {
     this.lines = lines; // a tool's own refusal lines, when the server sent them
   }
 }
+
+import { filmQuery } from "./nav.js";
 
 const GENERIC = "The desk could not do that. The server log has the reason.";
 
@@ -54,10 +56,11 @@ export const api = {
   health: () => request("GET", "/api/health"),
   projects: () => request("GET", "/api/projects"),
   createProject: (body) => request("POST", "/api/projects", body),
-  project: (p) => request("GET", pUrl(p)),
+  /** The world, or with `film` that film's scenes, waiting and next step. */
+  project: (p, film) => request("GET", pUrl(p, filmQuery(film))),
   rev: (p) => request("GET", pUrl(p, "/rev")),
-  refs: (p) => request("GET", pUrl(p, "/refs")),
-  takes: (p) => request("GET", pUrl(p, "/takes")),
+  refs: (p, film) => request("GET", pUrl(p, "/refs" + filmQuery(film))),
+  takes: (p, film) => request("GET", pUrl(p, "/takes" + filmQuery(film))),
   files: (p, rel) => request("GET", pUrl(p, "/files?" + query({ path: rel }))),
   /** `url` is a file's `text_url`. */
   text: (url) => request("GET", url),
@@ -71,8 +74,8 @@ export const api = {
   takeCap: (p, body) => request("POST", pUrl(p, "/takes/cap"), body),
   check: (p, body) => request("POST", pUrl(p, "/check"), body),
 
-  storyboard: (p) => request("GET", pUrl(p, "/storyboard")),
-  timeline: (p, scene) => request("GET", pUrl(p, "/timeline?" + query({ scene }))),
+  storyboard: (p, film) => request("GET", pUrl(p, "/storyboard" + filmQuery(film))),
+  timeline: (p, scene, film) => request("GET", pUrl(p, "/timeline?" + query({ scene, film }))),
   /** body: {scope, text, t?}; scope = a scene, shot or job id. */
   note: (p, body) => request("POST", pUrl(p, "/note"), body),
   /** body: {shot, file}; file = a project-relative image path. */
@@ -118,9 +121,13 @@ export const api = {
   /** body: {op, ...args, ramify?} -> {ok, lines, rev, change: {id, item, fields, ramify}, affected}. */
   set: (p, body) => request("POST", pUrl(p, "/set"), body),
   /** Everything a form needs, and the vocabularies: {scenes, cast, locations, library, learnings, flags, reports, vocab}. */
-  model: (p) => request("GET", pUrl(p, "/model")),
-  /** {story: {versions, current, text}, script: {...}} */
-  story: (p) => request("GET", pUrl(p, "/story")),
+  model: (p, film) => request("GET", pUrl(p, "/model" + filmQuery(film))),
+  /** The world's assets, their states and the readiness by shot (for a film with `film`). */
+  assets: (p, film) => request("GET", pUrl(p, "/assets" + filmQuery(film))),
+  /** {symptoms: [{key, label, step, first}]} */
+  symptoms: () => request("GET", "/api/symptoms"),
+  /** {film, scope, story: {versions, current, text}, script: {...}, song: {...}} */
+  story: (p, film) => request("GET", pUrl(p, "/story" + filmQuery(film))),
   /** One job: {job, scene, package, problems, package_error, written, prompt, refs, takes}. */
   job: (p, id) => request("GET", pUrl(p, "/job?" + query({ id }))),
   /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */
@@ -140,8 +147,6 @@ export const api = {
   /** -> {key, kind, id, label, exists, turns, earlier, proposal, contracts}. */
   thread: (p, key) => request("GET", pUrl(p, "/thread?" + query({ key }))),
   threadReset: (p, key) => request("POST", pUrl(p, "/thread/reset"), { key }),
-  /** The editor grid: {project, parts, project_cells, scenes}. */
-  editor: (p) => request("GET", pUrl(p, "/editor")),
   /** "Do not apply" a waiting proposal. No Claude run: the server answers {ok: true} as plain JSON. */
   claudeDecline: (p, thread) => request("POST", "/api/claude", { project: p, thread, mode: "decline", message: "Do not apply the proposed change." }),
 

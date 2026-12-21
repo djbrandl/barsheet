@@ -1,4 +1,4 @@
-/* Film Desk: the storyboard (classes prefixed sb-). Tokens come from base.css. Pictures sit on neutral grey; colour is state only. */
+/* barsheet: the storyboard (classes prefixed sb-). Tokens come from base.css. Pictures sit on neutral grey; colour is state only. */
 
 .sb { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 .sb-hidden { display: none; }
@@ -103,3 +103,9 @@ button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
 
 @media (max-width: 760px) { .sb-beat { grid-template-columns: 28px minmax(0, 1fr); } .sb-beat-shots { grid-column: 2; justify-content: flex-start; } }
 .sb-picbtn { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+
+/* ---------------------------------------------------------------- the Idea and Script steps (st-*; columns in forms.css) */
+.st-page { display: flex; flex-direction: column; gap: 28px; min-width: 0; }
+.st-lines { display: flex; flex-direction: column; gap: 4px; padding-top: 16px; border-top: 1px solid var(--line); min-width: 0; }
+.st-lines > .st-title { margin-bottom: 8px; }
+.st-lines > .section:last-child { margin-bottom: 0; }

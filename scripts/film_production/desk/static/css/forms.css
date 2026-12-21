@@ -1,4 +1,4 @@
-/* Film Desk: the shared field form (form.js), the item forms (forms.js), the package and report panels (panels.js),
+/* barsheet desk: the shared field form (form.js), the item forms (forms.js), the package and report panels (panels.js),
    the Story tab, the Platform screen and Film's flags and learnings. */
 
 /* ---- the field form ---- */
@@ -107,3 +107,9 @@
 .fm-savedlist { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .fm-refusal { display: flex; flex-direction: column; gap: 4px; }
 .rn-mark { color: var(--you); }
+
+/* a lock's earlier words and its state changes */
+.fm-history { display: flex; flex-direction: column; gap: 6px; }
+.fm-histlist { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; }
+.fm-histlist li { padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.fm-histtext { white-space: pre-wrap; overflow-wrap: anywhere; }

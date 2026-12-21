@@ -1,8 +1,8 @@
 # The stage ladder: per stage, what goes in, the work, the files that come out, the gate, the audit, the fp commands
 
 Order: **setup -> beats -> plan -> inspiration images (stills) -> pre-vis (full track only) -> blockout -> look refs ->
-prompt -> take -> final**. These are the tools under the director's six steps (`pipelines/film/overview.md`): premise = stages 1-2,
-inspiration images = 3, pre-vis = 4-5, character and location sheets locked = 6, seedance prompt = 7-9. The numbers here
+prompt -> take -> final**. These are the tools under the director's seven steps (`pipelines/film/overview.md`): storyboard = stages 1-3,
+assets = 4-6, shots = 7-8, pick = 9; idea and script come before the ladder and the cut after it. The numbers here
 are ladder positions; `fp status` prints the director's step numbers.
 Every stage ends with an `fp` command and a director verdict, and one stage is one turn; `fp next` says where the project
 stands. The ledger refuses to register a stage's version while an earlier rung of the scene's ladder is unmet; the only
@@ -33,12 +33,12 @@ other command runs from the repo root and spells the path out: `projects/<p>/...
 | a take review | `jobs/<jid>/review_N/` | `scripts/film_production/side_by_side.py` |
 | the take log: what changed per take and why it worked or failed (appended, never rewritten) | `takes/log.jsonl` | `scripts/film_production/takes.py` |
 | a reviewer's report on a take, video or picture (facts only; registered with `fp report`) | `reviews/<item>_<UTC stamp>.md`, its run log beside it | `scripts/film_production/review_run.py` |
-| a discussion with Claude about one item, kept by the Film Desk | `discussions/<kind>__<item>-<hash>.jsonl`; `project.jsonl` is the general one | the Film Desk (`pipelines/film/references/desk.md`) |
-| a paid take started from the desk: the runner's output, the run in progress, and the label and change of a take sent but not yet fetched | `takes/runs/<jid>_take<N>_<stamp>.log`; `going.json` with its kept `going.lock` beside it; `kept_<jid>_take<N>.json` (goes once the take is fetched) | the Film Desk (`pipelines/film/references/desk.md`) |
-| a local render, a review or a voice run started from the desk | `takes/runs/<jid>_local_<stamp>.log`, `review_<stamp>.log`, `<sid>_desk_voice_<stamp>.log`; `review.json`, `voice.json`, each with its kept `.lock` (the run in progress; a local render shares `going.json`) | the Film Desk |
+| a discussion with Claude about one item, kept by the desk | `discussions/<kind>__<item>-<hash>.jsonl`; `project.jsonl` is the general one | the desk (`pipelines/film/references/desk.md`) |
+| a paid take started from the desk: the runner's output, the run in progress, and the label and change of a take sent but not yet fetched | `takes/runs/<jid>_take<N>_<stamp>.log`; `going.json` with its kept `going.lock` beside it; `kept_<jid>_take<N>.json` (goes once the take is fetched) | the desk (`pipelines/film/references/desk.md`) |
+| a local render, a review or a voice run started from the desk | `takes/runs/<jid>_local_<stamp>.log`, `review_<stamp>.log`, `<sid>_desk_voice_<stamp>.log`; `review.json`, `voice.json`, each with its kept `.lock` (the run in progress; a local render shares `going.json`) | the desk |
 | a spoken line | `audio/voice/<sid>_<lNN>_<UTC stamp>.mp3` | `scripts/film_production/voice_run.py` |
-| the brief for music the director makes by hand | `story/song_vNNN.md` | the Film Desk, through `fp art <p> project song add` |
-| a shot's board pictures; a scene's placed sound (song, voice, effects) | `boards/<file>`, `audio/<file>` | the Film Desk, through `fp art <shot> board add` and `fp audio add` |
+| the brief for music the director makes by hand | `story/song_vNNN.md` | the desk, through `fp art <p> project song add` |
+| a shot's board pictures; a scene's placed sound (song, voice, effects) | `boards/<file>`, `audio/<file>` | the desk, through `fp art <shot> board add` and `fp audio add` |
 | the write locks of the ledger and the take log (kept, never deleted) | `production.json.lock`, `takes/log.jsonl.lock` | `fp.py`, `takes.py` |
 
 The job folder's name IS the ledger job id: the runners find the ledger by walking up from the job folder and register

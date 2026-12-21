@@ -1,4 +1,4 @@
-# Film step 3: pre-vis, then blockout
+# Assets: pre-vis, then blockout
 
 The pre-vis is for me to judge idea and rhythm (contact sheet, animatic). The blockout is the guide clip the video model copies. Blocks and cameras move; limbs are never keyed. An animatic is never handed to a video model.
 

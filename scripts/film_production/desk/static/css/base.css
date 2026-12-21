@@ -1,5 +1,5 @@
-/* Film Desk: tokens, shell and shared components. Views add their own files (library.css: lib-*, review.css: rev-*,
-   film.css: the Film screen and the strip).
+/* barsheet: tokens, shell and shared components. Views add their own files (library.css: lib-*, review.css: rev-*,
+   film.css: a film's strip, its home and the world page; story.css: the storyboard; timeline.css: the cut).
    The ground is true neutral (chroma 0): the director judges colour in takes on this screen. Colour only where it
    needs someone: amber (--you) = it waits on the director, filled; a hollow amber ring = worth a look, not blocking;
    cyan (--machine) = the machine is running something now; red (--stop) = refused, failed, or over a limit.
@@ -87,10 +87,23 @@ body.no-project #dock, body.dock-closed #dock { display: none; }
 .top-menu-item .wait { color: var(--you); font-weight: 600; }
 .top-menu-rule { height: 1px; background: var(--line); margin: 4px 0; }
 .top-menu-list .top-tools { padding: 6px 10px 2px; }
+.top-brand { font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
+.top-where { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.top-sep { color: var(--faint); }
+/* the steps of the film, in order: the page shown is underlined; done is a small tick, skipped (passed with no
+   version) a short dash, the current step a dot in ink,
+   a count in filled amber waits on the director; a step ahead is plain */
 .top-nav { display: flex; gap: 2px 16px; flex-wrap: wrap; }
-.top-nav a { padding: 11px 0 9px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+.top-nav a { display: inline-flex; align-items: center; gap: 6px; padding: 11px 0 9px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
 .top-nav a:hover { color: var(--text); }
 .top-nav a[aria-current="page"] { color: var(--text); font-weight: 600; border-bottom-color: var(--text); }
+.top-step.current { color: var(--text); }
+.top-step-mark { flex: none; display: inline-block; }
+.top-step-mark.current { width: 7px; height: 7px; border-radius: 50%; background: var(--text); }
+/* skipped: passed without a version; a short quiet dash, not a warning */
+.top-step-mark.skipped { width: 7px; height: 0; border-top: 1.5px solid var(--faint); }
+.top-step-mark.done { width: 5px; height: 9px; margin: 0 1px 3px; border: solid var(--faint); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.top-step-wait { font-size: 11px; line-height: 1; padding: 2px 5px; border-radius: 999px; background: var(--you); color: var(--you-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .top-right { margin-left: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; }
 .top-spend { color: var(--muted); white-space: nowrap; }
 .top-spend b { color: var(--text); font-weight: 600; }
@@ -251,7 +264,8 @@ audio { width: 100%; height: 32px; }
 /* a narrower bar: the tool lines move into the project menu */
 @media (max-width: 1279px) { .top-right .top-tools { display: none; } }
 @media (max-width: 1099px) {
-  .top-nav { order: 3; width: 100%; flex-wrap: nowrap; overflow-x: auto; }
+  .top-nav { order: 3; width: 100%; gap: 2px 14px; }
+  .top-brand { display: none; }
   #app, body.dock-closed #app { grid-template-columns: minmax(0, 1fr); }
   #dock { display: none; position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 92vw); z-index: 45; box-shadow: -16px 0 40px rgba(0, 0, 0, .6); }
   body.sheet-open:not(.no-project) #dock { display: flex; }
@@ -260,4 +274,4 @@ audio { width: 100%; height: 32px; }
 }
 .dot.superseded, .dot.retired { background: var(--grey); opacity: .55; }
 details > summary { transition: color var(--t) var(--ease); }
-.top-menu-item.btn { justify-content: flex-start; text-align: left; font-weight: 400; }
+.top-menu-item.btn { justify-content: flex-start; align-items: flex-start; text-align: left; font-weight: 400; }

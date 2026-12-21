@@ -1,4 +1,4 @@
-"""Tests for scripts/film_production/desk/server.py (the Film Desk backend).
+"""Tests for scripts/film_production/desk/server.py (the desk backend).
 
 Every test runs the server on a free port over a temp projects folder built with fp.py; nothing under projects/ is
 touched and the real `claude` is never started (a small fake program prints the stream-json lines instead).
@@ -308,7 +308,7 @@ def test_project_list_shows_film_projects_and_the_other_folders(desk):
     assert (a["title"], a["scenes"], a["waiting"], a["spend_usd"]) == ("Alpha Film", 1, 2, 1.5)
     assert a["takes"] == {"total": 2, "pending": 1, "approved": 0, "rejected": 1} and a["thumb"] is None
     assert a["next"]["where"] == "s01 stills" and a["next"]["waiting_on_director"] is True
-    assert "->" not in a["next"]["what"] and a["next"]["step"] == "step 2/6 inspiration images"
+    assert "->" not in a["next"]["what"] and a["next"]["step"] == "step 3/7 storyboard"
     assert {o["name"]: o["ledger"] for o in body["others"]} == {"plain": "none", "foreign": "other"}
 
 
@@ -1330,7 +1330,7 @@ def test_the_storyboard_falls_back_to_the_previs_contact_sheet_and_never_follows
 def test_timeline_has_the_cut_the_guide_the_animatic_jobs_audio_and_notes(desk, beta):
     status, t, _ = desk.get("/api/projects/beta/timeline")
     assert status == 200 and t == desk.get("/api/projects/beta/timeline?scene=s01")[1]
-    assert t["scene"] == {"id": "s01", "name": "Two passengers"} and t["scenes"] == [t["scene"]]
+    assert t["scene"] == {"id": "s01", "name": "Two passengers", "film": "f01"} and t["scenes"] == [t["scene"]]
     assert (t["fps"], t["aspect"], t["bar_s"], t["bpm"], t["meter"], t["length_s"]) == (24, "16:9", 1, 180, "3/4", 8)
     assert t["structure"] == [{"id": "D1", "title": "SITS", "part": "setup", "start_s": 0, "end_s": 4},
                               {"id": "D2", "title": "TURNS", "part": "turn", "start_s": 4, "end_s": 8}]
@@ -1364,7 +1364,7 @@ def test_timeline_without_a_plan_uses_the_ledger_and_the_film_length(desk):
     assert desk.get("/api/projects/nope/timeline")[0] == 404
     assert desk.post("/api/projects", {"name": "empty", "title": "Empty"})[0] == 201
     assert desk.get("/api/projects/empty/timeline")[0] == 404
-    assert desk.get("/api/projects/empty/storyboard")[1] == {"scenes": []}
+    assert desk.get("/api/projects/empty/storyboard")[1] == {"film": None, "scenes": []}
 
 
 def test_a_ladder_job_without_found_shots_is_left_out_and_the_length_follows_the_longest_job(desk, beta):
@@ -1502,6 +1502,18 @@ FAKE_RUNNER = REPO / "tests" / "fake_seedance_runner.py"
 SAME = {"Sec-Fetch-Site": "same-origin"}
 
 
+def waive(p: Path, jid: str, words: str) -> None:
+    """The director's waiver on final job `jid` as `fp job grade final --as-is` writes it: every rung the final gate
+    would fail on now (fp.final_unmet), so a fixture cannot name fewer than fp would."""
+    L = fp.Ledger(str(p)).load()
+    sc, jb = next((s, j) for s in L.data["scenes"] for j in s["jobs"] if j["id"] == jid)
+    unmet = [r for r, _ in fp.final_unmet(L, sc, jb)]
+    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
+    jb = next(j for s in led["scenes"] for j in s["jobs"] if j["id"] == jid)
+    jb["waiver"] = {"date": "2026-11-01T00:00:00Z", "unmet": unmet, "words": words}
+    (p / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+
+
 def edit_ledger_job(p: Path, jid: str, sha1: str | None = None, **fields) -> None:
     """Set fields on a job of alpha's ledger (None removes one); sha1 goes on the job's current prompt version."""
     led = json.loads((p / "production.json").read_text(encoding="utf-8"))
@@ -1533,8 +1545,8 @@ def run_desk(tmp_path, monkeypatch):
         "inputs": {"prompt_file": "prompt.txt", "duration": 5, "resolution": "480p", "reference_videos": ["clip.mp4"]}}))
     # j_a is final and passes the run gate: the director's waiver covers the unmet rungs, its prompt v1 is approved
     # with the file's own sha1
-    edit_ledger_job(d.alpha, "j_a", waiver={"date": "2026-11-01T00:00:00Z", "unmet": ["stills"], "words": "test"},
-                    sha1=fp.file_sha1(d.alpha / "jobs/j_a/prompt.txt"))
+    edit_ledger_job(d.alpha, "j_a", sha1=fp.file_sha1(d.alpha / "jobs/j_a/prompt.txt"))
+    waive(d.alpha, "j_a", "test")
     yield d
     t0 = time.time()
     while d.app.paid.busy() and time.time() - t0 < 30:   # let a runner finish before the temp folder goes
@@ -1630,7 +1642,7 @@ def test_a_providers_reply_kept_on_a_take_never_reaches_the_page(desk):
     rows = [json.loads(ln) for ln in logf.read_text(encoding="utf-8").splitlines() if ln.strip()]
     rows[-1]["error"] = f"HTTP 500 {marker}"
     logf.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    pages = ["", "/model", "/story", "/job?id=j_a", "/takes", "/timeline", "/timeline?scene=s01", "/editor",
+    pages = ["", "/model", "/story", "/job?id=j_a", "/takes", "/timeline", "/timeline?scene=s01", "/assets",
              "/storyboard", "/affected", "/refs", "/threads", "/run", "/takes/check-facts?job=j_a"]
     seen = {}
     for sub in pages:
@@ -1838,8 +1850,14 @@ def test_the_directors_acts_are_refused_while_a_turn_runs(claude_desk):
                                                         "grade": "final"}),
                            ("/api/projects/alpha/set", {"op": "job.grade", "scene": "s01", "id": "j_a",
                                                         "grade": "draft", "as_is": "my words"}),
+                           ("/api/projects/alpha/set", {"op": "job.grade", "scene": "s01", "id": "j_a",
+                                                        "grade": "draft"}),
+                           ("/api/projects/alpha/set", {"op": "job.grade", "scene": "s01", "id": "j_old",
+                                                        "grade": "final"}),
                            ("/api/projects/alpha/set", {"op": "job.add", "scene": "s01", "id": "j_f", "duration": 5,
                                                         "shots": ["sh010"], "grade": "final"}),
+                           ("/api/projects/alpha/set", {"op": "gate.finish", "fid": "f01", "state": "pass",
+                                                        "evidence": "notes.md"}),
                            *(("/api/projects/alpha/set", {"op": "learn.set", "id": "L001", "state": st})
                              for st in server.LEARN_STATES),
                            *(("/api/projects/alpha/set", {"op": "flag.set", "id": "F001", "state": st})
@@ -1854,6 +1872,23 @@ def test_the_directors_acts_are_refused_while_a_turn_runs(claude_desk):
             assert d.post("/api/projects/alpha/set", body, headers=SAME)[0] == 200, body
     finally:
         d.app.stop_claude("alpha")
+
+
+def test_a_turn_cannot_grade_a_final_draft_after_editing_its_prompt(claude_desk):
+    d = claude_desk
+    edit_ledger_job(d.alpha, "j_a", grade="final")
+    waive(d.alpha, "j_a", "run it")
+    d.app.start_claude("alpha", "sleep", None, "", {})
+    try:
+        touch(d.alpha / "jobs/j_a/prompt.txt", "A door opens. The turn rewrote this.\n")  # the turn's own file edit
+        body = {"op": "job.grade", "scene": "s01", "id": "j_a", "grade": "draft"}
+        assert d.post("/api/projects/alpha/set", body, headers=SAME)[:2] == (409, {"error": server.TURN_RUNNING})
+    finally:
+        d.app.stop_claude("alpha")
+    jb = d.ledger()["scenes"][0]["jobs"][0]
+    assert jb["grade"] == "final" and jb["waiver"]["words"] == "run it"
+    assert d.post("/api/projects/alpha/set", body, headers=SAME)[0] == 200      # the director, with no turn running
+    assert d.ledger()["scenes"][0]["jobs"][0]["grade"] == "draft"
 
 
 def test_a_field_op_missing_what_fp_needs_is_refused_in_one_plain_sentence(desk):
@@ -1907,7 +1942,7 @@ def test_the_routines_index_is_not_a_routine(tmp_path):
         d.close()
 
 
-# --------------------------------------------------------------------------- discussions (threads) and the editor
+# --------------------------------------------------------------------------- discussions (threads)
 SESSION = "11111111-2222-3333-4444-555555555555"
 
 
@@ -2024,7 +2059,7 @@ def test_each_mode_puts_its_line_and_the_items_context_and_contract_into_the_com
                        ("revise", server.MODE_LINES["revise"])):
         status, events = d.sse({"project": "beta", "message": "words", "thread": "take:j_b/2", "mode": mode})
         prompt = prompt_of(events)
-        assert prompt.startswith("You are answering inside the Film Desk app")
+        assert prompt.startswith("You are answering inside the desk app")
         assert "one item of the project: 'j_b take 2' (thread 'take:j_b/2')" in prompt
         assert "What the desk knows about it: take '2' of job 'j_b' in scene 's01'; prompt 'v1' 'approved'; " \
                "file 'jobs/j_b/take_2.mp4'; price 1.50 USD" in prompt
@@ -2208,80 +2243,9 @@ def test_threads_list_newest_first_with_counts_and_the_last_role(claude_desk, cb
     assert by["project"]["turns"] == 2 and by["project"]["id"] == "" and by["project"]["last_at"].endswith("Z")
 
 
-def test_editor_lays_out_parts_and_cells_for_every_scene(desk, beta):
-    status, e, _ = desk.get("/api/projects/beta/editor")
-    assert status == 200
-    assert e["project"]["name"] == "beta" and e["project"]["title"] == "Beta Film" and e["project"]["format"]["bpm"] == 180
-    assert [(p["id"], p["scope"]) for p in e["parts"]] == [
-        ("story", "project"), ("script", "project"), ("cast", "project"), ("locations", "project"), ("beats", "scene"),
-        ("plan", "scene"), ("refs", "scene"), ("stills", "scene"), ("previs", "scene"), ("blockout", "scene"),
-        ("jobs", "scene"), ("package", "scene"), ("takes", "scene"), ("sound", "scene")]
-    pc = e["project_cells"]
-    assert set(pc) == {"story", "script", "cast", "locations"}
-    assert (pc["story"]["state"], pc["story"]["summary"], pc["story"]["thread"]) == ("none", "not started", "story")
-    assert (pc["script"]["state"], pc["script"]["thread"]) == ("none", "script")
-    assert pc["cast"]["state"] == "none" and pc["cast"]["items"] == [] and pc["cast"]["link"] == "#/p/beta/refs"
-    (sc,) = e["scenes"]
-    assert (sc["id"], sc["name"], sc["order"], sc["length_s"], sc["track"]) == ("s01", "Two passengers", 1, 8, "full")
-    c = sc["cells"]
-    assert set(c) == {p["id"] for p in e["parts"] if p["scope"] == "scene"}
-    for pid, cell in c.items():
-        assert cell["link"].startswith("#/") and cell["thread"] and all(i["key"] and i["link"].startswith("#/")
-                                                                        for i in cell["items"]), pid
-    assert (c["beats"]["state"], c["beats"]["summary"], c["beats"]["version"], c["beats"]["count"]) == (
-        "approved", f"v1, approved {server.day(desk.ledger('beta')['scenes'][0]['artifacts']['beats']['versions'][0]['date'])}",
-        "v1", 1)
-    assert c["beats"]["thread"] == "rung:s01/beats" and c["beats"]["link"] == "#/p/beta/story/s01"
-    assert c["stills"]["state"] == "waiting" and c["stills"]["thumb"]["kind"] == "image"
-    assert c["previs"]["thumb"]["name"] == "contact_sheet_v001.png" and "thumb" not in c["blockout"]
-    assert (c["refs"]["state"], c["refs"]["summary"], c["refs"]["link"]) == ("none", "not started", "#/p/beta/refs")
-    plan = c["plan"]
-    assert plan["summary"].endswith(", 2 shots") and plan["state"] == "approved"
-    assert [(i["key"], i["label"], i["state"]) for i in plan["items"]] == [
-        ("shot:s01_sh010", "sh010", "waiting"), ("shot:s01_sh020", "sh020", "none")]
-    assert plan["items"][0]["thumb"]["name"] == "sh010_door.png" and plan["items"][0]["link"] == "#/p/beta/story/s01/s01_sh010"
-    assert (c["jobs"]["state"], c["jobs"]["summary"], c["jobs"]["thread"]) == ("approved", "1 job", "scene:s01")
-    assert c["jobs"]["items"] == [{"key": "job:j_b", "label": "j_b, prompt v1 approved", "state": "approved",
-                                   "link": "#/p/beta/takes/j_b",
-                                   "stale": desk.get("/api/projects/beta/affected")[1]["by_item"]["job:j_b"]["affected"],
-                                   "flags": 0}]
-    assert (c["takes"]["state"], c["takes"]["summary"], c["takes"]["count"]) == ("waiting", "4 takes", 4)
-    assert [(i["key"], i["state"]) for i in c["takes"]["items"]] == [
-        ("take:j_b/1", "waiting"), ("take:j_b/2", "approved"), ("take:j_b/3", "rejected"), ("take:j_b/4", "waiting")]
-    assert c["takes"]["items"][1]["label"] == "j_b take 2, approved, $1.50"
-    assert c["takes"]["items"][1]["link"] == "#/p/beta/takes/j_b/2"
-    assert (c["sound"]["state"], c["sound"]["summary"], c["sound"]["thread"]) == ("draft", "2 sounds", "timeline:s01")
-    assert [i["key"] for i in c["sound"]["items"]] == ["audio:s01/a01", "audio:s01/a02"]
-    assert "more" not in c["takes"]
-    for cell in (*pc.values(), *c.values()):
-        for item in cell["items"]:
-            assert desk.get("/api/projects/beta/thread?key=" + quote(item["key"], safe=""))[0] == 200, item["key"]
-        assert desk.get("/api/projects/beta/thread?key=" + quote(cell["thread"], safe=""))[0] == 200, cell["thread"]
-
-
-def test_editor_on_a_project_without_a_plan_and_with_a_story_file(desk):
-    ledger = desk.ledger()
-    ledger["bible"]["story"] = "notes.md"
-    sc = ledger["scenes"][0]
-    sc["jobs"][0]["takes"] = [dict(sc["jobs"][0]["takes"][1], n=n) for n in range(1, 46)]    # 45 rejected takes
-    (desk.alpha / "production.json").write_text(json.dumps(ledger), encoding="utf-8")
-    e = desk.get("/api/projects/alpha/editor")[1]
-    pc = e["project_cells"]
-    assert (pc["story"]["state"], pc["story"]["summary"], pc["story"]["thread"]) == ("draft", "notes.md", "ref:notes.md")
-    assert [(i["key"], i["label"]) for i in pc["cast"]["items"]] == [("cast:Bronson", "Bronson"), ("cast:Zed", "Zed")]
-    assert pc["cast"]["items"][0]["thumb"]["url"] == "/media/alpha/refs/bronson.png" and "thumb" not in pc["cast"]["items"][1]
-    assert pc["cast"]["summary"] == "2 cast members" and pc["locations"]["summary"] == "1 location"
-    assert pc["locations"]["items"][0]["key"] == "location:Hall"
-    (scene,) = e["scenes"]
-    c = scene["cells"]
-    assert scene["length_s"] is None and c["plan"]["items"] == [] and c["plan"]["summary"].startswith("v1, approved")
-    assert c["previs"]["state"] == "none" and c["previs"]["summary"] == "not started"
-    assert c["takes"]["state"] == "draft" and len(c["takes"]["items"]) == 40 and c["takes"]["more"] == 5
-    assert c["takes"]["count"] == 45 and c["sound"]["state"] == "none" and c["sound"]["items"] == []
-    assert desk.get("/api/projects/nope/editor")[0] == 404
-    assert desk.post("/api/projects", {"name": "empty", "title": "Empty"})[0] == 201
-    empty = desk.get("/api/projects/empty/editor")[1]
-    assert empty["scenes"] == [] and empty["project_cells"]["cast"]["summary"] == "not started"
+def test_the_editor_read_is_gone(desk):
+    assert desk.get("/api/projects/alpha/editor")[0] == 404
+    assert not hasattr(server.App, "editor")
 
 
 # --------------------------------------------------------------------------- review round 2: prompt, links, size, order
@@ -2589,7 +2553,7 @@ def test_text_new_writes_each_kind_beside_its_versions_and_never_over_a_file(pde
     out = ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Once.\n", "note": "first"})
     assert out["change"]["item"] == "story" and fields(out) == {"story": ("", "v1 (6 characters)")}
     assert (beta / "story/story_v001.md").read_text(encoding="utf-8") == "Once.\n"
-    led = d.ledger("beta")["artifacts"]["story"]
+    led = d.ledger("beta")["films"][0]["artifacts"]["story"]
     assert led["current"] == "v1" and led["versions"][0]["verdict"] == "pending"
     assert led["versions"][0]["path"] == "story/story_v001.md"
     out = ok(d, {"op": "text.new", "scope": "project", "kind": "script", "text": "INT. CAR\n"})
@@ -2620,7 +2584,7 @@ def test_text_new_writes_each_kind_beside_its_versions_and_never_over_a_file(pde
 
 def test_the_story_and_job_reads(pdesk):
     d = pdesk
-    assert d.get("/api/projects/beta/story")[1] == {
+    assert d.get("/api/projects/beta/story")[1] == {"film": "f01", "scope": "film:f01",
         "story": {"versions": [], "current": None, "text": None}, "script": {"versions": [], "current": None, "text": None},
         "song": {"versions": [], "current": None, "text": None}}
     ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Once.\n", "note": "first"})
@@ -2634,7 +2598,8 @@ def test_the_story_and_job_reads(pdesk):
     ok(d, {"op": "job.ref.add", "scene": "s01", "id": "j_new", "ref": "r001", "role": "location"})
     status, job, _ = d.get("/api/projects/beta/job?id=j_new")
     assert status == 200 and set(job) == {"job", "scene", "package", "problems", "package_error", "written", "prompt",
-                                          "refs", "takes", "sends"}
+                                          "refs", "takes", "sends", "film", "locks", "lock_notices", "same_failure", "run"}
+    assert (job["film"], job["locks"], job["lock_notices"], job["same_failure"]) == ("f01", [], [], [])
     assert job["scene"] == "s01" and job["job"]["id"] == "j_new" and "takes" not in job["job"]
     assert isinstance(job["package"], dict) and job["package"]
     assert isinstance(job["problems"], list) and job["package_error"] is None and job["prompt"] is None
@@ -2659,7 +2624,9 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     ok(d, {"op": "job.add", "scene": "s01", "id": "j_new", "duration": 4, "target": "h3"})
     ok(d, {"op": "job.ref.add", "scene": "s01", "id": "j_new", "ref": "r001", "role": "location"})
     m = d.get("/api/projects/beta/model")[1]
-    assert set(m) == {"scenes", "cast", "locations", "library", "learnings", "flags", "reports", "vocab"}
+    assert set(m) == {"scenes", "cast", "locations", "library", "learnings", "flags", "reports", "vocab", "film",
+                      "films", "locks"}
+    assert (m["film"], [f["id"] for f in m["films"]], m["locks"]) == (None, ["f01"], [])
     v = m["vocab"]
     assert (v["tracks"], v["motion_modes"], v["targets"], v["grades"], v["roles"], v["continuity"], v["flag_states"]) \
         == (list(fp.TRACKS), list(fp.MOTIONS), list(fp.TARGETS), list(fp.GRADES), list(fp.REF_ROLES), list(fp.MOTIONS),
@@ -2683,27 +2650,19 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     assert ana["name"] == "Ana" and ana["colour"] == "red" and ana["sheet_file"]["url"] == "/media/beta/refs/plate.png"
 
 
-def test_affected_flags_counts_and_the_editors_package_row(pdesk):
+def test_affected_flags_counts_and_the_jobs_problems(pdesk):
     d = pdesk
     ok(d, {"op": "job.add", "scene": "s01", "id": "j_new", "duration": 9, "shots": ["s01_sh010"], "target": "h3"})
     ok(d, {"op": "flag.add", "item": "job:j_new", "text": "too long"})
     ok(d, {"op": "flag.add", "item": "job:j_new", "text": "ignored one"})
     ok(d, {"op": "flag.set", "id": "F002", "state": "ignored"})
     a = d.get("/api/projects/beta/affected")[1]
-    assert set(a) == {"affected", "flags", "by_item"} and [f["id"] for f in a["flags"]] == ["F001", "F002"]
+    assert set(a) == {"film", "affected", "flags", "by_item"} and [f["id"] for f in a["flags"]] == ["F001", "F002"]
     assert all(set(x) == {"item", "kind", "text", "cause"} for x in a["affected"])
     n = sum(1 for x in a["affected"] if x["item"] == "job:j_new")
     assert n >= 1 and a["by_item"]["job:j_new"] == {"affected": n, "flags": 1}        # an ignored flag is not counted
-    e = d.get("/api/projects/beta/editor")[1]
-    c = e["scenes"][0]["cells"]
-    pkg = c["package"]
-    assert pkg["thread"] == "scene:s01" and [i["key"] for i in pkg["items"]] == ["job:j_b", "job:j_h", "job:j_new"]
-    new = pkg["items"][2]
-    assert (new["target"], new["grade"], new["state"], new["link"]) == ("h3", "draft", "draft", "#/p/beta/takes/j_new")
-    assert isinstance(new["problems"], int) and new["label"].startswith("j_new, h3, draft, ")
-    assert (new["stale"], new["flags"]) == (n, 1) and pkg["flags"] >= 1
-    assert all({"stale", "flags"} <= set(cell) and "_keys" not in cell for cell in c.values())
-    assert {"stale", "flags"} <= set(e["project"]) and {"stale", "flags"} <= set(e["scenes"][0])
+    job = d.get("/api/projects/beta/job?id=j_new")[1]
+    assert (job["job"]["target"], job["job"]["grade"]) == ("h3", "draft") and isinstance(job["problems"], list)
 
 
 def test_reviews_say_whether_the_file_changed_since_and_whether_the_read_was_verified(pdesk):
@@ -3309,3 +3268,356 @@ def test_the_job_view_carries_what_a_start_would_send_and_the_takes_view_the_tar
                                                              *desk.app.find_job(desk.app.load("alpha")[0], "j_a")))
     jobs = desk.get("/api/projects/alpha/takes")[1]["jobs"]
     assert all("target" in j for j in jobs)
+
+
+# --------------------------------------------------------------------------- the reshape: films, steps, assets, symptoms
+def test_films_split_every_scene_read_and_an_unknown_film_is_a_plain_refusal(pdesk):
+    d = pdesk
+    out = ok(d, {"op": "film.add", "title": "The Second Film", "about": "after the car"})
+    assert out["change"]["item"] == "project" and fields(out)["film f02.title"] == ("", "The Second Film")
+    ok(d, {"op": "scene.add", "sid": "s02", "name": "Platform", "film": "f02"})
+    assert scene_of(d, "s02")["film"] == "f02"
+    p = d.get("/api/projects/beta")[1]
+    assert [f["id"] for f in p["films"]] == ["f01", "f02"] and p["film"] is None
+    assert [s["id"] for s in p["scenes"]] == ["s01", "s02"] and {s["film"] for s in p["scenes"]} == {"f01", "f02"}
+    assert [s["n"] for s in p["steps"]] == list(range(1, 8)) and all(set(s["films"]) == {"f01", "f02"} for s in p["steps"])
+    assert all(set(f) == {"state", "waiting"} for s in p["steps"] for f in s["films"].values())
+    assert set(p["assets"]) == {"cast", "places", "locks", "library"} and isinstance(p["notices"], list)
+    for sub in ("", "/storyboard", "/model", "/refs"):
+        body = d.get(f"/api/projects/beta{sub}?film=f02")[1]
+        assert body["film"] == "f02", sub
+        ids = [s.get("id", s.get("sid")) for s in body["scenes"]]
+        assert ids == ["s02"], (sub, ids)
+    assert d.get("/api/projects/beta/takes?film=f02")[1]["film"] == "f02"
+    assert d.get("/api/projects/beta/takes?film=f02")[1]["jobs"] == []
+    assert [j["id"] for j in d.get("/api/projects/beta/takes?film=f01")[1]["jobs"]] == ["j_b", "j_h"]
+    t = d.get("/api/projects/beta/timeline?film=f02")[1]
+    assert t["scene"]["id"] == "s02" and [s["id"] for s in t["scenes"]] == ["s02"] and t["film"] == "f02"
+    assert d.get("/api/projects/beta/timeline?film=f02&scene=s01")[0] == 404           # s01 is the other film's
+    for sub in ("", "/storyboard", "/model", "/refs", "/takes", "/timeline", "/assets", "/story"):
+        status, body, _ = d.get(f"/api/projects/beta{sub}?film=f09")
+        assert status == 404 and body["error"].startswith("There is no film f09"), (sub, body)
+        assert "Traceback" not in json.dumps(body)
+        assert d.get(f"/api/projects/beta{sub}?film=..%2Fx")[0] == 400, sub
+    status, body, _ = d.get("/api/projects/beta/story")                               # two films: name one
+    assert status == 400 and "\n" not in body["error"]
+    s2 = d.get("/api/projects/beta/story?film=f02")[1]
+    assert (s2["film"], s2["scope"], s2["story"]["current"]) == ("f02", "film:f02", None)
+    out = ok(d, {"op": "text.new", "scope": "film:f02", "kind": "story", "text": "A platform.\n"})
+    assert (d.projects / "beta/story/f02/story_v001.md").read_text(encoding="utf-8") == "A platform.\n"
+    assert d.get("/api/projects/beta/story?film=f02")[1]["story"]["text"] == "A platform.\n"
+    assert "f09" in refused(d, {"op": "text.new", "scope": "film:f09", "kind": "story", "text": "x"})
+    out = ok(d, {"op": "film.set", "fid": "f02", "about": "the platform", "length": 40})
+    assert fields(out)["film f02.about"] == ("after the car", "the platform")
+    assert "s02" in refused(d, {"op": "film.remove", "fid": "f02"})                      # fp: only an empty film goes
+    ok(d, {"op": "scene.set", "sid": "s02", "film": "f01"})
+    assert [s["id"] for s in d.get("/api/projects/beta?film=f02")[1]["scenes"]] == []
+
+
+def test_the_assets_read_locks_states_and_a_wanted_picture_filled_through_the_upload(pdesk):
+    d = pdesk
+    ok(d, {"op": "cast.set", "name": "Bronson", "colour": "red"})
+    out = ok(d, {"op": "lock.add", "kind": "voice", "owner": "Bronson", "title": "his voice", "text": "low gravel"})
+    assert out["change"]["item"] == "project" and fields(out)["lock K001.text"] == ("", "low gravel")
+    ok(d, {"op": "lock.set", "id": "K001", "title": "Bronson's voice"})
+    out = ok(d, {"op": "lock.state", "id": "K001", "state": "tested", "evidence": "j_b/2"})
+    assert fields(out)["lock K001.state"] == ("draft", "tested")
+    out = ok(d, {"op": "cast.state", "name": "Bronson", "state": "tested", "evidence": "j_b/2", "note": "holds"})
+    assert out["change"]["item"] == "cast:Bronson"
+    out = ok(d, {"op": "ref.want", "kind": "image", "about": "the car at night", "route": "nano-banana-3",
+                 "prompt": "a subway car at night, two passengers"})
+    assert out["change"]["item"] == "library:r001"
+    a = d.get("/api/projects/beta/assets")[1]
+    assert set(a) == {"film", "counts", "cast", "places", "locks", "library", "voices", "readiness", "guides", "vocab"}
+    (bron,) = a["cast"]
+    assert (bron["name"], bron["state"], bron["locks"]) == ("Bronson", "tested", ["K001"])
+    assert bron["state_log"][-1]["evidence"] == "j_b/2"
+    (k,) = a["locks"]
+    assert (k["id"], k["kind"], k["owner"], k["title"], k["state"]) == ("K001", "voice", "Bronson", "Bronson's voice",
+                                                                         "tested")
+    (want,) = a["library"]
+    assert (want["id"], want["wanted"], want["route"], want["prompt"], want["path"]) == (
+        "r001", True, "nano-banana-3", "a subway car at night, two passengers", None)
+    assert a["counts"]["cast"] == {"tested": 1} and a["counts"]["library"] == {"draft": 1}
+    assert [g["scene"] for g in a["guides"]] == ["s01"] and set(a["guides"][0]["rungs"]) == {"previs", "blockout"}
+    assert isinstance(a["readiness"], dict) and "nano-banana-3" in a["vocab"]["lib_routes"]
+    png = b"\x89PNG\r\n\x1a\n" + bytes(64)
+    assert d.post("/api/projects/beta/upload?name=car.png", raw=png, ctype="image/png")[0] == 201
+    out = ok(d, {"op": "ref.fill", "id": "r001", "file": "refs/_inbox/car.png", "surface": "Google's app", "uses": 3})
+    assert out["change"]["item"] == "library:r001" and not (d.projects / "beta/refs/_inbox/car.png").exists()
+    (entry,) = fp.library_of(d.ledger("beta"))
+    assert (entry["path"], entry.get("wanted"), entry.get("surface"), entry.get("uses")) == (
+        "refs/car.png", None, "Google's app", 3)
+    filled = d.get("/api/projects/beta/assets")[1]["library"][0]
+    assert (filled["wanted"], filled["url"]) == (False, "/media/beta/refs/car.png")
+    ok(d, {"op": "ref.set", "id": "r001", "route": "krea2"})
+    ok(d, {"op": "ref.state", "id": "r001", "state": "tested", "evidence": "j_b/2"})
+    assert refused(d, {"op": "lock.state", "id": "K001", "state": "sideways"})
+    ok(d, {"op": "lock.state", "id": "K001", "state": "draft"})
+    ok(d, {"op": "lock.remove", "id": "K001"})
+    assert d.ledger("beta").get("locks") == []
+
+
+def test_a_verdict_with_symptoms_returns_its_route_and_the_same_failure_notice(pdesk):
+    d = pdesk
+    sy = d.get("/api/symptoms")[1]["symptoms"]
+    assert [s["key"] for s in sy] == list(fp.SYMPTOMS) and set(sy[0]) == {"key", "label", "step", "first"}
+    status, out, _ = d.post("/api/projects/beta/takes/verdict", {"job": "j_b", "take": 1, "verdict": "reject",
+                                                                 "symptoms": ["camera", "identity"]})
+    assert status == 200 and out["symptoms"] == ["camera", "identity"] and out["same_failure"] == []
+    assert out["line"] == "take j_b/1 rejected; symptoms camera, identity" and out["notices"] == []
+    assert [r["key"] for r in out["route"]] == ["camera", "identity"]
+    assert out["route"][0]["points_at"] == ["rung:s01/blockout"] and out["route"][1]["step"] == "assets"
+    status, out, _ = d.post("/api/projects/beta/takes/verdict", {"job": "j_b", "take": 3, "verdict": "reject",
+                                                                 "symptoms": ["camera"]})
+    assert status == 200 and out["same_failure"] == []          # take 1 is before the approved take 2: not counted
+    status, out, _ = d.post("/api/projects/beta/takes/verdict", {"job": "j_b", "take": 4, "verdict": "reject",
+                                                                 "symptoms": ["camera"]})
+    assert status == 200 and len(out["same_failure"]) == 1 and "j_b" in out["same_failure"][0]
+    assert out["line"] == "take j_b/4 rejected; symptoms camera"                        # the verdict's line, not the notice
+    assert out["notices"] == out["same_failure"]
+    jobs = d.get("/api/projects/beta/takes")[1]["jobs"]
+    jb = next(j for j in jobs if j["id"] == "j_b")
+    assert jb["same_failure"] == out["same_failure"] and jb["lock_notices"] == [] and jb["film"] == "f01"
+    t1 = next(t for t in jb["takes"] if t["n"] == 1)
+    assert t1["symptoms"] == ["camera", "identity"] and [r["key"] for r in t1["route"]] == ["camera", "identity"]
+    assert d.get("/api/projects/beta")[1]["notices"] == out["same_failure"]
+    for bad_symptoms in (["nope"], "camera", [1], list(fp.SYMPTOMS) * 2):
+        status, body, _ = d.post("/api/projects/beta/takes/verdict", {"job": "j_b", "take": 3, "verdict": "reject",
+                                                                      "symptoms": bad_symptoms})
+        assert status == 400 and "symptoms must list keys" in body["error"], bad_symptoms
+    status, body, _ = d.post("/api/projects/beta/takes/verdict", {"job": "j_b", "take": 2, "verdict": "approve",
+                                                                  "symptoms": ["camera"]})
+    assert status == 400 and "rejection" in body["error"]                               # fp's own sentence
+
+
+def test_the_takes_and_job_reads_say_how_each_job_runs_from_the_runs_engine(desk):
+    jobs = {j["id"]: j for j in desk.get("/api/projects/alpha/takes")[1]["jobs"]}
+    no_spec = {"kind": "paid", "route": None, "why_not": "job j_a has no job.json that reads"}
+    assert jobs["j_a"]["run"] == no_spec                                        # alpha's j_a has no job.json
+    assert jobs["j_old"]["run"]["why_not"].startswith("job j_old is a final that is not on the ladder")
+    assert desk.get("/api/projects/alpha/job?id=j_a")[1]["run"] == no_spec
+    touch(desk.alpha / "jobs/j_a/job.json", json.dumps({"route": "fal-seedance", "inputs": {"duration": 5}}))
+    jobs = {j["id"]: j for j in desk.get("/api/projects/alpha/takes")[1]["jobs"]}
+    assert jobs["j_a"]["run"] == {"kind": "paid", "route": "fal-seedance", "why_not": None}
+
+
+def test_a_grade_to_final_carries_fps_stays_a_draft_lines_after_its_own(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+    ok(d, {"op": "job.grade", "scene": "s01", "id": "j_b", "grade": "draft"})
+    led = d.ledger("beta")
+    led["scenes"][0]["jobs"][0]["takes"].append({"n": 5, "path": "jobs/j_b/take_3.mp4", "usd": 1.5, "verdict": "pending",
+                                                 "date": "2026-11-05T00:00:00Z", "grade": "draft", "notes": []})
+    (beta / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    out = ok(d, {"op": "job.grade", "scene": "s01", "id": "j_b", "grade": "final", "as_is": "run it as it stands"})
+    assert out["lines"][0].startswith("job j_b grade final (was draft)")
+    assert "take 5 stays a draft: it has no record of what it was made with" in out["lines"]
+
+
+def test_fps_new_refusals_are_plain_sentences_and_a_corrupt_film_is_never_a_traceback(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+    ok(d, {"op": "film.add", "title": "Second"})
+    touch(beta / "story/f02_story.md", "A platform.\n")
+    assert fp.main(["art", str(beta), "film:f02", "story", "add", str(beta / "story/f02_story.md")]) in (0, None)
+    assert refused(d, {"op": "film.remove", "fid": "f02"}).endswith("Retire them first.")
+    ok(d, {"op": "ref.want", "kind": "image", "about": "the hall at dusk"})
+    assert refused(d, {"op": "ref.state", "id": "r001", "state": "tested", "evidence": "j_b/2"}).endswith(
+        "has no file yet. Fill it first.")
+    led = d.ledger("beta")
+    led["films"][1]["title"] = None                                                 # check_shape refuses the ledger
+    (beta / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    status, body, _ = d.post("/api/projects/beta/takes/verdict", {"job": "j_b", "take": 1, "verdict": "approve"})
+    assert status == 500 and body == {"error": server.GENERIC}                         # fp exits 2: the generic sentence
+    status, body, _ = d.post("/api/projects/beta/set", {"op": "film.set", "fid": "f02", "about": "x"})
+    assert status == 409 and "Traceback" not in body["error"]                          # the server's own read refuses
+    status, body, _ = d.get("/api/projects/beta")
+    assert status == 409 and "Traceback" not in body["error"] and "film f02 has no title" in body["error"]
+    assert str(d.projects) not in body["error"] and str(d.projects).replace("\\", "/") not in body["error"]
+
+
+def test_a_films_idea_is_judged_noted_discussed_and_waits_under_idea_in_a_world_of_films(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+    ok(d, {"op": "film.add", "title": "Second"})
+    touch(beta / "story/f02_story.md", "A platform.\n")
+    assert fp.main(["art", str(beta), "film:f02", "story", "add", str(beta / "story/f02_story.md")]) in (0, None)
+    p = d.get("/api/projects/beta")[1]
+    w = next(x for x in p["waiting"] if x["rung"] == "story")
+    assert (w["scene"], w["film"], w["step"], w["review"]) == (None, "f02", "step 1/7 idea",
+                                                                {"scope": "film:f02", "kind": "story", "v": "v1"})
+    assert w["file"]["path"] == "story/f02_story.md" and all("film" in x for x in p["waiting"])
+    assert next(s for s in p["steps"] if s["key"] == "idea")["films"]["f02"]["waiting"] == 1
+    assert [x["rung"] for x in d.get("/api/projects/beta?film=f01")[1]["waiting"]] == ["stills", "board", "take", "take"]
+    board = {x["name"]: x for x in d.get("/api/projects")[1]["projects"]}
+    assert board["beta"]["waiting"] == len(p["waiting"])
+    url = "/api/projects/beta/review"
+    for scope, code in (("film:f09", 404), ("film:", 400), ("film:..%2Fx", 400), ("film:f 2", 400)):
+        status, body, _ = d.post(url, {"scope": scope, "kind": "story", "v": "v1", "verdict": "approve"})
+        assert status == code and "Traceback" not in json.dumps(body), (scope, body)
+    status, body, _ = d.post(url, {"scope": "film:f02", "kind": "story", "v": "v1", "verdict": "approve"})
+    assert status == 200 and "approved" in body["line"]
+    assert d.ledger("beta")["films"][1]["artifacts"]["story"]["versions"][0]["verdict"] == "approved"
+    assert not any(x["rung"] == "story" for x in d.get("/api/projects/beta")[1]["waiting"])
+    status, body, _ = d.post("/api/projects/beta/note", {"scope": "film:f02", "text": "keep it short"})
+    assert status == 200 and "f02" in body["line"], body
+    t = d.get("/api/projects/beta/thread?key=" + quote("film:f02/story", safe=""))[1]
+    assert (t["key"], t["kind"], t["label"]) == ("film:f02/story", "film", "Film f02 idea") and t["exists"] is False
+    assert d.get("/api/projects/beta/thread?key=" + quote("film:f02", safe=""))[1]["label"] == "Film f02"
+    for bad_key in ("film:f09/story", "film:f02/beats", "film:f02/"):
+        assert d.get("/api/projects/beta/thread?key=" + quote(bad_key, safe=""))[0] == 404, bad_key
+    L = d.app.load("beta")[0]
+    assert d.app.key_link("beta", L, "film:f02/story") == "#/p/beta/f/f02/idea"
+    assert d.app.key_link("beta", L, "film:f02/script") == "#/p/beta/f/f02/script"
+    assert d.app.key_link("beta", L, "film:f02") == "#/p/beta/f/f02"
+    assert d.app.key_link("beta", L, "story") == "#/p/beta"                           # two films: the bare key names none
+    assert d.app.key_link("alpha", d.app.load("alpha")[0], "script") == "#/p/alpha/f/f01/script"
+    assert d.app.snapshot(L, beta, "film:f02/story") == {"story": d.app.snapshot(L, beta, "story")["story f02"]}
+
+
+def test_the_finish_gate_is_a_field_op_with_its_evidence_in_the_film_facts(pdesk):
+    d = pdesk
+    for body in ({"op": "gate.finish", "fid": "f01", "state": "pass"},                 # pass names its evidence
+                 {"op": "gate.finish", "fid": "f01", "state": "pass", "evidence": "../outside.mp4"},
+                 {"op": "gate.finish", "fid": "f01", "state": "pass", "evidence": "jobs/j_b/nope.mp4"},
+                 {"op": "gate.finish", "fid": "f01", "state": "pending", "evidence": "jobs/j_b/take_2.mp4"},
+                 {"op": "gate.finish", "fid": "f01", "state": "done", "evidence": "jobs/j_b/take_2.mp4"}):
+        refused(d, body)
+    assert d.post("/api/projects/beta/set", {"op": "gate.finish", "fid": "f09", "state": "pass",
+                                            "evidence": "jobs/j_b/take_2.mp4"})[0] == 404
+    out = ok(d, {"op": "gate.finish", "fid": "f01", "state": "pass", "evidence": "jobs/j_b/take_2.mp4"})
+    assert out["change"]["item"] == "film:f01" and fields(out)["finish.state"] == ("", "passed")
+    assert fields(out)["finish.evidence"] == ("", "jobs/j_b/take_2.mp4")
+    f01 = d.get("/api/projects/beta")[1]["films"][0]
+    assert (f01["finish"]["state"], f01["finish"]["evidence"]) == ("passed", "jobs/j_b/take_2.mp4")
+    assert f01["finish_file"]["path"] == "jobs/j_b/take_2.mp4" and f01["finish_file"]["exists"] is True
+    assert d.get("/api/projects/beta/model")[1]["films"][0]["finish_file"] == f01["finish_file"]
+    ok(d, {"op": "gate.finish", "fid": "f01", "state": "pending"})                       # the reverse
+    f01 = d.get("/api/projects/beta")[1]["films"][0]
+    assert f01["finish"]["state"] == "pending" and f01["finish_file"] is None
+
+
+def test_each_scene_carries_its_planned_seconds_from_shots_jobs_or_the_plan(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+    ok(d, {"op": "scene.add", "sid": "s02", "name": "Platform"})
+    touch(beta / "scenes/s02/plan_v001.md", BETA_PLAN)
+    assert fp.main(["plan", str(beta), "s02", "add", str(beta / "scenes/s02/plan_v001.md")]) in (0, None)
+    ok(d, {"op": "scene.add", "sid": "s03", "name": "Yard"})
+    L, base = d.app.load("beta")
+    rows, _ = d.app.plan_rows(base, next(s for s in L.data["scenes"] if s["id"] == "s02"))
+    want = {"s01": fp.scene_length(L.data["scenes"][0]), "s02": max(r["range_s"][1] for r in rows), "s03": None}
+    assert want["s01"] and want["s02"]
+    assert {s["id"]: s["planned_s"] for s in d.get("/api/projects/beta")[1]["scenes"]} == want   # shots; plan; none
+    assert {s["id"]: s["planned_s"] for s in d.get("/api/projects/beta/storyboard")[1]["scenes"]} == want
+    for sid, v in want.items():
+        assert d.get(f"/api/projects/beta/timeline?scene={sid}")[1]["planned_s"] == v, sid
+    a = d.get("/api/projects/alpha")[1]["scenes"][0]
+    assert a["planned_s"] == 5                     # alpha s01: no shots, no plan that reads, its ladder job's 5 s
+
+
+def test_a_take_approved_after_its_rejection_has_no_symptoms_and_no_route(pdesk):
+    d = pdesk
+    url = "/api/projects/beta/takes/verdict"
+    assert d.post(url, {"job": "j_b", "take": 1, "verdict": "reject", "symptoms": ["camera"]})[0] == 200
+    status, out, _ = d.post(url, {"job": "j_b", "take": 1, "verdict": "approve"})
+    assert status == 200 and out["line"].startswith("take j_b/1 approved") and out["notices"] == []
+    assert out["symptoms"] == [] and out["route"] == []
+    jb = next(j for j in d.get("/api/projects/beta/takes")[1]["jobs"] if j["id"] == "j_b")
+    t1 = next(t for t in jb["takes"] if t["n"] == 1)
+    assert t1["verdict"] == "approved" and t1["symptoms"] == [] and t1["route"] == []
+
+
+def test_a_step_passed_without_a_story_or_script_is_skipped_and_done_once_it_has_one(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+
+    def states(fid="f01"):
+        return {s["key"]: s["films"][fid]["state"] for s in d.get("/api/projects/beta")[1]["steps"]}
+
+    assert states() == {"idea": "skipped", "script": "skipped", "storyboard": "current", "assets": "ahead",
+                        "shots": "ahead", "pick": "ahead", "cut": "ahead"}                 # a scene, no story or script
+    touch(beta / "story_v001.md", "A door.\n")
+    assert fp.main(["art", str(beta), "project", "story", "add", str(beta / "story_v001.md")]) in (0, None)
+    assert (states()["idea"], states()["script"]) == ("done", "skipped")
+    touch(beta / "script_v001.md", "One scene.\n")
+    assert fp.main(["art", str(beta), "project", "script", "add", str(beta / "script_v001.md")]) in (0, None)
+    assert (states()["idea"], states()["script"], states()["storyboard"]) == ("done", "done", "current")
+    ok(d, {"op": "film.add", "title": "Empty"})                                          # no scenes: idea is current
+    assert states("f02") == {"idea": "current", **{k: "ahead" for k in fp.STEP_NAMES[1:]}}
+
+
+def test_a_films_next_step_parses_at_idea_script_and_storyboard(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+    ok(d, {"op": "film.add", "title": "Second"})
+
+    def nxt():
+        return d.get("/api/projects/beta?film=f02")[1]["next"]
+
+    n = nxt()
+    assert (n["step"], n["where"]) == ("step 1/7 idea", "the idea of Second") and n["what"].startswith("write the story")
+    touch(beta / "story/f02_story.md", "A platform.\n")
+    assert fp.main(["art", str(beta), "film:f02", "story", "add", str(beta / "story/f02_story.md")]) in (0, None)
+    n = nxt()
+    assert (n["step"], n["where"]) == ("step 1/7 idea", "the idea of Second")
+    assert n["what"] == "director review of the idea v1"
+    assert fp.main(["review", str(beta), "film:f02", "story", "v1", "approve"]) in (0, None)
+    n = nxt()
+    assert (n["step"], n["where"]) == ("step 2/7 script", "the script of Second") and n["what"].startswith("write the script")
+    touch(beta / "story/f02_script.md", "One scene.\n")
+    assert fp.main(["art", str(beta), "film:f02", "script", "add", str(beta / "story/f02_script.md")]) in (0, None)
+    assert fp.main(["review", str(beta), "film:f02", "script", "v1", "approve"]) in (0, None)
+    n = nxt()
+    assert (n["step"], n["where"]) == ("step 3/7 storyboard", "(no scenes) beats") and n["what"].startswith("fp scene")
+
+
+def test_the_timeline_falls_back_to_the_films_length_and_affected_takes_a_film(pdesk):
+    d = pdesk
+    ok(d, {"op": "film.add", "title": "Second", "length": 40})
+    ok(d, {"op": "scene.add", "sid": "s02", "name": "Platform", "film": "f02"})
+    t = d.get("/api/projects/beta/timeline?film=f02")[1]
+    assert t["scene"]["id"] == "s02" and t["shots"] == [] and t["jobs"] == [] and t["length_s"] == 40
+    assert d.get("/api/projects/beta/timeline?scene=s02")[1]["length_s"] == 20          # no film named: the format's
+    ok(d, {"op": "film.add", "title": "Third"})
+    ok(d, {"op": "scene.add", "sid": "s03", "name": "Yard", "film": "f03"})
+    assert d.get("/api/projects/beta/timeline?film=f03")[1]["length_s"] == 20           # the film has none: the format's
+    ok(d, {"op": "flag.add", "item": "job:j_b", "text": "too long"})
+    world = d.get("/api/projects/beta/affected")[1]
+    assert world["film"] is None
+    status, a, _ = d.get("/api/projects/beta/affected?film=f02")
+    assert status == 200 and a["film"] == "f02" and set(a) == {"film", "affected", "flags", "by_item"}
+    assert not any(x["item"] in ("job:j_b", "scene:s01") for x in a["affected"])       # f01's entries are not f02's
+    assert [f["id"] for f in a["flags"]] == ["F001"]                                     # the flags stay the world's
+    f01 = d.get("/api/projects/beta/affected?film=f01")[1]["affected"]
+    assert f01 and all(x in world["affected"] for x in f01) and not any(x in a["affected"] for x in f01)
+    assert d.get("/api/projects/beta/affected?film=f09")[0] == 404
+    assert d.get("/api/projects/beta/affected?film=..%2Fx")[0] == 400
+
+
+def test_locking_and_unlocking_are_the_directors_while_a_turn_runs(claude_desk):
+    d = claude_desk
+    alpha = d.alpha
+    assert fp.main(["cast", str(alpha), "state", "Bronson", "locked"]) in (0, None)
+    assert fp.main(["lock", str(alpha), "add", "--kind", "lens", "--text", "35mm"]) in (0, None)
+    assert fp.main(["lock", str(alpha), "state", "K001", "locked"]) in (0, None)
+    assert fp.main(["lock", str(alpha), "add", "--kind", "lens", "--text", "50mm"]) in (0, None)
+    d.app.start_claude("alpha", "sleep", None, "", {})
+    try:
+        for body in ({"op": "cast.state", "name": "Zed", "state": "locked", "evidence": "x"},
+                     {"op": "cast.state", "name": "Bronson", "state": "tested", "evidence": "x"},
+                     {"op": "cast.remove", "name": "Bronson"},
+                     {"op": "location.state", "name": "Hall", "state": "locked", "evidence": "x"},
+                     {"op": "lock.state", "id": "K001", "state": "draft"},
+                     {"op": "lock.state", "id": "K002", "state": "locked", "evidence": "x"},
+                     {"op": "lock.remove", "id": "K001"}):
+            assert d.post("/api/projects/alpha/set", body, headers=SAME)[:2] == (409, {"error": server.TURN_RUNNING}), body
+        for body in ({"op": "cast.state", "name": "Zed", "state": "tested", "evidence": "j_a/1"},   # the turn's own go
+                     {"op": "lock.state", "id": "K002", "state": "tested", "evidence": "j_a/1"},
+                     {"op": "lock.remove", "id": "K002"}):
+            assert d.post("/api/projects/alpha/set", body, headers=SAME)[0] == 200, body
+    finally:
+        d.app.stop_claude("alpha")
+    led = d.ledger()
+    assert fp.state_of(led["bible"]["cast"]["Bronson"]) == "locked" and [k["id"] for k in led["locks"]] == ["K001"]

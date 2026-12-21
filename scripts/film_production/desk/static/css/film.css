@@ -1,5 +1,5 @@
-/* Film Desk: the Film screen (#/p/<p>) and the strip of the film (fs-*), big under the statement, slim under the
-   top bar on the other project views. Pictures and the strip have square corners; colour is the lamps only. */
+/* barsheet: a film's strip home (fl-*), the strip of a film (fs-*: big under the statement, slim under the top bar
+   on the other steps and in the world page's film rows) and the world page (wd-*). Pictures and the strip have square corners; colour is the lamps only. */
 
 /* ---------------------------------------------------------------- the head over both columns */
 .fl-say { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 32px; flex-wrap: wrap; padding: 20px 24px 14px; }
@@ -136,3 +136,20 @@
 .fs-tip { position: absolute; top: 0; z-index: 5; max-width: 360px; padding: 2px 8px; font-size: 12px; line-height: 18px; color: var(--text); background: var(--raised); border: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .fs.slim .fs-tip { top: 2px; left: 2px; }
 .fl-wait-group { display: inline-flex; align-items: center; gap: 6px; padding-left: 8px; border-left: 1px solid var(--line); }
+
+/* ---------------------------------------------------------------- the world page */
+.wd-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 20px; }
+.wd-title { font-size: clamp(24px, 2.6vw, 34px); line-height: 1.1; font-weight: 650; letter-spacing: -0.02em; text-wrap: balance; }
+.wd-films { display: flex; flex-direction: column; }
+.wd-film { display: flex; flex-direction: column; gap: 6px; padding: 14px 0; border-top: 1px solid var(--line-soft); min-width: 0; }
+.wd-film:first-child { border-top: 0; padding-top: 4px; }
+.wd-film-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
+.wd-film-title { font-size: 16px; font-weight: 600; }
+.wd-film-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.wd-wait { color: var(--you); font-weight: 600; font-size: 13px; }
+.wd-about { max-width: 80ch; }
+.wd-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.wd-texts { margin: 0; color: var(--muted); }
+.wd-film .fs.slim { padding: 4px 0 0; border-bottom: 0; }
+.wd-note { margin-bottom: 8px; }
+.fl-notices { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }

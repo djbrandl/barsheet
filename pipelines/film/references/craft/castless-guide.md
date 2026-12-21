@@ -41,6 +41,21 @@ ADD SHOT: after [the line or action it follows], cut to a [shot size] of [charac
 - Every added shot returns to the guide camera exactly where it left off.
 - An added shot lengthens the output past the guide. The standing rule sets the prompt's duration equal to the guide clip's (`pipelines/film/06-seedance/prompt.md`, rule 7); how the two are reconciled is unsettled here.
 
+## Order of the finished prompt
+
+Opening paragraph; cast placement; the beat-by-beat action with the ADD SHOT lines in script order; the sound line. Nothing else: no notes, no explanation.
+
+## When it comes back wrong
+
+| The take shows | Cause | Change |
+|---|---|---|
+| Figures slide or float | The guide was read as performance | Restate that the guide is camera and timing only; give the cast weight and footfalls in words |
+| It looks like grey blocks | The guide was read as the look | Point the look at the location image, never at the guide |
+| An added shot never came back | Its return line is missing | End it with "Then cut back to the previz camera exactly where it left off." |
+| Someone switched places | Positions were not restated | Restate each character's measured position, in the added shot as well |
+
+The first two rows hold for a guide of moving blocks too.
+
 ## What it changes if adopted
 
 | Today | With a castless guide |

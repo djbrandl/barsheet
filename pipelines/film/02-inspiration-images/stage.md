@@ -7,7 +7,7 @@
   `python scripts/film_production/render_recipes.py <recipe|folder> --out projects/<p>/stills/<sid>/vNNN --thumb`, and
   iterated one note at a time: show the render, ask what to change, change only that, render again. The location look is
   decided here, and each location gets ONE golden set image: empty of people and creatures, in the approved look, the
-  place's canon for the set build (step 4) and for settling plate disagreements later (`pipelines/film/references/location-phase.md`),
+  place's canon for the set build (Assets: the pre-vis) and for settling plate disagreements later (`pipelines/film/references/location-phase.md`),
   saved as `golden_<location>.png` in the stills folder. One image, one purpose (`pipelines/film/rules.md` hard rule 4): no multi-panel
   images. The boards frame the shots; they never go to Seedance.
 - **Out:** `stills/<sid>/vNNN/`: the approved panels and boards (`<shot id>_*.png`), optional `CONTACT_*.jpg`, optional

@@ -47,7 +47,7 @@
 - **In:** an approved take for every job of every scene.
 - **Work:** the song and dialogue regenerated to the grid; assembly (FilmCraft or ffmpeg) of the approved takes in cut
   order; local upscale (SeedVR2) if wanted.
-- **Gate:** the director approves the cut: `fp gate <p> finish pass --evidence <final.mp4>`.
+- **Gate:** the director approves the cut: `fp gate <p> finish pass --film <fid> --evidence <final.mp4>` (`--film` may be left out in a world with one film).
 - **Audit:** `fp verify <p>` before any handoff claims completeness.
 - **Every session end:** `fp board` (writes `production.md`), `fp handoff --note "..."` (writes `HANDOFF_<date>.md`),
   lessons for every correction the same session, memory for canon changes.

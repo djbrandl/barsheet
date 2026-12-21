@@ -47,7 +47,7 @@ Nothing below is in force. Each is a place where the method needs a ruling befor
 
 1. A lighting plate as a kind of image sent to a video model (`pipelines/film/rules.md`, rule 5), after trial (d).
 2. The lens lock, the lighting lock and per-shot optics added to the five-section grammar, and to its lint.
-3. Step 4's draft contract: `pipelines/film/references/craft/design-method.md` proposes answers to its three open points (how many views, what locked allows, the motion test before the lock).
+3. The cast sheets' draft contract: `pipelines/film/references/craft/design-method.md` proposes answers to its three open points (how many views, what locked allows, the motion test before the lock).
 4. Generation labels in the plan's shot table; a rough-cut rung after the takes; draft resolution as the runner's default; the cap check inside the runners' `--go`.
 5. First use of the guide-free grammar, the group image, the multi-panel sheet and the video character sheet. The council's advice on the last three is to leave them out.
 

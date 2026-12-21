@@ -1,9 +1,9 @@
 # Film production: rules that hold on every step
 
 ## Words
-- **golden set image**: one per location, the canon (step 2). **plate**: one per shot camera, the location as that
-  shot sees it (step 5). **character figure** (or character sheet): one figure on white. **board**: a framing sketch
-  for the director. **refs**: the ledger rung and folder holding a scene's figures, plates and voice clips (steps 4-5;
+- **golden set image**: one per location, the canon (Storyboard: the stills). **plate**: one per shot camera, the location as that
+  shot sees it (Assets: the plates). **character figure** (or character sheet): one figure on white. **board**: a framing sketch
+  for the director. **refs**: the ledger rung and folder holding a scene's figures, plates and voice clips (Assets: the sheets and plates;
   "look refs" and "sheets locked" name the same rung). **set additions**: boxes added to the blockout set
   (`{name, min, max, becomes}` in metres, plus `hide`).
 
@@ -19,8 +19,8 @@
 4. **One image, one purpose (director 2026-11-04).** Every image sent to a video model shows one thing: one character
    (one view or state), or one shot's plate. No collages, no multi-panel character sheets, no combined location sheets.
 5. **The kinds of image, and what may drift.**
-   - **Golden set image:** one per location, the place's canon (step 2). Never sent to the video model.
-   - **Plates:** one per shot camera, painted from the blockout (step 5). A plate defines the shot's framing AND its
+   - **Golden set image:** one per location, the place's canon (Storyboard: the stills). Never sent to the video model.
+   - **Plates:** one per shot camera, painted from the blockout (Assets: the plates). A plate defines the shot's framing AND its
      look; it must match the guide's camera, because the video model follows the plate's framing over the guide's
      (Seedance and H3 trials, 2026-11-04).
    - **Character figures:** one full-body figure on white with a cast shadow, consistent across every job.
@@ -73,9 +73,9 @@
 
 | Miss in the take | Goes back to |
 |---|---|
-| geometry: camera path, framing, cut frame, position, scale, facing, a missing or invented event | blockout (step 3) |
-| rhythm: shot order, a hold too long, a beat that lands wrong | pre-vis (step 3), or the plan or beats (step 1) |
-| identity or look: face, wardrobe, palette, materials | the stills (step 2), the sheets (steps 4-5) or the prompt (step 6) |
+| geometry: camera path, framing, cut frame, position, scale, facing, a missing or invented event | Assets: the blockout |
+| rhythm: shot order, a hold too long, a beat that lands wrong | Assets: the pre-vis, or Storyboard: the plan or the beats |
+| identity or look: face, wardrobe, palette, materials | Storyboard: the stills, Assets: the sheets, or Shots: the prompt |
 | a good setup that rendered badly | a new take, same inputs |
 
 ## Versioning: nothing overwritten

@@ -1,6 +1,6 @@
 # Craft: scoping references and reusing locks
 
-Used when a step-6 prompt is written, and when steps 4 and 5 decide which images to make. Label syntax and the definitions block are in `pipelines/film/06-seedance/references/framework.md`; this file says what goes in them.
+Used when a Shots prompt is written, and when Assets (the cast sheets and the plates) decide which images to make. Label syntax and the definitions block are in `pipelines/film/06-seedance/references/framework.md`; this file says what goes in them.
 
 ## One owner per variable
 
@@ -15,7 +15,7 @@ Every reference gets exactly one line: what to take from it and what to leave. A
 | Character or creature design | appearance | its pose, expression and framing |
 | Group design | the designs | poses and framing. Then say how many of each appear in this shot, and each one's state in this scene |
 | Close-up of one part or prop | that design ("every one has two such ...") | its pose and framing |
-| Location look reference (source) | materials, plants, rock, water, mist, colours, light | its framing: "no shot is framed like it" |
+| Location look reference (source) | materials, plants, rock, water, mist, colours, light, lens character | its framing: "no shot is framed like it" |
 | Per-shot plate (standing ruling) | the framing of its one shot, and the look | where anyone stands; it holds no people |
 | Lighting plate | light direction, colour, contrast | its composition, framing and set |
 | Voice clip | timbre, pitch, accent | its picture, framing, wardrobe, performance, words; "never a shot" |

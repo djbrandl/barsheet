@@ -13,7 +13,7 @@ on the generated spec beside the package; the deliverable its HANDOVER block nam
 as take_N.mp4 (its 24 fps take and QC report beside it as take_N_24fps.mp4, take_N_qc.txt) and that copy is the
 take; no take is registered when the HANDOVER says there is none. --auto-reroll is never passed: a re-roll is a new go.
 
---go refuses inside a Film Desk panel turn (FILM_DESK_PANEL set at all), when the package has problems, a file or the
+--go refuses inside a desk panel turn (FILM_DESK_PANEL set at all), when the package has problems, a file or the
 ledger changed since the package was written, the ledger's run gate fails, ComfyUI cannot be reached, or its queue is
 not empty. A run writes its own log h3_run_<stamp>_<pid>.log in the job folder and registers the take as pending
 (fp.record_take, usd 0, route h3-local). A dry run writes nothing.
@@ -47,7 +47,7 @@ ROUTE = "h3-local"
 DEFAULT_COMFY = "http://localhost:8000"
 RUNNER_ADDRESSES = ("http://127.0.0.1:8000", "http://localhost:8000")  # run_longtake.py S is fixed at 127.0.0.1:8000
 REAL_LONGTAKE = fp.COMFY_HOME / targets.LT_RUNNER
-PANEL_REFUSAL = "refused: a local render cannot be started from the Film Desk's Claude panel. The director starts it."
+PANEL_REFUSAL = "refused: a local render cannot be started from the desk's Claude panel. The director starts it."
 CHECK_REFUSAL = ("refused: the long-take runner's check reads ComfyUI and the GPU and cannot be started from the Film "
                  "Desk's Claude panel. The director starts it.")
 RUNNER_TOUCHES = ("the runner's own dry run reads ComfyUI's /object_info, /queue and /system_stats on 127.0.0.1:8000, "

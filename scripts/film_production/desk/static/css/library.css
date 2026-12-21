@@ -1,4 +1,4 @@
-/* Film Desk: the library views (board, references). Classes are prefixed lib-. Tokens come from base.css. */
+/* barsheet desk: the board and the Assets step. Classes are prefixed lib- (shared) and as- (Assets). Tokens come from base.css. */
 
 /* ---------------------------------------------------------------- shared bits */
 .lib-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
@@ -7,7 +7,6 @@
 .lib-fold > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 0; }
 .lib-fold > summary:hover { color: var(--text); }
 .lib-hidden { display: none; }
-@media (max-width: 1100px) { .lib-two { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------------------------------------------------------------- board */
 .lib-board-head { margin-bottom: 14px; }
@@ -22,14 +21,9 @@
 .lib-tk { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
 .lib-fields3 { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
-/* ---------------------------------------------------------------- a scene's block in References */
-.lib-scene { display: flex; flex-direction: column; gap: 12px; }
-
-/* ---------------------------------------------------------------- references */
+/* ---------------------------------------------------------------- pictures, versions and the inbox */
 .lib-refgrid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 .lib-ref { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.lib-test .pill { white-space: normal; line-height: 1.35; }
-.lib-test { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
 
 .lib-look { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .lib-look-title { font-size: 14px; font-weight: 600; color: var(--text); }
@@ -37,11 +31,9 @@
 .lib-vchip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg); cursor: pointer; }
 .lib-vchip:hover { background: var(--raised); border-color: var(--grey); }
 .lib-vchip.on { background: var(--raised); border-color: var(--text); }
-.lib-look-meta { min-height: 28px; }
 .lib-note { max-width: 90ch; overflow-wrap: anywhere; }
 .lib-files { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .lib-files > .grid { align-self: stretch; }
-.lib-filecount { margin-top: 2px; }
 
 .lib-drop { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 18px; margin-bottom: 12px; border: 1px dashed var(--line); border-radius: var(--radius); }
 .lib-drop.over { border-color: var(--focus); background: var(--raised); }
@@ -52,3 +44,59 @@
 .lib-audiobox { padding: 8px; }
 .lib-loose-note { margin-bottom: 10px; }
 
+
+/* ---------------------------------------------------------------- Assets */
+.as-page { container-type: inline-size; }
+.as-lede { max-width: 80ch; margin: -4px 0 12px; }
+.as-sub { font-size: 14px; font-weight: 600; }
+.as-gap { margin-top: 18px; }
+.as-marked { outline: 2px solid var(--you); outline-offset: 3px; }
+
+/* readiness: one aligned row per shot */
+.as-ready-scene { margin-bottom: 20px; }
+.as-ready-scenehead { gap: 4px 12px; margin-bottom: 6px; }
+.as-scene-needs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 6px; }
+.as-ready { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.as-ready-row { display: grid; grid-template-columns: 8rem minmax(9rem, 14rem) 8rem minmax(0, 1fr); gap: 4px 16px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); align-items: start; }
+.as-ready-headrow { padding: 6px 0; }
+.as-ready-shot { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.as-ready-row a:hover { text-decoration: underline; }
+.as-needs { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; min-width: 0; }
+.as-need { font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+.as-need a, .as-need > span { display: inline; }
+.as-need-word { margin-left: 5px; color: var(--faint); }
+.as-need.missing, .as-need.missing .as-need-word { color: var(--stop); }
+.as-need.caution .as-need-word { color: var(--you); }
+.as-need.none { color: var(--faint); }
+@container (max-width: 760px) {
+  .as-ready-row { grid-template-columns: 7rem minmax(0, 1fr); }
+  .as-ready-headrow { display: none; }
+  .as-ready-row > .as-needs { grid-column: 1 / -1; }
+}
+
+/* states, locks, wanted, voices, guides: aligned rows divided by rules */
+.as-state { display: flex; flex-direction: column; gap: 2px; }
+.as-state .select { width: auto; min-width: 7rem; }
+.as-state .row { gap: 8px; }
+.as-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.as-item { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); min-width: 0; }
+.as-item-head { gap: 4px 12px; }
+.as-kind { font-size: 12px; color: var(--muted); }
+.as-words { margin: 0; padding: 0; font-size: 14px; max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.as-words::before { content: "\201C"; color: var(--faint); }
+.as-words::after { content: "\201D"; color: var(--faint); }
+.as-prompt { margin: 0; padding: 10px 12px; background: var(--raised); border-radius: var(--radius-s); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 90ch; }
+.as-fill { display: grid; grid-template-columns: minmax(8rem, 14rem) 9rem minmax(0, 1fr); gap: 10px; align-items: end; }
+.as-drop { margin: 0; padding: 10px; }
+.as-voice { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.as-voice audio { height: 30px; max-width: 260px; }
+.as-guide { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr) minmax(0, 1fr); gap: 8px 20px; }
+.as-rung { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.as-libgrid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.as-lib { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--line-soft); min-width: 0; }
+.as-lib-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+@container (max-width: 760px) {
+  .as-fill, .as-guide { grid-template-columns: minmax(0, 1fr); }
+  .as-libgrid { grid-template-columns: minmax(0, 1fr); }
+}
+.as-unmet { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; color: var(--muted); overflow-wrap: anywhere; }

@@ -1,4 +1,4 @@
-"""The Film Desk's tool server for a Claude turn: an MCP server over stdio (JSON lines, JSON-RPC 2.0). Stdlib only.
+"""The desk's tool server for a Claude turn: an MCP server over stdio (JSON lines, JSON-RPC 2.0). Stdlib only.
 
 A desk turn runs Claude Code in restricted mode with no code-running tool at all. Its only ways to change anything are
 the file edits its permission rules allow and the three tools here, each taking `args`: the command line exactly as
@@ -12,8 +12,9 @@ the tool's own documentation gives it, after the program name.
 Each runs one program, as an argument list (never a shell), with FILM_DESK_PANEL=1 in its environment, the turn's
 project folder as its folder (the projects folder for the platform turn, so a relative path means what it says there),
 a time limit and its output capped. Before anything runs, a call is refused, in one sentence, when it is the director's
-act (a verdict, making a job final, the director's words, a ruling, keeping or dropping a learning, marking a flag
-addressed or ignored, setting a gate, speaking as the director), names another project (a project turn), names a path
+act (a verdict, changing a job's grade, the director's words, a ruling, keeping or dropping a learning, marking a flag
+addressed or ignored, setting a gate, speaking as the director, locking an asset or a lock, changing the state of one
+that is locked), names another project (a project turn), names a path
 outside the project (outside the projects folder for the platform turn), or is not one of the program's own commands.
 Nothing here starts a render, an upload, a review, a voice run or a spend, and there is no generic run tool.
 
@@ -58,7 +59,9 @@ GENERIC = "The tool could not do that. The desk's log has the reason."
 DIRECTOR = "That is the director's to do on the desk: {what}."
 PANEL_ENV = "FILM_DESK_PANEL"
 # fp values that name a file or folder (by dest); `target` of ref/audio add and take add's path are handled by command
-FP_PATH_DESTS = ("path", "shotlist", "boards_dir", "file", "of", "sheet", "voice", "plate", "video", "clip")
+FP_PATH_DESTS = ("path", "shotlist", "boards_dir", "file", "of", "sheet", "voice", "plate", "video", "clip",
+                 "prompt_file")
+STATE_CMDS = ("cast", "location", "ref", "lock")  # their `state` op: locking, and leaving locked, are the director's
 LEARNINGS_PLATFORM = ("add", "list", "propose", "close")
 LEARNINGS_PROJECT = ("add", "list")
 CRASH = re.compile(r'Traceback \(most recent call last\)|^\s*File ".*", line \d+', re.M)
@@ -66,8 +69,9 @@ CRASH = re.compile(r'Traceback \(most recent call last\)|^\s*File ".*", line \d+
 TOOL_DOCS = {
     "fp": ("The film ledger tool, scripts/film_production/fp.py. args: the command line after `fp`, exactly as fp "
            "documents it, e.g. [\"status\", \"<project>\"] or [\"note\", \"<project>\", \"s01\", \"--text\", \"...\"]. "
-           "Name the project by its name. Verdicts, making a job final and the director's words are the director's on "
-           "the desk and are refused here."),
+           "Name the project by its name. Verdicts, changing a job's grade, the director's words, locking a cast member, "
+           "place, library entry or lock, and changing one that is locked are the director's on the desk and are "
+           "refused here."),
     "learnings": ("The film platform's learnings inbox, scripts/film_production/learnings.py. args: the command line "
                   "after `learnings`, e.g. [\"add\", \"--text\", \"...\", \"--by\", \"claude\"] or [\"list\"]. A ruling "
                   "is the director's on the desk and is refused here."),
@@ -175,15 +179,38 @@ def director_act(a) -> str | None:
     if a.cmd == "job":
         if getattr(a, "as_is", None) is not None:
             return "giving the director's words (--as-is)"
-        if (a.op == "grade" and "final" in a.rest) or a.grade == "final":
-            return "making a job final"
+        # either direction, whatever the job is now (fp's panel refusal words, read without the ledger): a draft runs
+        # on the paid route and loses the final's waiver. A grade change through add is fp's own refusal.
+        if a.op == "grade" and a.rest == ["draft"]:
+            return f"making final job {a.jid} a draft"
+        if a.op == "grade" or a.grade == "final":
+            return f"making job {a.jid} final"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:
         return "keeping or dropping a learning"
     if a.cmd == "flag" and a.op == "set" and a.state in ("addressed", "ignored"):
         return "marking a flag addressed or ignored"
     if a.cmd == "gate":
-        return "setting a gate"
+        state = {"pass": "passed", "fail": "failed"}.get(a.state, a.state)  # fp's panel refusal words
+        return f"recording gate {a.name} as {state}"
+    if a.cmd in STATE_CMDS and getattr(a, "op", None) == "state" and a.value == "locked":
+        return f"locking a {'library entry' if a.cmd == 'ref' else a.cmd}"
     return None
+
+
+def leaving_locked(a, pdir: Path) -> str | None:
+    """A state change of a thing that is locked now (read from the project's ledger), or None."""
+    if a.cmd not in STATE_CMDS or getattr(a, "op", None) != "state":
+        return None
+    try:
+        data = fp.Ledger(str(pdir)).load().data
+        if a.cmd in ("cast", "location"):
+            entry = (data["bible"].get("cast" if a.cmd == "cast" else "locations") or {}).get(a.name)
+        else:
+            entry = next((x for x in (fp.library_of(data) if a.cmd == "ref" else data.get("locks") or [])
+                          if x.get("id") == a.target), None)
+    except (fp.UserError, fp.LedgerError, OSError):
+        return None  # fp itself reads it again under the panel mark and says why
+    return "unlocking what the director locked" if fp.state_of(entry) == "locked" else None
 
 
 def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
@@ -203,6 +230,8 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
         raise Refused(scrub(cfg, "\n".join(x[:300] for x in rows)) if rows else "fp did not accept those arguments.")
     except SystemExit:
         raise Refused("fp did not accept those arguments.")
+    if a.cmd == "symptoms":  # the symptom table: no project, nothing written
+        return list(args), ""
     name = a.project
     if len(args) < 2 or args[1] != name:
         raise Refused("give the project's name right after the command, e.g. status <project>.")
@@ -225,6 +254,9 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
         raise Refused("a new project is made from the desk's project list.")
     if a.cmd != "init" and not pdir.is_dir():
         raise Refused(f"there is no project {name}.")
+    what = leaving_locked(a, pdir)
+    if what:
+        raise Refused(DIRECTOR.format(what=what))
     checked = []
     for dest in FP_PATH_DESTS:
         v = getattr(a, dest, None)
@@ -234,6 +266,8 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
             checked.append(v)
     if a.cmd in ("ref", "audio") and getattr(a, "op", None) == "add" and isinstance(a.target, str):
         checked.append(a.target)
+    if a.cmd == "ref" and a.op == "fill" and isinstance(a.value, str):
+        checked.append(a.value)
     if a.cmd == "take" and a.args and a.args[0] == "add" and len(a.args) > 1:
         checked.append(a.args[1])
     checked += [v for v in option_values(args[2:]) if looks_like_path(v)]

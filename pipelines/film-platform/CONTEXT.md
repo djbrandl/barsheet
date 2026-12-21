@@ -1,6 +1,6 @@
 # Film platform: the specialist
 
-Owns the platform, not any one film: the method, what is known about each video model, what the Film Desk can do. Two jobs: consider every learning sent to the platform, and answer general questions.
+Owns the platform, not any one film: the method, what is known about each video model, what the desk can do. Two jobs: consider every learning sent to the platform, and answer general questions.
 
 ## Inputs
 

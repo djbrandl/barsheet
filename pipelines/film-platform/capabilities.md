@@ -6,7 +6,11 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 
 | Capability | Grade | Note |
 |---|---|---|
-| One ledger per project holding story, script, scenes, shots, cast, places, library, jobs, takes, sound, lines, learnings, flags, reports | built, unproven | Schema v4. Dragon Waltz (a v3 ledger) reads unchanged; no project has been written in v4 yet. |
+| One ledger per world: its films (each an idea, a script, scenes, shots, jobs, takes) and what they share (cast, places, library, locks, sound, lines, learnings, flags, reports, money) | built, unproven | Schema v5, 2026-12-21. An older ledger reads as one film and is rewritten only on its first write. Dragon Waltz (a v3 ledger) reads unchanged; no world has been written in v5 yet. |
+| A film's place among the seven steps; readiness by shot (what each shot needs, what exists, the earliest missing thing) | built, unproven | 2026-12-21. `fp ready`. Asks nothing new of a draft. |
+| Asset state (draft, tested, locked) and verbatim locks (lens, light, voice, behaviour) | built, unproven | 2026-12-21. Locking and unlocking are the director's. A lock missing from a final's prompt is a notice, not a gate. |
+| A wanted picture with its prompt and route, filled by a file | built, unproven | 2026-12-21. Routes: Krea 2 on this PC, Nano Banana 3 by hand. |
+| A rejected take names what was wrong and where the work goes back to | built, unproven | 2026-12-21. The fix ladder in `pipelines/film/rules.md` decides. |
 | Work out of order; draft and final grades; a final held to the gates, or waived in the director's words | built, unproven | |
 | "What no longer agrees" after a change (`fp affected`) | built, unproven | Ran read-only on Dragon Waltz: 9 facts. |
 | A job compiled into a package for Seedance or local H3 | built, unproven | |
@@ -16,7 +20,9 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | Capability | Grade | Note |
 |---|---|---|
 | A paid Seedance take through the runners | proven outside the desk | Dragon Waltz takes were made this way. From the desk's button: built, unproven. |
-| A Seedance job with no guide clip | not built | The runner requires a guide video. |
+| A Seedance job with no guide clip | built, unproven | 2026-12-21: a draft on any track, and a final on the direct track. A final on a guided track still sends its approved clip. No real run yet. |
+| A draft priced and run from the desk | built, unproven | 2026-12-21. Same check, price and cap as a final. |
+| A still through Nano Banana 3 | by hand | The platform writes the prompt and the reference list; the director runs it in Google's app and drops the file in. Calling it from code would bill an API key per picture: not built. |
 | One local H3 job, up to 15 s | built, unproven | Needs one real render. |
 | A chained H3 run, 2 to 6 segments (16 to 44 s), through the long-take runner | built, unproven | The long-take runner itself has not completed a real GPU run (`pipelines/long-take/procedure.md`). |
 | Re-rolling one segment of a finished chain | not built | A changed seed is a new run. |
@@ -38,11 +44,11 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 
 | Capability | Grade | Note |
 |---|---|---|
-| Overview, editor, story, references, storyboard, takes, timeline, platform; a discussion on every item | built, unproven | 2026-12-21: clicked through on a copy with stand-in tools. No real project has been taken through it. |
+| World page, the film's strip, and a page per step (idea, script, storyboard, assets, shots, pick, cut); platform; a discussion on every item | built, unproven | 2026-12-21: clicked through on the scratch desk with stand-in tools. No real film has been taken through it. |
 | A form for every field; flags, learnings, lines, the package, the platform inbox | built, unproven | 2026-12-21. |
 | The conversation leading: change cards, the screen following, routines by name, a button handed over for each run | built, unproven | 2026-12-21. Routine files: `pipelines/film/routines/CONTEXT.md`. |
 | Review of ramifications on save | built, unproven | 2026-12-21. |
-| A conversation turn kept to project edits: no commands, no run, no verdict, no ruling | built, unproven | 2026-12-21: a turn has no way to run a command, only project file edits and three fixed tools. A probe with the real Claude tool saw six attempts refused. Rebuilt after an adversarial review got past the first guard (a list of blocked commands). |
+| A conversation turn kept to project edits: no commands, no run, no verdict, no ruling, no grade change, no locking | built, unproven | 2026-12-21: a turn has no way to run a command, only project file edits and three fixed tools. A probe with the real Claude tool saw six attempts refused. Rebuilt after an adversarial review got past the first guard (a list of blocked commands). |
 | Speaking to the agent, or hearing it | not built | |
 
 ## Never

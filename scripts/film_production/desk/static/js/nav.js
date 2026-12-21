@@ -1,0 +1,26 @@
+// The step navigation's words and addresses, shared by every page.
+// A film's address is #/p/<world>/f/<film>/<step>[/<item>]; #/p/<world> is the world page.
+
+export const STEPS = ["idea", "script", "storyboard", "assets", "shots", "pick", "cut"];
+
+export const STEP_LABELS = {
+  film: "Film", idea: "Idea", script: "Script", storyboard: "Storyboard",
+  assets: "Assets", shots: "Shots", pick: "Pick", cut: "Cut",
+};
+
+export function stepHref(world, film, step, item) {
+  const w = `#/p/${encodeURIComponent(world)}`;
+  if (!film) return w;
+  let h = `${w}/f/${encodeURIComponent(film)}`;
+  const hasItem = item != null && item !== "";
+  // The strip home is the bare film address; a strip selection is film/<item>.
+  if (step && (step !== "film" || hasItem)) {
+    h += `/${step}`;
+    if (hasItem) h += `/${encodeURIComponent(item)}`;
+  }
+  return h;
+}
+
+export function filmQuery(film) {
+  return film ? `?film=${encodeURIComponent(film)}` : "";
+}

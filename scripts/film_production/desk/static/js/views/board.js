@@ -1,4 +1,4 @@
-// Film Desk: the board (#/). One card per film project, and a way to start a new one.
+// barsheet: the worlds (#/). One card per world (a project folder and its ledger), and a way to start a new one.
 // Renders from ctx.projects (the shell fetched it); refreshProjects() keeps it current.
 
 import { api } from "../api.js";
@@ -9,8 +9,9 @@ const ASPECT_RE = /^\d+:\d+$/;
 
 let live = null; // {el, ctx, others: open state of the "other folders" fold}
 
+/** A world's way in: its only film's strip, else the world page (the shell decides). */
 function projectHref(name) {
-  return `#/p/${encodeURIComponent(name)}`;
+  return `#/p/${encodeURIComponent(name)}/f`;
 }
 
 function takesLine(t) {
@@ -41,7 +42,7 @@ function projectCard(p) {
         h("div", { class: "card-title truncate" }, p.title || p.name),
         h("div", { class: "mono muted small truncate" }, p.name),
         h("div", { class: "banner red small" }, p.error),
-        h("div", { class: "small faint" }, "This project cannot be opened until its ledger loads.")));
+        h("div", { class: "small faint" }, "This world cannot be opened until its ledger loads.")));
   }
   const next = p.next || null;
   const stepText = next && next.step ? fmt.step(next.step) : "No step open";
@@ -82,12 +83,12 @@ function draw() {
   const list = (data && data.projects) || [];
   L.el.appendChild(h("div", { class: "lib-board" },
     h("div", { class: "row lib-board-head" },
-      h("span", { class: "muted" }, list.length ? `${list.length} ${list.length === 1 ? "project" : "projects"}` : ""),
+      h("span", { class: "muted" }, list.length ? `${list.length} ${list.length === 1 ? "world" : "worlds"}` : ""),
       h("span", { class: "spacer" }),
-      button("New project", { kind: "primary", onClick: () => newProject(L.ctx) })),
+      button("New world", { kind: "primary", onClick: () => newProject(L.ctx) })),
     list.length
       ? h("div", { class: "grid lib-cards" }, list.map(projectCard))
-      : emptyState("No film projects yet. Start one with New project."),
+      : emptyState("No worlds yet. Start one with New world."),
     othersFold(data && data.others)));
   L.el.scrollTop = top;
 }
@@ -112,7 +113,7 @@ export function newProject(ctx) {
       return name.focus();
     }
     if (!ti) {
-      problem.textContent = "Give the project a title.";
+      problem.textContent = "Give the world a title.";
       return title.focus();
     }
     const body = { name: nm, title: ti };
@@ -158,14 +159,14 @@ export function newProject(ctx) {
   };
 
   const m = modal({
-    title: "New project",
+    title: "New world",
     body: [
-      field("Folder name", name, "Letters, digits, dot, dash and underscore. It names the folder under projects/."),
+      field("Folder name", name, "Letters, digits, dot, dash and underscore. It names the folder under projects/. The world starts with one film of the same title."),
       field("Title", title),
       h("div", { class: "lib-fields3" }, field("Aspect", aspect), field("Frames per second", fps), field("Length in seconds", length)),
       problem,
     ],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Create project", kind: "primary", onClick: () => submit() }],
+    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Create world", kind: "primary", onClick: () => submit() }],
   });
   for (const input of [name, title, aspect, fps, length]) {
     input.addEventListener("keydown", (e) => {

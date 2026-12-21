@@ -1,4 +1,4 @@
-// Film Desk: one run panel for the three tool runs the director starts from the page: a local H3 render (a job), a
+// barsheet desk: one run panel for the three tool runs the director starts from the page: a local H3 render (a job), a
 // Gemini review (an item, with the "review" or "arc" brief) and a voice run (a scene's lines). Two steps, as the server
 // gives them: Prepare shows exactly what would run, and its cost unit (GPU minutes, megabytes sent, characters);
 // Start sits behind the confirm its route asks for. Then the running state from GET run, the end sentence, the tool's
@@ -12,7 +12,6 @@ const POLL_MS = 2000;
 const arr = (x) => (Array.isArray(x) ? x : []);
 /** A list the server may send as one sentence (local prepare's `writes` is a string). */
 const many = (x) => (Array.isArray(x) ? x : typeof x === "string" && x ? [x] : []);
-const enc = encodeURIComponent;
 
 const KIND = {
   local: {
@@ -20,7 +19,7 @@ const KIND = {
     prepare: (p, it) => api.localPrepare(p, { job: it.item }),
     start: (p, q, typed) => api.localStart(p, { quote: q.quote, confirm: typed }),
     mine: (run, it) => run.job === it.item,
-    link: (p, it) => [`#/p/${enc(p)}/takes/${enc(it.item)}`, "Open the job's takes"],
+    link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the job on Shots"],
   },
   review: {
     title: "Review with Gemini",
@@ -34,11 +33,10 @@ const KIND = {
     prepare: (p, it) => api.voicePrepare(p, it.lines ? { scene: it.item, lines: it.lines } : { scene: it.item }),
     start: (p, q, typed) => api.voiceStart(p, { quote: q.quote, confirm_chars: Number(typed) }),
     mine: (run, it) => run.scene === it.item,
-    link: (p, it) => [`#/p/${enc(p)}/timeline/${enc(it.item)}`, "Open the scene's timeline and its placed sounds"],
+    link: (p, it, model) => [itemHref(p, `timeline:${it.item}`, model), "Open the scene's cut and its placed sounds"],
   },
 };
 
-const mbText = (mb) => (mb < 1 ? mb.toFixed(2) : mb.toFixed(1));
 const RUN_WORDS = { local: "local render", review: "review", voice: "voice run" };
 
 function refusal(host, e) {
@@ -87,14 +85,14 @@ export function sendsRows(sends, { notices = [], plain = false } = {}) {
     ["Prompt", promptWords(sends.prompt)],
     ["What will be sent", files.length
       ? [listOr(files.map(fileRow), ""), h("div", { class: "small muted" }, `${files.length} ${files.length === 1 ? "file" : "files"}, ${fmt.bytes(total)} in all`)]
-      : h("span", { class: "faint" }, "no files")],
+      : h("span", { class: "faint" }, "nothing: this run sends no files")],
     !plain && arr(notices).length ? ["Notices", listOr(arr(notices).map(String), "")] : null,
   ];
 }
 
-/** The facts of a quote, as rows [label, value]; a null row is left out. Shared with the paid take in Takes. */
+/** The facts of a quote, as rows [label, value]; a null row is left out. Shared with the paid take on Shots. */
 export const quoteFacts = (rows) => h("dl", { class: "kv rn-facts" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
-export { listOr, toolLines };
+export { listOr };
 
 function quoteView(kind, q) {
   const facts = quoteFacts;
@@ -120,14 +118,13 @@ function quoteView(kind, q) {
   }
   if (kind === "review") {
     const files = arr(q.files);
-    const mb = files.reduce((n, f) => n + (Number(f.mb) || 0), 0);
     return [
       facts([
         ["What will run", `a Gemini ${q.brief_kind || q.brief || "review"} of ${q.key || ""}`],
-        ["On", "Gemini (Google): the files below are uploaded"],
-        ["Cost", `${mbText(mb)} MB uploaded to Google, ${files.length} ${files.length === 1 ? "file" : "files"}`],
+        ["On", files.length ? "Gemini (Google): the files below are uploaded" : "Gemini (Google)"],
+        ["Cost", files.length ? `${q.total_size} uploaded to Google, ${files.length} ${files.length === 1 ? "file" : "files"}` : "Nothing is uploaded: this review sends no files"],
         ["What it writes", writes || "a report registered on the item"],
-        ["Files sent", listOr(files.map((f) => `${f.name}: ${f.mb} MB${f.proxy ? `, as ${f.proxy}` : ""}`), "none")],
+        files.length ? ["Files sent", listOr(files.map((f) => `${f.name}: ${f.size}${f.proxy ? ", as a proxy" : ""}`), "")] : null,
         ...(q.sends ? [["The job's sends", h("div", { class: "small muted" }, "for reference; a review only uploads the files above")], ...sendsRows(q.sends, { plain: true })] : []),
       ]),
       toolLines(detail),
@@ -137,13 +134,13 @@ function quoteView(kind, q) {
   const skipped = many(q.skipped).map((x) => (typeof x === "string" ? x : `${x.id || ""} ${x.why || x.reason || ""}`.trim()));
   return [
     facts([
-      ["What will run", `${lines.length} ${lines.length === 1 ? "line" : "lines"} of scene ${q.scene || ""} spoken`],
+      ["What will run", lines.length ? `${lines.length} ${lines.length === 1 ? "line" : "lines"} of scene ${q.scene || ""} spoken` : `no line of scene ${q.scene || ""} is spoken`],
       ["On", `ElevenLabs${q.model ? `, model ${q.model}` : ""}`],
-      ["Cost", `${q.chars} characters${typeof q.left === "number" ? `; ${q.left} left on the account` : ""}`],
+      ["Cost", q.chars ? `${q.chars} characters${typeof q.left === "number" ? `; ${q.left} left on the account` : ""}` : `Nothing is sent: no characters to speak${typeof q.left === "number" ? `; ${q.left} left on the account` : ""}`],
       ...tail,
-      ["Lines", listOr(lines.map((ln) => [
+      lines.length ? ["Lines", listOr(lines.map((ln) => [
         h("span", { class: "mono" }, ln.id), ` ${ln.who}: ${ln.voice_name || "no voice"}, ${ln.chars} characters`,
-        ln.at_s !== null && ln.at_s !== undefined ? ` at ${fmt.tc(ln.at_s)}` : "", ln.file ? `, to ${ln.file}` : ""]), "none")],
+        ln.at_s !== null && ln.at_s !== undefined ? ` at ${fmt.tc(ln.at_s)}` : "", ln.file ? `, to ${ln.file}` : ""]), "")] : null,
       skipped.length ? ["Skipped", listOr(skipped, "")] : null,
     ]),
     toolLines(detail),
@@ -282,8 +279,7 @@ export function runPanel(ctx, it) {
     if (it.kind !== "review" && S.typed.trim() !== want) return;
     if (it.kind === "review") {
       const files = arr(S.quote.files);
-      const mb = files.reduce((s, f) => s + (Number(f.mb) || 0), 0);
-      const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${mbText(mb)} MB) to Gemini for a review of ${S.quote.key}?`, confirmLabel: "Send for review" });
+      const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a review of ${S.quote.key}?`, confirmLabel: "Send for review" });
       if (yes !== true) return;
     }
     S.phase = "starting";
@@ -336,9 +332,7 @@ export function runPanel(ctx, it) {
   paint();
   // what this item's last run did, and whether a run of this kind is going now; read once on opening
   Promise.resolve().then(async () => {
-    if (it.kind === "review") {
-      try { S.model = await api.model(project); } catch { S.model = null; }
-    }
+    try { S.model = await api.model(project); } catch { S.model = null; }
     poll();
   });
   return { el, stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
@@ -365,7 +359,7 @@ export function reviewButton(ctx, key, label, { arc = false } = {}) {
   return b;
 }
 
-/** A READY entry from a turn: the button that opens that item's run panel at its Prepare step (paid: the job's takes). */
+/** A READY entry from a turn: the button that opens that item's run panel at its Prepare step (paid: the job on Shots). */
 export function readyButton(ctx, r) {
   const words = { review: "Review with Gemini", local: "Check local render", paid: "Check paid take", voice: "Speak these lines" }[r.kind];
   if (!words || typeof r.key !== "string") return null;
@@ -377,7 +371,7 @@ export function readyButton(ctx, r) {
     kind: "primary small",
     title: "opens the check; nothing starts yet",
     onClick: () => {
-      if (r.kind === "paid") return ctx.navigate(`#/p/${enc(ctx.project)}/takes/${enc(id)}`);
+      if (r.kind === "paid") return ctx.navigate(itemHref(ctx.project, `job:${id}`, null));
       if (r.kind === "local" && kind === "job") return openRun(ctx, { kind: "local", item: id, label });
       if (r.kind === "voice" && kind === "scene") return openRun(ctx, { kind: "voice", item: id, label });
       if (r.kind === "review") return openRun(ctx, { kind: "review", item: r.key, label });

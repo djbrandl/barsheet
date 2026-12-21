@@ -1,4 +1,4 @@
-/* Film Desk: the timeline (classes prefixed tl-). Tokens come from base.css. The picture sits on neutral grey;
+/* barsheet: the timeline (classes prefixed tl-). Tokens come from base.css. The picture sits on neutral grey;
    colour is state only (the takes lane edges: green approved, amber waiting, grey none). */
 
 /* Nothing here may move the page on its own: every text that changes while playing has a fixed width and does not
@@ -104,3 +104,5 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .tl-upline { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 12px; align-items: center; }
 .tl-inbox { gap: 6px; }
 .tl-inbox-item { display: grid; grid-template-columns: minmax(0, 1fr) 70px minmax(160px, 260px) max-content; gap: 12px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.tl-finish-form { gap: 10px; margin-top: 12px; max-width: 640px; }
+.tl-finish-form .select { max-width: 100%; }

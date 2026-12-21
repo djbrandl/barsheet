@@ -20,7 +20,7 @@ appended later: "judge" (the director's WIN, FAIL, verdict or pass for a take, w
 never logged) and "cap" (the dollar cap the director set for a job). merged() folds the judge records into the take
 entries; show, find and check read that merged view. check uses --cap-usd when given, else the recorded cap, else
 refuses and asks the director to set one.
-Exit codes: 0 ok, 1 refused or user error, 3 the director's act refused inside the Film Desk's Claude panel. Stdlib only; no GPU, no network, no money.
+Exit codes: 0 ok, 1 refused or user error, 3 the director's act refused inside the desk's Claude panel. Stdlib only; no GPU, no network, no money.
 It never runs a generation, never picks a take, never raises a cap. WIN, FAIL, a verdict and --passed are recorded only
 as the director gave them; the assistant's own entries are --changed, --fact and --flag.
 """
@@ -582,7 +582,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--cap-usd", type=positive, help="the dollar cap the director approved (default: the recorded cap)")
     p.add_argument("--price-usd", type=positive, help="the runner's dry-run price of the next take (default: the rates here)")
     p.add_argument("--cap-and-spend-only", action="store_true",
-                   help="check the cap, the spend and the take count only; the take is not priced (the Film Desk's "
+                   help="check the cap, the spend and the take count only; the take is not priced (the desk's "
                         "first stage, before the runner's dry run gives the price)")
     add_shape(p)
     p.add_argument("--prompt")
@@ -594,7 +594,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def panel_refusal(a) -> str | None:
-    """Inside the Film Desk's Claude panel (FILM_DESK_PANEL present, any value) the director's acts are refused: a
+    """Inside the desk's Claude panel (FILM_DESK_PANEL present, any value) the director's acts are refused: a
     verdict (WIN, FAIL, --verdict, --passed, log judge) and anything that sets or raises a spend cap (log cap, check
     --cap-usd, check --cap-takes above the default). Reads, pricing and logging a pending take stay allowed."""
     if "FILM_DESK_PANEL" not in os.environ or a.cmd not in ("log", "check"):

@@ -1,10 +1,10 @@
 # Ledger: schema, kinds, migrations
 
-## Schema v4 (`film_production/v4`, since 2026-12-20; v3 added `stills` on 2026-11-02, v2 beats/blockout on 2026-11-01)
-The v3 core below, plus the v4 fields after it.
+## Schema v5 (`film_production/v5`, since 2026-12-21; v4 on 2026-12-20, v3 `stills` 2026-11-02, v2 2026-11-01)
+The v3 core below, plus the v4 fields, plus the v5 fields after them.
 ```json
 {
-  "schema": "film_production/v4",
+  "schema": "film_production/v5",
   "project": "dnd_mv_dragon_waltz", "title": "Dragon Waltz", "created": "...", "updated": "...",
   "format": {"aspect": "16:9", "fps": 24, "target_length_s": 40, "bpm": 180, "meter": "3/4", "bar_s": 1.0},
   "route": {"video": "seedance-2.5", "platform": "fal", "stills": "krea2", "previs": "blender-clay"},
@@ -41,11 +41,13 @@ The v3 core below, plus the v4 fields after it.
   "log": [{"date": "...", "event": "..."}]
 }
 ```
-v4 adds, at project level:
+v4 adds, at project level (v5 moves `story` and `script` into the film; `song` stays here):
 ```json
-"artifacts": {"story": {"current": "v1", "versions": [...]}, "script": {...}},
+"artifacts": {"song": {"current": "v1", "versions": [...]}},
 "library": [{"id": "r001", "path": "refs/fury_front.png", "kind": "image|video|audio|text", "tags": ["character"],
-             "about": "...", "cast": ["Fury"], "locations": [], "scenes": ["s01"], "sha1": "...", "bytes": 0, "date": "..."}],
+             "about": "...", "cast": ["Fury"], "locations": [], "scenes": ["s01"], "sha1": "...", "bytes": 0, "date": "...",
+             "route": "krea2|nano-banana-3|blender|elevenlabs|by-hand|other", "surface": "Gemini app", "prompt": "...",
+             "uses": 3, "state": "draft|tested|locked", "state_log": [...]}],
 "learnings": [{"id": "L001", "text": "...", "source": "...", "by": "claude|director", "state": "open|kept|dropped",
                "date": "...", "note": "", "platform": "P0001 or null"}],
 "flags": [{"id": "F001", "item": "take:j1/1", "text": "...", "cause": "...", "by": "claude|director|gemini|platform",
@@ -72,12 +74,33 @@ was none or it did not parse; a take promoted with its job also holds `promoted:
 `flags_seq`, `reports_seq`). A missing `grade` reads as `final`. Platform learnings (`PNNNN`) are not in the ledger:
 they live in `pipelines/film-platform/learnings.jsonl`, append-only, written by `scripts/film_production/learnings.py`.
 
+v5 adds, at world level:
+```json
+"films": [{"id": "f01", "title": "...", "about": "", "order": 1, "target_length_s": 40,
+           "artifacts": {"story": {"current": "v1", "versions": [...]}, "script": {...}},
+           "finish": {"state": "passed|failed|pending", "date": "...", "evidence": "..."} or null, "created": "..."}],
+"films_seq": 1,
+"locks": [{"id": "K001", "kind": "lens|light|voice|behaviour|other", "owner": "Fury" or null, "title": "...",
+           "text": "<the exact words>", "state": "draft|tested|locked", "state_log": [...],
+           "history": [{"text": "<an earlier text>", "by": "claude|director", "date": "..."}],
+           "by": "claude|director", "date": "..."}],
+"locks_seq": 1
+```
+per scene `"film": "f01"` (a scene is in exactly one film; one with `film` null is shown with the world as "scenes in
+no film"; one naming a film the world does not hold, or a film without a title or its `story` and `script` slots,
+makes the ledger corrupt, exit 2); per cast member, place and library entry the optional `state` (absent reads as `draft`) and
+`state_log: [{"state", "by": "claude|director", "date", "evidence", "note"}]`; a library entry may be `"wanted": true`
+with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`); per take the optional `symptoms: ["identity", ...]`
+(`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means the format's. `finish` is the film's gate (`gates` keeps the
+world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `fp init` writes one
+film `f01` titled as the project, target null.
+
 Spoken lines, cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
 
 A scene may also hold `audio` (optional, added 2026-12-20 with no schema bump): the sound laid under its cut, one
 entry per file, `{"id": "a01", "kind": "song|voice|sfx", "path", "label", "at_s", "in_s", "gain_db", "mute", "sha1",
 "bytes", "date"}`. `at_s` is where the file starts on the scene's clock, `in_s` the seconds skipped at its head.
-Written by `fp audio`, checked by `fp verify`, placed on the Film Desk's timeline.
+Written by `fp audio`, checked by `fp verify`, placed on the desk's timeline.
 
 `verdict` is `pending | approved | rejected | superseded | retired`; approving a version supersedes the earlier
 approved one of the same kind (two approved blockouts never coexist). `retired` is history without a verdict: set by
@@ -89,7 +112,8 @@ is `round(t x fps)`, derived, not stored.
 ## Kinds
 | Scope | Kinds | What a version is |
 |---|---|---|
-| project | `story`, `script`, `song` | one markdown file each (`fp art <p> project story add story.md`); not rungs, never held; `bible.story` stays as it was |
+| film | `story`, `script` | one markdown file each (`fp art <p> film:f01 story add story.md`; `project story` means `--film F` or the only film); not rungs, never held; `bible.story` stays as it was |
+| project | `song` | one markdown file (`fp art <p> project song add song.md`); the world's, not a rung |
 | scene | `beats` | one markdown file (the purpose card + beats list); a folder is refused |
 | scene | `plan` | the Director's Plan file (a folder is refused); its `Track:` line is recorded on the version; approving it runs `beats_check` and refuses a failing plan or a quick plan over the limits |
 | scene | `stills` | a folder, `stills/<sid>/vNNN` (a file is refused): the approved shot stills/boards `<shot id>_*.png` (at least one), an optional `CONTACT_*.jpg`, an optional `SHOTLIST.md`, flat. Any other file or a subfolder is refused with its name, so the version holds only what the director approved. Rendered with `render_recipes.py --out stills/<sid>/vNNN`, iterated with the director one note at a time; the location look is decided here |
@@ -101,9 +125,14 @@ is `round(t x fps)`, derived, not stored.
 | scene (history) | `legacy_boards` | the retired v1 scene rung `boards`: listed under History, never on the ladder, never an open verdict, still verified |
 
 ## Migrations
-Every older ledger is migrated in memory on every load, chained (v1 -> v2 -> v3 -> v4 in one load). Read-only commands
-(`status`, `next`, `verify`, `board`, `handoff`, `affected`, `package`, the `list` ops) never write it; the first write
-saves it as v4 and logs one line per step. Versions, verdicts, notes, takes, costs, gates, log and paths never change.
+Every older ledger is migrated in memory on every load, chained (v1 -> v2 -> v3 -> v4 -> v5 in one load). Read-only
+commands (`status`, `next`, `verify`, `board`, `handoff`, `affected`, `ready`, `package`, the `list` ops) never write
+it; the first write saves it as v5 and logs one line per step. Versions, verdicts, notes, takes, costs, log and paths
+never change.
+- **v4 -> v5**: one film `f01` titled as the project (`order` 1, `target_length_s` the format's, `about` ""), holding
+  every scene (`film: f01`); the project's `story` and `script` slots move into it (`song` stays); a world
+  `gates.finish` becomes its `finish`; `films_seq` 1, `locks []`. Log: `migrate film_production/v4 ->
+  film_production/v5: one film f01 "<title>" holding N scene(s), the story and script[ and the finish gate]; locks`.
 - **v3 -> v4**: empty `story`/`script` slots, `library`, `learnings`, `flags`, `reports`; `motion none` on each scene;
   each job `grade final` (it keeps its place on the ladder), `target` from the route (`h3` when it names h3, `seedance`
   when it names seedance, else null), `waiver null`, `refs []`, `h3 null`; each take the job's `grade` and `target`.

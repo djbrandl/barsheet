@@ -1,6 +1,6 @@
 """Tests for scripts/film_production/fp.py (the production ledger CLI).
 
-Every test works on a tmp_path project; the real Dragon Waltz shotlist and boards are only read.
+Every test works on a tmp_path project; the legacy shot list and its boards are synthetic, written per test.
 """
 from __future__ import annotations
 
@@ -19,8 +19,46 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 from film_production import fp  # noqa: E402
 
-SHOTLIST_DIR = REPO / "projects" / "dnd_mv_dragon_waltz" / "previs3" / "shotlist" / "A"
-SHOTLIST = SHOTLIST_DIR / "shotlist.md"
+# A legacy house shotlist.md table (| # | time | size / angle / move | ...), invented for the tests: a bracketed note in
+# `who` is dropped, a parenthesis is kept, a beat rides in the time cell, an empty cut-out cell reads as none.
+SHOTLIST_ROWS = [
+    ("01", "0-3 s (OPEN)", "medium close-up / eye level / push in", "kitchen", "Ada, cooks [char LoRA: ada]",
+     "Ada lifts a lid and steam rolls up past her face", "on the steam -> hard cut"),
+    ("02", "3-7 s (DRIFT)", "medium / chest height / track left to right", "rooftop garden", "Ada, Ben",
+     "Ada and Ben walk the planter rows side by side", "none, the camera keeps moving"),
+    ("03", "7-8 s (JOLT 1)", "medium / chest height / same track vector, white flash in and out", "market",
+     "Ben, Cy, street vendors", "Ben and Cy duck under a falling awning", "flash, hard cut back to the garden"),
+    ("04", "8-12 s (DRIFT cont.)", "wide / high angle / crane up", "rooftop garden",
+     "Ada, stranger (masked) [char LoRA: ada]", "a masked stranger offers Ada a seed packet", "fade out"),
+    ("05", "12-13.5 s (END)", "close-up / low angle / hold", "kitchen", "Cy", "Cy blows out the stove flame", ""),
+]
+
+
+@pytest.fixture
+def shotlist(tmp_path):
+    """(shotlist.md, boards dir): the table above and one tiny PNG per shot, `<nn>_<range>.png`, outside the project
+    folder."""
+    import struct
+    import zlib
+
+    def png(seed: int) -> bytes:
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        raw = b"\x00" + bytes([seed, 0, 0])
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+    d = tmp_path / "shotlist_src" / "A"
+    d.mkdir(parents=True)
+    lines = ["# Plan A - storyboard shot list", "",
+             "| # | time | size / angle / move | location | who | action | cut out | prompt used |",
+             "|---|------|---------------------|----------|-----|--------|---------|-------------|"]
+    for i, (nn, time, sam, where, who, action, cut) in enumerate(SHOTLIST_ROWS, 1):
+        lines.append(f"| {nn} | {time} | {sam} | {where} | {who} | {action} | {cut} | seed {i}: a test prompt |")
+        (d / f"{nn}_{time.split(' ')[0]}s.png").write_bytes(png(i))
+    md = d / "shotlist.md"
+    md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return md, d
 TAVERN = REPO / "pipelines" / "film" / "01-premise" / "references" / "example-tavern.md"  # Track: full, 20 s
 
 QUICK_PLAN = """SCENE 1 — Two passengers | clip 6 s | Intro @ 180 BPM (bar = 1.0 s) | intensity: low
@@ -112,13 +150,13 @@ def init(capsys, proj):
     ok(capsys, "scene", proj, "add", "s01", "--name", "One dance", "--purpose", "test")
 
 
-STEP_PREFIX = re.compile(r"NEXT: (step (1/6 premise|2/6 inspiration images|3/6 pre-vis|4-5/6 sheets locked|"
-                         r"6/6 seedance prompt)|after step 6/6) \| ")
+STEP_PREFIX = re.compile(r"NEXT: step (1/7 idea|2/7 script|3/7 storyboard|4/7 assets|5/7 shots|6/7 pick|"
+                         r"7/7 cut) \| ")
 
 
 def next_line(capsys, proj) -> str:
-    """The NEXT line with its six-step prefix checked and stripped ('NEXT: step 1/6 premise | s01 beats: ...' ->
-    'NEXT: s01 beats: ...'); the prefixes themselves are asserted in test_six_step_vocabulary."""
+    """The NEXT line with its seven-step prefix checked and stripped ('NEXT: step 3/7 storyboard | s01 beats: ...' ->
+    'NEXT: s01 beats: ...'); the prefixes themselves are asserted in test_seven_step_vocabulary."""
     out = ok(capsys, "next", proj).strip()
     assert out.startswith("NEXT: ")
     if out.startswith("NEXT: done:"):
@@ -166,13 +204,16 @@ def test_init(capsys, proj):
     # v2 since 2026-11-01: the ladder starts at beats and gains previs + blockout (director's ruling);
     # v3 since 2026-11-02: the stills rung between plan and previs (the six-step process reset)
     # v4 since 2026-12-20: project story/script slots, the reference library, project learnings
-    assert d["schema"] == "film_production/v4" and d["project"] == "proj" and d["title"] == "Test Waltz"
+    # v5 since 2026-12-21: films (story, script, finish per film), locks, asset states
+    assert d["schema"] == "film_production/v5" and d["project"] == "proj" and d["title"] == "Test Waltz"
     assert d["format"] == {"aspect": "16:9", "fps": 24, "target_length_s": 36, "bpm": 180, "meter": "3/4", "bar_s": 1}
     assert d["route"] == {"video": "seedance-2.5", "platform": "fal", "stills": "krea2", "previs": "blender-clay"}
-    assert d["artifacts"] == {k: {"current": None, "versions": []} for k in ("story", "script", "song")}
+    assert d["artifacts"] == {"song": {"current": None, "versions": []}} and d["locks"] == []
+    assert [(f["id"], f["title"], f["target_length_s"], f["finish"]) for f in d["films"]] == [("f01", "Test Waltz", None, None)]
+    assert d["films"][0]["artifacts"] == {k: {"current": None, "versions": []} for k in ("story", "script")}
     assert d["library"] == [] and d["learnings"] == []
     assert d["log"][-1]["event"].startswith("init") and d["updated"].endswith("Z")
-    assert "NEXT: step 1/6 premise | project story: write the story" in out  # a project starts from its story now
+    assert "NEXT: step 1/7 idea | project story: write the story" in out  # a project starts from its story now
     code, _, err = run(capsys, "init", proj, "--title", "again")
     assert code == 1 and "already exists" in err
 
@@ -297,21 +338,23 @@ def test_shot_add_and_id_clash(capsys, proj):
 
 
 # --------------------------------------------------------------------------- shotlist import
-def test_shots_import_real_shotlist(capsys, proj):
+def test_shots_import_legacy_shotlist(capsys, proj, shotlist):
+    SHOTLIST, SHOTLIST_DIR = shotlist
     init(capsys, proj)
     before = SHOTLIST.read_bytes()
     out = ok(capsys, "shots", proj, "s01", "import", SHOTLIST, "--boards-dir", SHOTLIST_DIR)
-    assert "11 shots new" in out and "11 boards registered" in out
+    assert "5 shots new" in out and "5 boards registered" in out
     shots = scene(proj)["shots"]
-    assert [s["id"] for s in shots] == [f"s01_{i:02d}" for i in range(1, 12)]
+    assert [s["id"] for s in shots] == [f"s01_{i:02d}" for i in range(1, 6)]
     s03 = shots[2]
     assert s03["location"] == "market"
-    assert s03["cast"] == ["Fynn", "Norm", "risen townsfolk"]
-    assert s03["range_s"] == [7, 8] and s03["beat"] == "PUNCH 1"
-    assert (s03["size"], s03["angle"], s03["move"]) == ("medium", "chest height", "same track vector, white tear in and out")
-    assert s03["cut_out"].startswith("tear, hard cut back") and s03["keyframe_candidate"] is False
-    assert shots[0]["cast"] == ["Bronson", "guards"] and shots[0]["range_s"] == [0, 3] and shots[0]["beat"] == "BEGIN"
-    assert shots[3]["beat"] == "SWEEP cont." and shots[9]["cast"] == ["Bronson", "noble (skull)"]
+    assert s03["cast"] == ["Ben", "Cy", "street vendors"]
+    assert s03["range_s"] == [7, 8] and s03["beat"] == "JOLT 1"
+    assert (s03["size"], s03["angle"], s03["move"]) == ("medium", "chest height", "same track vector, white flash in and out")
+    assert s03["cut_out"].startswith("flash, hard cut back") and s03["keyframe_candidate"] is False
+    assert shots[0]["cast"] == ["Ada", "cooks"] and shots[0]["range_s"] == [0, 3] and shots[0]["beat"] == "OPEN"
+    assert shots[3]["beat"] == "DRIFT cont." and shots[3]["cast"] == ["Ada", "stranger (masked)"]
+    assert shots[4]["range_s"] == [12, 13.5] and shots[4]["cut_out"] is None
     for sh in shots:
         board = sh["artifacts"]["board"]
         assert board["current"] == "v1" and len(board["versions"]) == 1
@@ -324,11 +367,11 @@ def test_shots_import_real_shotlist(capsys, proj):
     ok(capsys, "review", proj, "s01_03", "board", "v1", "approve")
     copy = touch(proj / "shotlist.md", SHOTLIST.read_text(encoding="utf-8").replace("| market |", "| night market |"))
     out = ok(capsys, "shots", proj, "s01", "import", copy, "--boards-dir", SHOTLIST_DIR)
-    assert "0 shots new, 11 updated, 0 boards registered" in out
+    assert "0 shots new, 5 updated, 0 boards registered" in out
     s03 = scene(proj)["shots"][2]
     assert s03["location"] == "night market" and len(s03["artifacts"]["board"]["versions"]) == 1
     assert s03["artifacts"]["board"]["versions"][0]["verdict"] == "approved" and s03["status"] == "board"
-    assert len(scene(proj)["shots"]) == 11
+    assert len(scene(proj)["shots"]) == 5
 
 
 def test_parse_shotlist_tolerates_odd_rows():
@@ -345,7 +388,8 @@ def test_parse_shotlist_tolerates_odd_rows():
 
 # --------------------------------------------------------------------------- jobs, takes, costs, status
 @pytest.mark.usefixtures("unordered")
-def test_jobs_takes_cost_status(capsys, proj):
+def test_jobs_takes_cost_status(capsys, proj, shotlist):
+    SHOTLIST, SHOTLIST_DIR = shotlist
     init(capsys, proj)
     ok(capsys, "shots", proj, "s01", "import", SHOTLIST, "--boards-dir", SHOTLIST_DIR)
     code, _, err = run(capsys, "job", proj, "s01", "add", "poc", "--shots", "s01_01,s01_99", "--route", "fal-seedance",
@@ -383,7 +427,7 @@ def test_jobs_takes_cost_status(capsys, proj):
     lines = out.splitlines()
     assert "spend $14.76 to date = takes $9.11 + other costs $5.65" in lines[2]
     assert "1 take(s) unpriced" in lines[2]
-    assert any("boards 11/11 approved 0 pending 11" in line for line in lines)
+    assert any("boards 5/5 approved 0 pending 5" in line for line in lines)
     # a job added with no grade is a draft (2026-12-20): listed apart from the ladder jobs
     assert any("draft poc" in line and "#1 rejected $5.11" in line and "#3 approved $?" in line
                and "(off the ladder)" in line for line in lines)
@@ -662,6 +706,15 @@ def test_run_gate_for_runners(capsys, proj):
     approve(capsys, proj, "j1", "prompt")
     okay, line = fp.run_gate(jd, [c1])
     assert okay and "cut from the approved blockout v1" in line
+    # 2026-12-21: a final on the full track whose job.json sends no video does not send its clip
+    for videos in ([], ()):
+        okay, line = fp.run_gate(jd, videos)
+        assert not okay and "job.json sends no video, so not the ledger's clip" in line, line
+        assert "add it to job.json's reference_videos, or make the job a draft" in line
+    assert fp.final_unmet(fp.Ledger(str(proj)).load(), scene(proj), scene(proj)["jobs"][1]) == []  # not a run: no list
+    ok(capsys, "job", proj, "s01", "add", "jd", "--shots", "s01_sh010", "--route", "fal-seedance", "--duration", "4")
+    okay, line = fp.run_gate(proj / "jobs" / "jd", [])  # a draft with no video: no stage gate
+    assert okay and "is a draft: no stage gate" in line
     okay, line = fp.run_gate(jd, [proj / "other.mp4"])
     assert not okay and "does not send the ledger's clip" in line
     c1.write_text("re-encoded", encoding="utf-8")
@@ -676,6 +729,10 @@ def test_run_gate_for_runners(capsys, proj):
     approve(capsys, proj, "s01", "blockout", "v2")
     okay, line = fp.run_gate(jd, [c1])
     assert not okay and "cut from blockout v1 (superseded)" in line and "v2 approved" in line
+    # on the direct track a final sends no guide: no video passes
+    ok(capsys, "scene", proj, "track", "s01", "direct")
+    okay, line = fp.run_gate(jd, [])
+    assert okay and "final on the direct track" in line, line
 
 
 # --------------------------------------------------------------------------- new shots parser
@@ -869,13 +926,14 @@ def test_migrate_v1_ledger(capsys, proj):
     # everything else as it was
     ok(capsys, "scene", proj, "track", "s01", "full")
     v2 = ledger(proj)
-    assert v2["schema"] == "film_production/v4"
+    assert v2["schema"] == "film_production/v5"
     events = [e["event"] for e in v2["log"][len(v1["log"]):]]
     assert events[0].startswith("migrate film_production/v1 -> film_production/v2")
     assert events[1] == "migrate: s01 boards (1 versions) kept as legacy_boards history"
     assert events[2].startswith("migrate film_production/v2 -> film_production/v3")
     assert events[3].startswith("migrate film_production/v3 -> film_production/v4")
-    assert events[4] == "scene s01 track full"
+    assert events[4].startswith("migrate film_production/v4 -> film_production/v5: one film f01")
+    assert events[5] == "scene s01 track full"
     sc1, sc2 = v1["scenes"][0], v2["scenes"][0]
     assert sc2["artifacts"]["legacy_boards"] == sc1["artifacts"]["boards"] and "boards" not in sc2["artifacts"]
     for k in ("previs", "refs"):
@@ -919,7 +977,7 @@ def test_migrate_v2_ledger_adds_stills(capsys, proj):
     d["scenes"][0]["status"] = "plan"
     raw = (proj / "production.json").read_bytes()
     status = ok(capsys, "status", proj)
-    assert "  stills   -" in status and "[step 2/6 inspiration images | status plan | track quick]" in status
+    assert "  stills   -" in status and "[step 3/7 storyboard | status plan | track quick]" in status
     assert next_line(capsys, proj).startswith("NEXT: s01 stills:")
     assert "all 2 registered files present and unchanged" in ok(capsys, "verify", proj)
     ok(capsys, "board", proj)
@@ -927,12 +985,13 @@ def test_migrate_v2_ledger_adds_stills(capsys, proj):
 
     ok(capsys, "note", proj, "s01", "--text", "process reset")
     v3 = ledger(proj)
-    assert v3["schema"] == "film_production/v4"
+    assert v3["schema"] == "film_production/v5"
     events = [e["event"] for e in v3["log"][len(d["log"]):]]
     assert events[0] == ("migrate film_production/v2 -> film_production/v3: ladder beats, plan, stills, previs, "
                          "blockout, refs, prompt, draft, final, finish; empty stills slot added to 2 scene(s)")
     assert events[1].startswith("migrate film_production/v3 -> film_production/v4")
-    assert events[2].startswith("note on s01")
+    assert events[2].startswith("migrate film_production/v4 -> film_production/v5")
+    assert events[3].startswith("note on s01")
     for old, new in zip(d["scenes"], v3["scenes"]):
         assert new["artifacts"]["stills"] == {"current": None, "versions": []}
         assert {k: v for k, v in new["artifacts"].items() if k != "stills"} == old["artifacts"]
@@ -944,7 +1003,7 @@ def test_migrate_v2_ledger_adds_stills(capsys, proj):
     assert "all 2 registered files present and unchanged" in ok(capsys, "verify", proj)
 
 
-# --------------------------------------------------------------------------- stills, order, six steps (2026-11-02)
+# --------------------------------------------------------------------------- stills, order, seven steps
 def test_stills_kind_is_a_folder_with_a_contract(capsys, proj):
     init(capsys, proj)
     ok(capsys, "art", proj, "s01", "beats", "add", touch(proj / "beats.md"))
@@ -981,14 +1040,14 @@ def test_order_is_a_recommended_path(capsys, proj):
     init(capsys, proj)
     code, out, err = run(capsys, "plan", proj, "s01", "add", TAVERN)
     assert code == 0 and err.count("\n") == 1 and "Traceback" not in err
-    assert "note: s01 plan is ahead of the recommended path: beats (step 1/6 premise) -> fp art" in err
+    assert "note: s01 plan is ahead of the recommended path: beats (step 3/7 storyboard) -> fp art" in err
     assert "s01 beats add <beats.md>" in err and "ahead of: beats unmet" in out
     pv = scene(proj)["plan"]["versions"][0]
     assert pv["note"] == "ahead of: beats unmet" and "(ahead of: beats unmet)" in ledger(proj)["log"][-2]["event"]
     ok(capsys, "art", proj, "s01", "beats", "add", touch(proj / "beats.md"))
     code, _, err = run(capsys, "art", proj, "s01", "previs", "add", touch(proj / "previs" / "v001" / "c.png").parent)
-    assert code == 0 and "beats (step 1/6 premise) -> fp review" in err and "s01 beats v1 approve" in err
-    assert "stills (step 2/6 inspiration images) -> fp art" in err and "stills add stills/s01/vNNN" in err
+    assert code == 0 and "beats (step 3/7 storyboard) -> fp review" in err and "s01 beats v1 approve" in err
+    assert "stills (step 3/7 storyboard) -> fp art" in err and "stills add stills/s01/vNNN" in err
     assert scene(proj)["artifacts"]["previs"]["versions"][0]["note"] == "ahead of: beats, plan, stills unmet"
     approve(capsys, proj, "s01", "beats")
     code, _, err = run(capsys, "plan", proj, "s01", "add", TAVERN)  # beats met: nothing to note
@@ -1011,7 +1070,7 @@ def test_order_is_a_recommended_path(capsys, proj):
     code, _, err = run(capsys, "art", proj, "s01_sh010", "board", "add", touch(proj / "b.png"))
     assert code == 0 and "note:" not in err
     code, _, err = run(capsys, "art", proj, "s01_sh010", "paint", "add", touch(proj / "p.png"))
-    assert code == 0 and "s01_sh010 paint is ahead" in err and "blockout (step 3/6 pre-vis)" in err
+    assert code == 0 and "s01_sh010 paint is ahead" in err and "blockout (step 4/7 assets)" in err
 
     # a draft job is off the ladder: nothing to be ahead of; its prompt registers without a note
     code, _, err = run(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_sh010", "--route", "r", "--duration",
@@ -1029,44 +1088,44 @@ def test_order_is_a_recommended_path(capsys, proj):
     assert code == 0 and "not recorded" in err and scene(proj)["artifacts"]["beats"]["versions"][-1]["note"] == ""
 
 
-def test_six_step_vocabulary(capsys, proj):
-    """fp status, fp next and production.md speak the director's six steps (2026-11-02)."""
+def test_seven_step_vocabulary(capsys, proj):
+    """fp status, fp next and production.md speak the seven steps (2026-12-21)."""
     init(capsys, proj)
     ok(capsys, "scene", proj, "add", "s02", "--name", "Quick one")
-    assert ok(capsys, "next", proj).startswith("NEXT: step 1/6 premise | project story: write the story")
+    assert ok(capsys, "next", proj).startswith("NEXT: step 1/7 idea | project story: write the story")
     status = ok(capsys, "status", proj)
-    assert "s01 One dance  [step 1/6 premise | status setup | track unset (full by default)]" in status
+    assert "s01 One dance  [step 3/7 storyboard | status setup | track unset (full by default)]" in status
     ok(capsys, "art", proj, "s01", "beats", "add", touch(proj / "beats.md"))
-    assert ok(capsys, "next", proj).startswith("NEXT: step 1/6 premise | s01 beats: director review of s01 beats v1")
+    assert ok(capsys, "next", proj).startswith("NEXT: step 3/7 storyboard | s01 beats: director review of s01 beats v1")
     approve(capsys, proj, "s01", "beats")
     ok(capsys, "plan", proj, "s01", "add", TAVERN)
     approve(capsys, proj, "s01", "plan")
-    assert ok(capsys, "next", proj).startswith("NEXT: step 2/6 inspiration images | s01 stills:")
-    assert "[step 2/6 inspiration images | status plan | track full]" in ok(capsys, "status", proj)
+    assert ok(capsys, "next", proj).startswith("NEXT: step 3/7 storyboard | s01 stills:")
+    assert "[step 3/7 storyboard | status plan | track full]" in ok(capsys, "status", proj)
     ok(capsys, "art", proj, "s01", "stills", "add", stills_out(proj))
     approve(capsys, proj, "s01", "stills")
-    assert ok(capsys, "next", proj).startswith("NEXT: step 3/6 pre-vis | s01 previs (track full):")
+    assert ok(capsys, "next", proj).startswith("NEXT: step 4/7 assets | s01 previs (track full):")
     ok(capsys, "art", proj, "s01", "previs", "add", touch(proj / "previs" / "s01" / "v001" / "c.png").parent)
     approve(capsys, proj, "s01", "previs")
     guide, clip = blockout_out(proj)
     ok(capsys, "art", proj, "s01", "blockout", "add", guide)
-    assert ok(capsys, "next", proj).startswith("NEXT: step 3/6 pre-vis | s01 blockout: director review")
+    assert ok(capsys, "next", proj).startswith("NEXT: step 4/7 assets | s01 blockout: director review")
     approve(capsys, proj, "s01", "blockout")
-    assert ok(capsys, "next", proj).startswith("NEXT: step 4-5/6 sheets locked | s01 refs: character figures")
+    assert ok(capsys, "next", proj).startswith("NEXT: step 4/7 assets | s01 refs: character figures")
     ok(capsys, "art", proj, "s01", "refs", "add", touch(proj / "refs" / "s01" / "v001" / "bronson.png").parent)
     approve(capsys, proj, "s01", "refs")
-    assert ok(capsys, "next", proj).startswith("NEXT: step 6/6 seedance prompt | s01 prompt: slice blockout v1")
-    assert "[step 6/6 seedance prompt | status refs | track full]" in ok(capsys, "status", proj)
-    assert "s02 Quick one  [step 1/6 premise | status setup" in ok(capsys, "status", proj)
+    assert ok(capsys, "next", proj).startswith("NEXT: step 5/7 shots | s01 prompt: slice blockout v1")
+    assert "[step 5/7 shots | status refs | track full]" in ok(capsys, "status", proj)
+    assert "s02 Quick one  [step 3/7 storyboard | status setup" in ok(capsys, "status", proj)
     ok(capsys, "board", proj)
     board = (proj / "production.md").read_text(encoding="utf-8")
     assert "| id | name | order | step | status | track | beats | plan | stills | previs | blockout | refs |" in board
-    assert "| s01 | One dance | 1 | step 6/6 seedance prompt | refs | full |" in board
-    assert "| s02 | Quick one | 2 | step 1/6 premise | setup |" in board
-    assert "\nNEXT: step 1/6 premise | s02 beats:" not in board  # s01's open work comes first
-    assert "\nNEXT: step 6/6 seedance prompt | s01 prompt:" in board
+    assert "| s01 | One dance | 1 | step 5/7 shots | refs | full |" in board
+    assert "| s02 | Quick one | 2 | step 3/7 storyboard | setup |" in board
+    assert "\nNEXT: step 3/7 storyboard | s02 beats:" not in board  # s01's open work comes first
+    assert "\nNEXT: step 5/7 shots | s01 prompt:" in board
     ok(capsys, "handoff", proj)
-    assert "[step 6/6 seedance prompt | status refs" in next(proj.glob("HANDOFF_*.md")).read_text(encoding="utf-8")
+    assert "[step 5/7 shots | status refs" in next(proj.glob("HANDOFF_*.md")).read_text(encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- runner hook, take price
@@ -1113,7 +1172,8 @@ def test_record_take_runner_hook(capsys, proj):
 
 # --------------------------------------------------------------------------- board, handoff
 @pytest.mark.usefixtures("unordered")
-def test_board_and_handoff(capsys, proj):
+def test_board_and_handoff(capsys, proj, shotlist):
+    SHOTLIST, SHOTLIST_DIR = shotlist
     init(capsys, proj)
     ok(capsys, "shots", proj, "s01", "import", SHOTLIST, "--boards-dir", SHOTLIST_DIR)
     ok(capsys, "job", proj, "s01", "add", "poc", "--shots", "s01_01", "--route", "fal-seedance", "--duration", "9")
@@ -1122,7 +1182,7 @@ def test_board_and_handoff(capsys, proj):
     ok(capsys, "board", proj)
     board = (proj / "production.md").read_text(encoding="utf-8")
     assert board.startswith("# Test Waltz - production board")
-    assert "| s01_03 | 7-8 s | PUNCH 1 | medium / chest height / same track vector, white tear in and out | market |" in board
+    assert "| s01_03 | 7-8 s | JOLT 1 | medium / chest height / same track vector, white flash in and out | market |" in board
     assert "| poc | s01_01 | fal-seedance | 9 s | - | 1 / $5.11 / 1 pending |" in board
     assert "extra test" in board and "## Log (last 15)" in board and "\nNEXT: " in board
 
@@ -1140,13 +1200,14 @@ def test_board_and_handoff(capsys, proj):
 
 # --------------------------------------------------------------------------- verify, adopt
 @pytest.mark.usefixtures("unordered")
-def test_verify_and_adopt(capsys, proj):
+def test_verify_and_adopt(capsys, proj, shotlist):
+    SHOTLIST, SHOTLIST_DIR = shotlist
     init(capsys, proj)
     ok(capsys, "shots", proj, "s01", "import", SHOTLIST, "--boards-dir", SHOTLIST_DIR)
     plan = touch(proj / "plan.md", "original")
     ok(capsys, "plan", proj, "s01", "add", plan)
     out = ok(capsys, "verify", proj)
-    assert "all 12 registered files present and unchanged" in out
+    assert "all 6 registered files present and unchanged" in out
 
     plan.write_text("edited behind the ledger's back", encoding="utf-8")
     code, out, _ = run(capsys, "verify", proj)
@@ -1300,7 +1361,7 @@ def test_audio_add_set_remove_list_and_the_id_is_never_reused(capsys, proj):
     assert first == {"id": "a01", "kind": "song", "path": "audio/waltz.wav", "label": "waltz", "at_s": 0, "in_s": 0,
                      "gain_db": 0, "mute": False, "sha1": fp.file_sha1(song), "bytes": 10, "date": first["date"]}
     assert second["at_s"] == -2.5 and second["in_s"] == 1 and second["gain_db"] == -6 and sc["audio_seq"] == 2
-    assert ledger(proj)["schema"] == "film_production/v4" and ledger(proj)["log"][-1]["event"].startswith("audio a02 added")
+    assert ledger(proj)["schema"] == "film_production/v5" and ledger(proj)["log"][-1]["event"].startswith("audio a02 added")
     listing = ok(capsys, "audio", proj, "s01", "list")
     assert 'a01 song "waltz" at 0 s' in listing and 'a02 voice "Bronson asks" at -2.5 s, skip 1 s, gain -6 dB' in listing
 
@@ -1506,11 +1567,14 @@ def test_v3_ledger_migrates_to_v4_in_memory_and_on_the_first_write(capsys, proj)
     assert (proj / "production.json").read_bytes() == raw
     ok(capsys, "note", proj, "s01", "--text", "v4")
     v4 = ledger(proj)
-    assert v4["schema"] == "film_production/v4"
+    assert v4["schema"] == "film_production/v5"
     events = [e["event"] for e in v4["log"][len(d["log"]):]]
     assert events[0] == ("migrate film_production/v3 -> film_production/v4: project story, script and song slots, library, "
                          "learnings, flags, reports; motion none on 1 scene(s); 3 job(s) graded final, target from the route")
-    assert v4["artifacts"]["story"] == v4["artifacts"]["script"] == {"current": None, "versions": []}
+    assert events[1].startswith("migrate film_production/v4 -> film_production/v5")
+    film = v4["films"][0]
+    assert film["artifacts"]["story"] == film["artifacts"]["script"] == {"current": None, "versions": []}
+    assert "story" not in v4["artifacts"] and v4["scenes"][0]["film"] == "f01"
     assert v4["library"] == v4["learnings"] == v4["flags"] == v4["reports"] == [] and v4["scenes"][0]["motion"] == {"mode": "none", "note": ""}
     a, b, c = v4["scenes"][0]["jobs"]
     assert [j["target"] for j in (a, b, c)] == ["seedance", "h3", None]
@@ -1534,8 +1598,8 @@ def test_project_story_and_script_are_versioned_kinds(capsys, proj):
     ok(capsys, "art", proj, "project", "script", "add", touch(proj / "script_v001.md", "# Script"))
     ok(capsys, "review", proj, "project", "script", "v1", "reject")
     d = ledger(proj)
-    assert d["artifacts"]["story"]["versions"][0]["verdict"] == "approved"
-    assert d["artifacts"]["story"]["versions"][0]["notes"][0]["text"] == "the turn holds"
+    assert d["films"][0]["artifacts"]["story"]["versions"][0]["verdict"] == "approved"
+    assert d["films"][0]["artifacts"]["story"]["versions"][0]["notes"][0]["text"] == "the turn holds"
     assert "project: story v1 approved | script v1 rejected | song -" in ok(capsys, "status", proj)
     assert next_line(capsys, proj).startswith("NEXT: s01 beats:")  # both slots hold a version
     assert "all 2 registered files present and unchanged" in ok(capsys, "verify", proj)
@@ -1605,7 +1669,7 @@ def test_cast_and_location_set_and_remove(capsys, proj):
     init(capsys, proj)
     ok(capsys, "cast", proj, "add", "Fury", "--colour", "green", "--height", "5'6\"")
     out = ok(capsys, "cast", proj, "set", "Fury", "--about", "  half-elf   ranger ", "--height", "")
-    assert out.strip() == "cast Fury: colour green, about half-elf ranger"
+    assert out.strip() == "cast Fury [draft]: colour green, about half-elf ranger"
     for bad, msg in ((["set", "Nobody", "--colour", "red"], "no cast Nobody"), (["set", "Fury"], "Nothing to change"),
                      (["set", "Fury", "--about", "x" * 601], "too long")):
         code, _, err = run(capsys, "cast", proj, *bad)
@@ -1743,8 +1807,8 @@ def test_grade_final_gate_waiver_and_draft_takes(capsys, proj):
     assert code == 1 and err.splitlines()[0] == ("error: Job j1 cannot be final: earlier steps are unmet (beats, plan, "
                                                  "stills, previs, refs, blockout). Only the director's words can waive "
                                                  "them.")
-    assert "beats: step 1/6 premise -> fp art" in err
-    assert "refs: step 4-5/6 sheets locked" in err and "blockout: job j1 has no blockout clip" in err
+    assert "beats: step 3/7 storyboard -> fp art" in err
+    assert "refs: step 4/7 assets" in err and "blockout: job j1 has no blockout clip" in err
     assert '--as-is "WORDS"' in err and scene(proj)["jobs"][0]["grade"] == "draft"
     code, _, err = run(capsys, "job", proj, "s01", "grade", "j1", "final", "--as-is", "  ")
     assert code == 1 and "A waiver needs the director's words" in err
@@ -1944,7 +2008,7 @@ def test_affected_lengths_dates_missing_and_reports(capsys, proj):
     ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story.md"))
     ok(capsys, "art", proj, "project", "script", "add", touch(proj / "script.md"))
     d = ledger(proj)
-    d["artifacts"]["script"]["versions"][0]["date"] = "2026-01-01T00:00:00Z"
+    d["films"][0]["artifacts"]["script"]["versions"][0]["date"] = "2026-01-01T00:00:00Z"
     d["scenes"][0]["jobs"][0]["shots"].append("s01_gone")
     d["scenes"][0]["jobs"][0]["refs"].append({"ref": "r042", "role": "look", "at_s": None})
     (proj / "production.json").write_text(json.dumps(d, indent=2), encoding="utf-8")
@@ -2284,6 +2348,7 @@ def test_draft_takes_count_only_once_promoted(capsys, proj):
     ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_sh010", "--duration", "5", "--target", "h3")
     ok(capsys, "art", proj, "j1", "prompt", "add", touch(proj / "jobs" / "j1" / "prompt.txt"))
     approve(capsys, proj, "j1", "prompt")
+    ok(capsys, "package", proj, "j1", "--write")  # the take remembers what it was made with: promotion compares it
     ok(capsys, "take", proj, "j1", "add", touch(proj / "jobs" / "j1" / "take_1.mp4"), "--verdict", "approved")
     assert scene(proj)["jobs"][0]["takes"][0]["grade"] == "draft" and scene(proj)["status"] == "refs"
     out = ok(capsys, "job", proj, "s01", "grade", "j1", "final")
@@ -2310,6 +2375,7 @@ def test_a_waived_final_job_is_promoted_with_the_words_and_its_upsert_is_not_rej
     init(capsys, proj)
     ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "3")
     ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "3")
+    ok(capsys, "package", proj, "j1", "--write")
     ok(capsys, "take", proj, "j1", "add", touch(proj / "t1.mp4"))
     out = ok(capsys, "job", proj, "s01", "grade", "j1", "final", "--as-is", "ship the sketch")
     assert "1 draft take(s) promoted to final: 1" in out
@@ -2426,8 +2492,8 @@ def test_affected_dates_notes_runtime_and_target(capsys, proj):
     ok(capsys, "note", proj, "s01", "--text", "the bow lands here", "--t", "25")
     d = ledger(proj)
     sc = d["scenes"][0]
-    d["artifacts"]["story"]["versions"][0]["date"] = "2026-01-01T00:00:00Z"
-    d["artifacts"]["script"]["versions"][0]["date"] = "2026-02-01T00:00:00Z"
+    d["films"][0]["artifacts"]["story"]["versions"][0]["date"] = "2026-01-01T00:00:00Z"
+    d["films"][0]["artifacts"]["script"]["versions"][0]["date"] = "2026-02-01T00:00:00Z"
     sc["artifacts"]["beats"]["versions"][0]["date"] = "2026-01-15T00:00:00Z"  # before the script
     sc["plan"]["versions"][0]["date"] = "2026-01-10T00:00:00Z"  # before the beats
     for jb in sc["jobs"]:
@@ -2633,12 +2699,15 @@ def test_project_set_edits_every_field_init_sets(capsys, proj, monkeypatch):
                                     ("--length", "48.5", ("format", "target_length_s"), 48.5),
                                     ("--video", "h3", ("route", "video"), "h3"),
                                     ("--platform", "replicate", ("route", "platform"), "replicate"),
-                                    ("--stills", "krea2-raw", ("route", "stills"), "krea2-raw"),
+                                    ("--stills", "nano-banana-3", ("route", "stills"), "nano-banana-3"),
                                     ("--previs", "none", ("route", "previs"), "none")):
         ok(capsys, "project", proj, "set", opt, value)
         d = ledger(proj)
         got = d[where[0]] if len(where) == 1 else d[where[0]][where[1]]
         assert got == want, opt
+    code, _, err = run(capsys, "project", proj, "set", "--stills", "krea2-raw")
+    assert code == 1 and "not one of krea2 or nano-banana-3" in err
+    assert fp.film_facts(fp.Ledger(str(proj)).load(), "f01")["target_length_s"] == 48.5  # a film with no length of its own: the format's
     out = json.loads(ok(capsys, "project", proj, "set", "--bpm", "120", "--json"))
     assert (out["before"]["format"]["bpm"], out["after"]["format"]["bpm"]) == (180, 120)
     assert (out["before"]["format"]["bar_s"], out["after"]["format"]["bar_s"]) == (1, 1.5)
@@ -2743,3 +2812,629 @@ def test_field_refusals_open_with_a_plain_sentence(capsys, proj):
         body = first[len("error: "):]
         assert "--" not in body and "fp " not in body and "<" not in body, (args, first)
         assert body[:1].isupper() or body[:1] in "'0123456789", (args, first)
+
+
+# --------------------------------------------------------------------------- film_production/v5 (2026-12-21)
+def to_v4(d: dict) -> dict:
+    """A v5 ledger today's fp wrote, put back in the v4 shape: the only film's story and script slots at the project,
+    its finish gate a world gate, no films, no locks, no scene film."""
+    film = d.pop("films")[0]
+    d.pop("films_seq", None)
+    d.pop("locks", None)
+    d.pop("locks_seq", None)
+    d["artifacts"] = {**film["artifacts"], **d["artifacts"]}
+    if film.get("finish"):
+        d["gates"]["finish"] = film["finish"]
+    for sc in d["scenes"]:
+        sc.pop("film", None)
+    d["schema"] = "film_production/v4"
+    return d
+
+
+def test_v4_ledger_migrates_to_v5_with_nothing_lost(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story_v001.md", "# Story"))
+    approve(capsys, proj, "project", "story")
+    ok(capsys, "art", proj, "project", "script", "add", touch(proj / "script_v001.md", "# Script"))
+    ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "4")
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
+    ok(capsys, "take", proj, "j1", "add", touch(proj / "jobs" / "j1" / "take_1.mp4", "t"), "--usd", "1.5")
+    ok(capsys, "cost", proj, "add", "--usd", "0.25", "--what", "voice", "--job", "j1")
+    ok(capsys, "gate", proj, "finish", "pass", "--evidence", "out/final.mp4")
+    ok(capsys, "gate", proj, "method_proof", "pass")
+    v5 = ledger(proj)
+    d = to_v4(json.loads(json.dumps(v5)))
+    (proj / "production.json").write_text(json.dumps(d, indent=2), encoding="utf-8")
+    raw = (proj / "production.json").read_bytes()
+    status = ok(capsys, "status", proj)  # a read migrates in memory and never writes
+    assert 'film f01 "Test Waltz"' in status and "project: story v1 approved | script v1 pending" in status
+    assert "gates: method_proof passed, finish passed" in status
+    assert "all 3 registered files present and unchanged" in ok(capsys, "verify", proj)
+    assert (proj / "production.json").read_bytes() == raw
+    ok(capsys, "note", proj, "s01", "--text", "v5")
+    new = ledger(proj)
+    assert new["schema"] == "film_production/v5"
+    events = [e["event"] for e in new["log"][len(d["log"]):]]
+    assert events[0] == ('migrate film_production/v4 -> film_production/v5: one film f01 "Test Waltz" holding 1 '
+                         'scene(s), the story and script and the finish gate; locks')
+    film = new["films"][0]
+    assert (film["id"], film["title"], film["order"], film["target_length_s"]) == ("f01", "Test Waltz", 1, 36)
+    assert film["artifacts"] == v5["films"][0]["artifacts"] and film["finish"] == v5["films"][0]["finish"]
+    assert new["artifacts"] == {"song": v5["artifacts"]["song"]} and new["gates"] == {"method_proof": v5["gates"]["method_proof"]}
+    assert new["scenes"][0]["film"] == "f01" and new["locks"] == [] and new["films_seq"] == 1
+    for k in ("costs", "library", "bible", "format", "route"):
+        assert new[k] == v5[k], k
+    assert new["scenes"][0]["jobs"] == v5["scenes"][0]["jobs"]
+    assert fp.film_facts(fp.Ledger(str(proj)).load(), "f01")["spend"] == {"takes": 1.5, "costs": 0.25, "total": 1.75, "unpriced": 0}
+
+
+def test_films_hold_their_own_story_scenes_and_finish(capsys, proj):
+    init(capsys, proj)
+    out = ok(capsys, "film", proj, "add", "--title", "Second", "--length", "20", "--about", "the sequel")
+    assert out.strip() == "film f02 added (order 2): Second"
+    code, _, err = run(capsys, "scene", proj, "add", "s02", "--name", "Two")
+    assert code == 1 and "holds 2 films; say which one (f01 Test Waltz, f02 Second)" in err
+    ok(capsys, "scene", proj, "add", "s02", "--name", "Two", "--film", "f02")
+    code, _, err = run(capsys, "art", proj, "project", "story", "add", touch(proj / "story.md", "# s"))
+    assert code == 1 and "holds 2 films" in err
+    out = ok(capsys, "art", proj, "film:f02", "story", "add", proj / "story.md")
+    assert "film:f02 story v1 registered (pending)" in out
+    ok(capsys, "art", proj, "project", "script", "add", touch(proj / "script.md", "# s"), "--film", "f01")
+    d = ledger(proj)
+    assert d["films"][1]["artifacts"]["story"]["versions"][0]["path"] == "story.md"
+    assert d["films"][0]["artifacts"]["script"]["versions"][0]["path"] == "script.md"
+    assert [sc["film"] for sc in d["scenes"]] == ["f01", "f02"]
+    assert ok(capsys, "next", proj, "--film", "f02").startswith(
+        "NEXT: step 1/7 idea | film:f02 story: director review of film:f02 story v1")
+    code, _, err = run(capsys, "gate", proj, "finish", "pass")
+    assert code == 1 and "say which one" in err
+    ok(capsys, "gate", proj, "finish", "pass", "--film", "f02", "--evidence", "cut.mp4")
+    code, _, err = run(capsys, "gate", proj, "method_proof", "pass", "--film", "f02")
+    assert code == 1 and "Only the finish gate belongs to a film" in err
+    d = ledger(proj)
+    assert d["films"][1]["finish"]["state"] == "passed" and "finish" not in d["gates"]
+    status = ok(capsys, "status", proj)
+    assert 'film f01 "Test Waltz"  [step 3/7 storyboard | 1 scene(s)' in status
+    assert 'film f02 "Second"  [step 3/7 storyboard | 1 scene(s), 0 s planned of 20 s | story v1 pending' in status
+    assert status.index("film f01") < status.index("s01 One dance") < status.index("film f02") < status.index("s02 Two")
+    assert "gates: finish f02 passed" in status
+    assert "s01 One dance" not in ok(capsys, "status", proj, "--film", "f02")
+    ok(capsys, "scene", proj, "set", "s01", "--film", "f02")
+    assert fp.film_facts(fp.Ledger(str(proj)).load(), "f02")["scenes"] == ["s01", "s02"]
+    assert fp.film_facts(fp.Ledger(str(proj)).load(), "f01")["step"] == "step 1/7 idea"  # no scene, no story version
+    code, _, err = run(capsys, "film", proj, "remove", "f02")
+    assert code == 1 and err.splitlines() == [
+        "error: Film f02 holds scene(s) s01, s02; only an empty film is removed (move its scenes to another film "
+        "first).", f"fp scene {proj} set SID --film FID"]
+    code, _, err = run(capsys, "film", proj, "remove", "f01")
+    assert code == 1 and err.splitlines() == [
+        "error: Film f01 still has a script with versions; removing the film would drop them. Retire them first.",
+        f'fp art {proj} film:f01 script retire vN --note "..."']
+    ok(capsys, "film", proj, "set", "f01", "--title", "First", "--order", "3", "--length", "")
+    facts_ = json.loads(ok(capsys, "film", proj, "list", "--json"))
+    assert [f["id"] for f in facts_] == ["f02", "f01"] and facts_[1]["title"] == "First"
+    ok(capsys, "film", proj, "add", "--title", "Third")
+    ok(capsys, "film", proj, "remove", "f03")
+    assert ok(capsys, "film", proj, "add", "--title", "Fourth").strip().startswith("film f04 added")  # never reused
+
+
+def test_asset_state_and_the_locked_rule(capsys, proj, monkeypatch):
+    init(capsys, proj)
+    ok(capsys, "cast", proj, "add", "Fury", "--sheet", touch(proj / "refs" / "fury.png"))
+    code, _, err = run(capsys, "cast", proj, "state", "Fury", "tested")
+    assert code == 1 and "needs the evidence" in err
+    out = ok(capsys, "cast", proj, "state", "Fury", "tested", "--evidence", "j1/2", "--note", "holds in the wide")
+    assert out.strip() == "cast Fury state tested (was draft): j1/2"
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    assert fp.main(["cast", str(proj), "state", "Fury", "locked"]) == 3
+    monkeypatch.delenv("FILM_DESK_PANEL")
+    ok(capsys, "cast", proj, "state", "Fury", "locked")
+    entry = ledger(proj)["bible"]["cast"]["Fury"]
+    assert entry["state"] == "locked" and [x["state"] for x in entry["state_log"]] == ["tested", "locked"]
+    assert entry["state_log"][0]["by"] == "director" and entry["state_log"][0]["note"] == "holds in the wide"
+    code, _, err = run(capsys, "cast", proj, "set", "Fury", "--sheet", touch(proj / "refs" / "fury2.png"))
+    assert code == 1 and "Fury is locked. Unlock it first." in err
+    code, _, err = run(capsys, "cast", proj, "remove", "Fury")
+    assert code == 1 and "Fury is locked" in err
+    ok(capsys, "cast", proj, "set", "Fury", "--about", "the fighter")  # other fields stay editable
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    assert fp.main(["cast", str(proj), "state", "Fury", "draft"]) == 3  # leaving locked is the director's too
+    monkeypatch.delenv("FILM_DESK_PANEL")
+    ok(capsys, "cast", proj, "state", "Fury", "draft")
+    ok(capsys, "location", proj, "add", "Tavern", "--plate", touch(proj / "refs" / "tavern.png"))
+    ok(capsys, "location", proj, "state", "Tavern", "locked")
+    code, _, err = run(capsys, "location", proj, "set", "Tavern", "--plate", proj / "refs" / "fury2.png")
+    assert code == 1 and "Tavern is locked" in err
+    assert "Tavern [locked]" in ok(capsys, "location", proj, "list")
+    ok(capsys, "ref", proj, "add", proj / "refs" / "fury.png")
+    ok(capsys, "ref", proj, "state", "r001", "locked")
+    code, _, err = run(capsys, "ref", proj, "remove", "r001")
+    assert code == 1 and "Library r001 is locked" in err
+
+
+def test_locks_are_text_assets_with_history(capsys, proj, monkeypatch):
+    init(capsys, proj)
+    ok(capsys, "cast", proj, "add", "Fury")
+    ok(capsys, "location", proj, "add", "Tavern", "--plate", touch(proj / "refs" / "tavern.png"))
+    for args, said in ((["--kind", "light", "--text", "x"], "belongs to a place"),
+                       (["--kind", "voice", "--owner", "Tavern", "--text", "x"], "belongs to a cast member"),
+                       (["--kind", "lens", "--owner", "Fury", "--text", "x"], "it has no owner"),
+                       (["--kind", "other", "--owner", "Nobody", "--text", "x"], "neither a cast member nor a place"),
+                       (["--kind", "behaviour", "--owner", "Fury"], "exact words")):
+        code, _, err = run(capsys, "lock", proj, "add", *args)
+        assert code == 1 and said in err, (args, err)
+    ok(capsys, "lock", proj, "add", "--kind", "behaviour", "--owner", "Fury", "--title", "calm",
+       "--text", "Fury stands  still,\nhands low.")
+    ok(capsys, "lock", proj, "add", "--kind", "lens", "--file", touch(proj / "lens.txt", "35mm, low contrast\n"))
+    ok(capsys, "lock", proj, "add", "--kind", "light", "--owner", "Tavern", "--text", "warm lamps")
+    d = ledger(proj)
+    k1 = d["locks"][0]
+    assert (k1["id"], k1["kind"], k1["owner"], k1["text"], k1["state"], k1["by"]) == \
+        ("K001", "behaviour", "Fury", "Fury stands  still,\nhands low.", "draft", "director")
+    assert d["locks"][1]["text"] == "35mm, low contrast" and d["locks"][1]["owner"] is None
+    ok(capsys, "lock", proj, "set", "K001", "--text", "Fury stands still, hands low.")
+    k1 = ledger(proj)["locks"][0]
+    assert k1["history"][0]["text"] == "Fury stands  still,\nhands low." and k1["text"] == "Fury stands still, hands low."
+    code, _, err = run(capsys, "cast", proj, "remove", "Fury")
+    assert code == 1 and "lock K001" in err
+    ok(capsys, "lock", proj, "state", "K001", "locked")
+    for args in (["set", "K001", "--title", "x"], ["remove", "K001"]):
+        code, _, err = run(capsys, "lock", proj, *args)
+        assert code == 1 and "Lock K001 is locked. Unlock it first." in err
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    assert fp.main(["lock", str(proj), "state", "K001", "tested", "--evidence", "x"]) == 3
+    monkeypatch.delenv("FILM_DESK_PANEL")
+    assert [k["id"] for k in json.loads(ok(capsys, "lock", proj, "list", "--owner", "Fury", "--json"))] == ["K001"]
+    # locks_for_job: the job's shots' cast and place, plus the lens; present when the prompt holds the words
+    ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "4", "--cast", "Fury", "--location", "Tavern")
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
+    ok(capsys, "art", proj, "j1", "prompt", "add", touch(proj / "jobs" / "j1" / "prompt.txt",
+                                                          "Wide. Fury stands still,\n  hands low. warm lamps"))
+    L = fp.Ledger(str(proj)).load()
+    jb = L.data["scenes"][0]["jobs"][0]
+    got = {x["id"]: (x["present"], x["state"]) for x in fp.locks_for_job(L, jb)}
+    assert got == {"K001": (True, "locked"), "K002": (False, "draft"), "K003": (True, "draft")}
+    assert fp.lock_notices(L, jb) == []
+    ok(capsys, "lock", proj, "state", "K002", "locked")
+    L = fp.Ledger(str(proj)).load()
+    assert fp.lock_notices(L, L.data["scenes"][0]["jobs"][0]) == [
+        "Lock K002 (lens) is locked and its words are not in job j1's prompt v1."]
+
+
+def test_wanted_library_entries(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "cast", proj, "add", "Fury")
+    out = ok(capsys, "ref", proj, "want", "--kind", "image", "--about", "Fury, front", "--cast", "Fury",
+             "--route", "nano-banana-3", "--prompt", "A woman in green.\nWhite background.", "--scene", "s01")
+    assert out.startswith("library r001 wanted: r001 image (wanted) [draft]")
+    e = ledger(proj)["library"][0]
+    assert e["wanted"] is True and "path" not in e and e["prompt"] == "A woman in green.\nWhite background."
+    code, _, err = run(capsys, "ref", proj, "want", "--kind", "image", "--about", "x", "--route", "gemini")
+    assert code == 1 and "not one of: krea2, nano-banana-3" in err
+    assert "all 0 registered files" in ok(capsys, "verify", proj)  # a wanted entry has no file to check
+    ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "4", "--cast", "Fury")
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
+    code, _, err = run(capsys, "job", proj, "s01", "ref", "j1", "add", "r001", "--role", "character")
+    assert code == 1 and "wanted: it has no file yet" in err
+    code, _, err = run(capsys, "ref", proj, "fill", "r001", touch(proj / "fury.wav"))
+    assert code == 1 and "wants a image file" in err
+    out = ok(capsys, "ref", proj, "fill", "r001", touch(proj / "refs" / "fury.png"), "--surface", "Gemini app",
+             "--uses", "3")
+    assert "library r001 filled" in out
+    e = ledger(proj)["library"][0]
+    assert "wanted" not in e and e["path"] == "refs/fury.png" and e["sha1"] and (e["surface"], e["uses"]) == ("Gemini app", 3)
+    code, _, err = run(capsys, "ref", proj, "fill", "r001", proj / "refs" / "fury.png")
+    assert code == 1 and "already has its file" in err
+    ok(capsys, "ref", proj, "set", "r001", "--uses", "", "--route", "krea2")
+    e = ledger(proj)["library"][0]
+    assert e["uses"] is None and e["route"] == "krea2"
+    ok(capsys, "job", proj, "s01", "ref", "j1", "add", "r001", "--role", "character")
+
+
+def test_readiness_lists_each_shots_needs(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "cast", proj, "add", "Fury", "--sheet", touch(proj / "refs" / "fury.png"), "--voice-id", "v1")
+    ok(capsys, "location", proj, "add", "Tavern", "--plate", touch(proj / "refs" / "tavern.png"))
+    ok(capsys, "location", proj, "state", "Tavern", "locked")
+    ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "4", "--cast", "Fury", "--location", "Tavern")
+    ok(capsys, "line", proj, "s01", "add", "--who", "Fury", "--text", "Hold.", "--at", "2")
+    ok(capsys, "line", proj, "s01", "add", "--who", "Fury", "--text", "Later.")
+    ok(capsys, "ref", proj, "want", "--kind", "image", "--about", "Fury's back", "--cast", "Fury")
+    r = fp.readiness(fp.Ledger(str(proj)).load())
+    sc = r["films"][0]["scenes"][0]
+    sh = sc["shots"][0]
+    keys = [x["key"] for x in sh["needs"]]
+    assert keys == ["cast:Fury", "place:Tavern", "voice:Fury", "line:s01/l01", "guide:s01/previs", "guide:s01/blockout",
+                    "stills:s01", "wanted:r001", "prompt:s01_01",
+                    "cast:Fury:behaviour", "cast:Fury:voice", "place:Tavern:light", "look:lens"]  # absent locks last
+    need = {x["key"]: x for x in sh["needs"]}
+    assert [k for k, x in need.items() if x["optional"]] == keys[-4:]  # a lock need is optional, every other is not
+    assert need["look:lens"]["exists"] is False and need["look:lens"]["note"] == "none yet"
+    # absent locks are never missing: line l01's sound, two guide rungs, stills, the wanted r001, the prompt
+    assert sc["counts"]["missing"] == 7 and sc["counts"]["cautions"] == 1
+    assert need["cast:Fury"]["exists"] and need["cast:Fury"]["state"] == "draft" and need["cast:Fury"]["own_job"] == "cast sheet"
+    assert need["place:Tavern"]["state"] == "locked" and need["wanted:r001"]["own_job"] == "picture"
+    assert not need["line:s01/l01"]["exists"] and need["voice:Fury"]["exists"]
+    assert sh["earliest"]["key"] == "stills:s01"  # storyboard work comes before asset work
+    assert sh["draft"] == {"ready": False, "why": "no job holds this shot"} and sh["final"]["ready"] is False
+    assert sh["cautions"] == [{"key": "cast:Fury", "label": "Fury's sheet", "state": "draft"}]
+    assert [x["key"] for x in sc["needs"]] == ["voice:Fury", "line:s01/l02"]  # a line with no time: the scene's
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
+    ok(capsys, "art", proj, "j1", "prompt", "add", touch(proj / "jobs" / "j1" / "prompt.txt", "p"))
+    out = ok(capsys, "ready", proj, "--job", "j1")
+    assert "s01_01 [job j1] draft ready | final unmet beats, plan, stills, previs, refs, blockout" in out
+    assert "      none    the lens lock (optional)" in out and "MISSING the lens lock" not in out
+    assert out.index("have    the prompt") < out.index("none    Fury's behaviour lock (optional)")
+    r = json.loads(ok(capsys, "ready", proj, "--scene", "s01", "--json"))
+    assert r["films"][0]["counts"]["draft_ready"] == 1
+    # a lock that exists keeps its state; locked and absent from the prompt is a notice, never a missing need
+    ok(capsys, "lock", proj, "add", "--kind", "lens", "--text", "35mm, soft")
+    ok(capsys, "lock", proj, "state", "K001", "locked")
+    out = ok(capsys, "ready", proj, "--job", "j1")
+    assert "      have    the lens lock [locked]: lock K001" in out
+    assert "      notice: Lock K001 (lens) is locked and its words are not in job j1's prompt v1." in out
+    sh = fp.readiness(fp.Ledger(str(proj)).load(), job="j1")["films"][0]["scenes"][0]["shots"][0]
+    lens = next(x for x in sh["needs"] if x["key"] == "look:lens")
+    assert lens["exists"] and lens["optional"] and sh["needs"].index(lens) < len(sh["needs"]) - 3
+
+
+def test_readiness_absent_locks_are_never_the_earliest(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "scene", proj, "track", "s01", "direct")  # no guide, no stills
+    ok(capsys, "cast", proj, "add", "Fury", "--sheet", touch(proj / "refs" / "fury.png"))
+    ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "4", "--cast", "Fury")
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
+    ok(capsys, "art", proj, "j1", "prompt", "add", touch(proj / "jobs" / "j1" / "prompt.txt", "p"))
+    r = fp.readiness(fp.Ledger(str(proj)).load())
+    sh = r["films"][0]["scenes"][0]["shots"][0]
+    assert sh["earliest"] is None and r["films"][0]["counts"]["missing"] == 0
+    assert [x["key"] for x in sh["needs"] if x["optional"]] == ["cast:Fury:behaviour", "look:lens"]
+    # a speaking character with no voice is a real missing need (the voice, not the voice lock)
+    ok(capsys, "line", proj, "s01", "add", "--who", "Fury", "--text", "Hold.", "--at", "1")
+    sh = fp.readiness(fp.Ledger(str(proj)).load())["films"][0]["scenes"][0]["shots"][0]
+    need = {x["key"]: x for x in sh["needs"]}
+    assert not need["voice:Fury"]["exists"] and not need["voice:Fury"]["optional"]
+    assert need["cast:Fury:voice"]["optional"] and sh["earliest"]["key"] == "voice:Fury"
+
+
+def test_symptoms_send_a_rejected_take_back(capsys, proj, monkeypatch):
+    init(capsys, proj)
+    ok(capsys, "cast", proj, "add", "Fury")
+    ok(capsys, "lock", proj, "add", "--kind", "behaviour", "--owner", "Fury", "--text", "calm")
+    out = ok(capsys, "symptoms")
+    assert out.splitlines()[0].startswith("identity  assets") and len(out.splitlines()) == 12
+    assert list(json.loads(ok(capsys, "symptoms", "--json"))) == list(fp.SYMPTOMS)
+    ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "4", "--cast", "Fury")
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
+    take = touch(proj / "jobs" / "j1" / "take.mp4", "t1")
+    ok(capsys, "take", proj, "j1", "add", take, "--verdict", "rejected", "--symptom", "identity")
+    ok(capsys, "take", proj, "j1", "add", touch(proj / "jobs" / "j1" / "take2.mp4", "t2"))
+    code, _, err = run(capsys, "take", proj, "j1", "2", "approve", "--symptom", "identity")
+    assert code == 1 and "Symptoms go with a rejection" in err
+    code, _, err = run(capsys, "take", proj, "j1", "2", "reject", "--symptom", "blurry")
+    assert code == 1 and "is not one of: identity, place" in err
+    out = ok(capsys, "take", proj, "j1", "2", "reject", "--symptom", "identity", "--symptom", "camera")
+    notice = ("Same failure twice on j1 (Face or costume drifts from the sheet): change one thing before another take, "
+              "or step up one rung.")
+    assert "symptoms identity, camera" in out and f"notice: {notice}" in out
+    assert ledger(proj)["scenes"][0]["jobs"][0]["takes"][1]["symptoms"] == ["identity", "camera"]
+    assert f"  notice: {notice}" in ok(capsys, "status", proj)
+    assert ok(capsys, "next", proj).splitlines()[1] == f"notice: {notice}"
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    assert fp.main(["take", str(proj), "j1", "2", "reject", "--symptom", "identity"]) == 3
+    monkeypatch.delenv("FILM_DESK_PANEL")
+    d = ledger(proj)
+    jb = d["scenes"][0]["jobs"][0]
+    route = fp.take_route(d, jb, jb["takes"][1])
+    assert [(x["key"], x["step"]) for x in route] == [("identity", "assets"), ("camera", "assets")]
+    assert route[0]["points_at"] == ["cast:Fury", "K001"] and route[0]["where"] == "the sheet of Fury; behaviour lock K001"
+    assert route[1]["points_at"] == ["rung:s01/blockout"] and route[1]["where"] == "s01's blockout (no version yet): its camera"
+    # staging, camera and missing point at the blockout's current version; on the direct track (no blockout), the prompt
+    ok(capsys, "art", proj, "s01", "blockout", "add", touch(proj / "blockout" / "guide_v001.mp4", "g"))
+    take = {"symptoms": ["staging", "missing", "pacing", "artefact"]}
+    d = ledger(proj)
+    route = fp.take_route(d, d["scenes"][0]["jobs"][0], take)
+    assert [x["where"] for x in route] == [
+        "s01's blockout v1: position, scale and facing", "s01's blockout v1: every event the audience must see",
+        "s01's plan or beats, then the pre-vis",
+        "job j1's prompt: a new take with the same inputs, once; then name it in the prompt's exclusions"]
+    assert [x["step"] for x in route] == ["assets", "assets", "storyboard", "shots"]
+    ok(capsys, "scene", proj, "track", "s01", "direct")
+    d = ledger(proj)
+    route = fp.take_route(d, d["scenes"][0]["jobs"][0], {"symptoms": ["staging", "camera", "missing"]})
+    assert [(x["points_at"], x["where"]) for x in route] == [
+        (["job:j1"], "job j1's prompt: the measured positions"), (["job:j1"], "job j1's prompt: the camera line"),
+        (["job:j1"], "job j1's prompt: the beat line")]
+    assert fp.SYMPTOMS["acting"]["label"].endswith("a figure that slides or floats")
+
+
+# --------------------------------------------------------------------------- review fixes (2026-12-21)
+def test_symptoms_belong_to_the_takes_current_rejection(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "4")
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
+    ok(capsys, "take", proj, "j1", "add", touch(proj / "jobs" / "j1" / "t1.mp4", "t1"))
+
+    def take():
+        d = ledger(proj)
+        jb = d["scenes"][0]["jobs"][0]
+        return jb["takes"][0], fp.take_route(d, jb, jb["takes"][0])
+
+    ok(capsys, "take", proj, "j1", "1", "reject", "--symptom", "identity", "--symptom", "camera")
+    assert take()[0]["symptoms"] == ["identity", "camera"] and len(take()[1]) == 2
+    ok(capsys, "take", proj, "j1", "1", "approve")
+    t, route = take()
+    assert "symptoms" not in t and route == []
+    ok(capsys, "take", proj, "j1", "1", "reject", "--symptom", "camera")
+    assert take()[0]["symptoms"] == ["camera"]  # a new rejection replaces them
+    ok(capsys, "take", proj, "j1", "1", "reject")
+    t, route = take()
+    assert "symptoms" not in t and route == []
+
+
+def test_the_same_failure_notice_counts_since_the_last_approved_take(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "4")
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
+
+    def add(n, *verdict):
+        ok(capsys, "take", proj, "j1", "add", touch(proj / "jobs" / "j1" / f"t{n}.mp4", f"t{n}"), "--verdict", *verdict)
+
+    def notices():
+        return fp.same_failure_notices_job(ledger(proj)["scenes"][0]["jobs"][0])
+
+    add(1, "rejected", "--symptom", "identity")
+    assert notices() == []
+    add(2, "rejected", "--symptom", "identity", "--symptom", "camera")
+    assert len(notices()) == 1 and "Same failure twice on j1" in notices()[0]
+    add(3, "approved")
+    assert notices() == [] and "notice:" not in ok(capsys, "next", proj)
+    add(4, "rejected", "--symptom", "identity")
+    assert notices() == []
+    add(5, "rejected", "--symptom", "identity")
+    assert len(notices()) == 1
+    add(6, "approved")  # a later approval supersedes take 3 and clears the count again
+    assert notices() == []
+
+
+def test_readiness_final_is_the_gates_own_judgement(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "scene", proj, "track", "s01", "direct")
+    ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "4")
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
+    jd = proj / "jobs" / "j1"
+
+    def final():
+        return fp.readiness(fp.Ledger(str(proj)).load())["films"][0]["scenes"][0]["shots"][0]["final"]
+
+    # a plain unmet rung, and the missing prompt the gate also refuses on
+    f = final()
+    assert f["ready"] is False and f["waived"] is False and f["waived_unmet"] == []
+    assert [u["rung"] for u in f["unmet"]] == ["beats", "plan", "refs", "prompt"]
+    assert f["unmet"][0]["why"].startswith("step 3/7 storyboard -> fp art")
+    assert "job j1 has no prompt version" in f["unmet"][-1]["why"]
+    ok(capsys, "art", proj, "j1", "prompt", "add", touch(jd / "prompt.txt", "p"), "--out-of-order", "a sketch")
+    ok(capsys, "job", proj, "s01", "grade", "j1", "final", "--as-is", "ship the sketch")
+    # waived over the unmet rungs, prompt v1 pending: the waiver is named, the pending prompt is what stops it
+    f = final()
+    assert f["waived"] is True and f["waived_unmet"] == ["beats", "plan", "refs"]
+    assert f["ready"] is False and f["unmet"] == [
+        {"rung": "prompt", "why": "prompt v1 of job j1 is pending, not approved: approve the prompt version on the desk"}]
+    okay, line = fp.run_gate(jd)
+    assert not okay and "prompt v1 of job j1 is pending" in line
+    out = ok(capsys, "ready", proj)
+    assert "final unmet prompt (waived: beats, plan, refs)" in out
+    approve(capsys, proj, "j1", "prompt")
+    f = final()
+    assert (f["ready"], f["unmet"], f["waived"]) == (True, [], True) and fp.run_gate(jd)[0]
+    # a rung the waiver does not name stops both
+    d = ledger(proj)
+    d["scenes"][0]["jobs"][0]["waiver"]["unmet"] = ["beats", "refs"]
+    (proj / "production.json").write_text(json.dumps(d, indent=2), encoding="utf-8")
+    f = final()
+    assert [u["rung"] for u in f["unmet"]] == ["plan"] and not fp.run_gate(jd)[0]
+
+
+def test_a_waiver_covers_only_the_rungs_it_names(capsys, proj):
+    init(capsys, proj)
+    clip = met_ladder(capsys, proj)
+    ok(capsys, "art", proj, "s01", "beats", "add", touch(proj / "beats2.md", "b2"))  # beats reopened: v2 pending
+    for jid, extra in (("j2", ["--clip", clip]), ("j3", [])):
+        ok(capsys, "job", proj, "s01", "add", jid, "--shots", "s01_sh010", "--duration", "4", *extra)
+        ok(capsys, "job", proj, "s01", "grade", jid, "final", "--as-is", "go on")
+        ok(capsys, "art", proj, jid, "prompt", "add", touch(proj / "jobs" / jid / "prompt.txt", jid),
+           "--out-of-order", "go on")
+        approve(capsys, proj, jid, "prompt")
+    jobs = {jb["id"]: jb for jb in scene(proj)["jobs"]}
+    assert jobs["j2"]["waiver"]["unmet"] == ["beats"] and jobs["j3"]["waiver"]["unmet"] == ["beats", "blockout"]
+    okay, line = fp.run_gate(proj / "jobs" / "j2", [])  # the waiver names beats only: the clip is still held
+    assert not okay and line.startswith("ledger: job.json sends no video, so not the ledger's clip ")
+    okay, line = fp.run_gate(proj / "jobs" / "j2", [clip])
+    assert okay and "by the director's waiver" in line and "(unmet: beats)" in line
+    okay, line = fp.run_gate(proj / "jobs" / "j3", [])  # the waiver names blockout: no clip needed
+    assert okay and "(unmet: beats, blockout)" in line
+
+
+def test_cast_and_place_lines_show_the_state_as_a_word(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "cast", proj, "add", "Fury", "--colour", "green")
+    ok(capsys, "cast", proj, "state", "Fury", "tested", "--evidence", "j1/2")
+    out = ok(capsys, "cast", proj, "set", "Fury", "--about", "the fighter")
+    assert out.strip() == "cast Fury [tested]: colour green, about the fighter"
+    ok(capsys, "location", proj, "add", "Tavern", "--plate", touch(proj / "refs" / "tavern.png"))
+    ok(capsys, "location", proj, "state", "Tavern", "tested", "--evidence", "j1/2")
+    out = ok(capsys, "location", proj, "set", "Tavern", "--about", "warm")
+    assert out.strip() == "location Tavern [tested]: plate refs/tavern.png, about warm"
+    for text in (out, ok(capsys, "cast", proj, "list"), ok(capsys, "location", proj, "list")):
+        assert "state_log" not in text and "{" not in text and "[{" not in text
+
+
+def test_a_film_with_live_idea_or_script_versions_is_kept_until_they_are_retired(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "film", proj, "add", "--title", "Second")
+    ok(capsys, "art", proj, "film:f02", "story", "add", touch(proj / "story.md", "# s"))
+    ok(capsys, "art", proj, "film:f02", "script", "add", touch(proj / "script.md", "# s"))
+    code, _, err = run(capsys, "film", proj, "remove", "f02")
+    assert code == 1 and err.splitlines() == [
+        "error: Film f02 still has an idea and a script with versions; removing the film would drop them. Retire them "
+        "first.", f'fp art {proj} film:f02 story retire vN --note "..." | fp art {proj} film:f02 script retire vN '
+                  '--note "..."']
+    ok(capsys, "art", proj, "film:f02", "story", "retire", "v1", "--note", "not this film")
+    code, _, err = run(capsys, "film", proj, "remove", "f02")
+    assert code == 1 and err.splitlines()[0].startswith("error: Film f02 still has a script with versions")
+    ok(capsys, "art", proj, "film:f02", "script", "retire", "v1", "--note", "not this film")
+    assert ok(capsys, "film", proj, "remove", "f02").strip() == "film f02 removed"
+
+
+def test_an_unknown_film_is_refused_before_the_scene_or_job(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "film", proj, "add", "--title", "Second")
+    ok(capsys, "scene", proj, "add", "s02", "--name", "Two", "--film", "f02")
+    ok(capsys, "shot", proj, "s02", "add", "s02_01", "--range", "0", "3")
+    ok(capsys, "job", proj, "s02", "add", "j1", "--shots", "s02_01", "--duration", "3")
+    for args in (["--scene", "s02"], ["--job", "j1"]):
+        code, _, err = run(capsys, "ready", proj, *args, "--film", "f09")
+        assert code == 1 and err.splitlines()[0] == ("error: There is no film f09 in this world (films: f01 Test "
+                                                     "Waltz, f02 Second).")
+    code, _, err = run(capsys, "ready", proj, "--scene", "s02", "--film", "f01")
+    assert code == 1 and "Scene s02 is not in film f01." in err
+    assert "s02_01 [job j1]" in ok(capsys, "ready", proj, "--scene", "s02", "--film", "f02")
+
+
+def test_status_json_with_a_film_holds_that_film_only(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "film", proj, "add", "--title", "Second")
+    ok(capsys, "scene", proj, "add", "s02", "--name", "Two", "--film", "f02")
+    d = json.loads(ok(capsys, "status", proj, "--json", "--film", "f02"))
+    assert [f["id"] for f in d["films"]] == ["f02"] and [sc["id"] for sc in d["scenes"]] == ["s02"]
+    assert d["bible"] == ledger(proj)["bible"]  # the world's parts stay whole, as in the text
+    whole = json.loads(ok(capsys, "status", proj, "--json"))
+    assert [f["id"] for f in whole["films"]] == ["f01", "f02"] and len(whole["scenes"]) == 2
+    code, _, err = run(capsys, "status", proj, "--json", "--film", "f09")
+    assert code == 1 and "There is no film f09" in err
+
+
+def test_review_note_and_adopt_default_to_the_only_film_and_refuse_with_several(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story.md", "# s"))
+    ok(capsys, "review", proj, "project", "story", "v1", "approve")  # one film: the default
+    ok(capsys, "note", proj, "project", "story", "v1", "--text", "good")
+    ok(capsys, "adopt", proj, "project", "story", touch(proj / "story2.md", "# s2"))
+    story = ledger(proj)["films"][0]["artifacts"]["story"]["versions"]
+    assert [x["verdict"] for x in story] == ["approved", "pending"] and story[0]["notes"][-1]["text"] == "good"
+    ok(capsys, "film", proj, "add", "--title", "Second")
+    for args in (["review", proj, "project", "story", "v2", "reject"],
+                 ["note", proj, "project", "story", "v1", "--text", "x"],
+                 ["adopt", proj, "project", "story", touch(proj / "story3.md", "# s3")]):
+        code, _, err = run(capsys, *args)
+        assert code == 1 and "holds 2 films; say which one (f01 Test Waltz, f02 Second)" in err, args
+        code, _, err = run(capsys, *args, "--film", "f09")
+        assert code == 1 and "There is no film f09" in err, args
+    ok(capsys, "adopt", proj, "project", "story", proj / "story3.md", "--film", "f02")
+    ok(capsys, "review", proj, "project", "story", "v1", "approve", "--film", "f02")
+    ok(capsys, "note", proj, "project", "story", "v1", "--text", "second's", "--film", "f02")
+    films = ledger(proj)["films"]
+    assert [x["verdict"] for x in films[0]["artifacts"]["story"]["versions"]] == ["approved", "pending"]
+    f2 = films[1]["artifacts"]["story"]["versions"]
+    assert [x["verdict"] for x in f2] == ["approved"] and f2[0]["notes"][-1]["text"] == "second's"
+
+
+def test_a_turn_may_not_make_a_final_job_a_draft(capsys, proj, monkeypatch):
+    init(capsys, proj)
+    ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "3")
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "3")
+    ok(capsys, "job", proj, "s01", "grade", "j1", "final", "--as-is", "ship it")
+    raw = (proj / "production.json").read_bytes()
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    assert fp.main(["job", str(proj), "s01", "grade", "j1", "draft"]) == 3
+    assert capsys.readouterr().err == "error: that is the director's to do on the desk: making final job j1 a draft\n"
+    code, _, err = run(capsys, "job", proj, "s01", "add", "j1", "--grade", "draft")  # an upsert cannot demote either
+    assert code == 1 and "its grade is changed on its own" in err
+    assert (proj / "production.json").read_bytes() == raw
+    monkeypatch.delenv("FILM_DESK_PANEL")
+    ok(capsys, "job", proj, "s01", "grade", "j1", "draft")  # the director may, and the waiver goes with it
+    assert (scene(proj)["jobs"][0]["grade"], scene(proj)["jobs"][0]["waiver"]) == ("draft", None)
+
+
+def test_grading_final_promotes_only_takes_made_with_what_the_job_sends_now(capsys, proj):
+    init(capsys, proj)
+    h3_job(capsys, proj)
+    jd = proj / "jobs" / "d1"
+    ok(capsys, "take", proj, "d1", "add", touch(jd / "take_1.mp4", "t1"))  # made with prompt v1
+    ok(capsys, "art", proj, "d1", "prompt", "add", touch(jd / "prompt_v2.txt", "words two"))
+    ok(capsys, "package", proj, "d1", "--write")
+    ok(capsys, "take", proj, "d1", "add", touch(jd / "take_2.mp4", "t2"))  # made with what the job sends now
+    (jd / "package.json").rename(jd / "package.keep")
+    fp.record_take(jd, touch(jd / "take_3.mp4", "t3"), usd=None, request_id=None, route="h3-local")  # no snapshot
+    (jd / "package.keep").rename(jd / "package.json")
+    out = ok(capsys, "job", proj, "s01", "grade", "d1", "final", "--as-is", "go")
+    lines = out.strip().splitlines()
+    assert lines[0].endswith("; 1 draft take(s) promoted to final: 2")
+    assert lines[1:] == ["take 1 stays a draft: it was made with prompt v1; the current prompt is v2",
+                         "take 3 stays a draft: it has no record of what it was made with"]
+    takes = scene(proj)["jobs"][0]["takes"]
+    assert [t["grade"] for t in takes] == ["draft", "final", "draft"] and "promoted" in takes[1]
+    assert "take 1 stays a draft" in ledger(proj)["log"][-1]["event"]
+
+
+def test_the_prompt_approval_covers_the_target_length_and_h3_settings(capsys, proj):
+    init(capsys, proj)
+    met_ladder(capsys, proj, "direct")
+    h3_job(capsys, proj)
+    jd = proj / "jobs" / "d1"
+    ok(capsys, "job", proj, "s01", "grade", "d1", "final")
+
+    def reapprove():
+        approve(capsys, proj, "d1", "prompt")
+        ok(capsys, "package", proj, "d1", "--write")
+        okay, line = fp.run_gate(jd)
+        assert okay, line
+
+    def refused(what):
+        problems = json.loads(ok(capsys, "sends", proj, "d1", "--json"))["problems"]
+        hit = [p for p in problems if p.startswith(f"job d1's {what} changed on ")]
+        assert hit and re.fullmatch(rf"job d1's {what} changed on \S+, after the director approved prompt v1 on \S+: "
+                                    r"approve the prompt again on the desk after looking at it", hit[0]), problems
+        assert not fp.run_gate(jd)[0]
+
+    reapprove()
+    ok(capsys, "job", proj, "s01", "set", "d1", "--duration", "4")
+    refused("length")
+    reapprove()
+    ok(capsys, "job", proj, "s01", "set", "d1", "--h3-size", "1280x704")
+    refused("H3 settings")
+    reapprove()
+    ok(capsys, "job", proj, "s01", "add", "d1", "--duration", "3")  # an upsert's change counts the same
+    refused("length")
+    reapprove()
+    ok(capsys, "job", proj, "s01", "add", "d1", "--route", "h3-local")  # no change of target or length: nothing
+    assert fp.run_gate(jd)[0]
+    ok(capsys, "job", proj, "s01", "set", "d1", "--target", "seedance")
+    refused("target")
+
+
+def test_a_ledger_with_a_broken_film_is_corrupt(capsys, proj):
+    init(capsys, proj)
+    good = ledger(proj)
+    for mutate, said in ((lambda d: d["films"][0].pop("title"), "film f01 has no title"),
+                         (lambda d: d["films"][0]["artifacts"].pop("script"),
+                          "film f01: 'artifacts' needs its story and script slots"),
+                         (lambda d: d["scenes"][0].update(film="f09"),
+                          "scene s01 names film f09, which is not one of the films")):
+        d = json.loads(json.dumps(good))
+        mutate(d)
+        (proj / "production.json").write_text(json.dumps(d), encoding="utf-8")
+        code, _, err = run(capsys, "status", proj)
+        assert code == 2 and "ledger corrupt" in err and said in err and "Traceback" not in err
+
+
+def test_a_wanted_library_entry_stays_draft_until_it_is_filled(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "ref", proj, "want", "--kind", "image", "--about", "Fury, front")
+    for state in ("tested", "locked"):
+        code, _, err = run(capsys, "ref", proj, "state", "r001", state, "--evidence", "x")
+        assert code == 1 and err.splitlines() == ["error: r001 has no file yet. Fill it first.",
+                                                  f"fp ref {proj} fill r001 FILE"]
+    assert fp.state_of(ledger(proj)["library"][0]) == "draft"
+    ok(capsys, "ref", proj, "fill", "r001", touch(proj / "refs" / "fury.png"))
+    ok(capsys, "ref", proj, "state", "r001", "tested", "--evidence", "j1/1")

@@ -1,4 +1,4 @@
-// Film Desk: the Platform screen (#/platform), outside any project. The platform's inbox of learnings, each with its
+// barsheet: the Platform screen (#/platform), outside any project. The platform's inbox of learnings, each with its
 // text, project, source, state and the specialist's proposal, and the director's Accept or Decline in their own words;
 // then the capability list, shown as text.
 
@@ -53,7 +53,7 @@ function itemCard(L, x) {
     h("div", { class: "row wrap" },
       h("span", { class: "mono small" }, x.id || ""),
       pill(STATE_PILL[x.state] || "none", x.state || "no state"),
-      x.project ? h("a", { class: "small", href: `#/p/${encodeURIComponent(x.project)}` }, x.project) : h("span", { class: "small faint" }, "no project"),
+      x.project ? h("a", { class: "small", href: `#/p/${encodeURIComponent(x.project)}` }, x.project) : h("span", { class: "small faint" }, "no world"),
       x.date ? h("span", { class: "small muted" }, fmt.date(x.date)) : null,
       x.by ? h("span", { class: "small muted" }, `by ${x.by}`) : null),
     h("p", { class: "pf-text" }, x.text || ""),
@@ -79,7 +79,7 @@ function paint(L) {
   else caps.appendChild(emptyState("No capability list yet (pipelines/film-platform/capabilities.md)."));
   clear(L.el).appendChild(h("div", { class: "pf" },
     h("div", { class: "row wrap pf-top" },
-      h("p", { class: "small muted" }, "The platform conversation sits in the dock: the inbox, the capability list and the rules, outside any project."),
+      h("p", { class: "small muted" }, "The platform conversation sits in the dock: the inbox, the capability list and the rules, outside any world."),
       h("span", { class: "spacer" }),
       button("Discuss with the platform specialist", { kind: "small", onClick: () => L.ctx.discuss && L.ctx.discuss("platform", "Film platform") })),
     section("Inbox: waiting on a ruling", { count: waiting.length },

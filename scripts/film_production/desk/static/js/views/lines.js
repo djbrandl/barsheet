@@ -1,4 +1,4 @@
-// Film Desk: a scene's Sound part, its spoken lines (on the timeline page). Each line: speaker (cast or narrator),
+// barsheet: a scene's spoken lines (on the Script step, one part per scene). Each line: speaker (cast or narrator),
 // text, the voice it is spoken with (its own override marked, else the speaker's), time, note, and the out-of-date and
 // missing-voice marks from GET affected. Lines are added, edited, removed and ordered through the field ops
 // line.add / line.set / line.remove. No voice is made here.
@@ -13,8 +13,8 @@ import { routineButton } from "../routines.js";
 const arr = (x) => (Array.isArray(x) ? x : []);
 const MARK = { "stale-voice": ["stale", "out of date"], missing: ["rejected", "no voice"] };
 
-/** linesPart(ctx) -> {el, load(scene)}: the part is reread for a scene on every load. */
-export function linesPart(ctx) {
+/** linesPart(ctx, title) -> {el, load(scene)}: the part is reread for a scene on every load. */
+export function linesPart(ctx, title = "Lines") {
   const el = h("div", { class: "ln" });
   const P = { scene: null, seq: 0, busy: false };
   const out = h("div", { class: "fm-out" });
@@ -26,7 +26,7 @@ export function linesPart(ctx) {
     let model;
     let aff;
     try {
-      [model, aff] = await Promise.all([api.model(ctx.project), api.affected(ctx.project)]);
+      [model, aff] = await Promise.all([api.model(ctx.project, ctx.film), api.affected(ctx.project)]);
     } catch (e) {
       if (seq === P.seq) clear(el).appendChild(h("div", { class: "hint red" }, `The lines could not be read: ${errorText(e)}`));
       return;
@@ -94,7 +94,7 @@ export function linesPart(ctx) {
         marks.length ? h("ul", { class: "ln-why" }, marks.map((m) => h("li", { class: "small faint" }, m.text || m.kind))) : null);
     });
 
-    clear(el).appendChild(section("Lines", {
+    clear(el).appendChild(section(title, {
       count: lines.length,
       actions: [
         lines.length ? button("Speak these lines", { small: true, title: "Prepare a voice run for this scene's lines: shows the characters it costs first", onClick: () => openRun(ctx, { kind: "voice", item: P.scene, label: P.scene }) }) : null,

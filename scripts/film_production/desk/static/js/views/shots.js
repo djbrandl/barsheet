@@ -1,35 +1,26 @@
-// Film Desk: the Takes view (#/p/<name>/takes[/<job>[/<take n>]]).
-// The take and its guide clip play as one; the director's call (WIN, FAIL, a verdict, a note) is written only from a button.
-// update() patches the lists around the player and never rebuilds the two <video> elements while the take is unchanged.
+// barsheet desk: Shots (#/p/<world>/f/<film>/shots[/<job>]). Per job of the film: its prompt and verdict, the package with
+// its references, the locks and their notices, the grade, the spend and cap, and the run section up to and including
+// starting a run. The takes are watched and judged on Pick.
 
 import { api, ApiError } from "../api.js";
-import { h, add, clear, fmt, pill, button, section, field, emptyState, spinner, toast, attempt, confirmDialog, promptDialog, errorText, isTyping, openFile, discussButton, missingText } from "../ui.js";
+import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, confirmDialog, promptDialog, errorText, openFile, discussButton } from "../ui.js";
 import { openJobForm, openJobAdd, openTextForm, openFlagAdd } from "../forms.js";
-import { packagePanel, reportsBlock } from "../panels.js";
-import { opAction } from "../form.js";
+import { packagePanel } from "../panels.js";
+import { opAction, runOp } from "../form.js";
 import { askVerdict } from "./film.js";
-import { reviewButton, runPanel, quoteFacts, listOr, sendsRows, promptWords } from "../runs.js";
+import { runPanel, quoteFacts, listOr, sendsRows, promptWords } from "../runs.js";
+import { stepHref } from "../nav.js";
 
-const SPEEDS = [0.25, 0.5, 1];
 const RESOLUTIONS = ["480p", "720p", "1080p"];
-const DRIFT_S = 0.25; // while playing, the guide is re-seeked only past this; play, pause, seek and rate change resync exactly
-const DEFAULT_FPS = 24;
 const PRICE_DEBOUNCE_MS = 400;
-const CLAUDE_MISSING = "Claude Code was not found on this PC.";
 
 let S = null; // the state of the mounted view; null while unmounted
 
 const enc = encodeURIComponent;
 
-// ----------------------------------------------------------------------------- small helpers
-function takesHash(project, job, n) {
-  let hash = `#/p/${enc(project)}/takes`;
-  if (job !== undefined && job !== null) hash += `/${enc(job)}`;
-  if (n !== undefined && n !== null) hash += `/${enc(n)}`;
-  return hash;
-}
-
-function verdictClass(v) {
+// ----------------------------------------------------------------------------- shared with Pick
+/** The verdict's class for a pill or a dot. */
+export function verdictClass(v) {
   const s = String(v || "").toLowerCase();
   if (s.startsWith("approv")) return "approved";
   if (s.startsWith("reject")) return "rejected";
@@ -38,32 +29,14 @@ function verdictClass(v) {
   return "none"; // a word this view does not know: grey, shown as written
 }
 
-function verdictWords(v) {
+export function verdictWords(v) {
   const c = verdictClass(v);
   if (c === "pending") return "waiting on you";
   return c === "none" ? String(v) : c;
 }
 
-function fpsOf(ctx) {
-  const f = Number(ctx.data && ctx.data.format && ctx.data.format.fps);
-  return f > 0 && f <= 240 ? f : DEFAULT_FPS;
-}
-
-function versionWord(v) {
-  const s = String(v ?? "");
-  return /^v/i.test(s) ? s : `v${s}`;
-}
-
-function asText(x) {
-  return typeof x === "string" ? x : JSON.stringify(x);
-}
-
-function playableVideo(file) {
-  return !!file && file.kind === "video" && file.exists && !!file.url;
-}
-
 /** Rebuild `box` only when `sig` differs from the last build, so a refresh does not disturb focus. */
-function patch(box, sig, build) {
+export function patch(box, sig, build) {
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
   clear(box);
@@ -71,8 +44,65 @@ function patch(box, sig, build) {
   if (content) add(box, content);
 }
 
-function bullets(items) {
-  return h("ul", { class: "rev-bullets" }, items.map((i) => h("li", {}, asText(i))));
+/** The job (and take) the address names: params [jid] or [jid, n]; an item may also read job:<jid> or take:<jid>/<n>. */
+export function parseItem(ctx) {
+  const raw = ctx.item || (Array.isArray(ctx.params) ? ctx.params.join("/") : "") || "";
+  const it = String(raw).replace(/^(job|take):/, "");
+  if (!it) return {};
+  const [job, n] = it.split("/");
+  return { job: job || undefined, n: n !== undefined && n !== "" && Number.isFinite(Number(n)) ? Number(n) : undefined };
+}
+
+/** A step's address for a job (and a take), in the film on screen, else the job's own film. */
+export function jobHref(ctx, step, job, n) {
+  const film = ctx.film || (job && job.film) || null;
+  const base = stepHref(ctx.project, film, step, job ? job.id : null);
+  return n !== undefined && n !== null ? `${base}/${enc(n)}` : base;
+}
+
+/**
+ * The jobs of the film as a list, grouped by scene: the jobs on the ladder and the drafts, then the scene's history
+ * (finals no longer on the ladder) folded. A draft is current work, never history.
+ * opts: {selKey ("job:<id>"), openHist (Set of scene ids), hrefOf(job), rowExtra(job) -> nodes, onNav(hash)}.
+ */
+export function jobsList(jobs, { selKey, openHist, hrefOf, rowExtra, onNav }) {
+  const scenes = [];
+  const byId = new Map();
+  for (const j of jobs) {
+    let s = byId.get(j.scene);
+    if (!s) {
+      s = { id: j.scene, name: j.scene_name || j.scene, ladder: [], history: [] };
+      byId.set(j.scene, s);
+      scenes.push(s);
+    }
+    (j.on_ladder || j.grade === "draft" ? s.ladder : s.history).push(j);
+  }
+  const row = (j) => {
+    const active = selKey === `job:${j.id}`;
+    const hash = hrefOf(j);
+    return h("a", {
+      class: `rev-job${active ? " active" : ""}`,
+      href: hash,
+      attrs: active ? { "aria-current": "true" } : {},
+      on: { click: (e) => { e.preventDefault(); onNav(hash); } },
+    },
+      h("span", { class: "rev-job-id mono truncate", title: j.id }, j.id),
+      h("span", { class: "rev-job-meta" }, rowExtra(j)),
+      j.history && j.grade !== "draft" ? h("span", { class: "rev-job-why" }, j.history) : null);
+  };
+  return h("div", {}, scenes.map((s) => {
+    const fold = s.history.length ? h("details", { class: "rev-fold", open: openHist.has(s.id) },
+      h("summary", {}, `history (${s.history.length})`),
+      s.history.map(row)) : null;
+    if (fold) fold.addEventListener("toggle", () => { if (fold.open) openHist.add(s.id); else openHist.delete(s.id); });
+    return h("div", { class: "rev-scene" }, h("div", { class: "rev-scene-name" }, s.name), s.ladder.map(row), fold);
+  }));
+}
+
+/** The job's notices: the same failure twice, and each locked lock its prompt lacks. Never a gate. */
+export function noticesView(job) {
+  const lines = [...(job.same_failure || []), ...(job.lock_notices || [])];
+  return lines.length ? h("div", { class: "banner amber rev-notices", attrs: { role: "status" } }, lines.map((l) => h("div", {}, l))) : null;
 }
 
 // ----------------------------------------------------------------------------- mount / update / unmount
@@ -82,18 +112,13 @@ export default {
       root: el,
       ctx,
       project: ctx.project,
+      film: ctx.film || null,
       data: null,
       seq: 0,
-      fps: fpsOf(ctx),
       sel: null,
-      pin: null, // the take being shown for a job whose route names no take
-      paramsKey: null,
       openHist: new Set(),
       jobKey: null,
       pane: null,
-      reviewKey: null,
-      rev: null,
-      player: null,
       focusKey: null,
       priceTimer: 0,
       priceSeq: 0,
@@ -104,18 +129,17 @@ export default {
       runError: null,
       runSeq: 0,
       runTimer: 0,
-      sawRunning: new Set(), // run ids seen going on this page: only those select their new take when they finish
+      sawRunning: new Set(), // run ids seen going on this page: only those report their new take when they finish
       finished: new Set(),
       dismissed: new Set(),
       startedTake: null,
-      pendingShow: null, // {job, take}: a finished take waiting for the director's "Show take" press
       resuming: null,
     };
     S = mine;
     add(el, spinner());
     let data;
     try {
-      [data, mine.targets] = await Promise.all([api.takes(ctx.project), readTargets(ctx.project)]);
+      data = await api.takes(ctx.project, mine.film);
     } catch (e) {
       if (S !== mine) return;
       add(clear(el), h("div", { class: "banner red" }, errorText(e)));
@@ -123,12 +147,10 @@ export default {
     }
     if (S !== mine) return;
     mine.data = data;
-    add(clear(el), 
+    add(clear(el),
       h("div", { class: "rev-layout" },
         (mine.listEl = h("nav", { class: "rev-list", attrs: { "aria-label": "Jobs" } })),
         (mine.detail = h("div", { class: "rev-detail" }))));
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("keyup", onKeyUp);
     render();
     loadRun();
   },
@@ -136,20 +158,17 @@ export default {
   async update(ctx) {
     if (!S) return;
     S.ctx = ctx;
-    S.fps = fpsOf(ctx);
     if (!S.data) return; // the first fetch failed or has not finished: nothing is on screen to patch
     loadRun();
     await refetch();
   },
 
   unmount() {
-    document.removeEventListener("keydown", onKeyDown);
-    document.removeEventListener("keyup", onKeyUp);
     if (S) {
       clearTimeout(S.priceTimer);
       clearTimeout(S.runTimer);
       clearTake();
-      destroyPlayer();
+      if (S.pane && S.pane.local) S.pane.local.stop();
     }
     S = null;
   },
@@ -159,41 +178,24 @@ async function refetch() {
   const mine = S;
   if (!mine) return;
   const seq = ++mine.seq;
-  const [data, targets] = await Promise.all([api.takes(mine.project), readTargets(mine.project)]);
+  const data = await api.takes(mine.project, mine.film);
   if (S !== mine || seq !== mine.seq) return;
   mine.data = data;
-  mine.targets = targets;
   render();
 }
 
 /**
- * Each job's target from the model (the takes list does not carry it): Map job id -> target or "". null when the model
- * could not be read; the job pane then keeps the paid take, as before targets were read here.
+ * The server's answer to "can this job run, and how" (runs engine, run_view): {kind: paid|local|null, route, why_not}.
+ * A why_not means it cannot run, whatever the kind.
  */
-async function readTargets(project) {
-  try {
-    const model = await api.model(project);
-    const map = new Map();
-    for (const sc of Array.isArray(model && model.scenes) ? model.scenes : []) {
-      for (const jb of Array.isArray(sc.jobs) ? sc.jobs : []) map.set(jb.id, jb.target ? String(jb.target) : "");
-    }
-    return map;
-  } catch {
-    return null;
-  }
-}
-
-/** How a job runs: "local" (an h3 job renders on this PC), "paid" (a paid take), or "none" (no target chosen yet). */
-function runKind(job) {
-  if (!S.targets) return "paid";
-  const target = S.targets.get(job.id) || "";
-  return target === "h3" ? "local" : target ? "paid" : "none";
+function runOf(job) {
+  return job.run || { kind: null, route: null, why_not: null };
 }
 
 /** After a write: redraw the shell around the view, then refetch the takes and patch. */
 async function afterWrite(project) {
   const mine = S;
-  if (!mine || mine.project !== project) return; // the director has moved to another project: nothing here to patch
+  if (!mine || mine.project !== project) return;
   try {
     await mine.ctx.refreshProject();
   } catch (e) {
@@ -208,41 +210,16 @@ async function afterWrite(project) {
 
 // ----------------------------------------------------------------------------- selection
 function resolveSelection() {
-  const { jobs, tests } = S.data;
-  const [a, b] = S.ctx.params;
-  const paramsKey = S.ctx.params.join("/");
-  if (paramsKey !== S.paramsKey) S.pin = null; // a fresh route: show the route's take, or the latest
-  S.paramsKey = paramsKey;
-
-  if (a && a.startsWith("test:")) {
-    const name = a.slice(5);
-    const log = tests.find((t) => t.job === name && (b === undefined || Number(t.take) === Number(b)));
-    if (log) return { kind: "test", log };
-  }
-  let job = a ? jobs.find((j) => j.id === a) : null;
-  if (!job) job = jobs.find((j) => j.on_ladder && j.takes.length) || jobs[0] || null;
-  if (!job) return tests.length ? { kind: "test", log: tests[0] } : { kind: "none" };
-
-  let take = null;
-  if (job.takes.length) {
-    if (b !== undefined) take = job.takes.find((t) => t.n === Number(b)) || null;
-    else if (S.pin && S.pin.job === job.id) take = job.takes.find((t) => t.n === S.pin.n) || null;
-    if (!take) take = job.takes.reduce((latest, t) => (t.n > latest.n ? t : latest));
-  }
-  S.pin = take ? { job: job.id, n: take.n } : null;
-  return { kind: "job", job, take };
+  const { jobs } = S.data;
+  const want = parseItem(S.ctx);
+  let job = want.job ? jobs.find((j) => j.id === want.job) : null;
+  if (!job) job = jobs.find((j) => j.on_ladder) || jobs[0] || null;
+  return job ? { kind: "job", job } : { kind: "none" };
 }
 
 function announceFocus() {
   const { sel } = S;
-  let focus = null;
-  if (sel.kind === "job") {
-    focus = sel.take
-      ? { view: "takes", job: sel.job.id, take: sel.take.n, label: `take ${sel.take.n} of ${sel.job.id}` }
-      : { view: "takes", job: sel.job.id, label: `${sel.job.id}, no takes yet` };
-  } else if (sel.kind === "test") {
-    focus = { view: "takes", job: sel.log.job, take: sel.log.take, label: `test take ${sel.log.take} of ${sel.log.job}` };
-  }
+  const focus = sel.kind === "job" ? { view: "shots", job: sel.job.id, label: `the job ${sel.job.id}` } : null;
   const key = focus ? JSON.stringify(focus) : "";
   if (key === S.focusKey) return;
   S.focusKey = key;
@@ -258,115 +235,43 @@ function render() {
 
 // ----------------------------------------------------------------------------- left: the jobs
 function renderList() {
-  const { jobs, tests } = S.data;
+  const { jobs } = S.data;
   const sel = S.sel;
-  const selKey = sel.kind === "job" ? `job:${sel.job.id}` : sel.kind === "test" ? `test:${sel.log.job}:${sel.log.take}` : "";
-  if (sel.kind === "job" && !sel.job.on_ladder) S.openHist.add(sel.job.scene);
-  const sig = JSON.stringify([
-    selKey,
-    jobs.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.duration_s, j.history, j.spend && j.spend.usd, j.takes.map((t) => [t.n, t.verdict])]),
-    tests.map((t) => [t.job, t.take, t.passed]),
-  ]);
-  patch(S.listEl, sig, () => listView(jobs, tests, selKey));
-}
-
-function listView(jobs, tests, selKey) {
-  const addJob = h("div", { class: "row" }, button("Add a job", {
-    small: true,
-    onClick: () => openJobAdd(S.ctx, S.sel && S.sel.kind === "job" ? S.sel.job.scene : null, (jid) => S && S.ctx.navigate(takesHash(S.project, jid))),
-  }));
-  if (!jobs.length && !tests.length) return h("div", {}, addJob, h("p", { class: "muted small" }, "No jobs yet."));
-  return h("div", {}, addJob, listBody(jobs, tests, selKey));
-}
-
-function listBody(jobs, tests, selKey) {
-  const scenes = [];
-  const byId = new Map();
-  for (const j of jobs) {
-    let s = byId.get(j.scene);
-    if (!s) {
-      s = { id: j.scene, name: j.scene_name || j.scene, ladder: [], history: [] };
-      byId.set(j.scene, s);
-      scenes.push(s);
-    }
-    (j.on_ladder ? s.ladder : s.history).push(j);
-  }
-  return h("div", {},
-    scenes.map((s) =>
-      h("div", { class: "rev-scene" },
-        h("div", { class: "rev-scene-name" }, s.name),
-        s.ladder.map((j) => jobRow(j, selKey)),
-        s.history.length ? historyFold(s, selKey) : null)),
-    tests.length
-      ? h("div", { class: "rev-scene" },
-          h("div", { class: "rev-scene-name" }, "Tests"),
-          tests.map((t) => testRow(t, selKey)))
-      : null);
-}
-
-function historyFold(scene, selKey) {
-  const d = h("details", { class: "rev-fold", open: S.openHist.has(scene.id) },
-    h("summary", {}, `history (${scene.history.length})`),
-    scene.history.map((j) => jobRow(j, selKey)));
-  d.addEventListener("toggle", () => {
-    if (d.open) S.openHist.add(scene.id);
-    else S.openHist.delete(scene.id);
+  const selKey = sel.kind === "job" ? `job:${sel.job.id}` : "";
+  if (sel.kind === "job" && !sel.job.on_ladder && sel.job.grade !== "draft") S.openHist.add(sel.job.scene);
+  const sig = JSON.stringify([selKey, jobs.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.duration_s, j.history, j.grade, j.prompt && [j.prompt.v, j.prompt.verdict], j.takes.length])]);
+  patch(S.listEl, sig, () => {
+    const addJob = h("div", { class: "row" }, button("Add a job", {
+      small: true,
+      onClick: () => openJobAdd(S.ctx, S.sel && S.sel.kind === "job" ? S.sel.job.scene : null, (jid) => S && S.ctx.navigate(jobHref(S.ctx, "shots", { id: jid }))),
+    }));
+    if (!jobs.length) return h("div", {}, addJob, h("p", { class: "muted small" }, "No jobs yet."));
+    return h("div", {}, addJob, jobsList(jobs, {
+      selKey,
+      openHist: S.openHist,
+      hrefOf: (j) => jobHref(S.ctx, "shots", j),
+      onNav: (hash) => S.ctx.navigate(hash),
+      rowExtra: (j) => [
+        j.duration_s ? h("span", {}, `${j.duration_s} s`) : null,
+        h("span", {}, j.grade || "final"),
+        j.prompt ? h("span", {}, `prompt ${String(j.prompt.v).replace(/^v/i, "v")}${verdictClass(j.prompt.verdict) === "pending" ? ", waiting on you" : ""}`) : h("span", {}, "no prompt"),
+        j.takes.length ? h("span", {}, j.takes.length === 1 ? "1 take" : `${j.takes.length} takes`) : null,
+      ],
+    }));
   });
-  return d;
 }
 
-function jobRow(j, selKey) {
-  const active = selKey === `job:${j.id}`;
-  const hash = takesHash(S.project, j.id);
-  const waiting = j.takes.some((t) => verdictClass(t.verdict) === "pending");
-  return h("a", {
-    class: `rev-job${active ? " active" : ""}`,
-    href: hash,
-    attrs: active ? { "aria-current": "true" } : {},
-    on: { click: (e) => { e.preventDefault(); S.ctx.navigate(hash); } },
-  },
-    h("span", { class: "rev-job-id mono truncate", title: j.id }, j.id),
-    h("span", { class: "rev-job-meta" },
-      j.duration_s ? h("span", {}, `${j.duration_s} s`) : null,
-      h("span", {}, j.takes.length === 1 ? "1 take" : `${j.takes.length} takes`),
-      h("span", { class: "rev-dots" }, j.takes.map((t) => h("span", { class: `dot ${verdictClass(t.verdict)}`, title: `take ${t.n}: ${verdictWords(t.verdict)}` }))),
-      j.takes.length ? h("span", {}, fmt.money(j.spend && j.spend.usd)) : null,
-      waiting ? h("span", { class: "rev-wait", title: "a take is waiting on you" }, "waiting on you") : null),
-    j.history ? h("span", { class: "rev-job-why" }, j.history) : null);
-}
-
-function testRow(t, selKey) {
-  const key = `test:${t.job}:${t.take}`;
-  const hash = takesHash(S.project, `test:${t.job}`, t.take);
-  return h("a", {
-    class: `rev-job${selKey === key ? " active" : ""}`,
-    href: hash,
-    attrs: selKey === key ? { "aria-current": "true" } : {},
-    on: { click: (e) => { e.preventDefault(); S.ctx.navigate(hash); } },
-  },
-    h("span", { class: "rev-job-id mono truncate", title: t.job }, t.job),
-    h("span", { class: "rev-job-meta" },
-      h("span", {}, `take ${t.take}`),
-      t.passed ? pill("passed", "passed") : null,
-      t.date ? h("span", {}, fmt.date(t.date)) : null));
-}
-
-// ----------------------------------------------------------------------------- right: what is selected
+// ----------------------------------------------------------------------------- right: the job
 function renderDetail() {
   const { sel } = S;
   if (sel.kind === "none") {
     resetPane();
-    patch(S.detail, "none", () => emptyState("No jobs yet. A job appears here once a guide clip is cut and registered."));
+    patch(S.detail, "none", () => emptyState("No jobs in this film yet. Add a job to give a shot its prompt and its run."));
     return;
   }
-  if (sel.kind === "test") {
-    resetPane();
-    patch(S.detail, `test:${JSON.stringify(sel.log)}`, () => testView(sel.log));
-    return;
-  }
-  const { job, take } = sel;
-  const kind = runKind(job);
-  if (S.jobKey !== job.id || S.pane.kind !== kind) buildJobPane(job, kind);
+  const { job } = sel;
+  const runSig = JSON.stringify(runOf(job));
+  if (S.jobKey !== job.id || S.pane.runSig !== runSig) buildJobPane(job, runSig);
   const P = S.pane;
   const rev = S.ctx.data ? S.ctx.data.rev : null;
   if (rev !== P.pkgRev) {
@@ -374,83 +279,72 @@ function renderDetail() {
     P.pkg.reload();
     if (S.tk) S.tk.facts = null; // the ledger moved: what the take would send is read again
   }
-  patch(P.facts, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.shots, job.route, job.duration_s, job.prompt, job.guide && [job.guide.name, job.guide.exists]]), () => factsView(job));
+  // the job's own facts moved (a grade or prompt written here): the server is asked again whether and how it runs
+  const jobKey = JSON.stringify([job.grade, job.run, job.prompt, job.guide && job.guide.name, job.takes.length]);
+  if (jobKey !== P.jobFacts) {
+    if (P.jobFacts !== undefined && S.tk) S.tk.facts = null;
+    P.jobFacts = jobKey;
+  }
+  patch(P.facts, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.shots, job.run, job.duration_s, job.prompt, job.grade, job.guide && [job.guide.name, job.guide.exists], job.takes.length]), () => factsView(job));
+  patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices]), () => noticesView(job));
+  patch(P.locks, JSON.stringify(job.locks || []), () => locksView(job));
   if (P.cap) patch(P.cap, JSON.stringify([job.cap, job.spend]), () => capView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countView(job));
-  patch(P.strip, JSON.stringify([job.takes.map((t) => [t.n, t.verdict]), take && take.n]), () => stripView(job, take));
-  renderReview(job, take);
   renderTake();
 }
 
 function resetPane() {
-  destroyPlayer();
   clearTimeout(S.priceTimer);
   clearTake();
   if (S.pane && S.pane.local) S.pane.local.stop();
   S.jobKey = null;
   S.pane = null;
-  S.reviewKey = null;
-  S.rev = null;
 }
 
-function testView(log) {
-  return h("div", { class: "rev-test" },
-    h("h2", { class: "rev-job-title" }, log.job),
-    h("p", { class: "muted" }, `Take ${log.take} from the take log. It is not a job in the ledger, so it has no video here and no verdict to give.`),
-    h("div", { class: "two-col" },
-      section("What was logged", {}, loggedView(log)),
-      section("Recorded call", {}, recordedView(log))));
-}
-
-// ----------------------------------------------------------------------------- the job header
-/** The job pane. `kind` (runKind) says which run the header carries: the local render, the paid take, or neither. */
-function buildJobPane(job, kind) {
+/** The job pane. The server's run.kind picks the run it carries: the local render, the paid take, or its reason why not. */
+function buildJobPane(job, runSig) {
+  const run0 = runOf(job);
+  const whyNot = run0.why_not;
+  const kind = whyNot ? null : run0.kind; // the server's reason stands for the panel whenever it gives one
   resetPane();
   S.jobKey = job.id;
   delete S.detail.dataset.sig;
-  const P = {
-    kind,
-    facts: h("div", {}),
-    count: h("div", {}),
-    strip: h("div", {}),
-    review: h("div", {}),
-  };
+  // the grade's answer outlives a rebuild of the same job's pane (a new grade can change whether it runs)
+  if (!S.gradeOut || S.gradeOut.job !== job.id) S.gradeOut = { job: job.id, el: h("div", { class: "fm-out" }) };
+  const P = { runSig, facts: h("div", {}), gradeOut: S.gradeOut.el, notices: h("div", {}), locks: h("div", {}), count: h("div", {}) };
   P.pkg = packagePanel(S.ctx, job.id);
   P.pkgRev = S.ctx.data ? S.ctx.data.rev : null;
   S.pane = P;
 
   const run = [];
-  if (kind === "none") {
-    run.push(h("div", { class: "banner amber row wrap" },
-      h("span", {}, "This job has no target yet. Choose one: h3 renders on this PC, any other target is a paid take."),
-      h("span", { class: "spacer" }),
-      button("Edit the job", { small: true, onClick: () => openJobForm(S.ctx, job.id) })));
-  }
   if (kind === "local") {
     P.local = runPanel(S.ctx, { kind: "local", item: job.id, label: `job ${job.id}` });
     run.push(h("div", { class: "rev-new" }, h("h3", { class: "rev-new-title" }, "Local render"), P.local.el));
   } else if (kind === "paid") {
     run.push(...paidSection(job, P));
+  } else {
+    run.push(h("div", { class: "rev-line amber", attrs: { role: "status" } },
+      whyNot ? `This job cannot run: ${String(whyNot).replace(/\.?$/, ".")}` : "This job cannot run; the desk gave no reason."));
   }
 
   add(clear(S.detail),
-    h("div", { class: "rev-head" }, P.facts, P.count, run),
+    h("div", { class: "rev-head" }, P.facts, P.gradeOut, P.notices, P.count),
+    section("Locks", {}, P.locks),
     section("Package", {}, P.pkg.el),
-    section("Takes", {}, P.strip),
-    section("Review", {}, P.review));
+    section("Run", {}, run));
   if (P.price) P.price();
 }
 
-/** The paid take's header parts: spend and cap, the price of the next take, the check, and A new take. */
+/** The paid take's parts: spend and cap, the price of the next take, the check, and A new take. */
 function paidSection(job, P) {
   P.cap = h("div", {});
   P.checkOut = h("div", { class: "rev-check-out" });
   P.priceOut = h("div", { class: "rev-price-out muted" });
   S.tk = createTake(job.id);
   const jobId = job.id;
-  const seconds = h("input", { class: "input", type: "number", min: "0", step: "any", value: job.duration_s ? String(job.duration_s) : "", attrs: { "aria-label": "Seconds" } });
-  const res = h("select", { class: "select", attrs: { "aria-label": "Resolution" } }, RESOLUTIONS.map((r) => h("option", { value: r }, r)));
-  const guideSecs = h("input", { class: "input", type: "number", min: "0", step: "any", value: String(job.guide ? job.duration_s || 0 : 0), attrs: { "aria-label": "Guide seconds" } });
+  const seconds = h("input", { class: "input", type: "number", min: "0", step: "any", value: job.duration_s ? String(job.duration_s) : "" });
+  const res = h("select", { class: "select" }, RESOLUTIONS.map((r) => h("option", { value: r }, r)));
+  const guideSecs = h("input", { class: "input", type: "number", min: "0", step: "any", value: String(job.guide ? job.duration_s || 0 : 0) });
   P.inputs = { seconds, res, guideSecs };
 
   const current = () => (S && S.data ? S.data.jobs.find((j) => j.id === jobId) : null);
@@ -480,7 +374,7 @@ function paidSection(job, P) {
     try {
       const r = await api.price({ seconds: v.seconds, res: v.res, guide: v.guide, runs: 1, route: j.price_route });
       if (S !== mine || seq !== mine.priceSeq) return;
-      add(clear(P.priceOut), 
+      add(clear(P.priceOut),
         h("span", { class: "rev-fig" }, fmt.money(r.usd_each)),
         " for one take",
         r.rates_date ? h("span", { class: "faint small" }, `  (rates of ${r.rates_date})`) : null);
@@ -505,18 +399,20 @@ function paidSection(job, P) {
       add(clear(P.checkOut), spinner());
       try {
         const r = await api.check(mine.project, { job: jobId, seconds: v.seconds, res: v.res, guide: v.guide });
-        if (S !== mine || S.pane !== P) return;
+        if (S !== mine || S.pane !== P) return null;
         add(clear(P.checkOut), checkLines(r.lines || []));
       } catch (e) {
         if (S === mine && S.pane === P) add(clear(P.checkOut), h("div", { class: "rev-line red" }, errorText(e)));
       } finally {
         checkBtn.disabled = false;
       }
+      return null;
     },
   });
 
   P.price = runPrice;
-  return [
+  // the cost and the check stand down while the server says this job cannot run (renderTake)
+  P.paidTools = h("div", { class: "col" },
     h("div", { class: "two-col rev-cost" },
       h("div", { class: "col" }, h("h3", { class: "rev-sub" }, "Spend and cap"), P.cap),
       h("div", { class: "col" },
@@ -524,12 +420,11 @@ function paidSection(job, P) {
         h("div", { class: "rev-price-in" },
           field("Seconds", seconds),
           field("Resolution", res),
-          field("Guide seconds", guideSecs)),
+          field("Guide seconds", guideSecs, "0 when the job sends no guide.")),
         P.priceOut)),
     h("div", { class: "row wrap" }, checkBtn),
-    P.checkOut,
-    S.tk.root,
-  ];
+    P.checkOut);
+  return [P.paidTools, S.tk.root];
 }
 
 function checkLines(lines) {
@@ -543,22 +438,47 @@ function checkLines(lines) {
   }));
 }
 
+/** Make the job a draft or final (job.grade). Final as it stands, with the director's words, is in the job's form. */
+/**
+ * Make the job a draft or final (job.grade). The answer is shown in the pane's grade box, outside the facts, so it
+ * survives the redraw the new grade causes: the grade's own line, then any "take N stays a draft: why" lines, or the
+ * server's refusal (a turn running, final with earlier steps unmet).
+ */
+function gradeButtons(job) {
+  const to = job.grade === "draft" ? "final" : "draft";
+  const project = S.project;
+  let busy = false;
+  const btn = button(to === "draft" ? "Make it a draft" : "Make final", {
+    small: true,
+    onClick: async () => {
+      if (busy || !S || !S.pane) return;
+      busy = true;
+      const res = await runOp(project, { op: "job.grade", scene: job.scene, id: job.id, grade: to }, { host: S.pane.gradeOut });
+      busy = false;
+      if (res) await afterWrite(project);
+    },
+  });
+  return btn;
+}
+
 function factsView(job) {
   const prompt = job.prompt;
+  const n = job.takes.length;
   return h("div", { class: "rev-facts" },
     h("div", { class: "row wrap" },
       h("h2", { class: "rev-job-title" }, job.id),
-      job.on_ladder ? null : pill("history", "history"),
+      job.on_ladder || job.grade === "draft" ? null : pill("history", "history"),
       job.scene_name ? h("span", { class: "muted" }, job.scene_name) : null,
       h("span", { class: "spacer" }),
       button("Edit the job", { small: true, onClick: () => openJobForm(S.ctx, job.id) }),
       button("Add a flag", { small: true, onClick: () => openFlagAdd(S.ctx, `job:${job.id}`) }),
       discussButton(S.ctx, `job:${job.id}`, `the job ${job.id}`)),
-    job.history ? h("p", { class: "muted small" }, job.history) : null,
+    job.history && job.grade !== "draft" ? h("p", { class: "muted small" }, job.history) : null,
     h("dl", { class: "kv" },
       h("dt", {}, "Shots"), h("dd", {}, job.shots && job.shots.length ? job.shots.join(", ") : "none"),
-      h("dt", {}, "Route"), h("dd", {}, job.route ? String(job.route) : "not set"),
+      h("dt", {}, "Route"), h("dd", {}, runOf(job).route || h("span", { class: "faint" }, "none: this job cannot run")),
       h("dt", {}, "Duration"), h("dd", {}, job.duration_s ? `${job.duration_s} s` : "not set"),
+      h("dt", {}, "Grade"), h("dd", {}, h("span", { class: "row wrap" }, gradePill(job.grade), gradeButtons(job))),
       h("dt", {}, "Prompt"),
       h("dd", {},
         prompt
@@ -566,16 +486,50 @@ function factsView(job) {
               h("span", {}, `version ${String(prompt.v).replace(/^v/i, "")}`),
               pill(verdictClass(prompt.verdict), verdictWords(prompt.verdict)),
               prompt.file ? button("Read the prompt", { kind: "small", onClick: () => openFile(prompt.file, S.project) }) : null,
+              verdictClass(prompt.verdict) === "pending" ? approvePromptButton(job, prompt.v) : null,
               newPromptButton(job, "Write a new version"))
           : h("span", { class: "row wrap" }, "none yet", newPromptButton(job, "Write the prompt"))),
       h("dt", {}, "Guide"),
-      h("dd", {}, job.guide ? [job.guide.name, job.guide.exists ? null : " (not on disk)"] : "none")));
+      h("dd", {}, job.guide
+        ? [job.guide.name, job.guide.exists ? null : " (not on disk)"]
+        : h("span", {}, "none: this job sends no guide video", job.grade === "draft" ? h("span", { class: "muted" }, ". A draft runs without one.") : null)),
+      h("dt", {}, "Takes"),
+      h("dd", {}, n ? h("a", { href: jobHref(S.ctx, "pick", job) }, `${n === 1 ? "1 take" : `${n} takes`}: watch and judge on Pick`) : "none yet")));
+}
+
+/** Approve the job's waiting prompt version here (the verdict and an optional note). */
+function approvePromptButton(job, v) {
+  return button(`Approve prompt ${v}`, {
+    kind: "approve", small: true,
+    onClick: async () => {
+      const body = { scope: job.id, kind: "prompt", v, verdict: "approve" };
+      const ans = await askVerdict("approve", `prompt ${v} of ${job.id}`, (note) => api.review(S.project, note ? { ...body, note } : body));
+      if (!ans) return;
+      toast(`Prompt ${v} approved.`, "ok");
+      if (S.tk) { S.tk.refused = null; S.tk.facts = null; }
+      await afterWrite(S.project);
+    },
+  });
 }
 
 /** A new version of the job's prompt by form (text.new), starting from the current one. */
 function newPromptButton(job, label) {
   const p = job.prompt;
   return button(label, { kind: "small", onClick: () => openTextForm(S.ctx, job.id, "prompt", { textUrl: p && p.file ? p.file.text_url : null, version: p ? `prompt ${p.v}` : null }) });
+}
+
+/** The locks that apply to the job (its cast and places' locks, and the lens), and whether its prompt carries their words. */
+function locksView(job) {
+  const locks = job.locks || [];
+  if (!locks.length) return h("p", { class: "small faint" }, "No lock applies to this job.");
+  return h("div", { class: "rev-locks" }, locks.map((k) => h("div", { class: "row wrap rev-lockrow" },
+    h("a", { class: "mono", href: stepHref(S.project, S.ctx.film || job.film, "assets", `lock:${k.id}`) }, k.id),
+    h("span", { class: "small muted" }, [k.kind, k.owner].filter(Boolean).join(", ")),
+    k.title ? h("span", {}, k.title) : null,
+    h("span", { class: "small" }, k.state || "draft"),
+    k.present === true ? h("span", { class: "small" }, "its words are in the prompt")
+      : k.present === false ? h("span", { class: `small${k.state === "locked" ? " amber" : " faint"}` }, "its words are not in the prompt")
+        : h("span", { class: "small faint" }, "no prompt to compare"))));
 }
 
 function capView(job) {
@@ -598,12 +552,16 @@ function capView(job) {
     unpriced ? h("div", { class: "faint small" }, unpriced === 1 ? "1 take not priced" : `${unpriced} takes not priced`) : null);
 }
 
-function countView(job) {
+export function countLine(job, caps) {
   const n = job.takes.length;
-  const caps = (S.data && S.data.caps) || {};
-  if (caps.takes && n >= caps.takes) return h("div", { class: "rev-line red" }, `${n} takes: stop and work with the takes in hand`);
-  if (caps.note_at && n >= caps.note_at) return h("div", { class: "rev-line amber" }, `${n} takes on this job; the method's note is at ${caps.note_at}`);
-  return h("div", { class: "rev-line muted" }, caps.takes ? `${n} of ${caps.takes} takes` : n === 1 ? "1 take" : `${n} takes`);
+  const c = caps || {};
+  if (c.takes && n >= c.takes) return h("div", { class: "rev-line red" }, `${n} takes: stop and work with the takes in hand`);
+  if (c.note_at && n >= c.note_at) return h("div", { class: "rev-line amber" }, `${n} takes on this job; the method's note is at ${c.note_at}`);
+  return h("div", { class: "rev-line muted" }, c.takes ? `${n} of ${c.takes} takes` : n === 1 ? "1 take" : `${n} takes`);
+}
+
+function countView(job) {
+  return countLine(job, S.data && S.data.caps);
 }
 
 async function setCap(job) {
@@ -628,11 +586,7 @@ async function setCap(job) {
       said = "Enter a dollar figure above zero.";
       continue;
     }
-    const yes = await confirmDialog({
-      title: "Set the cap",
-      text: `Set the cap for ${job.id} to ${fmt.money(usd)}?`,
-      confirmLabel: "Set cap",
-    });
+    const yes = await confirmDialog({ title: "Set the cap", text: `Set the cap for ${job.id} to ${fmt.money(usd)}?`, confirmLabel: "Set cap" });
     if (yes !== true) return;
     try {
       await api.takeCap(project, { job: jobId, usd });
@@ -645,281 +599,13 @@ async function setCap(job) {
   await afterWrite(project);
 }
 
-function stripView(job, take) {
-  if (!job.takes.length) return emptyState("No takes on this job yet.");
-  return h("div", { class: "rev-strip" }, job.takes.map((t) => {
-    const active = take && t.n === take.n;
-    const hash = takesHash(S.project, job.id, t.n);
-    return h("button", {
-      class: `rev-chip${active ? " active" : ""}`,
-      type: "button",
-      title: `take ${t.n}: ${verdictWords(t.verdict)}${t.date ? `, ${fmt.date(t.date)}` : ""}`,
-      attrs: { "aria-pressed": active ? "true" : "false" },
-      on: { click: () => S.ctx.navigate(hash) },
-    }, h("span", { class: `dot ${verdictClass(t.verdict)}` }), `take ${t.n}`);
-  }));
-}
-
-// ----------------------------------------------------------------------------- the review
-function renderReview(job, take) {
-  const P = S.pane;
-  if (!take) {
-    const key = `none:${job.id}`;
-    if (S.reviewKey !== key) {
-      destroyPlayer();
-      S.reviewKey = key;
-      S.rev = null;
-      add(clear(P.review), emptyState("No takes on this job yet."));
-    }
-    return;
-  }
-  const key = [job.id, take.n, take.file && take.file.url, job.guide && job.guide.url, S.fps, take.failed ? `failed:${take.error}` : ""].join("|");
-  if (S.reviewKey !== key) {
-    S.reviewKey = key;
-    buildReview(job, take);
-  }
-  const R = S.rev;
-  patch(R.head, JSON.stringify([take.n, take.verdict, take.usd, take.date, take.request_id, take.file && [take.file.name, take.file.bytes, take.file.exists]]), () => takeHeadView(job, take));
-  patch(R.logged, JSON.stringify(take.log), () => loggedView(take.log));
-  patch(R.recorded, JSON.stringify(take.log && [take.log.win, take.log.fail, take.log.verdict, take.log.judged, take.log.passed]), () => recordedView(take.log));
-  patch(R.notes, JSON.stringify(take.notes || []), () => notesView(take));
-}
-
-function buildReview(job, take) {
-  destroyPlayer();
-  const P = S.pane;
-  const jobId = job.id;
-  const n = take.n;
-
-  const claudeFound = !!(S.ctx.health && S.ctx.health.claude && S.ctx.health.claude.found);
-  const R = {
-    head: h("div", {}),
-    logged: h("div", {}),
-    recorded: h("div", {}),
-    notes: h("div", {}),
-    win: h("textarea", { class: "textarea", rows: 3, attrs: { "aria-label": "WIN: what worked in this take" } }),
-    fail: h("textarea", { class: "textarea", rows: 3, attrs: { "aria-label": "FAIL: what did not work in this take" } }),
-    noteBtn: null,
-    saveBtn: null,
-  };
-  S.rev = R;
-
-  let playerNode;
-  if (take.failed) {
-    // a failed request: the desk's one sentence, nothing of the provider's reply
-    playerNode = h("div", { class: "rev-novideo" }, h("p", { class: "red" }, take.error || "This take failed."));
-  } else if (playableVideo(take.file)) {
-    const guide = playableVideo(job.guide) ? job.guide : null;
-    S.player = buildPlayer({
-      takeUrl: take.file.url,
-      guideUrl: guide ? guide.url : null,
-      fps: S.fps,
-      onTick: (t) => {
-        const label = `Note at ${fmt.tc(t)}`;
-        if (R.noteBtn && R.noteBtn.textContent !== label) R.noteBtn.textContent = label;
-      },
-    });
-    playerNode = h("div", {},
-      S.player.el,
-      job.guide && !guide ? h("p", { class: "muted small" }, "The guide clip is not on disk, so the take plays alone.") : null);
-  } else {
-    playerNode = h("div", { class: "rev-novideo" },
-      h("p", {}, `Take ${n} has no video on disk. A request that failed leaves only a record in the take log.`),
-      take.file && take.file.name ? h("p", { class: "faint small" }, `${take.file.name}${take.file.exists ? "" : " (not found)"}`) : null);
-  }
-
-  R.noteBtn = button(S.player ? `Note at ${fmt.tc(0)}` : "Add a note", { onClick: () => addNote(job, take) });
-  R.saveBtn = button("Save to the take log", { kind: "primary", onClick: () => saveCall(job, take) });
-
-  add(clear(P.review),
-    R.head,
-    reportsBlock(S.ctx, takeThread(jobId, n)).el,
-    take.file && take.file.exists ? h("div", { class: "row wrap" }, reviewButton(S.ctx, takeThread(jobId, n), `take ${n} of ${jobId}`)) : null,
-    playerNode,
-    h("div", { class: "two-col rev-under" },
-      h("div", { class: "col" }, h("div", { class: "rev-sub" }, "What was logged"), R.logged),
-      h("div", { class: "col" },
-        h("div", { class: "rev-sub" }, "Your call"),
-        R.recorded,
-        field("WIN", R.win),
-        field("FAIL", R.fail),
-        h("div", { class: "row wrap" }, R.saveBtn, R.noteBtn),
-        h("div", { class: "rev-sub" }, "Notes on this take"),
-        R.notes,
-        h("div", { class: "row wrap rev-verdict" },
-          button("Approve", { kind: "approve", onClick: () => approve(job, take) }),
-          button("Reject", { kind: "reject", onClick: () => reject(job, take) })))),
-    h("div", { class: "row wrap rev-ask" },
-      button("Ask Claude what this take shows", { disabled: !claudeFound, title: claudeFound ? undefined : CLAUDE_MISSING, onClick: () => S.ctx.discuss(takeThread(jobId, n), takeLabel(jobId, n), { mode: "review", text: `Report what take ${n} of ${jobId} shows against its prompt: facts only, with timestamps, no judgment.` }) }),
-      button("Ask Claude for notes on the next take", { disabled: !claudeFound, title: claudeFound ? undefined : CLAUDE_MISSING, onClick: () => S.ctx.discuss(takeThread(jobId, n), takeLabel(jobId, n), { mode: "do", text: `Write the notes for the next take of ${jobId} from my WIN and FAIL on take ${n}: one or two fixes, the one variable to change.` }) })));
-}
-
-const takeThread = (jobId, n) => `take:${jobId}/${n}`;
-const takeLabel = (jobId, n) => `take ${n} of ${jobId}`;
-
-function takeHeadView(job, take) {
-  const f = take.file;
-  return h("div", { class: "row wrap rev-takehead" },
-    h("h3", { class: "rev-take-title" }, `Take ${take.n}`),
-    pill(verdictClass(take.verdict), verdictWords(take.verdict)),
-    take.date ? h("span", { class: "muted" }, fmt.date(take.date)) : null,
-    h("span", { class: "muted" }, fmt.money(take.usd)),
-    f && f.name ? h("span", { class: "faint small truncate", title: f.path || "" }, `${f.name}${f.bytes ? `, ${fmt.bytes(f.bytes)}` : ""}`) : null,
-    take.request_id ? h("span", { class: "faint small mono truncate", title: "request id" }, take.request_id) : null,
-    h("span", { class: "spacer" }),
-    discussButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)));
-}
-
-function loggedView(log) {
-  if (!log || log.logged === false) return h("p", { class: "muted" }, "not logged");
-  const dl = h("dl", { class: "kv" });
-  const row = (label, value) => {
-    if (value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length)) return;
-    add(dl, h("dt", {}, label), h("dd", {}, value));
-  };
-  const list = (v) => (Array.isArray(v) ? bullets(v) : v === null || v === undefined ? null : String(v));
-  row("What changed", list(log.changed));
-  row("Facts", Array.isArray(log.facts) ? bullets(log.facts) : null);
-  row("Flagged wording", Array.isArray(log.flags) ? bullets(log.flags) : null);
-  row("Price", typeof log.usd === "number" ? fmt.money(log.usd) : typeof log.usd_est === "number" ? `${fmt.money(log.usd_est)} (estimate)` : "not priced");
-  row("Stamp", [
-    log.model,
-    log.route,
-    log.res,
-    log.seconds !== null && log.seconds !== undefined && log.seconds !== "" ? `${log.seconds} s` : null,
-    log.guide !== null && log.guide !== undefined && log.guide !== "" ? `guide ${log.guide} s` : null,
-    log.date ? fmt.date(log.date) : null,
-  ].filter(Boolean).join(" · "));
-  row("Files", Array.isArray(log.assets) ? bullets(log.assets) : null);
-  return dl.childElementCount ? dl : h("p", { class: "muted" }, "Logged with no details.");
-}
-
-function recordedView(log) {
-  const has = log && (log.win || log.fail || log.verdict || log.passed);
-  if (!has) return h("p", { class: "muted small" }, "Nothing recorded yet for this take.");
-  const dl = h("dl", { class: "kv" });
-  if (log.win) add(dl, h("dt", {}, "WIN"), h("dd", { class: "rev-text" }, log.win));
-  if (log.fail) add(dl, h("dt", {}, "FAIL"), h("dd", { class: "rev-text" }, log.fail));
-  if (log.verdict) add(dl, h("dt", {}, "Verdict"), h("dd", { class: "rev-text" }, log.verdict));
-  if (log.passed) add(dl, h("dt", {}, "Test"), h("dd", {}, pill("passed", "marked passed")));
-  if (log.judged) add(dl, h("dt", {}, "Recorded"), h("dd", {}, fmt.date(log.judged)));
-  return h("div", { class: "rev-recorded" }, h("div", { class: "faint small" }, "Already in the take log"), dl);
-}
-
-function notesView(take) {
-  const notes = take.notes || [];
-  if (!notes.length) return h("p", { class: "muted small" }, "No notes on this take yet.");
-  return h("div", { class: "col rev-notes" }, notes.map((note) =>
-    h("div", { class: "rev-note" },
-      h("div", { class: "row wrap small" },
-        typeof note.t === "number"
-          ? button(fmt.tc(note.t), { kind: "small", title: "Go to this time", onClick: () => S.player && S.player.seek(note.t) })
-          : null,
-        note.by ? h("span", { class: "muted" }, note.by) : null,
-        note.date ? h("span", { class: "faint" }, fmt.date(note.date)) : null),
-      h("div", { class: "rev-text" }, note.text))));
-}
-
-// ----------------------------------------------------------------------------- the director's writes
-async function saveCall(job, take) {
-  const project = S.project;
-  const R = S.rev;
-  const winBox = R.win;
-  const failBox = R.fail;
-  const win = winBox.value.trim();
-  const fail = failBox.value.trim();
-  if (!win && !fail) return toast("Both boxes are empty, so nothing was saved.");
-  const body = { job: job.id, take: take.n };
-  if (win) body.win = win;
-  if (fail) body.fail = fail;
-  R.saveBtn.disabled = true;
-  const ok = await attempt(() => api.takeJudge(project, body), "Saved to the take log.");
-  R.saveBtn.disabled = false;
-  if (!ok) return;
-  if (win && winBox.value.trim() === win) winBox.value = "";
-  if (fail && failBox.value.trim() === fail) failBox.value = "";
-  await afterWrite(project);
-}
-
-async function addNote(job, take) {
-  const project = S.project;
-  const jobId = job.id;
-  const n = take.n;
-  const player = S.player;
-  let t = null;
-  if (player) {
-    player.pause();
-    t = Math.round(player.time() * 100) / 100;
-  }
-  const text = await promptDialog({
-    title: `Note on take ${take.n}`,
-    text: t !== null ? `At ${fmt.tc(t)} in the take.` : "",
-    label: "Note",
-    multiline: true,
-    required: true,
-    confirmLabel: "Add note",
-    act: (value) => api.takeNote(project, t !== null ? { job: jobId, take: n, text: value, t } : { job: jobId, take: n, text: value }),
-  });
-  if (typeof text !== "string") return;
-  toast("Note added.", "ok");
-  await afterWrite(project);
-}
-
-async function approve(job, take) {
-  const project = S.project;
-  const jobId = job.id;
-  const n = take.n;
-  const yes = await confirmDialog({
-    title: `Approve take ${take.n}`,
-    text: `Approve take ${take.n} of ${job.id}? The ledger keeps the verdict.`,
-    confirmLabel: "Approve",
-    kind: "approve",
-  });
-  if (yes !== true) return;
-  const ok = await attempt(() => api.takeVerdict(project, { job: jobId, take: n, verdict: "approve" }), `Take ${n} approved.`);
-  if (ok) await afterWrite(project);
-}
-
-async function reject(job, take) {
-  const project = S.project;
-  const jobId = job.id;
-  const n = take.n;
-  let note = "";
-  let refused = "";
-  for (;;) {
-    // a refusal brings the dialog back with the note as typed and the refusal's sentence
-    note = await promptDialog({
-      title: `Reject take ${take.n}`,
-      text: refused || "The note is kept with the verdict.",
-      label: "Why is take " + take.n + " rejected?",
-      multiline: true,
-      required: true,
-      confirmLabel: "Next",
-      kind: "reject",
-      initial: note,
-    });
-    if (typeof note !== "string") return;
-    const yes = await confirmDialog({
-      title: `Reject take ${take.n}`,
-      text: `Reject take ${take.n} of ${job.id}? The ledger keeps the verdict and your note.`,
-      confirmLabel: "Reject",
-      kind: "reject",
-    });
-    if (yes !== true) return;
-    try {
-      await api.takeVerdict(project, { job: jobId, take: n, verdict: "reject", note });
-      break;
-    } catch (e) {
-      refused = refusalWords(e);
-    }
-  }
-  toast(`Take ${n} rejected.`, "ok");
-  await afterWrite(project);
-}
-
 /** A refusal as one sentence and its further lines, for a dialog's text. */
-function refusalWords(e) {
+export function refusalWords(e) {
   return [errorText(e), ...(e && Array.isArray(e.lines) ? e.lines.map(String) : [])].join(" ");
+}
+
+function asText(x) {
+  return typeof x === "string" ? x : JSON.stringify(x);
 }
 
 // ----------------------------------------------------------------------------- a new take (the one paid path)
@@ -1068,7 +754,7 @@ async function loadRun() {
   }
   renderTake();
   schedulePoll();
-  if (justDone) finishRun(justDone);
+  if (justDone) finishRun();
 }
 
 function schedulePoll() {
@@ -1080,21 +766,12 @@ function schedulePoll() {
   if (going) mine.runTimer = setTimeout(loadRun, RUN_POLL_MS);
 }
 
-/** The run finished while this page watched: reload the takes and show the new one. */
-async function finishRun(run) {
+/** The run finished while this page watched: reload the takes; the result line links the new take on Pick. */
+async function finishRun() {
   const mine = S;
   if (!mine) return;
   try {
     await afterWrite(mine.project);
-    if (S !== mine || run.take === null || run.take === undefined) return;
-    if (!S.sel || S.sel.kind !== "job" || S.sel.job.id !== run.job) return;
-    if (overlayOpen()) {
-      // Navigating closes every open dialog, and the director may be typing in one: show the take only on request.
-      mine.pendingShow = { job: run.job, take: run.take };
-      renderTake();
-      return;
-    }
-    mine.ctx.navigate(takesHash(mine.project, run.job, run.take));
   } catch (e) {
     toast(errorText(e), "error");
   }
@@ -1107,12 +784,6 @@ function renderTake() {
   if (!tk || !mine.pane) return;
   const job = currentJob();
   if (!job || job.id !== tk.jobId) return;
-  tk.root.hidden = !job.on_ladder;
-  if (!job.on_ladder) {
-    clearInterval(tk.clockId);
-    tk.clockId = 0;
-    return;
-  }
   const st = mine.runStatus;
   const rs = runState(job.id);
   if (tk.quote && (rs.running || rs.elsewhere)) tk.quote = null; // someone else's run began: the quote no longer holds
@@ -1132,12 +803,16 @@ function renderTake() {
   const showResults = phase !== "none" && phase !== "loading" && phase !== "error" && phase !== "running";
   const unfinished = showResults && st ? (st.unfinished || []).filter((u) => u.job === job.id) : [];
   const resultsSig = showResults
-    ? JSON.stringify([run && [run.id, run.state, run.take, run.usd, run.exit, run.log_refused, run.resume_id, (run.lines || []).length], mine.dismissed.has(run && run.id), mine.pendingShow, unfinished, tk.note, mine.resuming, rs.elsewhere])
+    ? JSON.stringify([run && [run.id, run.state, run.take, run.usd, run.exit, run.log_refused, run.resume_id, (run.lines || []).length], mine.dismissed.has(run && run.id), unfinished, tk.note, mine.resuming, rs.elsewhere])
     : "off";
   patch(tk.results, resultsSig, () => (showResults ? resultsView(run, unfinished, rs) : null));
 
   const showForm = phase === "idle" || phase === "preparing" || phase === "ready";
-  tk.form.hidden = !showForm;
+  // the server's check-facts refusal (a final off the ladder, no route it runs, no job.json...) is the answer to
+  // "can this job run": its sentence stands alone, with nothing to press
+  const refused = phase === "idle" && !!(tk.facts && tk.facts.error);
+  tk.form.hidden = !showForm || refused;
+  if (mine.pane.paidTools) mine.pane.paidTools.hidden = refused;
   tk.changedField.hidden = !(tk.quote ? !tk.quote.first_take : job.takes.length > 0);
 
   const factsSig = tk.facts && (tk.facts.loading ? "l" : tk.facts.error ? "e" : JSON.stringify(tk.facts.data));
@@ -1209,11 +884,11 @@ function resultsView(run, unfinished, rs) {
         button("Dismiss", { kind: "ghost small", onClick: () => dismissRun(shown.id) })),
       lineBox(shown.lines || [], { redLast: true })));
   } else if (shown && shown.state === "done") {
-    const wait = S.pendingShow && S.pendingShow.job === tk.jobId && S.pendingShow.take === shown.take ? S.pendingShow : null;
+    const job = currentJob();
     parts.push(h("div", { class: "rev-result" },
       h("div", { class: "row wrap" },
         h("span", { class: "rev-result-title" }, typeof shown.usd === "number" ? `Take ${shown.take} is in: ${money(shown.usd)}` : `Take ${shown.take} is in`),
-        wait ? button(`Show take ${shown.take}`, { small: true, onClick: () => showPending() }) : null,
+        job ? h("a", { class: "btn small", href: jobHref(S.ctx, "pick", job, shown.take) }, `Watch take ${shown.take} on Pick`) : null,
         h("span", { class: "spacer" }),
         button("Dismiss", { kind: "ghost small", onClick: () => dismissRun(shown.id) })),
       typeof shown.log_refused === "string" && shown.log_refused
@@ -1245,18 +920,9 @@ function resultsView(run, unfinished, rs) {
   return parts.length ? h("div", { class: "col" }, parts) : null;
 }
 
-function showPending() {
-  const mine = S;
-  const p = mine && mine.pendingShow;
-  if (!p) return;
-  mine.pendingShow = null;
-  mine.ctx.navigate(takesHash(mine.project, p.job, p.take));
-}
-
 function dismissRun(id) {
   if (!S) return;
   S.dismissed.add(id);
-  S.pendingShow = null;
   renderTake();
 }
 
@@ -1330,11 +996,6 @@ function belowView(phase, job, rs) {
   return null;
 }
 
-/** The provider a route sends to: the project's platform, else the route's first word ("fal-seedance" -> fal). */
-function providerOf(route) {
-  const d = S.ctx.data;
-  return (d && d.route && d.route.platform) || String(route || "the provider").split("-")[0];
-}
 
 /**
  * Before the director presses anything: what the check will send, read offline (check-facts), and the one button
@@ -1351,9 +1012,9 @@ function idleView(job, rs, elsewhereLine) {
     return box;
   }
   add(box,
-    h("p", { class: "small muted" }, "This uploads the files and asks the provider for the price. No charge is made by it."),
+    h("p", { class: "small muted" }, n ? "This uploads the files and asks the provider for the price. No charge is made by it." : "This asks the provider for the price; nothing is uploaded. No charge is made by it."),
     elsewhereLine,
-    h("div", { class: "row wrap" }, button(`Upload ${n} ${n === 1 ? "file" : "files"} to ${providerOf(f.route)} and get the price`, { disabled: rs.elsewhere, onClick: () => doPrepare() })));
+    h("div", { class: "row wrap" }, button(n ? `Upload ${n} ${n === 1 ? "file" : "files"} to ${f.route} and get the price` : `Get the price on ${f.route}`, { disabled: rs.elsewhere, onClick: () => doPrepare() })));
   return box;
 }
 
@@ -1370,23 +1031,32 @@ function sendFactsView(job) {
   }
   if (tk.facts.loading) return add(box, h("p", { class: "muted small" }, spinner(), " Reading what this take would send."));
   if (tk.facts.error) {
-    add(box, h("div", { class: "rev-line red" }, errorText(tk.facts.error)),
+    add(box, h("div", { class: "rev-line amber", attrs: { role: "status" } }, `This job cannot run: ${errorText(tk.facts.error).replace(/\.?$/, ".")}`),
       h("div", { class: "row wrap" }, button("Read again", { small: true, onClick: () => { tk.facts = null; renderTake(); } })));
     return box;
   }
   const f = tk.facts.data;
-  const n = f.upload_count || 0;
-  const ups = Array.isArray(f.uploads) ? f.uploads : [];
   add(box, quoteFacts([
     ["Prompt", promptWords(f.sends && f.sends.prompt)],
     ["Route", f.route || "not set"],
-    ["Files the check uploads", ups.length
-      ? [listOr(ups.map((u) => `${u.kind} ${u.path}${u.bytes !== null && u.bytes !== undefined ? `, ${fmt.bytes(u.bytes)}` : ""}${u.exists ? "" : " (not on disk)"}`), ""),
-          h("div", { class: "small muted" }, `${n} ${n === 1 ? "file" : "files"}, ${fmt.bytes(f.upload_bytes || 0)} in all`)]
-      : h("span", { class: "faint" }, "none")],
+    ["Grade", f.grade || job.grade || "final"],
+    ["Guide", guideWords(f.sends, job)],
     ...sendsRows(f.sends, { notices: f.notices }).filter((r) => r && r[0] !== "Prompt"),
+    lockRow(f.lock_notices),
   ]));
   return box;
+}
+
+/** Whether the run sends a guide video, in words. */
+function guideWords(sends, job) {
+  const g = sends && Array.isArray(sends.files) ? sends.files.find((x) => x.role === "guide") : null;
+  if (g) return g.path || "the job's clip";
+  return job.grade === "draft" ? "none: this draft sends no guide video" : "none: this job sends no guide video";
+}
+
+/** The locked locks whose words the prompt lacks, as a fact row; null when there are none. */
+function lockRow(notices) {
+  return Array.isArray(notices) && notices.length ? ["Lock notices", h("div", { class: "amber" }, listOr(notices.map(String), ""))] : null;
 }
 
 /** What fixes a failed gate: approve the new prompt version, or write the package again. */
@@ -1427,18 +1097,18 @@ function readyView(job) {
   tk.startBtn = button(`Start the paid take: ${money(q.usd)}`, { kind: "primary danger rev-spend", onClick: () => onStartClick() });
   tk.startHint = h("span", { class: "muted small", attrs: { "aria-live": "polite" } }, "");
   // the same facts, in the same order, as the local render, the Gemini review and the voice run
-  const ups = Array.isArray(q.uploads) ? q.uploads : [];
-  const files = Number.isFinite(Number(q.files)) ? Number(q.files) : ups.length;
-  const bytes = Number.isFinite(Number(q.bytes)) ? Number(q.bytes) : ups.reduce((n, u) => n + (Number(u.bytes) || 0), 0);
+  const files = Number.isFinite(Number(q.files)) ? Number(q.files) : (Array.isArray(q.uploads) ? q.uploads.length : 0);
   const prompt = q.prompt ? `prompt ${q.prompt.v}, ${q.prompt.approved ? "approved" : "not the approved version"}` : "no prompt";
   return h("div", { class: "col rev-ready" },
     quoteFacts([
       ["What will run", `take ${q.take} of job ${q.job}, ${prompt}`],
-      ["On", `${q.route || "the paid route"}: ${files} ${files === 1 ? "file" : "files"}, ${fmt.bytes(bytes)} uploaded`],
+      ["On", files ? `${q.route || "the paid route"}: ${files} ${files === 1 ? "file" : "files"}, ${q.size} uploaded` : `${q.route || "the paid route"}. Nothing is uploaded: this job sends no files`],
       ["Cost", [h("b", {}, money(q.usd)), ` for ${q.seconds} s at ${q.res}${source ? `, ${source}` : ""}; this price holds for `, tk.countEl]],
       ["What it writes", `take ${q.take}'s video and its ledger entry, waiting for your read`],
       ["Problems", h("span", { class: "muted" }, "none found")],
+      ["Guide", guideWords(q.sends, job)],
       ...sendsRows(q.sends, { notices: q.notices }).filter((r) => r && r[0] !== "Prompt"),
+      lockRow(q.lock_notices),
     ]),
     q.gate_line ? h("p", { class: "small muted" }, q.gate_line) : null,
     h("details", { class: "rn-tool" }, h("summary", {}, "The cap check's own lines"), lineBox(q.check_lines)),
@@ -1546,7 +1216,7 @@ async function onStartClick() {
   try {
     yes = await confirmDialog({
       title: `Spend ${total}?`,
-      text: `This starts take ${q.take} of ${q.job} on ${job && job.route ? job.route : "its route"}. It is charged when it is sent and cannot be undone.`,
+      text: `This starts take ${q.take} of ${q.job} on ${q.route || (job && runOf(job).route) || "its route"}. It is charged when it is sent and cannot be undone.`,
       confirmLabel: `Spend ${total}`,
       kind: "primary danger",
     });
@@ -1585,285 +1255,4 @@ async function onStartClick() {
   if (S !== mine) return;
   renderTake();
   loadRun();
-}
-
-// ----------------------------------------------------------------------------- keys
-function overlayOpen() {
-  const o = document.getElementById("overlays");
-  return !!o && o.childElementCount > 0;
-}
-
-/** True when the key belongs to the player: not typing, nothing open on top, and a player on screen. */
-function playerKey(e) {
-  if (!S || !S.player) return false;
-  if (e.ctrlKey || e.metaKey || e.altKey) return false;
-  if (isTyping(e) || overlayOpen()) return false;
-  return true;
-}
-
-function onKeyDown(e) {
-  if (!playerKey(e)) return;
-  const p = S.player;
-  switch (e.key) {
-    case " ":
-      // a focused button outside the player keeps its own space key
-      if (e.target instanceof HTMLButtonElement && !p.el.contains(e.target)) return;
-      if (!e.repeat) p.toggle();
-      break;
-    case "ArrowLeft":
-      p.step(-1);
-      break;
-    case "ArrowRight":
-      p.step(1);
-      break;
-    case ",":
-      p.speedStep(-1);
-      break;
-    case ".":
-      p.speedStep(1);
-      break;
-    default:
-      return;
-  }
-  e.preventDefault();
-}
-
-/** A focused player button would click on the space key's release; the key already played or paused. */
-function onKeyUp(e) {
-  if (e.key !== " " || !playerKey(e)) return;
-  if (e.target instanceof HTMLButtonElement && S.player.el.contains(e.target)) e.preventDefault();
-}
-
-// ----------------------------------------------------------------------------- the synced player
-function destroyPlayer() {
-  if (S && S.player) {
-    S.player.destroy();
-    S.player = null;
-  }
-}
-
-/**
- * The take is the master clock; the guide follows. One scrub bar over the take's duration.
- * onTick(seconds) is called as the position moves.
- */
-function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
-  const take = h("video", { class: "rev-video", src: takeUrl, preload: "auto", playsInline: true });
-  const guide = guideUrl ? h("video", { class: "rev-video", src: guideUrl, preload: "auto", playsInline: true, muted: true }) : null;
-  let sound = "take";
-  let rate = 1;
-  let dragging = false;
-  let raf = 0;
-  let destroyed = false;
-
-  const status = h("div", { class: "rev-vstatus red small" });
-  const takeCap = h("div", { class: "rev-vcap" }, "The take");
-  const guideCap = guide ? h("div", { class: "rev-vcap" }, "The guide") : null;
-
-  const duration = () => (Number.isFinite(take.duration) ? take.duration : 0);
-
-  // ---- controls
-  const playBtn = button("Play", { kind: "primary small", onClick: () => toggle() });
-  const backBtn = button("Frame back", { small: true, onClick: () => step(-1) });
-  const fwdBtn = button("Frame forward", { small: true, onClick: () => step(1) });
-  const range = h("input", { class: "rev-scrub", type: "range", min: 0, max: 0, step: "any", value: 0, attrs: { "aria-label": "Position in the take" } });
-  const timeEl = h("span", { class: "rev-time mono" }, `${fmt.tc(0)} / ${fmt.tc(0)}`);
-  const speedBtns = SPEEDS.map((r) => button(`${r}x`, { small: true, onClick: () => setRate(r) }));
-  const loopBtn = button("Loop: off", { small: true, onClick: () => setLoop(!take.loop) });
-  const soundOptions = guide ? [["take", "The take"], ["guide", "The guide"], ["none", "None"]] : [["take", "The take"], ["none", "None"]];
-  const soundBtns = soundOptions.map(([id, label]) => button(label, { small: true, onClick: () => setSound(id) }));
-
-  const reflect = () => {
-    SPEEDS.forEach((r, i) => speedBtns[i].setAttribute("aria-pressed", String(r === rate)));
-    soundOptions.forEach(([id], i) => soundBtns[i].setAttribute("aria-pressed", String(id === sound)));
-    loopBtn.setAttribute("aria-pressed", String(take.loop));
-    loopBtn.textContent = take.loop ? "Loop: on" : "Loop: off";
-    playBtn.textContent = take.paused ? "Play" : "Pause";
-  };
-
-  // ---- sync
-  function syncGuide(force) {
-    if (!guide) return;
-    const t = take.currentTime;
-    const gd = Number.isFinite(guide.duration) ? guide.duration : null;
-    if (gd !== null && t >= gd) {
-      // the guide is shorter than the take: it stops at its own end
-      if (!guide.paused) guide.pause();
-      if (Math.abs(guide.currentTime - gd) > 0.05) guide.currentTime = gd;
-      return;
-    }
-    if (guide.playbackRate !== take.playbackRate) guide.playbackRate = take.playbackRate;
-    if (force || Math.abs(guide.currentTime - t) > DRIFT_S) guide.currentTime = t;
-    if (take.paused) {
-      if (!guide.paused) guide.pause();
-    } else if (guide.paused) {
-      guide.play().catch(() => {});
-    }
-  }
-
-  function tick() {
-    const d = duration();
-    if (range.max !== String(d)) range.max = String(d);
-    if (!dragging) range.value = String(take.currentTime);
-    const text = `${fmt.tc(take.currentTime)} / ${fmt.tc(d)}`;
-    if (timeEl.textContent !== text) timeEl.textContent = text;
-    if (onTick) onTick(take.currentTime);
-  }
-
-  const frame = () => {
-    raf = 0;
-    tick();
-    if (!take.paused && !destroyed) raf = requestAnimationFrame(frame);
-  };
-  const kick = () => {
-    if (!raf && !destroyed) raf = requestAnimationFrame(frame);
-  };
-
-  // ---- actions
-  function toggle() {
-    if (take.paused) {
-      const p = take.play();
-      if (p && p.catch) p.catch((e) => {
-        if (e && e.name !== "AbortError") status.textContent = "The take would not play: this browser could not decode it.";
-      });
-    } else {
-      take.pause();
-    }
-  }
-  function step(dir) {
-    take.pause();
-    const d = duration();
-    const next = take.currentTime + dir / fps;
-    take.currentTime = Math.min(Math.max(0, next), d || next);
-  }
-  function setRate(r) {
-    rate = r;
-    take.playbackRate = r;
-    reflect();
-  }
-  function speedStep(dir) {
-    const i = Math.min(Math.max(0, SPEEDS.indexOf(rate) + dir), SPEEDS.length - 1);
-    setRate(SPEEDS[i]);
-  }
-  function setLoop(on) {
-    take.loop = on;
-    reflect();
-  }
-  function setSound(id) {
-    sound = id;
-    take.muted = sound !== "take";
-    if (guide) guide.muted = sound !== "guide";
-    reflect();
-  }
-  function seek(t) {
-    const d = duration();
-    take.currentTime = Math.min(Math.max(0, Number(t) || 0), d || Number(t) || 0);
-    tick();
-  }
-
-  // ---- events: the take drives the guide
-  take.addEventListener("play", () => {
-    syncGuide(true);
-    reflect();
-    kick();
-  });
-  take.addEventListener("pause", () => {
-    syncGuide(true);
-    reflect();
-    tick();
-  });
-  take.addEventListener("ended", () => {
-    if (guide && !guide.paused) guide.pause();
-    reflect();
-    tick();
-  });
-  take.addEventListener("seeked", () => {
-    syncGuide(true);
-    tick();
-  });
-  take.addEventListener("timeupdate", () => {
-    syncGuide(false);
-    if (!raf) tick();
-  });
-  take.addEventListener("ratechange", () => {
-    syncGuide(true);
-  });
-  take.addEventListener("loadedmetadata", () => {
-    const size = take.videoWidth ? `, ${take.videoWidth} by ${take.videoHeight}` : "";
-    takeCap.textContent = `The take, ${fmt.tc(duration())}${size}`;
-    tick();
-  });
-  take.addEventListener("durationchange", tick);
-  // a clip that cannot be shown: the neutral placeholder takes its box, not a black frame
-  const placeholder = (video, url) => {
-    if (video.hidden) return;
-    video.hidden = true;
-    const name = String(url || "").split("?")[0].split("/").pop() || "";
-    video.after(h("div", { class: "thumb placeholder rev-vmissing" }, missingText({ name }, true)));
-  };
-  take.addEventListener("error", () => {
-    placeholder(take, takeUrl);
-    status.textContent = "The take could not be loaded. The file may be missing or in a format this browser cannot play.";
-  });
-  if (guide) {
-    guide.addEventListener("loadedmetadata", () => {
-      const size = guide.videoWidth ? `, ${guide.videoWidth} by ${guide.videoHeight}` : "";
-      guideCap.textContent = `The guide, ${fmt.tc(guide.duration)}${size}`;
-      syncGuide(true);
-    });
-    guide.addEventListener("error", () => {
-      placeholder(guide, guideUrl);
-      guideCap.textContent = "The guide could not be loaded.";
-    });
-  }
-
-  // ---- scrub bar
-  range.addEventListener("pointerdown", () => { dragging = true; });
-  range.addEventListener("input", () => {
-    take.currentTime = Number(range.value);
-    tick();
-  });
-  const release = () => {
-    dragging = false;
-    range.blur(); // so the space and arrow keys go back to the player
-  };
-  range.addEventListener("pointerup", release);
-  range.addEventListener("pointercancel", release);
-
-  take.muted = false;
-  if (guide) guide.muted = true;
-  reflect();
-
-  const el = h("div", { class: "rev-player" },
-    h("div", { class: `rev-videos${guide ? " two" : ""}` },
-      guide ? h("div", { class: "rev-vwrap" }, guideCap, guide) : null,
-      h("div", { class: "rev-vwrap" }, takeCap, take)),
-    status,
-    h("div", { class: "rev-controls" },
-      h("div", { class: "row rev-scrubrow" }, playBtn, backBtn, fwdBtn, range, timeEl),
-      h("div", { class: "row wrap rev-opts" },
-        h("div", { class: "rev-opt" }, h("span", { class: "faint small" }, "Speed"), h("div", { class: "rev-seg", attrs: { role: "group", "aria-label": "Speed" } }, speedBtns)),
-        h("div", { class: "rev-opt" }, loopBtn),
-        h("div", { class: "rev-opt" }, h("span", { class: "faint small" }, "Sound"), h("div", { class: "rev-seg", attrs: { role: "group", "aria-label": "Sound" } }, soundBtns)),
-        h("span", { class: "faint small" }, "Space plays, left and right step a frame, comma and full stop change speed"))));
-
-  return {
-    el,
-    toggle,
-    step,
-    speedStep,
-    seek,
-    time: () => take.currentTime,
-    pause: () => take.pause(),
-    destroy() {
-      destroyed = true;
-      if (raf) cancelAnimationFrame(raf);
-      raf = 0;
-      for (const v of [take, guide]) {
-        if (!v) continue;
-        v.pause();
-        v.removeAttribute("src");
-        v.load();
-      }
-    },
-  };
 }

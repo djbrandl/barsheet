@@ -1,4 +1,4 @@
-# Film step 6, local route: the H3 package
+# Shots, local route: the H3 package
 
 Fill one job's fields so the platform can render it on MiniMax H3 here. The director starts the render; I never do.
 

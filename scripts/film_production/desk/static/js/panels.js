@@ -1,4 +1,4 @@
-// Film Desk: panels shown on an item: the job's package (GET job) and the reports registered on an item (GET reviews).
+// barsheet: panels shown on an item: the job's package (GET job) and the reports registered on an item (GET reviews).
 // Facts only: what the package holds and what is missing from it; who wrote a report, when, and whether the file it
 // reviewed has changed since.
 

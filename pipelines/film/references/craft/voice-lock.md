@@ -1,6 +1,6 @@
 # Craft: locking a character's voice
 
-Used in step 4 (the voice clip is part of a character's refs) and step 6. Clip limits, the slot rules and the house voice sources (Voicebox locally, or the project's chosen source) are in `pipelines/film/06-seedance/references/audio-voice.md`. Every test below is a paid generation and needs the director's go.
+Used in Assets (the voice clip is part of a character's refs) and in Shots. Clip limits, the slot rules and the house voice sources (Voicebox locally, or the project's chosen source) are in `pipelines/film/06-seedance/references/audio-voice.md`. Every test below is a paid generation and needs the director's go.
 
 ## How the model picks a voice
 
@@ -69,7 +69,7 @@ AUDIO: the voice and quiet room tone only. No music, no echo, no subtitles.
 Recorded so the method is complete. The source makes one 10 s split-screen clip per character that shows the look and the voice together, and attaches it only when a likeness or costume keeps drifting and nothing else fixes it, because a video reference costs two to three times more there (on fal its seconds are billed as input).
 
 - A two-panel image first (full-length figure left, detailed half-body right), attached as the only image and marked "not the first or last frame".
-- Locked camera, studio light, only the character and a plain backdrop in frame; no equipment.
+- Locked-off camera: no push-in, no drift, no zoom. Studio light, matte skin with no shine, only the character and a plain backdrop in frame. The prompt names what must not appear: no cameras, tripods, lights, stands, softboxes, cables, crew, props or floor marks; no cloning, no extra people.
 - Right panel: one unbroken half-body take; still until 2.5 s, then one fixed line at a normal pace. The same short line for every character, so only the voice differs; about 15 words fill the remaining seconds.
 - Left panel: a full-body turn on the character's own feet, then static close-ups of outfit, hands and one detail.
 - From 2.5 s the voice is the only sound: nothing plays over the words, and the line runs unbroken through the left panel's cut.

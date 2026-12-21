@@ -1,6 +1,6 @@
 # Film routines
 
-Named procedures the director calls by name in the project conversation ("run story from an idea"). A routine strings existing stages together; the rules stay in each stage's own files. The Film Desk lists these files (title line and `Asks first:` line).
+Named procedures the director calls by name in the project conversation ("run story from an idea"). A routine strings existing stages together; the rules stay in each stage's own files. The desk lists these files (title line and `Asks first:` line).
 
 | Routine | File |
 |---|---|

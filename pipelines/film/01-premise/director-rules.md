@@ -93,7 +93,7 @@ The approved plan file is the hand-off. The check's cut list (`id start end dur`
   key shots, and an animatic with the song in which the blocks move through their beats and the cameras make their
   planned moves (limbs never animated). The director approves the contact sheet and animatic, then the
   **blender-blockout** skill builds the fully animated guide clip. Both tracks first pass through the inspiration
-  images (film-production step 2); pre-vis may not start without the approved stills.
+  images (film-production, Storyboard: the stills); pre-vis may not start without the approved stills.
 - **`Track: quick`** -> inspiration images, then **blender-blockout**.
 - **`Track: direct`** -> no inspiration images, pre-vis or blockout: references, then the prompt, written from this plan
   and the references. The plan needs no floor plan.

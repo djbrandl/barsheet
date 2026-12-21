@@ -1,18 +1,21 @@
-// Film Desk: the Film screen (#/p/<name>, a stretch selected: #/p/<name>/film/<job:jid | scene:sid>).
-// The page is the film: a statement of what needs the director, the planned length against the target, and the
-// strip of the film across the full width (in the shell's head, over both columns). Under it, the whole film as flat
-// sections (waiting on you, out of date, flags, learnings, the project's facts), or the piece of the film that is
-// selected: its picture, what it has and lacks, what is to be read, and its parts, each with its own Edit.
+// barsheet: a film's strip, its home (#/p/<world>/f/<film>, a stretch selected: .../film/<job:jid | scene:sid>).
+// The page is the film: a statement of what needs the director, the planned length against the film's target, and
+// the strip across the full width (in the shell's head, over both columns). Under it, the whole film as flat
+// sections (waiting on you, out of date, flags, the film's facts), or the piece of the film that is selected: its
+// picture, what it has and lacks, what is to be read, and its parts, each with its own Edit. The world's learnings
+// and settings are on the world page.
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes } from "../ui.js";
 import { affectedList, itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
 import { runRoutine } from "../routines.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
-import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd, openProjectFacts } from "../forms.js";
+import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd } from "../forms.js";
+import { stepHref } from "../nav.js";
+import { openFilmSettings } from "./world.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
-let live = null; // {el, head, project, ctx, film, lay, busy, learn, sel, seq, strip, readSeq}
+let live = null; // {el, head, project, fid, ctx, film, lay, busy, learn, sel, seq, strip, readSeq}
 
 // ----------------------------------------------------------------------------- shared with the other views
 /**
@@ -45,23 +48,33 @@ const KIND_WORDS = {
   take: ["take", "takes"], prompt: ["prompt", "prompts"], plan: ["plan", "plans"], beats: ["beats list", "beats lists"],
   stills: ["set of stills", "sets of stills"], previs: ["pre-vis", "pre-vis versions"], blockout: ["blockout", "blockouts"],
   refs: ["reference set", "reference sets"], board: ["board", "boards"], paint: ["painted frame", "painted frames"],
-  story: ["story", "stories"], script: ["script", "scripts"], song: ["song brief", "song briefs"],
+  story: ["idea", "ideas"], script: ["script", "scripts"], song: ["song brief", "song briefs"],
 };
+// a waiting row of a film's text (scene null): its name and the step page it opens on
+const TEXT_ROWS = { story: ["Idea", "idea"], script: ["Script", "script"], song: ["Song brief", "idea"] };
+const textRow = (w) => !w.scene && !w.take && Object.hasOwn(TEXT_ROWS, w.rung || "");
+/** The page of a film's idea, script or the world's song brief (the song opens on the open film's Idea). */
+export const textRowHref = (p, w, fid) => stepHref(p, w.film || fid, TEXT_ROWS[w.rung][1]);
 const kindOf = (w) => (w.take ? "take" : w.review ? w.review.kind : w.rung || "thing");
-const takesHref = (p, jid, n) => `#/p/${encodeURIComponent(p)}/takes/${encodeURIComponent(jid)}${n ? `/${n}` : ""}`;
-const filmHref = (p, key) => `#/p/${encodeURIComponent(p)}${key ? `/film/${encodeURIComponent(key)}` : ""}`;
-const storyHref = (p, sid) => `#/p/${encodeURIComponent(p)}/story/${encodeURIComponent(sid)}`;
+// every link of this page stays in the open film (live.fid)
+const fidOf = () => (live ? live.fid : null);
+const shotsHref = (p, jid) => stepHref(p, fidOf(), "shots", jid);
+const pickHref = (p, jid, n) => `${stepHref(p, fidOf(), "pick", jid)}${n ? `/${encodeURIComponent(n)}` : ""}`;
+const filmHref = (p, key) => stepHref(p, fidOf(), key ? "film" : "", key || null);
+const storyHref = (p, sid) => stepHref(p, fidOf(), "storyboard", sid);
+const cutHref = (p, sid) => stepHref(p, fidOf(), "cut", sid);
 
 /** The next step's words without the tool commands fp appends ("..., then fp art p project story ..."). */
 function plainStep(what) {
   return String(what).split(/,?\s*(?:then\s+)?\bfp\s/)[0].replace(/\s*\([^)]*\)/g, "").replace(/[\s,.;:]+$/, "").trim();
 }
 
-/** "step 6/6 seedance prompt" -> "Step 6 of 6."; "step 4-5/6 ..." -> "Steps 4 to 5 of 6." */
+/** "step 3/7 storyboard" -> "Storyboard is the step now."; "step 4-5/7 ..." -> "Steps 4 to 5 of 7." */
 function stepWords(step) {
-  const m = /^step\s+(\d+)(?:-(\d+))?\/(\d+)/.exec(step || "");
+  const m = /^step\s+(\d+)(?:-(\d+))?\/(\d+)\s*(.*)$/.exec(step || "");
   if (!m) return "";
-  return m[2] ? `Steps ${m[1]} to ${m[2]} of ${m[3]}.` : `Step ${m[1]} of ${m[3]}.`;
+  if (m[2]) return `Steps ${m[1]} to ${m[2]} of ${m[3]}.`;
+  return m[4] ? `${cap(m[4])} is the step now.` : `Step ${m[1]} of ${m[3]}.`;
 }
 
 /** What runs now, from the run status: [{kind, job?, key?, scene?}]. */
@@ -82,6 +95,7 @@ function stretchOf(L, w) {
 
 /** "Renamed, j a, bars 0 to 3": a waiting item named by where it is in the film. */
 function placeWords(L, w) {
+  if (textRow(w)) return `${TEXT_ROWS[w.rung][0]}${w.review && w.review.v ? ` ${w.review.v}` : ""}`;
   const st = stretchOf(L, w);
   const sc = L.lay ? L.lay.scenes.find((s) => s.sid === (st ? st.sid : w.scene)) : null;
   const parts = [sc ? sc.name : w.scene];
@@ -101,8 +115,8 @@ function statement(L) {
     const kinds = new Set(waiting.map(kindOf));
     const one = kinds.size === 1 ? KIND_WORDS[[...kinds][0]] : null;
     const noun = one ? one[waiting.length === 1 ? 0 : 1] : waiting.length === 1 ? "thing" : "things";
-    const what = waiting.length === 1 && waiting[0].what ? `Waiting: ${waiting[0].what}.` : n.waiting_on_director && n.what ? `First: ${plainStep(n.what)}.` : "";
-    return [h("h1", { class: "fl-statement" }, h("em", {}, `${cap(countWord(waiting.length))} ${noun}`), ` ${waiting.length === 1 ? "waits" : "wait"} for your read.`), second(what)];
+    const what = waiting.length === 1 && waiting[0].what ? `Waiting: ${waiting[0].what}.` : n.waiting_on_director && n.what ? `First: ${plainStep(n.what).replace(/^director review of /, "your read of ")}.` : "";
+    return [h("h1", { class: "fl-statement" }, h("em", {}, `${cap(countWord(waiting.length))} ${noun}`), ` ${waiting.length === 1 ? "waits" : "wait"} for your read.`), h("p", { class: "fl-second" }, what)];
   }
   if (runs.length) {
     const r = runs[0];
@@ -120,9 +134,9 @@ function statement(L) {
   if (!d.scenes.length) {
     const ctx = L.ctx;
     return [
-      h("h1", { class: "fl-statement" }, "Start with the story."),
+      h("h1", { class: "fl-statement" }, "Start with the idea."),
       h("div", { class: "fl-start" },
-        h("a", { class: "btn primary", href: `#/p/${encodeURIComponent(L.project)}/text` }, "Write the story"),
+        h("a", { class: "btn primary", href: stepHref(L.project, L.fid, "idea") }, "Write the idea"),
         button("Add a scene", { onClick: () => openSceneAdd(ctx, (sid) => ctx.navigate(filmHref(L.project, `scene:${sid}`))) }),
         arr(L.routines).map((r) => button(r.title || r.name, { title: r.asks ? `Asks first: ${r.asks}` : "Runs the routine in the conversation", onClick: () => runRoutine(ctx, r.name) }))),
     ];
@@ -148,7 +162,8 @@ async function decide(L, item, verdict) {
   if (!L || L.busy || !item.review) return;
   const r = item.review;
   const body = { scope: r.scope, kind: r.kind, v: r.v, verdict };
-  const ans = await askVerdict(verdict, `${item.rung || r.kind} ${r.v}`, (note) => api.review(L.project, note ? { ...body, note } : body));
+  const what = textRow(item) ? `the ${TEXT_ROWS[item.rung][0].toLowerCase()} ${r.v}` : `${item.rung || r.kind} ${r.v}`;
+  const ans = await askVerdict(verdict, what, (note) => api.review(L.project, note ? { ...body, note } : body));
   if (!ans) return;
   toast(verdict === "approve" ? "Approved." : "Rejected.", "ok");
   await L.ctx.refreshAll().catch((e) => toast(errorText(e), "error"));
@@ -158,6 +173,7 @@ const SCENE_RUNGS = ["beats", "plan", "stills", "previs", "blockout", "refs"];
 
 function waitingThread(item, d) {
   if (item.take) return `take:${item.take.job}/${item.take.n}`;
+  if (textRow(item)) return item.rung === "song" ? "song" : item.film ? `film:${item.film}/${item.rung}` : null;
   const r = item.review;
   if (!r || !r.scope) return null;
   if (d.scenes.some((s) => s.id === r.scope)) return SCENE_RUNGS.includes(r.kind) ? `rung:${r.scope}/${r.kind}` : null;
@@ -169,7 +185,7 @@ function waitingThread(item, d) {
 function waitActions(L, item) {
   const file = item.file;
   const thread = waitingThread(item, L.film.d);
-  const title = item.review ? `${item.rung || item.review.kind} ${item.review.v}` : item.take ? `take ${item.take.n} of ${item.take.job}` : item.what;
+  const title = textRow(item) ? placeWords(L, item) : item.review ? `${item.rung || item.review.kind} ${item.review.v}` : item.take ? `take ${item.take.n} of ${item.take.job}` : item.what;
   const read = file && file.exists
     ? button(file.kind === "text" ? "Read" : file.kind === "folder" ? "Open files" : "Look", { small: true, onClick: () => openFile(file, L.project) })
     : file ? h("span", { class: "small muted" }, missingText(file)) : null;
@@ -178,12 +194,12 @@ function waitActions(L, item) {
     thread ? discussButton(L.ctx, thread, title) : null,
     item.review ? button("Reject", { small: true, disabled: L.busy, onClick: () => decide(L, item, "reject") }) : null,
     item.review ? button("Approve", { kind: "approve", small: true, disabled: L.busy, onClick: () => decide(L, item, "approve") }) : null,
-    item.take ? h("a", { class: "btn small approve", href: takesHref(L.project, item.take.job, item.take.n) }, `Read take ${item.take.n} in Takes`) : null,
+    item.take ? h("a", { class: "btn small approve", href: pickHref(L.project, item.take.job, item.take.n) }, `Watch take ${item.take.n} in Pick`) : null,
   ];
 }
 
 // ----------------------------------------------------------------------------- the whole film
-function sec(title, count, actions, ...body) {
+export function sec(title, count, actions, ...body) {
   return h("section", { class: "fl-sec" },
     h("div", { class: "fl-sec-head" }, h("h2", {}, title), count === null ? null : h("span", { class: "count" }, String(count)),
       actions ? h("span", { class: "fl-row-acts" }, actions) : null),
@@ -196,7 +212,7 @@ function waitingSection(L) {
     waiting.length
       ? waiting.map((w) => h("div", { class: "fl-row" },
           h("div", { class: "fl-row-text" },
-            h("b", {}, placeWords(L, w)),
+            textRow(w) ? h("a", { href: textRowHref(L.project, w, L.fid) }, h("b", {}, placeWords(L, w))) : h("b", {}, placeWords(L, w)),
             h("span", { class: "small muted" }, [w.what, w.step ? fmt.step(w.step) : ""].filter(Boolean).join(" · "))),
           h("div", { class: "fl-row-acts" }, waitActions(L, w))))
       : h("p", { class: "muted" }, "Nothing is waiting on you."));
@@ -213,7 +229,7 @@ async function setState(L, op, id, state, note) {
   await L.ctx.refreshAll().catch(() => {});
 }
 
-function flagRow(L, f, asTask) {
+export function flagRow(L, f, asTask) {
   const states = arr(L.film.model && L.film.model.vocab && L.film.model.vocab.flag_states);
   const key = f.item || "project";
   const label = itemLabel(key, L.film.model);
@@ -235,7 +251,7 @@ function flagRow(L, f, asTask) {
       states.includes("addressed") ? button("Done", { kind: "small ghost", onClick: () => setState(L, "flag.set", f.id, "addressed") }) : null));
 }
 
-function learningRow(L, x) {
+export function learningRow(L, x) {
   const states = arr(L.film.model && L.film.model.vocab && L.film.model.vocab.learning_states);
   return h("div", { class: "fl-row" },
     h("div", { class: "fl-row-text" },
@@ -248,7 +264,7 @@ function learningRow(L, x) {
 }
 
 /** "Note a learning": built once per mount, so what is typed survives every redraw. */
-function learnComposer(L) {
+export function learnComposer(L) {
   if (L.learn) return L.learn;
   const area = h("textarea", { class: "textarea", rows: 2, attrs: { "aria-label": "A learning, in your words" } });
   const platform = h("input", { type: "checkbox" });
@@ -279,7 +295,7 @@ function learnComposer(L) {
   return L.learn;
 }
 
-function reviewAll(L, affected) {
+export function reviewAll(L, affected) {
   const items = affected.map((x) => `${itemLabel(x.item, L.film.model)} ${x.kind || ""}`.trim());
   let note = `${affected.length} out of date: ${items.join("; ")}`;
   if (note.length > 300) note = `${note.slice(0, 297)}...`;
@@ -287,48 +303,87 @@ function reviewAll(L, affected) {
   if (said !== "started") toast(said, "info");
 }
 
+/**
+ * Which film an item key belongs to, read from a project answer `d` (its scenes and their jobs) and a model answer
+ * (the shots); null for what the world holds (the world itself, cast, places, the library, locks).
+ */
+export function itemFilm(key, d, model) {
+  const k = String(key || "");
+  const kind = k.slice(0, k.indexOf(":"));
+  const id = k.slice(k.indexOf(":") + 1);
+  const scenes = arr(d && d.scenes);
+  const filmOfScene = (sid) => {
+    const sc = scenes.find((s) => s.id === sid);
+    return sc ? sc.film || null : null;
+  };
+  switch (kind) {
+    case "scene":
+    case "timeline":
+      return filmOfScene(id);
+    case "rung":
+    case "audio":
+    case "line":
+      return filmOfScene(id.split("/")[0]);
+    case "shot": {
+      const sc = arr(model && model.scenes).find((s) => arr(s.shots).some((x) => x.id === id));
+      return sc ? sc.film || filmOfScene(sc.sid) : null;
+    }
+    case "job":
+    case "take": {
+      const jid = id.split("/")[0];
+      const sc = scenes.find((s) => arr(s.jobs).some((j) => j.id === jid));
+      return sc ? sc.film || null : null;
+    }
+    default:
+      return null;
+  }
+}
+
 function attention(L) {
   const aff = L.film.aff;
   const model = L.film.model;
-  if (!aff || !model) return h("p", { class: "small faint" }, "Out of date, flags and learnings could not be read.");
-  const affected = arr(aff.affected);
-  const flags = arr(aff.flags);
+  if (!aff || !model) return h("p", { class: "small faint" }, "Out of date and flags could not be read.");
+  // this film's own items; the world's (cast, places, library, locks) are on the world page
+  const mine = (x) => itemFilm(x.item, L.film.d, model) === L.fid;
+  const affected = arr(aff.affected).filter(mine);
+  const flags = arr(aff.flags).filter(mine);
   const open = flags.filter((f) => f.state === "open");
   const tasks = flags.filter((f) => f.state === "task");
-  const learnings = [...arr(model.learnings)].sort((a, b) => (a.state === "open" ? 0 : 1) - (b.state === "open" ? 0 : 1));
   return [
     sec("Out of date", affected.length,
-      affected.length ? [button("Review these with Claude", { small: true, title: "A ramifications review of every entry, in the project conversation", onClick: () => reviewAll(L, affected) })] : null,
+      affected.length ? [button("Review these with Claude", { small: true, title: "A ramifications review of every entry, in the world conversation", onClick: () => reviewAll(L, affected) })] : null,
       affected.length ? affectedList(L.project, affected, model, null, (x) => {
         const note = `${x.text || x.kind || "out of date"}${x.cause ? ` (cause: ${x.cause})` : ""}`.slice(0, 300);
         const said = L.ctx.ramify ? L.ctx.ramify(x.item, itemLabel(x.item, model), { note }) : "The review could not be started from here.";
         if (said !== "started") toast(said, "info");
-      }, { rowLabel: "Review with Claude" }) : h("p", { class: "muted" }, "Everything agrees with what it was made from.")),
-    sec("Flags", open.length + tasks.length, [button("Add a flag", { small: true, onClick: () => openFlagAdd(L.ctx, "project") })],
-      open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, "No open flags.")),
-    sec("Learnings", learnings.length, null,
-      learnings.length ? learnings.map((x) => learningRow(L, x)) : h("p", { class: "muted" }, "No learnings on this project yet."),
-      learnComposer(L)),
+      }, { rowLabel: "Review with Claude" }) : h("p", { class: "muted" }, "Everything in this film agrees with what it was made from.")),
+    sec("Flags", open.length + tasks.length, null,
+      open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, "No open flags on this film's scenes, shots or jobs.")),
   ];
 }
 
-function projectFacts(L) {
+/** The film's own facts (title, about, target length, order, spend, finish) with its settings form. */
+function filmFactsSec(L) {
   const d = L.film.d;
-  const f = d.format || {};
-  const r = d.route || {};
-  const spent = (d.spend ? d.spend.takes_usd + d.spend.costs_usd : 0);
+  const f = arr(d.films).find((x) => x.id === L.fid) || { id: L.fid };
   const row = (k, v) => [h("dt", {}, k), h("dd", {}, v === null || v === undefined || v === "" ? h("span", { class: "faint" }, "not set") : String(v))];
-  return sec("Project facts", null, [button("Edit", { small: true, onClick: () => openProjectFacts(L.ctx) }), discussButton(L.ctx, "project", d.title || d.name)],
+  const sp = f.spend || {};
+  return sec("This film", null, [button("Film settings", { small: true, onClick: () => openFilmSettings(L.ctx, L.fid) })],
     h("dl", { class: "fl-facts" },
-      row("Aspect", f.aspect), row("Frames per second", f.fps), row("Target length", f.target_length_s ? `${f.target_length_s} s` : null),
-      row("Tempo", f.bpm ? `${f.bpm} bpm` : null), row("Metre", f.meter), row("Bar", f.bar_s ? `${f.bar_s} s` : null),
-      row("Route", [r.video ? `video ${r.video}${r.platform ? ` via ${r.platform}` : ""}` : "", r.stills ? `stills ${r.stills}` : "", r.previs ? `pre-vis ${r.previs}` : ""].filter(Boolean).join(", ")),
-      row("Spent", `${fmt.money(spent)}${d.spend && d.spend.unpriced ? `, ${d.spend.unpriced} ${d.spend.unpriced === 1 ? "take" : "takes"} not priced` : ""}`),
-      row("Spend cap", "set per job, in Takes")));
+      row("Title", f.title), row("About", f.about), row("Film id", f.id),
+      row("Target length", f.target_length_s ? `${f.target_length_s} s` : null),
+      row("Planned", L.lay && L.lay.planned !== null ? `${L.lay.planned} s` : "no length yet"),
+      row("Order among the films", f.order),
+      row("Scenes", arr(f.scenes).length),
+      row("Spent", `${fmt.money(sp.total || 0)}${sp.unpriced ? `, ${sp.unpriced} ${sp.unpriced === 1 ? "take" : "takes"} not priced` : ""}`),
+      row("Finish", f.finish && f.finish.state ? `${f.finish.state}${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}` : "not passed yet (Cut)")));
 }
 
 function wholeFilm(L) {
-  return h("div", { class: "fl-work" }, waitingSection(L), attention(L), projectFacts(L));
+  const notices = arr(L.film.d.notices);
+  return h("div", { class: "fl-work" },
+    notices.length ? h("div", { class: "banner amber fl-notices" }, notices.map((n) => h("p", {}, n))) : null,
+    waitingSection(L), attention(L), filmFactsSec(L));
 }
 
 // ----------------------------------------------------------------------------- one piece
@@ -349,9 +404,9 @@ function readSource(L, st) {
   const ladder = arr(sc && sc.ladder);
   const rungFile = (rung) => { const r = ladder.find((x) => x.rung === rung); return r && r.current && r.current.file && r.current.file.text_url ? { title: `${rung} ${r.current.v}`, url: r.current.file.text_url, link: storyHref(L.project, st.sid) } : null; };
   const w = arr(st.waits).find((x) => x.file && x.file.text_url);
-  if (w) return { title: `${w.review ? `${w.review.kind} ${w.review.v}` : w.what}, waiting for your read`, url: w.file.text_url, link: st.kind === "job" ? takesHref(L.project, st.job.id) : storyHref(L.project, st.sid) };
+  if (w) return { title: `${w.review ? `${w.review.kind} ${w.review.v}` : w.what}, waiting for your read`, url: w.file.text_url, link: st.kind === "job" ? shotsHref(L.project, st.job.id) : storyHref(L.project, st.sid) };
   if (st.kind === "job" && st.tjob && st.tjob.prompt && st.tjob.prompt.file && st.tjob.prompt.file.text_url) {
-    return { title: `prompt ${st.tjob.prompt.v}`, url: st.tjob.prompt.file.text_url, link: takesHref(L.project, st.job.id) };
+    return { title: `prompt ${st.tjob.prompt.v}`, url: st.tjob.prompt.file.text_url, link: shotsHref(L.project, st.job.id) };
   }
   return rungFile("plan") || rungFile("beats");
 }
@@ -410,7 +465,7 @@ function parts(L, st) {
             : h("p", { class: "muted" }, "No jobs yet.")),
     sec("Lines", lines.length, [button("Add a line", { small: true, onClick: () => openLineAdd(ctx, st.sid) })],
       lines.length ? lines.map((ln) => partRow(`${ln.who}: ${ln.text}${ln.at_s !== null && ln.at_s !== undefined ? ` (at ${ln.at_s} s)` : ""}`, ln.id, edit(() => openLineForm(ctx, st.sid, ln.id), ln.id))) : h("p", { class: "muted" }, "No spoken lines.")),
-    sec("Sounds", sounds.length, [h("a", { class: "btn small", href: `#/p/${encodeURIComponent(L.project)}/timeline/${encodeURIComponent(st.sid)}` }, "Add a sound in Timeline")],
+    sec("Sounds", sounds.length, [h("a", { class: "btn small", href: cutHref(L.project, st.sid) }, "Add a sound in Cut")],
       sounds.length ? sounds.map((a) => partRow(`${a.kind} ${a.label || ""} at ${a.at_s ?? 0} s${a.mute ? ", muted" : ""}`, a.id, edit(() => openSoundForm(ctx, st.sid, a.id), a.id))) : h("p", { class: "muted" }, "No sound placed.")),
     sec("Flags", flags.length, [button("Add a flag", { small: true, onClick: () => openFlagAdd(ctx, st.kind === "job" ? `job:${st.job.id}` : `scene:${st.sid}`) })],
       flags.length ? flags.map((f) => flagRow(L, f, f.state === "task")) : h("p", { class: "muted" }, "No open flags on this.")));
@@ -433,10 +488,10 @@ function factsOf(L, st) {
     const takes = arr(j.takes);
     const has = [tj.guide ? "blockout guide" : "", j.prompt ? `prompt ${j.prompt.v} (${j.prompt.verdict || "no verdict"})` : "",
       takes.length ? `${takes.length} ${takes.length === 1 ? "take" : "takes"}` : ""].filter(Boolean);
-    const lacks = [!st.mjob || !st.mjob.target ? "a target" : "", st.mjob && st.mjob.target === "seedance" && !tj.guide ? "a guide clip" : "",
-      !j.prompt ? "a prompt" : "", !takes.length ? "a take" : takes.some((t) => t.verdict === "approved") ? "" : "an approved take"].filter(Boolean);
+    const lacks = [!j.prompt ? "a prompt" : "", !takes.length ? "a take" : takes.some((t) => t.verdict === "approved") ? "" : "an approved take"].filter(Boolean);
     row("Has", has.join(", ") || "nothing yet");
     row("Lacks", lacks.join(", ") || "nothing");
+    row("Runs as", runWords(tj.run));
     const mine = aff.filter((x) => x.item === `job:${j.id}` || String(x.item).startsWith(`take:${j.id}/`));
     row("Out of date", mine.length ? mine.map((x, i) => [i ? ", " : "", h("a", { href: itemHref(L.project, x.item, model) }, `${itemLabel(x.item, model)}: ${x.text || x.kind}`)]) : "nothing");
     const current = currentJobs(L);
@@ -450,7 +505,7 @@ function factsOf(L, st) {
       const n = arr(x.takes).length;
       const on = m.target ? (labels[m.target] || m.target) : x.route || "no target";
       return h("li", {},
-        h("a", { href: takesHref(L.project, x.id) }, x.id),
+        h("a", { href: shotsHref(L.project, x.id) }, x.id),
         h("span", { class: "muted" }, ` · ${n} ${n === 1 ? "take" : "takes"} · ${t && t.spend ? fmt.money(t.spend.usd) : fmt.money(0)} · ${on}`),
         x.history ? h("div", { class: "small faint" }, x.history) : null);
     })) : "none");
@@ -467,12 +522,24 @@ function factsOf(L, st) {
   return h("dl", { class: "fl-facts" }, out);
 }
 
+/**
+ * How a job runs, as the takes read says it (run: {kind, route, why_not}): a sentence in why_not means it cannot run
+ * now; otherwise kind names the run and route is shown as given.
+ */
+function runWords(run) {
+  if (!run) return "not read";
+  if (run.why_not) return run.why_not;
+  const route = run.route ? ` (${run.route})` : "";
+  return run.kind === "paid" ? `a paid take${route}` : run.kind === "local" ? `a local render on this PC${route}` : "not read";
+}
+
 /** The price sentence for a job's next take, from the price list; null when it has none. */
 function priceFor(L, st) {
   const mj = st.mjob || {};
   const tj = st.tjob || {};
-  if (!mj.target) return "choose a target first";
-  if (mj.target === "h3") return "a local render: GPU time on this PC, no charge";
+  const run = tj.run;
+  if (run && !run.why_not && run.kind === "local") return "a local render: GPU time on this PC, no charge";
+  if (!run || run.why_not || run.kind !== "paid") return runWords(run);
   if (!tj.price_route) return "no rates on file for this route";
   const seconds = Number(st.job.duration_s) || Number(mj.duration) || 0;
   if (!seconds) return "the job has no duration yet";
@@ -522,10 +589,11 @@ function piece(L, st) {
       readPane(L, st)),
     parts(L, st),
     h("nav", { class: "fl-links", attrs: { "aria-label": "The same piece elsewhere" } },
-      h("a", { href: `#/p/${encodeURIComponent(L.project)}/editor` }, "Editor"),
       h("a", { href: storyHref(L.project, st.sid) }, "Storyboard"),
-      st.kind === "job" ? h("a", { href: takesHref(L.project, st.job.id) }, "Takes") : h("a", { href: `#/p/${encodeURIComponent(L.project)}/takes` }, "Takes"),
-      h("a", { href: `#/p/${encodeURIComponent(L.project)}/timeline/${encodeURIComponent(st.sid)}` }, "Timeline")));
+      h("a", { href: stepHref(L.project, L.fid, "assets") }, "Assets"),
+      st.kind === "job" ? h("a", { href: shotsHref(L.project, st.job.id) }, "Shots") : h("a", { href: stepHref(L.project, L.fid, "shots") }, "Shots"),
+      st.kind === "job" ? h("a", { href: stepHref(L.project, L.fid, "pick", st.job.id) }, "Pick") : null,
+      h("a", { href: cutHref(L.project, st.sid) }, "Cut")));
 }
 
 // ----------------------------------------------------------------------------- drawing
@@ -578,7 +646,7 @@ async function load(L, fresh) {
   const d = L.ctx.data;
   if (!d) return;
   try {
-    const film = await loadFilm(L.project, d, { fresh });
+    const film = await loadFilm(L.project, d, { fresh, film: L.fid });
     if (live !== L || mine !== L.seq) return;
     L.film = film;
     draw(L, { keepFocus: L.pickedFromStrip });
@@ -592,7 +660,7 @@ const selOf = (params) => (params && params[0] === "film" && params[1] ? params[
 
 export default {
   mount(el, ctx) {
-    const L = { el, head: ctx.head, project: ctx.project, ctx, film: lastFilm(ctx.project), lay: null, busy: false, learn: null, sel: selOf(ctx.params), seq: 0, strip: null, readSeq: 0, priceSeq: 0, routines: [] };
+    const L = { el, head: ctx.head, project: ctx.project, fid: ctx.film, ctx, film: lastFilm(ctx.project, ctx.film), lay: null, busy: false, learn: null, sel: selOf(ctx.params), seq: 0, strip: null, readSeq: 0, priceSeq: 0, routines: [] };
     live = L;
     if (L.film && L.film.d.rev === (ctx.data && ctx.data.rev)) draw(L);
     else el.appendChild(h("div", { class: "muted" }, spinner(), " Reading the film..."));

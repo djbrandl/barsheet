@@ -1,6 +1,6 @@
 # Director's pre-vis
 
-Step 3 of the director's six steps (stage 4 of the production ladder, after the stills) (`_archive/tasks/research_previs_process_2026-11-01.md`, section 3). The director judges
+Part of step 4, Assets, of the director's seven steps (stage 4 of the production ladder, after the stills) (`_archive/tasks/research_previs_process_2026-11-01.md`, section 3). The director judges
 the plan's idea and rhythm here, in minutes, from a contact sheet and an animatic. The guide clip for Seedance
 is a different artifact, built later by **blender-blockout**. Never hand this animatic to a video model.
 

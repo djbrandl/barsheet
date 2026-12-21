@@ -1,6 +1,6 @@
 # Craft: directing a performance in words
 
-Used for the hand-off sheet's Performance lines (step 3) and the prompt (step 6). The guide clip never shows how a body moves; this is how that is written. Where a line is spoken, the Spoken language lock in `pipelines/film/06-seedance/references/framework.md` holds it.
+Used for the hand-off sheet's Performance lines (Assets: the blockout) and the prompt (Shots). The guide clip never shows how a body moves; this is how that is written. Where a line is spoken, the Spoken language lock in `pipelines/film/06-seedance/references/framework.md` holds it.
 
 ## Work the moment out before writing
 

@@ -1,0 +1,951 @@
+// barsheet desk: Assets (#/p/<world>/f/<film>/assets[/<item>]). One place for what the shots are made from: readiness by
+// shot first (what each shot needs, what exists, its state, what is its own job), then the cast, the places, the look
+// and its locks, the voices, the guides, the wanted assets, the library and the inbox. Every asset's state is set here
+// with a form control; tested asks for the evidence, locking and unlocking are the director's own acts.
+
+import { api } from "../api.js";
+import { h, add, clear, fmt, pill, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog } from "../ui.js";
+import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, ROUTE_WORDS, LOCK_WORDS } from "../forms.js";
+import { runOp } from "../form.js";
+import { reportsBlock } from "../panels.js";
+import { reviewButton } from "../runs.js";
+import { routineButton } from "../routines.js";
+import { stepHref } from "../nav.js";
+
+const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
+const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp,.gif", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a" };
+const SHOW_FIRST = 60;
+const STATES = ["draft", "tested", "locked"];
+const LOCK_ORDER = ["lens", "light", "voice", "behaviour", "other"];
+const ROLES = [
+  { id: "sheet", label: "Cast sheet", who: "Character", fileKind: "image", pool: "cast", has: (c) => !!c.sheet, send: (project, name, path) => api.castAdd(project, { name, sheet: path }) },
+  { id: "voice", label: "Cast voice", who: "Character", fileKind: "audio", pool: "cast", has: (c) => !!c.voice, send: (project, name, path) => api.castAdd(project, { name, voice: path }) },
+  { id: "plate", label: "Place plate", who: "Place", fileKind: "image", pool: "locations", has: (l) => !!l.plate, send: (project, name, path) => api.locationAdd(project, { name, plate: path }) },
+];
+const arr = (x) => (Array.isArray(x) ? x : []);
+
+let live = null;
+// live: {el, project, film, ctx, data: {assets, refs, model}, sig, chosen: Map, cache: Map, resolved: Map, showAll: Set,
+//        uploading, modals, deferred, deferForce, refreshing, again, againForce, report: [], reportHost, seq, marked}
+
+const blocked = (L) => L.uploading || L.modals > 0;
+
+// ----------------------------------------------------------------------------- data
+/** The files of a version folder, cached per path until the next refresh. Resolves a list or {error}. */
+function loadFiles(path) {
+  const L = live;
+  if (!L.cache.has(path)) {
+    const p = api.files(L.project, path)
+      .then((d) => d.files || [], (e) => ({ error: errorText(e) }))
+      .then((v) => {
+        if (L.cache.get(path) === p) L.resolved.set(path, v);
+        return v;
+      });
+    L.cache.set(path, p);
+  }
+  return L.cache.get(path);
+}
+
+function chosenFor(L, sceneId, block) {
+  const versions = (block && block.versions) || [];
+  const picked = L.chosen.get(sceneId);
+  if (picked && versions.some((v) => v.v === picked)) return picked;
+  if (block && block.current && versions.some((v) => v.v === block.current)) return block.current;
+  return versions.length ? versions[versions.length - 1].v : null;
+}
+
+/** The look-reference folders being shown now, so their file lists can be read before a redraw. */
+function shownPaths(L, refs) {
+  const out = [];
+  for (const sc of refs.scenes || []) {
+    const block = sc.refs;
+    const v = block && chosenFor(L, sc.id, block);
+    const version = v && block.versions.find((x) => x.v === v);
+    const f = version && version.file;
+    if (f && f.exists && f.kind === "folder" && !out.includes(f.path)) out.push(f.path);
+  }
+  return out;
+}
+
+async function refresh(force) {
+  const L = live;
+  if (!L) return;
+  if (blocked(L)) {
+    L.deferred = true;
+    L.deferForce = L.deferForce || !!force;
+    return;
+  }
+  if (L.refreshing) {
+    L.again = true;
+    L.againForce = L.againForce || !!force;
+    return;
+  }
+  L.refreshing = true;
+  try {
+    const [assets, refs, model] = await Promise.all([
+      api.assets(L.project, L.film), api.refs(L.project, L.film), api.model(L.project, L.film).catch(() => null)]);
+    if (live !== L) return;
+    const next = { assets, refs, model };
+    const before = new Map(L.resolved);
+    L.cache = new Map();
+    L.resolved = new Map();
+    const paths = shownPaths(L, refs);
+    await Promise.all(paths.map((p) => loadFiles(p)));
+    if (live !== L) return;
+    const sig = JSON.stringify(next);
+    let changed = !!force || !L.data || sig !== L.sig;
+    if (!changed) changed = paths.some((p) => JSON.stringify(L.resolved.get(p)) !== JSON.stringify(before.get(p)));
+    if (blocked(L)) {
+      L.deferred = true;
+      L.deferForce = L.deferForce || changed;
+      return;
+    }
+    if (!changed) {
+      markItem();
+      return;
+    }
+    L.deferred = false;
+    L.deferForce = false;
+    L.data = next;
+    L.sig = sig;
+    render();
+  } finally {
+    L.refreshing = false;
+    if (L.again && live === L) {
+      const f = L.againForce;
+      L.again = false;
+      L.againForce = false;
+      refresh(f).catch((e) => toast(errorText(e), "error"));
+    }
+  }
+}
+
+/** A redraw that was held back while an upload or a dialog was up runs now. */
+function release() {
+  const L = live;
+  if (!L || blocked(L) || !L.deferred) return;
+  const force = L.deferForce;
+  L.deferred = false;
+  L.deferForce = false;
+  refresh(force).catch((e) => toast(errorText(e), "error"));
+}
+
+function render() {
+  const L = live;
+  const top = L.el.scrollTop;
+  clear(L.el).appendChild(buildPage(L.data));
+  L.el.scrollTop = top;
+  markItem();
+}
+
+/** The address names an item (cast:Fury, place:Hall, lock:K001, library:r003, rung:s01/blockout): scroll to it, mark it. */
+function markItem() {
+  const L = live;
+  if (!L) return;
+  for (const old of L.el.querySelectorAll(".as-marked")) old.classList.remove("as-marked");
+  const item = L.ctx.item;
+  if (!item) return;
+  const target = [...L.el.querySelectorAll("[data-item]")].find((x) => x.dataset.item === item);
+  if (!target) return;
+  target.classList.add("as-marked");
+  if (L.marked !== item) {
+    L.marked = item;
+    target.scrollIntoView({ block: "center" });
+  }
+}
+
+/** The shell's ctx for a form dialog: the page holds its redraws while the dialog is up. */
+function formCtx() {
+  const L = live;
+  return {
+    ...L.ctx,
+    dialogOpened: () => { L.modals += 1; },
+    dialogClosed: () => { L.modals -= 1; if (live === L) release(); },
+  };
+}
+
+/** A step's address in the film on screen (with All films: the world's first film). */
+function href(step, item) {
+  const m = live.data && live.data.model;
+  const film = live.film || (m && m.films && m.films[0] && m.films[0].id) || null;
+  return stepHref(live.project, film, step, item);
+}
+
+/** The Discuss button of one reference file (its `ref` thread), or null for a file outside the project. */
+function discussFile(f) {
+  return f && f.exists && f.kind !== "folder" && projectPath(f.path) && live ? discussButton(live.ctx, `ref:${f.path}`, f.name || f.path) : null;
+}
+
+function facts(pairs) {
+  const rows = pairs.filter(([, v]) => v !== null && v !== undefined && v !== "");
+  return rows.length ? h("dl", { class: "kv small" }, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null;
+}
+
+// ----------------------------------------------------------------------------- state
+/** The last state change in words: "tested 21 Dec 2026 by director: j_a/1". */
+function lastState(log) {
+  const x = arr(log)[arr(log).length - 1];
+  if (!x) return "not changed yet";
+  return `${x.state} ${fmt.date(x.date)}${x.by ? ` by ${x.by}` : ""}${x.evidence ? `: ${x.evidence}` : ""}`;
+}
+
+/**
+ * The state of one asset as a form control. `op` and `fixed` name the op (cast.state {name}, location.state {name},
+ * ref.state {id}, lock.state {id}). Tested asks what was run; locked and unlocking are the director's acts: the server
+ * refuses them while a conversation turn runs, and its sentence is shown in the dialog.
+ */
+function stateControl({ op, fixed, state, log, label }) {
+  const L = live;
+  const now = STATES.includes(state) ? state : "draft";
+  const sel = h("select", { class: "select", attrs: { "aria-label": `State of ${label}` } }, STATES.map((s) => h("option", { value: s }, s)));
+  sel.value = now;
+  sel.addEventListener("change", async () => {
+    const to = sel.value;
+    if (to === now) return;
+    const unlocking = now === "locked";
+    const text = to === "tested"
+      ? `Set ${label} to tested. Say what was run: a take like j_a/1, or words.`
+      : to === "locked"
+        ? `Lock ${label}. While it is locked its file cannot change and it cannot be removed. Locking is your act.`
+        : unlocking ? `Unlock ${label} and set it to ${to}. Unlocking is your act.` : `Set ${label} back to draft.`;
+    L.modals += 1;
+    let answer = null;
+    try {
+      answer = await promptDialog({
+        title: `${label}: ${to}`,
+        text,
+        label: to === "tested" ? "Evidence (needed)" : "Note (optional)",
+        required: to === "tested",
+        confirmLabel: to === "locked" ? "Lock it" : unlocking ? "Unlock it" : `Set to ${to}`,
+        act: async (value) => {
+          const body = { op, ...fixed, state: to };
+          if (to === "tested") body.evidence = value;
+          else if (value) body.note = value;
+          await api.set(L.project, body);
+        },
+      });
+    } finally {
+      L.modals -= 1;
+    }
+    if (live !== L) return;
+    if (typeof answer !== "string") {
+      sel.value = now;
+      release();
+      return;
+    }
+    toast(`${label} is ${to}.`, "ok");
+    L.ctx.refreshProject().catch(() => {});
+    await refresh(true);
+  });
+  return h("div", { class: "as-state" },
+    h("div", { class: "row" }, sel, now === "locked" ? h("span", { class: "small" }, "locked") : h("span", { class: "small amber" }, "not locked")),
+    h("div", { class: "small faint" }, lastState(log)));
+}
+
+// ----------------------------------------------------------------------------- readiness
+/** How a need reads: missing, none yet (an optional lock that does not exist), not locked (a caution), or there. */
+function needState(n) {
+  if (!n.exists) return n.optional ? { cls: "none", word: "none yet" } : { cls: "missing", word: "missing" };
+  if (n.state === "draft" || n.state === "tested") return { cls: "caution", word: n.state };
+  return { cls: "ok", word: n.state || "there" };
+}
+
+/** Where a need is worked on: an asset on this page, the shot's job on Shots, the storyboard or the script. */
+function needHref(n, shot) {
+  const k = String(n.key);
+  const kind = k.slice(0, k.indexOf(":"));
+  const id = k.slice(k.indexOf(":") + 1);
+  const lock = /^lock (K\d+)$/.exec(n.note || "");
+  switch (kind) {
+    case "cast":
+    case "place":
+    case "look":
+      if (lock) return href("assets", `lock:${lock[1]}`);
+      if (kind === "look" || id.includes(":")) return href("assets", "section:locks");
+      return href("assets", `${kind}:${id}`);
+    case "voice":
+      return href("assets", `voice:${id}`);
+    case "line":
+      return href("script");
+    case "guide":
+      return href("assets", `rung:${id}`);
+    case "stills":
+      return href("storyboard", id);
+    case "wanted":
+      return href("assets", `library:${id}`);
+    case "motion":
+      return href("shots", id);
+    case "prompt":
+      return shot && shot.job ? href("shots", shot.job) : href("storyboard");
+    default:
+      return null;
+  }
+}
+
+function needView(n, shot) {
+  const st = needState(n);
+  const link = needHref(n, shot);
+  const words = [h("span", {}, n.label), h("span", { class: "as-need-word" }, st.word)];
+  const title = [n.note, n.own_job ? `its own job: ${n.own_job}` : ""].filter(Boolean).join(" · ");
+  return h("li", { class: `as-need ${st.cls}`, title },
+    link ? h("a", { href: link }, words) : words,
+    arr(n.notices).length ? h("div", { class: "small amber" }, arr(n.notices).join(" ")) : null);
+}
+
+/**
+ * A shot's draft or final line. Final lists each unmet step with fp's why; steps the director waived read as waived
+ * (never missing), with the steps the waiver covers.
+ */
+/** An unmet step in words: the rung, then fp's why without the commands it suggests ("... -> fp ...", "(fp ...)", ": fp ..."). */
+function unmetWords(u) {
+  const why = String(u.why || "").split(" -> ")[0].replace(/\s*\(fp [^)]*\)/g, "").replace(/:\s*fp \S.*$/, "").trim();
+  const rung = u.rung === "prompt" ? "the prompt" : u.rung;
+  if (!why) return `${rung} is not met`;
+  return /^step \d+\/\d+ /.test(why) ? `${rung} is not met (${why.replace(/^step (\d+)\/(\d+) (\w+)/, "step $1 of $2, $3")})` : `${rung}: ${why}`;
+}
+
+function readyWord(r, what) {
+  const waived = what === "final" && r.waived
+    ? h("div", { class: "small muted" }, `waived by your words${arr(r.waived_unmet).length ? `: ${arr(r.waived_unmet).join(", ")}` : ""}`)
+    : null;
+  if (r.ready) return h("div", {}, h("div", {}, `${what}: ready`), waived);
+  if (what === "draft") return h("div", { class: "faint" }, h("div", {}, "draft: not yet"), r.why ? h("div", { class: "small" }, r.why) : null);
+  const unmet = arr(r.unmet);
+  return h("div", {},
+    h("div", { class: "faint" }, "final: not yet"),
+    unmet.length ? h("ul", { class: "as-unmet" }, unmet.map((u) => h("li", { class: "small" }, unmetWords(u)))) : null,
+    waived);
+}
+
+function shotRow(shot) {
+  const e = shot.earliest;
+  const needs = arr(shot.needs);
+  // the earliest missing thing first, then the rest in their order
+  const ordered = e ? [needs.find((n) => n.key === e.key) || e, ...needs.filter((n) => n.key !== e.key)] : needs;
+  const range = Array.isArray(shot.range_s) ? `${shot.range_s[0]} to ${shot.range_s[1]} s` : "";
+  return h("div", { class: "as-ready-row", attrs: { role: "row" }, dataset: { item: `shot:${shot.shot}` } },
+    h("div", { class: "as-ready-shot", attrs: { role: "cell" } },
+      h("span", { class: "mono" }, shot.shot),
+      range ? h("span", { class: "small faint" }, range) : null,
+      shot.job ? h("a", { class: "small", href: href("shots", shot.job) }, `job ${shot.job}`) : h("span", { class: "small faint" }, "no job")),
+    h("div", { attrs: { role: "cell" } },
+      e ? h("a", { class: "red", href: needHref(e, shot) || undefined }, e.label) : h("span", { class: "faint" }, "nothing missing"),
+      arr(shot.cautions).length ? h("div", { class: "small amber" }, `${shot.cautions.length} not locked`) : null),
+    h("div", { class: "small", attrs: { role: "cell" } }, readyWord(shot.draft || {}, "draft"), readyWord(shot.final || {}, "final")),
+    h("ul", { class: "as-needs", attrs: { role: "cell" } }, ordered.map((n) => needView(n, shot))));
+}
+
+function countsLine(c) {
+  if (!c) return "";
+  return [`${c.shots} ${c.shots === 1 ? "shot" : "shots"}`, `${c.draft_ready} draft ready`, `${c.final_ready} final ready`,
+    `${c.missing} missing`, `${c.cautions} not locked`].join(" · ");
+}
+
+function readinessSection(d) {
+  const films = arr(d.assets.readiness && d.assets.readiness.films);
+  const many = films.length > 1;
+  const scenes = films.flatMap((f) => arr(f.scenes).map((sc) => ({ ...sc, filmTitle: f.title })));
+  const fc = films.length === 1 ? films[0].counts : null;
+  return h("div", { class: "section", dataset: { item: "section:readiness" } },
+    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, "Readiness by shot"), fc ? h("span", { class: "count" }, countsLine(fc)) : null),
+    h("p", { class: "small muted as-lede" }, "What each shot needs, whether it exists and its state, the first missing thing first. A lock that does not exist reads none yet and is never missing. A draft runs on whatever exists."),
+    scenes.length
+      ? scenes.map((sc) => h("div", { class: "as-ready-scene" },
+          h("div", { class: "row wrap as-ready-scenehead" },
+            h("h3", { class: "as-sub" }, sc.name || sc.id),
+            h("span", { class: "mono small faint" }, sc.id),
+            many ? h("span", { class: "small muted" }, sc.filmTitle) : null,
+            h("span", { class: "small muted" }, `${sc.track} track`),
+            h("span", { class: "small faint" }, countsLine(sc.counts))),
+          arr(sc.needs).length
+            ? h("div", { class: "as-scene-needs" }, h("span", { class: "small muted" }, "The whole scene"), h("ul", { class: "as-needs" }, sc.needs.map((n) => needView(n, null))))
+            : null,
+          arr(sc.shots).length
+            ? h("div", { class: "as-ready", attrs: { role: "table", "aria-label": `Readiness of the shots of ${sc.name || sc.id}` } },
+                h("div", { class: "as-ready-row as-ready-headrow", attrs: { role: "row" } },
+                  ["Shot", "First missing", "Draft and final", "What it needs"].map((t) => h("div", { class: "small muted", attrs: { role: "columnheader" } }, t))),
+                sc.shots.map(shotRow))
+            : h("p", { class: "small faint" }, "No shots in this scene yet.")))
+      : emptyState("No scenes yet."));
+}
+
+// ----------------------------------------------------------------------------- cast and places
+function lockLinks(ids) {
+  return arr(ids).length ? arr(ids).map((id, i) => [i ? ", " : "", h("a", { href: href("assets", `lock:${id}`) }, id)]) : null;
+}
+
+function castCard(c, sheets) {
+  const L = live;
+  const sheet = c.sheet;
+  return h("div", { class: "card lib-ref", dataset: { item: `cast:${c.name}` } },
+    sheet
+      ? mediaThumb(sheet, { onClick: sheet.exists ? () => openFile(sheet, L.project, sheets, { discuss: discussFile }) : undefined })
+      : h("div", { class: "thumb placeholder" }, "no sheet yet"),
+    h("div", { class: "row" }, h("span", { class: "card-title truncate" }, c.name), h("span", { class: "spacer" }),
+      button("Edit", { small: true, kind: "small ghost", title: `Edit ${c.name}`, onClick: () => openCastForm(formCtx(), c.name) }),
+      discussButton(L.ctx, `cast:${c.name}`, c.name)),
+    stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name }),
+    facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
+    sheet && sheet.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`)) : null);
+}
+
+function placeCard(l, plates) {
+  const L = live;
+  const plate = l.plate;
+  return h("div", { class: "card lib-ref", dataset: { item: `place:${l.name}` } },
+    plate
+      ? mediaThumb(plate, { onClick: plate.exists ? () => openFile(plate, L.project, plates, { discuss: discussFile }) : undefined })
+      : h("div", { class: "thumb placeholder" }, "no plate yet"),
+    h("div", { class: "row" }, h("span", { class: "card-title truncate" }, l.name), h("span", { class: "spacer" }),
+      button("Edit", { small: true, kind: "small ghost", title: `Edit ${l.name}`, onClick: () => openLocationForm(formCtx(), l.name) }),
+      discussButton(L.ctx, `location:${l.name}`, l.name)),
+    stateControl({ op: "location.state", fixed: { name: l.name }, state: l.state, log: l.state_log, label: l.name }),
+    facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
+    plate && plate.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `location:${l.name}`, `${l.name}'s plate`)) : null);
+}
+
+function sectionHead(title, count, actions) {
+  return h("div", { class: "section-head" }, h("h2", { class: "section-title" }, title), h("span", { class: "count" }, count),
+    actions ? h("div", { class: "row right" }, actions) : null);
+}
+
+// ----------------------------------------------------------------------------- look and locks
+function lockRow(k) {
+  const L = live;
+  return h("div", { class: "as-item", dataset: { item: `lock:${k.id}` } },
+    h("div", { class: "row wrap as-item-head" },
+      h("span", { class: "mono" }, k.id),
+      h("span", { class: "as-kind" }, LOCK_WORDS[k.kind] || k.kind),
+      k.owner ? h("span", { class: "muted" }, k.owner) : h("span", { class: "faint" }, "no owner"),
+      k.title ? h("span", { class: "card-title" }, k.title) : null,
+      h("span", { class: "spacer" }),
+      button("Edit", { small: true, kind: "small ghost", title: `Edit lock ${k.id} and see its history`, onClick: () => openLockForm(formCtx(), k.id) }),
+      discussButton(L.ctx, `lock:${k.id}`, `lock ${k.id}`)),
+    h("blockquote", { class: "as-words" }, k.text || ""),
+    h("div", { class: "row wrap" },
+      stateControl({ op: "lock.state", fixed: { id: k.id }, state: k.state, log: k.state_log, label: `lock ${k.id}` }),
+      arr(k.history).length ? h("span", { class: "small faint" }, `${k.history.length} earlier ${k.history.length === 1 ? "wording" : "wordings"}`) : null));
+}
+
+function paintFiles(host, path, list) {
+  const L = live;
+  clear(host);
+  if (!Array.isArray(list)) return host.appendChild(h("p", { class: "red small" }, list && list.error ? list.error : "The files could not be listed."));
+  if (!list.length) return host.appendChild(h("div", { class: "small faint" }, "No files in this version."));
+  const limit = L.showAll.has(path) ? list.length : SHOW_FIRST;
+  host.appendChild(fileGrid(list.slice(0, limit), { project: L.project, discuss: discussFile }));
+  if (list.length > limit) host.appendChild(button(`Show all ${list.length}`, { small: true, onClick: () => { L.showAll.add(path); paintFiles(host, path, list); } }));
+  return null;
+}
+
+function fillFiles(host, version) {
+  const f = version && version.file;
+  clear(host);
+  if (!f || !f.exists) return host.appendChild(h("div", { class: "small faint" }, "This version's files are not on disk."));
+  if (f.kind !== "folder") return host.appendChild(fileGrid([f], { project: live.project, discuss: discussFile }));
+  const have = live.resolved.get(f.path);
+  if (have !== undefined) return paintFiles(host, f.path, have);
+  host.appendChild(h("div", { class: "muted small" }, spinner(), " Reading the folder..."));
+  loadFiles(f.path).then((list) => { if (host.isConnected) paintFiles(host, f.path, list); });
+  return null;
+}
+
+function lookVersions(sc) {
+  const L = live;
+  const block = sc.refs || { current: null, versions: [] };
+  const versions = block.versions || [];
+  const host = h("div", { class: "lib-look", dataset: { item: `rung:${sc.id}/refs` } });
+  const draw = (focusV) => {
+    clear(host);
+    const head = h("div", { class: "row wrap" }, h("span", { class: "lib-look-title" }, sc.name || sc.id), h("span", { class: "mono small faint" }, sc.id));
+    if (!versions.length) return add(host, head, h("div", { class: "small faint" }, "No look references yet."));
+    const vChosen = chosenFor(L, sc.id, block);
+    const version = versions.find((x) => x.v === vChosen);
+    const ordered = [...versions.filter((x) => x.v === block.current), ...versions.filter((x) => x.v !== block.current).reverse()];
+    const filesHost = h("div", { class: "lib-files" });
+    add(host,
+      head,
+      h("div", { class: "lib-chips", attrs: { role: "group", "aria-label": `${sc.id} look reference versions` } }, ordered.map((x) =>
+        h("button", {
+          class: `lib-vchip${x.v === vChosen ? " on" : ""}`, type: "button", dataset: { v: x.v }, attrs: { "aria-pressed": x.v === vChosen ? "true" : "false" },
+          on: { click: () => { L.chosen.set(sc.id, x.v); draw(x.v); } },
+        }, x.v, pill(x.verdict || "none", x.verdict === "pending" ? "waiting on you" : x.verdict || "no verdict"), x.v === block.current ? h("span", { class: "faint small" }, "current") : null))),
+      version.note ? h("div", { class: "small muted lib-note" }, version.note) : null,
+      filesHost);
+    fillFiles(filesHost, version);
+    if (focusV) {
+      const chip = [...host.querySelectorAll(".lib-vchip")].find((b) => b.dataset.v === focusV);
+      if (chip) chip.focus();
+    }
+    return null;
+  };
+  draw();
+  return host;
+}
+
+function locksSection(d) {
+  const locks = arr(d.assets.locks).slice().sort((a, b) => LOCK_ORDER.indexOf(a.kind) - LOCK_ORDER.indexOf(b.kind) || String(a.id).localeCompare(String(b.id)));
+  const scenes = arr(d.refs.scenes);
+  return h("div", { class: "section", dataset: { item: "section:locks" } },
+    sectionHead("Look and locks", locks.length, button("Add a lock", { small: true, onClick: () => openLockForm(formCtx(), null) })),
+    h("p", { class: "small muted as-lede" }, "A lock is exact words that every prompt it applies to should carry: the lens for the whole world, a place's light, a cast member's voice and behaviour. A locked lock missing from a job's prompt shows as a notice on that job; it never stops a run."),
+    locks.length ? h("div", { class: "as-list" }, locks.map(lockRow)) : emptyState("No locks yet."),
+    scenes.length ? h("h3", { class: "as-sub as-gap" }, "Look references by scene") : null,
+    scenes.length ? h("div", { class: "col" }, scenes.map(lookVersions)) : null);
+}
+
+// ----------------------------------------------------------------------------- voices and sound
+function voicesSection(d) {
+  const voices = arr(d.assets.voices);
+  const sounds = arr(d.assets.library).filter((e) => !e.wanted && e.kind === "audio");
+  return h("div", { class: "section", dataset: { item: "section:voices" } },
+    sectionHead("Voices and sound", voices.length),
+    voices.length
+      ? h("div", { class: "as-list" }, voices.map((v) => h("div", { class: "as-item as-voice", dataset: { item: `voice:${v.name}` } },
+          h("span", { class: "card-title" }, v.name),
+          h("span", {}, v.voice_name || v.voice_id ? [v.voice_name || "", v.voice_id ? h("span", { class: "mono faint" }, ` ${v.voice_id}`) : null] : h("span", { class: "faint" }, "no voice chosen")),
+          v.voice && v.voice.exists && v.voice.url
+            ? h("audio", { src: v.voice.url, controls: true, preload: "none", attrs: { "aria-label": `${v.name}'s voice clip` } })
+            : h("span", { class: "small faint" }, "no voice clip"),
+          h("span", { class: "small muted" }, `cast member ${v.state || "draft"}`),
+          arr(v.locks).length ? h("span", { class: "small" }, "locks ", lockLinks(v.locks)) : h("span", { class: "small faint" }, "no locks"),
+          button("Edit", { small: true, kind: "small ghost", title: `Edit ${v.name}'s voice`, onClick: () => openCastForm(formCtx(), v.name) }),
+          discussButton(live.ctx, `cast:${v.name}`, v.name))))
+      : emptyState("No cast, so no voices yet."),
+    sounds.length ? h("h3", { class: "as-sub as-gap" }, "Sound references") : null,
+    sounds.length ? h("div", { class: "as-libgrid" }, sounds.map(libraryRow)) : null,
+    h("p", { class: "small faint as-gap" }, "Each line's sound and the sound under the film are laid on Cut. ", h("a", { href: href("cut") }, "Open Cut")));
+}
+
+// ----------------------------------------------------------------------------- guides
+function rungCell(g, rung) {
+  const r = g.rungs && g.rungs[rung];
+  const name = rung === "previs" ? "pre-vis" : rung;
+  if (!r || !r.needed) return h("div", { class: "small faint" }, `no ${name} on a ${g.track} track`);
+  const c = r.current;
+  const file = c && c.file;
+  return h("div", { class: "as-rung", dataset: { item: `rung:${g.scene}/${rung}` } },
+    h("div", { class: "row wrap" },
+      h("span", { class: "card-title" }, r.own_job || name),
+      c ? pill(c.verdict || "none", `${c.v} ${c.verdict === "pending" ? "waiting on you" : c.verdict || "no verdict"}`) : h("span", { class: "red small" }, "no version yet"),
+      h("span", { class: "small faint" }, `${r.versions} ${r.versions === 1 ? "version" : "versions"}`)),
+    c && c.date ? h("div", { class: "small faint" }, fmt.date(c.date)) : null,
+    file && file.exists ? button(`Watch ${c.v}`, { small: true, onClick: () => openFile(file, live.project) }) : null);
+}
+
+function guidesSection(d) {
+  const guides = arr(d.assets.guides);
+  return h("div", { class: "section", dataset: { item: "section:guides" } },
+    sectionHead("Guides", guides.length),
+    h("p", { class: "small muted as-lede" }, "Each scene's pre-vis and blockout, by its track: each is its own job with its own versions. A guide is moving blocks and a moving camera. A draft can run with no guide."),
+    guides.length
+      ? h("div", { class: "as-list" }, guides.map((g) => h("div", { class: "as-item as-guide" },
+          h("div", {}, h("div", { class: "card-title" }, g.name || g.scene), h("div", { class: "small faint" }, `${g.scene} · ${g.track} track`)),
+          rungCell(g, "previs"),
+          rungCell(g, "blockout"))))
+      : emptyState("No scenes yet."));
+}
+
+// ----------------------------------------------------------------------------- wanted
+/** The cast sheets and place plates to attach when making a wanted picture by hand, from the model. */
+function attachList(e, model) {
+  if (!model) return [];
+  const out = [];
+  for (const n of arr(e.cast)) {
+    const c = arr(model.cast).find((x) => x.name === n);
+    if (c && c.sheet_file && c.sheet_file.exists) out.push({ what: `${n}'s sheet`, file: c.sheet_file });
+  }
+  for (const n of arr(e.locations)) {
+    const l = arr(model.locations).find((x) => x.name === n);
+    if (l && l.plate_file && l.plate_file.exists) out.push({ what: `${n}'s plate`, file: l.plate_file });
+  }
+  return out;
+}
+
+/**
+ * Copy the wanted entry's prompt. A refusal (no clipboard, permission denied) is said in a plain line beside the
+ * button, and the prompt is selected so it can be copied by hand.
+ */
+async function copyPrompt(e, btn) {
+  const row = btn.parentElement;
+  const said = row.querySelector(".as-copy-said");
+  if (said) said.remove();
+  try {
+    await navigator.clipboard.writeText(e.prompt || "");
+    btn.textContent = "Copied";
+    setTimeout(() => { if (btn.isConnected) btn.textContent = "Copy prompt"; }, 1600);
+  } catch {
+    row.appendChild(h("span", { class: "small amber as-copy-said", attrs: { role: "status" } }, "The browser would not copy. The prompt is selected: copy it by hand."));
+    const pre = row.parentElement && row.parentElement.querySelector(".as-prompt");
+    if (pre) {
+      const range = document.createRange();
+      range.selectNodeContents(pre);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  }
+}
+
+/** Fill a wanted entry: upload the file into the inbox, then ref.fill with where it was made and the generations it took. */
+async function fillWanted(e, file, surface, uses, out) {
+  const L = live;
+  if (!L || !file) return;
+  if (L.uploading) {
+    toast("An upload is still running.", "info");
+    return;
+  }
+  const usesText = uses.value.trim();
+  clear(out);
+  if (usesText && !/^\d+$/.test(usesText)) {
+    add(out, h("div", { class: "hint red", attrs: { role: "alert" } }, "Generations is a whole number."));
+    return;
+  }
+  L.uploading = true;
+  add(out, h("div", { class: "small muted" }, spinner(), ` Sending ${file.name}...`));
+  let path = null;
+  try {
+    const r = await api.upload(L.project, file);
+    path = r && r.file && r.file.path;
+  } catch (err) {
+    L.uploading = false;
+    add(clear(out), h("div", { class: "hint red", attrs: { role: "alert" } }, errorText(err)));
+    release();
+    return;
+  }
+  const body = { op: "ref.fill", id: e.id, file: path };
+  if (surface.value.trim()) body.surface = surface.value.trim();
+  if (usesText) body.uses = Number(usesText);
+  clear(out);
+  const res = await runOp(L.project, body, { host: out, model: L.data.model });
+  L.uploading = false;
+  if (live !== L) return;
+  if (!res) {
+    release();
+    return;
+  }
+  toast(`${e.id} is filled.`, "ok");
+  L.ctx.refreshProject().catch(() => {});
+  await refresh(true);
+}
+
+function wantedRow(e, model) {
+  const L = live;
+  const attach = attachList(e, model);
+  const copyBtn = button("Copy prompt", { small: true, disabled: !e.prompt, onClick: (ev) => copyPrompt(e, ev.currentTarget) });
+  const surface = h("input", { class: "input", type: "text", placeholder: e.route === "nano-banana-3" ? "Gemini app" : "" });
+  const uses = h("input", { class: "input narrow", type: "number", min: "0", step: "1" });
+  const out = h("div", { class: "fm-out" });
+  const input = h("input", {
+    type: "file", accept: ACCEPT_BY_KIND[e.kind] || ACCEPT, class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
+    on: { change: () => { const f = input.files[0]; input.value = ""; fillWanted(e, f, surface, uses, out); } },
+  });
+  const drop = h("div", {
+    class: "lib-drop as-drop",
+    on: {
+      dragenter: (ev) => { ev.preventDefault(); drop.classList.add("over"); },
+      dragover: (ev) => { ev.preventDefault(); drop.classList.add("over"); },
+      dragleave: () => drop.classList.remove("over"),
+      drop: (ev) => { ev.preventDefault(); drop.classList.remove("over"); fillWanted(e, ev.dataTransfer.files[0], surface, uses, out); },
+    },
+  }, h("span", { class: "muted small" }, `Drop the ${e.kind} here`), button("Choose the file", { small: true, onClick: () => input.click() }), input);
+  return h("div", { class: "as-item", dataset: { item: `library:${e.id}` } },
+    h("div", { class: "row wrap as-item-head" },
+      h("span", { class: "mono" }, e.id),
+      h("span", { class: "as-kind" }, `wanted ${e.kind}`),
+      h("span", { class: "card-title" }, e.about || ""),
+      h("span", { class: "spacer" }),
+      button("Edit", { small: true, kind: "small ghost", title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
+      discussButton(L.ctx, `library:${e.id}`, `wanted ${e.id}`)),
+    facts([
+      ["route", e.route ? ROUTE_WORDS[e.route] || e.route : h("span", { class: "faint" }, "not chosen")],
+      ["for", [arr(e.cast).join(", "), arr(e.locations).join(", "), arr(e.scenes).join(", ")].filter(Boolean).join("; ")],
+      ["tags", arr(e.tags).join(", ")],
+    ]),
+    e.prompt ? h("pre", { class: "as-prompt" }, e.prompt) : h("p", { class: "small faint" }, "No prompt written yet. Edit adds one."),
+    h("div", { class: "row wrap" }, copyBtn,
+      attach.length
+        ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)]))
+        : e.route === "nano-banana-3" ? h("span", { class: "small faint" }, "Nothing to attach: it names no cast member or place with a picture.") : null),
+    h("div", { class: "as-fill" }, field("Made on", surface), field("Generations it took", uses), drop),
+    out);
+}
+
+function wantedSection(d) {
+  const wanted = arr(d.assets.library).filter((e) => e.wanted);
+  return h("div", { class: "section", dataset: { item: "section:wanted" } },
+    sectionHead("Wanted", wanted.length, button("Add a wanted asset", { small: true, onClick: () => openWantedAdd(formCtx()) })),
+    h("p", { class: "small muted as-lede" }, "A picture or file the shots need that does not exist yet: its prompt and how it will be made. Nano Banana 3 pictures are made by hand in Google's own app; drop the result back here."),
+    wanted.length ? h("div", { class: "as-list" }, wanted.map((e) => wantedRow(e, d.model))) : emptyState("Nothing is wanted."));
+}
+
+// ----------------------------------------------------------------------------- library
+function libraryRow(e) {
+  const L = live;
+  const file = e.file || { exists: false, kind: e.kind, name: e.path || e.id, path: e.path };
+  const reports = reportsBlock(L.ctx, `library:${e.id}`);
+  return h("div", { class: "as-lib", dataset: { item: `library:${e.id}` } },
+    e.kind === "audio" && file.url
+      ? h("div", { class: "thumb placeholder lib-audiobox" }, h("audio", { src: file.url, controls: true, preload: "none", attrs: { "aria-label": `${e.id}, ${file.name}` } }))
+      : mediaThumb(file, { onClick: file.exists ? () => openFile(file, L.project, undefined, { discuss: discussFile }) : undefined }),
+    h("div", { class: "as-lib-body" },
+      h("div", { class: "row" },
+        h("span", { class: "mono small" }, e.id),
+        h("span", { class: "card-title truncate", title: e.path || "" }, file.name),
+        h("span", { class: "spacer" }),
+        button("Edit", { small: true, kind: "small ghost", title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
+        discussButton(L.ctx, `library:${e.id}`, `Library ${e.id}`)),
+      e.about ? h("div", { class: "small" }, e.about) : h("div", { class: "small faint" }, "nothing written about it yet"),
+      facts([["tags", arr(e.tags).join(", ")], ["cast", arr(e.cast).join(", ")], ["places", arr(e.locations).join(", ")], ["scenes", arr(e.scenes).join(", ")],
+        ["used by", arr(e.used_by).join(", ")], ["route", e.route ? ROUTE_WORDS[e.route] || e.route : ""], ["made on", e.surface],
+        ["generations", e.uses === null || e.uses === undefined ? "" : String(e.uses)]]),
+      stateControl({ op: "ref.state", fixed: { id: e.id }, state: e.state, log: e.state_log, label: e.id }),
+      file.url && (e.kind === "image" || e.kind === "video") ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `library:${e.id}`, `Library ${e.id}`, { arc: e.kind === "video" })) : null,
+      reports.el));
+}
+
+function librarySection(d) {
+  const lib = arr(d.assets.library).filter((e) => !e.wanted && e.kind !== "audio");
+  return h("div", { class: "section", dataset: { item: "section:library" } },
+    sectionHead("Library", lib.length),
+    lib.length ? h("div", { class: "as-libgrid" }, lib.map(libraryRow)) : emptyState("The library is empty. Add to library on an inbox file below gives it an id, tags and words."));
+}
+
+// ----------------------------------------------------------------------------- inbox
+function entryNode(e) {
+  const label = h("span", { class: "small" });
+  const bar = h("span", { style: { width: "0%" } });
+  const meter = h("div", { class: "meter lib-upmeter" }, bar);
+  const node = h("div", { class: "lib-upline" }, h("span", { class: "mono small truncate", title: e.name }, e.name), label, meter);
+  e.paint = () => {
+    label.textContent = e.state === "waiting" ? "waiting" : e.state === "sending" ? `sending ${Math.round(e.fraction * 100)}%` : e.state === "done" ? "uploaded" : e.message || "failed";
+    label.className = `small ${e.state === "failed" ? "red" : e.state === "done" ? "" : "muted"}`;
+    bar.style.width = `${Math.round(e.fraction * 100)}%`;
+    meter.className = `meter lib-upmeter${e.state === "failed" ? " over" : ""}`;
+  };
+  e.paint();
+  return node;
+}
+
+function paintReport(host) {
+  clear(host);
+  for (const e of live.report) host.appendChild(entryNode(e));
+}
+
+async function uploadAll(files) {
+  const L = live;
+  if (!L || !files.length) return;
+  if (L.uploading) {
+    toast("An upload is still running.", "info");
+    return;
+  }
+  L.uploading = true;
+  L.report = files.map((f) => ({ name: f.name, state: "waiting", fraction: 0, message: "" }));
+  if (L.reportHost) paintReport(L.reportHost);
+  for (let i = 0; i < files.length; i++) {
+    const e = L.report[i];
+    e.state = "sending";
+    e.paint();
+    try {
+      await api.upload(L.project, files[i], (fraction) => { e.fraction = fraction; e.paint(); });
+      e.state = "done";
+      e.fraction = 1;
+    } catch (err) {
+      e.state = "failed";
+      e.message = errorText(err);
+    }
+    e.paint();
+  }
+  L.uploading = false;
+  if (live !== L) return;
+  try {
+    await refresh(true);
+  } catch (err) {
+    toast(errorText(err), "error");
+  }
+}
+
+function inboxCard(f, files, refs) {
+  const L = live;
+  const roles = ROLES.filter((r) => r.fileKind === f.kind);
+  return h("div", { class: "card lib-inbox-card" },
+    f.kind === "audio" && f.url
+      ? h("div", { class: "thumb placeholder lib-audiobox" }, h("audio", { src: f.url, controls: true, preload: "none", attrs: { "aria-label": f.name } }))
+      : mediaThumb(f, { onClick: f.exists ? () => openFile(f, L.project, files, { discuss: discussFile }) : undefined }),
+    h("div", { class: "thumb-caption", title: f.path }, f.name),
+    h("div", { class: "small faint" }, [f.kind, fmt.bytes(f.bytes)].filter(Boolean).join(" · ")),
+    h("div", { class: "row wrap" },
+      roles.length ? button("Use as...", { small: true, onClick: () => useAs(f, roles, refs) }) : h("span", { class: "small faint" }, "view only"),
+      f.exists ? button("Add to library", { small: true, onClick: () => openLibraryAdd(formCtx(), f) }) : null,
+      discussFile(f)));
+}
+
+function useAs(file, roles, refs) {
+  const L = live;
+  const project = L.project;
+  L.modals += 1;
+  const listId = `lib-names-${++L.seq}`;
+  const role = h("select", { class: "select" }, h("option", { value: "" }, "Choose..."), roles.map((r) => h("option", { value: r.id }, r.label)));
+  const list = h("datalist", { attrs: { id: listId } });
+  const name = h("input", { class: "input", type: "text", autocomplete: "off", id: `${listId}-name`, attrs: { list: listId } });
+  const nameLabel = h("label", { htmlFor: `${listId}-name` }, "Name");
+  const info = h("div", { class: "hint" });
+  const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
+  const chosenRole = () => roles.find((r) => r.id === role.value) || null;
+  let m = null;
+  const sync = () => {
+    const r = chosenRole();
+    if (m) m.buttons[1].disabled = !(r && name.value.trim());
+    nameLabel.textContent = r ? `${r.who}'s name` : "Name";
+    const pool = r ? arr(r.pool === "cast" ? refs.cast : refs.locations) : [];
+    clear(list);
+    for (const p of pool) list.appendChild(h("option", { value: p.name }));
+    const match = r && pool.find((p) => p.name.toLowerCase() === name.value.trim().toLowerCase());
+    info.textContent = !r ? "Pick a name from the list or type a new one."
+      : match && r.has(match) ? `${match.name} already has a ${r.label.toLowerCase()}.`
+      : match ? `${match.name} is already listed.` : "Pick a name from the list or type a new one.";
+  };
+  role.addEventListener("change", sync);
+  name.addEventListener("input", sync);
+  let busy = false;
+  const confirm = async () => {
+    if (busy) return;
+    const r = chosenRole();
+    const nm = name.value.trim();
+    problem.textContent = "";
+    if (!r) {
+      problem.textContent = "Choose what this file is for.";
+      return;
+    }
+    if (!nm) {
+      problem.textContent = `Give the ${r.who.toLowerCase()}'s name.`;
+      return;
+    }
+    busy = true;
+    try {
+      await r.send(project, nm, file.path);
+    } catch (e) {
+      problem.textContent = errorText(e);
+      busy = false;
+      return;
+    }
+    m.close();
+    toast(`${nm}: ${r.label.toLowerCase()} set.`, "ok");
+    if (live !== L) return;
+    try {
+      await L.ctx.refreshProject();
+      await refresh(true);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  m = modal({
+    title: `Use ${file.name}`,
+    body: [
+      h("div", { class: "small muted" }, [file.kind, fmt.bytes(file.bytes)].filter(Boolean).join(" · ")),
+      field("What is it for?", role),
+      h("div", { class: "field" }, nameLabel, name, list, info),
+      problem,
+    ],
+    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Use it", kind: "primary", onClick: () => confirm() }],
+    onClose: () => { L.modals -= 1; release(); },
+  });
+  sync();
+  name.addEventListener("keydown", (e) => { if (e.key === "Enter") confirm(); });
+}
+
+function inboxSection(refs) {
+  const L = live;
+  const files = refs.inbox || [];
+  const input = h("input", {
+    type: "file", multiple: true, accept: ACCEPT, class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
+    on: { change: () => { const picked = [...input.files]; input.value = ""; uploadAll(picked); } },
+  });
+  const drop = h("div", {
+    class: "lib-drop",
+    on: {
+      dragenter: (e) => { e.preventDefault(); drop.classList.add("over"); },
+      dragover: (e) => { e.preventDefault(); drop.classList.add("over"); },
+      dragleave: () => drop.classList.remove("over"),
+      drop: (e) => { e.preventDefault(); drop.classList.remove("over"); uploadAll([...e.dataTransfer.files]); },
+    },
+  }, h("span", { class: "muted" }, "Drop pictures, video or audio here"), button("Choose files", { onClick: () => input.click() }), input);
+  const reportHost = h("div", { class: "lib-report" });
+  L.reportHost = reportHost;
+  paintReport(reportHost);
+  const dismiss = L.report.length && !L.uploading
+    ? button("Clear this list", { kind: "ghost", small: true, onClick: () => { L.report = []; paintReport(reportHost); dismiss.remove(); } })
+    : null;
+  return section("Inbox", { count: files.length },
+    drop, reportHost, dismiss,
+    files.length ? h("div", { class: "grid thumbs lib-inbox" }, files.map((f) => inboxCard(f, files, refs))) : emptyState("The inbox is empty. Drop files above to add them."));
+}
+
+// ----------------------------------------------------------------------------- page
+function buildPage(d) {
+  const L = live;
+  const a = d.assets;
+  const cast = arr(a.cast);
+  const places = arr(a.places);
+  const sheets = cast.map((c) => c.sheet).filter(Boolean);
+  const plates = places.map((l) => l.plate).filter(Boolean);
+  const loose = d.refs.loose || [];
+  return h("div", { class: "as-page" },
+    readinessSection(d),
+    h("div", { class: "section", dataset: { item: "section:cast" } },
+      sectionHead("Cast", cast.length, [
+        cast.some((c) => !c.sheet) ? routineButton(L.ctx, "cast-sheets", "Run the routine: cast sheets") : null,
+        button("Add a cast member", { small: true, onClick: () => openCastForm(formCtx(), null) })]),
+      cast.length ? h("div", { class: "grid lib-refgrid" }, cast.map((c) => castCard(c, sheets))) : emptyState("No cast yet. Put a character sheet in the inbox below and use it as a cast sheet.")),
+    h("div", { class: "section", dataset: { item: "section:places" } },
+      sectionHead("Places", places.length, button("Add a place", { small: true, onClick: () => openLocationForm(formCtx(), null) })),
+      places.length ? h("div", { class: "grid lib-refgrid" }, places.map((l) => placeCard(l, plates))) : emptyState("No places yet. Put a plate in the inbox below and use it as a place plate.")),
+    locksSection(d),
+    voicesSection(d),
+    guidesSection(d),
+    wantedSection(d),
+    librarySection(d),
+    inboxSection(d.refs),
+    loose.length
+      ? section("Loose files", { count: loose.length },
+          h("p", { class: "small muted lib-loose-note" }, "In the references folder, not named by any cast member, place or version."),
+          fileGrid(loose, { project: L.project, discuss: discussFile }))
+      : null);
+}
+
+export default {
+  async mount(el, ctx) {
+    const L = {
+      el, project: ctx.project, film: ctx.film || null, ctx, data: null, sig: "", chosen: new Map(), cache: new Map(), resolved: new Map(), showAll: new Set(),
+      uploading: false, modals: 0, deferred: false, deferForce: false, refreshing: false, again: false, againForce: false,
+      report: [], reportHost: null, seq: 0, marked: null,
+    };
+    live = L;
+    // a file dropped beside a drop zone would make the browser open it and leave the desk
+    const carriesFiles = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
+    L.dragGuard = (e) => { if (carriesFiles(e)) e.preventDefault(); };
+    document.addEventListener("dragover", L.dragGuard);
+    document.addEventListener("drop", L.dragGuard);
+    el.appendChild(h("div", { class: "muted" }, spinner(), " Reading the assets..."));
+    try {
+      await refresh(true);
+    } catch (e) {
+      if (live === L) clear(el).appendChild(h("div", { class: "banner red" }, errorText(e)));
+    }
+  },
+
+  async update(ctx) {
+    if (!live) return;
+    if (ctx.item !== live.ctx.item) live.marked = null;
+    live.ctx = ctx;
+    await refresh(false);
+  },
+
+  unmount() {
+    if (live && live.dragGuard) {
+      document.removeEventListener("dragover", live.dragGuard);
+      document.removeEventListener("drop", live.dragGuard);
+    }
+    live = null;
+  },
+};

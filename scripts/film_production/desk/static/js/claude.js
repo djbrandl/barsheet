@@ -1,4 +1,4 @@
-// Film Desk: the Claude panel in the right dock.
+// barsheet: the Claude panel in the right dock.
 // One thread is shown at a time: the general conversation ("project") or one item's discussion ("<kind>:<id>").
 // The server keeps every thread in the project and the session to resume; the page reads a thread's turns when it is
 // opened and after each turn, and keeps nothing in storage but the model choice. A turn that is still running for
@@ -24,7 +24,7 @@ const generalKey = (p) => (isPlat(p) ? PLATFORM_KEY : GENERAL);
 const NOTE_MAX = 300; // a ramify note's limit on the server
 const QUICK_PROMPTS = ["Where are we?", "What is the next step?"];
 // the one line of standing copy, in an empty conversation only
-const HINT_PROJECT = "Claude fills in the project and hands you the button for any run. It never starts one.";
+const HINT_PROJECT = "Claude fills in the world and its films and hands you the button for any run. It never starts one.";
 const HINT_PLATFORM = "Ask the platform specialist about the inbox, the capability list or a rule. It never starts a run.";
 const STICK_PX = 40;
 const MISSING = "Claude Code was not found on this PC.";
@@ -38,7 +38,7 @@ const MODES = [
   ["do", "Do", "May take the free steps."],
 ];
 const MODE_TAG = { ask: "Ask", review: "Review", revise: "Revise", do: "Do", apply: "Apply", decline: "Do not apply", ramify: "Ramifications" };
-const LEARN_ACTIONS = [["keep", "Keep for this project"], ["platform", "Send to the platform"], ["drop", "Drop"]];
+const LEARN_ACTIONS = [["keep", "Keep for this world"], ["platform", "Send to the platform"], ["drop", "Drop"]];
 const APPLY_TEXT = "Apply the proposed change.";
 
 function store(op, key, value) {
@@ -274,7 +274,7 @@ export function mountPanel(el, shell) {
   const newBtn = button("New", { kind: "small ghost", onClick: () => newConversation() });
   newBtn.setAttribute("aria-label", "New conversation");
   const noteBtn = button("Note a learning", { kind: "small ghost", onClick: () => { closeMore(); noteLearning(); } });
-  const routinesBtn = button("Routines", { kind: "small ghost", title: "Named procedures; one runs as a Do turn in the project conversation", onClick: () => { closeMore(); openRoutines((name) => runRoutineHere(name)); } });
+  const routinesBtn = button("Routines", { kind: "small ghost", title: "Named procedures; one runs as a Do turn in the world conversation", onClick: () => { closeMore(); openRoutines((name) => runRoutineHere(name)); } });
   routinesBtn.setAttribute("aria-haspopup", "dialog");
   noteBtn.setAttribute("aria-haspopup", "dialog");
   const slot = h("div", { class: "rev-cl-slot" }); // holds the current thread's message list
@@ -466,7 +466,7 @@ export function mountPanel(el, shell) {
     followLabel.hidden = plat;
     box.disabled = !found;
     box.title = found ? "" : MISSING;
-    box.placeholder = `${plat ? "Ask the platform specialist" : general ? "Ask Claude about this project" : `Ask Claude about ${t.label}`}  ( / to write here)`;
+    box.placeholder = `${plat ? "Ask the platform specialist" : general ? "Ask Claude about this world" : `Ask Claude about ${t.label}`}  ( / to write here)`;
     const r = runningT(t.project);
     sendBtn.textContent = r ? "Stop" : "Send";
     sendBtn.disabled = !found || !!(r && r.stopping);
@@ -474,7 +474,7 @@ export function mountPanel(el, shell) {
     busyLine.hidden = !otherRunning;
     busyName.textContent = otherRunning ? `Claude is answering in ${r.label}.` : "";
     newBtn.disabled = !found || busyHere || t.busy;
-    newBtn.title = !found ? MISSING : t.running ? "Claude is answering in this conversation." : busyHere ? BUSY_OTHER : "The next message starts a fresh session. Earlier turns stay in the project's file.";
+    newBtn.title = !found ? MISSING : t.running ? "Claude is answering in this conversation." : busyHere ? BUSY_OTHER : "The next message starts a fresh session. Earlier turns stay in the world's file.";
     quick.hidden = !general || plat;
     for (const b of quickBtns) {
       b.disabled = !found;
@@ -531,7 +531,7 @@ export function mountPanel(el, shell) {
     t.readNote = null;
     const earlier = Number(data.earlier) || 0;
     if (earlier > 0) {
-      t.msgs.appendChild(lineNode("quiet", `${plural(earlier, "earlier turn", "earlier turns")} before the last New conversation stay in the project's file.`));
+      t.msgs.appendChild(lineNode("quiet", `${plural(earlier, "earlier turn", "earlier turns")} before the last New conversation stay in the world's file.`));
     }
     const turns = Array.isArray(data.turns) ? data.turns.filter((x) => x && typeof x === "object") : [];
     // a live turn's own copy (not yet placed) belongs to the claude turn the read ends with: place it before drawing,
@@ -765,7 +765,7 @@ export function mountPanel(el, shell) {
     }
     if (affected) {
       sum.appendChild(h("div", { class: "small" }, `${plural(affected, "entry is", "entries are")} newly out of date. `,
-        h("a", { href: `#/p/${encodeURIComponent(t.project)}` }, "See it on Film")));
+        h("a", { href: `#/p/${encodeURIComponent(t.project)}/f` }, "See it on the strip")));
     } else if (affected === null && ev.changed) {
       sum.appendChild(h("div", { class: "small faint" }, "What is out of date could not be measured."));
     }

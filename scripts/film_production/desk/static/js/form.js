@@ -1,10 +1,11 @@
-// Film Desk: the shared field form. Every Save is one `POST set` op carrying only the fields the director changed; a
+// barsheet desk: the shared field form. Every Save is one `POST set` op carrying only the fields the director changed; a
 // refusal is shown beside the field it names (else under the Save); a re-read never replaces what was typed; beside
 // every Save sits "Review ramifications" (off by default, remembered in this browser; a dialog has one, in its footer). After a save the form shows the
 // tool's lines and what no longer agrees, each row a link to its item.
 
 import { api } from "./api.js";
 import { h, add, clear, button, field, errorText } from "./ui.js";
+import { stepHref } from "./nav.js";
 
 const RAMIFY_KEY = "film-desk.ramify";
 const enc = encodeURIComponent;
@@ -52,14 +53,6 @@ export function ramifyToggle() {
   };
 }
 
-// The changes saved with the wish to review them, newest first; part 2 starts the review turn from these.
-const CHANGES = [];
-
-/** The last saved change of an item that asked for a review of its ramifications, or null. */
-export function lastChange(item) {
-  return CHANGES.find((c) => c.item === item) || null;
-}
-
 // The shell's starter of a ramify turn (set by main.js): (change) -> "started" or a sentence saying why not.
 let ramifyStarter = null;
 
@@ -68,62 +61,89 @@ export function setRamifyStarter(fn) {
   ramifyStarter = typeof fn === "function" ? fn : null;
 }
 
-function remember(change) {
-  if (!change || typeof change.id !== "string") return;
-  CHANGES.unshift(change);
-  CHANGES.length = Math.min(CHANGES.length, 50);
+// ----------------------------------------------------------------------------- item links
+/** The film named by the open address (#/p/<world>/f/<film>/...), or null. */
+function addressFilm() {
+  const m = /^#\/p\/[^/]+\/f\/([^/]+)/.exec(location.hash || "");
+  try {
+    return m ? decodeURIComponent(m[1]) : null;
+  } catch {
+    return null;
+  }
 }
 
-// ----------------------------------------------------------------------------- item links
 /**
- * The screen of an item key (a thread key): `model` (GET model) places a shot or a library entry; without it a shot
- * opens its storyboard and an entry the references.
+ * The step and place of an item key (a thread key). `model` (GET model) says which film a scene, shot, job or take is
+ * in; a world item (cast, place, lock, library entry) opens on the film in the address.
  */
 export function itemHref(project, key, model) {
-  const base = `#/p/${enc(project)}`;
   const k = String(key || "");
   const i = k.indexOf(":");
   const kind = i < 0 ? k : k.slice(0, i);
   const id = i < 0 ? "" : k.slice(i + 1);
   const scenes = (model && model.scenes) || [];
+  const here = addressFilm() || ((model && model.films && model.films[0]) || {}).id || null;
+  const filmOf = (sc) => (sc && sc.film) || here;
+  const sceneById = (sid) => scenes.find((s) => s.sid === sid) || null;
+  const sceneOfJob = (jid) => scenes.find((s) => (s.jobs || []).some((j) => j.id === jid)) || null;
+  const to = (film, step, item) => stepHref(project, film, step, item);
   switch (kind) {
     case "story":
+      return to(here, "idea");
     case "script":
-      return `${base}/text`;
+    case "line":
+      return to(id ? filmOf(sceneById(id.split("/")[0])) : here, "script");
     case "scene":
-      return `${base}/story/${enc(id)}`;
+      return to(filmOf(sceneById(id)), "storyboard", id);
     case "rung": {
       const [sid, rung] = id.split("/");
-      return rung === "refs" || rung === "stills" ? `${base}/refs` : `${base}/story/${enc(sid)}`;
+      const film = filmOf(sceneById(sid));
+      return ["previs", "blockout", "refs"].includes(rung) ? to(film, "assets", k) : to(film, "storyboard", sid);
     }
     case "shot": {
       const sc = scenes.find((s) => (s.shots || []).some((x) => x.id === id));
-      return sc ? `${base}/story/${enc(sc.sid)}/${enc(id)}` : `${base}/story`;
+      return sc ? `${to(filmOf(sc), "storyboard", sc.sid)}/${enc(id)}` : to(here, "storyboard");
     }
     case "job":
-      return `${base}/takes/${enc(id)}`;
+      return to(filmOf(sceneOfJob(id)), "shots", id);
     case "take": {
       const [jid, n] = id.split("/");
-      return `${base}/takes/${enc(jid)}${n ? "/" + enc(n) : ""}`;
+      const href = to(filmOf(sceneOfJob(jid)), "pick", jid);
+      return n ? `${href}/${enc(n)}` : href;
     }
     case "timeline":
-      return `${base}/timeline/${enc(id)}`;
-    case "audio":
-      return `${base}/timeline/${enc(id.split("/")[0])}`;
+    case "audio": {
+      const sid = id.split("/")[0];
+      return to(filmOf(sceneById(sid)), "cut", sid);
+    }
     case "cast":
-    case "location":
-    case "ref":
     case "library":
-      return `${base}/refs`;
+    case "lock":
+      return to(here, "assets", k);
+    case "location":
+      return to(here, "assets", `place:${id}`);
+    case "ref":
+      return to(here, "assets");
+    case "film": {
+      // film:<fid>, film:<fid>/story, film:<fid>/script
+      const [fid, part] = id.split("/");
+      return to(fid || here, part === "story" ? "idea" : part === "script" ? "script" : "film");
+    }
     default:
-      return base;
+      return to(here, "film");
   }
 }
 
 /** Words for an item key, from the model when it can name it. */
 export function itemLabel(key, model) {
   const k = String(key || "");
-  if (k === "project") return "the project";
+  if (k === "project") return "the world";
+  if (k.startsWith("film:")) {
+    const [fid, part] = k.slice(5).split("/");
+    const f = ((model && model.films) || []).find((x) => x.id === fid);
+    const name = f && f.title ? `the film ${f.title}` : `film ${fid}`;
+    return part === "story" ? `${name}: its idea` : part === "script" ? `${name}: its script` : name;
+  }
   if (k.startsWith("library:") && model) {
     const e = (model.library || []).find((x) => `library:${x.id}` === k);
     if (e) return `${e.id} (${e.path})`;
@@ -157,20 +177,36 @@ export function resultView(project, res, model) {
       : affectedList(project, affected, model, "What no longer agrees"));
 }
 
-/** The mechanical list of what no longer agrees, with a count in its label. */
+// What no longer agrees, by the kind fp gives it, in words.
+const AFFECTED_WORDS = {
+  "stale-take": "made from older inputs",
+  "stale-package": "package out of date",
+  "changed-file": "file changed",
+  length: "lengths disagree",
+  "older-than": "older than what it follows",
+  missing: "missing",
+};
+
+/** The mechanical list of what no longer agrees, with a count in its label. Each row names its item once. */
 export function affectedList(project, affected, model, title, onRamify, { rowLabel = "Review ramifications of this change" } = {}) {
   if (!affected.length) return h("div", { class: "small muted" }, `${title || "Out of date"}: nothing.`);
   return h("div", { class: "fm-affected" },
     title ? h("div", { class: "fm-sub" }, `${title} (${affected.length})`) : null,
-    h("ul", { class: "fm-afflist" }, affected.map((x) =>
-      h("li", {},
+    h("ul", { class: "fm-afflist" }, affected.map((x) => {
+      const href = itemHref(project, x.item, model);
+      const id = String(x.item || "").slice(String(x.item || "").indexOf(":") + 1);
+      // fp's sentence usually names the item already ("job j_a has takes and..."): then the sentence is the link
+      const named = !!id && String(x.text || "").includes(id);
+      return h("li", {},
         h("div", { class: "fm-aff-head" },
-          h("a", { class: "fm-aff-item", href: itemHref(project, x.item, model) }, itemLabel(x.item, model)),
-          x.kind ? h("span", { class: "pill stale" }, x.kind) : null,
+          named
+            ? h("a", { class: "fm-aff-item", href }, x.text)
+            : [h("a", { class: "fm-aff-item", href }, itemLabel(x.item, model)), x.text ? h("span", { class: "small" }, `: ${x.text}`) : null],
+          x.kind ? h("span", { class: "pill stale" }, AFFECTED_WORDS[x.kind] || x.kind.replace(/-/g, " ")) : null,
           h("span", { class: "spacer" }),
           onRamify ? button(rowLabel, { kind: "small ghost", onClick: () => onRamify(x) }) : null),
-        h("div", { class: "small" }, x.text || ""),
-        x.cause ? h("div", { class: "small faint" }, x.cause) : null))));
+        x.cause ? h("div", { class: "small faint" }, x.cause) : null);
+    })));
 }
 
 /**
@@ -185,7 +221,6 @@ export async function runOp(project, body, { host, ramify, model, place } = {}) 
     const res = await api.set(project, send);
     if (host) add(host, resultView(project, res, model));
     if (res && res.change && res.change.ramify) {
-      remember(res.change);
       // the box was ticked: Claude reviews the change in the changed item's discussion, in the dock
       const said = ramifyStarter ? ramifyStarter(res.change) : "The review could not be started from here.";
       if (host) add(host, h("div", { class: `small ${said === "started" ? "muted" : "amber"}` },
@@ -233,6 +268,7 @@ function toBody(spec, v) {
   switch (spec.kind) {
     case "int": {
       const t = v.trim();
+      if (t === "" && spec.clearable) return { value: "" };
       if (!/^-?\d+$/.test(t)) return { error: "Enter a whole number." };
       return { value: Number(t) };
     }
@@ -325,7 +361,7 @@ function buildControl(spec, onInput) {
 /**
  * fieldForm({project, op, fixed, fields, values, title, saveLabel, model, onSaved, extra})
  * fields: [{key, label, kind: text|area|int|num|select|bool|checks|list|range, options?, hint?, required?, rows?,
- *           boxText?, clearable?, empty?, says? (lower-case words a refusal names the field by)}]
+ *           boxText?, clearable? (int, num: empty clears), empty?, says? (lower-case words a refusal names the field by)}]
  * values: the server's values by key. `fixed`: the op's identifying args (sid, scene, id, name...).
  * Resolves nothing; returns {el, refresh(values), dirty(), focus()}.
  * A field marked `required` is always sent (an add); the rest only when changed.

@@ -140,7 +140,7 @@ def proj(tmp_path):
 # --------------------------------------------------------------------------- registry
 def test_registry_shape():
     assert set(targets.TARGETS) == {"seedance", "h3"}
-    assert targets.TARGETS["seedance"]["kind"] == "paid" and targets.TARGETS["seedance"]["needs_guide"] is True
+    assert targets.TARGETS["seedance"]["kind"] == "paid" and targets.TARGETS["seedance"]["needs_guide"] is False
     assert targets.TARGETS["h3"]["kind"] == "local" and targets.TARGETS["h3"]["needs_guide"] is False
     assert targets.TARGETS["h3"]["max_single_s"] == 15
     assert targets.TARGETS["h3"]["runner"] == "scripts/film_production/h3_run.py"
@@ -325,8 +325,21 @@ def test_v3_job_reads_with_safe_defaults(proj):
     assert problems == [] and pkg["job_json"]["by"] == "hand"
 
 
+def test_seedance_with_no_guide_video_compiles_at_the_runners_no_video_price(proj):
+    """A job with no guide (no clip, no guide ref) is a valid Seedance job: no video goes in job.json, the price is
+    the runner's no-video rule (output seconds at the no-video rate), and the package's guide is None."""
+    add_job(proj, "j1", target="seedance", route="fal-seedance", h3=None, clip=False, refs=[("r002", "character")])
+    pkg, problems = comp(proj, "j1")
+    assert problems == [] and pkg["guide"] is None
+    spec = pkg["job_json"]["spec"]
+    assert spec["inputs"]["reference_videos"] == []
+    assert spec["price"]["billed_seconds"] == 5 and spec["price"]["rate_per_s"] == targets.SEEDANCE_RATE_720P_NO_VIDEO
+    assert spec["price"]["usd"] == round(5 * 0.4730, 2)
+    paths, problems = wp(proj, "j1")
+    assert problems == [] and (proj / "jobs/j1/job.json").is_file()
+
+
 @pytest.mark.parametrize("kw, text", [
-    (dict(clip=False), "seedance needs a guide video: this job has none"),
     (dict(refs=[("r002", "character"), ("r001", "first")]), "role first is an H3 role; seedance does not take it"),
     (dict(duration=3.5), "a whole number of seconds from 4 to 30"),
     (dict(duration=31), "a whole number of seconds from 4 to 30"),

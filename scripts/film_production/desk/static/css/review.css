@@ -1,13 +1,13 @@
-/* Film Desk: the Takes view and the Claude panel (rev-*). Tokens come from base.css; colour is only for state. */
+/* barsheet desk: the Shots and Pick steps and the Claude panel (rev-*). Tokens come from base.css; colour is only for state. */
 
 [hidden] { display: none !important; }
 
-/* ---------------------------------------------------------------- takes: layout */
+/* ---------------------------------------------------------------- shots and pick: layout */
 .rev-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 24px; align-items: start; }
 .rev-detail { min-width: 0; }
 .rev-sub { font-size: 14px; font-weight: 600; color: var(--text); }
 
-/* ---------------------------------------------------------------- takes: job list */
+/* ---------------------------------------------------------------- shots and pick: job list */
 .rev-list { position: sticky; top: 0; max-height: calc(100vh - 200px); overflow-y: auto; padding-right: 4px; }
 .rev-scene { margin-bottom: 18px; }
 .rev-scene-name { font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 8px 4px; }
@@ -24,7 +24,7 @@
 .rev-fold > summary { cursor: pointer; padding: 4px 8px; font-size: 12px; color: var(--faint); }
 .rev-fold > summary:hover { color: var(--muted); }
 
-/* ---------------------------------------------------------------- takes: job header */
+/* ---------------------------------------------------------------- shots and pick: job header */
 .rev-head { margin-bottom: 28px; padding-bottom: 20px; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 14px; }
 .rev-job-title { font-size: 20px; font-weight: 600; font-family: var(--mono); }
 .rev-facts { display: flex; flex-direction: column; gap: 8px; }
@@ -37,6 +37,20 @@
 .rev-line.amber { color: var(--amber); }
 .rev-line.muted { color: var(--muted); }
 .rev-check-out:empty { display: none; }
+.rev-notices { display: flex; flex-direction: column; gap: 4px; }
+.rev-list-note { padding: 0 8px; margin-bottom: 14px; }
+.rev-list-note a { text-decoration: underline; }
+.rev-locks { display: flex; flex-direction: column; }
+.rev-lockrow { gap: 4px 14px; padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.rev-lockrow a:hover { text-decoration: underline; }
+
+/* ---------------------------------------------------------------- pick: a rejection's symptoms and where they send the work */
+.rev-symptoms { display: flex; flex-direction: column; border-top: 1px solid var(--line-soft); }
+.rev-symptom { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line-soft); cursor: pointer; }
+.rev-symptom > span { display: flex; flex-direction: column; gap: 1px; }
+.rev-route { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.rev-routelist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rev-routelist li { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line-soft); }
 
 /* ---------------------------------------------------------------- takes: a new take (the paid path) */
 .rev-new { display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line-soft); }

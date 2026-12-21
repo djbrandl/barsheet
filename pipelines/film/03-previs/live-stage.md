@@ -5,7 +5,7 @@ file edit plus a full run. The stage is the fast loop inside the pre-vis step: a
 Blender, one shot re-directed in a tenth of a second, looked at, checked, and saved as a **layer**. The next run reads
 the layer and builds exactly what the stage showed.
 
-It is a tool inside film-production step 3 (pre-vis), not a rung. Nothing here is registered in the ledger; the
+It is a tool inside film-production Assets (pre-vis), not a rung. Nothing here is registered in the ledger; the
 version the next run makes is.
 
 ## Stance

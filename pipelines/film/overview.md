@@ -5,29 +5,30 @@ ONE step the director is on, ends the turn with the artefact and one question, a
 It never calls a step done without an approved version in the ledger, never pushes a declined alternative, and never
 calls a still, a take, a pre-vis or a blockout good or bad.
 
-The process is the director's own, 2026-11-02: "I want to think of a premise, generate some inspiration images, do a
-pre-vis, lock my character sheets, location sheets, and send it off to seedance with a prompt." Those six steps ARE the
-process. Beats, plan, blockout, look refs, the review site and the runners are tools used inside a step, never a stage
-in the director's vocabulary.
+The process is the director's own, 2026-12-21: "I have an idea, I chat it out and generate a script. From here, we
+storyboard. Define the required assets needed for references. This may be images, this may be audio, this may be
+blockout. Some of those assets might be a separate workflow/task entirely to get right. After we have our assets and
+scripts we need to start refining the prompt, doing drafts." With the picking of takes and the cut, those are the seven
+steps. Beats, plan, stills, pre-vis, blockout, look refs, the review site and the runners are tools used inside a step.
 
-Read next: `pipelines/film/rules.md`, then the one stage folder `fp next` names (its `CONTEXT.md` says what to load).
-The ledger: `pipelines/film/references/ledger.md`; every command: `pipelines/film/references/ledger-commands.md`.
-Tool: `python scripts/film_production/fp.py <cmd> <project> ...`. It touches no GPU, network or money.
+A **world** is one project folder and its one ledger: the cast, the places, the look, the locks, the reference library,
+the song, the learnings and the money. A **film** is one script inside a world, with its own idea, scenes, shots, takes
+and cut (`fp film`). A world starts with one film; a second script is a second film, never a second world.
 
-## The six steps
-| # | Step (the director's name) | What is inside it | Ledger rung(s) | Gate (director) |
-|---|---|---|---|---|
-| 1 | premise | the story, then cinematic-director stage 1 (purpose card + numbered beats) and stage 2 (Director's Plan: shot table, floor plan, runtime, track) | `beats`, `plan` | beats approved, then plan approved with its track |
-| 2 | inspiration images | shot stills and boards from the plan, Krea 2 recipes rendered with `render_recipes.py`, iterated WITH the director one note at a time; the location look is decided here, and each location gets ONE golden set image (its canon; `pipelines/film/references/location-phase.md`) | `stills` (a version folder) | stills folder approved |
-| 3 | pre-vis | blender-previs built FROM the approved stills (set built from each location's golden set image: the stage the characters are placed and animated on; block figures, camera moves), then blender-blockout (the animated guide clip) | `previs`, `blockout` | previs approved, then blockout approved |
-| 4 | character sheets locked | every cast member in the scene: one single full-body figure on white with a cast shadow per image; another view or state of the same character is another image, never a panel (a multi-panel generation cut apart into single figures before sending is allowed, ruling 2026-10-28) | `refs` (with 5) | with 5 |
-| 5 | location sheets locked | one plate per shot camera, empty of people and creatures, painted from the approved blockout with `krea/krea2_blockout_plate.json` (`pipelines/film/05-location-sheets/plate-workflow.md`); set masses conformed to the plates where they disagree, cameras and animation locked (a blockout version, re-approved); each plate is its own image, never combined | `refs` (4 and 5 are one refs version folder) | refs approved |
-| 6 | seedance prompt | seedance-prompt-writing from the blockout hand-off sheet + the locked sheets; then the take, on the director's go-word | `prompt`, `draft`, `final` | prompt + price approved; take verdict |
+## The seven steps
+| # | Step | What is inside it | Ledger | Folder | Gate (director) |
+|---|---|---|---|---|---|
+| 1 | Idea | the film's idea, talked out with the director; the hook | the film's `story` | `01-premise`; `routines/story-from-idea.md` | none: not a rung |
+| 2 | Script | the script and its spoken lines | the film's `script`; `fp line` | `01-premise`; `routines/script-to-scenes.md` | none: not a rung |
+| 3 | Storyboard | the scenes; cinematic-director stage 1 (purpose card + numbered beats) and stage 2 (Director's Plan: shot table, floor plan, runtime, track); shot stills and boards (Krea 2 with `render_recipes.py`, or Nano Banana 3 by hand), iterated WITH the director one note at a time; the location look is decided here, and each location gets ONE golden set image (`pipelines/film/references/location-phase.md`) | `beats`, `plan`, `stills` | `01-premise`, `02-inspiration-images` | beats approved, plan approved with its track, stills folder approved |
+| 4 | Assets | everything a shot needs that is its own piece of work. Cast sheets: one single full-body figure on white with a cast shadow per image; another view or state is another image, never a panel. Place plates: one per shot camera, empty of people, painted from the approved blockout. Locks: lens, light, voice, behaviour (`fp lock`). Voices and sound. Wanted pictures (`fp ref want`). Guides, on the full and quick tracks: blender-previs built from the approved stills, then blender-blockout (moving blocks, moving camera). Each asset is `draft`, `tested` or `locked`; `fp ready` says per shot what exists and what is missing | `previs`, `blockout`, `refs`; asset states; `locks`; `library` | `03-previs`, `04-character-sheets`, `05-location-sheets`; `references/craft/` | previs, blockout and refs approved; locking an asset is the director's act |
+| 5 | Shots | one job per generation: the prompt from the blockout hand-off sheet and the assets, the references, the package; drafts | `prompt`, `draft` | `06-seedance`, `07-h3-local` | a final's prompt and price approved; every run on the director's go |
+| 6 | Pick | the takes: watched, Gemini's facts, approved or rejected; a rejection names its symptom and goes back to the step that owns the cause (`references/craft/take-symptoms.md`) | `final` | skill **take-review** | the take's verdict |
+| 7 | Cut | the approved takes in order, the sound under the cut, assembly | the film's `finish` | `06-seedance/stage.md` | `fp gate <p> finish pass --film <fid>` |
 
 The rung ladder is `beats, plan, stills, previs, blockout, refs, prompt, draft, final, finish`. `fp status` and `fp next`
-print `step N/6 <name>` on every scene line (beats and plan = 1, stills = 2, previs and blockout = 3, refs = 4-5, prompt,
-draft and final = 6). `fp next` walks the ladder: open verdicts first, then the first unmet rung. A scene's status is the
-last rung of the unbroken run of approved rungs from beats, never the furthest rung touched.
+print `step N/7 <name>` on every scene line. `fp next` walks the ladder: open verdicts first, then the first unmet rung.
+A scene's status is the last rung of the unbroken run of approved rungs from beats, never the furthest rung touched.
 
 The ladder is the recommended path, not a rail (the director, 2026-12-20). Any step may be registered ahead of an
 earlier one; the ledger notes what it ran ahead of. A job is a **draft** (runs on whatever exists) or a **final** (held

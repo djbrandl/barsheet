@@ -46,6 +46,24 @@ def test_prompt_lint_still_catches_blockout_leaks():
 
 # --- 6. film_production/fp.py strict gate ---
 
+def test_job_conceit_with_no_video_is_empty_and_silent(tmp_path, capsys):
+    """A job with no guide video (a draft, the direct track) lints without a metadata warning."""
+    import prompt_lint as pl
+    proj = tmp_path / "proj"
+    jd = proj / "jobs" / "j1"
+    jd.mkdir(parents=True)
+    (proj / "sheet.md").write_text("## Conceit (A)\n| Shot | Tag | Performance |\n|---|---|---|\n| sh010 | calm | - |\n",
+                                   encoding="utf-8")
+    (jd / "jobs.json").write_text(json.dumps({"clips": [{"clip": "guide.mp4", "shots": ["sh010"]}]}), encoding="utf-8")
+    for inputs in ({"reference_videos": []}, {}, {"reference_videos": None}):
+        (jd / "job.json").write_text(json.dumps({"handoff": "sheet.md", "inputs": inputs}), encoding="utf-8")
+        assert pl.job_conceit(jd) == {}
+        assert capsys.readouterr().err == ""
+    (jd / "job.json").write_text(json.dumps({"handoff": "sheet.md", "inputs": {"reference_videos": ["guide.mp4"]}}),
+                                 encoding="utf-8")
+    assert pl.job_conceit(jd) == {"sh010": "calm"}
+
+
 def test_fp_run_gate_strict_fails_closed(tmp_path):
     import fp
     # No ledger above path: default passes, strict refuses

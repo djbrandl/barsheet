@@ -1,4 +1,4 @@
-"""The Film Desk's paid take: the only code on the desk that may start a paid video generation.
+"""The desk's paid take: the only code on the desk that may start a paid video generation.
 
 A quote (prepare) runs the take log's cap check, the runner's dry run, and the cap check again at the runner's price,
 and stores the price with the hashes of every input file the job names. A start spends only on that quote, once, after
@@ -45,6 +45,7 @@ if str(FP_DIR) not in sys.path:
     sys.path.insert(0, str(FP_DIR))
 import fp  # noqa: E402  (read only, and its FileLock)
 import takes  # noqa: E402  (read only)
+import targets  # noqa: E402  (read only: a target's kind, paid or local)
 
 log = logging.getLogger("film-desk.runs")
 
@@ -177,6 +178,13 @@ def cents(x) -> int | None:
 
 def gnum(x: float) -> str:
     return f"{x:g}"
+
+
+def runnable_jobs(sc: dict) -> list[dict]:
+    """The jobs of a scene a paid take may be made of: its ladder (finals; fp.run_gate holds them to the gate) and
+    every draft, which runs on whatever exists (the owner's ruling, 2026-12-21)."""
+    ladder = fp.ladder_jobs(sc)
+    return ladder + [jb for jb in sc.get("jobs", []) if fp.job_grade(jb) == "draft" and jb not in ladder]
 
 
 def in_panel() -> bool:
@@ -845,13 +853,13 @@ class RunManager:
     # ------------------------------------------------------------------ lookups
     def _pdir(self, project) -> Path:
         if not isinstance(project, str) or not NAME_RE.fullmatch(project):
-            raise RunError(404, "no such project")
+            raise RunError(404, "no such world")
         try:
             d = (self.root / project).resolve(strict=True)
         except OSError:
-            raise RunError(404, "no such project")
+            raise RunError(404, "no such world")
         if d.parent != self.root or not d.is_dir() or not (d / fp.LEDGER).is_file():
-            raise RunError(404, "no such project")
+            raise RunError(404, "no such world")
         return d
 
     def _projects(self) -> list[Path]:
@@ -880,21 +888,43 @@ class RunManager:
             log.exception("ledger of %s could not be read", pdir.name)
             raise RunError(409, "the project's ledger could not be read")
 
-    def _job(self, pdir: Path, job) -> dict:
-        """The job's facts, or RunError(409) with the reason. Never trusts a client path."""
+    def run_view(self, pdir: Path, L: fp.Ledger, jb: dict) -> dict:
+        """How a job runs, read offline with the checks the prepares refuse with (409), so the two never disagree:
+        {kind: paid | local | None, route, why_not}. kind is the job's target's (targets.TARGETS); route is the one
+        job.json names for a paid run, the ledger's route for a local one; why_not is the prepare's refusal sentence.
+        The stage gate is not read here (it hashes the sent files): check-facts and the prepare say it."""
+        jid = jb.get("id")
+        kind = targets.TARGETS.get(targets.job_target(jb) or "", {}).get("kind")
+        if kind not in ("paid", "local"):
+            return {"kind": None, "route": None, "why_not": f"job {jid} names no target the desk runs"}
+        try:
+            if kind == "paid":
+                route = self._job(pdir, jid, L)["route"]
+            else:
+                self._local_dir(pdir, jid, L)
+                route = jb.get("route") or fp.default_route("h3")
+        except RunError as exc:
+            return {"kind": kind, "route": None, "why_not": exc.message}
+        except Exception:  # one unreadable job must not break the read that lists every job
+            log.exception("how job %s/%s runs could not be read", pdir.name, jid)
+            return {"kind": kind, "route": None, "why_not": "the desk could not read how this job runs"}
+        return {"kind": kind, "route": route, "why_not": None}
+
+    def _job(self, pdir: Path, job, L: fp.Ledger | None = None) -> dict:
+        """The job's facts, or RunError(409) with the reason. Never trusts a client path. L: the ledger as read."""
         if not isinstance(job, str) or not NAME_RE.fullmatch(job):
             raise RunError(409, "that is not a job of this project")
-        L = self._ledger(pdir)
+        L = L or self._ledger(pdir)
         jb = sc = None
         for s in fp.scenes_in_order(L.data):
-            hit = next((j for j in fp.ladder_jobs(s) if j.get("id") == job), None)
+            hit = next((j for j in runnable_jobs(s) if j.get("id") == job), None)
             if hit is not None:
                 jb, sc = hit, s
                 break
         if jb is None:
             known = any(j.get("id") == job for s in L.data["scenes"] for j in s.get("jobs", []))
-            raise RunError(409, f"job {job} is not on the ladder: it was not cut from an approved blockout"
-                           if known else f"there is no job {job} in this project")
+            raise RunError(409, f"job {job} is a final that is not on the ladder: it was not cut from an approved "
+                           f"blockout" if known else f"there is no job {job} in this project")
         jobs_dir = pdir / "jobs"
         try:
             jdir = (jobs_dir / job).resolve(strict=True)
@@ -972,6 +1002,15 @@ class RunManager:
             out.append({"kind": kind, "path": rel, "bytes": size, "size": size_text(size), "exists": size is not None})
         return out
 
+    @staticmethod
+    def _lock_notices(j: dict) -> list[str]:
+        """fp.lock_notices: a locked lock whose words the job's prompt lacks. A notice, never a gate."""
+        try:
+            return fp.lock_notices(j["L"], j["jb"])
+        except Exception:
+            log.exception("the lock notices of %s could not be read", j["jb"].get("id"))
+            return []
+
     def _videos(self, j: dict) -> list[Path]:
         return [f for name, f in j["files"].items() if name.startswith("video ")]
 
@@ -984,9 +1023,10 @@ class RunManager:
             j = self._job(pdir, job)
             ups = self._uploads(j)
             g = self._job_gate(pdir, j["dir"], self._videos(j))
-            return {"job": j["jb"]["id"], "route": j["route"], "uploads": ups, "upload_count": len(ups),
-                    "upload_bytes": sum(u["bytes"] or 0 for u in ups),
-                    "upload_size": size_text(sum(u["bytes"] or 0 for u in ups)), **g}
+            return {"job": j["jb"]["id"], "route": j["route"], "grade": fp.job_grade(j["jb"]), "uploads": ups,
+                    "upload_count": len(ups), "upload_bytes": sum(u["bytes"] or 0 for u in ups),
+                    "upload_size": size_text(sum(u["bytes"] or 0 for u in ups)),
+                    "lock_notices": self._lock_notices(j), **g}
         except RunError:
             raise
         except Exception:
@@ -1015,7 +1055,7 @@ class RunManager:
         out = []
         jobs_dir = (pdir / "jobs").resolve()
         for sc in fp.scenes_in_order(L.data):
-            for jb in fp.ladder_jobs(sc):
+            for jb in runnable_jobs(sc):
                 jid = jb.get("id")
                 if not isinstance(jid, str) or not NAME_RE.fullmatch(jid):
                     continue
@@ -1178,7 +1218,7 @@ class RunManager:
                                       "files": len(ups), "bytes": sum(u["bytes"] or 0 for u in ups),
                                       "size": size_text(sum(u["bytes"] or 0 for u in ups)),
                                       "uploads": ups, "sends": g["sends"], "gate_line": g["gate"]["line"],
-                                      "notices": g["notices"]}}
+                                      "notices": g["notices"], "lock_notices": self._lock_notices(j)}}
 
     # ------------------------------------------------------------------ start
     def _live_quote(self, key: str, quote) -> dict:
@@ -1535,8 +1575,10 @@ class RunManager:
                     return
                 if usable(now) and now["run_id"] == run["id"]:
                     self._finish_locked(run, code)
-                else:  # finished by another desk: read the outcome from the ledger
-                    self._settle(run, code, self._take_of(run), [])
+                else:  # finished by another desk (its finish ended before this lock was ours): read its outcome
+                    take, notes = self._take_of(run), []
+                    logged = take is not None and self._in_take_log(pdir, run["job"], take.get("n"), notes)
+                    self._settle(run, code, take, notes, logged)
             finally:
                 lock.release()
         except Exception:
@@ -1554,6 +1596,17 @@ class RunManager:
         jdir = pdir / "jobs" / m["job"]
         return self._new_take(pdir, m["job"], set(m.get("before") or []), jdir / f"take_{m['file_n']}.mp4",
                               self._rec(jdir, m["file_n"])[1])
+
+    @staticmethod
+    def _in_take_log(pdir: Path, jid: str, n, notes: list) -> bool:
+        """Whether the take log holds the entry of take `n` on `jid`: what the desk that finished the run recorded."""
+        try:
+            entries = takes.logged(takes.merged(takes.read_log(pdir)))
+        except takes.UserError:
+            log.exception("the take log of %s could not be read", pdir.name)
+            notes.append(f"desk: the take log could not be read; whether take {n} was logged is not known")
+            return False
+        return any(e.get("take") == n for e in takes.job_entries(entries, jid))
 
     @staticmethod
     def _rec(jdir: Path, n: int) -> tuple[dict, str | None]:
@@ -1736,10 +1789,10 @@ class RunManager:
         return [f"{flag}={v}" for flag, v in (("--h3-studio", self.h3_studio), ("--longtake", self.longtake),
                                               ("--comfy", self.comfy)) if v]
 
-    def _local_dir(self, pdir: Path, job) -> Path:
+    def _local_dir(self, pdir: Path, job, L: fp.Ledger | None = None) -> Path:
         if not isinstance(job, str) or not NAME_RE.fullmatch(job):
             raise RunError(409, "that is not a job of this project")
-        L = self._ledger(pdir)
+        L = L or self._ledger(pdir)
         if not any(j.get("id") == job for s in L.data.get("scenes", []) for j in s.get("jobs", [])):
             raise RunError(409, f"there is no job {job} in this project")
         jobs_dir = (pdir / "jobs").resolve()

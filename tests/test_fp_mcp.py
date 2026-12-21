@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -19,7 +20,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 from film_production import fp  # noqa: E402
-from test_film_desk import build_alpha, touch  # noqa: E402
+from test_film_desk import build_alpha, touch, waive  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("film_desk_fp_mcp", REPO / "scripts/film_production/desk/fp_mcp.py")
 mcp = importlib.util.module_from_spec(_spec)
@@ -71,6 +72,8 @@ def refused(cfg, tool, args) -> str:
     ["adopt", "alpha", "s01", "stills", "stills/s01/v001", "--verdict", "approved"],
     ["job", "alpha", "s01", "grade", "j_a", "final"],
     ["job", "alpha", "s01", "grade", "j_a", "draft", "--as-is", "my words"],
+    ["job", "alpha", "s01", "grade", "j_a", "draft"],
+    ["job", "alpha", "s01", "grade", "j_old", "final"],
     ["job", "alpha", "s01", "add", "j_new", "--grade", "final"],
     ["job", "alpha", "s01", "add", "j_new", "--grade=final"],
     ["learn", "alpha", "set", "L001", "--state", "kept"],
@@ -79,8 +82,13 @@ def refused(cfg, tool, args) -> str:
     ["gate", "alpha", "previs", "pass"],
     ["gate", "alpha", "previs", "fail", "--evidence", "x"],
     ["gate", "alpha", "previs", "pending"],
+    ["gate", "alpha", "finish", "pass", "--film", "f01", "--evidence", "notes.md"],
     ["note", "alpha", "s01", "--text", "hi", "--by", "director"],
     ["learn", "alpha", "add", "--text", "hi", "--by=director"],
+    ["cast", "alpha", "state", "Bronson", "locked"],
+    ["location", "alpha", "state", "Hall", "locked", "--evidence", "x"],
+    ["ref", "alpha", "state", "r001", "locked"],
+    ["lock", "alpha", "state", "K001", "locked"],
 ])
 def test_the_directors_acts_are_refused_before_anything_runs(world, monkeypatch, args):
     cfg, platform, alpha, *_ = world
@@ -299,3 +307,85 @@ def test_the_protocol_answers_initialize_list_call_ping_and_unknown(world):
     assert out[3]["result"] == {} and out[4]["error"]["code"] == -32601 and out[5]["error"]["code"] == -32700
     unknown = mcp.answer(cfg, {"jsonrpc": "2.0", "id": 9, "method": "initialize", "params": {"protocolVersion": "1999"}})
     assert unknown["result"]["protocolVersion"] == mcp.PROTOCOLS[0]
+
+
+# --------------------------------------------------------------------------- the reshape's commands
+def test_a_thing_the_director_locked_is_not_changed_by_a_turn_at_either_layer(world, monkeypatch):
+    cfg, _, alpha, *_ = world
+    assert fp.main(["cast", str(alpha), "state", "Bronson", "locked"]) in (0, None)   # the director, outside a turn
+    assert fp.main(["lock", str(alpha), "add", "--kind", "lens", "--text", "35mm"]) in (0, None)
+    assert fp.main(["lock", str(alpha), "state", "K001", "locked"]) in (0, None)
+    before = (alpha / "production.json").read_bytes()
+    with monkeypatch.context() as m:                                                 # fp_mcp's own check
+        m.setattr(mcp.subprocess, "run", lambda *a, **k: pytest.fail("nothing may run"))
+        for args in (["cast", "alpha", "state", "Bronson", "tested"], ["lock", "alpha", "state", "K001", "draft"]):
+            text = refused(cfg, "fp", args)
+            assert text == "That is the director's to do on the desk: unlocking what the director locked.", text
+    monkeypatch.setattr(mcp, "leaving_locked", lambda a, pdir: None)                 # fp's panel refusal (exit 3)
+    for args, name in ((["cast", "alpha", "state", "Bronson", "tested"], "cast Bronson"),
+                       (["lock", "alpha", "state", "K001", "draft"], "lock K001")):
+        text, err = call(cfg, "fp", args)
+        assert err and text.startswith("error: ") and f"unlocking {name}" in text, text
+    monkeypatch.setattr(mcp, "director_act", lambda a: None)
+    text, err = call(cfg, "fp", ["cast", "alpha", "state", "Zed", "locked"])
+    assert err and "locking cast Zed" in text, text
+    assert (alpha / "production.json").read_bytes() == before
+    r = subprocess.run([sys.executable, str(REPO / "scripts/film_production/fp.py"), "cast", str(alpha), "state",
+                        "Bronson", "draft"], capture_output=True, text=True,
+                       env={**os.environ, "FILM_DESK_PANEL": "1"})
+    assert r.returncode == 3 and "director's to do on the desk" in r.stderr
+
+
+def test_a_turn_cannot_loosen_a_finals_gate_by_grading_it_draft(world, monkeypatch):
+    cfg, _, alpha, *_ = world
+    led = json.loads((alpha / "production.json").read_text(encoding="utf-8"))
+    jb = led["scenes"][0]["jobs"][0]
+    jb["grade"] = "final"
+    (alpha / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+    waive(alpha, "j_a", "run it")
+    touch(alpha / "jobs/j_a/prompt.txt", "A door opens. The turn rewrote this.\n")     # the turn's own file edit
+    before = (alpha / "production.json").read_bytes()
+    with monkeypatch.context() as m:                                                 # fp_mcp's own check
+        m.setattr(mcp.subprocess, "run", lambda *a, **k: pytest.fail("nothing may run"))
+        text = refused(cfg, "fp", ["job", "alpha", "s01", "grade", "j_a", "draft"])
+        assert text == "That is the director's to do on the desk: making final job j_a a draft.", text
+    assert (alpha / "production.json").read_bytes() == before
+    text, err = call(cfg, "fp", ["job", "alpha", "s01", "add", "j_a", "--grade", "draft"])  # add cannot change it
+    assert err, text
+    jb = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]
+    assert jb["grade"] == "final" and jb["waiver"]["words"] == "run it"
+    monkeypatch.setattr(mcp, "director_act", lambda a: None)                         # fp's panel refusal (exit 3)
+    text, err = call(cfg, "fp", ["job", "alpha", "s01", "grade", "j_a", "draft"])
+    assert err and "director's to do on the desk" in text, text                      # waits on fp.py (model-fix)
+    jb = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]
+    assert jb["grade"] == "final" and jb["waiver"]["words"] == "run it"
+
+
+def test_a_turn_runs_the_reshapes_commands(world):
+    cfg, platform, alpha, *_ = world
+    for args in (["film", "alpha", "add", "--title", "The Second Film"],
+                 ["film", "alpha", "list", "--json"],
+                 ["lock", "alpha", "add", "--kind", "voice", "--owner", "Bronson", "--text", "low gravel, slow"],
+                 ["lock", "alpha", "state", "K001", "tested", "--evidence", "j_a/1"],
+                 ["cast", "alpha", "state", "Zed", "tested", "--evidence", "take j_a/1"],
+                 ["location", "alpha", "state", "Hall", "tested", "--evidence", "j_a/1"],
+                 ["ref", "alpha", "want", "--kind", "image", "--about", "the hall at dusk", "--route", "nano-banana-3",
+                  "--prompt", "a long hall at dusk"],
+                 ["ref", "alpha", "fill", "r001", "refs/stray.png", "--surface", "Google's app", "--uses", "2"],
+                 ["ref", "alpha", "state", "r001", "tested", "--evidence", "j_a/1"],
+                 ["ready", "alpha"]):
+        text, err = call(cfg, "fp", args)
+        assert not err, (args, text)
+    led = json.loads((alpha / "production.json").read_text(encoding="utf-8"))
+    assert [f["title"] for f in led["films"]][-1] == "The Second Film"
+    assert fp.state_of(led["bible"]["cast"]["Zed"]) == "tested" and fp.state_of(led["locks"][0]) == "tested"
+    (r1,) = fp.library_of(led)
+    assert (r1["path"], r1.get("route"), fp.state_of(r1)) == ("refs/stray.png", "nano-banana-3", "tested")
+    said = refused(cfg, "fp", ["take", "alpha", "j_a", "2", "reject", "--symptom", "identity"])  # a verdict
+    assert said.startswith("That is the director's to do on the desk: recording a take's verdict.")
+    for c in (cfg, platform):
+        text, err = call(c, "fp", ["symptoms"])
+        assert not err and "identity" in text, text
+    assert "outside" in refused(cfg, "fp", ["ref", "alpha", "fill", "r001", "C:/Windows/win.ini"])
+    assert "outside" in refused(cfg, "fp", ["ref", "alpha", "want", "--kind", "text", "--about", "x",
+                                            "--prompt-file", "C:/Windows/win.ini"])

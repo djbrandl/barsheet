@@ -23,7 +23,7 @@ nothing else, runs the tool there one-shot (never with an auto-approve flag) wit
 reviews/<item slug>_<UTC stamp>.md in the project (header of facts, the brief, Gemini's text unedited) and its run
 log beside it (<same stem>.log: the tool's raw output lives only there), registers the report with
 `fp report <p> add --item KEY --by gemini --file <report> --of <reviewed file> [--model M]` and removes the temp
-folder. A dry run sends and writes nothing. Inside a Film Desk Claude turn (FILM_DESK_PANEL present in the
+folder. A dry run sends and writes nothing. Inside a desk Claude turn (FILM_DESK_PANEL present in the
 environment, even empty) --go is always refused: a review starts only from the director's button.
 
 Exit codes: 0 done (dry run printed, or report written and registered); 1 bad input; 2 ledger missing or corrupt;

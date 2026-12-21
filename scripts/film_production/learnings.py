@@ -9,7 +9,7 @@
 The file is pipelines/film-platform/learnings.jsonl (FILM_PLATFORM_LEARNINGS or --file override it), written only
 here: one JSON object per line, appended under a lock (learnings.jsonl.lock beside it, kept), never rewritten. A
 learning's current state is its last line. States: open -> proposed (the specialist) -> accepted | declined (the
-director) -> closed (an accepted one, once the change is made). `rule` is refused from the Film Desk's Claude panel
+director) -> closed (an accepted one, once the change is made). `rule` is refused from the desk's Claude panel
 (FILM_DESK_PANEL set): a ruling is the director's click. The specialist's contract: pipelines/film-platform/CONTEXT.md.
 Exit codes: 0 ok, 1 refused or user error, 2 the file is corrupt. Stdlib only.
 """
@@ -37,7 +37,7 @@ BY = ("director", "claude")
 TEXT_MAX = 1000
 WORDS_MAX = 600
 ID_RE = re.compile(r"P(\d{4,})")
-PANEL_REFUSAL = "refused: a ruling cannot be made from the Film Desk's Claude panel. The director rules."
+PANEL_REFUSAL = "refused: a ruling cannot be made from the desk's Claude panel. The director rules."
 
 
 class UserError(Exception):

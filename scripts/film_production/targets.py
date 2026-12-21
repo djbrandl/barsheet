@@ -61,12 +61,13 @@ SEEDANCE_DURATIONS = range(4, 31)
 SEEDANCE_MAX = {"image": 30, "video": 10, "audio": 10}
 SEEDANCE_MAX_FILES = 50
 SEEDANCE_RATE_720P_WITH_VIDEO = 0.2838  # seedance_price(): 720p with video inputs, input + output seconds
+SEEDANCE_RATE_720P_NO_VIDEO = 0.4730  # seedance_price(): 720p with no video input, output seconds only
 SEEDANCE_RESOLUTION = "720p"  # the runner's non-draft check: resolution == 720p
 SEEDANCE_ASPECT = "16:9"
 
 TARGETS = {
     "seedance": {"label": "Seedance 2.5 (fal, paid)", "kind": "paid", "stage": "pipelines/film/06-seedance/CONTEXT.md",
-                 "needs_guide": True, "runner": "pipelines/film/tools/seedance_http.py",
+                 "needs_guide": False, "runner": "pipelines/film/tools/seedance_http.py",
                  "roles": ["character", "location", "look", "prop", "guide", "voice", "music", "sound"]},
     "h3": {"label": "MiniMax H3 (local ComfyUI)", "kind": "local", "stage": "pipelines/film/07-h3-local/CONTEXT.md",
            "needs_guide": False, "runner": "scripts/film_production/h3_run.py",
@@ -232,9 +233,14 @@ def clip_video(L, job: dict, problems: list[str]) -> dict | None:
 
 
 # --------------------------------------------------------------------------- seedance
-def seedance_price(duration: int) -> dict:
-    """The runner's own rule (seedance_http.py seedance_price) for 720p with a reference video, which the runner
-    requires to be as long as the output: billed = video seconds + output seconds. The runner re-checks it."""
+def seedance_price(duration: int, with_video: bool = True) -> dict:
+    """The runner's own rule (seedance_http.py seedance_price) at 720p. With a reference video, which the runner
+    requires to be as long as the output: billed = video seconds + output seconds at the video rate. With none (a job
+    with no guide): the output seconds at the no-video rate. The runner re-checks it."""
+    if not with_video:
+        return {"rate_per_s": SEEDANCE_RATE_720P_NO_VIDEO, "billed_seconds": duration,
+                "usd": round(duration * SEEDANCE_RATE_720P_NO_VIDEO, 2),
+                "basis": "seedance_http.py seedance_price: 720p with no video input, output seconds only"}
     secs = duration * 2
     return {"rate_per_s": SEEDANCE_RATE_720P_WITH_VIDEO, "billed_seconds": secs,
             "usd": round(secs * SEEDANCE_RATE_720P_WITH_VIDEO, 2),
@@ -259,11 +265,8 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
         v["label"] = f"video_{i}"
     for i, e in enumerate(audios, 1):
         e["label"] = f"audio_{i}"
-    pkg["guide"] = guide or (public(guide_refs[0]) if guide_refs else None)
+    pkg["guide"] = guide or (public(guide_refs[0]) if guide_refs else None)  # None: a job with no guide video
     pkg["audio"] = [public(e) for e in audios]
-    if not videos:
-        problems.append("seedance needs a guide video: this job has none (cut a job clip from the blockout, "
-                        "or add a library video with role guide)")
     d = job.get("duration_s")
     if not (isinstance(d, (int, float)) and float(d).is_integer() and int(d) in SEEDANCE_DURATIONS):
         problems.append(f"seedance takes a whole number of seconds from 4 to 30 (seedance_http.py): this job has "
@@ -309,7 +312,7 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
               "reference_audios": [rel_to(jdir, e["file"]) for e in audios]}
     spec = {"name": f"{L.data.get('project')} {sc['id']} {jid}", "route": SEEDANCE_ROUTE, "model": SEEDANCE_MODEL,
             "fal_model": SEEDANCE_FAL_MODEL, "inputs": inputs,
-            "price": seedance_price(inputs["duration"]) if isinstance(inputs["duration"], int) else None,
+            "price": seedance_price(inputs["duration"], bool(videos)) if isinstance(inputs["duration"], int) else None,
             "written_by": WRITTEN_BY, "package": PACKAGE}
     pkg["job_json"] = {"path": rel_to(Path(L.dir), jj), "by": "model", "spec": spec,
                        "note": "model-driven: fp package --write writes it from the ledger"}

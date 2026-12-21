@@ -1,4 +1,4 @@
-# Film step 1: premise (story, script, then per scene the beats and the plan)
+# Idea, Script, Storyboard: premise (story, script, then per scene the beats and the plan)
 
 For the project: the story, then the script. For each scene: the beats list, then the Director's Plan. Each is approved separately. Nothing is drawn, built or prompted here.
 

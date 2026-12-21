@@ -307,7 +307,7 @@ def test_a_non_finite_cap_already_in_the_log_is_not_a_cap(tmp_path):
     assert takes.cap_for(takes.read_log(tmp_path), "j1") == 4.0
 
 
-# --------------------------------------------------------------------------- the Film Desk's Claude panel (2026-12-21)
+# --------------------------------------------------------------------------- the desk's Claude panel (2026-12-21)
 @pytest.mark.parametrize("argv,what", [
     (["log", "{p}", "judge", "--job", "j1", "--take", "1", "--verdict", "keep"], "recording a verdict for take 1"),
     (["log", "{p}", "cap", "--job", "j1", "--usd", "50"], "setting the dollar cap for job j1"),
