@@ -1,0 +1,439 @@
+"""The Film Desk's tool server for a Claude turn: an MCP server over stdio (JSON lines, JSON-RPC 2.0). Stdlib only.
+
+A desk turn runs Claude Code in restricted mode with no code-running tool at all. Its only ways to change anything are
+the file edits its permission rules allow and the three tools here, each taking `args`: the command line exactly as
+the tool's own documentation gives it, after the program name.
+
+  fp           scripts/film_production/fp.py <args>          (the ledger: status, notes, flags, versions, jobs, ...)
+  learnings    scripts/film_production/learnings.py <args>   (the platform inbox: add, list; the platform turn also
+                                                              propose and close; never rule)
+  beats_check  scripts/film_production/beats_check.py <args> (a beats or plan file of the project)
+
+Each runs one program, as an argument list (never a shell), with FILM_DESK_PANEL=1 in its environment, the turn's
+project folder as its folder (the projects folder for the platform turn, so a relative path means what it says there),
+a time limit and its output capped. Before anything runs, a call is refused, in one sentence, when it is the director's
+act (a verdict, making a job final, the director's words, a ruling, keeping or dropping a learning, marking a flag
+addressed or ignored, setting a gate, speaking as the director), names another project (a project turn), names a path
+outside the project (outside the projects folder for the platform turn), or is not one of the program's own commands.
+Nothing here starts a render, an upload, a review, a voice run or a spend, and there is no generic run tool.
+
+  python fp_mcp.py --projects <dir> (--project <name> | --platform) [--inbox <learnings.jsonl>]
+
+The CLI speaks first: initialize, then notifications/initialized, tools/list, tools/call; ping is answered; any other
+request is an unknown method. A failure inside a call is logged to stderr (the CLI keeps it) and answered with one
+generic sentence; a program's own `error: ...` refusal is passed on.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path, PureWindowsPath
+
+HERE = Path(__file__).resolve().parent
+FP_DIR = HERE.parent
+ROOT = FP_DIR.parents[1]
+if str(FP_DIR) not in sys.path:
+    sys.path.insert(0, str(FP_DIR))
+import fp  # noqa: E402  (its parser only: every call runs fp.py as its own process)
+import learnings as platform_learnings  # noqa: E402  (its parser and inbox variable only)
+
+log = logging.getLogger("fp-mcp")
+
+SERVER = "desk"
+VERSION = "1"
+PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
+TIMEOUT_S = 120
+MAX_ARGS = 64
+MAX_ARG = 20_000
+MAX_OUT = 20_000
+GENERIC = "The tool could not do that. The desk's log has the reason."
+DIRECTOR = "That is the director's to do on the desk: {what}."
+PANEL_ENV = "FILM_DESK_PANEL"
+# fp values that name a file or folder (by dest); `target` of ref/audio add and take add's path are handled by command
+FP_PATH_DESTS = ("path", "shotlist", "boards_dir", "file", "of", "sheet", "voice", "plate", "video", "clip")
+LEARNINGS_PLATFORM = ("add", "list", "propose", "close")
+LEARNINGS_PROJECT = ("add", "list")
+CRASH = re.compile(r'Traceback \(most recent call last\)|^\s*File ".*", line \d+', re.M)
+
+TOOL_DOCS = {
+    "fp": ("The film ledger tool, scripts/film_production/fp.py. args: the command line after `fp`, exactly as fp "
+           "documents it, e.g. [\"status\", \"<project>\"] or [\"note\", \"<project>\", \"s01\", \"--text\", \"...\"]. "
+           "Name the project by its name. Verdicts, making a job final and the director's words are the director's on "
+           "the desk and are refused here."),
+    "learnings": ("The film platform's learnings inbox, scripts/film_production/learnings.py. args: the command line "
+                  "after `learnings`, e.g. [\"add\", \"--text\", \"...\", \"--by\", \"claude\"] or [\"list\"]. A ruling "
+                  "is the director's on the desk and is refused here."),
+    "beats_check": ("The beats and plan checker, scripts/film_production/beats_check.py. args: [\"<file>\"] plus "
+                    "optional \"--beats-only\" and \"--approved\" \"<beats file>\"; every file inside the project."),
+}
+
+
+class Refused(Exception):
+    """A call refused before anything ran; the message is one sentence for the model."""
+
+
+@contextlib.contextmanager
+def quiet():
+    """argparse writes help and usage to stdout and stderr; stdout is the protocol, so nothing may reach it."""
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        yield
+
+
+class Config:
+    def __init__(self, projects: Path, project: str | None, inbox: Path | None, workspace: Path = ROOT,
+                 timeout: float = TIMEOUT_S, python: str = sys.executable):
+        self.projects = Path(projects).resolve()
+        self.project = project  # None: the platform turn
+        self.inbox = Path(inbox).resolve() if inbox else None
+        self.workspace = Path(workspace).resolve()
+        self.timeout = timeout
+        self.python = python
+
+    @property
+    def base(self) -> Path:
+        """What a path argument must stay inside: the turn's project, or the projects folder for the platform."""
+        return self.projects / self.project if self.project else self.projects
+
+
+# --------------------------------------------------------------------------- checks shared by the tools
+def check_args(args) -> list[str]:
+    if not isinstance(args, list) or not args or not all(isinstance(a, str) for a in args):
+        raise Refused("args must be a non-empty list of strings: the command line after the program name.")
+    if len(args) > MAX_ARGS or any(len(a) > MAX_ARG for a in args):
+        raise Refused(f"args is too long: at most {MAX_ARGS} arguments of {MAX_ARG} characters.")
+    for a in args:
+        if any(unicodedata.category(c) == "Cc" and c not in "\n\t" for c in a) or "\x00" in a:
+            raise Refused("an argument holds a control character.")
+    if any(a in ("-h", "--help") for a in args):
+        raise Refused("help is not available here: the commands are documented in the pipeline's references.")
+    return list(args)
+
+
+def looks_like_path(value: str) -> bool:
+    """A value that names a place on disk whatever the command: absolute, a drive, the home, a share or a `..` part."""
+    v = value.strip()
+    if not v:
+        return False
+    if v.startswith(("~", "\\\\", "//")) or os.path.isabs(v) or PureWindowsPath(v).drive:
+        return True
+    return ".." in re.split(r"[\\/]", v)
+
+
+def check_path(cfg: Config, value: str) -> None:
+    """Refuse a path that resolves (from the turn's base, where the program runs) outside that base."""
+    p = Path(value.strip())
+    full = p if p.is_absolute() else cfg.base / p
+    try:
+        res = full.resolve()
+    except (OSError, ValueError, RuntimeError):
+        raise Refused("that path cannot be read.")
+    base = cfg.base.resolve()
+    if not (res == base or res.is_relative_to(base)):
+        where = "the project" if cfg.project else "the projects folder"
+        raise Refused(f"the path {value.strip()[:120]} is outside {where}.")
+
+
+def option_values(args: list[str]) -> list[str]:
+    """Every value on the line: plain words and the right side of --flag=value."""
+    out = []
+    for a in args:
+        out.append(a.split("=", 1)[1] if a.startswith("--") and "=" in a else a)
+    return out
+
+
+def explicit(args: list[str], flag: str) -> bool:
+    return any(a == flag or a.startswith(flag + "=") for a in args)
+
+
+# --------------------------------------------------------------------------- fp
+def fp_commands() -> tuple[str, ...]:
+    """fp's own subcommands, read from its parser."""
+    sub = next(a for a in fp.build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+    return tuple(sub.choices)
+
+
+def director_act(a) -> str | None:
+    """What an fp command does that is the director's alone, or None."""
+    if a.cmd == "review":
+        return "recording a verdict"
+    if a.cmd == "take":
+        rest = list(a.args)
+        if len(rest) >= 2 and rest[1] in ("approve", "reject"):
+            return "recording a take's verdict"
+        if a.verdict in ("approved", "rejected"):
+            return "registering a take with a verdict"
+    if a.cmd == "adopt" and a.verdict in ("approved", "rejected"):
+        return "adopting a version with a verdict"
+    if a.cmd == "job":
+        if getattr(a, "as_is", None) is not None:
+            return "giving the director's words (--as-is)"
+        if (a.op == "grade" and "final" in a.rest) or a.grade == "final":
+            return "making a job final"
+    if a.cmd == "learn" and a.op == "set" and a.state is not None:
+        return "keeping or dropping a learning"
+    if a.cmd == "flag" and a.op == "set" and a.state in ("addressed", "ignored"):
+        return "marking a flag addressed or ignored"
+    if a.cmd == "gate":
+        return "setting a gate"
+    return None
+
+
+def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
+    """The checked fp argument list (the project as its folder) and the project's name. Raises Refused."""
+    args = check_args(args)
+    if args[0] in ("fp", "fp.py"):
+        args = args[1:]
+    if not args:
+        raise Refused("give the fp command after `fp`, e.g. status <project>.")
+    if args[0] not in fp_commands():
+        raise Refused(f"{args[0][:40]} is not an fp command.")
+    try:
+        with quiet():
+            a = fp.build_parser().parse_args(args)
+    except fp.UserError as exc:
+        rows = str(exc).splitlines()[:2]  # fp's plain sentence, then its hint (the parser's own words): both help a turn
+        raise Refused(scrub(cfg, "\n".join(x[:300] for x in rows)) if rows else "fp did not accept those arguments.")
+    except SystemExit:
+        raise Refused("fp did not accept those arguments.")
+    name = a.project
+    if len(args) < 2 or args[1] != name:
+        raise Refused("give the project's name right after the command, e.g. status <project>.")
+    if not fp.ID_RE.fullmatch(name) or len(name) > 80:
+        raise Refused("name the project by its name, not a path.")
+    if cfg.project is not None and name != cfg.project:
+        raise Refused(f"this conversation belongs to project {cfg.project}; another project is not touched from it.")
+    pdir = cfg.projects / name
+    if pdir.resolve().parent != cfg.projects:
+        raise Refused("name the project by its name, not a path.")
+    what = director_act(a)
+    if what:
+        raise Refused(DIRECTOR.format(what=what))
+    if explicit(args, "--by") and getattr(a, "by", None) not in (None, "claude"):
+        raise Refused(DIRECTOR.format(what="speaking as the director") if a.by == "director"
+                      else f"a turn writes as claude, never as {a.by}.")
+    if a.cmd == "note" and not explicit(args, "--by"):
+        args.append("--by=claude")  # fp's note defaults to the director: a turn's note is Claude's
+    if a.cmd == "init" and cfg.project is not None:
+        raise Refused("a new project is made from the desk's project list.")
+    if a.cmd != "init" and not pdir.is_dir():
+        raise Refused(f"there is no project {name}.")
+    checked = []
+    for dest in FP_PATH_DESTS:
+        v = getattr(a, dest, None)
+        if a.cmd == "art" and dest == "path" and getattr(a, "op", None) == "retire":
+            continue  # the version to retire, vN
+        if isinstance(v, str) and v.strip():
+            checked.append(v)
+    if a.cmd in ("ref", "audio") and getattr(a, "op", None) == "add" and isinstance(a.target, str):
+        checked.append(a.target)
+    if a.cmd == "take" and a.args and a.args[0] == "add" and len(a.args) > 1:
+        checked.append(a.args[1])
+    checked += [v for v in option_values(args[2:]) if looks_like_path(v)]
+    for v in checked:
+        check_path(cfg, v)
+    return [args[0], str(pdir), *args[2:]], name
+
+
+# --------------------------------------------------------------------------- learnings
+def learnings_argv(cfg: Config, args: list[str]) -> list[str]:
+    args = check_args(args)
+    if args[0] in ("learnings", "learnings.py"):
+        args = args[1:]
+    if not args:
+        raise Refused("give the learnings command, e.g. list.")
+    if explicit(args, "--file"):
+        raise Refused("the inbox is the desk's; --file is not taken here.")
+    if args[0] == "rule":
+        raise Refused(DIRECTOR.format(what="ruling on a learning"))
+    allowed = LEARNINGS_PROJECT if cfg.project else LEARNINGS_PLATFORM
+    if args[0] not in allowed:
+        raise Refused(f"learnings takes {', '.join(allowed)} here.")
+    try:
+        with quiet():
+            a = platform_learnings.build_parser().parse_args(args)
+    except platform_learnings.UserError as exc:
+        raise Refused(str(exc).splitlines()[0][:300] if str(exc) else "learnings did not accept those arguments.")
+    except SystemExit:
+        raise Refused("learnings did not accept those arguments.")
+    if a.cmd == "add":
+        if a.by == "director":
+            raise Refused(DIRECTOR.format(what="speaking as the director"))
+        if cfg.project is not None:
+            if a.project is not None and a.project != cfg.project:
+                raise Refused(f"this conversation belongs to project {cfg.project}.")
+            if a.project is None:
+                args.append(f"--project={cfg.project}")
+    return args
+
+
+# --------------------------------------------------------------------------- beats_check
+def beats_argv(cfg: Config, args: list[str]) -> list[str]:
+    args = check_args(args)
+    files, out, i = [], [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--beats-only":
+            out.append(a)
+        elif a == "--approved" or a.startswith("--approved="):
+            if a == "--approved":
+                i += 1
+                if i >= len(args):
+                    raise Refused("--approved needs the approved beats file.")
+                v = args[i]
+            else:
+                v = a.split("=", 1)[1]
+            files.append(v)
+            out.append(f"--approved={v}")
+        elif a.startswith("-"):
+            raise Refused("beats_check takes a file, --beats-only and --approved <file>.")
+        else:
+            files.append(a)
+            out.append(a)
+        i += 1
+    if sum(1 for a in out if not a.startswith("--")) != 1:
+        raise Refused("beats_check checks one file.")
+    for v in files:
+        check_path(cfg, v)
+        if not (cfg.base / v).resolve().is_file():
+            raise Refused(f"there is no file {v[:120]}.")
+    return [x if x.startswith("--") else str((cfg.base / x).resolve()) for x in out]
+
+
+# --------------------------------------------------------------------------- running
+def scrub(cfg: Config, text: str) -> str:
+    for p in sorted({str(cfg.projects), cfg.projects.as_posix(), str(cfg.workspace), cfg.workspace.as_posix()},
+                    key=len, reverse=True):
+        text = re.sub(re.escape(p) + r"[\\/]?", "", text, flags=re.I)
+    return text
+
+
+def run(cfg: Config, script: str, argv: list[str], checks: bool = False) -> tuple[str, bool]:
+    """(text for the model, is_error). One process, an argument list, no shell. A nonzero exit is passed on only as
+    the program's own `error: ...` lines (or, for a checker, its exit 1 report); anything else is logged and generic."""
+    env = {**os.environ, PANEL_ENV: "1", "PYTHONIOENCODING": "utf-8"}
+    if cfg.inbox is not None:
+        env[platform_learnings.ENV_FILE] = str(cfg.inbox)
+    try:
+        r = subprocess.run([cfg.python, str(FP_DIR / script), *argv], cwd=str(cfg.base), env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=cfg.timeout, shell=False)
+    except subprocess.TimeoutExpired:
+        log.error("%s %s ran past %ss", script, argv[:2], cfg.timeout)
+        return f"{script} ran past {int(cfg.timeout)} seconds and was stopped.", True
+    except (OSError, subprocess.SubprocessError):
+        log.exception("could not run %s", script)
+        return GENERIC, True
+    out = r.stdout.decode("utf-8", "replace")
+    err = r.stderr.decode("utf-8", "replace")
+    if CRASH.search(out) or CRASH.search(err):
+        log.error("%s %s crashed (exit %s): %s", script, argv[:2], r.returncode, (err or out)[-1500:])
+        return GENERIC, True
+    rows = err.splitlines()
+    if r.returncode == 0 or (checks and r.returncode == 1):
+        said = out + "\n" + "\n".join(x for x in rows if x.startswith(("note:", "warning:")))
+    else:
+        first = next((i for i, x in enumerate(rows) if x.startswith("error: ")), None)
+        if first is None:
+            log.error("%s %s exited %s: %s", script, argv[:2], r.returncode, (err or out)[-1500:])
+            return GENERIC, True
+        said = out + "\n" + "\n".join(rows[first:])
+    text = scrub(cfg, said.strip()) or "(no output)"
+    if len(text) > MAX_OUT:
+        text = text[:MAX_OUT] + f"\n(output cut at {MAX_OUT} characters)"
+    return text, r.returncode != 0 and not checks
+
+
+def call(cfg: Config, tool: str, arguments) -> tuple[str, bool]:
+    """A tools/call: (text, is_error)."""
+    args = arguments.get("args") if isinstance(arguments, dict) else None
+    try:
+        if tool == "fp":
+            argv, _ = fp_argv(cfg, args)
+            return run(cfg, "fp.py", argv)
+        if tool == "learnings":
+            return run(cfg, "learnings.py", learnings_argv(cfg, args))
+        if tool == "beats_check":
+            return run(cfg, "beats_check.py", beats_argv(cfg, args), checks=True)
+        return f"there is no tool {str(tool)[:40]}.", True
+    except Refused as exc:
+        return str(exc), True
+    except Exception:  # never a traceback to the model
+        log.exception("the %s call failed", tool)
+        return GENERIC, True
+
+
+def tools_list() -> list[dict]:
+    schema = {"type": "object", "additionalProperties": False, "required": ["args"],
+              "properties": {"args": {"type": "array", "items": {"type": "string"},
+                                      "description": "the command line after the program name, one item per word"}}}
+    return [{"name": name, "description": doc, "inputSchema": schema} for name, doc in TOOL_DOCS.items()]
+
+
+# --------------------------------------------------------------------------- the protocol
+def answer(cfg: Config, msg) -> dict | None:
+    """The response to one JSON-RPC message (None for a notification)."""
+    if not isinstance(msg, dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
+    mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+    if "id" not in msg:
+        return None  # notifications/initialized, cancelled, ...: nothing to answer
+    if method == "initialize":
+        asked = params.get("protocolVersion") if isinstance(params, dict) else None
+        result = {"protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
+                  "capabilities": {"tools": {"listChanged": False}},
+                  "serverInfo": {"name": SERVER, "version": VERSION}}
+    elif method == "ping":
+        result = {}
+    elif method == "tools/list":
+        result = {"tools": tools_list()}
+    elif method == "tools/call":
+        if not isinstance(params, dict):
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Invalid params"}}
+        text, is_error = call(cfg, params.get("name"), params.get("arguments"))
+        result = {"content": [{"type": "text", "text": text}], "isError": is_error}
+    else:
+        return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}
+    return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+
+def serve(cfg: Config, rfile, wfile) -> None:
+    for raw in iter(rfile.readline, b""):
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+        else:
+            reply = answer(cfg, msg)
+        if reply is not None:
+            wfile.write(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")
+            wfile.flush()
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="fp_mcp.py")
+    ap.add_argument("--projects", required=True)
+    who = ap.add_mutually_exclusive_group(required=True)
+    who.add_argument("--project")
+    who.add_argument("--platform", action="store_true")
+    ap.add_argument("--inbox")
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="fp-mcp %(levelname)s %(message)s", stream=sys.stderr)
+    if a.project is not None and not fp.ID_RE.fullmatch(a.project):
+        log.error("not a project name: %r", a.project)
+        return 2
+    serve(Config(Path(a.projects), a.project, Path(a.inbox) if a.inbox else None), sys.stdin.buffer, sys.stdout.buffer)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

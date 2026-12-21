@@ -1,0 +1,105 @@
+/* Film Desk: the storyboard (classes prefixed sb-). Tokens come from base.css. Pictures sit on neutral grey; colour is state only. */
+
+.sb { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.sb-hidden { display: none; }
+.sb-clamp2, .sb-clamp3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.sb-clamp2 { -webkit-line-clamp: 2; }
+.sb-clamp3 { -webkit-line-clamp: 3; }
+
+/* ---------------------------------------------------------------- head */
+.sb-head { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sb-title { font-size: 20px; font-weight: 600; }
+.sb-purpose { max-width: 90ch; overflow-wrap: anywhere; }
+.sb-scenes { display: flex; flex-wrap: wrap; gap: 6px; }
+.sb-scene { padding: 4px 11px; border: 1px solid var(--line); border-radius: var(--radius-s); color: var(--muted); background: var(--bg); }
+.sb-scene:hover { background: var(--raised); color: var(--text); border-color: var(--grey); }
+.sb-scene.on { color: var(--text); background: var(--raised); border-color: var(--text); }
+.sb-problem { max-width: 90ch; }
+
+.sb-rungs { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+/* a stage tile: the pill carries the state, the full 1px border repeats it at low alpha */
+.sb-rung { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-s); min-width: 0; transition: border-color var(--t) var(--ease); }
+.sb-rung.approved { border-color: var(--green-line); }
+.sb-rung.pending { border-color: var(--amber-line); }
+.sb-rung.rejected { border-color: var(--red-line); }
+.sb-rung-main { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; min-width: 0; }
+button.sb-rung-main { cursor: pointer; }
+button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
+.sb-rung-name { font-weight: 600; }
+.sb-rung-line { gap: 8px; }
+
+.sb-toolbar { gap: 10px; }
+.sb-toggle { display: inline-flex; gap: 4px; }
+
+/* ---------------------------------------------------------------- groups and cards */
+.sb-groups { display: flex; flex-direction: column; gap: 22px; }
+.sb-group { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sb-group-head { font-size: 15px; font-weight: 600; padding-bottom: 5px; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+
+.sb-cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.sb-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px; cursor: pointer; }
+.sb-card:hover { border-color: var(--grey); }
+.sb-card.sb-wait { border-color: var(--amber-line); }
+.sb-pic { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sb-nopic { cursor: default; }
+.sb-flip { display: flex; flex-wrap: wrap; gap: 4px; }
+.sb-flipbtn { padding: 2px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg); color: var(--muted); cursor: pointer; }
+.sb-flipbtn:hover { background: var(--raised); color: var(--text); }
+.sb-flipbtn.on { background: var(--raised); color: var(--text); border-color: var(--text); }
+.sb-card-top { gap: 8px; }
+.sb-short { font-weight: 600; color: var(--text); }
+.sb-short:hover { text-decoration: underline; }
+.sb-time { font-variant-numeric: tabular-nums; }
+.sb-card-foot { margin-top: 2px; }
+
+.sb-job { display: inline-flex; align-items: center; gap: 8px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg); color: var(--text); max-width: 100%; }
+.sb-job:hover { background: var(--raised); border-color: var(--grey); }
+.sb-job .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sb-dots { display: inline-flex; gap: 3px; }
+.sb-takes { gap: 4px 12px; }
+.sb-take { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+.sb-take:hover { color: var(--text); text-decoration: underline; }
+
+.sb-fold { margin-top: 4px; }
+.sb-fold > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 4px 0; margin-bottom: 8px; }
+.sb-fold > summary:hover { color: var(--text); }
+
+.sb-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.sb-empty .empty { align-self: stretch; }
+.sb-missing { max-width: 90ch; }
+
+/* ---------------------------------------------------------------- beats layout */
+.sb-beats { display: flex; flex-direction: column; }
+.sb-beat { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(120px, auto); gap: 14px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--line-soft); }
+.sb-beat-n { text-align: right; padding-top: 2px; }
+.sb-beat-text { overflow-wrap: anywhere; max-width: 90ch; }
+.sb-beat-shots { gap: 6px; justify-content: flex-end; }
+.sb-shotlink { color: var(--text); }
+.sb-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.sb-tag { font-size: 12px; padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
+.sb-beat-full .sb-tags { display: inline-flex; margin: 0 0 0 8px; }
+
+/* ---------------------------------------------------------------- shot detail */
+.sb-detail { display: flex; flex-direction: column; gap: 18px; }
+.sb-block { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sb-h { font-size: 15px; font-weight: 600; color: var(--text); }
+.sb-pics { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.sb-fig { margin: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sb-figcap { gap: 8px; min-width: 0; }
+.sb-kv { max-width: 90ch; }
+.sb-kv dd { white-space: pre-wrap; }
+.sb-beat-full { overflow-wrap: anywhere; max-width: 90ch; }
+.sb-notelist { gap: 8px; }
+.sb-note { padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-s); background: var(--bg); }
+.sb-note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sb-composer { margin-top: 6px; }
+.sb-claude { gap: 8px; padding-top: 4px; border-top: 1px solid var(--line-soft); }
+
+/* ---------------------------------------------------------------- attach a board picture */
+.sb-pick { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); max-height: 340px; overflow-y: auto; }
+.sb-pickitem { display: flex; flex-direction: column; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg); color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.sb-pickitem:hover { background: var(--raised); border-color: var(--grey); }
+.sb-pickitem.on { background: var(--raised); border-color: var(--text); }
+
+@media (max-width: 760px) { .sb-beat { grid-template-columns: 28px minmax(0, 1fr); } .sb-beat-shots { grid-column: 2; justify-content: flex-start; } }
+.sb-picbtn { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }

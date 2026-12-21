@@ -1,0 +1,160 @@
+<!doctype html>
+<!-- Review site page template: build_site.py fills TITLE and DATA (the data.json contract is in its docstring). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-title">
+    <h1 id="title"></h1>
+    <div id="status" class="status" aria-live="polite"></div>
+  </div>
+  <button id="btn-help" class="ghost" type="button" title="Keyboard shortcuts (?)">Help <kbd>?</kbd></button>
+</header>
+
+<main class="layout">
+  <section class="player" aria-label="Player">
+    <div id="stage" class="stage single chars-on">
+      <div class="layer" id="L-guide"><video id="v-guide" preload="auto" playsinline muted></video><span class="tag">Characters on</span></div>
+      <div class="layer" id="L-env"><video id="v-env" preload="auto" playsinline muted></video><span class="tag">Characters off</span></div>
+      <div class="layer" id="L-cmp"><video id="v-cmp" preload="auto" playsinline muted></video><span class="tag" id="tag-cmp">Other version</span></div>
+      <div class="hud" aria-hidden="true"><span id="hud-shot"></span><span id="hud-tc"></span></div>
+    </div>
+
+    <div id="scrub" class="scrub" tabindex="0" role="slider" aria-label="Timeline: click or drag to seek" aria-valuemin="0">
+      <div id="scrub-shots" class="scrub-shots"></div>
+      <div id="scrub-marks" class="scrub-marks"></div>
+      <div id="playhead" class="playhead"></div>
+    </div>
+
+    <div class="transport" role="toolbar" aria-label="Transport">
+      <div class="group">
+        <button type="button" id="b-prev-shot" title="Previous shot (Up)">&#9198;</button>
+        <button type="button" id="b-back" title="Back one frame (Left; Shift+Left = 10)">&#9664;|</button>
+        <button type="button" id="b-play" class="play" title="Play / pause (Space or K)">&#9654;</button>
+        <button type="button" id="b-fwd" title="Forward one frame (Right; Shift+Right = 10)">|&#9654;</button>
+        <button type="button" id="b-next-shot" title="Next shot (Down)">&#9197;</button>
+      </div>
+      <div class="group speeds" role="group" aria-label="Speed">
+        <button type="button" data-speed="0" title="Speed 0.25x (1)">0.25x</button>
+        <button type="button" data-speed="1" title="Speed 0.5x (2)">0.5x</button>
+        <button type="button" data-speed="2" title="Speed 1x (3)">1x</button>
+        <button type="button" data-speed="3" title="Speed 2x (4)">2x</button>
+      </div>
+      <div class="group">
+        <button type="button" id="b-loop" title="Loop the current shot (L)">Loop shot <kbd>L</kbd></button>
+        <button type="button" id="b-sound" title="Sound on / off (M)">Sound off <kbd>M</kbd></button>
+      </div>
+      <div class="group big">
+        <button type="button" id="b-chars" class="chars" aria-pressed="true" title="Characters on / off (C)">Characters: ON <kbd>C</kbd></button>
+        <button type="button" id="b-side" aria-pressed="false" title="Side by side: with and without characters (S)">Side by side <kbd>S</kbd></button>
+      </div>
+    </div>
+    <div class="reason" id="reasons"></div>
+
+    <div class="readout">
+      <span id="tc" class="mono">00:00.000</span>
+      <span id="fr" class="mono">f1</span>
+      <span id="shot-now" class="shot-now"></span>
+      <span id="speed-now" class="muted"></span>
+      <span id="loop-now" class="muted"></span>
+    </div>
+
+    <div id="shots" class="shotstrip" role="list" aria-label="Cut list: click a shot to go to its first frame"></div>
+  </section>
+
+  <aside class="panels" aria-label="Review panels">
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" data-panel="notes" title="Notes (Shift+1)">Notes</button>
+      <button type="button" role="tab" data-panel="sheet" title="Sheet (Shift+2)">Sheet</button>
+      <button type="button" role="tab" data-panel="audit" title="Audit (Shift+3)">Audit</button>
+      <button type="button" role="tab" data-panel="stills" title="Stills (Shift+4)">Stills</button>
+      <button type="button" role="tab" data-panel="images" title="Images (Shift+5)">Images</button>
+      <button type="button" role="tab" data-panel="beats" title="Beats (Shift+6)">Beats</button>
+      <button type="button" role="tab" data-panel="compare" title="Compare versions (Shift+7)">Compare</button>
+    </nav>
+
+    <section class="panel" id="p-notes" role="tabpanel">
+      <div class="row">
+        <button type="button" id="b-note" class="primary" title="Add a note at this frame (N)">Add note at this frame <kbd>N</kbd></button>
+        <label class="inline">Show <select id="note-filter" title="Filter notes by shot (F = current shot)"></select></label>
+      </div>
+      <form id="composer" class="composer" hidden>
+        <img id="comp-thumb" alt="" width="320">
+        <div id="comp-meta" class="meta"></div>
+        <textarea id="comp-text" rows="3" placeholder="What do you see at this frame?" aria-label="Note text"></textarea>
+        <div class="row">
+          <label class="inline">by <select id="comp-by"><option value="director">director</option><option value="claude">claude</option></select></label>
+          <button type="submit" class="primary">Save <kbd>Enter</kbd></button>
+          <button type="button" id="comp-cancel">Cancel <kbd>Esc</kbd></button>
+        </div>
+      </form>
+      <p id="store-line" class="line"></p>
+      <p id="ledger-line" class="line"></p>
+      <ol id="note-list" class="notes"></ol>
+      <div class="row foot">
+        <button type="button" id="b-export" title="Export notes as JSON (E)">Export notes.json <kbd>E</kbd></button>
+        <button type="button" id="b-export-md" title="Export notes as Markdown (Shift+E)">Export notes.md <kbd>&#8679;E</kbd></button>
+        <button type="button" id="b-import" title="Import a notes JSON file (I)">Import <kbd>I</kbd></button>
+        <button type="button" id="b-send-all" title="Send every unsent note to the ledger (G)">Send all to ledger <kbd>G</kbd></button>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+      </div>
+    </section>
+
+    <section class="panel" id="p-sheet" role="tabpanel" hidden>
+      <div id="doc-pick" class="row"></div>
+      <div id="doc-body" class="doc"></div>
+    </section>
+
+    <section class="panel" id="p-audit" role="tabpanel" hidden>
+      <div id="audit-body" class="doc"></div>
+    </section>
+
+    <section class="panel" id="p-stills" role="tabpanel" hidden>
+      <p class="muted">Click a still to go to its frame. <kbd>Enter</kbd> on a focused still does the same; the magnifier opens it full size.</p>
+      <div id="stills-body" class="grid"></div>
+    </section>
+
+    <section class="panel" id="p-images" role="tabpanel" hidden>
+      <div id="images-body" class="images"></div>
+    </section>
+
+    <section class="panel" id="p-beats" role="tabpanel" hidden>
+      <p class="muted">Tick a beat when it reads on screen. <kbd>B</kbd> marks the next unmarked beat of the current shot at this frame.</p>
+      <ol id="beats-body" class="beats"></ol>
+    </section>
+
+    <section class="panel" id="p-compare" role="tabpanel" hidden>
+      <div class="row">
+        <label class="inline">Compare with <select id="cmp-pick" title="Version to compare (Shift+V = next)"></select></label>
+        <button type="button" id="b-compare" aria-pressed="false" title="Compare on / off (V)">Compare <kbd>V</kbd></button>
+      </div>
+      <p class="muted">The other version plays beside this one, in sync, following the characters toggle when it has a characters-off clip.</p>
+      <div id="cmp-body" class="doc"></div>
+    </section>
+  </aside>
+</main>
+
+<div id="help" class="overlay" hidden role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+  <div class="sheet">
+    <h2>Keyboard</h2>
+    <table id="help-keys"></table>
+    <p class="muted">Every button is also reachable with <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd>; <kbd>Enter</kbd> or <kbd>Space</kbd> presses it. In the notes list, Tab reaches each note's Edit, Delete and Send buttons. <kbd>Esc</kbd> closes this panel.</p>
+    <button type="button" id="help-close" class="primary">Close <kbd>Esc</kbd></button>
+  </div>
+</div>
+<div id="lightbox" class="overlay" hidden role="dialog" aria-modal="true" aria-label="Image">
+  <figure><img id="lb-img" alt=""><figcaption id="lb-cap"></figcaption></figure>
+  <button type="button" id="lb-close" class="primary">Close <kbd>Esc</kbd></button>
+</div>
+<audio id="a-song" preload="auto"></audio>
+<canvas id="grab" hidden></canvas>
+<script id="review-data" type="application/json">{{DATA}}</script>
+<script src="app.js"></script>
+</body>
+</html>

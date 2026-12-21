@@ -1,0 +1,65 @@
+/* Film Desk: the editor (classes prefixed ed-). Tokens come from base.css. Colour means state only; pictures sit on neutral grey. */
+
+.ed { --ed-gut: 132px; --ed-col: 220px; --ed-head-h: 96px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ed [hidden] { display: none !important; }
+.ed-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+
+/* ---------------------------------------------------------------- project band (stays put while the scenes scroll) */
+.ed-band { display: grid; grid-template-columns: var(--ed-gut) repeat(var(--ed-bn, 1), minmax(var(--ed-col), 1fr)); overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.ed-bandlabel { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; padding: 8px 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); border-right: 1px solid var(--line); }
+
+/* ---------------------------------------------------------------- the grid: sticky gutter on the left, sticky scene header on top */
+.ed-scroll { overflow: auto; max-height: min(62vh, 720px); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); scroll-padding: var(--ed-head-h) 0 0 var(--ed-gut); }
+.ed-grid { display: grid; grid-template-columns: var(--ed-gut) repeat(var(--ed-n, 1), minmax(var(--ed-col), 1fr)); width: 100%; min-width: calc(var(--ed-gut) + var(--ed-n, 1) * var(--ed-col)); }
+.ed-row { display: contents; }
+
+.ed-corner, .ed-colhead, .ed-gutter { position: sticky; background: var(--panel); }
+.ed-corner { top: 0; left: 0; z-index: 4; height: var(--ed-head-h); padding: 10px 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.ed-colhead { top: 0; z-index: 3; height: var(--ed-head-h); min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-bottom: 1px solid var(--line); border-left: 1px solid var(--line-soft); }
+.ed-colhead-top { gap: 8px; justify-content: space-between; }
+.ed-sid { font-weight: 600; }
+.ed-sname { color: var(--text); }
+.ed-gutter { left: 0; z-index: 2; display: flex; align-items: flex-start; padding: 10px 12px; color: var(--muted); border-right: 1px solid var(--line); border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+
+/* ---------------------------------------------------------------- cells */
+.ed-cell { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line-soft); border-top: 2px solid var(--grey); cursor: pointer; outline-offset: -2px; transition: background-color var(--t) var(--ease); }
+.ed-band .ed-cell { background: var(--panel); border-radius: 0; }
+.ed-cell:hover { background: var(--raised); }
+/* grid cells are square-cornered: the top edge is the cell's state, as a column header in a sheet */
+.ed-cell.waiting { border-top-color: var(--amber); }
+.ed-cell.approved { border-top-color: var(--green); }
+.ed-cell.rejected { border-top-color: var(--red); }
+.ed-cell.empty { border-top-color: var(--line); }
+.ed-cell.on { background: var(--raised); box-shadow: inset 0 0 0 1px var(--text); }
+.ed-cell-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.ed-cell-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ed-sum { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.ed-cell .thumb { height: 68px; aspect-ratio: auto; cursor: inherit; }
+
+/* ---------------------------------------------------------------- inspector */
+.ed-insp { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.ed-insp-head { gap: 10px; }
+.ed-insp-title { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.ed-insp-facts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 24px; }
+.ed-kv { max-width: 70ch; flex: 1 1 280px; }
+.ed-picbtn { display: block; width: 240px; max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+div.ed-picbtn { cursor: default; }
+.ed-h { margin-bottom: 8px; font-size: 15px; font-weight: 600; color: var(--text); }
+.ed-items { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.ed-item { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-s); }
+.ed-item-pic { display: block; flex: none; width: 72px; }
+.ed-item-pic .thumb { height: 44px; aspect-ratio: auto; }
+.ed-item-main { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; flex: 1; min-width: 0; }
+.ed-item-link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.ed-item-link:hover { text-decoration: underline; }
+.ed-emptyhost .empty { margin: 0; }
+
+/* ---------------------------------------------------------------- out-of-date and flag counts: words and a number, never colour alone */
+.ed-marks { display: flex; flex-wrap: wrap; gap: 4px; }
+.ed-mark { display: inline-block; padding: 1px 6px; font-size: 12px; line-height: 1.35; color: var(--text); border: 1px solid var(--grey); border-radius: var(--radius-s); background: var(--grey-bg); white-space: nowrap; }
+.ed-colhead-line { flex-wrap: wrap; gap: 4px 8px; }
+.ed-marks-head .ed-mark { font-size: 11px; }
+.ed-pkg { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.ed-pkg > span + span::before { content: "\00b7"; margin-right: 8px; color: var(--faint); }
+.ed-pkg > span.ed-mark::before { content: none; margin: 0; }
+.ed-insp-acts { margin: 8px 0 4px; gap: 6px; }

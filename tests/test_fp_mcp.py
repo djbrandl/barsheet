@@ -1,0 +1,301 @@
+"""Tests for scripts/film_production/desk/fp_mcp.py (the desk turn's tool server).
+
+Every test works on a temp projects folder built with the desk tests' builder; the real projects and the real platform
+inbox are never touched, and nothing here runs a render, an upload or a spend.
+"""
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(0, str(REPO / "tests"))
+
+from film_production import fp  # noqa: E402
+from test_film_desk import build_alpha, touch  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("film_desk_fp_mcp", REPO / "scripts/film_production/desk/fp_mcp.py")
+mcp = importlib.util.module_from_spec(_spec)
+sys.modules["film_desk_fp_mcp"] = mcp
+_spec.loader.exec_module(mcp)
+
+BEATS = """SCENE 1 — One (beats v1) | clip 8 s | Waltz @ 180 BPM (bar = 1.0 s)
+Location: hall
+
+## Structure
+D1. Setup: a door.
+
+## Beats
+1. A door opens. [D1]
+"""
+
+
+@pytest.fixture
+def world(tmp_path):
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    alpha = build_alpha(projects)
+    assert fp.main(["init", str(projects / "other"), "--title", "Other"]) in (0, None)
+    touch(projects / "other" / "story.md", "x")
+    inbox = tmp_path / "platform" / "learnings.jsonl"
+    inbox.parent.mkdir()
+    cfg = mcp.Config(projects, "alpha", inbox)
+    platform = mcp.Config(projects, None, inbox)
+    return cfg, platform, alpha, projects, inbox
+
+
+def call(cfg, tool, args):
+    return mcp.call(cfg, tool, {"args": args})
+
+
+def refused(cfg, tool, args) -> str:
+    text, err = call(cfg, tool, args)
+    assert err, (args, text)
+    return text
+
+
+# --------------------------------------------------------------------------- the director's acts
+@pytest.mark.parametrize("args", [
+    ["review", "alpha", "s01", "stills", "v1", "approve"],
+    ["review", "alpha", "s01", "stills", "v1", "reject", "--note", "no"],
+    ["take", "alpha", "j_a", "1", "approve"],
+    ["take", "alpha", "j_a", "1", "reject"],
+    ["take", "alpha", "j_a", "add", "jobs/j_a/take_1.mp4", "--verdict", "approved"],
+    ["adopt", "alpha", "s01", "stills", "stills/s01/v001", "--verdict", "approved"],
+    ["job", "alpha", "s01", "grade", "j_a", "final"],
+    ["job", "alpha", "s01", "grade", "j_a", "draft", "--as-is", "my words"],
+    ["job", "alpha", "s01", "add", "j_new", "--grade", "final"],
+    ["job", "alpha", "s01", "add", "j_new", "--grade=final"],
+    ["learn", "alpha", "set", "L001", "--state", "kept"],
+    ["flag", "alpha", "set", "F001", "--state", "addressed"],
+    ["flag", "alpha", "set", "F001", "--state=ignored"],
+    ["gate", "alpha", "previs", "pass"],
+    ["gate", "alpha", "previs", "fail", "--evidence", "x"],
+    ["gate", "alpha", "previs", "pending"],
+    ["note", "alpha", "s01", "--text", "hi", "--by", "director"],
+    ["learn", "alpha", "add", "--text", "hi", "--by=director"],
+])
+def test_the_directors_acts_are_refused_before_anything_runs(world, monkeypatch, args):
+    cfg, platform, alpha, *_ = world
+    before = (alpha / "production.json").read_bytes()
+    monkeypatch.setattr(mcp.subprocess, "run", lambda *a, **k: pytest.fail("nothing may run"))
+    for c in (cfg, platform):
+        text = refused(c, "fp", args)
+        assert text.startswith("That is the director's to do on the desk: ") and text.count(".") == 1, text
+    assert (alpha / "production.json").read_bytes() == before
+
+
+def test_a_turn_writes_as_claude_only(world, monkeypatch):
+    cfg, *_ = world
+    monkeypatch.setattr(mcp.subprocess, "run", lambda *a, **k: pytest.fail("nothing may run"))
+    assert "never as gemini" in refused(cfg, "fp", ["report", "alpha", "add", "--by", "gemini", "--item", "x"])
+    assert "never as platform" in refused(cfg, "fp", ["flag", "alpha", "add", "--by=platform", "--text", "t",
+                                                      "--item", "scene:s01"])
+
+
+# --------------------------------------------------------------------------- projects, commands, paths
+def test_only_the_turns_own_project_and_the_platform_any(world, monkeypatch):
+    cfg, platform, *_ = world
+    assert "belongs to project alpha" in refused(cfg, "fp", ["status", "other"])
+    assert "not a path" in refused(cfg, "fp", ["status", "../projects/alpha"])
+    assert "not a path" in refused(platform, "fp", ["status", str(world[2])])
+    assert "right after the command" in refused(cfg, "fp", ["status", "--json", "alpha"])
+    assert "no project nope" in refused(platform, "fp", ["status", "nope"])
+    assert "project list" in refused(cfg, "fp", ["init", "alpha", "--title", "x"])
+    text, err = call(platform, "fp", ["status", "other"])
+    assert not err and "Other" in text
+
+
+def test_the_allowlist_is_fps_own_parser(world):
+    cfg, *_ = world
+    import argparse
+    sub = next(a for a in fp.build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+    assert mcp.fp_commands() == tuple(sub.choices) and "status" in mcp.fp_commands()
+    for bad in ("run", "h3_run", "exec", "--go", "python"):
+        assert refused(cfg, "fp", [bad, "alpha"])
+    assert "help is not available" in refused(cfg, "fp", ["status", "alpha", "-h"])
+    assert "help is not available" in refused(cfg, "fp", ["--help"])
+    said = refused(cfg, "fp", ["status", "alpha", "--nope"]).splitlines()           # fp's own usage refusal
+    assert said[0] == "Some of what was given is not understood here." and "--nope" in said[1]  # sentence, then hint
+
+
+@pytest.mark.parametrize("args", [
+    ["art", "alpha", "s01", "stills", "add", "C:/Windows/win.ini"],
+    ["art", "alpha", "s01", "stills", "add", "../../etc"],
+    ["plan", "alpha", "s01", "add", str(REPO / "AGENTS.md")],
+    ["ref", "alpha", "add", str(REPO / "scripts" / "film_production" / "fp.py")],
+    ["ref", "alpha", "add", "../other/story.md"],
+    ["ref", "alpha", "add", "refs/../../other/story.md"],
+    ["take", "alpha", "j_a", "add", str(Path.home() / "x.mp4")],
+    ["cast", "alpha", "set", "Bronson", "--sheet=\\\\host\\share\\a.png"],
+    ["note", "alpha", "s01", "--text", "x", "--t", "1", "--by", "claude", "../../secret"],
+])
+def test_a_path_outside_the_project_is_refused(world, monkeypatch, args):
+    cfg, *_ = world
+    monkeypatch.setattr(mcp.subprocess, "run", lambda *a, **k: pytest.fail("nothing may run"))
+    assert refused(cfg, "fp", args)
+
+
+def test_another_projects_file_is_outside_and_the_platform_stays_in_the_projects_folder(world, monkeypatch):
+    cfg, platform, alpha, projects, _ = world
+    monkeypatch.setattr(mcp.subprocess, "run", lambda *a, **k: pytest.fail("nothing may run"))
+    other = str(projects / "other" / "story.md")
+    assert "outside the project" in refused(cfg, "fp", ["art", "alpha", "project", "story", "add", other])
+    assert "outside the projects folder" in refused(platform, "fp", ["art", "other", "project", "story", "add",
+                                                                     str(REPO / "AGENTS.md")])
+    assert "outside" in refused(cfg, "beats_check", [str(REPO / "AGENTS.md")])
+
+
+def test_bad_args_are_refused(world):
+    cfg, *_ = world
+    for args in ([], "status alpha", [1, 2], ["status", "alpha\x07"], ["x" * 30000]):
+        assert refused(cfg, "fp", args)
+    assert "no tool" in refused(cfg, "run", ["status", "alpha"])
+
+
+# --------------------------------------------------------------------------- learnings and beats_check
+def test_learnings_never_rules_and_keeps_to_the_desks_inbox(world, monkeypatch):
+    cfg, platform, _, _, inbox = world
+    assert refused(platform, "learnings", ["rule", "P0001", "accept", "--words", "yes"]).startswith(
+        "That is the director's to do on the desk")
+    assert "--file" in refused(platform, "learnings", ["--file", "x.jsonl", "list"])
+    assert "--file" in refused(platform, "learnings", ["list", "--file=x.jsonl"])
+    assert "add, list" in refused(cfg, "learnings", ["propose", "P0001", "--outcome", "rule", "--text", "t"])
+    assert "belongs to project alpha" in refused(cfg, "learnings", ["add", "--text", "t", "--project", "other"])
+    assert refused(cfg, "learnings", ["add", "--text", "t", "--by", "director"])
+    text, err = call(cfg, "learnings", ["add", "--text", "doors open inward", "--by", "claude"])
+    assert not err and "P0001 open" in text
+    rec = json.loads(inbox.read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["project"] == "alpha" and rec["by"] == "claude"                       # the turn's project, filled in
+    text, err = call(platform, "learnings", ["propose", "P0001", "--outcome", "rule", "--text", "add a rule"])
+    assert not err and "proposed" in text
+
+
+def test_beats_check_runs_on_a_project_file(world):
+    cfg, _, alpha, *_ = world
+    touch(alpha / "scenes" / "s01" / "beats_v001.md", BEATS)
+    text, err = call(cfg, "beats_check", [str(alpha / "scenes/s01/beats_v001.md"), "--beats-only"])
+    assert not err and ("PASS" in text or "FAIL" in text)
+    assert "one file" in refused(cfg, "beats_check", ["--beats-only"])
+    assert "takes a file" in refused(cfg, "beats_check", [str(alpha / "beats.md"), "--go"])
+    assert "no file" in refused(cfg, "beats_check", [str(alpha / "nope.md")])
+
+
+# --------------------------------------------------------------------------- running
+def test_the_happy_path_runs_fp_on_the_project_folder(world):
+    cfg, _, alpha, *_ = world
+    text, err = call(cfg, "fp", ["status", "alpha"])
+    assert not err and "Alpha Film" in text and str(alpha) not in text
+    words = 'a note & echo pwned | x > y "q" %PATH%'
+    text, err = call(cfg, "fp", ["note", "alpha", "s01", "--text", words])
+    assert not err, text
+    notes = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["notes"]
+    assert notes[-1]["text"] == words and notes[-1]["by"] == "claude"                # one argument; Claude's note
+    text, err = call(cfg, "fp", ["flag", "alpha", "add", "--item", "scene:s01", "--text", "t", "--cause", "c"])
+    assert not err, text
+    text, err = call(cfg, "fp", ["review", "alpha", "s01", "stills", "v1", "approve"])
+    assert err
+
+
+def test_a_turn_may_set_its_own_projects_fields_and_no_others(world):
+    cfg, *_ = world
+    text, err = call(cfg, "fp", ["project", "alpha", "set", "--title", "Alpha & Co", "--bpm", "90"])
+    assert not err and "Alpha & Co" in text, text
+    led = json.loads((cfg.base / "production.json").read_text(encoding="utf-8"))
+    assert led["title"] == "Alpha & Co" and led["format"]["bpm"] == 90
+    text = refused(cfg, "fp", ["project", "alpha", "set", "--aspect", "wide"])
+    assert text.splitlines()[0] == "error: The aspect 'wide' is not width:height, such as 16:9."
+    refused(cfg, "fp", ["project", "other", "set", "--title", "X"])
+    said = refused(cfg, "fp", ["shot", "alpha", "s01", "add", "sh099"]).splitlines()  # a turn gets the hint too
+    assert said[0].startswith("error: ") and "time range" in said[0] and "--range" in said[1]
+
+
+def test_a_project_relative_path_means_the_project(world):
+    cfg, platform, alpha, *_ = world
+    text, err = call(cfg, "fp", ["ref", "alpha", "add", "refs/stray.png", "--tags", "probe"])
+    assert not err, text
+    lib = fp.library_of(json.loads((alpha / "production.json").read_text(encoding="utf-8")))
+    assert any(e.get("path") == "refs/stray.png" for e in lib)
+    touch(alpha / "scenes" / "s01" / "beats_v001.md", BEATS)
+    text, err = call(cfg, "beats_check", ["scenes/s01/beats_v001.md", "--beats-only"])
+    assert not err and ("PASS" in text or "FAIL" in text)
+    text, err = call(platform, "fp", ["ref", "alpha", "add", "alpha/refs/hall.png"])     # the platform: from projects/
+    assert not err, text
+
+
+def test_argv_is_a_list_with_no_shell_and_the_panel_mark(world, monkeypatch):
+    cfg, _, alpha, _, inbox = world
+    seen = {}
+
+    def fake(argv, **kw):
+        seen.update(argv=argv, **kw)
+        return subprocess.CompletedProcess(argv, 0, b"ok\n", b"")
+
+    monkeypatch.setattr(mcp.subprocess, "run", fake)
+    text, err = call(cfg, "fp", ["status", "alpha", "--json"])
+    assert (text, err) == ("ok", False)
+    assert isinstance(seen["argv"], list) and seen["shell"] is False
+    assert seen["argv"][1:] == [str(mcp.FP_DIR / "fp.py"), "status", str(alpha.resolve()), "--json"]
+    assert seen["env"]["FILM_DESK_PANEL"] == "1" and seen["env"]["FILM_PLATFORM_LEARNINGS"] == str(inbox.resolve())
+    assert seen["cwd"] == str(alpha.resolve()) and seen["timeout"] == mcp.TIMEOUT_S and seen["stdin"] == subprocess.DEVNULL
+
+
+def test_a_crash_or_odd_exit_is_generic_and_a_refusal_is_the_tools_own(world, monkeypatch):
+    cfg, *_ = world
+    answers = iter([
+        subprocess.CompletedProcess([], 1, b"", b'Traceback (most recent call last):\n  File "x", line 1\nBoom: C:/secret'),
+        subprocess.CompletedProcess([], 5, b"", b"something odd at C:/secret"),
+        subprocess.CompletedProcess([], 1, b"", b"error: no such scene s09"),
+    ])
+    monkeypatch.setattr(mcp.subprocess, "run", lambda *a, **k: next(answers))
+    assert call(cfg, "fp", ["status", "alpha"]) == (mcp.GENERIC, True)
+    assert call(cfg, "fp", ["status", "alpha"]) == (mcp.GENERIC, True)
+    assert call(cfg, "fp", ["status", "alpha"]) == ("error: no such scene s09", True)
+
+    def boom(*a, **k):
+        raise subprocess.TimeoutExpired("fp", 1)
+
+    monkeypatch.setattr(mcp.subprocess, "run", boom)
+    text, err = call(cfg, "fp", ["status", "alpha"])
+    assert err and "stopped" in text
+
+
+def test_the_output_is_capped(world, monkeypatch):
+    cfg, *_ = world
+    monkeypatch.setattr(mcp.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess([], 0, b"x" * (mcp.MAX_OUT * 2), b""))
+    text, err = call(cfg, "fp", ["status", "alpha"])
+    assert not err and len(text) < mcp.MAX_OUT + 100 and text.endswith("characters)")
+
+
+# --------------------------------------------------------------------------- the protocol
+def test_the_protocol_answers_initialize_list_call_ping_and_unknown(world):
+    cfg, *_ = world
+    lines = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+         "params": {"name": "fp", "arguments": {"args": ["take", "alpha", "j_a", "1", "approve"]}}},
+        {"jsonrpc": "2.0", "id": 4, "method": "ping"},
+        {"jsonrpc": "2.0", "id": 5, "method": "resources/list"},
+    ]
+    rfile = io.BytesIO(b"".join(json.dumps(x).encode() + b"\n" for x in lines) + b"not json\n")
+    wfile = io.BytesIO()
+    mcp.serve(cfg, rfile, wfile)
+    out = [json.loads(x) for x in wfile.getvalue().splitlines()]
+    assert [o["id"] for o in out] == [1, 2, 3, 4, 5, None]                            # no answer to a notification
+    assert out[0]["result"]["protocolVersion"] == "2025-06-18" and "tools" in out[0]["result"]["capabilities"]
+    assert [t["name"] for t in out[1]["result"]["tools"]] == ["fp", "learnings", "beats_check"]
+    assert out[2]["result"]["isError"] is True and "director's" in out[2]["result"]["content"][0]["text"]
+    assert out[3]["result"] == {} and out[4]["error"]["code"] == -32601 and out[5]["error"]["code"] == -32700
+    unknown = mcp.answer(cfg, {"jsonrpc": "2.0", "id": 9, "method": "initialize", "params": {"protocolVersion": "1999"}})
+    assert unknown["result"]["protocolVersion"] == mcp.PROTOCOLS[0]

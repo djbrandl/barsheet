@@ -1,0 +1,114 @@
+# Ledger: schema, kinds, migrations
+
+## Schema v4 (`film_production/v4`, since 2026-12-20; v3 added `stills` on 2026-11-02, v2 beats/blockout on 2026-11-01)
+The v3 core below, plus the v4 fields after it.
+```json
+{
+  "schema": "film_production/v4",
+  "project": "dnd_mv_dragon_waltz", "title": "Dragon Waltz", "created": "...", "updated": "...",
+  "format": {"aspect": "16:9", "fps": 24, "target_length_s": 40, "bpm": 180, "meter": "3/4", "bar_s": 1.0},
+  "route": {"video": "seedance-2.5", "platform": "fal", "stills": "krea2", "previs": "blender-clay"},
+  "bible": {"story": "story.md", "canon": "projects/dnd_campaign/campaign_story.md", "style_recipe": "...",
+            "lessons": ["pipelines/film/references/lessons.md"], "cast": {"Bronson": {"sheet": "...", "voice": "...", "height": "6'8\"",
+            "colour": "red", "lora": "..."}}, "locations": {"gold ballroom": {"plate": "refs/720p/dance hall gold.png"}}},
+  "scenes": [
+    {"id": "s01", "name": "...", "order": 1, "purpose": "This scene exists so that ...", "track": "full",
+     "plan": {"current": "v1", "versions": [
+        {"v": "v1", "path": "scenes/s01/plan_v001.md", "note": "...", "date": "...", "verdict": "approved",
+         "sha1": "...", "bytes": 0, "track": "full"}]},
+     "artifacts": {"beats": {"current": "v1", "versions": [...]}, "stills": {...}, "previs": {...},
+                   "blockout": {...}, "refs": {...}, "legacy_boards": {...}},
+     "shots": [
+        {"id": "s01_sh010", "range_s": [0, 4], "beats": "1-2", "size": "wide", "lens": 35, "height": "eye 1.5m",
+         "move": "HOLD", "intent": "neutral", "cut_out": "as he plants a boot: hard cut", "beat": null, "angle": null,
+         "location": null, "cast": [], "action": null, "keyframe_candidate": false,
+         "artifacts": {"board": {"current": null, "versions": []}, "paint": {"current": null, "versions": []}},
+         "status": "new"}],
+     "jobs": [
+        {"id": "j01", "shots": ["s01_sh010", "s01_sh020"], "route": "fal-seedance", "duration_s": 12,
+         "clip": {"path": "jobs/j01/guide_v001_job01.mp4", "blockout": "v1", "sha1": "...", "bytes": 0},
+         "inputs": {"video": "jobs/j01/guide_v001_job01.mp4", "images": 6, "audio": 1},
+         "prompt": {"current": "v1", "versions": [...]},
+         "takes": [{"n": 1, "path": "jobs/j01/take_1.mp4", "usd": 5.11, "date": "...", "request_id": "01a1...",
+                    "verdict": "pending", "sha1": "...", "bytes": 0,
+                    "notes": [{"text": "runner fal-seedance, request 01a1...; usd $5.11 is the runner's price estimate; prompt lint: pass",
+                               "by": "claude", "date": "..."}]}]}],
+     "notes": [{"text": "...", "by": "claude", "date": "..."}],
+     "status": "plan"}
+  ],
+  "costs": [{"date": "...", "usd": 5.65, "what": "...", "route": "fal-seedance", "job": "s00_throw_v006"}],
+  "gates": {"method_proof": {"state": "passed", "evidence": "...", "date": "..."}},
+  "log": [{"date": "...", "event": "..."}]
+}
+```
+v4 adds, at project level:
+```json
+"artifacts": {"story": {"current": "v1", "versions": [...]}, "script": {...}},
+"library": [{"id": "r001", "path": "refs/fury_front.png", "kind": "image|video|audio|text", "tags": ["character"],
+             "about": "...", "cast": ["Fury"], "locations": [], "scenes": ["s01"], "sha1": "...", "bytes": 0, "date": "..."}],
+"learnings": [{"id": "L001", "text": "...", "source": "...", "by": "claude|director", "state": "open|kept|dropped",
+               "date": "...", "note": "", "platform": "P0001 or null"}],
+"flags": [{"id": "F001", "item": "take:j1/1", "text": "...", "cause": "...", "by": "claude|director|gemini|platform",
+           "state": "open|addressed|task|ignored", "date": "...", "note": ""}],
+"reports": [{"id": "R001", "item": "take:j1/1", "by": "gemini|claude", "model": "... or null", "path": "reviews/...md",
+             "sha1": "...", "of": "<the reviewed file>", "of_sha1": "...", "date": "..."}]
+```
+per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may be `direct`; per job:
+```json
+"target": "seedance|h3|null", "grade": "draft|final",
+"waiver": {"words": "<the director's>", "date": "...", "unmet": ["refs"]} or null,
+"refs": [{"ref": "r001", "role": "character|location|look|prop|first|last|anchor|panel|guide|voice|music|sound",
+          "at_s": null}],
+"h3": {"mode": "t2v|i2v|fl2v|ref2v", "width": 1280, "height": 720, "final": false, "continuity": "none|context|chain",
+       "context_from": "j1/2 or null", "segments": [{"panel": "r004", "seed": 7}], "frames_per_segment": 209,
+       "steps": 20} or null
+```
+and per take `grade`, `target` (copied from the job when registered) and `made_with`: the snapshot of
+`jobs/<jid>/package.json` at registration, `{"package_sha1", "prompt": {"v", "sha1"}, "refs": [{"id", "sha1",
+"role"}], "guide_sha1", "duration_s", "segments": [{"panel", "sha1", "seed"}], "compiled"}`, or `null` when there
+was none or it did not parse; a take promoted with its job also holds `promoted: {"from": "draft", "date", "by",
+"waiver"}`. A version note written from the desk panel has `note_by: "claude"`. A take made before v4 has no
+`made_with` key. Ids `rNNN`, `LNNN`, `FNNN`, `RNNN` are never reused (`library_seq`, `learnings_seq`,
+`flags_seq`, `reports_seq`). A missing `grade` reads as `final`. Platform learnings (`PNNNN`) are not in the ledger:
+they live in `pipelines/film-platform/learnings.jsonl`, append-only, written by `scripts/film_production/learnings.py`.
+
+Spoken lines, cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
+
+A scene may also hold `audio` (optional, added 2026-12-20 with no schema bump): the sound laid under its cut, one
+entry per file, `{"id": "a01", "kind": "song|voice|sfx", "path", "label", "at_s", "in_s", "gain_db", "mute", "sha1",
+"bytes", "date"}`. `at_s` is where the file starts on the scene's clock, `in_s` the seconds skipped at its head.
+Written by `fp audio`, checked by `fp verify`, placed on the Film Desk's timeline.
+
+`verdict` is `pending | approved | rejected | superseded | retired`; approving a version supersedes the earlier
+approved one of the same kind (two approved blockouts never coexist). `retired` is history without a verdict: set by
+`fp art ... retire vN --note`, the previous verdict kept in `retired_from`, never an open verdict, still verified; a
+retired current version hands `current` to the approved version of that kind, or to none. A later review of a retired
+version brings it back. `notes[].t` is the time in seconds inside the artifact; the frame
+is `round(t x fps)`, derived, not stored.
+
+## Kinds
+| Scope | Kinds | What a version is |
+|---|---|---|
+| project | `story`, `script`, `song` | one markdown file each (`fp art <p> project story add story.md`); not rungs, never held; `bible.story` stays as it was |
+| scene | `beats` | one markdown file (the purpose card + beats list); a folder is refused |
+| scene | `plan` | the Director's Plan file (a folder is refused); its `Track:` line is recorded on the version; approving it runs `beats_check` and refuses a failing plan or a quick plan over the limits |
+| scene | `stills` | a folder, `stills/<sid>/vNNN` (a file is refused): the approved shot stills/boards `<shot id>_*.png` (at least one), an optional `CONTACT_*.jpg`, an optional `SHOTLIST.md`, flat. Any other file or a subfolder is refused with its name, so the version holds only what the director approved. Rendered with `render_recipes.py --out stills/<sid>/vNNN`, iterated with the director one note at a time; the location look is decided here |
+| scene | `previs` | a blender-previs version folder; one holding `match_frame.json` (the set was built from a location still) records `inputs: {"reference_image": <its "image_resolved", stored like every ledger path: project-relative inside the project folder, absolute outside>}` on the version, shown as `ref: <path>` under the kind in `fp status` and in the scene's section of production.md for the current version (`fp art add` and `fp adopt` alike). A `match_frame.json` that does not parse, or names no `image_resolved`, is refused with that reason; a folder without one registers as before |
+| scene | `blockout` | the version's `guide_vNNN.mp4`; a folder is refused (files land beside the guide later) |
+| scene | `refs` | a refs folder (or one file) |
+| shot | `board`, `paint` | a still per shot; `paint` = a painted blockout frame (kept for history: painted frames are not a Seedance input since 2026-11-04, plates are). Not rungs; a pending one is still an open verdict |
+| job | `prompt` | `prompt.txt` |
+| scene (history) | `legacy_boards` | the retired v1 scene rung `boards`: listed under History, never on the ladder, never an open verdict, still verified |
+
+## Migrations
+Every older ledger is migrated in memory on every load, chained (v1 -> v2 -> v3 -> v4 in one load). Read-only commands
+(`status`, `next`, `verify`, `board`, `handoff`, `affected`, `package`, the `list` ops) never write it; the first write
+saves it as v4 and logs one line per step. Versions, verdicts, notes, takes, costs, gates, log and paths never change.
+- **v3 -> v4**: empty `story`/`script` slots, `library`, `learnings`, `flags`, `reports`; `motion none` on each scene;
+  each job `grade final` (it keeps its place on the ladder), `target` from the route (`h3` when it names h3, `seedance`
+  when it names seedance, else null), `waiver null`, `refs []`, `h3 null`; each take the job's `grade` and `target`.
+  Log: `migrate film_production/v3 -> film_production/v4: ...`.
+- **v2 -> v3**: an empty `stills` slot on every scene; the derived `status` of a scene approved through blockout now
+  stops at `plan` until its stills are approved.
+- **v1 -> v2**: the scene artifact `boards` becomes `legacy_boards` (dropped when empty); empty `beats` and `blockout`
+  slots and `track: null` on every scene. Dragon Waltz was migrated on 2026-11-01 (backup outside `projects/`).

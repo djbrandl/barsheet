@@ -1,0 +1,462 @@
+"""Tests for scripts/film_production/review_run.py: the Gemini reviewer, run through Google's `agy` CLI.
+
+Stand-ins only (written into the temp folder): agy (records its arguments, working folder and the files in it, then
+answers, fails at sign-in, fails on quota, is soft-denied, or hangs), ffprobe, ffmpeg and fp. The real agy is never
+run, nothing is sent anywhere, no GPU, no port 8000.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+
+from film_production import review_run  # noqa: E402
+
+AGY = r'''import json, os, sys, time
+args = sys.argv[1:]
+cwd = os.getcwd()
+rec = {"args": args, "cwd": cwd,
+       "files": sorted([n, os.path.getsize(os.path.join(cwd, n))] for n in os.listdir(cwd))}
+with open(os.environ["STUB_MARKER"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(rec) + "\n")
+mode = os.environ.get("STUB_MODE", "ok")
+check = os.environ.get("STUB_CHECK", "FILE CHECK: take_1.mp4: duration 8.1 s, sound yes\n")
+body = check + "REPORT BODY: at 00:01.0 a woman in a green coat walks in."
+if mode == "ok":
+    print(json.dumps({"conversation_id": "c1", "status": "SUCCESS", "response": body, "error": None,
+                      "duration_seconds": 3, "num_turns": 1, "usage": {}}))
+elif mode == "signin":
+    sys.stderr.write("Error: authentication required. Run agy login.\n")
+    sys.exit(1)
+elif mode == "quota":
+    print(json.dumps({"status": "ERROR", "response": "", "error": "RESOURCE_EXHAUSTED: quota exceeded"}))
+    sys.exit(1)
+elif mode == "denied":
+    sys.stderr.write("notice: tool read_file was denied: no approval in headless mode\n")
+    print(json.dumps({"status": "SUCCESS", "response": body}))
+elif mode == "error":
+    print(json.dumps({"status": "ERROR", "response": "", "error": "internal"}))
+    sys.exit(1)
+elif mode == "canceled":
+    print(json.dumps({"status": "CANCELED", "response": "partial"}))
+elif mode == "hang":
+    time.sleep(60)
+'''
+
+FFPROBE = r'''import os, sys
+print(os.environ.get("STUB_PROBE") or
+      '{"format": {"duration": "8.0"}, "streams": [{"codec_type": "video", "width": 1280, "height": 720},'
+      ' {"codec_type": "audio"}]}')
+'''
+
+FFMPEG = r'''import os, sys
+with open(os.environ["STUB_FFMPEG_MARKER"], "a", encoding="utf-8") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\n")
+open(sys.argv[-1], "wb").write(b"x" * int(os.environ.get("STUB_PROXY_BYTES", "10")))
+'''
+
+FP = r'''import os, sys
+with open(os.environ["STUB_FP_MARKER"], "a", encoding="utf-8") as fh:
+    fh.write("\t".join(sys.argv[1:]) + "\n")
+print("report R001 registered on " + sys.argv[sys.argv.index("--item") + 1])
+sys.exit(int(os.environ.get("STUB_FP_EXIT", "0")))
+'''
+
+QUALITY = re.compile(r"\b(good|clean|best|working)\b", re.I)
+
+
+def touch(p: Path, data=b"x" * 200) -> Path:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, str):
+        p.write_text(data, encoding="utf-8")
+    else:
+        p.write_bytes(data)
+    return p
+
+
+def ver(path: str, verdict: str = "pending") -> dict:
+    return {"current": "v1", "versions": [{"v": "v1", "path": path, "note": "", "date": "2026-12-20T00:00:00Z",
+                                           "verdict": verdict, "sha1": "0", "bytes": 1}]}
+
+
+EMPTY = {"current": None, "versions": []}
+
+
+def build(tmp: Path) -> Path:
+    p = tmp / "proj"
+    touch(p / "jobs/j_a/take_1.mp4")
+    touch(p / "jobs/j_a/prompt.txt", "A woman with red hair walks to the door. The camera pushes in.")
+    touch(p / "refs/ana.png")
+    touch(p / "refs/notes.md", "notes")
+    touch(p / "refs/clip.mp4")
+    touch(p / "blockout/s01/guide_v001.mp4")
+    for n in ("animatic_v001.mp4", "animatic_burnin_v001.mp4", "animatic_env_v001.mp4"):
+        touch(p / "previs/s01/v001" / n)
+    touch(p / "previs/s01/v001/shotlist.md", "x")
+    for n in ("s01_01_a.png", "s01_02_a.png", "CONTACT_s01.jpg"):
+        touch(p / "stills/s01/v001" / n)
+    touch(p / "cast/ana_sheet.png")
+    touch(p / "plates/hall.png")
+    touch(p / "boards/s01_01.png")
+    shot1 = {"id": "s01_01", "range_s": [10, 14], "size": "MS", "move": "slow push in", "location": "Hall",
+             "cast": ["Ana"], "action": "Ana walks in", "intent": "her arrival",
+             "artifacts": {"board": ver("boards/s01_01.png"), "paint": EMPTY}}
+    shot2 = {"id": "s01_02", "range_s": [14, 18], "size": "CU", "move": "hold", "cast": ["Ana"],
+             "action": "Ana looks up", "artifacts": {"board": EMPTY, "paint": EMPTY}}
+    job = {"id": "j_a", "shots": ["s01_01", "s01_02"], "duration_s": 8, "target": "seedance", "route": "fal-seedance",
+           "grade": "draft", "waiver": None, "refs": [{"ref": "r001", "role": "character", "at_s": None}], "h3": None,
+           "prompt": ver("jobs/j_a/prompt.txt"),
+           "takes": [{"n": 1, "path": "jobs/j_a/take_1.mp4", "verdict": "pending", "sha1": "0", "bytes": 200}]}
+    sc = {"id": "s01", "name": "Arrival", "purpose": "Ana arrives at the hall", "order": 1, "track": "full",
+          "motion": {"mode": "none", "note": ""}, "plan": EMPTY,
+          "artifacts": {"beats": EMPTY, "stills": ver("stills/s01/v001"), "previs": ver("previs/s01/v001"),
+                        "blockout": ver("blockout/s01/guide_v001.mp4"), "refs": EMPTY},
+          "shots": [shot1, shot2], "jobs": [job]}
+    data = {"schema": "film_production/v4", "project": "proj", "scenes": [sc], "costs": [], "gates": {}, "log": [],
+            "bible": {"cast": {"Ana": {"sheet": "cast/ana_sheet.png", "height": "1.70 m",
+                                       "about": "red hair, green coat"}},
+                      "locations": {"Hall": {"plate": "plates/hall.png", "about": "a stone hall with tall windows"}}},
+            "artifacts": {"story": EMPTY, "script": EMPTY},
+            "library": [{"id": "r001", "path": "refs/ana.png", "kind": "image", "tags": ["character", "ana"],
+                         "about": "Ana, red hair, green coat, full figure", "cast": ["Ana"], "locations": []},
+                        {"id": "r002", "path": "refs/notes.md", "kind": "text", "tags": [], "about": ""},
+                        {"id": "r003", "path": "refs/clip.mp4", "kind": "video", "tags": ["inspiration"],
+                         "about": "a short film about a lost dog"}],
+            "learnings": []}
+    (p / "production.json").write_text(json.dumps(data), encoding="utf-8")
+    return p
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    p = build(tmp_path)
+    tools = tmp_path / "tools"
+    agy = touch(tools / "agy_stub.py", AGY)
+    marker, fmark, ffm = tmp_path / "agy.jsonl", tmp_path / "fp.txt", tmp_path / "ffmpeg.txt"
+    monkeypatch.setenv("FILM_REVIEW_TOOL", str(agy))
+    monkeypatch.setenv("FILM_FFPROBE", str(touch(tools / "ffprobe_stub.py", FFPROBE)))
+    monkeypatch.setenv("FILM_FFMPEG", str(touch(tools / "ffmpeg_stub.py", FFMPEG)))
+    monkeypatch.setenv("FILM_FP", str(touch(tools / "fp_stub.py", FP)))
+    monkeypatch.setenv("STUB_MARKER", str(marker))
+    monkeypatch.setenv("STUB_FP_MARKER", str(fmark))
+    monkeypatch.setenv("STUB_FFMPEG_MARKER", str(ffm))
+    for k in ("STUB_MODE", "STUB_CHECK", "STUB_PROBE", "STUB_FP_EXIT", "STUB_PROXY_BYTES", "FILM_DESK_PANEL",
+              "FILM_DESK_REVIEW"):
+        monkeypatch.delenv(k, raising=False)
+
+    def lines(f):
+        return f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+
+    return SimpleNamespace(p=p, agy=agy, calls=lambda: [json.loads(x) for x in lines(marker)],
+                           fp_calls=lambda: [x.split("\t") for x in lines(fmark)], ffmpeg_calls=lambda: lines(ffm))
+
+
+def run(e, key, *extra, capsys):
+    code = review_run.main([str(e.p), key, *extra])
+    out = capsys.readouterr()
+    return code, out.out + out.err
+
+
+def reports(e):
+    return sorted((e.p / "reviews").glob("*.md")) if (e.p / "reviews").exists() else []
+
+
+def prompt_of(call) -> str:
+    return call["args"][call["args"].index("-p") + 1]
+
+
+# --------------------------------------------------------------------------- dry run and the brief
+def test_dry_run_prints_the_brief_and_sends_nothing(env, capsys):
+    code, out = run(env, "take:j_a/1", capsys=capsys)
+    assert code == 0
+    assert "- s01_01: 10-14 s on the scene clock (00:00.0-00:04.0 in this file); size MS; camera slow push in" in out
+    assert "The camera pushes in." in out  # the prompt text
+    assert "r001, role character, image: \"Ana, red hair, green coat, full figure\"" in out
+    assert "Purpose: \"Ana arrives at the hall\"" in out and "planned length 8 s" in out
+    assert "FILE CHECK: take_1.mp4: duration <seconds> s, sound <yes|no>" in out
+    assert "jobs/j_a/take_1.mp4 (0.0 MB) as take_1.mp4, as it is" in out
+    assert "--output-format json --print-timeout 10m" in out and "-p <brief>" in out
+    assert "dry run: nothing sent, nothing written" in out and "blocked" not in out
+    assert env.calls() == [] and not (env.p / "reviews").exists()
+
+
+def test_brief_words_forbid_judgment_and_hold_no_quality_word(env):
+    from film_production import fp
+    L = fp.Ledger(str(env.p)).load()
+    for key in ("take:j_a/1", "rung:s01/blockout", "rung:s01/previs", "rung:s01/stills", "shot:s01_01",
+                "library:r001", "cast:Ana", "location:Hall"):
+        item = review_run.resolve(L, key)
+        sends, _ = review_run.plan_send(item, 20_000_000)
+        brief = review_run.compile_brief(L, item, sends)
+        assert not QUALITY.search(brief), key
+        for word in ("quality judgment", "a score", "ranking", "keep, reject, redo"):
+            assert word in brief, (key, word)
+        assert "FILE CHECK:" in brief and "current folder" in brief
+
+
+def test_guide_brief_lists_the_plan_and_leaves_out_performance(env, capsys):
+    code, out = run(env, "rung:s01/blockout", capsys=capsys)
+    assert code == 0 and "blockout guide video" in out
+    assert "- s01_02: 14-18 s on the scene clock; size CU; camera hold" in out
+    assert "do not report missing limbs, faces, acting or performance" in out
+
+
+def test_previs_takes_the_plain_animatic(env, capsys):
+    code, out = run(env, "rung:s01/previs", capsys=capsys)
+    assert code == 0 and "as animatic_v001.mp4, as it is" in out and "burnin" not in out.split("would send:")[1]
+
+
+def test_stills_send_the_panels_matched_to_shots(env, capsys):
+    code, out = run(env, "rung:s01/stills", capsys=capsys)
+    assert code == 0
+    assert "s01_01_a.png:\n- s01_01:" in out and "s01_02_a.png:\n- s01_02:" in out
+    assert "CONTACT_s01.jpg" not in out.split("would send:")[1]
+    assert "FILE CHECK: s01_01_a.png: <width>x<height> pixels" in out
+    assert "- Ana: height 1.70 m; description \"red hair, green coat\"" in out
+
+
+def test_library_cast_location_and_board_briefs(env, capsys):
+    code, out = run(env, "library:r001", capsys=capsys)
+    assert code == 0 and "Its tags: character, ana." in out and "Ana, red hair, green coat, full figure" in out
+    code, out = run(env, "cast:Ana", capsys=capsys)
+    assert code == 0 and "character sheet of Ana" in out and "Shots that use it: s01_01, s01_02." in out
+    code, out = run(env, "location:Hall", capsys=capsys)
+    assert code == 0 and "a stone hall with tall windows" in out and "Shots that use it: s01_01." in out
+    code, out = run(env, "shot:s01_01", capsys=capsys)
+    assert code == 0 and "s01_01.png:\n- s01_01:" in out
+
+
+@pytest.mark.parametrize("key,words", [("rung:s01/beats", "is text"), ("library:r002", "not a picture"),
+                                       ("story:x", "is not one of those"), ("take:j_a/9", "no take 9"),
+                                       ("take:nope/1", "no job nope"), ("rung:s01/refs", "no current version")])
+def test_bad_items_are_refused_as_input(env, capsys, key, words):
+    code, out = run(env, key, capsys=capsys)
+    assert code == 1 and words in out
+
+
+def test_file_must_belong_to_the_item(env, capsys):
+    code, out = run(env, "rung:s01/stills", "--file", str(env.p / "refs/ana.png"), capsys=capsys)
+    assert code == 1 and "is not a file of rung:s01/stills" in out
+    code, out = run(env, "rung:s01/stills", "--file", str(env.p / "stills/s01/v001/s01_02_a.png"), capsys=capsys)
+    assert code == 0 and "as s01_02_a.png" in out and "s01_01_a.png" not in out.split("would send:")[1]
+
+
+def test_more_pictures_than_the_bound_is_refused(env, capsys):
+    for i in range(3, 15):
+        touch(env.p / f"stills/s01/v001/s01_{i:02d}_a.png")
+    code, out = run(env, "rung:s01/stills", capsys=capsys)
+    assert code == 0 and "has 14 pictures; one review takes at most 12" in out and "--go would be refused" in out
+    code, out = run(env, "rung:s01/stills", "--go", capsys=capsys)
+    assert code == 3 and env.calls() == []
+
+
+def test_missing_tool_is_refused(env, capsys, monkeypatch):
+    monkeypatch.setenv("FILM_REVIEW_TOOL", str(env.p / "no_agy.exe"))
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 3 and "agy command-line tool is not installed" in out and not reports(env)
+
+
+# --------------------------------------------------------------------------- --go
+def test_go_writes_the_report_registers_it_and_removes_the_temp_folder(env, capsys):
+    code, out = run(env, "take:j_a/1", "--go", "--model", "gemini-3-pro", capsys=capsys)
+    assert code == 0, out
+    [call] = env.calls()
+    assert call["files"] == [["take_1.mp4", 200]]  # the temp folder held the file and nothing else
+    assert not Path(call["cwd"]).exists()  # and is gone
+    args = call["args"]
+    assert args[args.index("--output-format") + 1] == "json" and args[args.index("--print-timeout") + 1] == "10m"
+    assert args[args.index("--model") + 1] == "gemini-3-pro"
+    assert not any("dangerously" in x or x in ("-y", "--yolo") for x in args)
+    brief = prompt_of(call)
+    assert "Shots this take covers" in brief and brief.rstrip().endswith("before you answer.")
+    [rep] = reports(env)
+    assert re.fullmatch(r"take-j_a-1_\d{8}T\d{6}Z\.md", rep.name)
+    assert rep.with_suffix(".log").is_file()
+    text = rep.read_text(encoding="utf-8")
+    assert "- item: take:j_a/1 (take 1 of job j_a (scene s01))" in text
+    assert "- reviewed: jobs/j_a/take_1.mp4" in text and "sent the file as it is" in text
+    assert "- model: gemini-3-pro" in text and "- read check: matches ffprobe for every file" in text
+    assert "## Brief" in text and brief.strip() in text
+    assert text.endswith("## Gemini's report\n\nFILE CHECK: take_1.mp4: duration 8.1 s, sound yes\n"
+                         "REPORT BODY: at 00:01.0 a woman in a green coat walks in.\n")  # unedited
+    [reg] = env.fp_calls()
+    assert reg[:9] == ["report", str(env.p), "add", "--item", "take:j_a/1", "--by", "gemini", "--file", str(rep)]
+    assert reg[9:] == ["--of", str((env.p / "jobs/j_a/take_1.mp4").resolve()), "--model", "gemini-3-pro"]
+    assert "report R001 registered on take:j_a/1" in out
+
+
+def test_a_mismatched_file_check_marks_the_report_not_verified(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: take_1.mp4: duration 12 s, sound yes\n")
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 0 and "marked not verified" in out
+    text = reports(env)[0].read_text(encoding="utf-8")
+    assert "- read check: not verified as having read the file (take_1.mp4: stated" in text
+    monkeypatch.setenv("STUB_CHECK", " ")  # an empty value unsets it on Windows
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 0 and "no FILE CHECK line" in reports(env)[-1].read_text(encoding="utf-8")
+
+
+def test_picture_check_compares_pixel_size(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_PROBE", '{"format": {}, "streams": [{"codec_type": "video", "width": 1344, "height": 768}]}')
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: ana.png: 1344x768 pixels\n")
+    code, out = run(env, "library:r001", "--go", capsys=capsys)
+    assert code == 0 and "matches ffprobe" in reports(env)[0].read_text(encoding="utf-8")
+
+
+def test_two_runs_never_share_a_file(env, capsys):
+    assert run(env, "take:j_a/1", "--go", capsys=capsys)[0] == 0
+    assert run(env, "take:j_a/1", "--go", capsys=capsys)[0] == 0
+    names = [r.name for r in reports(env)]
+    assert len(set(names)) == 2 and len(list((env.p / "reviews").glob("*.log"))) == 2
+
+
+@pytest.mark.parametrize("mode,code,words", [
+    ("signin", 5, "has no sign-in on this PC; the owner runs agy login once"),
+    ("quota", 6, "quota is used up for now"),
+    ("error", 4, "gave no report (exit 1, status ERROR)"),
+    ("canceled", 4, "status CANCELED"),
+    ("denied", 4, "not allowed to open the file"),
+])
+def test_trouble_is_one_generic_sentence_and_raw_text_only_in_the_log(env, capsys, monkeypatch, mode, code, words):
+    monkeypatch.setenv("STUB_MODE", mode)
+    got, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert got == code and words in out
+    for raw in ("authentication required", "RESOURCE_EXHAUSTED", "read_file", "internal"):
+        assert raw not in out
+    assert not reports(env) and env.fp_calls() == []
+    [log] = list((env.p / "reviews").glob("*.log"))
+    assert "stdout:" in log.read_text(encoding="utf-8")
+    assert not Path(env.calls()[0]["cwd"]).exists()
+
+
+def test_a_hang_is_stopped_at_the_timeout(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_MODE", "hang")
+    t0 = time.monotonic()
+    code, out = run(env, "take:j_a/1", "--go", "--timeout", "2", capsys=capsys)
+    assert code == 4 and "did not answer within 2 s" in out
+    assert time.monotonic() - t0 < 30
+    assert not Path(env.calls()[0]["cwd"]).exists()
+
+
+def test_over_the_cap_sends_a_720p_proxy_with_sound(env, capsys, monkeypatch):
+    code, out = run(env, "take:j_a/1", "--go", "--max-mb", "0.0001", capsys=capsys)  # cap 100 bytes; file 200
+    assert code == 0, out
+    [ff] = env.ffmpeg_calls()
+    assert "scale=-2:'min(720,ih)'" in ff and "-c:a aac" in ff
+    assert env.calls()[0]["files"] == [["take_1.mp4", 10]]
+    text = reports(env)[0].read_text(encoding="utf-8")
+    assert "sent a 720p proxy (0.0 MB, sound kept; the file is 0.0 MB, over the 0.0 MB cap)" in text
+
+
+def test_a_proxy_still_over_the_cap_is_refused(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_PROXY_BYTES", "500")
+    code, out = run(env, "take:j_a/1", "--go", "--max-mb", "0.0001", capsys=capsys)
+    assert code == 3 and "even with proxies" in out and env.calls() == [] and not reports(env)
+
+
+def test_not_registered_keeps_the_report(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_FP_EXIT", "1")
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 7 and "not registered: the report is written; register it with" in out
+    assert len(reports(env)) == 1
+
+
+def test_a_folder_item_registers_the_folder(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_CHECK", " ")  # an empty value unsets it on Windows
+    code, out = run(env, "rung:s01/stills", "--go", capsys=capsys)
+    assert code == 0
+    assert [n for n, _ in env.calls()[0]["files"]] == ["s01_01_a.png", "s01_02_a.png"]
+    reg = env.fp_calls()[0]
+    assert reg[reg.index("--of") + 1] == str((env.p / "stills/s01/v001").resolve())
+
+
+def test_registration_through_the_real_fp(env, capsys, monkeypatch):
+    monkeypatch.delenv("FILM_FP")  # the real fp.py writes the report entry into the temp ledger
+    code, out = run(env, "take:j_a/1", "--go", "--model", "gemini-3-pro", capsys=capsys)
+    assert code == 0, out
+    [rep] = json.loads((env.p / "production.json").read_text(encoding="utf-8"))["reports"]
+    assert (rep["item"], rep["by"], rep["model"], rep["of"]) == ("take:j_a/1", "gemini", "gemini-3-pro",
+                                                                 "jobs/j_a/take_1.mp4")
+    assert rep["path"] == "reviews/" + reports(env)[0].name
+
+
+# --------------------------------------------------------------------------- a desk Claude turn
+@pytest.mark.parametrize("review_flag", [None, "1"])  # FILM_DESK_REVIEW has no effect: no exception exists
+def test_a_panel_turn_never_uploads_and_is_refused_before_anything_is_read(env, capsys, monkeypatch, review_flag):
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    if review_flag is not None:
+        monkeypatch.setenv("FILM_DESK_REVIEW", review_flag)
+    code = review_run.main([str(env.p / "no_such_project"), "take:j_a/1", "--go"])  # no ledger: never read
+    out = capsys.readouterr().out
+    assert code == 3
+    assert out == ("refused: a review is started by the director, from the item's Review with Gemini button; "
+                   "nothing was sent\n")
+    assert env.calls() == [] and not (env.p / "reviews").exists()
+    code, out = run(env, "take:j_a/1", capsys=capsys)  # the dry run is always allowed
+    assert code == 0 and "dry run: nothing sent" in out and env.calls() == []
+
+
+def test_an_empty_panel_variable_still_marks_a_panel_turn(env, capsys, monkeypatch):
+    monkeypatch.setenv("FILM_DESK_PANEL", "")
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 3 and "Review with Gemini button" in out and env.calls() == []
+
+
+def test_abbreviated_options_are_not_accepted(env, capsys):
+    with pytest.raises(SystemExit) as e:
+        review_run.main([str(env.p), "take:j_a/1", "--g"])
+    capsys.readouterr()
+    assert e.value.code == 2 and env.calls() == [] and not (env.p / "reviews").exists()
+
+
+def test_outside_a_panel_turn_go_needs_no_flag(env, capsys, monkeypatch):
+    monkeypatch.setenv("FILM_DESK_REVIEW", "1")  # no effect outside a panel either
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 0, out
+    assert len(env.calls()) == 1 and len(reports(env)) == 1
+
+
+# --------------------------------------------------------------------------- --brief arc
+def test_arc_brief_dry_run(env, capsys):
+    code, out = run(env, "library:r003", "--brief", "arc", capsys=capsys)
+    assert code == 0, out
+    assert "brief (arc):" in out and "to be read as a story" in out
+    for words in ("1. What happens, in order", "2. The turn", "3. Shots: the number of shots",
+                  "4. Words that carry the story", "5. The ending", "6. Total length in seconds",
+                  "FILE CHECK: clip.mp4: duration <seconds> s, sound <yes|no>", "quality judgment", "ranking"):
+        assert words in out, words
+    brief = out.split("brief (arc):")[1].split("would send:")[0]
+    assert not QUALITY.search(brief) and env.calls() == []
+
+
+def test_arc_go_registers_and_names_the_brief(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: clip.mp4: duration 8.0 s, sound yes\n")
+    code, out = run(env, "library:r003", "--brief", "arc", "--go", capsys=capsys)
+    assert code == 0, out
+    text = reports(env)[0].read_text(encoding="utf-8")
+    head = text.split("## Brief")[0]
+    assert "- brief: arc" in head and "- reviewed: refs/clip.mp4" in head
+    assert env.calls()[0]["cwd"] not in head  # the temp folder is never presented as the reviewed file
+    reg = env.fp_calls()[0]
+    assert reg[reg.index("--item") + 1] == "library:r003"
+    assert reg[reg.index("--of") + 1] == str((env.p / "refs/clip.mp4").resolve())
+
+
+@pytest.mark.parametrize("key", ["take:j_a/1", "library:r001", "rung:s01/blockout", "cast:Ana"])
+def test_arc_is_refused_for_anything_but_a_library_video(env, capsys, key):
+    code, out = run(env, key, "--brief", "arc", "--go", capsys=capsys)
+    assert code == 1 and "--brief arc reads one video from the library" in out and env.calls() == []
+
+
+def test_default_brief_is_review(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: clip.mp4: duration 8.0 s, sound yes\n")
+    assert run(env, "library:r003", "--go", capsys=capsys)[0] == 0
+    assert "- brief: review" in reports(env)[0].read_text(encoding="utf-8")

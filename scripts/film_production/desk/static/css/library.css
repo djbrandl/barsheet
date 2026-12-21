@@ -1,0 +1,54 @@
+/* Film Desk: the library views (board, references). Classes are prefixed lib-. Tokens come from base.css. */
+
+/* ---------------------------------------------------------------- shared bits */
+.lib-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.lib-plain { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.lib-fold { margin-top: 10px; }
+.lib-fold > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 0; }
+.lib-fold > summary:hover { color: var(--text); }
+.lib-hidden { display: none; }
+@media (max-width: 1100px) { .lib-two { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------------------------------------------------------------- board */
+.lib-board-head { margin-bottom: 14px; }
+.lib-cards { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.lib-card { display: flex; flex-direction: column; gap: 10px; color: inherit; min-width: 0; }
+.lib-card-error { border-color: var(--red-line); }
+.lib-card-thumb { cursor: inherit; }
+.lib-card-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.lib-card-step { font-size: 13px; }
+.lib-card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.lib-tks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.lib-tk { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+.lib-fields3 { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* ---------------------------------------------------------------- a scene's block in References */
+.lib-scene { display: flex; flex-direction: column; gap: 12px; }
+
+/* ---------------------------------------------------------------- references */
+.lib-refgrid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.lib-ref { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.lib-test .pill { white-space: normal; line-height: 1.35; }
+.lib-test { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+
+.lib-look { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.lib-look-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.lib-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lib-vchip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg); cursor: pointer; }
+.lib-vchip:hover { background: var(--raised); border-color: var(--grey); }
+.lib-vchip.on { background: var(--raised); border-color: var(--text); }
+.lib-look-meta { min-height: 28px; }
+.lib-note { max-width: 90ch; overflow-wrap: anywhere; }
+.lib-files { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.lib-files > .grid { align-self: stretch; }
+.lib-filecount { margin-top: 2px; }
+
+.lib-drop { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 18px; margin-bottom: 12px; border: 1px dashed var(--line); border-radius: var(--radius); }
+.lib-drop.over { border-color: var(--focus); background: var(--raised); }
+.lib-report { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.lib-upline { display: grid; grid-template-columns: minmax(0, 1fr) 150px 160px; align-items: center; gap: 12px; }
+.lib-inbox-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px; align-items: stretch; }
+.lib-inbox-card .btn { align-self: flex-start; }
+.lib-audiobox { padding: 8px; }
+.lib-loose-note { margin-bottom: 10px; }
+

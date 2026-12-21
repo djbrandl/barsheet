@@ -1,0 +1,32 @@
+# Scenes to one prompt
+
+Asks first: which model runs it (recommend local H3 for a draft: no spend; Seedance needs a guide clip and a paid go).
+
+Turns one scene's plan and the cast's descriptions into one multi-shot prompt and a draft job that is ready to check.
+
+## Inputs
+
+- **Working:** `projects/<p>/jobs/<jid>/` (the prompt version, the package).
+- **Reference:** the scene's current plan; the cast and location entries (`about`); the library. For H3: `pipelines/film/07-h3-local/CONTEXT.md`. For Seedance: `pipelines/film/06-seedance/CONTEXT.md`.
+
+## Do NOT load
+
+- The other model's folder; pre-vis and blockout files (a direct job has no guide).
+
+## Process
+
+1. `fp status <p>`. A cast member in the scene with no `about`: write it first (`fp cast <p> set <Name> --about "..."`), or ask if it cannot be read from the story.
+2. Ask the one question.
+3. `fp job <p> <sid> add <jid> --duration <the plan's runtime> --shots <ids> --target <t>` (a draft).
+4. Attach references with their roles: `fp job <p> <sid> ref <jid> add <rNNN> --role character|location|look`.
+5. Write the prompt by that model's contract: every shot of the plan in order with its range, each character described as the cast entry has it. Register: `fp art <p> <jid> prompt add jobs/<jid>/prompt.txt` (later versions `prompt_vN.txt`).
+6. `fp package <p> <jid> --write`. Fix every problem it lists that is a field; report the rest.
+7. Report: length, shot count, anything added to the plan and why, what it does not hold (speech, sound), the package's problems. Name the button; start nothing.
+
+## Outputs
+
+- A draft job with shots, references, a registered prompt and `package.json`.
+
+## Check
+
+`fp package <p> <jid>` lists no problem that a field could fix, and no run was started.

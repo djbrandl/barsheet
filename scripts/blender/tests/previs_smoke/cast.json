@@ -1,0 +1,7 @@
+{
+  "_comment": "Smoke fixture. Shared-file shape: features/becomes/identity/colour_name are blender-blockout keys that pre-vis ignores.",
+  "bronson": {"height_m": 2.03, "colour": [0.90, 0.15, 0.15], "colour_name": "red",
+              "features": "towering armoured knight", "becomes": "the knight (image_1)", "identity": "mask"},
+  "fynn": {"height_m": 0.91, "colour": [0.15, 0.35, 0.95], "colour_name": "blue",
+           "features": "small halfling in a blue cloak", "becomes": "the halfling (image_2)"}
+}

@@ -1,0 +1,572 @@
+"""Tests for scripts/film_production/targets.py: the target registry, compile and write_package.
+
+Temp projects only (built with fp.py, then the v4 job fields written into the ledger dict). Nothing runs, nothing is
+sent, nothing under projects/ is touched.
+"""
+from __future__ import annotations
+
+import json
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+
+from film_production import fp, targets  # noqa: E402
+
+
+# --------------------------------------------------------------------------- fixtures
+def touch(path: Path, data: bytes | str = b"x") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+    return path
+
+
+def png(w: int, h: int) -> bytes:
+    """A PNG whose header chunks carry real CRCs (PIL opens it and reads its size)."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"")) + chunk(b"IEND", b""))
+
+
+def jpeg(w: int, h: int) -> bytes:
+    return (b"\xff\xd8\xff\xe0" + struct.pack(">H", 16) + b"JFIF\0" + b"\0" * 9
+            + b"\xff\xc0" + struct.pack(">H", 17) + b"\x08" + struct.pack(">HH", h, w) + b"\0" * 12)
+
+
+LIB = [("r001", "refs/first.png", "image"), ("r002", "refs/hero.png", "image"), ("r003", "refs/last.png", "image"),
+       ("r004", "refs/song.wav", "audio"), ("r005", "refs/guide.mp4", "video"), ("r006", "refs/notes.md", "text"),
+       ("r007", "refs/tall.png", "image"), ("r008", "refs/sfx.wav", "audio"), ("r009", "refs/voice.mp3", "audio"),
+       ("r010", "refs/p1.png", "image"), ("r011", "refs/p2.png", "image"), ("r012", "refs/p3.png", "image"),
+       ("r013", "refs/p4.jpg", "image")]
+
+
+def lib_bytes(rid: str, rel: str) -> bytes:
+    if rel.endswith(".jpg"):
+        return jpeg(512, 1024)
+    if rel.startswith("refs/p"):
+        return png(512, 1024)
+    if "tall" in rel:
+        return png(1024, 1536)
+    return png(1344, 768) if rel.endswith(".png") else (rid * 10).encode()
+
+
+def build(root: Path, name: str = "alpha") -> Path:
+    """One scene s01 with an approved blockout v1, a library of nine entries and no jobs."""
+    p = root / name
+    assert fp.main(["init", str(p), "--title", name.title(), "--bpm", "120", "--length", "30"]) in (0, None)
+    assert fp.main(["scene", str(p), "add", "s01", "--name", "One", "--purpose", "meet"]) in (0, None)
+    touch(p / "blockout/s01/guide_v001.mp4", bytes(range(256)) * 8)
+    for rid, rel, kind in LIB:
+        touch(p / rel, lib_bytes(rid, rel))
+    led = load(p)
+    led["library"] = [{"id": rid, "path": rel, "kind": kind, "tags": ["character"] if rid == "r002" else [],
+                       "about": f"entry {rid}", "cast": [], "locations": [], "scenes": ["s01"],
+                       "sha1": fp.facts(p / rel)[0], "bytes": (p / rel).stat().st_size, "date": "2026-12-20"}
+                      for rid, rel, kind in LIB]
+    sc = led["scenes"][0]
+    sc["artifacts"]["blockout"] = {"current": "v1", "versions": [
+        {"v": "v1", "path": "blockout/s01/guide_v001.mp4", "note": "", "date": "2026-12-01T00:00:00Z",
+         "verdict": "approved", "sha1": fp.facts(p / "blockout/s01/guide_v001.mp4")[0]}]}
+    save(p, led)
+    return p
+
+
+def load(p: Path) -> dict:
+    return json.loads((p / "production.json").read_text(encoding="utf-8"))
+
+
+def save(p: Path, led: dict) -> None:
+    (p / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+
+
+def add_job(p: Path, jid: str, *, target="h3", route=None, duration=5, refs=(), h3="i2v", prompt=True, clip=True,
+            grade="draft", **extra) -> None:
+    """A job with a registered prompt v1 and a clip from the approved blockout v1, plus the v4 fields given."""
+    led = load(p)
+    job = {"id": jid, "shots": [], "route": route, "duration_s": duration, "prompt": {"current": None, "versions": []},
+           "inputs": {"video": None, "images": 0, "audio": 0}, "takes": []}
+    if target is not None:
+        job["target"] = target
+    if grade is not None:
+        job["grade"] = grade
+    job["refs"] = [{"ref": r, "role": role, "at_s": at} for r, role, at in
+                   ((x if len(x) == 3 else (*x, None)) for x in refs)]
+    if h3 is not None:
+        job["h3"] = ({"mode": h3, "width": 1344, "height": 768, "final": False, "continuity": None,
+                      "context_from": None, "segments": None} if isinstance(h3, str) else h3)
+    if prompt:
+        f = touch(p / f"jobs/{jid}/prompt.txt", "A door opens.\n")
+        job["prompt"] = {"current": "v1", "versions": [
+            {"v": "v1", "path": f"jobs/{jid}/prompt.txt", "note": "", "date": "2026-12-20T00:00:00Z",
+             "verdict": "pending", "sha1": fp.facts(f)[0], "bytes": f.stat().st_size}]}
+    if clip:
+        c = touch(p / f"jobs/{jid}/clip.mp4", bytes(range(200)))
+        job["clip"] = {"path": f"jobs/{jid}/clip.mp4", "blockout": "v1", "sha1": fp.facts(c)[0],
+                       "bytes": c.stat().st_size}
+        job["inputs"]["video"] = f"jobs/{jid}/clip.mp4"
+    job.update(extra)
+    led["scenes"][0]["jobs"].append(job)
+    save(p, led)
+
+
+def comp(p: Path, jid: str):
+    L = fp.Ledger(str(p)).load()
+    sc = fp.find_scene(L.data, "s01")
+    job = next(j for j in sc["jobs"] if j["id"] == jid)
+    return targets.compile(L, sc, job)
+
+
+def wp(p: Path, jid: str):
+    L = fp.Ledger(str(p)).load()
+    sc = fp.find_scene(L.data, "s01")
+    return targets.write_package(L, sc, next(j for j in sc["jobs"] if j["id"] == jid))
+
+
+def has(problems: list[str], text: str) -> bool:
+    return any(text in x for x in problems)
+
+
+@pytest.fixture
+def proj(tmp_path):
+    return build(tmp_path)
+
+
+# --------------------------------------------------------------------------- registry
+def test_registry_shape():
+    assert set(targets.TARGETS) == {"seedance", "h3"}
+    assert targets.TARGETS["seedance"]["kind"] == "paid" and targets.TARGETS["seedance"]["needs_guide"] is True
+    assert targets.TARGETS["h3"]["kind"] == "local" and targets.TARGETS["h3"]["needs_guide"] is False
+    assert targets.TARGETS["h3"]["max_single_s"] == 15
+    assert targets.TARGETS["h3"]["runner"] == "scripts/film_production/h3_run.py"
+    for t in targets.TARGETS.values():
+        assert (REPO / t["runner"]).is_file()
+
+
+def test_h3_frames_follow_the_17k_plus_5_snap():
+    assert targets.h3_frames(5) == 124
+    assert targets.h3_frames(0.1) == 5
+    assert all((targets.h3_frames(d) - 5) % 17 == 0 for d in (1, 2.5, 7, 15))
+
+
+# --------------------------------------------------------------------------- h3
+def test_h3_i2v_compiles_with_no_problem(proj):
+    add_job(proj, "j1", refs=[("r001", "first")])
+    pkg, problems = comp(proj, "j1")
+    assert problems == []
+    assert pkg["schema"] == "film_package/v1" and pkg["target"] == "h3" and pkg["grade"] == "draft"
+    assert pkg["project"] == "alpha" and pkg["scene"] == "s01" and pkg["job"] == "j1" and pkg["duration_s"] == 5
+    assert pkg["prompt"]["v"] == "v1" and pkg["prompt"]["sha1"] == fp.facts(proj / "jobs/j1/prompt.txt")[0]
+    h3 = pkg["h3"]
+    assert (h3["mode"], h3["width"], h3["height"], h3["frames"], h3["steps"], h3["final"]) == \
+        ("i2v", 1344, 768, 124, 10, False)
+    args = h3["args"]
+    assert args[args.index("--first") + 1] == str(proj / "refs/first.png")
+    assert args[args.index("--prompt-file") + 1] == str(proj / "jobs/j1/prompt.txt")
+    assert args[args.index("--duration") + 1] == "5" and "--final" not in args
+    assert pkg["continuity"] == {"mode": "none", "context_from": None, "segments": None, "built": True}
+    assert pkg["refs"][0] == {"id": "r001", "path": "refs/first.png", "role": "first", "tags": [],
+                              "about": "entry r001", "label": "first", "at_s": None,
+                              "sha1": fp.facts(proj / "refs/first.png")[0]}
+    assert pkg["guide"] is None and pkg["audio"] == [] and pkg["problems"] == []
+
+
+def test_h3_fl2v_anchor_audio_final_args(proj):
+    add_job(proj, "j1", refs=[("r001", "first"), ("r003", "last"), ("r002", "anchor", 2.5), ("r004", "music")],
+            h3={"mode": "fl2v", "width": 1350, "height": 770, "final": True, "continuity": "none"})
+    pkg, problems = comp(proj, "j1")
+    assert problems == []
+    a = pkg["h3"]["args"]
+    assert a[a.index("--last") + 1] == str(proj / "refs/last.png")
+    assert a[a.index("--anchor") + 1] == f"{proj / 'refs/hero.png'}@60"
+    assert a[a.index("--audio") + 1] == str(proj / "refs/song.wav")
+    assert "--final" in a and pkg["h3"]["steps"] == 20
+    assert (pkg["h3"]["width"], pkg["h3"]["height"]) == (1344, 768)  # the /32 snap h3_studio applies
+    assert [r["label"] for r in pkg["refs"]] == ["first", "last", "anchor@f60", "soundtrack"]
+    assert pkg["audio"][0]["id"] == "r004"
+
+
+def test_h3_ref2v_pictures_in_order(proj):
+    add_job(proj, "j1", refs=[("r002", "character"), ("r001", "location")], h3="ref2v")
+    pkg, problems = comp(proj, "j1")
+    assert problems == []
+    a = pkg["h3"]["args"]
+    assert [a[i + 1] for i, x in enumerate(a) if x == "--ref"] == [str(proj / "refs/hero.png"),
+                                                                 str(proj / "refs/first.png")]
+    assert [r["label"] for r in pkg["refs"]] == ["Picture 1", "Picture 2"]
+
+
+def test_h3_t2v_defaults_size_when_unset(proj):
+    add_job(proj, "j1", h3={"mode": "t2v"})
+    pkg, problems = comp(proj, "j1")
+    assert problems == [] and (pkg["h3"]["width"], pkg["h3"]["height"]) == (1344, 768)
+
+
+@pytest.mark.parametrize("kw, text", [
+    (dict(prompt=False), "no prompt version yet"),
+    (dict(h3=None), "this job has no H3 settings"),
+    (dict(h3="fl2v", refs=[("r001", "first")]), "h3 mode fl2v needs a first and a last picture"),
+    (dict(h3="i2v"), "h3 mode i2v needs one first picture"),
+    (dict(h3="t2v", refs=[("r001", "first")]), "h3 mode t2v takes no first or last picture"),
+    (dict(h3="ref2v"), "h3 mode ref2v needs at least one picture"),
+    (dict(h3="ref2v", refs=[("r002", "character"), ("r001", "anchor", 1)]), "h3 mode ref2v takes no first, last or anchor"),
+    (dict(refs=[("r001", "first"), ("r002", "character")]), "h3 mode i2v does not send pictures"),
+    (dict(h3={"mode": "warp"}), "h3 mode is warp"),
+    (dict(h3={"mode": "t2v", "width": 16, "height": 16}), "under 32 px a side"),
+    (dict(refs=[("r001", "first")], duration=22), "duration 22 s is over one H3 job (15 s"),
+    (dict(refs=[("r001", "first")], duration=None), "duration is not set"),
+    (dict(refs=[("r001", "first"), ("r002", "anchor")]), "anchor r002 needs a time"),
+    (dict(refs=[("r001", "first"), ("r002", "anchor", 9)]), "outside the clip's 0..123"),
+    (dict(refs=[("r001", "first"), ("r004", "music"), ("r008", "sound")]), "pins one soundtrack"),
+    (dict(refs=[("r001", "first"), ("r005", "guide")]), "has no guide video input"),
+    (dict(refs=[("r001", "first"), ("r009", "voice")]), "takes no voice reference"),
+    (dict(refs=[("r001", "first"), ("r002", "panel")]), "role panel is for a chained job"),
+    (dict(refs=[("r004", "first")]), "role first needs an image"),
+    (dict(refs=[("r001", "first"), ("r006", "prop")]), "role prop needs an image"),
+    (dict(refs=[("r001", "first"), ("r002", "hero")]), "unknown role 'hero'"),
+    (dict(refs=[("r999", "first")]), "r999 is not in the project library"),
+    (dict(refs=[("r007", "first")]), "H3 stretches the first frame"),
+    (dict(target=None, route="fal-kling"), "this job has no target"),
+])
+def test_h3_problem_sentences(proj, kw, text):
+    add_job(proj, "j1", **kw)
+    pkg, problems = comp(proj, "j1")
+    assert has(problems, text), problems
+    assert pkg["problems"] == problems
+
+
+def test_prompt_changed_on_disk(proj):
+    add_job(proj, "j1", refs=[("r001", "first")])
+    touch(proj / "jobs/j1/prompt.txt", "A door closes.\n")
+    _, problems = comp(proj, "j1")
+    assert has(problems, "prompt v1 (jobs/j1/prompt.txt) changed on disk since it was registered")
+
+
+def test_missing_library_file(proj):
+    add_job(proj, "j1", refs=[("r001", "first")])
+    (proj / "refs/first.png").unlink()
+    _, problems = comp(proj, "j1")
+    assert has(problems, "r001 is missing on disk: refs/first.png")
+
+
+def test_continuity_context_is_reported_not_built(proj):
+    add_job(proj, "j1", refs=[("r001", "first")],
+            h3={"mode": "i2v", "continuity": "context", "context_from": "j0/1"})
+    pkg, problems = comp(proj, "j1")
+    assert has(problems, "context_from names a take that does not exist: j0/1")
+    assert has(problems, "continuity context is not built: scripts/h3_studio.py video takes stills only")
+    assert has(problems, "make it one chained job") and has(problems, "--continuity chain")
+    assert pkg["continuity"]["built"] is False
+
+
+def test_context_from_an_existing_take_passes_that_check(proj):
+    add_job(proj, "j0", refs=[("r001", "first")], takes=[{"n": 1, "path": "jobs/j0/take_1.mp4", "verdict": "pending"}])
+    add_job(proj, "j1", refs=[("r001", "first")], h3={"mode": "i2v", "context_from": "j0/1"})
+    _, problems = comp(proj, "j1")
+    assert problems == []
+
+
+def test_continuity_defaults_to_the_scene_motion(proj):
+    led = load(proj)
+    led["scenes"][0]["motion"] = {"mode": "chain", "note": ""}
+    save(proj, led)
+    add_job(proj, "j1", refs=[("r001", "first")])
+    pkg, problems = comp(proj, "j1")
+    assert pkg["continuity"]["mode"] == "chain" and has(problems, "a chain has 2 to 6 segments")
+
+
+def test_compile_never_raises_on_a_bad_model(proj):
+    add_job(proj, "j1", refs=[], h3={"mode": "i2v", "width": "abc", "height": None}, duration="x",
+            prompt=False, clip=False)
+    led = load(proj)
+    led["scenes"][0]["jobs"][0]["refs"] = [{}, {"ref": "r001"}]
+    save(proj, led)
+    pkg, problems = comp(proj, "j1")
+    assert problems and pkg["problems"] == problems
+
+
+# --------------------------------------------------------------------------- seedance
+def test_seedance_model_driven_compiles_with_labels_and_job_json(proj):
+    add_job(proj, "j1", target="seedance", route="fal-seedance", h3=None,
+            refs=[("r002", "character"), ("r001", "location"), ("r005", "guide"), ("r009", "voice")])
+    pkg, problems = comp(proj, "j1")
+    assert problems == []
+    assert [r["label"] for r in pkg["refs"]] == ["image_1", "image_2", "video_2", "audio_1"]
+    assert pkg["guide"]["label"] == "video_1" and pkg["guide"]["source"] == "clip"
+    assert pkg["audio"][0]["label"] == "audio_1" and pkg["h3"] is None
+    jj = pkg["job_json"]
+    assert jj["by"] == "model"
+    spec = jj["spec"]
+    assert spec["route"] == "fal-seedance" and spec["model"] == "seedance-2.5"
+    assert spec["fal_model"] == "bytedance/seedance-2.5/us/reference-to-video"
+    inp = spec["inputs"]
+    assert inp["prompt_file"] == "prompt.txt" and inp["duration"] == 5 and inp["resolution"] == "720p"
+    assert inp["reference_images"] == ["../../refs/hero.png", "../../refs/first.png"]
+    assert inp["reference_videos"] == ["clip.mp4", "../../refs/guide.mp4"]
+    assert inp["reference_audios"] == ["../../refs/voice.mp3"]
+    assert spec["price"]["billed_seconds"] == 10 and spec["price"]["usd"] == round(10 * 0.2838, 2)
+    assert spec["written_by"] == targets.WRITTEN_BY
+
+
+def test_v3_job_reads_with_safe_defaults(proj):
+    add_job(proj, "j1", target=None, grade=None, route="fal-seedance", h3=None)
+    led = load(proj)
+    jb = led["scenes"][0]["jobs"][0]
+    del jb["refs"]
+    save(proj, led)
+    touch(proj / "jobs/j1/job.json", json.dumps({"route": "fal-seedance", "inputs": {}}))
+    pkg, problems = comp(proj, "j1")
+    assert (pkg["target"], pkg["grade"], pkg["refs"], pkg["h3"]) == ("seedance", "final", [], None)
+    assert problems == [] and pkg["job_json"]["by"] == "hand"
+
+
+@pytest.mark.parametrize("kw, text", [
+    (dict(clip=False), "seedance needs a guide video: this job has none"),
+    (dict(refs=[("r002", "character"), ("r001", "first")]), "role first is an H3 role; seedance does not take it"),
+    (dict(duration=3.5), "a whole number of seconds from 4 to 30"),
+    (dict(duration=31), "a whole number of seconds from 4 to 30"),
+    (dict(route="fal-kling", target="seedance"), "job.json is written for route fal-seedance"),
+    (dict(refs=[]), "needs at least one reference picture"),
+    (dict(refs=[("r004", "guide")]), "role guide needs a video"),
+    (dict(prompt=False), "no prompt version yet"),
+])
+def test_seedance_problem_sentences(proj, kw, text):
+    base = dict(target="seedance", route="fal-seedance", h3=None, refs=[("r002", "character")])
+    base.update(kw)
+    add_job(proj, "j1", **base)
+    _, problems = comp(proj, "j1")
+    assert has(problems, text), problems
+
+
+def test_seedance_changed_clip(proj):
+    add_job(proj, "j1", target="seedance", route="fal-seedance", h3=None, refs=[("r002", "character")])
+    touch(proj / "jobs/j1/clip.mp4", b"other")
+    _, problems = comp(proj, "j1")
+    assert has(problems, "the job clip jobs/j1/clip.mp4 changed since fp job add")
+
+
+def test_seedance_hand_written_job_json_with_refs_is_a_problem(proj):
+    add_job(proj, "j1", target="seedance", route="fal-seedance", h3=None, refs=[("r002", "character")])
+    touch(proj / "jobs/j1/job.json", json.dumps({"route": "fal-seedance", "inputs": {}}))
+    pkg, problems = comp(proj, "j1")
+    assert pkg["job_json"]["by"] == "hand"
+    assert has(problems, "jobs/j1/job.json is hand-written and the job has refs")
+
+
+# --------------------------------------------------------------------------- write_package
+def test_write_package_h3_writes_package_only(proj):
+    add_job(proj, "j1", refs=[("r001", "first")])
+    paths, problems = wp(proj, "j1")
+    assert problems == [] and paths == [fp.posix(proj / "jobs/j1/package.json")]
+    pkg = json.loads((proj / "jobs/j1/package.json").read_text(encoding="utf-8"))
+    assert pkg["target"] == "h3" and pkg["h3"]["mode"] == "i2v"
+    assert not (proj / "jobs/j1/job.json").exists()
+    assert not list((proj / "jobs/j1").glob("*.tmp"))
+
+
+def test_write_package_seedance_writes_and_rewrites_its_own_job_json(proj):
+    add_job(proj, "j1", target="seedance", route="fal-seedance", h3=None, refs=[("r002", "character")])
+    paths, problems = wp(proj, "j1")
+    assert problems == [] and fp.posix(proj / "jobs/j1/job.json") in paths
+    spec = json.loads((proj / "jobs/j1/job.json").read_text(encoding="utf-8"))
+    assert spec["written_by"] == targets.WRITTEN_BY and spec["inputs"]["duration"] == 5
+    led = load(proj)
+    led["scenes"][0]["jobs"][0]["duration_s"] = 6
+    save(proj, led)
+    paths, problems = wp(proj, "j1")
+    assert problems == [] and json.loads((proj / "jobs/j1/job.json").read_text(encoding="utf-8"))["inputs"]["duration"] == 6
+
+
+def test_write_package_never_changes_a_hand_written_job_json(proj):
+    add_job(proj, "j1", target="seedance", route="fal-seedance", h3=None, refs=[])
+    raw = json.dumps({"route": "fal-seedance", "inputs": {"duration": 9}}, indent=1).encode()
+    touch(proj / "jobs/j1/job.json", raw)
+    paths, problems = wp(proj, "j1")
+    assert problems == [] and paths == [fp.posix(proj / "jobs/j1/package.json")]
+    assert (proj / "jobs/j1/job.json").read_bytes() == raw
+    pkg = json.loads((proj / "jobs/j1/package.json").read_text(encoding="utf-8"))
+    assert pkg["job_json"]["by"] == "hand" and "leaves it as it is" in pkg["job_json"]["note"]
+    led = load(proj)  # refs added later: still left as it is, and the package names the conflict
+    led["scenes"][0]["jobs"][0]["refs"] = [{"ref": "r002", "role": "character", "at_s": None}]
+    save(proj, led)
+    _, problems = wp(proj, "j1")
+    assert (proj / "jobs/j1/job.json").read_bytes() == raw and has(problems, "hand-written")
+
+
+def test_write_package_with_problems_writes_no_job_json(proj):
+    add_job(proj, "j1", target="seedance", route="fal-seedance", h3=None, refs=[("r002", "character")], duration=3)
+    paths, problems = wp(proj, "j1")
+    assert problems and paths == [fp.posix(proj / "jobs/j1/package.json")]
+    assert not (proj / "jobs/j1/job.json").exists()
+    pkg = json.loads((proj / "jobs/j1/package.json").read_text(encoding="utf-8"))
+    assert pkg["job_json"]["note"].startswith("not written: the package has problems")
+
+
+# --------------------------------------------------------------------------- a chained job (the long-take runner)
+CHAIN_TEXT = """[header]
+A woman in a red coat, short black hair, in a tiled kitchen at night; one continuous take with no cuts.
+[footer]
+Audio: room tone and footsteps. No dialogue. No music.
+[segment 1]
+At 00:01.000 she lifts the kettle.
+[segment 2]
+She is already standing at the stove. At 00:02.000 she turns to the window.
+[segment 3]
+She is already at the window. At 00:02.500 she sits down.
+"""
+
+
+def add_chain(p: Path, jid: str = "c1", *, text: str = CHAIN_TEXT, segments=None, **h3) -> None:
+    segs = segments if segments is not None else [{"panel": "r010", "seed": 1001}, {"panel": "r011", "seed": 1002},
+                                                  {"panel": "r012", "seed": 1003}]
+    cfg = {"mode": None, "width": None, "height": None, "final": False, "continuity": "chain", "context_from": None,
+           "segments": segs}
+    cfg.update(h3)
+    add_job(p, jid, h3=cfg, duration=None, clip=False)
+    f = touch(p / f"jobs/{jid}/prompt.txt", text)
+    led = load(p)
+    v = next(j for j in led["scenes"][0]["jobs"] if j["id"] == jid)["prompt"]["versions"][0]
+    v["sha1"], v["bytes"] = fp.facts(f)[0], f.stat().st_size
+    save(p, led)
+
+
+def test_chain_compiles_to_the_runner_spec(proj):
+    add_chain(proj)
+    pkg, problems = comp(proj, "c1")
+    assert problems == []
+    c = pkg["continuity"]
+    assert c["mode"] == "chain" and c["built"] is True
+    assert (c["delivered_frames"], c["length_s"], c["joins_s"]) == (549, 22.88, [8.71, 15.79])  # procedure.md table
+    assert c["spec_path"] == "jobs/c1/longtake_spec.generated.json"
+    spec = c["spec"]
+    assert (spec["scene_count"], spec["width"], spec["height"], spec["frames_per_scene"], spec["steps"]) == \
+        (3, 512, 1024, 209, 20)
+    assert spec["header"].startswith("A woman in a red coat") and spec["footer"].startswith("Audio:")
+    assert [s["seed"] for s in spec["scenes"]] == [1001, 1002, 1003]
+    assert spec["scenes"][0]["panel"] == fp.posix(proj / "refs/p1.png")
+    assert spec["scenes"][2]["beat"] == "She is already at the window. At 00:02.500 she sits down."
+    assert pkg["h3"]["mode"] == "chain" and pkg["h3"]["runner"] == "scripts/workflows/run_longtake.py"
+    assert c["segments"][1] == {"panel": "r011", "seed": 1002, "path": "refs/p2.png",
+                                "sha1": fp.facts(proj / "refs/p2.png")[0]}
+
+
+def test_chain_spec_passes_the_runners_own_load_spec(proj):
+    """The generated spec, read by scripts/workflows/run_longtake.py load_spec (files and PIL only, no network)."""
+    add_chain(proj)
+    paths, problems = wp(proj, "c1")
+    spec_file = proj / "jobs/c1/longtake_spec.generated.json"
+    assert problems == [] and fp.posix(spec_file) in paths
+    runner = fp.COMFY_HOME / targets.LT_RUNNER  # the ComfyUI workspace's runner (barsheet.local.json: comfy_home)
+    if not runner.is_file():
+        pytest.skip("no ComfyUI workspace on this machine: the long-take runner is not here to read the spec")
+    sys.path.insert(0, str(runner.parent))
+    import importlib.util
+    s = importlib.util.spec_from_file_location("run_longtake_under_test", runner)
+    m = importlib.util.module_from_spec(s)
+    s.loader.exec_module(m)
+    pf = m.load_spec(spec_file)
+    assert (pf["n"], pf["w"], pf["h"], pf["frames"], pf["delivered"]) == (3, 512, 1024, 209, 549)
+    assert not pf["placeholders"]
+
+
+def test_chain_jpeg_panel_and_custom_size(proj):
+    add_chain(proj, segments=[{"panel": "r013", "seed": 1}, {"panel": "r010", "seed": 2}], frames_per_segment=124,
+              steps=10, text=CHAIN_TEXT.split("[segment 3]")[0])
+    pkg, problems = comp(proj, "c1")
+    assert problems == [] and pkg["continuity"]["spec"]["frames_per_scene"] == 124
+
+
+@pytest.mark.parametrize("kw, text", [
+    (dict(segments=[{"panel": "r010", "seed": 1}]), "a chain has 2 to 6 segments"),
+    (dict(segments=[{"panel": "r010", "seed": k} for k in range(7)]), "a chain has 2 to 6 segments"),
+    (dict(segments=3), "a chain has 2 to 6 segments"),
+    (dict(width=500, height=1000), "multiples of 32, at least 256"),
+    (dict(width=128, height=256), "multiples of 32, at least 256"),
+    (dict(frames_per_segment=200), "frames per segment are 17k+5"),
+    (dict(frames_per_segment=73), "frames per segment are 17k+5"),
+    (dict(steps=0), "steps must be a whole number of 1 or more"),
+    (dict(segments=[{"panel": "r010", "seed": 1}, {"panel": "r011"}, {"panel": "r012", "seed": 3}]),
+     "segment 2 needs a fixed seed"),
+    (dict(segments=[{"panel": "r010", "seed": 1}, {"panel": "r011", "seed": True}, {"panel": "r012", "seed": 3}]),
+     "segment 2 needs a fixed seed"),
+    (dict(segments=[{"panel": "r010", "seed": 1}, {"panel": "r099", "seed": 2}, {"panel": "r012", "seed": 3}]),
+     "segment 2 names r099, which is not in the project library"),
+    (dict(segments=[{"panel": "r010", "seed": 1}, {"panel": "r004", "seed": 2}, {"panel": "r012", "seed": 3}]),
+     "segment 2's panel r004 is audio, not a picture"),
+    (dict(segments=[{"panel": "r010", "seed": 1}, {"panel": "r002", "seed": 2}, {"panel": "r012", "seed": 3}]),
+     "segment 2's panel r002 is 1344x768 and the canvas 512x1024: more than 1 % apart"),
+    (dict(text=CHAIN_TEXT.replace("[header]\n", "")), "text before its first block"),
+    (dict(text=CHAIN_TEXT.replace("[footer]\nAudio: room tone and footsteps. No dialogue. No music.\n", "")),
+     "the prompt has no footer text"),
+    (dict(text="[header]\n\n" + CHAIN_TEXT.split("[header]\n", 1)[1].split("\n", 1)[1]), "the prompt has no header text"),
+    (dict(text=CHAIN_TEXT.replace("one continuous take", "@panel1 one continuous take")), "header names a panel"),
+    (dict(text=CHAIN_TEXT.replace("No music.", "No music. #panel2")), "footer names a panel"),
+    (dict(text=CHAIN_TEXT.split("[segment 3]")[0]), "the prompt has no text for segment 3"),
+    (dict(text=CHAIN_TEXT.replace("turns to the window", "turns to @panel1")), "segment 2 names @panel1"),
+    (dict(text=CHAIN_TEXT.replace("turns to the window", "turns to #panel2")), "segment 2 writes #panel"),
+    (dict(text=CHAIN_TEXT + "[segment 4]\nMore.\n"), "text for segment 4, which the job does not have"),
+    (dict(text=CHAIN_TEXT + "[segment 2]\nAgain.\n"), "the block [segment 2] twice"),
+    (dict(text=CHAIN_TEXT.replace("At 00:01.000", "REPLACE: at")), "REPLACE: placeholders"),
+])
+def test_chain_problem_sentences(proj, kw, text):
+    add_chain(proj, **kw)
+    pkg, problems = comp(proj, "c1")
+    assert has(problems, text), problems
+    assert pkg["problems"] == problems
+
+
+def test_chain_refs_are_not_sent(proj):
+    add_chain(proj)
+    led = load(proj)
+    led["scenes"][0]["jobs"][0]["refs"] = [{"ref": "r002", "role": "character", "at_s": None}]
+    save(proj, led)
+    _, problems = comp(proj, "c1")
+    assert has(problems, "a chained job sends only its segments' panels: r002 (character) is not sent")
+
+
+def test_chain_without_a_prompt_or_h3(proj):
+    add_chain(proj)
+    led = load(proj)
+    led["scenes"][0]["jobs"][0]["prompt"] = {"current": None, "versions": []}
+    save(proj, led)
+    _, problems = comp(proj, "c1")
+    assert has(problems, "no prompt version yet")
+    led["scenes"][0]["motion"] = {"mode": "chain", "note": ""}
+    led["scenes"][0]["jobs"][0]["h3"] = None
+    save(proj, led)
+    _, problems = comp(proj, "c1")
+    assert has(problems, "this job has no H3 settings")
+
+
+def test_write_package_rewrites_the_generated_spec(proj):
+    add_chain(proj)
+    wp(proj, "c1")
+    led = load(proj)
+    led["scenes"][0]["jobs"][0]["h3"]["segments"][0]["seed"] = 7
+    save(proj, led)
+    wp(proj, "c1")
+    spec = json.loads((proj / "jobs/c1/longtake_spec.generated.json").read_text(encoding="utf-8"))
+    assert spec["scenes"][0]["seed"] == 7 and spec["generated_by"] == targets.WRITTEN_BY
+
+
+@pytest.mark.parametrize("bad", ["..", "../escape", "a/b", "a\\b", "C:/outside", "/outside"])
+def test_write_package_never_writes_outside_the_jobs_folder(proj, tmp_path, bad):
+    add_job(proj, "j1", refs=[("r001", "first")], prompt=False, clip=False)
+    led = load(proj)
+    led["scenes"][0]["jobs"][0]["id"] = bad
+    save(proj, led)
+    L = fp.Ledger(str(proj)).load()
+    sc = fp.find_scene(L.data, "s01")
+    job = sc["jobs"][0]
+    _, problems = targets.compile(L, sc, job)
+    assert has(problems, "does not name a folder inside the project's jobs/ folder")
+    before = sorted(str(x) for x in tmp_path.rglob("package.json"))
+    with pytest.raises(fp.UserError):
+        targets.write_package(L, sc, job)
+    assert sorted(str(x) for x in tmp_path.rglob("package.json")) == before
+    assert not Path("C:/outside").exists() and not Path("/outside").exists()

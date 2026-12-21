@@ -1,0 +1,660 @@
+"""Film platform targets: the video models a job can be compiled for, and the compile (contract 4, Part 3).
+
+    compile(L, sc, job) -> (package, problems)      pure: reads the ledger dict and the files' facts; no network,
+                                                     no subprocess; never raises on a bad model, it reports
+    write_package(L, sc, job) -> (paths, problems)  writes jobs/<jid>/package.json; for seedance, the runner's
+                                                     job.json when the job is model-driven; for a chained h3 job,
+                                                     the long-take runner's spec (longtake_spec.generated.json)
+
+A problem is a sentence the director can act on. Every H3 limit below names the file it comes from. Stages:
+pipelines/film/06-seedance/stage.md (paid), pipelines/film/07-h3-local/CONTEXT.md (local). Stdlib only.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import struct
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from film_production import fp  # noqa: E402
+
+PACKAGE = "package.json"
+PACKAGE_SCHEMA = "film_package/v1"
+WRITTEN_BY = "scripts/film_production/targets.py"  # marks a job.json this module wrote (model-driven)
+
+IMAGE_ROLES = ("character", "location", "look", "prop", "first", "last", "anchor", "panel")
+VIDEO_ROLES = ("guide",)
+AUDIO_ROLES = ("voice", "music", "sound")
+H3_ONLY_ROLES = ("first", "last", "anchor", "panel")
+PICTURE_ROLES = ("character", "location", "look", "prop")
+EXT_KIND = {".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image", ".mp4": "video", ".mov": "video",
+            ".wav": "audio", ".mp3": "audio", ".flac": "audio", ".ogg": "audio", ".m4a": "audio",
+            ".md": "text", ".txt": "text"}
+
+# --- H3 limits, each from the file named
+H3_MAX_SINGLE_S = 15  # scripts/h3_studio.py cmd_video: "H3 clips must be > 0 and <= 15 s"
+H3_FPS = 24  # scripts/h3_studio.py: length from round(duration * 24); scripts/digital_double/common.py FPS = 24
+H3_SIZE = (1344, 768)  # scripts/h3_studio.py video: --width 1344 --height 768 defaults
+H3_SNAP = 32  # scripts/h3_studio.py: width and height snapped down to /32, at least 32
+H3_STEPS = {False: 10, True: 20}  # scripts/h3_studio.py: 10 steps with the turbo LoRA, --final = 20 steps
+H3_MODES = ("t2v", "i2v", "fl2v", "ref2v")  # scripts/h3_studio.py: no image / --first / --first --last / --ref
+ASPECT_TOL = 0.01  # the long-take runner's panel tolerance (pipelines/long-take/procedure.md: "more than 1 % off")
+H3_STUDIO = "scripts/h3_studio.py"
+# --- the long-take runner (a chained job), from scripts/workflows/run_longtake.py load_spec and procedure.md
+LT_RUNNER = "scripts/workflows/run_longtake.py"
+LT_SPEC = "longtake_spec.generated.json"  # written by write_package beside package.json
+LT_MIN, LT_MAX = 2, 6  # MIN_SCENES, MAX_PANELS: the canvas has six Load/Tag Panel pairs
+LT_SIZE = (512, 1024)  # load_spec defaults; the proven pilot size
+LT_MIN_SIDE = 256  # load_spec: multiples of 32 and at least 256
+LT_FRAMES, LT_STEPS = 209, 20  # load_spec defaults; procedure.md: 209 standard, 20 steps
+LT_CARRY = 39  # CARRY: the fixed 39-frame carried window; frames_per_scene must exceed twice it
+GEIRU = "the Geiru chain canvases (map/h3/geiru.md; started with the suite's Chain button)"
+
+# --- the fal Seedance route, read from pipelines/film/tools/seedance_http.py FAL_SEEDANCE (never imported or run)
+SEEDANCE_ROUTE = "fal-seedance"
+SEEDANCE_MODEL = "seedance-2.5"
+SEEDANCE_FAL_MODEL = "bytedance/seedance-2.5/us/reference-to-video"
+SEEDANCE_DURATIONS = range(4, 31)
+SEEDANCE_MAX = {"image": 30, "video": 10, "audio": 10}
+SEEDANCE_MAX_FILES = 50
+SEEDANCE_RATE_720P_WITH_VIDEO = 0.2838  # seedance_price(): 720p with video inputs, input + output seconds
+SEEDANCE_RESOLUTION = "720p"  # the runner's non-draft check: resolution == 720p
+SEEDANCE_ASPECT = "16:9"
+
+TARGETS = {
+    "seedance": {"label": "Seedance 2.5 (fal, paid)", "kind": "paid", "stage": "pipelines/film/06-seedance/CONTEXT.md",
+                 "needs_guide": True, "runner": "pipelines/film/tools/seedance_http.py",
+                 "roles": ["character", "location", "look", "prop", "guide", "voice", "music", "sound"]},
+    "h3": {"label": "MiniMax H3 (local ComfyUI)", "kind": "local", "stage": "pipelines/film/07-h3-local/CONTEXT.md",
+           "needs_guide": False, "runner": "scripts/film_production/h3_run.py",
+           "roles": ["character", "location", "look", "prop", "first", "last", "anchor", "music", "sound"],
+           "max_single_s": H3_MAX_SINGLE_S},
+}
+
+
+# --------------------------------------------------------------------------- small facts
+def job_target(job: dict) -> str | None:
+    """The job's target; a v3 job has none: seedance when its route names seedance."""
+    t = job.get("target")
+    if t:
+        return t
+    return "seedance" if "seedance" in str(job.get("route") or "").lower() else None
+
+
+def job_dir(L, job: dict) -> Path:
+    return Path(L.dir) / "jobs" / str(job["id"])
+
+
+def job_dir_inside(L, job: dict) -> bool:
+    """The job folder is exactly one level under the project's jobs/ (an id with .., a separator or a drive is not)."""
+    root = (Path(L.dir) / "jobs").resolve()
+    return job_dir(L, job).resolve().parent == root and job_dir(L, job).name == str(job["id"])
+
+
+def h3_frames(duration_s: float) -> int:
+    """scripts/h3_studio.py: valid_h3_length(max(5, round(duration * 24))); the 17k+5 snap is
+    scripts/digital_double/common.py valid_h3_length."""
+    n = max(5, round(duration_s * H3_FPS))
+    return n if (n - 5) % 17 == 0 else n + (17 - (n - 5) % 17)
+
+
+def png_size(path: Path) -> tuple[int, int] | None:
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(24)
+    except OSError:
+        return None
+    if len(head) == 24 and head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR":
+        return struct.unpack(">II", head[16:24])
+    return None
+
+
+def jpeg_size(path: Path) -> tuple[int, int] | None:
+    """Width and height from the first SOFn marker of a JPEG."""
+    try:
+        with open(path, "rb") as fh:
+            if fh.read(2) != b"\xff\xd8":
+                return None
+            while True:
+                b = fh.read(1)
+                while b == b"\xff":
+                    b = fh.read(1)
+                if not b:
+                    return None
+                marker = b[0]
+                if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+                    continue
+                seg = fh.read(2)
+                if len(seg) < 2:
+                    return None
+                n = struct.unpack(">H", seg)[0]
+                if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                    body = fh.read(5)
+                    if len(body) < 5:
+                        return None
+                    h, w = struct.unpack(">HH", body[1:5])
+                    return w, h
+                fh.seek(n - 2, 1)
+    except OSError:
+        return None
+
+
+def picture_size(path: Path) -> tuple[int, int] | None:
+    return png_size(path) or jpeg_size(path)
+
+
+def rel_to(base: Path, p: Path) -> str:
+    try:
+        return os.path.relpath(p, base).replace("\\", "/")
+    except ValueError:  # another drive
+        return fp.posix(p)
+
+
+def num_text(x) -> str:
+    return str(fp.num(x))
+
+
+# --------------------------------------------------------------------------- shared parts
+def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
+    sl = job.get("prompt") or {}
+    cur = fp.current(sl) if isinstance(sl.get("versions"), list) else None
+    jid = job["id"]
+    if cur is None:
+        problems.append(f"no prompt version yet: write jobs/{jid}/prompt.txt and register it "
+                        f"(fp art {L.cli} {jid} prompt add jobs/{jid}/prompt.txt)")
+        return None
+    f = fp.abs_path(L, cur["path"])
+    part = {"path": cur["path"], "v": cur.get("v"), "verdict": cur.get("verdict"), "sha1": None}
+    if not f.is_file():
+        problems.append(f"prompt {cur.get('v')} is missing on disk: {cur['path']}")
+        return part
+    part["sha1"] = fp.facts(f)[0]
+    if cur.get("sha1") and part["sha1"] != cur["sha1"]:
+        problems.append(f"prompt {cur.get('v')} ({cur['path']}) changed on disk since it was registered: register the "
+                        f"file as a new version (fp art {L.cli} {jid} prompt add {cur['path']})")
+    return part
+
+
+def ref_entries(L, job: dict, problems: list[str]) -> list[dict]:
+    """The job's refs joined with the library, in the job's order; each with its kind, file and current sha1."""
+    library = {e.get("id"): e for e in (L.data.get("library") or []) if isinstance(e, dict)}
+    out = []
+    for r in job.get("refs") or []:
+        rid, role = r.get("ref"), r.get("role")
+        e = library.get(rid)
+        if e is None:
+            problems.append(f"{rid} is not in the project library (fp ref {L.cli} list): remove it from the job "
+                            f"(fp job {L.cli} <sid> ref {job['id']} remove {rid})")
+            continue
+        f = fp.abs_path(L, e.get("path") or "")
+        kind = e.get("kind") or EXT_KIND.get(f.suffix.lower())
+        ent = {"id": rid, "path": e.get("path"), "role": role, "tags": list(e.get("tags") or []),
+               "about": e.get("about") or "", "label": None, "at_s": r.get("at_s"), "sha1": None,
+               "kind": kind, "file": f}
+        if not f.is_file():
+            problems.append(f"{rid} is missing on disk: {e.get('path')}")
+        else:
+            ent["sha1"] = fp.facts(f)[0]
+        want = ("image" if role in IMAGE_ROLES else "video" if role in VIDEO_ROLES
+                else "audio" if role in AUDIO_ROLES else None)
+        if want is None:
+            problems.append(f"{rid} has the unknown role {role!r}: use one of "
+                            f"{', '.join(IMAGE_ROLES + VIDEO_ROLES + AUDIO_ROLES)}")
+        elif kind != want:
+            article = "an" if want[0] in "aeiou" else "a"
+            problems.append(f"role {role} needs {article} {want}: {rid} is {kind or 'of unknown kind'} ({e.get('path')})")
+        out.append(ent)
+    return out
+
+
+def public(ent: dict) -> dict:
+    return {k: ent[k] for k in ("id", "path", "role", "tags", "about", "label", "at_s", "sha1")}
+
+
+def clip_video(L, job: dict, problems: list[str]) -> dict | None:
+    """The job clip (cut from a blockout) or the job's input video, as the guide; None when the job has neither."""
+    clip = job.get("clip") or {}
+    stored = clip.get("path") or (job.get("inputs") or {}).get("video")
+    if not stored:
+        return None
+    f = fp.abs_path(L, stored)
+    g = {"path": stored, "source": "clip" if clip.get("path") else "inputs.video", "label": None, "sha1": None}
+    if not f.is_file():
+        problems.append(f"the guide video {stored} is missing on disk")
+        return g
+    g["sha1"] = fp.facts(f)[0]
+    if clip.get("path") and clip.get("sha1") and clip["sha1"] != g["sha1"]:
+        problems.append(f"the job clip {stored} changed since fp job add: cut a new job from the blockout")
+    return g
+
+
+# --------------------------------------------------------------------------- seedance
+def seedance_price(duration: int) -> dict:
+    """The runner's own rule (seedance_http.py seedance_price) for 720p with a reference video, which the runner
+    requires to be as long as the output: billed = video seconds + output seconds. The runner re-checks it."""
+    secs = duration * 2
+    return {"rate_per_s": SEEDANCE_RATE_720P_WITH_VIDEO, "billed_seconds": secs,
+            "usd": round(secs * SEEDANCE_RATE_720P_WITH_VIDEO, 2),
+            "basis": "seedance_http.py seedance_price: 720p with video inputs, input + output seconds; the reference "
+                     "video is as long as the output (the runner checks both)"}
+
+
+def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
+    jid, jdir = job["id"], job_dir(L, job)
+    for e in refs:
+        if e["role"] in H3_ONLY_ROLES:
+            problems.append(f"role {e['role']} is an H3 role; seedance does not take it: change the role of {e['id']} "
+                            f"or remove it (fp job {L.cli} {sc['id']} ref {jid} remove {e['id']})")
+    images = [e for e in refs if e["role"] in PICTURE_ROLES]
+    guide_refs = [e for e in refs if e["role"] in VIDEO_ROLES]
+    audios = [e for e in refs if e["role"] in AUDIO_ROLES]
+    for i, e in enumerate(images, 1):  # the prompt grammar's slot names, in attachment order
+        e["label"] = f"image_{i}"      # (pipelines/film/06-seedance/prompt.md hard rule 1)
+    guide = clip_video(L, job, problems)
+    videos = ([guide] if guide else []) + guide_refs
+    for i, v in enumerate(videos, 1):
+        v["label"] = f"video_{i}"
+    for i, e in enumerate(audios, 1):
+        e["label"] = f"audio_{i}"
+    pkg["guide"] = guide or (public(guide_refs[0]) if guide_refs else None)
+    pkg["audio"] = [public(e) for e in audios]
+    if not videos:
+        problems.append("seedance needs a guide video: this job has none (cut a job clip from the blockout, "
+                        "or add a library video with role guide)")
+    d = job.get("duration_s")
+    if not (isinstance(d, (int, float)) and float(d).is_integer() and int(d) in SEEDANCE_DURATIONS):
+        problems.append(f"seedance takes a whole number of seconds from 4 to 30 (seedance_http.py): this job has "
+                        f"{d if d is not None else 'no duration'} (fp job {L.cli} {sc['id']} set {jid} --duration S)")
+
+    jj = jdir / "job.json"
+    existing = None
+    if jj.is_file():
+        try:
+            existing = json.loads(jj.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            existing = {}
+    hand = existing is not None and not (isinstance(existing, dict) and existing.get("written_by") == WRITTEN_BY)
+    if hand:
+        pkg["job_json"] = {"path": rel_to(Path(L.dir), jj), "by": "hand", "spec": None,
+                           "note": "job.json is hand-written: the runner sends its lists, and the package leaves it "
+                                   "as it is"}
+        if job.get("refs"):
+            problems.append(f"jobs/{jid}/job.json is hand-written and the job has refs: the runner sends job.json's "
+                            f"lists, not the refs; move job.json out of the job folder or clear the refs "
+                            f"(fp job {L.cli} {sc['id']} ref {jid} clear)")
+        return
+    if job.get("route") != SEEDANCE_ROUTE:
+        problems.append(f"job.json is written for route {SEEDANCE_ROUTE} (pipelines/film/tools/seedance_http.py): "
+                        f"this job's route is {job.get('route') or 'not set'} "
+                        f"(fp job {L.cli} {sc['id']} set {jid} --route {SEEDANCE_ROUTE})")
+    counts = {"image": len(images), "video": len(videos), "audio": len(audios)}
+    if counts["image"] < 1:
+        problems.append("the seedance runner needs at least one reference picture: add a library image with role "
+                        "character, location, look or prop")
+    for k, mx in SEEDANCE_MAX.items():
+        if counts[k] > mx:
+            problems.append(f"seedance takes at most {mx} {k} references (seedance_http.py): this job has {counts[k]}")
+    if sum(counts.values()) > SEEDANCE_MAX_FILES:
+        problems.append(f"seedance takes at most {SEEDANCE_MAX_FILES} files in total: this job has "
+                        f"{sum(counts.values())}")
+    prompt = pkg.get("prompt")
+    inputs = {"prompt_file": rel_to(jdir, fp.abs_path(L, prompt["path"])) if prompt else "prompt.txt",
+              "duration": int(d) if isinstance(d, (int, float)) else d,
+              "resolution": SEEDANCE_RESOLUTION, "aspect_ratio": SEEDANCE_ASPECT, "generate_audio": True,
+              "reference_images": [rel_to(jdir, e["file"]) for e in images],
+              "reference_videos": [rel_to(jdir, fp.abs_path(L, v["path"])) for v in videos],
+              "reference_audios": [rel_to(jdir, e["file"]) for e in audios]}
+    spec = {"name": f"{L.data.get('project')} {sc['id']} {jid}", "route": SEEDANCE_ROUTE, "model": SEEDANCE_MODEL,
+            "fal_model": SEEDANCE_FAL_MODEL, "inputs": inputs,
+            "price": seedance_price(inputs["duration"]) if isinstance(inputs["duration"], int) else None,
+            "written_by": WRITTEN_BY, "package": PACKAGE}
+    pkg["job_json"] = {"path": rel_to(Path(L.dir), jj), "by": "model", "spec": spec,
+                       "note": "model-driven: fp package --write writes it from the ledger"}
+
+
+# --------------------------------------------------------------------------- h3
+def find_take_ref(data, ref: str) -> bool:
+    jid, sep, n = str(ref).partition("/")
+    if not sep or not n.isdigit():
+        return False
+    for sc in data.get("scenes") or []:
+        for jb in sc.get("jobs") or []:
+            if jb.get("id") == jid:
+                return any(t.get("n") == int(n) for t in jb.get("takes") or [])
+    return False
+
+
+BLOCK = re.compile(r"^\s*\[(header|footer|segment\s+(\d+))\]\s*$", re.I)
+PANEL_TAG = re.compile(r"[@#]panel(\d+)")
+
+
+def prompt_blocks(text: str) -> tuple[dict, list[str]]:
+    """A chain's prompt file: a line [header], a line [footer], lines [segment 1] .. [segment N], each followed by its
+    text. Returns ({"header": str, "footer": str, 1: str, 2: str, ...}, problems)."""
+    blocks: dict = {}
+    problems: list[str] = []
+    key, stray = None, False
+    for line in text.splitlines():
+        m = BLOCK.match(line)
+        if m:
+            key = int(m.group(2)) if m.group(2) else m.group(1).lower()
+            if key in blocks:
+                problems.append(f"the prompt has the block [{m.group(1).lower()}] twice: keep one")
+            blocks[key] = []
+        elif key is None:
+            stray = stray or bool(line.strip())
+        else:
+            blocks[key].append(line)
+    if stray:
+        problems.append("the prompt has text before its first block: start it with a line [header]")
+    return {k: "\n".join(v).strip() for k, v in blocks.items()}, problems
+
+
+def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
+    """One continuous take through the long-take runner: its spec, checked as the runner's load_spec and
+    pipelines/long-take/procedure.md's spec rules check it, so the runner never refuses what compiled clean."""
+    jid, sid = job["id"], sc["id"]
+    setp, segp = f"fp job {L.cli} {sid} set {jid}", f"fp job {L.cli} {sid} segment {jid}"
+    h3 = job.get("h3")
+    cont = pkg["continuity"]
+    if h3 is None:
+        problems.append(f"this job has no H3 settings: {setp} --continuity chain")
+        return
+    for e in refs:
+        problems.append(f"a chained job sends only its segments' panels: {e['id']} ({e['role']}) is not sent; remove it "
+                        f"(fp job {L.cli} {sid} ref {jid} remove {e['id']})")
+    def given(key, default):
+        return default if h3.get(key) is None else h3[key]
+    w, h = given("width", LT_SIZE[0]), given("height", LT_SIZE[1])
+    frames, steps = given("frames_per_segment", LT_FRAMES), given("steps", LT_STEPS)
+    segs = h3.get("segments") if isinstance(h3.get("segments"), list) else []
+    n = len(segs)
+    if not LT_MIN <= n <= LT_MAX:
+        problems.append(f"a chain has {LT_MIN} to {LT_MAX} segments, each with a panel and a seed: this job has {n} "
+                        f"({segp} add --panel rNNN --seed N)")
+    ok_size = isinstance(w, int) and isinstance(h, int) and not isinstance(w, bool) and not isinstance(h, bool) \
+        and w % 32 == 0 and h % 32 == 0 and w >= LT_MIN_SIDE and h >= LT_MIN_SIDE
+    if not ok_size:
+        problems.append(f"a chain's width and height are multiples of 32, at least {LT_MIN_SIDE}: this job has {w}x{h} "
+                        f"({setp} --h3-size WxH)")
+    if not (isinstance(frames, int) and not isinstance(frames, bool) and frames % 17 == 5 and frames > 2 * LT_CARRY):
+        problems.append(f"frames per segment are 17k+5 and more than {2 * LT_CARRY} (209 is the proven length): this "
+                        f"job has {frames} ({setp} --frames-per-segment 209)")
+    if not (isinstance(steps, int) and not isinstance(steps, bool) and steps >= 1):
+        problems.append(f"steps must be a whole number of 1 or more: this job has {steps} ({setp} --steps 20)")
+
+    library = {e.get("id"): e for e in (L.data.get("library") or []) if isinstance(e, dict)}
+    seg_out, panels = [], []
+    for k, s in enumerate(segs, 1):
+        s = s if isinstance(s, dict) else {}
+        rid, seed = s.get("panel"), s.get("seed")
+        e = library.get(rid)
+        out = {"panel": rid, "seed": seed, "path": None, "sha1": None}
+        seg_out.append(out)
+        if not isinstance(seed, int) or isinstance(seed, bool) or seed < 0:
+            problems.append(f"segment {k} needs a fixed seed, a whole number of 0 or more ({segp} set {k} --seed N)")
+        if e is None:
+            problems.append(f"segment {k} names {rid or 'no panel'}, which is not in the project library "
+                            f"({segp} set {k} --panel rNNN)")
+            panels.append(None)
+            continue
+        f = fp.abs_path(L, e.get("path") or "")
+        out["path"] = e.get("path")
+        kind = e.get("kind") or EXT_KIND.get(f.suffix.lower())
+        if kind != "image":
+            problems.append(f"segment {k}'s panel {rid} is {kind or 'of unknown kind'}, not a picture "
+                            f"({segp} set {k} --panel rNNN)")
+        if not f.is_file():
+            problems.append(f"segment {k}'s panel {rid} is missing on disk: {e.get('path')}")
+            panels.append(None)
+            continue
+        out["sha1"] = fp.facts(f)[0]
+        panels.append(f)
+        size = picture_size(f) if kind == "image" else None
+        if kind == "image" and size is None:
+            problems.append(f"segment {k}'s panel {rid} is not a PNG or JPEG whose size can be read: save it as PNG")
+        elif size and ok_size and abs((size[0] / size[1]) / (w / h) - 1) > ASPECT_TOL:
+            problems.append(f"segment {k}'s panel {rid} is {size[0]}x{size[1]} and the canvas {w}x{h}: more than 1 % "
+                            f"apart, so the panel would be cropped; crop the panel to the canvas aspect or "
+                            f"{setp} --h3-size WxH")
+
+    text, blocks = "", {}
+    if pkg.get("prompt") and pkg["prompt"].get("sha1"):
+        try:
+            text = fp.abs_path(L, pkg["prompt"]["path"]).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            problems.append(f"the prompt {pkg['prompt']['path']} does not read as UTF-8 text")
+        blocks, bp = prompt_blocks(text)
+        problems += bp
+        for name in ("header", "footer"):
+            if not blocks.get(name):
+                problems.append(f"the prompt has no {name} text: add a line [{name}] and the {name} under it "
+                                f"(as a new prompt version)")
+            elif PANEL_TAG.search(blocks[name]):
+                problems.append(f"the prompt's {name} names a panel; it is shared by every segment, so a panel is "
+                                f"named only in its own segment")
+        for k in range(1, n + 1):
+            body = blocks.get(k)
+            if not body:
+                problems.append(f"the prompt has no text for segment {k}: add a line [segment {k}] and its beats")
+                continue
+            if "#panel" in body.lower():
+                problems.append(f"segment {k} writes #panel; a panel is named @panel{k}")
+            other = sorted({int(x) for x in re.findall(r"@panel(\d+)", body)} - {k})
+            if other:
+                problems.append(f"segment {k} names @panel{', @panel'.join(map(str, other))}; a segment names only "
+                                f"its own panel, @panel{k}")
+        extra = sorted(k for k in blocks if isinstance(k, int) and not 1 <= k <= n)
+        if extra:
+            problems.append(f"the prompt has text for segment {', '.join(map(str, extra))}, which the job does not "
+                            f"have: add the segment or remove the block")
+        if "REPLACE:" in text:
+            problems.append("the prompt still has REPLACE: placeholders: write the words in")
+
+    delivered = frames + (n - 1) * (frames - LT_CARRY) if isinstance(frames, int) and n else None
+    run_name = re.sub(r"[^A-Za-z0-9_-]", "_", f"{L.data.get('project')}_{jid}")[:70]
+    spec = {"run_name": run_name, "scene_count": n, "width": w, "height": h, "frames_per_scene": frames,
+            "steps": steps, "header": blocks.get("header", ""), "footer": blocks.get("footer", ""),
+            "scenes": [{"panel": fp.posix(p) if p else None, "seed": s["seed"], "beat": blocks.get(k, "")}
+                       for k, (s, p) in enumerate(zip(seg_out, panels), 1)],
+            "generated_by": WRITTEN_BY, "package": PACKAGE}
+    cont.update({"built": True, "segments": seg_out, "spec": spec,
+                 "spec_path": rel_to(Path(L.dir), job_dir(L, job) / LT_SPEC),
+                 "delivered_frames": delivered,
+                 "length_s": round(delivered / H3_FPS, 2) if delivered else None,
+                 "joins_s": [round((frames + j * (frames - LT_CARRY)) / H3_FPS, 2) for j in range(n - 1)]
+                 if delivered else []})
+    pkg["h3"] = {"mode": "chain", "width": w, "height": h, "final": None, "steps": steps, "frames": frames,
+                 "duration_s": job.get("duration_s"), "args": [], "runner": LT_RUNNER}
+
+
+def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
+    jid, sid = job["id"], sc["id"]
+    setp = f"fp job {L.cli} {sid} set {jid}"
+    h3 = job.get("h3")
+    motion = (sc.get("motion") or {}).get("mode") or "none"
+    cont = ((h3 or {}).get("continuity") or motion)
+    ctx_from = (h3 or {}).get("context_from")
+    pkg["continuity"] = {"mode": cont, "context_from": ctx_from, "segments": (h3 or {}).get("segments"),
+                         "built": cont == "none"}
+    if ctx_from and not find_take_ref(L.data, ctx_from):
+        problems.append(f"context_from names a take that does not exist: {ctx_from} ({setp} --context-from JID/N)")
+    if cont == "context":
+        problems.append("continuity context is not built: scripts/h3_studio.py video takes stills only (--first, "
+                        "--last, --anchor), not the frames of a previous take. To hold continuity across more than one "
+                        f"job, make it one chained job ({setp} --continuity chain); for a still carry, add the previous "
+                        "take's last frame to the library and give it role first")
+    elif cont == "chain":
+        compile_chain(L, sc, job, pkg, refs, problems)
+        return
+    elif cont != "none":
+        problems.append(f"continuity {cont!r} is not one of none, context, chain ({setp} --continuity none)")
+
+    for e in refs:
+        if e["role"] == "guide":
+            problems.append(f"{H3_STUDIO} has no guide video input: {e['id']} (guide) is not sent; a guided local run "
+                            f"is {GEIRU}")
+        elif e["role"] == "voice":
+            problems.append(f"{H3_STUDIO} takes no voice reference: {e['id']} (voice) is not sent; pin one soundtrack "
+                            f"with role music or sound (modes t2v, i2v, fl2v)")
+        elif e["role"] == "panel":
+            problems.append(f"role panel is for a chained job, where each segment names its panel "
+                            f"(fp job {L.cli} {sid} segment {jid} add --panel {e['id']}); a single job does not "
+                            f"take it: change the role of {e['id']} or remove it")
+    if h3 is None:
+        problems.append(f"this job has no H3 settings: {setp} --h3-mode t2v|i2v|fl2v|ref2v")
+        return
+    mode = h3.get("mode")
+    w = h3.get("width") or H3_SIZE[0]
+    h = h3.get("height") or H3_SIZE[1]
+    final = bool(h3.get("final"))
+    d = job.get("duration_s")
+    info = {"mode": mode, "width": None, "height": None, "final": final, "steps": H3_STEPS[final], "frames": None,
+            "duration_s": d, "args": []}
+    pkg["h3"] = info
+    if mode not in H3_MODES:
+        problems.append(f"h3 mode is {mode or 'not set'}: {setp} --h3-mode t2v|i2v|fl2v|ref2v")
+        return
+    try:
+        sw, sh = (int(w) // H3_SNAP) * H3_SNAP, (int(h) // H3_SNAP) * H3_SNAP
+    except (TypeError, ValueError):
+        sw = sh = 0
+    if sw < H3_SNAP or sh < H3_SNAP:
+        problems.append(f"h3 size {w}x{h} is under {H3_SNAP} px a side after the /{H3_SNAP} snap ({H3_STUDIO}): "
+                        f"{setp} --h3-size WxH")
+    info["width"], info["height"] = sw, sh
+    frames = None
+    if not isinstance(d, (int, float)) or d <= 0:
+        problems.append(f"duration is not set: {setp} --duration S")
+    elif d > H3_MAX_SINGLE_S:
+        problems.append(f"duration {num_text(d)} s is over one H3 job ({H3_MAX_SINGLE_S} s, {H3_STUDIO}): shorten it, "
+                        f"split it into jobs, or make it one long take (continuity chain)")
+    else:
+        frames = h3_frames(d)
+        info["frames"] = frames
+
+    by_role: dict[str, list[dict]] = {}
+    for e in refs:
+        by_role.setdefault(e["role"], []).append(e)
+    firsts, lasts = by_role.get("first", []), by_role.get("last", [])
+    pictures = [e for e in refs if e["role"] in PICTURE_ROLES]
+    anchors = by_role.get("anchor", [])
+    sound = [e for e in refs if e["role"] in ("music", "sound")]
+    if len(firsts) > 1 or len(lasts) > 1:
+        problems.append("an H3 job takes one first and one last picture at most")
+    if mode == "i2v" and (len(firsts) != 1 or lasts):
+        problems.append("h3 mode i2v needs one first picture and no last picture")
+    if mode == "fl2v" and (len(firsts) != 1 or len(lasts) != 1):
+        problems.append("h3 mode fl2v needs a first and a last picture")
+    if mode == "t2v" and (firsts or lasts):
+        problems.append("h3 mode t2v takes no first or last picture: use i2v or fl2v, or remove them")
+    if mode == "ref2v":
+        if not pictures:
+            problems.append("h3 mode ref2v needs at least one picture with role character, location, look or prop")
+        if firsts or lasts or anchors or sound:
+            problems.append(f"h3 mode ref2v takes no first, last or anchor picture and no soundtrack ({H3_STUDIO})")
+    elif pictures:
+        problems.append(f"h3 mode {mode} does not send pictures with role character, location, look or prop "
+                        f"({', '.join(e['id'] for e in pictures)}): use ref2v, or remove them")
+    if len(sound) > 1:
+        problems.append(f"{H3_STUDIO} pins one soundtrack (--audio): {', '.join(e['id'] for e in sound)} are all "
+                        f"sound; keep one")
+
+    args = ["--prompt-file", str(fp.abs_path(L, pkg["prompt"]["path"])) if pkg.get("prompt") else "",
+            "--duration", num_text(d) if isinstance(d, (int, float)) else "", "--width", str(sw), "--height", str(sh)]
+    if mode == "ref2v":
+        for i, e in enumerate(pictures, 1):
+            e["label"] = f"Picture {i}"  # scripts/h3_studio.py: <Picture N> = Nth --ref
+            args += ["--ref", str(e["file"])]
+    else:
+        if firsts and mode in ("i2v", "fl2v"):
+            firsts[0]["label"] = "first"
+            args += ["--first", str(firsts[0]["file"])]
+            size = png_size(firsts[0]["file"])
+            if size and sw and sh and abs(size[0] / size[1] - sw / sh) > ASPECT_TOL * (sw / sh):
+                problems.append(f"the first picture {firsts[0]['id']} is {size[0]}x{size[1]} and the canvas {sw}x{sh}: "
+                                f"H3 stretches the first frame to the canvas (_shared/models/h3/modes-anchors.md); "
+                                f"{setp} --h3-size to the picture's aspect, or crop the picture")
+        if lasts and mode == "fl2v":
+            lasts[0]["label"] = "last"
+            args += ["--last", str(lasts[0]["file"])]
+        for e in anchors:
+            if e.get("at_s") is None:
+                problems.append(f"anchor {e['id']} needs a time: fp job {L.cli} {sid} ref {jid} add {e['id']} "
+                                f"--role anchor --at SEC")
+                continue
+            frame = round(float(e["at_s"]) * H3_FPS)
+            e["label"] = f"anchor@f{frame}"
+            if frames is not None and not 0 <= frame < frames:
+                problems.append(f"anchor {e['id']} at {num_text(e['at_s'])} s is frame {frame}, outside the clip's "
+                                f"0..{frames - 1} ({H3_STUDIO})")
+            args += ["--anchor", f"{e['file']}@{frame}"]
+        if sound:
+            sound[0]["label"] = "soundtrack"
+            args += ["--audio", str(sound[0]["file"])]
+    if final:
+        args.append("--final")
+    info["args"] = args
+    pkg["audio"] = [public(e) for e in sound]
+
+
+# --------------------------------------------------------------------------- the API
+def compile(L, sc: dict, job: dict) -> tuple[dict, list[str]]:  # noqa: A001 (the contract's name)
+    problems: list[str] = []
+    if not job_dir_inside(L, job):
+        problems.append(f"the job id {job.get('id')!r} does not name a folder inside the project's jobs/ folder: "
+                        f"give the job a plain id (letters, digits, _ . -)")
+    target = job_target(job)
+    d = job.get("duration_s")
+    pkg = {"schema": PACKAGE_SCHEMA, "project": L.data.get("project"), "scene": sc["id"], "job": job["id"],
+           "target": target, "grade": job.get("grade") or "final", "duration_s": d, "prompt": None, "refs": [],
+           "guide": None, "audio": [], "h3": None, "continuity": None, "compiled": fp.now(), "problems": problems}
+    if target not in TARGETS:
+        problems.append(f"this job has no target{'' if target is None else f' it can run on ({target})'}: "
+                        f"fp job {L.cli} {sc['id']} set {job['id']} --target seedance|h3")
+        return pkg, problems
+    pkg["prompt"] = prompt_part(L, sc, job, problems)
+    refs = ref_entries(L, job, problems)
+    if target == "seedance":
+        compile_seedance(L, sc, job, pkg, refs, problems)
+    else:
+        compile_h3(L, sc, job, pkg, refs, problems)
+    pkg["refs"] = [public(e) for e in refs]
+    return pkg, problems
+
+
+def write_json(path: Path, obj: dict) -> None:
+    """Written beside, then swapped whole (contract law 7)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def write_package(L, sc: dict, job: dict) -> tuple[list[str], list[str]]:
+    """package.json always; the seedance job.json only when the job is model-driven and the package has no problem
+    (a route, a count or a role the runner would not catch must not reach a paid runner's input)."""
+    if not job_dir_inside(L, job):
+        raise fp.UserError(f"job id {job.get('id')!r} does not name a folder inside {fp.posix(Path(L.dir) / 'jobs')}; "
+                           f"nothing written")
+    pkg, problems = compile(L, sc, job)
+    jdir = job_dir(L, job)
+    jj = pkg.get("job_json")
+    write_jj = bool(pkg["target"] == "seedance" and jj and jj["by"] == "model" and not problems)
+    if jj and jj["by"] == "model" and problems:
+        jj["note"] = ("not written: the package has problems; a job.json already in the job folder is from an earlier "
+                      "fp package --write")
+    paths = []
+    write_json(jdir / PACKAGE, pkg)
+    paths.append(fp.posix(jdir / PACKAGE))
+    if write_jj:
+        write_json(jdir / "job.json", jj["spec"])
+        paths.append(fp.posix(jdir / "job.json"))
+    cont = pkg.get("continuity") or {}
+    if pkg["target"] == "h3" and cont.get("mode") == "chain" and cont.get("spec"):
+        write_json(jdir / LT_SPEC, cont["spec"])  # generated every time; the runner reads it, nobody edits it
+        paths.append(fp.posix(jdir / LT_SPEC))
+    return paths, problems

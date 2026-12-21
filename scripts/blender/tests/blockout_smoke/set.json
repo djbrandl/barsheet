@@ -1,0 +1,28 @@
+{
+  "name": "smoke_car",
+  "_note": "A small coloured room at true scale: 3.6 x 3.0 m floor, 2.3 m ceiling, a blue bench (seat top 0.42 m) on the back wall, dark windows above it, one emissive ceiling strip and its key light. world_rgb is the room's flat ambient (bounce stand-in), keyed down with the blackout. Boxes use the previs spelling (dims, loc = bottom centre); emissive, lights, seat, becomes and seated_on are the blockout's additions. reference is pre-vis's (the location still a set is built from); the blockout ignores it, and it is here to prove that, pointing at the pre-vis smoke's still.",
+  "reference": {"image": "../previs_smoke/reference.png", "anchor": {"box": "bench", "axis": "z", "metres": 0.42}, "camera": {"loc": [0, -1.3, 1.5], "aim": "bench", "lens": 24}, "kept": [], "simplified": []},
+  "world_rgb": [0.05, 0.05, 0.055],
+  "boxes": [
+    {"name": "floor", "dims": [3.8, 3.2, 0.1], "loc": [0, 0, -0.1], "colour": [0.045, 0.042, 0.04], "becomes": "worn rubber floor"},
+    {"name": "ceiling", "dims": [3.8, 3.2, 0.1], "loc": [0, 0, 2.3], "colour": [0.62, 0.6, 0.55], "becomes": "ceiling panels"},
+    {"name": "wall_back", "dims": [3.8, 0.1, 2.4], "loc": [0, 1.55, 0], "colour": [0.85, 0.75, 0.52], "becomes": "cream car wall"},
+    {"name": "wall_left", "dims": [0.1, 3.2, 2.4], "loc": [-1.85, 0, 0], "colour": [0.85, 0.75, 0.52]},
+    {"name": "wall_right", "dims": [0.1, 3.2, 2.4], "loc": [1.85, 0, 0], "colour": [0.85, 0.75, 0.52]},
+    {"name": "wall_front", "dims": [3.8, 0.1, 2.4], "loc": [0, -1.55, 0], "colour": [0.85, 0.75, 0.52]},
+    {"name": "window_L", "dims": [1.3, 0.02, 0.62], "loc": [-0.75, 1.495, 1.31], "colour": [0.008, 0.01, 0.014], "becomes": "dark window onto the tunnel"},
+    {"name": "window_R", "dims": [1.3, 0.02, 0.62], "loc": [0.75, 1.495, 1.31], "colour": [0.008, 0.01, 0.014]},
+    {"name": "bench", "dims": [3.4, 0.5, 0.42], "loc": [0, 1.25, 0], "colour": [0.02, 0.07, 0.45], "seat": true, "becomes": "blue bench seat"},
+    {"name": "bench_back", "dims": [3.4, 0.08, 0.45], "loc": [0, 1.46, 0.42], "colour": [0.02, 0.07, 0.45], "becomes": "bench seat back"}
+  ],
+  "emissive": [
+    {"name": "ceiling_strip", "dims": [2.8, 0.18, 0.03], "loc": [0, 0.5, 2.27], "colour": [1.0, 0.93, 0.8], "strength": 10.0, "becomes": "fluorescent ceiling light strip"}
+  ],
+  "lights": [
+    {"name": "LGT_key", "type": "AREA", "shape": "RECTANGLE", "size": [2.8, 0.25], "loc": [0, 0.5, 2.27], "rotation_deg": [0, 0, 0], "energy": 60, "colour": [1.0, 0.93, 0.8], "becomes": "the ceiling strip's light"}
+  ],
+  "marks": {
+    "A": {"loc": [-0.45, 1.2], "facing": 0, "seated_on": "bench"},
+    "B": {"loc": [0.45, 1.2], "facing": 0, "seated_on": "bench"}
+  }
+}

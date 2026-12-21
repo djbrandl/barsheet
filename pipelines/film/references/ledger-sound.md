@@ -1,0 +1,48 @@
+# Ledger: spoken lines, cast voices, the song brief
+
+Added 2026-12-20 (contract 4, Part 11.1) without a schema bump: every field here is optional, and a v4 ledger without
+it reads as empty (no lines, no voice, an empty song slot). Written only by `fp`; the voice runner (contract
+Part 11.2, being built) calls the same commands.
+
+## Cast voices
+`bible.cast.<Name>` may hold `voice_id` (the ElevenLabs voice this character speaks with) and `voice_name` (its name,
+for people). `fp cast <p> set <Name> --voice-id ID --voice-name N`; `""` clears. A voice id is letters, digits, `-`
+and `_`, at most 64. The older `voice` field (a reference clip path) is unchanged and unrelated.
+
+## Lines
+A scene may hold `lines`, in speaking order, and `lines_seq` (the highest id issued; an id is never reused):
+```json
+"lines": [{"id": "l01", "who": "Fury", "text": "We dance, or we burn.", "voice_id": null, "at_s": 2.5, "note": ""}]
+```
+- `who` is a cast name or `narrator`; text 1 to 2,000 characters (whitespace collapsed); `voice_id` overrides the
+  speaker's voice; `at_s` is where it is spoken on the scene's clock (optional).
+- The **effective voice** is the line's `voice_id`, else the speaker's cast `voice_id`. The narrator has no cast voice:
+  a narrator line needs its own.
+- `fp line <p> <sid> add --who N --text T [--voice-id ID] [--at SEC] [--note T] [--pos k]`, `set <lNN> [same]
+  [--pos k]` (`""` clears voice, at, note), `remove <lNN> [--keep-audio]` (refused while a placed sound was made from
+  the line), `list [--json]` (`--json` prints the `lines` array as stored).
+- A cast member named by a line is not removed (`fp cast remove` names the lines).
+
+## A voice sound and what it was made from
+`fp audio <p> <sid> add <file> --kind voice --line lNN [--voice-id ID] [--model M] [--at SEC] [--label T]` stores on
+the audio entry `made_from: {"line": "l01", "text_sha1": "<sha1 of the line's text at that moment, UTF-8>",
+"voice_id": "<--voice-id, else the line's effective voice then>", "model": "<--model> or null"}`. `--line` goes with
+`--kind voice` only; `--voice-id` and `--model` go with `--line`; none of them change on `set`.
+
+A line has a **current sound** when a placed sound's `made_from` matches the line's text sha1 and effective voice now.
+`fp status` prints `lines N (M with a current sound)` under a scene that has lines.
+
+## What `fp affected` reports
+- `stale-voice` on `line:<sid>/<lNN>`: a sound made from an earlier text of the line (cause `text`), or spoken with
+  another voice than the line's effective voice now (cause `voice`); one entry per cause.
+- `missing` on `line:<sid>/<lNN>`: the line's speaker has no voice (cause `voice <who>`); on `audio:<sid>/<aNN>`: the
+  sound was made from a line the scene no longer has (cause `line lNN`).
+
+## The song brief
+Project kind `song` (one markdown file a version, like story and script): the brief for the music the director makes
+by hand: a style line, the lyrics or `instrumental`, the target length, where the hits must fall.
+`fp art <p> project song add song_v001.md`; `fp review <p> project song vN approve|reject`. It is never asked for by
+`fp next`; a pending version is an open verdict. The finished track is placed as before:
+`fp audio <p> <sid> add <file> --kind song`.
+
+Thread keys for flags and reports: `line:<sid>/<lNN>` (the line must exist) and `song`.

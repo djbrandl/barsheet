@@ -1,0 +1,106 @@
+/* Film Desk: the timeline (classes prefixed tl-). Tokens come from base.css. The picture sits on neutral grey;
+   colour is state only (the takes lane edges: green approved, amber waiting, grey none). */
+
+/* Nothing here may move the page on its own: every text that changes while playing has a fixed width and does not
+   wrap (so no row reflows), and the view is never used as a scroll anchor. */
+.tl-view { display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow-anchor: none; font-variant-numeric: tabular-nums; }
+.tl-hidden { display: none; }
+
+/* ---------------------------------------------------------------- head */
+.tl-head { gap: 8px 14px; }
+.tl-title { font-size: 20px; font-weight: 600; }
+.tl-scenepick { width: auto; max-width: 320px; }
+
+/* ---------------------------------------------------------------- monitor */
+/* The picture is capped at 42vh (its width follows the film's aspect, set inline) and centred on a neutral ground, so
+   the head, the picture, the transport and the first lanes fit in one screen at 900 px of window height. */
+.tl-stage { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 10px 6px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.tl-monitor { position: relative; width: 100%; max-height: 42vh; aspect-ratio: 16 / 9; background: #0c0d0e; border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; }
+.tl-video, .tl-still { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: contain; visibility: hidden; }
+.tl-video.on, .tl-still.on { visibility: visible; }
+.tl-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--muted); font-size: 14px; text-align: center; pointer-events: none; }
+.tl-msg:empty { display: none; }
+.tl-msg.red { color: var(--red); }
+.tl-now { font-size: 13px; color: var(--muted); height: 19px; max-width: 100%; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------------------------------------------------------------- transport and options */
+.tl-transport, .tl-opts { gap: 8px 12px; }
+.tl-tc { font-size: 15px; color: var(--text); min-width: 78px; white-space: nowrap; }
+.tl-barbeat { display: inline-block; min-width: 104px; white-space: nowrap; }
+.tl-playbtn { min-width: 64px; justify-content: center; }
+.tl-notebtn { min-width: 132px; justify-content: center; }
+.tl-seg { display: inline-flex; gap: 2px; }
+.tl-seg .btn[aria-pressed="true"], .tl-opts > .btn[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
+
+/* ---------------------------------------------------------------- lanes */
+.tl-lanes { position: relative; overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.tl-rows { position: relative; width: max-content; min-width: 100%; }
+.tl-body { display: flex; flex-direction: column; }
+.tl-row { display: flex; border-bottom: 1px solid var(--line-soft); }
+.tl-row:last-child { border-bottom: 0; }
+.tl-label { position: sticky; left: 0; z-index: 3; flex: none; width: 176px; padding: 6px 10px; background: var(--panel); border-right: 1px solid var(--line); font-size: 12px; color: var(--muted); display: flex; align-items: center; min-width: 0; overflow: hidden; }
+.tl-track { position: relative; flex: none; overflow: hidden; }
+.tl-lane-empty { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--faint); white-space: nowrap; }
+.tl-playhead { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px; background: var(--text); z-index: 2; pointer-events: none; }
+
+.tl-ruler .tl-track { height: 36px; cursor: col-resize; touch-action: none; }
+.tl-ruler-marks { position: absolute; inset: 0; }
+.tl-tick { position: absolute; top: 0; height: 16px; border-left: 1px solid var(--line); }
+.tl-tick .tl-tick-label { position: absolute; left: 3px; top: 1px; font-size: 11px; color: var(--muted); white-space: nowrap; font-family: var(--mono); }
+.tl-tick.bar { top: 18px; height: 18px; border-left-color: var(--line-soft); }
+.tl-tick.bar .tl-tick-label { top: 2px; color: var(--muted); }
+
+.tl-block { position: absolute; top: 4px; bottom: 4px; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--raised); color: var(--text); font: 12px/1.3 var(--font); text-align: left; overflow: hidden; min-width: 2px; }
+button.tl-block { cursor: pointer; }
+button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
+
+.tl-structure .tl-track { height: 28px; }
+.tl-struct { color: var(--muted); background: var(--panel); }
+
+.tl-shots .tl-track { height: 58px; }
+.tl-shot { flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; padding: 0 6px 0 0; }
+.tl-shot-thumb { height: 100%; width: auto; max-width: 50%; flex: none; object-fit: cover; background: #0c0d0e; }
+.tl-shot-text { display: flex; flex-direction: column; min-width: 0; padding-left: 6px; }
+
+.tl-takes .tl-track { height: 42px; }
+/* a take's state: a full 1px border in the state colour and a faint tint of it, never a stripe */
+.tl-take.approved { border-color: var(--green-line); background: var(--green-bg); }
+.tl-take.pending { border-color: var(--amber-line); background: var(--amber-bg); }
+.tl-take.none { border-color: var(--grey-line); }
+
+.tl-audio-row .tl-track { height: 50px; }
+.tl-audio-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; width: 100%; color: var(--text); }
+.tl-audio-sub { gap: 6px; }
+.tl-audio { padding: 0; cursor: grab; touch-action: none; user-select: none; background: var(--panel); }
+.tl-audio:active { cursor: grabbing; }
+.tl-audio.unknown { border-style: dashed; }
+.tl-audio.selected { border-color: var(--text); box-shadow: 0 0 0 1px var(--text) inset; }
+.tl-audio.muted .tl-wave { opacity: .35; }
+.tl-wave { display: block; width: 100%; height: 100%; max-width: none; pointer-events: none; }
+.tl-audio-state { position: absolute; left: 6px; bottom: 2px; font-size: 11px; color: var(--text); pointer-events: none; white-space: nowrap; }
+.tl-audio-state.red { color: var(--red); }
+
+.tl-notes { position: relative; z-index: 5; }
+.tl-notes .tl-track { height: 24px; overflow: visible; }
+.tl-note { position: absolute; top: 5px; width: 12px; height: 14px; margin-left: -6px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.tl-note::before { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 2px; background: var(--muted); border-radius: 1px; }
+.tl-note:hover::before, .tl-note:focus-visible::before { background: var(--text); }
+.tl-tip { display: none; position: absolute; top: 18px; left: 0; z-index: 6; width: max-content; max-width: 320px; padding: 6px 9px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-s); box-shadow: 0 6px 20px rgba(0, 0, 0, .4); font-size: 12px; text-align: left; color: var(--text); white-space: normal; }
+.tl-tip-text { display: block; margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tl-note:hover .tl-tip, .tl-note:focus .tl-tip { display: block; }
+
+/* ---------------------------------------------------------------- inspector */
+.tl-insp { display: flex; flex-direction: column; gap: 12px; }
+.tl-insp-title { font-weight: 600; max-width: 40ch; }
+.tl-insp-grid { display: grid; gap: 12px 20px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.tl-insp-line .row { gap: 6px; }
+.tl-check { gap: 6px; cursor: pointer; }
+
+/* ---------------------------------------------------------------- adding sound */
+.tl-drop { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 18px; margin-bottom: 12px; border: 1px dashed var(--line); border-radius: var(--radius); }
+.tl-drop.over { border-color: var(--focus); background: var(--raised); }
+.tl-report { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.tl-report:empty { display: none; }
+.tl-upline { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 12px; align-items: center; }
+.tl-inbox { gap: 6px; }
+.tl-inbox-item { display: grid; grid-template-columns: minmax(0, 1fr) 70px minmax(160px, 260px) max-content; gap: 12px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line-soft); }

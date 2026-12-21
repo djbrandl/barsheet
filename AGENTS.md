@@ -1,0 +1,47 @@
+# barsheet
+
+An AI video production platform for one director. An agent fills in a project's data model in conversation; the director can change every field by hand; the platform runs the model against the tools only on the director's press. This file routes. The house rules load with it:
+
+@_shared/house-rules/process.md
+@_shared/house-rules/creative-limits.md
+
+## Start here
+
+- A project: `python scripts/film_production/fp.py status <project>`, then `next <project>`. The ledger (`projects/<name>/production.json`) is the project's state; never load it whole.
+- The pipeline's entry page and its steps: `pipelines/film/CONTEXT.md`.
+- The director's app (the desk): `pipelines/film/references/desk.md`. Start it with `scripts/launch_film_desk.cmd`.
+- What the platform can and cannot do today, and the learnings inbox: `pipelines/film-platform/CONTEXT.md`.
+
+## The flow
+
+Idea, script, storyboard, assets, shots, pick, cut. Cost against caps, what went out of date, and learnings run across every step.
+
+## Who owns what
+
+One owner per layer. Where two overlap, the owner decides; never average two rules.
+
+| Layer | Owner | Needs | Produces |
+|---|---|---|---|
+| State, order, gates, cost | skill **film-production** (the ledger) | a project | status, the next step, registered versions |
+| Story, beats, shot plan | skill **cinematic-director** | an idea or script | beats list, Director's Plan |
+| Cast, creatures, props, look plates, voice lock | skill **cast-design**; `pipelines/film/references/craft/CONTEXT.md` | a brief, a base | reference images, sheets, locks |
+| Camera, blocking, timing | skills **blender-previs**, **director-stage**, **blender-blockout** | an approved plan | pre-vis, guide clip, hand-off sheet |
+| Prompt for a paid take | skill **seedance-prompt-writing** | hand-off sheet, approved references | prompt, job inputs, price |
+| Prompt and package for a local take | `pipelines/film/07-h3-local/CONTEXT.md` | the same | an H3 package |
+| Takes: plan, price, log, review | skill **take-review** | a job, a cap | a logged take, facts for the director |
+
+Precedence when rules conflict: budget and rights, then locked assets and verbatim locks, then performance clarity, then look consistency, then novelty.
+
+## The ComfyUI workspace is an outside tool
+
+Local rendering (Krea stills, H3 video), the H3 and Krea model notes and the H3 prompt and long-take skills live in the ComfyUI workspace, named by `comfy_home` in `barsheet.local.json` (example: `barsheet.example.json`). A path that starts `_shared/models/`, `_shared/environment/`, `map/`, `user/default/`, `scripts/h3_studio.py`, `scripts/workflows/` or `scripts/digital_double/` is under that folder, not this one. Read there; change nothing there from a barsheet task.
+
+| Ask | Read, under `comfy_home` |
+|---|---|
+| An H3 prompt | `.claude/skills/h3-prompt-writing/SKILL.md`, `_shared/models/h3/CONTEXT.md` |
+| A continuous H3 take longer than one job | `.claude/skills/h3-long-take/SKILL.md` |
+| A Krea still | `_shared/models/krea/CONTEXT.md` |
+
+## Never in the repository
+
+Project folders (`projects/*/`), key files (`pipelines/film/tools/*.txt`), `barsheet.local.json`. Never open a key file; check only that it exists.

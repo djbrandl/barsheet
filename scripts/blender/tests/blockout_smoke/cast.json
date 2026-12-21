@@ -1,0 +1,9 @@
+{
+  "_note": "Smoke-test cast: two seated passengers. Colours are linear RGB 0..1.",
+  "A": {"height_m": 1.72, "colour": [0.9, 0.72, 0.04], "colour_name": "yellow",
+        "features": "young commuter in a yellow rain jacket",
+        "becomes": "the commuter in the yellow rain jacket (image_1)"},
+  "B": {"height_m": 1.62, "colour": [0.21, 0.012, 0.025], "colour_name": "maroon", "head_colour": [0.32, 0.32, 0.33],
+        "features": "old woman in a maroon coat, grey hair, hollow eye sockets",
+        "becomes": "the old woman in the maroon coat (image_2)"}
+}

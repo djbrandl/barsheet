@@ -1,0 +1,174 @@
+{
+  "_comment": "Smoke fixture. world_rgb and box becomes are blender-blockout keys that pre-vis ignores. reference.png is synthetic: this room rendered once from the reference camera in colour with shadows, plus a rug and a wall picture the grey set leaves out (see run_smoke.cmd).",
+  "reference": {
+    "image": "reference.png",
+    "anchor": {
+      "box": "door",
+      "axis": "z",
+      "metres": 2.1,
+      "note": "the closed door at the back right"
+    },
+    "camera": {
+      "loc": [
+        0.4,
+        -5.5,
+        1.6
+      ],
+      "aim": "wall_back",
+      "lens": 28
+    },
+    "kept": [
+      "back wall with the closed door at the back right",
+      "table at the back left",
+      "both side walls"
+    ],
+    "simplified": [
+      "red rug in front of the table omitted",
+      "picture on the back wall omitted"
+    ]
+  },
+  "boxes": [
+    {
+      "name": "floor",
+      "dims": [
+        6,
+        8,
+        0.02
+      ],
+      "loc": [
+        0,
+        0,
+        -0.02
+      ],
+      "colour": "grey_light"
+    },
+    {
+      "name": "wall_back",
+      "dims": [
+        6.3,
+        0.15,
+        2.6
+      ],
+      "loc": [
+        0,
+        4.075,
+        0
+      ],
+      "colour": "grey"
+    },
+    {
+      "name": "wall_left",
+      "dims": [
+        0.15,
+        8,
+        2.6
+      ],
+      "loc": [
+        -3.075,
+        0,
+        0
+      ],
+      "colour": "grey"
+    },
+    {
+      "name": "wall_right",
+      "dims": [
+        0.15,
+        8,
+        2.6
+      ],
+      "loc": [
+        3.075,
+        0,
+        0
+      ],
+      "colour": "grey"
+    },
+    {
+      "name": "door",
+      "dims": [
+        1.0,
+        0.08,
+        2.1
+      ],
+      "loc": [
+        1.6,
+        3.96,
+        0
+      ],
+      "colour": "grey_dark"
+    },
+    {
+      "name": "table",
+      "dims": [
+        1.6,
+        0.8,
+        0.75
+      ],
+      "loc": [
+        -1.4,
+        2.2,
+        0
+      ],
+      "colour": "grey",
+      "becomes": "a scarred wooden table"
+    }
+  ],
+  "marks": {
+    "fynn": {
+      "loc": [
+        -0.6,
+        0.5
+      ],
+      "facing": 90
+    },
+    "bronson": {
+      "loc": [
+        0.6,
+        0.5
+      ],
+      "facing": -90
+    }
+  },
+  "line": [
+    "fynn",
+    "bronson"
+  ],
+  "blocking": {
+    "sh020": {
+      "fynn": {
+        "parts": {
+          "head": [
+            -25,
+            0,
+            0
+          ]
+        }
+      }
+    },
+    "sh030": {
+      "bronson": {
+        "parts": {
+          "head": [
+            20,
+            0,
+            0
+          ]
+        }
+      }
+    }
+  },
+  "shots": {
+    "sh020": {
+      "azimuth": 30
+    },
+    "sh030": {
+      "azimuth": -30
+    }
+  },
+  "world_rgb": [
+    0.05,
+    0.05,
+    0.06
+  ]
+}

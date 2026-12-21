@@ -1,0 +1,237 @@
+// Film Desk: every call the page makes to its own server. Errors arrive as ApiError with a message safe to show.
+
+export class ApiError extends Error {
+  constructor(message, status, lines) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.lines = lines; // a tool's own refusal lines, when the server sent them
+  }
+}
+
+const GENERIC = "The desk could not do that. The server log has the reason.";
+
+async function request(method, path, body) {
+  const init = { method, headers: {} };
+  if (body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  let res;
+  try {
+    res = await fetch(path, init);
+  } catch {
+    throw new ApiError("The desk server is not answering. Is it still running?", 0);
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    const lines = data && Array.isArray(data.lines) ? data.lines.filter((x) => typeof x === "string") : [];
+    throw new ApiError((data && typeof data.error === "string" && data.error) || GENERIC, res.status, lines);
+  }
+  return data;
+}
+
+/** `/api/projects/<p><rest>` with the name encoded. */
+export function pUrl(project, rest = "") {
+  return `/api/projects/${encodeURIComponent(project)}${rest}`;
+}
+
+function query(params) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+  return q.toString();
+}
+
+export const api = {
+  get: (path) => request("GET", path),
+  post: (path, body) => request("POST", path, body ?? {}),
+
+  health: () => request("GET", "/api/health"),
+  projects: () => request("GET", "/api/projects"),
+  createProject: (body) => request("POST", "/api/projects", body),
+  project: (p) => request("GET", pUrl(p)),
+  rev: (p) => request("GET", pUrl(p, "/rev")),
+  refs: (p) => request("GET", pUrl(p, "/refs")),
+  takes: (p) => request("GET", pUrl(p, "/takes")),
+  files: (p, rel) => request("GET", pUrl(p, "/files?" + query({ path: rel }))),
+  /** `url` is a file's `text_url`. */
+  text: (url) => request("GET", url),
+
+  review: (p, body) => request("POST", pUrl(p, "/review"), body),
+  castAdd: (p, body) => request("POST", pUrl(p, "/cast"), body),
+  locationAdd: (p, body) => request("POST", pUrl(p, "/location"), body),
+  takeVerdict: (p, body) => request("POST", pUrl(p, "/takes/verdict"), body),
+  takeNote: (p, body) => request("POST", pUrl(p, "/takes/note"), body),
+  takeJudge: (p, body) => request("POST", pUrl(p, "/takes/judge"), body),
+  takeCap: (p, body) => request("POST", pUrl(p, "/takes/cap"), body),
+  check: (p, body) => request("POST", pUrl(p, "/check"), body),
+
+  storyboard: (p) => request("GET", pUrl(p, "/storyboard")),
+  timeline: (p, scene) => request("GET", pUrl(p, "/timeline?" + query({ scene }))),
+  /** body: {scope, text, t?}; scope = a scene, shot or job id. */
+  note: (p, body) => request("POST", pUrl(p, "/note"), body),
+  /** body: {shot, file}; file = a project-relative image path. */
+  boardAdd: (p, body) => request("POST", pUrl(p, "/board"), body),
+  /** body: {scene, file, kind, label?, at?} */
+  audioAdd: (p, body) => request("POST", pUrl(p, "/audio"), body),
+  /** body: {scene, id, label?, at?, in?, gain?, mute?} */
+  audioSet: (p, body) => request("POST", pUrl(p, "/audio/set"), body),
+  audioRemove: (p, body) => request("POST", pUrl(p, "/audio/remove"), body),
+
+  // The paid take. Only runStart spends, and only from the director's confirmed button.
+  run: (p) => request("GET", pUrl(p, "/run")),
+  runPrepare: (p, body) => request("POST", pUrl(p, "/run/prepare"), body),
+  /** What a paid take of a job would send, read offline: {job, route, uploads, upload_count, upload_bytes, sends, gate, notices}. */
+  checkFacts: (p, job) => request("GET", pUrl(p, "/takes/check-facts?" + query({ job }))),
+  /** body: {quote, confirm_usd, label, changed?} */
+  runStart: (p, body) => request("POST", pUrl(p, "/run/start"), body),
+  /** body: {job, request_id}; fetches a result already paid for. */
+  runResume: (p, body) => request("POST", pUrl(p, "/run/resume"), body),
+  /** params: {seconds, res, guide, runs, route} */
+  price: (params) => request("GET", "/api/price?" + query(params)),
+
+  /** Upload one File into the project's inbox. onProgress(fraction 0..1). Resolves with {ok, file}. */
+  upload(p, file, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", pUrl(p, "/upload?" + query({ name: file.name })));
+      xhr.responseType = "json";
+      xhr.upload.onprogress = (e) => {
+        if (onProgress && e.lengthComputable) onProgress(e.loaded / e.total);
+      };
+      xhr.onerror = () => reject(new ApiError("The upload did not reach the desk server.", 0));
+      xhr.onload = () => {
+        const data = xhr.response;
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new ApiError((data && typeof data.error === "string" && data.error) || GENERIC, xhr.status));
+      };
+      xhr.send(file);
+    });
+  },
+
+  // The model and its field saves (one route, one op per save).
+  /** body: {op, ...args, ramify?} -> {ok, lines, rev, change: {id, item, fields, ramify}, affected}. */
+  set: (p, body) => request("POST", pUrl(p, "/set"), body),
+  /** Everything a form needs, and the vocabularies: {scenes, cast, locations, library, learnings, flags, reports, vocab}. */
+  model: (p) => request("GET", pUrl(p, "/model")),
+  /** {story: {versions, current, text}, script: {...}} */
+  story: (p) => request("GET", pUrl(p, "/story")),
+  /** One job: {job, scene, package, problems, package_error, written, prompt, refs, takes}. */
+  job: (p, id) => request("GET", pUrl(p, "/job?" + query({ id }))),
+  /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */
+  affected: (p) => request("GET", pUrl(p, "/affected")),
+  /** The reports registered on an item: {reports: [{id, by, model, date, path, stale, verified, file}]}. */
+  reviews: (p, key) => request("GET", pUrl(p, "/reviews?" + query({ key }))),
+  /** A project text file as text: {text, truncated}. */
+  projectText: (p, path) => request("GET", pUrl(p, "/text?" + query({ path }))),
+  /** The film platform: {inbox, capabilities}. */
+  platform: () => request("GET", "/api/platform"),
+  /** The director's ruling on a platform learning; `words` are the director's own. */
+  platformRule: (body) => request("POST", "/api/platform/rule", body),
+
+  // Discussions: one thread per item; `key` is "project" or "<kind>:<id>".
+  /** -> {threads: [{key, kind, id, label, turns, last_at, last_role, proposal}]}, newest first. */
+  threads: (p) => request("GET", pUrl(p, "/threads")),
+  /** -> {key, kind, id, label, exists, turns, earlier, proposal, contracts}. */
+  thread: (p, key) => request("GET", pUrl(p, "/thread?" + query({ key }))),
+  threadReset: (p, key) => request("POST", pUrl(p, "/thread/reset"), { key }),
+  /** The editor grid: {project, parts, project_cells, scenes}. */
+  editor: (p) => request("GET", pUrl(p, "/editor")),
+  /** "Do not apply" a waiting proposal. No Claude run: the server answers {ok: true} as plain JSON. */
+  claudeDecline: (p, thread) => request("POST", "/api/claude", { project: p, thread, mode: "decline", message: "Do not apply the proposed change." }),
+
+  /**
+   * One Claude turn. body: {project, message, thread?, mode?, model?, focus?}; the server keeps the session.
+   * mode: do | ask | review | revise | apply (decline goes through claudeDecline).
+   * onEvent gets each event object: session, text, tool, denied, done, error.
+   * Resolves when the stream ends. Abort with `signal` (and call claudeStop) to stop a turn.
+   */
+  async claude(body, { onEvent, signal } = {}) {
+    let res;
+    try {
+      res = await fetch("/api/claude", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch (e) {
+      if (e && e.name === "AbortError") throw e;
+      throw new ApiError("The desk server is not answering. Is it still running?", 0);
+    }
+    if (!res.ok || !res.body) {
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+      throw new ApiError((data && typeof data.error === "string" && data.error) || GENERIC, res.status);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const emit = (block) => {
+      for (const line of block.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        let event = null;
+        try {
+          event = JSON.parse(line.slice(5).trim());
+        } catch {
+          event = null;
+        }
+        if (event && onEvent) onEvent(event);
+      }
+    };
+    for (;;) {
+      let chunk;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        if (e && e.name === "AbortError") throw e;
+        throw new ApiError("The connection to the desk server dropped while Claude was answering.", 0);
+      }
+      if (chunk.done) break;
+      buffer = (buffer + decoder.decode(chunk.value, { stream: true })).replace(/\r\n/g, "\n");
+      let cut;
+      while ((cut = buffer.indexOf("\n\n")) !== -1) {
+        emit(buffer.slice(0, cut));
+        buffer = buffer.slice(cut + 2);
+      }
+    }
+    if (buffer.trim()) emit(buffer); // a last event with no blank line after it
+  },
+
+  claudeStop: (project) => request("POST", "/api/claude/stop", { project }),
+
+  // The tool runs (local H3 render, Gemini review, voice): prepare quotes exactly what would run; start needs the quote
+  // and the confirm its route asks for. The status of all of them is GET run.
+  localPrepare: (p, body) => request("POST", pUrl(p, "/local/prepare"), body),
+  localStart: (p, body) => request("POST", pUrl(p, "/local/start"), body),
+  reviewPrepare: (p, body) => request("POST", pUrl(p, "/review/prepare"), body),
+  reviewStart: (p, body) => request("POST", pUrl(p, "/review/start"), body),
+  voicePrepare: (p, body) => request("POST", pUrl(p, "/voice/prepare"), body),
+  voiceStart: (p, body) => request("POST", pUrl(p, "/voice/start"), body),
+  /** {voices: [{id, name}], left, fetched}. */
+  voices: () => request("GET", "/api/voices"),
+  /** Contacts ElevenLabs with the owner's key: {ok, voices: n, left}. */
+  voicesRefresh: () => request("POST", "/api/voices/refresh", {}),
+  /** {routines: [{name, title, asks}]}. */
+  routines: () => request("GET", "/api/routines"),
+
+  /** A waiting PROPOSED LEARNING answered: action keep | platform | drop -> {ok, lines, learning: {text, action}}. */
+  threadLearning: (p, key, action) => request("POST", pUrl(p, "/thread/learning"), { key, action }),
+
+  // The platform conversation: one thread, no project.
+  platformThread: () => request("GET", "/api/platform/thread"),
+  platformThreadReset: () => request("POST", "/api/platform/thread/reset", {}),
+  /** action platform | drop. */
+  platformLearning: (action) => request("POST", "/api/platform/thread/learning", { action }),
+  platformDecline: () => request("POST", "/api/claude", { thread: "platform", mode: "decline", message: "Do not apply the proposed change." }),
+  platformStop: () => request("POST", "/api/claude/stop", { thread: "platform" }),
+};

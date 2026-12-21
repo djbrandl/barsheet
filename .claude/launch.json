@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "barsheet",
+      "runtimeExecutable": "py",
+      "runtimeArgs": ["-3", "scripts/film_production/desk/server.py", "--port", "8770", "--no-open"],
+      "port": 8770
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+# Stage: setup
+
+## 0. Setup (once per project)
+- **In:** the idea, the deliverable (length, aspect, fps), the song or audio plan (BPM -> bar length; the song can be
+  regenerated to a grid, so fix the grid first), the canon (what may and may not be staged).
+- **Work (main session):** `fp init`; `fp bible <p> set story|canon|style|lessons`; cast with `fp cast add` (sheet on
+  white with a cast shadow, height in words, identity colour, voice clip, character LoRA if any) and the same cast in
+  `cast.json`; locations with `fp location add <name> --plate <golden set image>` (the bible's location "plate" is the golden set image, the place's canon; it is added once the stills folder that holds it is approved, and is never sent to the video model); the route (video model +
+  platform; never mix video models in one video). Break the story into scenes, one purpose line each, and
+  `fp scene <p> add <sid> --name ... --purpose ...`; the director approves the scene list before any beats.
+- **Gate: method proof** (`fp gate <p> method_proof pass --evidence ...`). Before building on a method, reproduce its
+  published result once on the shortest deliverable section. Paid takes go on deliverable shots, never on test beats.
+- **Audit:** `fp verify <p>`.

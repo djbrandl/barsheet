@@ -1,0 +1,53 @@
+# Stage: prompt, take, finish
+
+## 7. Prompt - seedance-prompt-writing
+- **In:** the hand-off sheet, the job clip and its `jobs.json` entry, the approved refs and voice clips.
+- **Work (main session):** register the job from its clip, then the five-section prompt (Subject with reference
+  definitions, Action in event phases, Camera as delegation plus prohibitions, short Style, Constraints) and
+  `job.json`; lint it; dry-run the runner for the price line. The prompt names no blockout look and no timestamps.
+- **Out:** `jobs/<jid>/prompt.txt`, `jobs/<jid>/job.json` in the route runner's shape (fal: the `inputs` block, whose
+  reference video is the job clip), the lint result, the price line, and a list of anything the prompt needs that the
+  blockout does not show (fix the blockout first).
+- **Audit:** `python scripts/film_production/prompt_lint.py projects/<p>/jobs/<jid>/prompt.txt --images N --videos N
+  --audios N --duration S` passes; the duration equals the job clip's seconds.
+- **Gate:** the director approves the prompt AND the price line before anything is sent.
+- **fp:** `fp job <p> <sid> add <jid> --clip jobs/<jid>/guide_v001_job01.mp4 --shots <sid>_sh010,<sid>_sh020
+  --route fal-seedance --duration S` (the blockout version is read from `jobs.json`; `--blockout vN` overrides);
+  `fp art <p> <jid> prompt add jobs/<jid>/prompt.txt --note "..."`; review. A job without `--clip` stays off the
+  ladder (history). A new clip for a job that already has a prompt or takes is a new job id.
+
+## 8. Take
+- **In:** the approved prompt and price, the director's go-word for this run.
+- **Work (main session or a Sonnet packet, on the go-word only):** the route's runner. fal:
+  `python pipelines/film/tools/seedance_http.py projects/<p>/jobs/<jid>` (dry run) then `... --go`; a lost poll resumes with
+  `--resume <request id>` at no new charge. Replicate through the ComfyUI node:
+  `python pipelines/film/tools/seedance_comfy.py projects/<p>/jobs/<jid> [--go]`. Both refuse `--go` when the lint fails
+  unless `--lint-override "<reason>"` (director's word only). Both also refuse `--go` on a ledger job unless the
+  scene's current blockout is approved and the job's clip was cut from it, is unchanged and is the video `job.json`
+  sends (`fp.run_gate`; a dry run prints the same line). `--resume` is never gated: it starts no new charge. The two
+  runners in `pipelines/film/tools/` serve every project.
+- **The runner writes the ledger:** after the download it registers `take_N.mp4` as a pending take with usd = the
+  price estimate, the request id, and the lint or override facts in the note. A request the provider failed after
+  submit is registered as `take_N.json` with usd unknown; check the dashboard and record it with
+  `fp take <p> <jid> <N> price --usd X`. A dry run writes nothing; a resumed request is not added twice. If the
+  runner prints "take not registered", register by hand: `fp take <p> <jid> add jobs/<jid>/take_N.mp4 --usd X
+  --request-id ID`.
+- **Review facts:** `python scripts/film_production/side_by_side.py <job clip> projects/<p>/jobs/<jid>/take_N.mp4
+  --out projects/<p>/jobs/<jid>/review_N` (add `--cutlist projects/<p>/blockout/<sid>/cutlist_vNNN.json` only when the
+  job clip is the whole guide; the cut list is timed from the guide's first frame, so for a later job clip leave it
+  out and the cuts are detected in the clip). Hand the director `side_by_side.mp4`, the sweep sheets, the per-shot
+  pairs and `FACTS.md`. No verdicts.
+- **Gate:** the take verdict, with the fix-ladder rung in a rejection: `fp take <p> <jid> <N> approve|reject --note
+  "<their words>; rung: <blockout|pre-vis|refs|prompt|new take>" [--t SEC]`.
+- **Fix ladder, one change per take:** geometry -> blockout; rhythm -> pre-vis (or plan, beats); identity or look ->
+  refs or prompt; a good setup that rendered badly -> the same inputs, a new take.
+- **Slice first:** the shortest deliverable job proves the scene before the rest of its jobs run.
+
+## 9. Final and finish
+- **In:** an approved take for every job of every scene.
+- **Work:** the song and dialogue regenerated to the grid; assembly (FilmCraft or ffmpeg) of the approved takes in cut
+  order; local upscale (SeedVR2) if wanted.
+- **Gate:** the director approves the cut: `fp gate <p> finish pass --evidence <final.mp4>`.
+- **Audit:** `fp verify <p>` before any handoff claims completeness.
+- **Every session end:** `fp board` (writes `production.md`), `fp handoff --note "..."` (writes `HANDOFF_<date>.md`),
+  lessons for every correction the same session, memory for canon changes.

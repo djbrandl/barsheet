@@ -1,0 +1,132 @@
+"""A stand-in for pipelines/film/tools/seedance_http.py in the Film Desk's tests. It never touches the network.
+
+    python tests/fake_seedance_runner.py <job folder>                 # dry run
+    python tests/fake_seedance_runner.py <job folder> --go            # "paid": writes take_N.json, take_N.mp4, registers
+    python tests/fake_seedance_runner.py <job folder> --resume <id>   # finishes the take that id's take_N.json names
+
+FAKE_RUNNER_MODE: ok (default) | notready | lint | nobill | crash (dry run) | fail | noledger | notake (--go).
+FAKE_RUNNER_SECONDS: the wait of --go and --resume after take_N.json (default 2); FAKE_RUNNER_PRE_SECONDS: the wait of
+--go before it (default 0), as the live runner uploads and submits first. FAKE_RUNNER_MARKER: a file that gets one line per
+invocation (its arguments), so a test can count them.
+"""
+import argparse
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FP = ROOT / "scripts" / "film_production" / "fp.py"
+
+
+def next_take(job_dir: Path) -> int:
+    nums = [int(m.group(1)) for f in job_dir.glob("take_*.*") if (m := re.fullmatch(r"take_(\d+)\.(mp4|json)", f.name))]
+    return max(nums, default=0) + 1
+
+
+def price(job: dict) -> float:
+    pr = job.get("price")
+    usd = pr.get("usd") if isinstance(pr, dict) else None
+    return float(usd) if isinstance(usd, (int, float)) else 1.32
+
+
+def finish(job_dir: Path, job: dict, n: int, rec: dict, register: bool) -> None:
+    dst = job_dir / f"take_{n}.mp4"
+    refs = (job.get("inputs") or {}).get("reference_videos") or []
+    src = job_dir / refs[0] if refs else None
+    if src is not None and src.is_file():
+        shutil.copyfile(src, dst)
+    else:
+        dst.write_bytes(b"fake take " + str(n).encode())
+    print(f"done in {float(os.environ.get('FAKE_RUNNER_SECONDS', '2')):.0f} s -> {dst}", flush=True)
+    if not register:
+        return
+    proj = next((d for d in (job_dir, *job_dir.parents) if (d / "production.json").is_file()), None)
+    if proj is None:
+        print("  ledger: no production.json above the job; take not registered", flush=True)
+        return
+    r = subprocess.run([sys.executable, str(FP), "take", str(proj), job_dir.name, "add", str(dst),
+                        f"--usd={rec.get('price_estimate_usd')}", f"--request-id={rec['prediction_id']}"],
+                       capture_output=True, text=True, encoding="utf-8")
+    print("  ledger: " + ((r.stdout or r.stderr).strip().splitlines() or ["?"])[-1], flush=True)
+
+
+def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(allow_abbrev=False)
+    ap.add_argument("job")
+    ap.add_argument("--go", action="store_true")
+    ap.add_argument("--resume", metavar="REQUEST_ID")
+    ap.add_argument("--route")
+    ap.add_argument("--lint-override", metavar="REASON")
+    args = ap.parse_args()
+    marker = os.environ.get("FAKE_RUNNER_MARKER")
+    if marker:
+        with open(marker, "a", encoding="utf-8") as fh:
+            fh.write(" ".join(sys.argv[2:]) + "\n")
+    mode = os.environ.get("FAKE_RUNNER_MODE", "ok")
+    wait = float(os.environ.get("FAKE_RUNNER_SECONDS", "2"))
+    if args.go and os.environ.get("FILM_DESK_PANEL"):
+        sys.exit("refused: a paid run cannot be started from the Film Desk's Claude panel. The director starts it.")
+    job_dir = Path(args.job).resolve()
+    job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
+    usd = price(job)
+
+    if args.resume:
+        hit = None
+        for f in job_dir.glob("take_*.json"):
+            m = re.fullmatch(r"take_(\d+)\.json", f.name)
+            rec = json.loads(f.read_text(encoding="utf-8"))
+            if m and rec.get("prediction_id") == args.resume:
+                hit = (int(m.group(1)), rec)
+        if hit is None:
+            sys.exit(f"no take_N.json holds request {args.resume}")
+        print(f"  resuming request {args.resume} (no new charge)", flush=True)
+        time.sleep(wait)
+        finish(job_dir, job, hit[0], hit[1], register=True)
+        return
+
+    if args.go:
+        print(f"  job      {job_dir.name}  route {job.get('route')}", flush=True)
+        print("  uploading 2 files (fake)", flush=True)
+        time.sleep(float(os.environ.get("FAKE_RUNNER_PRE_SECONDS", "0")))  # uploads and submit, before take_N.json
+        if mode == "notake":
+            print("  the provider answered nothing (fake)", flush=True)
+            return
+        n = next_take(job_dir)
+        pid = "fake-" + secrets.token_hex(6)
+        rec = {"route": job.get("route"), "prediction_id": pid, "price_estimate_usd": usd}
+        (job_dir / f"take_{n}.json").write_text(json.dumps(rec, indent=2), encoding="utf-8")
+        print(f"  request {pid} submitted -> take_{n}.json (resume with --resume {pid})", flush=True)
+        time.sleep(wait)
+        if mode == "fail":
+            sys.exit(f"poll stopped: fake provider error; the job may still be running; resume with --resume {pid}")
+        finish(job_dir, job, n, rec, register=mode != "noledger")
+        return
+
+    # dry run
+    print(f"  job      {job_dir.name}  route {job.get('route')}", flush=True)
+    print("  checks", flush=True)
+    print("    [OK] prompt.txt exists", flush=True)
+    if mode == "crash":
+        raise RuntimeError(f"fake crash in {job_dir}")
+    if mode == "notready":
+        print("    [FAIL] the guide clip exists", flush=True)
+        sys.exit("NOT READY:\n  the guide clip exists")
+    if mode != "nobill":
+        print(f"  Billed 5 s out + 5 s ref = 10 s x $0.1323 = ${usd:.2f}", flush=True)
+    print("  key      fal key found (fake, value not shown)", flush=True)
+    if mode == "lint":
+        print("dry run OK - no job submitted (prompt lint FAILED: --go is refused unless --lint-override \"<reason>\" "
+              "is given)")
+    else:
+        print("dry run OK - no job submitted")
+
+
+if __name__ == "__main__":
+    main()

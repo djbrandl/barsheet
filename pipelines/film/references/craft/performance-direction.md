@@ -1,0 +1,98 @@
+# Craft: directing a performance in words
+
+Used for the hand-off sheet's Performance lines (step 3) and the prompt (step 6). The guide clip never shows how a body moves; this is how that is written. Where a line is spoken, the Spoken language lock in `pipelines/film/06-seedance/references/framework.md` holds it.
+
+## Work the moment out before writing
+
+Play the moment through first: where do the eyes go, what do the hands do, where does the breath fall. Then write down exactly that. Never paste script dialogue straight into a prompt: a script says how people feel, and the model needs what their faces and bodies do.
+
+## Notes that land
+
+1. **The body, not the emotion.** "Skeptical" gives a cartoon. "Brow knitted, eyes narrowed, lips slightly parted as if about to speak" gives a person.
+2. **Name the feeling under the line.** "Disbelief and confusion, not anger." What the character feels matters more than the words.
+3. **"As if to say: ..."** is the fastest way to carry intent. It goes in the performance notes, never in the dialogue block, where it gets spoken aloud.
+4. **Name the opposite you do not want.** "Stating the obvious, not smug." The model overshoots, so fence it on both sides.
+5. **One notch at a time.** "One degree softer, not soft." A big correction swings to the other extreme.
+6. **The character's condition:** tired, sick, injured, drunk, cold. It changes how they move and how loud they are.
+7. **Nobody freezes.** Everyone has business between lines: writing, adjusting a sleeve, turning a page, a blink, a small shift of the head.
+8. **Direct the listener.** The reaction is often the moment: eyes lifting before an answer, searching the other face, looking up only after being prodded. Say what the listener does while the other speaks.
+9. **Cut repeated tics.** If a character looks into the distance twice in one scene, take it out of the prompt.
+10. **State the register of realism** for a creature: restrained, natural, understated; a real animal's behaviour as in wildlife footage; the face stays a wild animal's from first frame to last.
+
+## Always alive
+
+- Say outright that no part of the subject is ever still, and list the small motions: breath, nostrils, ears or whiskers, throat, jaw, hair or fur, blinks, hands.
+- After the main beat, write what the subject keeps doing until the last frame.
+- Repeat it in the closing lock: the model lets a subject go dead once its action is over.
+
+## Gaze
+
+- Every figure has a gaze target in every phase, and a line for what it never looks at ("never into the lens", "never leaves that point").
+- An off-frame target is named by where it is: "a spot on the table, below the bottom edge of the frame".
+- Eye movement is given by axis and size: "tiny vertical flicks on the same point, never sideways".
+
+## A change of state is one switch
+
+When a reaction is the point of the shot:
+
+- Give it one time, and list everything that changes at that instant (the movement stops, the sound cuts off, the lips, brow and ears change).
+- Write "all at once, never in separate steps".
+- Say what does not change through it (the gaze, the level of the head).
+- Give amounts physically: "by a hair", "a few centimetres", "a few millimetres".
+
+## Timing
+
+- **Phases in sub-second ranges** when the beat needs it. Under the standing rule, time is written as the guide clip's own timestamps (`pipelines/film/06-seedance/prompt.md`, rule 3).
+- **Write the pauses in.** "He looks down at the table. A breath. Then he answers." The beats between lines are the acting.
+- **Speed-talking is a duration problem.** Too many words for the seconds, and characters rush and flatten. Budget about two words a second plus the pauses; cut lines, or split the scene into two generations.
+- **Dead pauses: shorten the clip.** If two people stare at each other for five extra seconds, tighten that to half a beat and cut the clip's length to match.
+- Estimate how long each block of a scene really takes to play before deciding the clip's length.
+
+## The dialogue block
+
+- Every line word for word, numbered, in order, each with its speaker and a short delivery note. State that these are the only words spoken, that one speaker finishes before the next starts, and that real pauses sit between them.
+- Direction stays out of the block.
+- Punctuation changes delivery: an exclamation mark turns a dry line cheerful.
+- Name the accent and the accents to avoid ("General American, NOT British").
+- One exclusions line: no extra, repeated or made-up words; no overlapping speech; the wrong accents by name; no music, subtitles or on-screen text.
+- A finding here that outranks the source's examples: notes attached to single words of a line made the model burn subtitles into the picture (`pipelines/film/06-seedance/references/audio-voice.md`). Put word-level emphasis in the notes around the line, not in the lock.
+
+## Performance beat
+
+```
+[CHARACTER] (feeling under the line, not [the opposite]): "[exact line]"
+Before the line: [what the body does].
+On the line: [brow, eyes, mouth, hands], as if to say: [the subtext].
+After the line: [the beat that follows].
+```
+
+```
+MARA (dry, a little tired, not hostile): "You counted the doors twice."
+Before the line: she keeps sorting the coins, eyes down.
+On the line: her eyes come up, one eyebrow lifts a hair, her hands stop, as if to say: I noticed, and I want you to know it.
+After the line: she holds his look for one beat, then goes back to the coins. Mouth level throughout. No smile.
+```
+
+## Sound in a performance generation
+
+- Clean dialogue: nothing loud over a line. A character who fires while talking delivers the line without firing; an effect can be added in the edit and cannot be taken out.
+- No music in the audio line, so a score does not bury the voice.
+
+## The behaviour lock
+
+A recurring creature or character gets one block that says how it moves and behaves every time it appears (each head of a many-headed creature has its own temperament). It is pasted word for word into every prompt that shows it (`pipelines/film/references/craft/reference-scoping.md`, Locks).
+
+## Notes after a take
+
+```
+Attached: the latest take (clip 1) and an earlier take (clip 2).
+Keep exactly as is: [the beats that worked].
+Fix: [one or two things]. e.g. the delivery on "[line]" is too angry: one degree softer, not soft; disbelief, not anger.
+Bring back: [the moment] from clip 2 at [timestamp], on [the right character].
+Remove: [the repeated tic].
+Change only these. Touch nothing else.
+```
+
+- **Salvage.** When a bad take holds one perfect moment, even on the wrong character, that exact movement is described in words and put on the right character in the next prompt.
+- **Lock what works.** A beat the director says landed is not reworded in any later version.
+- **What Claude reports on a take:** what it shows against the prompt, beat by beat with timestamps (which lines were spoken, who looked where, when each change fell). The director judges it. The review loop and its caps: `pipelines/film/references/craft/generation-method.md`.

@@ -1,0 +1,387 @@
+// Film Desk: one run panel for the three tool runs the director starts from the page: a local H3 render (a job), a
+// Gemini review (an item, with the "review" or "arc" brief) and a voice run (a scene's lines). Two steps, as the server
+// gives them: Prepare shows exactly what would run, and its cost unit (GPU minutes, megabytes sent, characters);
+// Start sits behind the confirm its route asks for. Then the running state from GET run, the end sentence, the tool's
+// last line and a link to the result. A refusal is shown as the server's sentence. Nothing starts by itself.
+
+import { api } from "./api.js";
+import { h, add, clear, button, spinner, errorText, modal, confirmDialog, fmt } from "./ui.js";
+import { itemHref } from "./form.js";
+
+const POLL_MS = 2000;
+const arr = (x) => (Array.isArray(x) ? x : []);
+/** A list the server may send as one sentence (local prepare's `writes` is a string). */
+const many = (x) => (Array.isArray(x) ? x : typeof x === "string" && x ? [x] : []);
+const enc = encodeURIComponent;
+
+const KIND = {
+  local: {
+    title: "Check local render",
+    prepare: (p, it) => api.localPrepare(p, { job: it.item }),
+    start: (p, q, typed) => api.localStart(p, { quote: q.quote, confirm: typed }),
+    mine: (run, it) => run.job === it.item,
+    link: (p, it) => [`#/p/${enc(p)}/takes/${enc(it.item)}`, "Open the job's takes"],
+  },
+  review: {
+    title: "Review with Gemini",
+    prepare: (p, it) => api.reviewPrepare(p, { key: it.item, brief: it.brief || "review" }),
+    start: (p, q) => api.reviewStart(p, { quote: q.quote }),
+    mine: (run, it) => run.key === it.item,
+    link: (p, it, model) => [itemHref(p, it.item, model), "Open the item and its reports"],
+  },
+  voice: {
+    title: "Speak these lines",
+    prepare: (p, it) => api.voicePrepare(p, it.lines ? { scene: it.item, lines: it.lines } : { scene: it.item }),
+    start: (p, q, typed) => api.voiceStart(p, { quote: q.quote, confirm_chars: Number(typed) }),
+    mine: (run, it) => run.scene === it.item,
+    link: (p, it) => [`#/p/${enc(p)}/timeline/${enc(it.item)}`, "Open the scene's timeline and its placed sounds"],
+  },
+};
+
+const mbText = (mb) => (mb < 1 ? mb.toFixed(2) : mb.toFixed(1));
+const RUN_WORDS = { local: "local render", review: "review", voice: "voice run" };
+
+function refusal(host, e) {
+  add(host, h("div", { class: "rn-refused", attrs: { role: "alert" } },
+    h("div", { class: "red" }, errorText(e)),
+    arr(e && e.lines).length ? h("pre", { class: "rn-lines" }, e.lines.join("\n")) : null));
+}
+
+/** A list for a fact's value, or the words for none. */
+const listOr = (items, empty) => (items.length ? h("ul", { class: "rn-list" }, items.map((x) => h("li", {}, x))) : h("span", { class: "faint" }, empty));
+
+/** The tool's own lines, in a closed disclosure under the facts. */
+const toolLines = (lines) => (lines.length
+  ? h("details", { class: "rn-tool" }, h("summary", {}, "The tool's own lines"), h("pre", { class: "rn-lines" }, lines.join("\n")))
+  : null);
+
+/**
+ * What prepare quoted, the same for every kind and in the same order: what will run, on what, what it costs, what it
+ * writes, any problems; then the details; then the tool's own lines, folded.
+ */
+/** "prompt v2, approved" / "prompt v2, not the approved version" / "no prompt yet", from a job's send facts. */
+export function promptWords(prompt) {
+  if (!prompt) return "no prompt yet";
+  const ok = prompt.approved && prompt.matches_registered !== false;
+  return `prompt ${prompt.v}, ${ok ? "approved" : "not the approved version"}${prompt.exists === false ? " (the file is missing)" : ""}`;
+}
+
+/**
+ * The rows of what a run sends, from fp's send facts: the prompt (approved or not) and every file with its size, a
+ * file changed or added after the last approval marked. `notices` (a draft's problems) are plain rows, not alarms.
+ * `plain`: facts only (a review never refuses on them).
+ */
+export function sendsRows(sends, { notices = [], plain = false } = {}) {
+  if (!sends) return [];
+  const files = arr(sends.files);
+  const total = files.reduce((n, f) => n + (Number(f.bytes) || 0), 0);
+  const fileRow = (f) => {
+    const mark = plain ? "" : f.after_approval === true ? "added or changed after the approval"
+      : f.changed === true ? (f.exists === false ? "missing on disk" : "differs from the file as registered") : "";
+    return [
+      `${f.role}${f.ref ? ` ${f.ref}` : ""}: ${f.path || "no file"}${f.bytes !== null && f.bytes !== undefined ? `, ${fmt.bytes(f.bytes)}` : ""}`,
+      mark ? h("span", { class: "rn-mark" }, ` (${mark})`) : null,
+    ];
+  };
+  return [
+    ["Prompt", promptWords(sends.prompt)],
+    ["What will be sent", files.length
+      ? [listOr(files.map(fileRow), ""), h("div", { class: "small muted" }, `${files.length} ${files.length === 1 ? "file" : "files"}, ${fmt.bytes(total)} in all`)]
+      : h("span", { class: "faint" }, "no files")],
+    !plain && arr(notices).length ? ["Notices", listOr(arr(notices).map(String), "")] : null,
+  ];
+}
+
+/** The facts of a quote, as rows [label, value]; a null row is left out. Shared with the paid take in Takes. */
+export const quoteFacts = (rows) => h("dl", { class: "kv rn-facts" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+export { listOr, toolLines };
+
+function quoteView(kind, q) {
+  const facts = quoteFacts;
+  const writes = typeof q.writes === "string" ? q.writes : many(q.writes).join("; ");
+  const tail = [
+    ["What it writes", writes || h("span", { class: "faint" }, "nothing listed")],
+    ["Problems", many(q.problems).length ? h("div", { class: "amber" }, listOr(many(q.problems).map(String), "")) : h("span", { class: "muted" }, "none found")],
+    ...sendsRows(q.sends, { notices: q.notices }),
+  ];
+  // the tool's whole sentence about what it writes stays with its own lines, folded
+  const detail = q.writes_detail ? [`writes: ${q.writes_detail}`] : [];
+  if (kind === "local") {
+    const minutes = typeof q.minutes === "number" ? `about ${q.minutes} GPU minutes on this PC` : "GPU time on this PC (the dry run gives no minutes for a single take)";
+    return [
+      facts([
+        ["What will run", `the local H3 render of job ${q.job || ""}${q.mode ? `, ${q.mode}` : ""}${q.grade ? `, graded ${q.grade}` : ""}`],
+        ["On", `this PC's ComfyUI${q.target ? ` (target ${q.target})` : ""}`],
+        ["Cost", minutes],
+        ...tail,
+      ]),
+      toolLines([...detail, ...arr(q.lines).map(String)]),
+    ];
+  }
+  if (kind === "review") {
+    const files = arr(q.files);
+    const mb = files.reduce((n, f) => n + (Number(f.mb) || 0), 0);
+    return [
+      facts([
+        ["What will run", `a Gemini ${q.brief_kind || q.brief || "review"} of ${q.key || ""}`],
+        ["On", "Gemini (Google): the files below are uploaded"],
+        ["Cost", `${mbText(mb)} MB uploaded to Google, ${files.length} ${files.length === 1 ? "file" : "files"}`],
+        ["What it writes", writes || "a report registered on the item"],
+        ["Files sent", listOr(files.map((f) => `${f.name}: ${f.mb} MB${f.proxy ? `, as ${f.proxy}` : ""}`), "none")],
+        ...(q.sends ? [["The job's sends", h("div", { class: "small muted" }, "for reference; a review only uploads the files above")], ...sendsRows(q.sends, { plain: true })] : []),
+      ]),
+      toolLines(detail),
+    ];
+  }
+  const lines = arr(q.lines);
+  const skipped = many(q.skipped).map((x) => (typeof x === "string" ? x : `${x.id || ""} ${x.why || x.reason || ""}`.trim()));
+  return [
+    facts([
+      ["What will run", `${lines.length} ${lines.length === 1 ? "line" : "lines"} of scene ${q.scene || ""} spoken`],
+      ["On", `ElevenLabs${q.model ? `, model ${q.model}` : ""}`],
+      ["Cost", `${q.chars} characters${typeof q.left === "number" ? `; ${q.left} left on the account` : ""}`],
+      ...tail,
+      ["Lines", listOr(lines.map((ln) => [
+        h("span", { class: "mono" }, ln.id), ` ${ln.who}: ${ln.voice_name || "no voice"}, ${ln.chars} characters`,
+        ln.at_s !== null && ln.at_s !== undefined ? ` at ${fmt.tc(ln.at_s)}` : "", ln.file ? `, to ${ln.file}` : ""]), "none")],
+      skipped.length ? ["Skipped", listOr(skipped, "")] : null,
+    ]),
+    toolLines(detail),
+  ];
+}
+
+/**
+ * runPanel(ctx, {kind: local|review|voice, item: job id | item key | scene id, brief?, lines?, label?}) ->
+ * {el, stop()}. The panel opens at its Prepare step; nothing runs until the director presses Start and confirms.
+ */
+export function runPanel(ctx, it) {
+  const K = KIND[it.kind];
+  const project = ctx.project;
+  const body = h("div", { class: "rn-body" });
+  const el = h("div", { class: "rn" }, body);
+  const S = { phase: "idle", quote: null, run: null, error: null, timer: 0, tick: 0, elapsedEl: null, other: null, typed: "", model: null };
+
+  const alive = () => el.isConnected || S.phase === "idle"; // before it is placed, it is still alive
+
+  /** "02:31" since the run started (by the server's start time), or "" when it gave none. */
+  function elapsedText() {
+    const t0 = S.run && S.run.started ? Date.parse(S.run.started) : NaN;
+    if (Number.isNaN(t0)) return "";
+    const sec = Math.max(0, Math.floor((Date.now() - t0) / 1000));
+    const hh = Math.floor(sec / 3600);
+    const mm = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+    const ss = String(sec % 60).padStart(2, "0");
+    return hh ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+  /** The running clock ticks every second between the two-second reads, only while the run goes and is on screen. */
+  function clock() {
+    const want = S.phase === "running" && el.isConnected;
+    if (want && !S.tick) {
+      S.tick = setInterval(() => {
+        if (S.phase !== "running" || !el.isConnected) {
+          clearInterval(S.tick);
+          S.tick = 0;
+        } else if (S.elapsedEl) S.elapsedEl.textContent = elapsedText();
+      }, 1000);
+    }
+  }
+
+  function paint() {
+    const keepFocus = document.activeElement && body.contains(document.activeElement) ? document.activeElement.dataset.rn : null;
+    clear(body);
+    if (S.other) add(body, h("p", { class: "small amber" }, S.other));
+    if (S.phase === "running") {
+      const since = elapsedText();
+      S.elapsedEl = since ? h("span", { class: "mono" }, since) : null;
+      add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(),
+        since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
+        h("p", { class: "small muted" }, "Closing this panel does not stop the run."));
+    } else if (S.phase === "ended" && S.run) {
+      const r = S.run;
+      const [href, words] = K.link(project, it, S.model);
+      const own = [r.said ? `last line: ${r.said}` : "", r.report ? `report: ${r.report}` : "", r.log ? `log: ${r.log}` : ""].filter(Boolean);
+      add(body,
+        S.earlier ? h("div", { class: "small muted" }, `The last ${RUN_WORDS[it.kind]} here${r.ended ? `, ended ${fmt.datetime(r.ended)}` : ""}:`) : null,
+        h("div", { class: `rn-end ${r.state === "done" ? "" : "amber"}`, attrs: { role: "status" } }, r.outcome || r.state),
+        href ? h("div", {}, h("a", { class: "btn small", href }, words)) : null,
+        toolLines(own));
+    }
+    if (S.phase === "idle" || S.phase === "ended" || S.phase === "refused") {
+      const prep = button(S.phase === "idle" ? "Prepare" : "Prepare again", { kind: "primary small", onClick: () => prepare() });
+      prep.dataset.rn = "prepare";
+      add(body,
+        S.phase === "idle" ? h("p", { class: "small muted" }, "Prepare shows exactly what would run and what it costs. Nothing starts until you press Start and confirm.") : null,
+        h("div", { class: "row" }, prep));
+      if (S.error) refusal(body, S.error);
+    }
+    if (S.phase === "preparing") add(body, h("div", { class: "muted small" }, spinner(), " Preparing..."));
+    if ((S.phase === "ready" || S.phase === "starting") && S.quote) {
+      const q = S.quote;
+      add(body, quoteView(it.kind, q));
+      if (q.expires_s) add(body, h("p", { class: "small faint" }, `This quote holds for ${Math.round(q.expires_s / 60)} minutes.`));
+      add(body, confirmRow());
+      if (S.error) refusal(body, S.error);
+    }
+    clock();
+    if (keepFocus) {
+      const back = body.querySelector(`[data-rn="${keepFocus}"]`);
+      if (back) back.focus();
+    }
+  }
+
+  function confirmRow() {
+    const busy = S.phase === "starting";
+    if (it.kind === "review") {
+      const go = button("Start the review", { kind: "primary small", onClick: () => start() });
+      go.dataset.rn = "start";
+      if (busy) go.setAttribute("aria-disabled", "true");
+      return h("div", { class: "row wrap" }, go, button("Cancel", { kind: "ghost small", onClick: () => { S.quote = null; S.phase = "idle"; S.error = null; paint(); } }));
+    }
+    const want = it.kind === "local" ? S.quote.job || it.item : String(S.quote.chars);
+    const label = it.kind === "local" ? `Type the job id to start: ${want}` : `Type the character count to start: ${want}`;
+    const why = it.kind === "local" ? "Typing it confirms this job is the one that takes the GPU." : "Typing it confirms the characters this spends from the account.";
+    const inputId = `rn-confirm-${Math.random().toString(36).slice(2, 8)}`;
+    const input = h("input", { class: "input narrow", type: "text", id: inputId, value: S.typed, attrs: { autocomplete: "off" } });
+    input.dataset.rn = "confirm";
+    const go = button(it.kind === "local" ? "Start the render" : "Speak the lines", { kind: "primary small", onClick: () => start() });
+    go.dataset.rn = "start";
+    const sync = () => {
+      S.typed = input.value;
+      go.setAttribute("aria-disabled", busy || input.value.trim() !== want ? "true" : "false");
+    };
+    input.addEventListener("input", sync);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); start(); } });
+    sync();
+    return h("div", { class: "rn-confirm" },
+      h("label", { class: "rn-confirm-label", htmlFor: inputId }, label),
+      h("div", { class: "small muted" }, why),
+      h("div", { class: "row wrap" }, input, go,
+        button("Cancel", { kind: "ghost small", onClick: () => { S.quote = null; S.typed = ""; S.phase = "idle"; S.error = null; paint(); } })));
+  }
+
+  async function prepare() {
+    if (S.phase === "preparing" || S.phase === "starting" || S.phase === "running") return;
+    S.phase = "preparing";
+    S.error = null;
+    S.typed = "";
+    paint();
+    try {
+      S.quote = await K.prepare(project, it);
+      S.phase = "ready";
+    } catch (e) {
+      S.quote = null;
+      S.error = e;
+      S.phase = "refused";
+    }
+    if (alive()) paint();
+  }
+
+  async function start() {
+    if (S.phase !== "ready" || !S.quote) return;
+    const want = it.kind === "local" ? S.quote.job || it.item : String(S.quote.chars);
+    if (it.kind !== "review" && S.typed.trim() !== want) return;
+    if (it.kind === "review") {
+      const files = arr(S.quote.files);
+      const mb = files.reduce((s, f) => s + (Number(f.mb) || 0), 0);
+      const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${mbText(mb)} MB) to Gemini for a review of ${S.quote.key}?`, confirmLabel: "Send for review" });
+      if (yes !== true) return;
+    }
+    S.phase = "starting";
+    S.earlier = false;
+    S.error = null;
+    paint();
+    try {
+      const res = await K.start(project, S.quote, S.typed.trim());
+      S.run = res && res.run ? res.run : null;
+      S.quote = null;
+      S.phase = "running";
+      paint();
+      poll();
+    } catch (e) {
+      S.error = e;
+      S.phase = "ready";
+      paint();
+    }
+  }
+
+  /** The run's state from GET run, every two seconds while it goes; the item's own run only. */
+  async function poll() {
+    clearTimeout(S.timer);
+    if (!el.isConnected && S.phase !== "idle") return;
+    let st;
+    try {
+      st = await api.run(project);
+    } catch (e) {
+      S.timer = setTimeout(poll, POLL_MS * 2);
+      return;
+    }
+    const slot = st && st[it.kind] ? st[it.kind] : {};
+    const run = slot.run && K.mine(slot.run, it) ? slot.run : null;
+    const busy = slot.busy;
+    S.other = null;
+    if (run && run.state === "running") {
+      S.run = run;
+      S.phase = "running";
+    } else if (run && (S.phase === "running" || S.phase === "idle")) {
+      S.earlier = S.phase === "idle"; // read on opening: an earlier run, not one started here
+      S.run = run;
+      S.phase = "ended";
+    } else if (busy && S.phase !== "running") {
+      S.other = `A ${RUN_WORDS[it.kind]} is going for this project (${busy.job || busy.key || busy.scene || "another item"}); a start now would be refused.`;
+    }
+    if (el.isConnected) paint();
+    if (S.phase === "running" || busy) S.timer = setTimeout(poll, POLL_MS);
+  }
+
+  paint();
+  // what this item's last run did, and whether a run of this kind is going now; read once on opening
+  Promise.resolve().then(async () => {
+    if (it.kind === "review") {
+      try { S.model = await api.model(project); } catch { S.model = null; }
+    }
+    poll();
+  });
+  return { el, stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
+}
+
+/** A dialog holding one run panel. `title` defaults to the kind's own words. */
+export function openRun(ctx, it) {
+  const K = KIND[it.kind];
+  const panel = runPanel(ctx, it);
+  modal({
+    title: `${it.title || K.title}${it.label ? `: ${it.label}` : ""}`,
+    body: panel.el,
+    wide: true,
+    onClose: () => panel.stop(),
+  });
+  const first = panel.el.querySelector("[data-rn=prepare]");
+  if (first) first.focus();
+}
+
+/** "Review with Gemini" for an item key (take, rung, shot, library, cast, location). */
+export function reviewButton(ctx, key, label, { arc = false } = {}) {
+  const b = [button("Review with Gemini", { small: true, title: "Prepare a Gemini review of this item: shows what would be sent first", onClick: () => openRun(ctx, { kind: "review", item: key, label }) })];
+  if (arc) b.push(button("Read this clip as a story", { small: true, title: "A Gemini read of this clip's story arc", onClick: () => openRun(ctx, { kind: "review", item: key, brief: "arc", label, title: "Read this clip as a story" }) }));
+  return b;
+}
+
+/** A READY entry from a turn: the button that opens that item's run panel at its Prepare step (paid: the job's takes). */
+export function readyButton(ctx, r) {
+  const words = { review: "Review with Gemini", local: "Check local render", paid: "Check paid take", voice: "Speak these lines" }[r.kind];
+  if (!words || typeof r.key !== "string") return null;
+  const [kind, id] = [r.key.slice(0, r.key.indexOf(":")), r.key.slice(r.key.indexOf(":") + 1)];
+  const label = r.label || r.key;
+  // a job reads as its id ("Check local render: j1"); anything else as the server labels it
+  const short = kind === "job" ? id : label;
+  return button(`${words}: ${short}`, {
+    kind: "primary small",
+    title: "opens the check; nothing starts yet",
+    onClick: () => {
+      if (r.kind === "paid") return ctx.navigate(`#/p/${enc(ctx.project)}/takes/${enc(id)}`);
+      if (r.kind === "local" && kind === "job") return openRun(ctx, { kind: "local", item: id, label });
+      if (r.kind === "voice" && kind === "scene") return openRun(ctx, { kind: "voice", item: id, label });
+      if (r.kind === "review") return openRun(ctx, { kind: "review", item: r.key, label });
+      return null;
+    },
+  });
+}
