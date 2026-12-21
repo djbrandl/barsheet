@@ -10,7 +10,7 @@ The name is the animator's bar sheet: shots laid against the bars of a song. Tha
 
     python scripts/film_production/desk/server.py --port 8770
 
-or `scripts\launch_film_desk.cmd` on Windows. It serves `http://127.0.0.1:8770/` on this machine only. The desk needs only Python 3.11+; the conversation needs the Claude Code CLI signed in.
+or double-click `start.bat` on Windows. It serves `http://127.0.0.1:8770/` on this machine only. The desk needs only Python 3.11+; the conversation needs the Claude Code CLI signed in.
 
 Local rendering goes through a ComfyUI workspace: copy `barsheet.example.json` to `barsheet.local.json` and set `comfy_home`. Paid takes need a key file beside the runners in `pipelines/film/tools/`. Neither file is ever committed.
 
