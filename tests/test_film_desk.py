@@ -91,6 +91,19 @@ FAKE_CLAUDE = textwrap.dedent('''
                   "READY voice scene:s01\\nREADY voice scene:s09\\nREADY spend job:j_b\\nREADY paid job:j_b\\n"))
     if "LEARN" in msg:
         out(delta("\\nPROPOSED LEARNING\\nDoors in this film open\\ninward.\\n"))
+    if msg.startswith("Redraft what is out of date") and os.environ.get("FAKE_FP"):  # does what the turn is told, in order
+        import re, subprocess
+        told = " ".join(sys.argv)
+        for text, ident, path in re.findall(r"\\d+[.] the (script|beats|plan|prompt)(?: of (\\S+))? with \\S+ into (\\S+)[.;] ", told):
+            film = re.search(r"Redraft for the film (\\S+)[.]", told)[1]
+            new = os.path.join(os.getcwd(), path)
+            os.makedirs(os.path.dirname(new), exist_ok=True)
+            with open(new, "w") as fh:
+                fh.write(f"# {text} of {ident or film}, again\\n")
+            subprocess.run([sys.executable, os.environ["FAKE_FP"], "art", os.getcwd(), ident or f"film:{film}", text, "add", new],
+                           capture_output=True)
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "r1"}]}})
+            time.sleep(float(os.environ.get("FAKE_STEP_S", "0")))
     if msg.startswith("edit") and os.environ.get("FAKE_EDIT"):
         import subprocess
         out({"type": "assistant", "message": {"content": [
@@ -3920,6 +3933,51 @@ def test_a_films_next_step_parses_at_idea_script_and_storyboard(pdesk):
     assert fp.main(["review", str(beta), "film:f02", "script", "v1", "approve"]) in (0, None)
     n = nxt()
     assert (n["step"], n["where"]) == ("step 3/7 storyboard", "(no scenes) beats") and n["what"].startswith("fp scene")
+
+
+def test_the_page_has_words_for_every_next_step():
+    """fp's own next line holds tool commands; the page says the rung's words (ui.js RUNG_TASK), whatever a scene's id is."""
+    data = {"films": [{"id": "f01", "title": "The Final Plan"}]}
+    for where, rung in (("s01 previs (track full)", "previs"), ("draft_plan stills", "stills"), ("film:f01 script", "script"),
+                        ("project story", "story"), ("(no scenes) beats", "beats"),
+                        ("(film f01, all scenes) finish", "finish"), ("s01 prompt (track direct)", "prompt")):
+        n = server.parse_next(f"NEXT: step 1/7 x | {where}: /blender-previs then fp art p s01 add <x>", False, data)
+        assert n["rung"] == rung, where
+    assert server.parse_next("NEXT: done: every scene is final and the finish gate passed", False, data)["rung"] is None
+    ui = (server.STATIC / "js" / "ui.js").read_text(encoding="utf-8")
+    told = dict(re.findall(r'^  (\w+): "(.+)",$', ui.split("const RUNG_TASK = {")[1].split("\n};")[0], re.M))
+    assert set(told) == {"story", "script", *fp.LADDER}
+    assert not [x for x in told.values() if re.search(r"(^|\s)/|\bfp\b|<|\.py", x)]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's own code; it is not on this machine")
+def test_the_films_headline_says_the_next_step_in_words(tmp_path):
+    """The headline itself (film.js statement), run as the page runs it on what the server sends, for every rung."""
+    data = {"films": [{"id": "f01", "title": "The Hall"}]}
+    rungs = ["story", "script", *fp.LADDER]
+    films = [{"next": server.parse_next(f"NEXT: step 1/7 {r.replace('story', 'idea')} | s01 {r}: /blender-previs, then fp art p s01 {r} add <x>", False, data),
+              "waiting": [], "scenes": scenes} for scenes in ([], [{"id": "s01", "jobs": []}]) for r in rungs]
+    js = tmp_path / "js"
+    shutil.copytree(REPO / "scripts/film_production/desk/static/js", js)
+    (js / "package.json").write_text('{"type": "module"}', encoding="utf-8")
+    with open(js / "views/film.js", "a", encoding="utf-8") as fh:
+        fh.write("\nexport { statement };\n")
+    code = """
+      globalThis.location = { hash: '#/p/p/f/f01' };
+      globalThis.Node = class { constructor(text = '') { this.text = text; this.kids = []; }
+        appendChild(x) { this.kids.push(x); return x; } setAttribute() {} addEventListener() {}
+        get words() { return this.text + this.kids.map((x) => x.words).join(''); } };
+      globalThis.document = { createElement: () => new Node(), createTextNode: (t) => new Node(t) };
+      const { statement } = await import(FILM);
+      console.log(JSON.stringify(DATA.map((d) => statement({ project: 'p', fid: 'f01', ctx: {}, routines: [], film: { d, run: {} } })[0].words)));
+    """.replace("FILM", json.dumps((js / "views/film.js").as_uri())).replace("DATA", json.dumps(films))
+    out = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0, out.stderr
+    said = json.loads(out.stdout)
+    assert not [x for x in said if re.search(r"(^|\s)/|\bfp\b|<|\.py|_", x) or not re.fullmatch(r"[A-Z].{10,}\.", x)], said
+    bare, told = said[:len(rungs)], said[len(rungs):]                                # a film with no scene yet, and with one
+    assert bare == ["Start with the idea.", *told[1:]] and len(set(told)) == len(rungs)
+    assert told[rungs.index("previs")] == "Build the pre-vis and its animatic."
 
 
 def test_the_timeline_falls_back_to_the_films_length_and_affected_takes_a_film(pdesk):

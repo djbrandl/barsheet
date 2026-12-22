@@ -3,7 +3,7 @@
 // refresh poll. Views live in ./views/ and follow one shape: export default { mount(el, ctx), update?(ctx), unmount?(),
 // step?(dir), byClick?: for the keys (keys.js) }.
 //
-// Addresses: #/ the worlds; #/waiting; #/platform; #/health; #/p/<world> the world page; #/p/<world>/f enters the world (its only
+// Addresses: #/ the worlds; #/waiting; #/runs; #/platform; #/health; #/p/<world> the world page; #/p/<world>/f enters the world (its only
 // film's strip, else the world page); #/p/<world>/f/<film>[/<step>[/<item>...]] a film's step (no step: its strip; a strip
 // selection is film/<job:jid | scene:sid>). The older addresses (text, refs, story, takes, timeline, editor, film)
 // are sent on to their new homes.
@@ -11,7 +11,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, setThreadLookup, paintDiscussButtons, openFile } from "./ui.js";
 import { setRamifyStarter } from "./form.js";
-import { STEPS, STEP_LABELS, stepHref, spendHref } from "./nav.js";
+import { STEPS, STEP_LABELS, stepHref, spendHref, QUEUE_HREF } from "./nav.js";
 import { bindKeys } from "./keys.js";
 import { openJump } from "./jump.js";
 import board, { newProject } from "./views/board.js";
@@ -20,6 +20,7 @@ import world, { openFilmAdd, spentWords, overBudget, showSpend } from "./views/w
 import platform from "./views/platform.js";
 import health from "./views/health.js";
 import waiting from "./views/waiting.js";
+import queue from "./views/queue.js";
 import idea from "./views/idea.js";
 import script from "./views/script.js";
 import storyboard from "./views/storyboard.js";
@@ -60,7 +61,7 @@ const state = {
   project: null, // the open world's folder name
   film: null, // the open film's id; null on the world page
   data: null, // the last GET /api/projects/<p>[?film=] answer
-  tab: "", // a key of PAGES, "world", "waiting", "platform", "health" or "board"
+  tab: "", // a key of PAGES, "world", "waiting", "runs", "platform", "health" or "board"
   params: [],
   view: null, // the mounted view module
   focus: null,
@@ -86,10 +87,11 @@ function parseHash() {
   const parts = hashParts();
   if (parts[0] === "platform") return { project: null, film: null, tab: "platform", params: [] };
   if (parts[0] === "waiting") return { project: null, film: null, tab: "waiting", params: [] };
+  if (parts[0] === "runs") return { project: null, film: null, tab: "runs", params: [] };
   if (parts[0] === "health") return { project: null, film: null, tab: "health", params: [] };
   if (parts[0] !== "p" || !parts[1]) return { project: null, film: null, tab: "board", params: [] };
   const project = parts[1];
-  if (parts.length === 2 || (parts.length === 3 && ["spend", "sources"].includes(parts[2]))) return { project, film: null, tab: "world", params: parts.slice(2) };
+  if (parts.length === 2 || (parts.length === 3 && ["spend", "sources", "out-of-date"].includes(parts[2]))) return { project, film: null, tab: "world", params: parts.slice(2) };
   if (parts[2] !== "f") return { project, legacy: { tab: parts[2], params: parts.slice(3) } };
   if (!parts[3]) return { project, legacy: { tab: "enter", params: [] } };
   const step = parts[4] || "";
@@ -237,6 +239,7 @@ async function refreshThreads() {
 function moduleOf(r) {
   if (r.tab === "platform") return platform;
   if (r.tab === "waiting") return waiting;
+  if (r.tab === "runs") return queue;
   if (r.tab === "health") return health;
   if (r.tab === "board") return board;
   if (r.tab === "world") return world;
@@ -411,7 +414,7 @@ async function pollWorlds() {
       renderTop();
     }
   }
-  const sig = (d) => JSON.stringify(((d && d.projects) || []).map((p) => [p.name, p.title, p.waiting, p.updated, p.error]));
+  const sig = (d) => JSON.stringify([d && d.queued, ((d && d.projects) || []).map((p) => [p.name, p.title, p.waiting, p.updated, p.error])]);
   if (seq !== worldsSeq || sig(fresh) === sig(state.projects) || topMenus.some((m) => m.open)) return;
   state.projects = fresh;
   renderTop();
@@ -592,6 +595,7 @@ function worldMenu() {
     list.length ? h("div", { class: "top-menu-rule" }) : null,
     h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: jump } }, "Find and go to (J)"),
     h("a", { class: `top-menu-item${state.tab === "board" ? " on" : ""}`, href: "#/", on: { click: close } }, "All worlds"),
+    h("a", { class: `top-menu-item${state.tab === "runs" ? " on" : ""}`, href: QUEUE_HREF, on: { click: close } }, `Run queue${state.projects && state.projects.queued ? ` (${state.projects.queued})` : ""}`),
     h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: () => { close(); newProject(ctx()); } } }, "New world"),
     h("div", { class: "top-menu-rule" }),
     toolLines(),
