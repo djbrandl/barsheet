@@ -1679,9 +1679,9 @@ def test_cast_and_location_set_and_remove(capsys, proj):
         assert code == 1 and msg in err, (bad, err)
     ok(capsys, "location", proj, "add", "hall", "--plate", touch(proj / "refs" / "hall.png"))
     ok(capsys, "location", proj, "set", "hall", "--about", "gold ballroom at dusk")
-    code, _, err = run(capsys, "location", proj, "set", "hall", "--plate", "")
-    assert code == 1 and "needs its plate picture" in err
     assert ledger(proj)["bible"]["locations"]["hall"] == {"plate": "refs/hall.png", "about": "gold ballroom at dusk"}
+    ok(capsys, "location", proj, "set", "hall", "--plate", "")  # the words still say what the place is
+    assert ledger(proj)["bible"]["locations"]["hall"] == {"about": "gold ballroom at dusk"}
     ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "3", "--cast", "Fury", "--location", "hall")
     for what, name in (("cast", "Fury"), ("location", "hall")):
         code, _, err = run(capsys, what, proj, "remove", name)
@@ -2781,7 +2781,7 @@ def test_field_refusals_open_with_a_plain_sentence(capsys, proj):
         ("scene", "set", "s01", "--name", " "), ("scene", "track", "s01"),
         ("shot", "s01", "add", "s01_02"), ("shot", "s01", "set", "s01_01"), ("shot", "s01", "set", "s01_01", "--lens", "0"),
         ("shot", "s01", "add", "s01_03", "--range", "3", "1"),
-        ("cast", "set", "Fury"), ("location", "add", "hall"),
+        ("cast", "set", "Fury"), ("cast", "fill", "Fury"), ("location", "add", "hall"),
         ("ref", "add"), ("ref", "set", "r001"), ("ref", "add", touch(proj / "refs" / "b.png", "b"), "--cast", "Nobody"),
         ("ref", "remove", "r001"), ("ref", "list", "--tags", "x"),
         ("job", "s01", "add", "j2", "--shots", "s01_01"), ("job", "s01", "add", "j2", "--duration", "3", "--grade", "final"),
@@ -3493,6 +3493,83 @@ def test_a_wanted_library_entry_stays_draft_until_it_is_filled(capsys, proj):
     assert fp.state_of(ledger(proj)["library"][0]) == "draft"
     ok(capsys, "ref", proj, "fill", "r001", touch(proj / "refs" / "fury.png"))
     ok(capsys, "ref", proj, "state", "r001", "tested", "--evidence", "j1/1")
+
+
+def test_a_place_and_a_cast_member_in_words_alone_want_their_picture(capsys, proj):
+    init(capsys, proj)
+    for bare in (["add", "Tavern"], ["add", "Tavern", "--about", " "]):
+        code, _, err = run(capsys, "location", proj, *bare)
+        assert code == 1 and err.splitlines() == [
+            "error: The place Tavern needs words that describe it, or its plate picture.",
+            f"fp location {proj} add Tavern --about T | --plate P"]
+    assert ledger(proj)["bible"]["locations"] == {}
+    out = ok(capsys, "location", proj, "add", "Tavern", "--about", "a low room, one hearth")
+    assert out.strip() == "location Tavern [draft]: about a low room, one hearth"
+    ok(capsys, "cast", proj, "add", "Fury", "--about", "a half-elf ranger")
+    ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "4", "--cast", "Fury", "--location", "Tavern")
+
+    def needs():
+        sc = fp.readiness(fp.Ledger(str(proj)).load())["films"][0]["scenes"][0]
+        return {x["key"]: (x["exists"], x["note"]) for x in sc["shots"][0]["needs"]}, sc["counts"]["missing"]
+
+    need, missing = needs()
+    assert need["place:Tavern"] == (False, "no plate") and need["cast:Fury"] == (False, "no sheet")
+    assert "MISSING Tavern's plate" in ok(capsys, "ready", proj)
+    for state in ("tested", "locked"):  # there is no picture to test or to hold
+        code, _, err = run(capsys, "location", proj, "state", "Tavern", state, "--evidence", "x")
+        assert code == 1 and err.splitlines() == [f"error: The place Tavern cannot be {state} without its plate picture.",
+                                                  f"fp location {proj} set Tavern --plate P"]
+    code, _, err = run(capsys, "location", proj, "set", "Tavern", "--about", "")
+    assert code == 1 and "needs words that describe it" in err
+    assert ledger(proj)["bible"]["locations"]["Tavern"] == {"about": "a low room, one hearth"}
+    ok(capsys, "location", proj, "set", "Tavern", "--plate", touch(proj / "refs" / "tavern.png"))
+    ok(capsys, "cast", proj, "set", "Fury", "--sheet", touch(proj / "refs" / "fury.png"))
+    need, now_missing = needs()
+    assert need["place:Tavern"] == (True, "refs/tavern.png") and now_missing == missing - 2
+    ok(capsys, "location", proj, "state", "Tavern", "tested", "--evidence", "j1/1")
+    code, _, err = run(capsys, "location", proj, "set", "Tavern", "--plate", "")
+    assert code == 1 and "cannot be tested without its plate picture" in err
+
+
+def test_a_sheet_or_plate_whose_file_is_gone_is_wanted_again(capsys, proj):
+    init(capsys, proj)
+    hall, new = touch(proj / "refs" / "hall.png"), touch(proj / "refs" / "new.png", "n")
+    ok(capsys, "location", proj, "add", "Hall", "--plate", hall)
+    ok(capsys, "location", proj, "add", "Yard", "--plate", touch(proj / "refs" / "yard.png", "y"))
+    ok(capsys, "location", proj, "state", "Yard", "locked")
+    hall.unlink()
+    (proj / "refs" / "yard.png").unlink()
+    for state in ("tested", "locked"):
+        code, _, err = run(capsys, "location", proj, "state", "Hall", state, "--evidence", "x")
+        assert code == 1 and err.startswith(f"error: The place Hall cannot be {state}: its plate file refs/hall.png is not there.")
+    # a ledger that already holds a locked place whose file is lost still opens, changes and reverts
+    ok(capsys, "location", proj, "set", "Yard", "--about", "wet stones")
+    ok(capsys, "revert", proj, fp.history(ledger(proj))[0]["n"])
+    ok(capsys, "revert", proj, next(s["n"] for s in fp.history(ledger(proj)) if "Yard state locked" in s["events"][0]))
+    assert fp.state_of(ledger(proj)["bible"]["locations"]["Yard"]) == "draft"
+    # fill gives the missing picture, and only that
+    ok(capsys, "location", proj, "fill", "Hall", new)
+    assert ledger(proj)["bible"]["locations"]["Hall"] == {"plate": "refs/new.png"}
+    ok(capsys, "location", proj, "state", "Hall", "tested", "--evidence", "x")
+
+
+def test_filling_never_replaces_a_picture_nor_makes_an_entry(capsys, proj):
+    init(capsys, proj)
+    a, b, wav = (touch(proj / "refs" / n, n) for n in ("a.png", "b.png", "c.wav"))
+    ok(capsys, "cast", proj, "add", "Fury", "--about", "a ranger")
+    ok(capsys, "cast", proj, "add", "Zed", "--about", "a smith")
+    ok(capsys, "cast", proj, "state", "Zed", "locked")
+    for args, said in ((["cast", "Nobody", a], "There is no cast member Nobody in this world."),
+                       (["location", "Hall", a], "There is no place Hall in this world."),
+                       (["cast", "Zed", a], "Zed is locked. Unlock it first."),
+                       (["cast", "Fury", wav], "The sheet of Fury is a picture; c.wav is audio."),
+                       (["cast", "Fury", "refs/none.png"], "file not found"), (["cast", "Fury"], "Name the picture file")):
+        code, _, err = run(capsys, args[0], proj, "fill", *args[1:])
+        assert code == 1 and said in err, (args, err)
+    assert ok(capsys, "cast", proj, "fill", "Fury", a).strip() == "cast Fury [draft]: about a ranger, sheet refs/a.png"
+    code, _, err = run(capsys, "cast", proj, "fill", "Fury", b)
+    assert code == 1 and "The sheet of Fury is there already: refs/a.png." in err
+    assert ledger(proj)["bible"]["cast"]["Fury"]["sheet"] == "refs/a.png" and "Hall" not in ledger(proj)["bible"]["locations"]
 
 
 # --------------------------------------------------------------------------- background on the world and on a film

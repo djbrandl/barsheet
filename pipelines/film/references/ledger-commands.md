@@ -16,8 +16,9 @@ fp background <p> [--film F] [--json]                            # read: the wor
 fp bible <p> set story|canon|style|lessons <path-or-ref>
 fp cast <p> add|set <Name> [--sheet P] [--voice P] [--height "6'8\""] [--colour red] [--lora P] [--about T] [--voice-id ID] [--voice-name N]   # also: list
 fp cast <p> remove <Name>                                   # refused while a shot, line, library entry or lock names it
-fp location <p> add|set <name> [--plate P] [--about T]      # add needs --plate; also: list, remove <name>
-fp cast|location <p> state <name> draft|tested|locked [--evidence E] [--note T]   # tested needs --evidence
+fp location <p> add|set <name> [--plate P] [--about T]      # add needs one of them; also: list, remove <name>
+fp cast|location <p> fill <name> <file>                     # the sheet or plate it has none of (or whose file is gone); never replaces one
+fp cast|location <p> state <name> draft|tested|locked [--evidence E] [--note T]   # tested needs --evidence; a place whose plate is not there stays draft
     # locked, and leaving locked, are the director's; while locked --sheet/--voice/--plate and remove are refused
 fp lock <p> add --kind lens|light|voice|behaviour|other [--owner N] [--title T] (--text T | --file F)
     # owner: lens none, light a place, voice/behaviour a cast name, other optional; the text is kept as written

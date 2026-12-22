@@ -9,6 +9,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | One ledger per world: its films (each an idea, a script, scenes, shots, jobs, takes) and what they share (cast, places, library, locks, sound, lines, learnings, flags, reports, money) | built, unproven | Schema v5, 2026-12-21. An older ledger reads as one film and is rewritten only on its first write. Dragon Waltz (a v3 ledger) reads unchanged; no world has been written in v5 yet. |
 | A film's place among the seven steps; readiness by shot (what each shot needs, what exists, the earliest missing thing) | built, unproven | 2026-12-21. `fp ready`. Asks nothing new of a draft. |
 | Asset state (draft, tested, locked) and verbatim locks (lens, light, voice, behaviour) | built, unproven | 2026-12-21. Locking and unlocking are the director's. A lock missing from a final's prompt is a notice, not a gate. |
+| A cast member or place in words alone, listed as wanting its picture and counted missing until it has one | built, unproven | 2026-12-22. Clicked through on the scratch desk. |
 | A wanted picture with its prompt and route, filled by a file | built, unproven | 2026-12-21. Routes: Krea 2 on this PC, Nano Banana 3 by hand. |
 | A rejected take names what was wrong and where the work goes back to | built, unproven | 2026-12-21. The fix ladder in `pipelines/film/rules.md` decides. |
 | Work out of order; draft and final grades; a final held to the gates, or waived in the director's words | built, unproven | |

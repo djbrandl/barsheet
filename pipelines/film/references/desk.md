@@ -22,7 +22,7 @@ The steps are the navigation, in the order a film is usually made. The order is 
 | Idea | the film's idea, by version, and the world's song brief | new versions, verdicts |
 | Script | the film's script, by version, and the spoken lines scene by scene | new versions, verdicts, lines |
 | Storyboard | one scene: rungs, structure, shots, notes, history | scene and shot forms, boards, notes |
-| Assets | first, readiness by shot: what each shot needs, what exists, its state, the earliest missing thing. Then cast, places, look and locks, voices and sound, guides (pre-vis and blockout, each its own job), wanted pictures, the library, the inbox | uploads, tags, descriptions, voices; state (draft, tested, locked); a lock's exact words; a wanted picture and the file that fills it |
+| Assets | first, readiness by shot: what each shot needs, what exists, its state, the earliest missing thing. Then cast, places, look and locks, voices and sound, guides (pre-vis and blockout, each its own job), wanted pictures, the library, the inbox | uploads, tags, descriptions, voices; state (draft, tested, locked); a lock's exact words; a cast member or place in words, its picture later; a wanted picture and the file that fills it |
 | Shots | a job: its prompt, references, lock notices, package, what a run would send, spend against the cap, the run section | job form, references and roles, grade, caps, a run |
 | Pick | the takes of the film's jobs: watch, the Gemini review, approve or reject | verdicts; on a rejection, what was wrong |
 | Cut | one scene's cut on a time axis with sound; the film's cut as an edit list; the film's finish gate | sounds, notes, a voice run, the finish gate |
@@ -50,6 +50,7 @@ The top bar's "Waiting on you" counts the open verdicts of every world and opens
 
 - **State.** A cast member, a place and a library entry are `draft`, `tested` or `locked`. `tested` records the evidence. `locked` and unlocking are the director's own acts; a locked thing refuses a change of its files and removal until the director unlocks it.
 - **Locks.** A lock is exact words that go into every prompt they apply to, unchanged: a lens, the light, a voice, a behaviour. A final whose prompt lacks an applying lock's words shows a notice; it is not a gate.
+- **No picture yet.** A cast member needs only a name, a place a name and words. Until one has its sheet or plate, its card says so and Wanted lists it first, with its words and the library entries that name it; a picture dropped there becomes its sheet or plate, never in place of one that is there by then. One whose file is gone is listed again and says so; a locked one says to unlock it first. A place without its plate stays a draft. Readiness counts the picture as missing in each shot that names it.
 - **Wanted.** A picture that does not exist yet is entered with its prompt and its route (Krea 2 on this PC, or Nano Banana 3 by hand in Google's app). The page offers the prompt to copy and takes the finished file. No code calls Google. A wanted entry stays a draft and is never sent with a job until it is filled.
 - **Readiness** asks nothing new of a draft. It lists what a shot's final would need and reads a lock that does not exist as "none yet".
 

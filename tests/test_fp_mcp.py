@@ -397,6 +397,8 @@ def test_a_turn_runs_the_reshapes_commands(world):
         text, err = call(c, "fp", ["symptoms"])
         assert not err and "identity" in text, text
     assert "outside" in refused(cfg, "fp", ["ref", "alpha", "fill", "r001", "C:/Windows/win.ini"])
+    for what, name in (("cast", "Bronson"), ("location", "Hall")):
+        assert "outside" in refused(cfg, "fp", [what, "alpha", "fill", name, "C:/Windows/win.ini"])
     assert "outside" in refused(cfg, "fp", ["ref", "alpha", "want", "--kind", "text", "--about", "x",
                                             "--prompt-file", "C:/Windows/win.ini"])
 

@@ -272,6 +272,18 @@ def test_a_locked_thing_is_unlocked_first(capsys, world):
     assert ledger(world)["bible"]["cast"]["Ann"]["sheet"] == "refs/ann.png"
 
 
+def test_a_tested_place_keeps_its_plate(capsys, world):
+    ok(capsys, "location", world, "add", "Yard", "--about", "wet stones")
+    ok(capsys, "location", world, "set", "Yard", "--plate", "refs/lamp.png")
+    n = last(world)["n"]
+    ok(capsys, "location", world, "state", "Yard", "tested", "--evidence", "j1/1")
+    assert "The place Yard cannot be tested without its plate picture." in refused(capsys, world, n)
+    undo(capsys, world)
+    undo(capsys, world, n)  # back to its words
+    yard = ledger(world)["bible"]["locations"]["Yard"]
+    assert "plate" not in yard and yard["about"] == "wet stones"
+
+
 def test_a_run_a_spend_and_a_report_stay(capsys, world):
     touch(world / "jobs/j1/take_1.mp4", "a take")
     ok(capsys, "take", world, "j1", "add", world / "jobs/j1/take_1.mp4", "--usd", "1.5")
@@ -653,6 +665,9 @@ def a_command(rng, proj):
         lambda: ("cast", pick(("add", "remove")), name), lambda: ("cast", "set", name, "--sheet", img),
         lambda: ("cast", "state", name, pick(("draft", "locked"))),
         lambda: ("location", "add", place, "--plate", img), lambda: ("location", "remove", place),
+        lambda: ("location", "add", place, "--about", "x"), lambda: ("location", "set", place, "--plate", ""),
+        lambda: ("location", "fill", place, img), lambda: ("cast", "fill", name, img),
+        lambda: ("location", "state", place, pick(("draft", "tested")), "--evidence", "x"),
         lambda: ("film", "add", "--title", "B"), lambda: ("film", "remove", "f02"),
         lambda: ("scene", "add", "s02", "--name", "Two"), lambda: ("scene", "remove", "s02"),
         lambda: ("scene", "set", sid, "--film", pick(("f01", "f02"))),

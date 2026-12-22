@@ -149,7 +149,7 @@ export function itemLabel(key, model) {
     const e = (model.library || []).find((x) => `library:${x.id}` === k);
     if (e) return `${e.id} (${e.path})`;
   }
-  return k.replace(":", " ");
+  return k.replace(/^location:/, "place:").replace(":", " ");
 }
 
 /** The thread an item key is discussed in: the item's own key (the server has a `library:` kind). */

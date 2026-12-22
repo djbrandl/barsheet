@@ -621,7 +621,7 @@ function fieldsBlock(shot) {
     ["Move", shot.move],
     ["Intent", shot.intent],
     ["Cut out", shot.cut_out],
-    ["Location", shot.location],
+    ["Place", shot.location],
     ["Cast", shot.cast.join(", ")],
     ["Action", shot.action],
   ].filter(([, v]) => v !== null && v !== undefined && v !== "");

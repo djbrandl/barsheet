@@ -550,6 +550,11 @@ def abs_path(L: Ledger, stored: str) -> Path:
     return q if q.is_absolute() else L.dir / q
 
 
+def picture_there(L: Ledger, stored: str | None) -> bool:
+    """Whether a sheet or plate the ledger names is a file that is there: a path whose file is gone is no picture."""
+    return bool(stored) and abs_path(L, stored).is_file()
+
+
 def locate(L: Ledger, value: str, want: str = "file") -> Path | None:
     """A path as typed: relative to the working directory first, then to the project folder."""
     if not value.strip():
@@ -1656,9 +1661,6 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
         k = hits[0] if hits else None
         return _need(key, kind, label, k, state_of(k), own_job, f"lock {k['id']}" if k else "none yet", optional=True)
 
-    def file_there(stored):
-        return bool(stored) and abs_path(L, stored).is_file()
-
     def voice_needs(sc, ln):
         v, who = line_voice(data, ln), ln.get("who")
         sound = any(sound_is_current(data, ln, x) for x in line_sounds(sc, ln["id"]))
@@ -1690,8 +1692,8 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                 for n in sh.get("cast") or []:
                     e = cast_book.get(n)
                     note = ("not in the cast" if e is None else "no sheet" if not e.get("sheet") else
-                            e["sheet"] if file_there(e.get("sheet")) else f"sheet file missing: {e['sheet']}")
-                    needs.append(_need(f"cast:{n}", "cast", f"{n}'s sheet", e and file_there(e.get("sheet")),
+                            e["sheet"] if picture_there(L, e.get("sheet")) else f"sheet file missing: {e['sheet']}")
+                    needs.append(_need(f"cast:{n}", "cast", f"{n}'s sheet", e and picture_there(L, e.get("sheet")),
                                        state_of(e), "cast sheet", note))
                     needs.append(lock_need(f"cast:{n}:behaviour", "cast", f"{n}'s behaviour lock", "behaviour", n))
                     if n in speakers:
@@ -1699,9 +1701,9 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                 loc = sh.get("location")
                 if loc:
                     e = places.get(loc)
-                    note = ("not a place of this world" if e is None else e.get("plate") if file_there(e.get("plate"))
-                            else f"plate file missing: {e.get('plate')}")
-                    needs.append(_need(f"place:{loc}", "place", f"{loc}'s plate", e and file_there(e.get("plate")),
+                    note = ("not a place of this world" if e is None else "no plate" if not e.get("plate") else
+                            e["plate"] if picture_there(L, e.get("plate")) else f"plate file missing: {e['plate']}")
+                    needs.append(_need(f"place:{loc}", "place", f"{loc}'s plate", e and picture_there(L, e.get("plate")),
                                        state_of(e), "plate", note))
                     needs.append(lock_need(f"place:{loc}:light", "place", f"{loc}'s light lock", "light", loc))
                 needs.append(lock_need("look:lens", "look", "the lens lock", "lens", None))
@@ -2155,14 +2157,44 @@ def check_unnamed(data, what: str, name: str) -> None:
         raise UserError(f"{what} {name} is named by {', '.join(users)}; change those first")
 
 
-def check_plate(name: str, entry: dict, how: str | None = None) -> None:
-    if not entry.get("plate"):
-        raise refusal(f"Location {name} needs its plate picture.", how)
+def check_plate(L: Ledger, name: str, entry: dict, was: dict | None, how: str | None = None) -> None:
+    """A place is its plate picture, or words until it has one; without the plate it stays draft. was: the place as it
+    is now. One that is past draft already keeps its state when its plate's file goes missing: the file is asked for
+    when the state or the plate is given, so a ledger with a lost file can still be changed and reverted."""
+    plate, state = entry.get("plate"), state_of(entry)
+    if state != "draft":
+        if not plate:
+            raise refusal(f"The place {name} cannot be {state} without its plate picture.", how)
+        given = was is not None and (state_of(was) == "draft" or was.get("plate") != plate)
+        if given and not picture_there(L, plate):
+            raise refusal(f"The place {name} cannot be {state}: its plate file {plate} is not there.", how)
+    elif not plate and not entry.get("about"):
+        raise refusal(f"The place {name} needs words that describe it, or its plate picture.", how)
+
+
+def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
+    """fill NAME FILE: the picture a cast member (key sheet) or place (plate) still wants. Unlike set it never replaces
+    one that is there and never makes the entry, whatever changed since the caller looked."""
+    if not a.value:
+        raise refusal(f"Name the picture file that becomes {a.name}'s {key}.", f"fp {what} {L.cli} fill {a.name} FILE")
+    entry = entries.get(a.name)
+    if entry is None:
+        raise refusal(f"There is no {'cast member' if what == 'cast' else 'place'} {a.name} in this world.")
+    check_unlocked(what, a.name, entry, [key])
+    if picture_there(L, entry.get(key)):
+        raise refusal(f"The {key} of {a.name} is there already: {entry[key]}.", f"fp {what} {L.cli} set {a.name} --{key} P")
+    f = need_file(L, a.value)
+    if ref_kind(f) != "image":
+        raise refusal(f"The {key} of {a.name} is a picture; {f.name} is {ref_kind(f)}.")
+    entry[key] = store_path(L, f)
+    L.save(f"{what} {a.name} {key} filled: {entry[key]}")
+    print(f"{what} {a.name} [{state_of(entry)}]: " + entry_fields(entry))
+    return 0
 
 
 def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys: tuple):
-    """add | set | remove of one cast or location entry. add upserts; set changes an existing entry only; a flag
-    given as "" clears that field; remove refuses while a shot or a library entry names the entry."""
+    """add | set | fill | remove of one cast or location entry. add upserts; set changes an existing entry only; fill
+    gives it the picture (the first of path_keys) it has none of; a flag given as "" clears that field; remove refuses while a shot or a library entry names the entry."""
     entries = L.data["bible"].setdefault(book, {})
     if not a.name:
         raise refusal(f"Name the {what} entry.", f"fp {what} {L.cli} {a.op} NAME ...")
@@ -2171,10 +2203,17 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
     if a.op == "state":
         if any(getattr(a, k) is not None for k in (*path_keys, *text_keys, "about")):
             raise refusal("A state change takes only the state, the evidence and a note.")
+        was = dict(entries[a.name])
         event = set_state(entries[a.name], f"{what} {a.name}", a.value, a.evidence, a.note)
+        if what == "location":
+            check_plate(L, a.name, entries[a.name], was, f"fp location {L.cli} set {a.name} --plate P")
         L.save(event)
         print(event)
         return 0
+    if a.op == "fill":
+        if any(getattr(a, k) is not None for k in (*path_keys, *text_keys, "about", "evidence", "note")):
+            raise refusal("Filling takes only the picture file.", f"fp {what} {L.cli} fill {a.name} FILE")
+        return _fill_picture(L, a, entries, what, path_keys[0])
     if a.value is not None or a.evidence is not None or a.note is not None:
         raise refusal("A state, evidence and note go with a state change.",
                       f"fp {what} {L.cli} state {a.name} {'|'.join(ASSET_STATES)} [--evidence E] [--note T]")
@@ -2208,7 +2247,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         raise refusal(f"Nothing to change: give {what} {a.name} at least one new value.",
                       "fields: " + ", ".join(f"--{k.replace('_', '-')}" for k in (*path_keys, *text_keys, "about")))
     if what == "location":
-        check_plate(a.name, entry, f"fp location {L.cli} {a.op} {a.name} --plate P")
+        check_plate(L, a.name, entry, entries.get(a.name), f"fp location {L.cli} {a.op} {a.name} --about T | --plate P")
     entries[a.name] = entry
     L.save(f"{what} {a.name} " + ("updated" if existed else "added"))
     print(f"{what} {a.name} [{state_of(entry)}]: " + (entry_fields(entry) or "(no fields)"))
@@ -5313,7 +5352,7 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
             if name not in now_:
                 rule((what, name), "", check_unnamed, data, what, name)
     for name, entry in (data["bible"].get("locations") or {}).items():
-        rule(("plate", name), "", check_plate, name, entry)
+        rule(("plate", name), "", check_plate, L, name, entry, (L.data["bible"].get("locations") or {}).get(name))
     jobs = {jb["id"]: jb for sc in L.data["scenes"] for jb in sc["jobs"]}
     for sc in data["scenes"]:
         sid, plan = sc["id"], current(slot("scene", sc, "plan"))
@@ -5901,17 +5940,17 @@ def build_parser() -> Parser:
     s.add_argument("value")
 
     s = sub("cast", cmd_cast)
-    s.add_argument("op", choices=["add", "set", "remove", "list", "state"])
+    s.add_argument("op", choices=["add", "set", "fill", "remove", "list", "state"])
     s.add_argument("name", nargs="?")
-    s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)}")
+    s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)}; fill: the sheet's file")
     for flag in ("--sheet", "--voice", "--height", "--colour", "--lora", "--about", "--voice-id", "--voice-name",
                  "--evidence", "--note"):
         s.add_argument(flag)
 
     s = sub("location", cmd_location)
-    s.add_argument("op", choices=["add", "set", "remove", "list", "state"])
+    s.add_argument("op", choices=["add", "set", "fill", "remove", "list", "state"])
     s.add_argument("name", nargs="?")
-    s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)}")
+    s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)}; fill: the plate's file")
     s.add_argument("--plate")
     s.add_argument("--about")
     s.add_argument("--evidence", help="state tested: what was run (a take jid/n, or words)")

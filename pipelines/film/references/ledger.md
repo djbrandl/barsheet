@@ -127,6 +127,11 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
   until filled) and it stays draft: tested or locked is refused ("rNNN has no file yet. Fill it first.") until filled.
   `route.stills` is `krea2` or `nano-banana-3` (`fp.STILLS_ROUTES`); Nano Banana 3 is made by hand in
   Google's own app: barsheet keeps the prompt and the references to attach and takes the file back with `fill`.
+- A **cast member or place with no picture yet** wants its sheet or plate: the ledger holds no second entry for it. A
+  place needs words (`about`) or its plate; without the plate, or when its file is gone, it cannot be made tested or
+  locked ("The place <name> cannot be tested without its plate picture."); one that is already keeps its state. A path whose file
+  is gone is no picture. `fp cast|location fill` gives the missing one and never replaces one that is there. Readiness
+  counts the picture as missing for each shot that names it.
 - **Readiness** (`fp ready`, `fp.readiness`) is a read: per shot in story order, its needs (cast sheet, the place's
   plate, each spoken line timed inside the shot with its speaker's voice and its sound, the guide rungs of the track,
   stills, the carried-on take of an H3 context or chain job, wanted entries of the scene or of its cast and place, the

@@ -2684,9 +2684,26 @@ def test_scene_shot_cast_and_location_ops_run_fp_and_report_the_change(pdesk):
     assert fields(out) == {"height": ("", "5ft")}
     refused(d, {"op": "cast.remove", "name": "Nobody"})
     touch(d.projects / "beta/refs/dock.png", b"\x89PNG\r\n\x1a\n" + bytes(64))
-    assert "plate" in refused(d, {"op": "location.set", "name": "Dock", "about": "wet"})
+    assert "plate" in refused(d, {"op": "location.set", "name": "Dock"})                   # neither words nor a plate
+    out = ok(d, {"op": "location.set", "name": "Dock", "about": "wet planks"})             # words alone
+    assert out["change"]["item"] == "location:Dock" and fields(out) == {"about": ("", "wet planks")}
+    (dock,) = d.get("/api/projects/beta/assets")[1]["places"]
+    assert (dock["plate"], dock["about"], dock["state"]) == (None, "wet planks", "draft")
     out = ok(d, {"op": "location.set", "name": "Dock", "plate": "refs/dock.png"})
     assert out["change"]["item"] == "location:Dock" and fields(out)["plate"] == ("", "refs/dock.png")
+    # a drop on a row that has gone stale: the picture that is there stays, and the new file goes back to the inbox
+    inbox = touch(d.projects / "beta/refs/_inbox/late.png", b"\x89PNG\r\n\x1a\n" + bytes(64))
+    assert "The plate of Dock is there already" in refused(d, {"op": "location.fill", "name": "Dock", "file": "refs/_inbox/late.png"})
+    assert "There is no place Pier" in refused(d, {"op": "location.fill", "name": "Pier", "file": "refs/_inbox/late.png"})
+    assert inbox.is_file() and [x["name"] for x in d.get("/api/projects/beta/assets")[1]["places"]] == ["Dock"]
+    assert fields(ok(d, {"op": "location.set", "name": "Dock", "plate": ""}))["plate"] == ("refs/dock.png", "")
+    out = ok(d, {"op": "location.fill", "name": "Dock", "file": "refs/_inbox/late.png"})
+    assert out["change"]["item"] == "location:Dock" and fields(out)["plate"] == ("", "refs/late.png")
+    ok(d, {"op": "cast.set", "name": "Ana", "about": "a pilot, 'grey' coat " + "x" * 400})
+    L, base = d.app.load("beta")  # what a conversation about each is told: its words, whole
+    assert "about 'wet planks'" in d.app.item_location(L, "beta", base, "Dock")[1]
+    (about,) = [x for x in d.app.item_cast(L, "beta", base, "Ana")[1] if x.startswith("about ")]
+    assert about.startswith("about 'a pilot,") and about.count("x") == 400
     refused(d, {"op": "location.remove", "name": "Nowhere"})
     ok(d, {"op": "location.remove", "name": "Dock"})
     ok(d, {"op": "cast.remove", "name": "Ana"})

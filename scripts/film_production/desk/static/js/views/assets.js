@@ -14,7 +14,7 @@ import { routineButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 
 const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
-const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp,.gif", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a" };
+const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a" };
 const SHOW_FIRST = 60;
 const STATES = ["draft", "tested", "locked"];
 const LOCK_ORDER = ["lens", "light", "voice", "behaviour", "other"];
@@ -203,6 +203,7 @@ function stateControl({ op, fixed, state, log, label }) {
   sel.addEventListener("change", async () => {
     const to = sel.value;
     if (to === now) return;
+    sel.value = now; // it reads the real state until the new one is saved
     const unlocking = now === "locked";
     const text = to === "tested"
       ? `Set ${label} to tested. Say what was run: a take like j_a/1, or words.`
@@ -230,7 +231,6 @@ function stateControl({ op, fixed, state, log, label }) {
     }
     if (live !== L) return;
     if (typeof answer !== "string") {
-      sel.value = now;
       release();
       return;
     }
@@ -375,13 +375,21 @@ function lockLinks(ids) {
   return arr(ids).length ? arr(ids).map((id, i) => [i ? ", " : "", h("a", { href: href("assets", `lock:${id}`) }, id)]) : null;
 }
 
+/** Whether a sheet or plate is a picture that is there: a path whose file is gone is still wanted, as fp counts it. */
+const pictureThere = (f) => !!f && f.exists && f.kind !== "folder";
+
+/** What stands in for the picture a cast member or place has none of: a link to its row under Wanted. */
+function noPicture(item, what, f) {
+  return h("div", { class: "thumb placeholder" }, h("span", {}, f ? `${what} file not there (${f.name}): ` : `no ${what} yet: `, h("a", { href: href("assets", `wanted:${item}`) }, "wanted")));
+}
+
 function castCard(c, sheets) {
   const L = live;
   const sheet = c.sheet;
   return h("div", { class: "card lib-ref", dataset: { item: `cast:${c.name}` } },
-    sheet
-      ? mediaThumb(sheet, { onClick: sheet.exists ? () => openFile(sheet, L.project, sheets, { discuss: discussFile }) : undefined })
-      : h("div", { class: "thumb placeholder" }, "no sheet yet"),
+    pictureThere(sheet)
+      ? mediaThumb(sheet, { onClick: () => openFile(sheet, L.project, sheets, { discuss: discussFile }) })
+      : noPicture(`cast:${c.name}`, "sheet", sheet),
     h("div", { class: "row" }, h("span", { class: "card-title truncate" }, c.name), h("span", { class: "spacer" }),
       button("Edit", { small: true, kind: "small ghost", title: `Edit ${c.name}`, onClick: () => openCastForm(formCtx(), c.name) }),
       activityButton(L.ctx, `cast:${c.name}`, c.name),
@@ -395,9 +403,9 @@ function placeCard(l, plates) {
   const L = live;
   const plate = l.plate;
   return h("div", { class: "card lib-ref", dataset: { item: `place:${l.name}` } },
-    plate
-      ? mediaThumb(plate, { onClick: plate.exists ? () => openFile(plate, L.project, plates, { discuss: discussFile }) : undefined })
-      : h("div", { class: "thumb placeholder" }, "no plate yet"),
+    pictureThere(plate)
+      ? mediaThumb(plate, { onClick: () => openFile(plate, L.project, plates, { discuss: discussFile }) })
+      : noPicture(`place:${l.name}`, "plate", plate),
     h("div", { class: "row" }, h("span", { class: "card-title truncate" }, l.name), h("span", { class: "spacer" }),
       button("Edit", { small: true, kind: "small ghost", title: `Edit ${l.name}`, onClick: () => openLocationForm(formCtx(), l.name) }),
       activityButton(L.ctx, `location:${l.name}`, l.name),
@@ -587,20 +595,15 @@ async function copyPrompt(e, btn) {
   }
 }
 
-/** Fill a wanted entry: upload the file into the inbox, then ref.fill with where it was made and the generations it took. */
-async function fillWanted(e, file, surface, uses, out) {
+/** Upload a wanted file into the inbox, then run the op that puts it in its place: `bodyOf(path)`. */
+async function fillWith(file, bodyOf, said, out) {
   const L = live;
   if (!L || !file) return;
   if (L.uploading) {
     toast("An upload is still running.", "info");
     return;
   }
-  const usesText = uses.value.trim();
   clear(out);
-  if (usesText && !/^\d+$/.test(usesText)) {
-    add(out, h("div", { class: "hint red", attrs: { role: "alert" } }, "Generations is a whole number."));
-    return;
-  }
   L.uploading = true;
   add(out, h("div", { class: "small muted" }, spinner(), ` Sending ${file.name}...`));
   let path = null;
@@ -613,20 +616,48 @@ async function fillWanted(e, file, surface, uses, out) {
     release();
     return;
   }
-  const body = { op: "ref.fill", id: e.id, file: path };
-  if (surface.value.trim()) body.surface = surface.value.trim();
-  if (usesText) body.uses = Number(usesText);
   clear(out);
-  const res = await runOp(L.project, body, { host: out, model: L.data.model });
+  const res = await runOp(L.project, bodyOf(path), { host: out, model: L.data.model });
   L.uploading = false;
   if (live !== L) return;
   if (!res) {
-    release();
+    const why = out.querySelector(".hint");
+    await refresh(L.deferForce);
+    if (live === L && !out.isConnected && why) toast(why.textContent, "error"); // what it is for changed meanwhile: its row is redrawn or gone
     return;
   }
-  toast(`${e.id} is filled.`, "ok");
+  toast(said, "ok");
   L.ctx.refreshProject().catch(() => {});
   await refresh(true);
+}
+
+/** Fill a wanted entry (ref.fill) with the file, where it was made and the generations it took. */
+function fillWanted(e, file, surface, uses, out) {
+  const usesText = uses.value.trim();
+  if (usesText && !/^\d+$/.test(usesText)) {
+    add(clear(out), h("div", { class: "hint red", attrs: { role: "alert" } }, "Generations is a whole number."));
+    return;
+  }
+  const more = { ...(surface.value.trim() ? { surface: surface.value.trim() } : {}), ...(usesText ? { uses: Number(usesText) } : {}) };
+  fillWith(file, (path) => ({ op: "ref.fill", id: e.id, file: path, ...more }), `${e.id} is filled.`, out);
+}
+
+/** Where a wanted file is dropped or chosen; `take(file)` gets it. */
+function dropBox(kind, take) {
+  const input = h("input", {
+    type: "file", accept: ACCEPT_BY_KIND[kind] || ACCEPT, class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
+    on: { change: () => { const f = input.files[0]; input.value = ""; take(f); } },
+  });
+  const drop = h("div", {
+    class: "lib-drop as-drop",
+    on: {
+      dragenter: (ev) => { ev.preventDefault(); drop.classList.add("over"); },
+      dragover: (ev) => { ev.preventDefault(); drop.classList.add("over"); },
+      dragleave: () => drop.classList.remove("over"),
+      drop: (ev) => { ev.preventDefault(); drop.classList.remove("over"); take(ev.dataTransfer.files[0]); },
+    },
+  }, h("span", { class: "muted small" }, `Drop the ${kind} here`), button("Choose the file", { small: true, onClick: () => input.click() }), input);
+  return drop;
 }
 
 function wantedRow(e, model) {
@@ -636,19 +667,7 @@ function wantedRow(e, model) {
   const surface = h("input", { class: "input", type: "text", placeholder: e.route === "nano-banana-3" ? "Gemini app" : "" });
   const uses = h("input", { class: "input narrow", type: "number", min: "0", step: "1" });
   const out = h("div", { class: "fm-out" });
-  const input = h("input", {
-    type: "file", accept: ACCEPT_BY_KIND[e.kind] || ACCEPT, class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
-    on: { change: () => { const f = input.files[0]; input.value = ""; fillWanted(e, f, surface, uses, out); } },
-  });
-  const drop = h("div", {
-    class: "lib-drop as-drop",
-    on: {
-      dragenter: (ev) => { ev.preventDefault(); drop.classList.add("over"); },
-      dragover: (ev) => { ev.preventDefault(); drop.classList.add("over"); },
-      dragleave: () => drop.classList.remove("over"),
-      drop: (ev) => { ev.preventDefault(); drop.classList.remove("over"); fillWanted(e, ev.dataTransfer.files[0], surface, uses, out); },
-    },
-  }, h("span", { class: "muted small" }, `Drop the ${e.kind} here`), button("Choose the file", { small: true, onClick: () => input.click() }), input);
+  const drop = dropBox(e.kind, (f) => fillWanted(e, f, surface, uses, out));
   return h("div", { class: "as-item", dataset: { item: `library:${e.id}` } },
     h("div", { class: "row wrap as-item-head" },
       h("span", { class: "mono" }, e.id),
@@ -672,12 +691,42 @@ function wantedRow(e, model) {
     out);
 }
 
+/** The picture a cast member (kind cast) or place has none of: its words, and the drop that fills its sheet or plate. */
+function pictureRow(kind, x, library) {
+  const cast = kind === "cast";
+  const [what, op, names] = cast ? ["sheet", "cast.fill", "cast"] : ["plate", "location.fill", "locations"];
+  const lost = x[what];
+  const item = `${kind}:${x.name}`;
+  const out = h("div", { class: "fm-out" });
+  const named = library.filter((e) => e.kind === "image" && arr(e[names]).includes(x.name));
+  return h("div", { class: "as-item", dataset: { item: `wanted:${item}` } },
+    h("div", { class: "row wrap as-item-head" },
+      h("span", { class: "as-kind" }, "wanted image"),
+      h("a", { class: "card-title", href: href("assets", item) }, `${x.name}'s ${what}`),
+      h("span", { class: "spacer" }),
+      button("Edit", { small: true, kind: "small ghost", title: `Edit ${x.name}`, onClick: () => (cast ? openCastForm : openLocationForm)(formCtx(), x.name) })),
+    lost ? h("p", { class: "small amber" }, `Its ${what} ${lost.path} is ${lost.exists ? "a folder, not a picture" : "not there any more"}.`) : null,
+    x.about ? h("p", { class: "small" }, x.about) : h("p", { class: "small faint" }, "Nothing written about it yet. Edit adds it."),
+    named.length
+      ? h("div", { class: "small" }, h("span", { class: "muted" }, "In the library for it: "),
+          named.map((e, i) => [i ? ", " : "", h("a", { href: href("assets", `library:${e.id}`) }, e.id), e.wanted ? " (wanted)" : ""]),
+          named.some((e) => !e.wanted) ? h("span", { class: "muted" }, `. Edit can make one its ${what}.`) : null)
+      : null,
+    x.state === "locked"
+      ? h("p", { class: "small" }, `${x.name} is locked, so its ${what} cannot be set. `, h("a", { href: href("assets", item) }, "Unlock it first."))
+      : dropBox("image", (f) => fillWith(f, (path) => ({ op, name: x.name, file: path }), `${x.name}'s ${what} is set.`, out)),
+    out);
+}
+
 function wantedSection(d) {
-  const wanted = arr(d.assets.library).filter((e) => e.wanted);
+  const library = arr(d.assets.library);
+  const wanted = library.filter((e) => e.wanted);
+  const pictures = [...arr(d.assets.cast).filter((c) => !pictureThere(c.sheet)).map((c) => pictureRow("cast", c, library)),
+    ...arr(d.assets.places).filter((l) => !pictureThere(l.plate)).map((l) => pictureRow("place", l, library))];
   return h("div", { class: "section", dataset: { item: "section:wanted" } },
-    sectionHead("Wanted", wanted.length, button("Add a wanted asset", { small: true, onClick: () => openWantedAdd(formCtx()) })),
-    h("p", { class: "small muted as-lede" }, "A picture or file the shots need that does not exist yet: its prompt and how it will be made. Nano Banana 3 pictures are made by hand in Google's own app; drop the result back here."),
-    wanted.length ? h("div", { class: "as-list" }, wanted.map((e) => wantedRow(e, d.model))) : emptyState("Nothing is wanted."));
+    sectionHead("Wanted", pictures.length + wanted.length, button("Add a wanted asset", { small: true, onClick: () => openWantedAdd(formCtx()) })),
+    h("p", { class: "small muted as-lede" }, "A picture or file the shots need that does not exist yet: its prompt and how it will be made. A cast member or place with no picture yet comes first. Nano Banana 3 pictures are made by hand in Google's own app; drop the result back here."),
+    pictures.length + wanted.length ? h("div", { class: "as-list" }, pictures, wanted.map((e) => wantedRow(e, d.model))) : emptyState("Nothing is wanted."));
 }
 
 // ----------------------------------------------------------------------------- library
@@ -896,12 +945,12 @@ function buildPage(d) {
     readinessSection(d),
     h("div", { class: "section", dataset: { item: "section:cast" } },
       sectionHead("Cast", cast.length, [
-        cast.some((c) => !c.sheet) ? routineButton(L.ctx, "cast-sheets", "Run the routine: cast sheets") : null,
+        cast.some((c) => !pictureThere(c.sheet)) ? routineButton(L.ctx, "cast-sheets", "Run the routine: cast sheets") : null,
         button("Add a cast member", { small: true, onClick: () => openCastForm(formCtx(), null) })]),
-      cast.length ? h("div", { class: "grid lib-refgrid" }, cast.map((c) => castCard(c, sheets))) : emptyState("No cast yet. Put a character sheet in the inbox below and use it as a cast sheet.")),
+      cast.length ? h("div", { class: "grid lib-refgrid" }, cast.map((c) => castCard(c, sheets))) : emptyState("No cast yet. Add one in words, or put a character sheet in the inbox below and use it as a cast sheet.")),
     h("div", { class: "section", dataset: { item: "section:places" } },
       sectionHead("Places", places.length, button("Add a place", { small: true, onClick: () => openLocationForm(formCtx(), null) })),
-      places.length ? h("div", { class: "grid lib-refgrid" }, places.map((l) => placeCard(l, plates))) : emptyState("No places yet. Put a plate in the inbox below and use it as a place plate.")),
+      places.length ? h("div", { class: "grid lib-refgrid" }, places.map((l) => placeCard(l, plates))) : emptyState("No places yet. Add one in words, or put a plate in the inbox below and use it as a place plate.")),
     locksSection(d),
     voicesSection(d),
     guidesSection(d),

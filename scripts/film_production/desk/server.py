@@ -1296,11 +1296,15 @@ FIELD_OPS = {
     "cast.remove": Op(("cast", P, "remove", "{name}"), (Arg("name", "name", required=True),),
                       lambda v, b, a: f"cast:{v['name']}"),
     "location.set": Op(("location", P, "{verb}", "{name}"),
-                       (Arg("name", "name", required=True), Arg("plate", "file", "--plate", exts=tuple(IMAGE_EXT)),
-                        _text("about", "--about")),
+                       (Arg("name", "name", required=True),
+                        Arg("plate", "file", "--plate", exts=tuple(IMAGE_EXT), clear=True), _text("about", "--about")),
                        lambda v, b, a: f"location:{v['name']}",
                        pick=lambda v, L: {"verb": "set" if v["name"] in (L.data["bible"].get("locations") or {})
                                           else "add"}),
+    # the picture a wanted sheet or plate is filled with; unlike set it never replaces one or makes the entry
+    **{f"{kind}.fill": Op((kind, P, "fill", "{name}", "{file}"),
+                          (Arg("name", "name", required=True), Arg("file", "file", required=True, exts=tuple(IMAGE_EXT))),
+                          lambda v, b, a, kind=kind: f"{kind}:{v['name']}") for kind in ("cast", "location")},
     "location.remove": Op(("location", P, "remove", "{name}"), (Arg("name", "name", required=True),),
                           lambda v, b, a: f"location:{v['name']}"),
     "cast.state": Op(("cast", P, "state", "{name}", "{state}"), (Arg("name", "name", required=True), *STATE_ARGS),
@@ -4154,8 +4158,14 @@ class App:
             lines.append(f"{k} {q(row[k]['path'])}" + ("" if row[k]["exists"] else " (missing)") if row[k]
                          else f"no {k}")
         lines += [f"{k} {q(row[k])}" for k in ("height", "colour", "lora") if row.get(k)]
+        lines.append(self.about_line(cast[ident]))
         lines.append(self.motion_test_line(base, L, ident))
         return f"Cast {ident}", lines
+
+    @staticmethod
+    def about_line(entry) -> str:
+        words = (entry or {}).get("about")
+        return f"about {q(words, fp.ABOUT_MAX)}" if words else "nothing written about it"
 
     def item_location(self, L, name, base, ident):
         places = L.data["bible"].get("locations") or {}
@@ -4164,8 +4174,8 @@ class App:
         plate = self.file_obj(name, base, (places[ident] or {}).get("plate"))
         lines = [f"location {q(ident)}",
                  f"plate {q(plate['path'])}" + ("" if plate["exists"] else " (missing)") if plate else "no plate",
-                 self.motion_test_line(base, L, ident)]
-        return f"Location {ident}", lines
+                 self.about_line(places[ident]), self.motion_test_line(base, L, ident)]
+        return f"Place {ident}", lines
 
     def ref_path(self, base: Path, ident) -> Path | None:
         """A file of the project named exactly by its project-relative path (as the file system spells it)."""
@@ -4469,7 +4479,7 @@ class App:
         if kind == "film":
             fid, _, k = ident.partition("/")
             return (f"Film {fid}" + {"story": " idea", "script": " script"}.get(k, ""))[:MAX_LABEL]
-        words = {"scene": "Scene", "shot": "Shot", "job": "Job", "cast": "Cast", "location": "Location",
+        words = {"scene": "Scene", "shot": "Shot", "job": "Job", "cast": "Cast", "location": "Place",
                  "library": "Library", "ref": "Reference", "timeline": "Timeline"}
         return f"{words.get(kind, kind)} {ident}"[:MAX_LABEL]
 

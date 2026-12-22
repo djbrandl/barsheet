@@ -6,7 +6,8 @@ Director 2026-11-04: a location runs golden image -> set -> plates -> conform. B
 1. **Golden set image (Storyboard: the stills).** Each location gets ONE generated set image in the approved look, empty of people and
    creatures. It is the place's canon: what it is made of, how big each mass is, what stands where. File:
    `stills/<sid>/vNNN/golden_<location>.png` in the approved stills folder; `fp location <p> add <location> --plate <it>`
-   records it in the bible (the bible's location "plate" IS the golden set image), and the pre-vis set file's
+   records it in the bible (the bible's location "plate" IS the golden set image; a place already there in words takes it with
+   `fill`), and the pre-vis set file's
    `reference` block names it. It is never sent to the video model: the per-shot plates are.
 2. **Build the set from it (Assets: the pre-vis).** The blockout set is built from the golden image: masses, scale
    from one known-size object, the image's camera solved (`scripts/film_production/draft_set.py`, then blender-previs

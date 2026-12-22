@@ -121,6 +121,12 @@ function inboxOptions(data, test) {
   return [["", "(none)"], ...data.inbox.filter((f) => test.test(f.name || "")).map((f) => [f.path, `inbox: ${f.name}`])];
 }
 
+/** Options for a sheet or plate: the inbox pictures, then the library's own pictures that name `name` (under `key`). */
+function pictureOptions(data, key, name) {
+  const named = arr(data.model.library).filter((e) => name && !e.wanted && e.kind === "image" && e.file && e.file.exists && arr(e[key]).includes(name));
+  return [...inboxOptions(data, IMAGE_EXT), ...named.map((e) => [e.path, `library ${e.id}: ${e.file.name}`])];
+}
+
 /** A remove button: after the op the dialog shows its lines and what no longer agrees (`shown(res)`). */
 function removeAction(ctx, label, body, what, shown) {
   return opAction({
@@ -203,7 +209,7 @@ function shotFields(data, adding) {
     { key: "angle", label: "Angle", kind: "text" },
     { key: "move", label: "Move", kind: "text" },
     { key: "intent", label: "Intent", kind: "area", rows: 2 },
-    { key: "location", label: "Location", kind: "select", options: () => [["", "(none)"], ...placeNames(data).map((n) => [n, n])] },
+    { key: "location", label: "Place", kind: "select", options: () => [["", "(none)"], ...placeNames(data).map((n) => [n, n])] },
     { key: "cast", label: "Cast", kind: "checks", options: () => castNames(data), empty: "No cast yet." },
     { key: "action", label: "Action", kind: "area", rows: 2 },
     { key: "cut_out", label: "Cut out", kind: "text" },
@@ -254,13 +260,14 @@ export function openShotAdd(ctx, scene) {
 }
 
 // ----------------------------------------------------------------------------- cast and locations
+const pictureHint = (name) => `${name ? "A picture from the inbox, or one in the library that names it; (none) clears it." : "A picture from the inbox, if there is one."} With none, it is listed under Wanted.`;
 const castEntry = (data, name) => arr(data.model.cast).find((c) => c.name === name) || null;
 const placeEntry = (data, name) => arr(data.model.locations).find((l) => l.name === name) || null;
 
-function castFields(data, adding) {
+function castFields(data, name) {
   return [
-    ...(adding ? [{ key: "name", label: "Name", kind: "text", required: true }] : []),
-    { key: "sheet", label: "Sheet", kind: "select", options: () => inboxOptions(data, IMAGE_EXT), hint: "A picture from the inbox; (none) clears it." },
+    ...(name ? [] : [{ key: "name", label: "Name", kind: "text", required: true }]),
+    { key: "sheet", label: "Sheet", kind: "select", options: () => pictureOptions(data, "cast", name), hint: pictureHint(name) },
     { key: "voice", label: "Voice clip", kind: "select", options: () => inboxOptions(data, AUDIO_EXT), hint: "A sound from the inbox; (none) clears it." },
     { key: "height", label: "Height", kind: "text" },
     { key: "colour", label: "Colour", kind: "text" },
@@ -378,12 +385,12 @@ export function openCastForm(ctx, name) {
     inbox: true,
     build: (data, again, close, added) => {
       if (!name) {
-        const form = fieldForm({ project: ctx.project, op: "cast.set", fields: castFields(data, true), values: {}, saveLabel: "Add", model: data.model, extra: voicesBlock(again), onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
+        const form = fieldForm({ project: ctx.project, op: "cast.set", fields: castFields(data, null), values: {}, saveLabel: "Add", model: data.model, extra: voicesBlock(again), onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
         return { el: form.el };
       }
       const c = castEntry(data, name);
       if (!c) return { el: h("p", { class: "red" }, `${name} is not in the cast.`) };
-      const form = fieldForm({ project: ctx.project, op: "cast.set", fixed: { name }, fields: castFields(data, false), values: c, model: data.model, onSaved: again, extra: voicesBlock(again) });
+      const form = fieldForm({ project: ctx.project, op: "cast.set", fixed: { name }, fields: castFields(data, name), values: c, model: data.model, onSaved: again, extra: voicesBlock(again) });
       return {
         el: h("div", {}, form.el, h("div", { class: "fm-danger" }, removeAction(ctx, "Remove from the cast", { op: "cast.remove", name }, `Remove ${name} from the cast? Files stay on disk.`, (res) => added(res)))),
         refresh: (d) => { const x = castEntry(d, name); if (x) form.refresh(x); },
@@ -392,28 +399,28 @@ export function openCastForm(ctx, name) {
   });
 }
 
-function placeFields(data, adding) {
+function placeFields(data, name) {
   return [
-    ...(adding ? [{ key: "name", label: "Name", kind: "text", required: true }] : []),
-    { key: "plate", label: "Plate", kind: "select", options: () => inboxOptions(data, IMAGE_EXT), hint: "A picture from the inbox." },
-    { key: "about", label: "About", kind: "area", rows: 3 },
+    ...(name ? [] : [{ key: "name", label: "Name", kind: "text", required: true }]),
+    { key: "about", label: "About", kind: "area", rows: 3, hint: "What the place looks like. Words are enough to add it." },
+    { key: "plate", label: "Plate", kind: "select", options: () => pictureOptions(data, "locations", name), hint: pictureHint(name) },
   ];
 }
 
 /** Edit a location (location.set), or add one when `name` is null; remove (location.remove). */
 export function openLocationForm(ctx, name) {
-  return formDialog(ctx, name ? `Location: ${name}` : "Add a location", {
+  return formDialog(ctx, name ? `Place: ${name}` : "Add a place", {
     inbox: true,
     build: (data, again, close, added) => {
       if (!name) {
-        const form = fieldForm({ project: ctx.project, op: "location.set", fields: placeFields(data, true), values: {}, saveLabel: "Add", model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
+        const form = fieldForm({ project: ctx.project, op: "location.set", fields: placeFields(data, null), values: {}, saveLabel: "Add", model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
         return { el: form.el };
       }
       const l = placeEntry(data, name);
-      if (!l) return { el: h("p", { class: "red" }, `${name} is not a location.`) };
-      const form = fieldForm({ project: ctx.project, op: "location.set", fixed: { name }, fields: placeFields(data, false), values: l, model: data.model, onSaved: again });
+      if (!l) return { el: h("p", { class: "red" }, `${name} is not a place of this world.`) };
+      const form = fieldForm({ project: ctx.project, op: "location.set", fixed: { name }, fields: placeFields(data, name), values: l, model: data.model, onSaved: again });
       return {
-        el: h("div", {}, form.el, h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this location", { op: "location.remove", name }, `Remove the location ${name}? Files stay on disk.`, (res) => added(res)))),
+        el: h("div", {}, form.el, h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this place", { op: "location.remove", name }, `Remove the place ${name}? Files stay on disk.`, (res) => added(res)))),
         refresh: (d) => { const x = placeEntry(d, name); if (x) form.refresh(x); },
       };
     },
