@@ -35,6 +35,26 @@ def test_takes_of_two_jobs_line_up_where_the_shot_they_share_starts(tmp_path):
 
 
 @NODE
+def test_two_takes_stay_shown_when_the_file_of_one_goes(tmp_path):
+    takes = [{"job": {"id": "j"}, "take": {"n": n}} for n in (1, 2, 3)]
+    given = [[takes[:2], ["j/2", "j/3"]], [takes[1:], ["j/1", "j/3"]], [takes, ["j/1", "j/3"]], [takes, []],
+             [takes[1:], ["j/1"]], [takes[:1], ["j/1", "j/2"]]]
+    code = "const { stillShown } = await import('./js/views/compare.js'); out(DATA.map(([l, ids]) => stillShown(l, ids)));"
+    assert page_code(tmp_path, code, given) == [["j/1", "j/2"], ["j/2", "j/3"], ["j/1", "j/3"], ["j/2", "j/3"],
+                                                ["j/2", "j/3"], ["j/1"]]
+
+
+@NODE
+def test_a_later_answer_kept_as_text_does_not_hide_the_facts_before_it(tmp_path):
+    def rep(rid, answer, *states, by="gemini"):
+        return {"id": rid, "by": by, "answer": answer, "flags": [{"state": s} for s in states]}
+    given = [[rep("R1", "flags", "open"), rep("R2", "text")], [rep("R1", "flags", "addressed"), rep("R2", "none"), rep("R3", None, by="claude")],
+             [rep("R1", "flags", "open"), rep("R2", "flags", "open")], [rep("R1", "text")], []]
+    code = "const { withFacts } = await import('./js/facts.js'); out(DATA.map((x) => withFacts(x).map((r) => r.id)));"
+    assert page_code(tmp_path, code, given) == [["R1"], ["R2"], ["R1", "R2"], [], []]
+
+
+@NODE
 def test_how_an_answer_came_is_said_in_words(tmp_path):
     said = [{"answer": "flags", "left": 1, "verified": True, "flags": [{}, {}]}, {"answer": "flags", "left": 0, "flags": [{}]},
             {"answer": "none", "left": 0, "verified": True}, {"answer": "text", "left": 0, "verified": True},
@@ -58,6 +78,7 @@ def test_the_takes_say_where_each_of_a_jobs_shots_starts(desk):  # noqa: F811
     for shot, *span in (("sh1", "--range", "2", "4"), ("sh2", "--range", "4", "6"), ("sh3", "--range", "6", "8")):
         run("shot", p, "s01", "add", shot, *span)
     run("job", p, "s01", "add", "j_two", "--shots", "sh2,sh1,sh3", "--duration", "4", "--grade", "draft")
-    edit_ledger(p, lambda d: d["scenes"][0]["shots"][-1].update(range_s=None))  # an older shot
-    jobs = {j["id"]: j for j in desk.get("/api/projects/alpha/takes")[1]["jobs"]}
-    assert jobs["j_two"]["shot_at"] == {"sh1": 2, "sh2": 4}  # a shot with no time is left out
+    starts = lambda: {j["id"]: j for j in desk.get("/api/projects/alpha/takes")[1]["jobs"]}["j_two"]["shot_at"]  # noqa: E731
+    assert starts() == {"sh1": 2, "sh2": 4, "sh3": 6}
+    edit_ledger(p, lambda d: d["scenes"][0]["shots"][-3].update(range_s=None))  # an older shot
+    assert starts() == {}  # where the take itself starts is not known: it is not lined up

@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
 import { opAction } from "./form.js";
-import { answerWords, factRows, withoutWords } from "./facts.js";
+import { answerWords, factRows, withFacts, withoutWords } from "./facts.js";
 import { stepHref } from "./nav.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -95,7 +95,7 @@ export function packagePanel(ctx, jid) {
 // ----------------------------------------------------------------------------- reports
 /**
  * The reports registered on an item: by, model, date, file changed since, not verified; the text read as text. The newest
- * one that lists facts shows them (seek: their times go to that place in the player), then the open ones that reviews of
+ * one that lists facts shows them, and any with a flag still open (seek: their times go to that place in the player), then the open ones that reviews of
  * other items filed here (a shot's, from its takes). none: what is said when there is no report.
  */
 export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = "" } = {}) {
@@ -114,7 +114,7 @@ export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = 
     if (mine !== seq) return;
     const reports = arr(d.reports);
     const here = arr(d.flags).filter((f) => f.state === "open" || f.state === "task");
-    const shown = [...reports].reverse().find((r) => r.by === "gemini" && r.answer);
+    const shown = withFacts(reports);
     const sig = JSON.stringify([reports, here]);
     if (sig === lastSig) return;
     lastSig = sig;
@@ -145,7 +145,7 @@ export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = 
             ? button("Read", { small: true, onClick: () => reader({ title: `${r.id}: ${r.path || ""}`, textUrl: r.file.text_url }) })
             : h("span", { class: "small faint" }, "the report file is not on disk"),
           answerWords(r) ? h("span", { class: "small muted" }, answerWords(r)) : null,
-          r === shown && arr(r.flags).length ? factRows(r.flags, { seek }) : null))));
+          shown.includes(r) && arr(r.flags).length ? factRows(r.flags, { seek }) : null))));
   }
   reload();
   return { el: host, reload };

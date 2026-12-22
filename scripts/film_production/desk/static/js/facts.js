@@ -18,6 +18,12 @@ export const factKind = (f) => KIND_WORDS[f.kind] || f.kind || "";
 /** "judged without the sheet of Ana": the references the reviewer did not confirm opening; "" when it opened them all. */
 export const withoutWords = (names) => (arr(names).length ? `judged without ${arr(names).join(", ")}` : "");
 
+/** The reports whose facts are shown: Gemini's newest that came as separate facts, and any with a flag still open. */
+export function withFacts(reports) {
+  const newest = arr(reports).findLast((r) => r.by === "gemini" && (r.answer === "flags" || r.answer === "none"));
+  return arr(reports).filter((r) => r === newest || arr(r.flags).some((f) => f.state === "open"));
+}
+
 /** How a report's answer came: words for its line, or "" for a report with no fields asked of it. */
 export function answerWords(r) {
   const left = Number(r.left) || 0;

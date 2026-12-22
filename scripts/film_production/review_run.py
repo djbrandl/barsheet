@@ -75,6 +75,8 @@ PICTURE_ROOM = 400_000  # bytes kept free for each picture that goes with a take
 PROMPT_MAX = 12000  # characters of a prompt quoted in a brief (the brief travels in -p, on the command line)
 CMDLINE_MAX = 30000  # Windows CreateProcess takes 32767 characters
 DURATION_TOL_S = 0.5
+UNSHRUNK, CHANGED, UNREADABLE = ("a smaller copy of it could not be made", "it changed while it was being prepared",
+                                 "it cannot be read")  # why a file did not get into the run's folder
 UNREAD = "not confirmed as opened: "  # in a report's read check, before the pictures to compare with that were not
 CHECK = re.compile(r"^\W*FILE CHECK:\s*(?P<name>[^:\s]+)\s*:\s*(?P<rest>.*)$", re.I | re.M)
 REVIEWS = "reviews"
@@ -205,15 +207,19 @@ def parse_answer(out: str) -> tuple[str, str | None, str | None]:
     text = obj.get("response")
     err = obj.get("error")
     err_text = None if err in (None, "", {}) else (err if isinstance(err, str) else json.dumps(err))
+    if isinstance(text, str):
+        text = text.encode("utf-8", "replace").decode("utf-8")  # half a character pair cannot be written to a file
     return (text if isinstance(text, str) else ""), str(obj.get("status") or "").upper(), err_text
 
 
-def denied_read(stderr: str, names: list[str]) -> str | None:
-    """A soft-denied tool notice (the run goes on and exits 0) that concerns opening the file: the line, else None."""
+def denied_reads(stderr: str, sends: list[dict]) -> list[tuple[str, list[dict]]]:
+    """The soft-denied tool notices (the run goes on and exits 0) about opening a file: each with the files it names."""
+    out = []
     for line in (stderr or "").splitlines():
-        if DENIED.search(line) and (READING.search(line) or any(n in line for n in names)):
-            return line.strip()
-    return None
+        named = [s for s in sends if re.search(rf"(?<![\w.-]){re.escape(s['name'])}(?![\w-])", line)]
+        if DENIED.search(line) and (named or READING.search(line)):
+            out.append((line.strip(), named))
+    return out
 
 
 # --------------------------------------------------------------------------- did it read the file
@@ -262,13 +268,15 @@ def misread(s: dict, rest: str | None) -> str | None:
 def misreads(text: str, sends: list[dict]) -> list[tuple[dict, str]]:
     """The files whose FILE CHECK line does not agree with ffprobe's facts, each with why."""
     stated = {m.group("name").strip("`*'\"").lower(): m.group("rest") for m in CHECK.finditer(text)}
-    return [(s, why) for s in sends if (why := misread(s, stated.get(s["name"].lower())))]
+    return [(s, why) for s in sends if (why := "the reviewer was not allowed to open it" if s.get("denied")
+                                        else misread(s, stated.get(s["name"].lower())))]
 
 
-def unopened(text: str, sends: list[dict]) -> list[tuple]:
-    """The sheets and plates the answer does not confirm as opened, as to_compare names them; where only some of its
-    pictures are missing, the words say part."""
-    wrong, beside = [s["name"] for s, _ in misreads(text, sends)], [s for s in sends if s.get("shows")]
+def unopened(text: str, sends: list[dict], lost: list[dict] = ()) -> list[tuple]:
+    """The sheets and plates the answer does not confirm as opened, as to_compare names them, those that could not be
+    sent (lost) with them; where only some of its pictures are missing, the words say part."""
+    wrong = [s["name"] for s, _ in misreads(text, sends)] + [s["name"] for s in lost]
+    beside = [s for s in [*sends, *lost] if s.get("shows")]
     out = []
     for ref in dict.fromkeys(r for s in beside for r in s["refs"]):
         missed = [s["name"] in wrong for s in beside if ref in s["refs"]]
@@ -483,17 +491,27 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
                 none.append(f"the {field} of {n} is not a picture on this PC" if stored else f"{n} has no {field} yet")
             for p in pics:
                 found.setdefault(p, {})[(book, n, what)] = None
-    return [(p, list(refs)) for p, refs in found.items()], none
+    first, seen = [], set()  # one picture for each person and place before a second of anyone
+    for p, refs in found.items():
+        if new := {r[:2] for r in refs} - seen:
+            seen |= new
+            first.append(p)
+    order = [*first, *(p for p in found if p not in first)]
+    return [(p, list(found[p])) for p in order], none
 
 
 def shown(refs: list[tuple]) -> str:
     return ", ".join(dict.fromkeys(words for _, _, words in refs))
 
 
+def left_out(p: Path, refs: list[tuple], why: str) -> str:
+    return f"{p.name}, {shown(refs)}: {why}"
+
+
 def add_pictures(sends: list[dict], pictures: list[tuple[Path, list[tuple]]], cap: int, can_proxy: bool) -> list[str]:
     """Put the pictures to compare with beside the take in `sends`, as proxies when all of it is over the cap. A picture
     never blocks the review: one that does not fit is left out, named in the sentences returned."""
-    out = [f"{shown(refs)}: one review takes at most {MAX_PICTURES} pictures" for _, refs in pictures[MAX_PICTURES:]]
+    out = [left_out(p, refs, f"one review takes at most {MAX_PICTURES} pictures") for p, refs in pictures[MAX_PICTURES:]]
     pictures, take = pictures[:MAX_PICTURES], sends[0]
     used = {s["name"].lower() for s in sends}
     room = cap - (0 if take["proxy"] else take["bytes"])
@@ -504,7 +522,7 @@ def add_pictures(sends: list[dict], pictures: list[tuple[Path, list[tuple]]], ca
     for i, (p, refs) in enumerate(pictures, 2):
         size = p.stat().st_size
         if not small and size > room:
-            out.append(f"{shown(refs)}: it does not fit in the {mb(cap)} cap, and ffmpeg is not here to make it smaller")
+            out.append(left_out(p, refs, f"it does not fit in the {mb(cap)} cap, and ffmpeg is not here to make it smaller"))
             continue
         room -= 0 if small else size
         sends.append({"src": p, "name": send_name(p, "image", small, i, used), "bytes": size, "kind": "image",
@@ -603,8 +621,8 @@ def brief_take(L, item: Item, sends) -> list[str]:
     sc, job, take = item.ctx["sc"], item.ctx["job"], item.ctx["take"]
     shots = {sh["id"]: sh for sh in sc["shots"]}
     mine = [shots[s] for s in job.get("shots") or [] if s in shots]
-    starts = [sh["range_s"][0] for sh in mine if sh.get("range_s")]
-    offset = min(starts) if starts else None
+    starts = [sh["range_s"][0] if sh.get("range_s") else None for sh in mine]
+    offset = min(starts) if starts and None not in starts else None  # a shot with no time: where the file starts is not known
     d = job.get("duration_s")
     lines = [f"Item: a generated video take, take {take['n']} of job {job['id']}, target "
              f"{job.get('target') or 'not set'}, planned length {num(d) + ' s' if d is not None else 'not set'}.",
@@ -939,8 +957,14 @@ def run(argv=None) -> int:
     ffmpeg = a.ffmpeg or shutil.which("ffmpeg")
     pictures, not_sent = to_compare(L, item)
     not_sent += add_pictures(sends, pictures, cap, bool(ffmpeg))
-    for s in sends:
-        s["sha1"] = fp.facts(s["src"])[0]
+    for s in list(sends):
+        try:
+            s["sha1"] = fp.facts(s["src"])[0]
+        except OSError:
+            if not s.get("shows"):
+                raise
+            sends.remove(s)
+            not_sent.append(left_out(s["src"], s["refs"], UNREADABLE))
     if tool is None:
         blockers.append("the agy command-line tool is not installed on this PC (or give --reviewer-tool)")
     elif tool.lower().endswith((".cmd", ".bat")):  # cmd.exe reads the settings' quotes again: credits might stay on
@@ -990,33 +1014,73 @@ def run(argv=None) -> int:
     return go(L, a, item, sends, of, brief, cmd, cap, ffmpeg, tool_cmd(ffprobe) if ffprobe else None, not_sent)
 
 
+def put(s: dict, tmp: Path, ffmpeg, log: RunLog) -> str | None:
+    """Put one file into the run's folder, as it is or as a smaller copy: None, or UNSHRUNK, CHANGED or UNREADABLE with
+    nothing of it left there."""
+    out, why = tmp / s["name"], None
+    try:
+        if s["proxy"]:
+            pc = proxy_cmd(tool_cmd(ffmpeg), s["src"], out, s["kind"])
+            log.add(f"proxy: {subprocess.list2cmdline(pc)}")
+            code, so, se = run_tool(pc, tmp, None, PROXY_TIMEOUT_S)
+            log.add(f"ffmpeg exit {code}\n{so}{se}")
+            why = UNSHRUNK if code != 0 or not out.is_file() else None
+        else:
+            shutil.copyfile(s["src"], out)
+        if why is None and fp.facts(s["src"])[0] != s["sha1"]:
+            why = CHANGED
+        if why is None:
+            s["sent_bytes"] = out.stat().st_size
+    except OSError as exc:
+        why = UNSHRUNK if s["proxy"] else UNREADABLE
+        log.add(f"{s['name']}: {type(exc).__name__}")
+    if why:
+        try:
+            out.unlink(missing_ok=True)
+        except OSError:  # still held: the check of the folder's files refuses the run
+            pass
+    return why
+
+
 def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, ffmpeg, ffprobe, not_sent) -> int:
     log = RunLog(L.dir / REVIEWS, item.key)
     tmp = Path(tempfile.mkdtemp(prefix="film_review_"))
     log.add(f"{fp.now()} review {item.key}; temp folder {fp.posix(tmp)}")
+    lost = []  # the pictures to compare with that could not go: the review runs without them
+
+    def leave(s: dict, why: str) -> None:
+        sends.remove(s)
+        lost.append(s)
+        not_sent.append(left_out(s["src"], s["refs"], why))
+        log.add(f"not sent: {not_sent[-1]}")
+        print(f"  not sent: {not_sent[-1]}")
+
     try:
-        for s in sends:
-            out = tmp / s["name"]
-            if s["proxy"]:
-                pc = proxy_cmd(tool_cmd(ffmpeg), s["src"], out, s["kind"])
-                log.add(f"proxy: {subprocess.list2cmdline(pc)}")
-                code, so, se = run_tool(pc, tmp, None, PROXY_TIMEOUT_S)
-                log.add(f"ffmpeg exit {code}\n{so}{se}")
-                if code != 0 or not out.is_file():
-                    print(f"failed: the {PROXY_HEIGHT}p proxy of {s['src'].name} could not be made; log "
-                          f"{fp.posix(log.path)}")
-                    return EXIT_FAILED
-            else:
-                shutil.copyfile(s["src"], out)
-            if fp.facts(s["src"])[0] != s["sha1"]:
-                log.add(f"refused: {fp.posix(s['src'])} changed while it was copied")
-                print(f"refused: {s['src'].name} changed while it was being prepared; nothing was sent; log "
+        for s in list(sends):
+            why = put(s, tmp, ffmpeg, log)
+            if why == UNSHRUNK and not s.get("shows") and s["bytes"] <= cap:  # made smaller only to make room for pictures
+                s.update(proxy=False, name=send_name(s["src"], s["kind"], False, 1, {x["name"].lower() for x in sends if x is not s}))
+                why = put(s, tmp, ffmpeg, log)
+            if why and s.get("shows"):
+                leave(s, why)
+                continue
+            if why == UNSHRUNK:
+                print(f"failed: the {PROXY_HEIGHT}p proxy of {s['src'].name} could not be made; log "
                       f"{fp.posix(log.path)}")
+                return EXIT_FAILED
+            if why:
+                log.add(f"refused: {fp.posix(s['src'])}: {why}")
+                print(f"refused: {s['src'].name}: {why}; nothing was sent; log {fp.posix(log.path)}")
                 return EXIT_REFUSED
-            s["sent_bytes"] = out.stat().st_size
-            s["probe"] = probe(ffprobe, out)
+            s["probe"] = probe(ffprobe, tmp / s["name"])
             log.add(f"file {s['name']}: {fp.posix(s['src'])} sha1 {s['sha1']} {s['bytes']} bytes; sent "
                     f"{s['sent_bytes']} bytes{' (proxy)' if s['proxy'] else ''}; ffprobe {s['probe']}")
+        while sum(s["sent_bytes"] for s in sends) > cap and sends[-1].get("shows"):
+            (tmp / sends[-1]["name"]).unlink()
+            leave(sends[-1], f"it does not fit in the {mb(cap)} cap")
+        if any(s["name"] not in brief for s in sends) or lost:  # the request names the files that are there
+            brief = compile_brief(L, item, sends, a.brief)
+            cmd[cmd.index("-p") + 1] = brief
         sent = sum(s["sent_bytes"] for s in sends)
         if sent > cap:
             log.add(f"refused: {sent} bytes to send, over the cap of {cap}")
@@ -1061,13 +1125,18 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             print(f"failed: the agy tool gave no report (exit {code}, status {status or 'none'}); log "
                   f"{fp.posix(log.path)}")
             return EXIT_FAILED
-        denied = denied_read(err, [s["name"] for s in sends])
-        if denied:  # soft-denied: the run went on without the file, so its answer is not a review of it
-            log.add(f"failed: a tool action was denied: {denied}")
-            print(f"failed: the reviewer was not allowed to open the file, so its answer is not kept; log "
-                  f"{fp.posix(log.path)}")
-            return EXIT_FAILED
+        denied = denied_reads(err, sends)
+        for s in (s for _, named in denied for s in named):
+            s["denied"] = True
         verified, check = read_check(text, sends)
+        # soft-denied: the run went on without the file, so its answer is not a review of it. A picture beside it is only
+        # named as not opened; so is one behind a notice that names no file, when the answer confirms the reviewed file
+        for line, named in denied:
+            if any(not s.get("shows") for s in named) or not (named or (verified and unopened(text, sends))):
+                log.add(f"failed: a tool action was denied: {line}")
+                print(f"failed: the reviewer was not allowed to open the file, so its answer is not kept; log "
+                      f"{fp.posix(log.path)}")
+                return EXIT_FAILED
         log.add(f"read check: {check}")
         model = a.model
         write_beside(log.report, report_text(L, item, sends, of, model, brief, text, log, cap, check, a.brief,
@@ -1078,7 +1147,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         fields = fields_of(item, a.brief)
         if fields:
             facts = review_flags.read(text, item.key, *fields, (sends[0]["probe"] or {}).get("duration"), verified)
-            review_flags.lean(facts, unopened(text, sends), {
+            review_flags.lean(facts, unopened(text, sends, lost), {
                 sh["id"]: {"cast": sh.get("cast") or [], "locations": [sh["location"]] if sh.get("location") else []}
                 for sh in item.ctx["sc"]["shots"] if sh["id"] in fields[0]})
             listed = log.report.with_suffix(".flags.json")

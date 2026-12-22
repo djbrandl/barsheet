@@ -90,6 +90,7 @@ REVIEW_QUOTE_S = 600
 LOCAL_MAX_S, REVIEW_MAX_S = 6 * 3600, 3600
 KEY_RE = re.compile(r"(take|rung|shot|library|cast|location):[^\x00-\x1f\x7f]{1,150}")  # review_run resolves it
 FILE_LINE = re.compile(r"^  (.+) \((\d+(?:\.\d+)?) MB\) as (.+?), (.+)$")  # review_run's "would send:" lines
+UNDER_TENTH = "under 0.1 MB"  # what "0.0 MB" says of a file that is there
 NOT_SENT = "  not sent: "  # ... and what it leaves out, under them
 REVIEW_BUSY = "a review is going for this project"
 BRIEF_KINDS = ("review", "arc")  # review_run.py --brief
@@ -2019,14 +2020,17 @@ class RunManager:
                 n = src.stat().st_size if src.is_relative_to(pdir) and src.is_file() else None
             except OSError:
                 n = None
-            n = round(float(hit.group(2)) * 1e6) if n is None else n
+            size = size_text(n)
+            if n is None:  # a file the desk does not look at (outside the project): the tool's own figure
+                n = round(float(hit.group(2)) * 1e6)
+                size = size_text(n) if n else UNDER_TENTH
             how, _, shows = hit.group(4).partition("; ")
-            files.append({"name": hit.group(1), "bytes": n, "size": size_text(n), "mb": n / 1e6,
+            files.append({"name": hit.group(1), "bytes": n, "size": size, "mb": n / 1e6,
                           "proxy": "proxy" in how, "shows": shows or None})
         if not "".join(tail[len(files):][:1]).startswith((NOT_SENT, "command ")):  # never a list with a file missing
             raise ValueError("review_run.py's dry run listed a file the desk could not read")
         not_sent = [x[len(NOT_SENT):] for x in tail[len(files):] if x.startswith(NOT_SENT)]
-        total = size_text(sum(f["bytes"] for f in files))
+        total = size_text(sum(f["bytes"] for f in files) or None) or (files[0]["size"] if files else None)
         size = ("read as a story, " if brief == "arc" else "") + (total if files else "no file sent")
         q = {"id": secrets.token_urlsafe(24), "key": key, "args": [*args, f"--expect={expect}"], "size": size,
              "expires": time.monotonic() + REVIEW_QUOTE_S}

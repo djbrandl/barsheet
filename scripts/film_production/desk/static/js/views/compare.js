@@ -30,7 +30,15 @@ export const takesOfShots = (jobs, job) => everyTake(jobs, job).filter((x) => pl
 
 export const compareHref = (ctx, job) => stepHref(ctx.project, ctx.film || job.film || null, "pick", `compare:${job.id}`);
 
-/** Seconds into each job's takes where the shot they all cover starts; null when no such shot has a time. */
+/** The ids shown now that the list has changed: those still in it, then the newest of the others until there are two. */
+export function stillShown(list, ids) {
+  const all = list.map(idOf);
+  const still = all.filter((id) => ids.includes(id));
+  const more = still.length < 2 ? all.filter((id) => !still.includes(id)).slice(still.length - 2) : [];
+  return all.filter((id) => still.includes(id) || more.includes(id));
+}
+
+/** Seconds into each job's takes where the shot they all cover starts; null when they share none or a shot has no time. */
 export function sharedStart(jobs) {
   const at = jobs.map((j) => j.shot_at || {});
   const shot = Object.keys(at[0] || {}).sort((a, b) => at[0][a] - at[0][b]).find((s) => at.every((x) => s in x));
@@ -215,7 +223,7 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
     const same = together.length > 1 ? sharedStart(together) : null;
     const latest = same ? Math.max(...same.at) : 0;
     for (const c of shown) c.wait = same ? latest - same.at[together.indexOf(c.x.job)] : 0;
-    note.textContent = same ? `Lined up where ${same.shot} starts in each.` : together.length > 1 ? "Each plays from its own start: no shot they share has a time." : "";
+    note.textContent = same ? `Lined up where ${same.shot} starts in each.` : together.length > 1 ? "Not lined up: each plays from its own start. They share no shot, or one of their shots has no time." : "";
     note.hidden = !note.textContent;
 
     clear(soundSeg);
@@ -303,9 +311,9 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
       job = nextJob;
       list = takesOfShots(nextJobs, job);
       without = everyTake(nextJobs, job).length - list.length;
-      const still = ids.filter((id) => list.some((x) => idOf(x) === id));
-      const changed = still.length !== ids.length || cols().some((c) => (list.find((x) => idOf(x) === c.id) || c.x).take.file.url !== c.url);
-      ids = still.length < 2 ? list.map(idOf).filter((id, i, all) => still.includes(id) || i >= all.length - (2 - still.length)) : still;
+      const next = stillShown(list, ids);
+      const changed = next.join() !== ids.join() || cols().some((c) => (list.find((x) => idOf(x) === c.id) || c.x).take.file.url !== c.url);
+      ids = next;
       for (const c of cols()) c.x = list.find((x) => idOf(x) === c.id) || c.x;
       if (changed) layout();
       else paint();

@@ -10,6 +10,7 @@ fits is kept as text and says so. Pure: no ledger, no files.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 KINDS = ("departure", "cast", "place", "sound", "defect")
 WHOLE = "whole"  # in place of a shot id: what is of the whole file, filed on the reviewed item itself
@@ -19,11 +20,15 @@ END_TOL_S = 0.5
 LINE = re.compile(r"^[\s>*•`|-]*(?:\d+[.)]\s*)?[*`]*FLAG[*`]*\s*[|:]\s*(.*)$", re.I)
 TIME = r"(?:(\d{1,3}):([0-5]?\d(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*s)"
 SPAN = re.compile(TIME + r"(?:\s*(?:-|–|—|to)\s*" + TIME + ")?", re.I)
-QUOTED = re.compile(r'"[^"]*"|“[^”]*”')
+# what is quoted (a sign, a line of speech) and a name of several capitalised words ("Best Western") hold no judgement
+QUOTED = re.compile(r"""\"[^\"]*\"|“[^”]*”|‘.+?’(?!\w)|(?<!\w)'.+?'(?!\w)""")
+NAME = re.compile(r"\b[A-Z][\w'’-]*(?: (?:(?:of|the|and|&) )?[A-Z][\w'’-]*)+")
+MARKED = re.compile(r"[-*•>#|`]|\d+[.)]\s|FILE CHECK\b", re.I)  # a line that starts something of its own
+UNFINISHED = re.compile(r"(?:[,;:–—-]|\b(?:an?|the|of|to|from|in|on|at|by|with|and|or|is|are|has|than|as|for|its|her|his))$", re.I)
 LEANS_ON = {"cast": "cast", "place": "locations"}  # a fact's kind -> the references it is judged against
 # praise and ranking only: a word that says what is wrong ("unnatural", "poorly formed") is a defect report and stays
 JUDGED = re.compile(r"\b(good|great|excellent|beautiful(?:ly)?|perfect|flawless(?:ly)?|impressive|stunning|nice(?:ly)?|"
-                    r"convincing(?:ly)?|better|worse|best|worst|effective|successful(?:ly)?|"
+                    r"convincing(?:ly)?|lovely|terribl[ey]|awful(?:ly)?|awkward(?:ly)?|professional(?:ly)?|better|worse|best|worst|effective|successful(?:ly)?|"
                     r"well[- ](?:done|made|executed|lit)|high[- ]quality)\b", re.I)
 
 
@@ -66,17 +71,31 @@ def row(fields: list[str], item: str, shots: dict[str, str], timed: bool, end: f
     kind, text = kind.lower(), " ".join(text.split())
     times = span(at, end) if timed else (None, None)
     if (where != WHOLE and where not in shots) or times is None or kind not in KINDS or not 0 < len(text) <= TEXT_MAX \
-            or JUDGED.search(QUOTED.sub(" ", text)):
+            or JUDGED.search(NAME.sub(" ", QUOTED.sub(" ", text))):
         return None
     return {"item": item if where == WHOLE else f"shot:{shots[where]}", "t": times[0], "t_end": times[1], "kind": kind,
             "text": text}
+
+
+def lines(answer: str) -> list[str]:
+    """The answer's lines without control characters, a fact that was wrapped onto the next line put together again."""
+    out = []
+    for raw in "".join(" " if unicodedata.category(c) == "Cc" and c != "\n" else c for c in answer).split("\n"):
+        text, last = raw.strip(), out[-1].rstrip() if out else ""
+        m = LINE.match(last)
+        if (m and text and not re.match(r"none\b", m.group(1), re.I) and last[-1] not in ".!?|`"
+                and not LINE.match(raw) and not MARKED.match(text) and (not text[0].isupper() or UNFINISHED.search(last))):
+            out[-1] = f"{last} {text}"
+        else:
+            out.append(raw)
+    return out
 
 
 def read(answer: str, item: str, shots: list[str], timed: bool, end: float | None, verified: bool) -> dict:
     """{answer, left, flags}: what a reply's FLAG lines hold. left: the lines that did not fit. A reply that is not
     verified as having read the file files nothing."""
     ids, flags, left, none = {s.lower(): s for s in shots}, [], 0, False
-    for raw in answer.splitlines():
+    for raw in lines(answer):
         m = LINE.match(raw)
         if not m or "<shot id>" in raw:  # the form itself, repeated
             continue

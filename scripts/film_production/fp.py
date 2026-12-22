@@ -4959,9 +4959,29 @@ def cmd_report(a):
     return 0
 
 
+def ruled(L: Ledger, item: str, of: str) -> str | None:
+    """The verdict on the take or version that a review of this file is about, or None while it waits for one."""
+    m = ITEM_RE.fullmatch(item)
+    if m.group(8):
+        job = next(o for c, o, _ in id_owners(L.data, m.group(8)) if c == "job")
+        verdict = find_take(job, m.group(9)).get("verdict")
+    else:
+        slots = []
+        if m.group(4):
+            sc = find_scene(L.data, m.group(4))
+            slots = [sc.get("plan") if m.group(5) == "plan" else (sc.get("artifacts") or {}).get(m.group(5))]
+        elif m.group(6) == "shot":
+            shot = next(o for c, o, _ in id_owners(L.data, m.group(7)) if c == "shot")
+            slots = (shot.get("artifacts") or {}).values()
+        verdict = next((v.get("verdict") for sl in slots for v in reversed((sl or {}).get("versions") or [])
+                        if v.get("path") and (v["path"] == of or of.startswith(f"{v['path']}/"))), None)
+    return None if verdict == "pending" else verdict
+
+
 def file_facts(L: Ledger, entry: dict, given: str) -> str:
     """The facts a review lists (review_run.py's flags file), each filed as an open flag on its shot, in the report's own
-    save. A new reading takes the place of the open flags of earlier reviews of the same file. Returns the tail of the
+    save; as a closed one when the take or version has its verdict already, so they stay with the report and ask for
+    nothing. A new reading takes the place of the open flags of earlier reviews of the same file. Returns the tail of the
     line that says so."""
     f = need_file(L, given)
     try:
@@ -4975,6 +4995,8 @@ def file_facts(L: Ledger, entry: dict, given: str) -> str:
     if facts_["answer"] == "text":
         return "; kept as text"
     closed = review_flags.close(L.data, entry["item"], f"replaced by a newer review ({entry['id']})", [entry["of"]])
+    verdict = ruled(L, entry["item"], entry["of"])
+    state, note = ("addressed", f"it was already {verdict}") if verdict else ("open", "")
     flags = L.data.setdefault("flags", [])
     for x in facts_["flags"]:
         try:
@@ -4983,11 +5005,12 @@ def file_facts(L: Ledger, entry: dict, given: str) -> str:
             item = entry["item"]
         fid, L.data["flags_seq"] = next_id(flags, "F", L.data, "flags_seq")
         flags.append({"id": fid, "item": item, "text": free_text(x["text"], "the flag's text", ABOUT_MAX), "cause": "",
-                      "by": entry["by"], "state": "open", "date": entry["date"], "note": "", "report": entry["id"],
+                      "by": entry["by"], "state": state, "date": entry["date"], "note": note, "report": entry["id"],
                       "kind": x["kind"], "t": x.get("t"), "t_end": x.get("t_end"),
                       **({"without": x["without"]} if x.get("without") else {})})
     n = len(facts_["flags"])
-    return (f"; {n} fact{'' if n == 1 else 's'} filed as flags" if n else "; it lists nothing to flag") \
+    return (f"; {n} fact{'' if n == 1 else 's'} "
+            + (f"kept with the report, no open flags: {note}" if verdict else "filed as flags") if n else "; it lists nothing to flag") \
         + (f"; {len(closed)} earlier flag{'' if len(closed) == 1 else 's'} closed" if closed else "")
 
 

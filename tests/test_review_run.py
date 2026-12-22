@@ -51,7 +51,7 @@ elif mode == "credits-spent":
     print(json.dumps({"status": "ERROR", "response": "", "error": "internal"}))
     sys.exit(1)
 elif mode == "denied":
-    sys.stderr.write("notice: tool read_file was denied: no approval in headless mode\n")
+    sys.stderr.write(os.environ.get("STUB_DENIED") or "notice: tool read_file was denied: no approval in headless mode\n")
     print(json.dumps({"status": "SUCCESS", "response": body}))
 elif mode == "error":
     print(json.dumps({"status": "ERROR", "response": "", "error": "internal"}))
@@ -69,6 +69,9 @@ print(os.environ.get("STUB_PROBE") or
 '''
 
 FFMPEG = r'''import os, sys
+if any(x and x in " ".join(sys.argv) for x in os.environ.get("STUB_FFMPEG_FAIL", "").split(",")):
+    open(sys.argv[-1], "wb").write(b"half")
+    sys.exit(1)
 with open(os.environ["STUB_FFMPEG_MARKER"], "a", encoding="utf-8") as fh:
     fh.write(" ".join(sys.argv[1:]) + "\n")
 open(sys.argv[-1], "wb").write(b"x" * int(os.environ.get("STUB_PROXY_BYTES", "10")))
@@ -159,7 +162,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("STUB_MARKER", str(marker))
     monkeypatch.setenv("STUB_FP_MARKER", str(fmark))
     monkeypatch.setenv("STUB_FFMPEG_MARKER", str(ffm))
-    for k in ("STUB_MODE", "STUB_CHECK", "STUB_PROBE", "STUB_FP_EXIT", "STUB_PROXY_BYTES", "FILM_DESK_PANEL",
+    for k in ("STUB_MODE", "STUB_DENIED", "STUB_FFMPEG_FAIL", "STUB_CHECK", "STUB_PROBE", "STUB_FP_EXIT", "STUB_PROXY_BYTES", "FILM_DESK_PANEL",
               "FILM_DESK_REVIEW"):
         monkeypatch.delenv(k, raising=False)
 
@@ -500,7 +503,7 @@ def test_pictures_never_block_a_review(env, capsys, monkeypatch):
     monkeypatch.delenv("FILM_FFMPEG")
     monkeypatch.setattr(review_run.shutil, "which", lambda name, *a, **k: None)
     code, out = run(env, "take:j_a/1", "--max-mb", "0.0005", capsys=capsys)
-    assert code == 0 and "blocked" not in out and "the plate of Hall: it does not fit in the 0.0 MB cap" in out
+    assert code == 0 and "blocked" not in out and "hall.png, the plate of Hall: it does not fit in the 0.0 MB cap" in out
     assert [x.split(" as ")[1].split(",")[0] for x in sent_lines(out) if " as " in x] == ["take_1.mp4", "ana_sheet.png"]
 
 
@@ -515,7 +518,66 @@ def test_more_pictures_than_the_bound_are_left_out_by_name(env, capsys):
     lines = sent_lines(run(env, "take:j_a/1", capsys=capsys)[1])
     assert len([x for x in lines if " as " in x and "not sent" not in x]) == 13
     assert lines[-3:] == [f"  not sent: {w}: one review takes at most 12 pictures"
-                          for w in ("the sheet of X12", "the sheet of X13", "the plate of Hall")]
+                          for w in ("x12.png, the sheet of X12", "x13.png, the sheet of X13", "hall.png, the plate of Hall")]
+
+
+def test_everyone_and_every_place_goes_once_before_a_second_picture_of_anyone(env, capsys):
+    for i in range(14):
+        touch(env.p / f"cast/ana/a{i:02d}.png")
+    ledger(env, lambda d: d["bible"]["cast"]["Ana"].update(sheet="cast/ana"))
+    lines = sent_lines(run(env, "take:j_a/1", capsys=capsys)[1])
+    assert [x.split(" as ")[1].split(",")[0] for x in lines if " as " in x] == [
+        "take_1.mp4", "a00.png", "hall.png", *(f"a{i:02d}.png" for i in range(1, 11))]
+    assert lines[13:] == [f"  not sent: a{i}.png, the sheet of Ana: one review takes at most 12 pictures" for i in (11, 12, 13)]
+
+
+@pytest.mark.parametrize("fail, extra, files, why", [
+    ("hall", {}, [["ana_sheet.jpg", 10], ["take_1.mp4", 10]], "hall.png, the plate of Hall: a smaller copy of it could not be made"),
+    # the take was made smaller only to make room for its pictures: it goes as it is, with what still fits beside it
+    ("take_1", {"STUB_PROXY_BYTES": "200"}, [["ana_sheet.jpg", 200], ["take_1.mp4", 200]],
+     "hall.png, the plate of Hall: it does not fit in the 0.0 MB cap")])
+def test_a_picture_that_cannot_go_is_named_and_the_review_runs(env, capsys, monkeypatch, fail, extra, files, why):
+    monkeypatch.setenv("STUB_FFMPEG_FAIL", fail)
+    for k, v in extra.items():
+        monkeypatch.setenv(k, v)
+    code, out = run(env, "take:j_a/1", "--go", "--max-mb", "0.0005", capsys=capsys)
+    assert code == 0 and f"  not sent: {why}\n" in out, out
+    [call] = env.calls()
+    assert call["files"] == files and "hall." not in prompt_of(call)  # nor does the request speak of it
+    text = reports(env)[0].read_text(encoding="utf-8")
+    assert f"- not sent: {why}\n" in text and "hall.jpg" not in text
+
+
+def test_a_take_that_cannot_be_made_smaller_still_stops_the_review(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_FFMPEG_FAIL", "take_1")
+    code, out = run(env, "take:j_a/1", "--go", "--max-mb", "0.0001", capsys=capsys)
+    assert code == 4 and "the 720p proxy of take_1.mp4 could not be made" in out and env.calls() == []
+
+
+@pytest.mark.parametrize("notice, check, code", [
+    ("notice: read_file hall.png was denied", None, 0),
+    ("notice: read_file take_1.mp4 was denied", None, 4), ("notice: read_file /x/ana_hall.png was denied", None, 4),
+    ("notice: tool read_file was denied", "FILE CHECK: take_1.mp4: duration 8.1 s, sound yes\nFILE CHECK: ana_sheet.png: 1280x720\n", 0),
+    ("notice: tool read_file was denied", "FILE CHECK: ana_sheet.png: 1280x720\n", 4)])
+def test_a_picture_the_reviewer_was_denied_does_not_lose_the_report(env, capsys, monkeypatch, notice, check, code):
+    monkeypatch.setenv("STUB_MODE", "denied")
+    monkeypatch.setenv("STUB_DENIED", notice + "\n")
+    if check:
+        monkeypatch.setenv("STUB_CHECK", check)
+    got, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert got == code, out
+    assert ["not confirmed as opened: the plate of Hall\n" in r.read_text(encoding="utf-8") for r in reports(env)] == [True] * (code == 0)
+
+
+def test_a_shot_with_no_time_leaves_the_files_clock_unsaid(env, capsys):
+    assert "(00:00.0-00:04.0 in this file)" in run(env, "take:j_a/1", capsys=capsys)[1]
+    ledger(env, lambda d: d["scenes"][0]["shots"][0].update(range_s=None))  # where the second starts is not known either
+    out = run(env, "take:j_a/1", capsys=capsys)[1]
+    assert "in this file)" not in out and "the file's clock starts" not in out and "- s01_02: 14-18 s on the scene clock" in out
+
+
+def test_half_a_character_pair_in_the_answer_does_not_lose_the_report(env, capsys, monkeypatch):
+    assert review_run.parse_answer(json.dumps({"status": "SUCCESS", "response": "a" + chr(0xD83D)}))[0] == "a?"
 
 
 def test_what_was_shown_is_what_is_sent_or_nothing_is(env, capsys):

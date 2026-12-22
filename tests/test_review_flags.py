@@ -48,6 +48,10 @@ def test_the_form_is_read_through_bullets_tables_and_marks(line):
     "FLAG | s01_01 | 00:71 | cast | x", "FLAG | s01_01 | 00:02.1 | mood | x", "FLAG | s01_01 | 00:02.1 | cast |",
     "FLAG | s01_01 | 00:02.1 | cast", "FLAG | s01_01 | 00:02.1 | cast | " + "x" * 601,
     "FLAG | s01_01 | 00:02.1 | cast | the walk is convincing", "FLAG | s01_01 | 00:02.1 | place | a better hall than take 1",
+    "FLAG | s01_01 | 00:02.1 | place | a terrible hall", "FLAG | s01_01 | 00:02.1 | cast | an awful fall",
+    "FLAG | s01_01 | 00:02.1 | place | a lovely light on the door", "FLAG | s01_01 | 00:02.1 | cast | an awkward step",
+    "FLAG | s01_01 | 00:02.1 | cast | the walk is smooth and professional",
+    "FLAG | s01_01 | 00:02.1 | place | the sign reads 'Best Coffee' and looks lovely",  # both: it stays a line of the report
     "FLAG |", "FLAG | s01_01, s01_02 | 00:02.1 | cast | x"])
 def test_a_line_that_does_not_fit_is_left_as_text_and_counted(line):
     assert read(line) == {"answer": "text", "left": 1, "flags": []}
@@ -68,6 +72,31 @@ def test_the_end_of_the_file_words_in_speech_and_a_bar_in_the_words():
     assert read("FLAG | s01_02 | 00:03 | defect | the sign reads A | B")["flags"][0]["text"] == "the sign reads A | B"
     assert read("FLAG | s01_01 | 12:59.9 | cast | x", end=None)["flags"][0]["t"] == 779.9
     assert read("FLAG | s01_01 | 00:01 | cast | x" + "x" * 599)["flags"][0]["text"].endswith("x")  # 600 characters
+
+
+@pytest.mark.parametrize("words", [
+    "the sign reads 'Best Coffee'; the plate has none", "a Best Western sign over the door", "the sign reads ‘Ana’s Best’",
+    "the Great Hall has two doors", "the dogs' coats are blue"])
+def test_a_judging_word_on_a_sign_or_in_a_name_is_a_plain_fact(words):
+    assert [f["text"] for f in read(f"FLAG | s01_01 | 00:02.1 | place | {words}")["flags"]] == [words]
+
+
+def test_control_characters_go_and_a_wrapped_fact_is_put_together():
+    bell, esc, feed = chr(7), chr(27), chr(12)
+    got = read(f"FLAG | s01_01 | 00:01 | cast | the {bell}coat{esc} is{feed} blue\r\n")
+    assert (got["left"], [f["text"] for f in got["flags"]]) == (0, ["the coat is blue"])
+    fact = "FLAG | s01_01 | 00:01 | cast | "
+    for text, whole in ((f"{fact}the coat is blue; the sheet\n  has it green", "the coat is blue; the sheet has it green"),
+                        (f"{fact}the coat is that of\nAna's sister", "the coat is that of Ana's sister"),
+                        (f"{fact}the coat is\nblue\nand torn", "the coat is blue and torn"),
+                        (f"{fact}the coat is blue\n\nthe rest matches", "the coat is blue"),
+                        (f"{fact}the coat is blue.\nthe rest matches", "the coat is blue."),
+                        (f"{fact}the coat is blue\nThe report", "the coat is blue"),
+                        (f"{fact}the coat is blue\n1. on screen", "the coat is blue")):
+        got = read(text)
+        assert (got["left"], [f["text"] for f in got["flags"]]) == (0, [whole]), text
+    assert read("FLAG | none\nthe rest matches")["answer"] == "none"
+    assert read(f"{fact}{'x ' * 299}\nand more") == {"answer": "text", "left": 1, "flags": []}  # too long whole: counted
 
 
 def test_none_prose_the_form_repeated_twice_the_same_and_too_many():
@@ -162,6 +191,36 @@ def test_a_rejection_closes_the_takes_flags_and_no_others_and_an_approval_closes
     n = real.data()["log"][-1]["n"]  # the revert of the verdict opens them again
     assert fp.main(["revert", str(real.p), str(n)]) in (0, None)
     assert [f["state"] for f in real.data()["flags"]] == ["open", "open"]
+
+
+def test_a_verdict_on_one_version_leaves_the_flags_of_the_others(real, capsys, monkeypatch):
+    touch(real.p / "boards/s01_01_v2.png")
+    for path, words in (("boards/s01_01.png", "one door"), ("boards/s01_01_v2.png", "two doors")):
+        def current(d, path=path):
+            sl = d["scenes"][0]["shots"][0]["artifacts"]["board"]
+            v = path.endswith("_v2.png")
+            sl["versions"] = sl["versions"][:1] + ([{**sl["versions"][0], "v": "v2", "path": path}] if v else [])
+            sl["current"] = "v2" if v else "v1"
+        ledger(real, current)
+        monkeypatch.setenv("STUB_CHECK", f"FILE CHECK: {Path(path).name}: 1280x720\nFLAG | s01_01 | - | place | {words}\n")
+        go(real, "shot:s01_01", capsys)
+    states = lambda: [(f["text"], f["state"]) for f in real.data()["flags"]]  # noqa: E731
+    assert states() == [("one door", "open"), ("two doors", "open")]
+    assert fp.main(["review", str(real.p), "s01_01", "board", "v1", "reject"]) in (0, None)
+    assert states() == [("one door", "addressed"), ("two doors", "open")]
+
+
+def test_a_review_that_lands_after_the_verdict_files_no_open_flag(real, capsys, monkeypatch):
+    real.say(FACT)
+    assert fp.main(["take", str(real.p), "j_a", "1", "reject"]) in (0, None)
+    assert "1 fact kept with the report, no open flags: it was already rejected" in go(real, "take:j_a/1", capsys)
+    assert fp.main(["review", str(real.p), "s01", "blockout", "v1", "approve"]) in (0, None)
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: guide_v001.mp4: duration 8.0 s, sound yes\nFLAG | s01_02 | 00:05 | place | a door\n")
+    go(real, "rung:s01/blockout", capsys)
+    d = real.data()
+    assert [(f["state"], f["note"], f["report"]) for f in d["flags"]] == [
+        ("addressed", "it was already rejected", "R001"), ("addressed", "it was already approved", "R002")]
+    assert [r["answer"] for r in d["reports"]] == ["flags", "flags"]
 
 
 def test_an_older_or_hand_edited_flag_does_not_stop_a_verdict(real, capsys):

@@ -1580,6 +1580,16 @@ def test_sizes_shown_to_the_director_never_round_to_zero(rw):
         assert (r["total_bytes"], r["total_size"]) == (n + 400, runs.size_text(n + 400))  # and a sheet and a plate
 
 
+def test_a_small_file_outside_the_project_does_not_read_as_empty(rw):
+    out = touch(rw.projects.parent / "elsewhere/hall.png", b"x" * 200)
+    f = rw.p / "production.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["bible"]["locations"]["Hall"]["plate"] = str(out)
+    f.write_text(json.dumps(d), encoding="utf-8")
+    r = rw.mgr.review_prepare("proj", "take:j_a/1")
+    assert [x["size"] for x in r["files"]] == ["200 bytes", "200 bytes", "under 0.1 MB"]
+
+
 def test_paid_sizes_never_round_to_zero(desk):
     f = desk.mgr.check_facts("alpha", "j_a")
     assert (f["upload_bytes"], f["upload_size"], f["uploads"][0]["size"]) == (200, "200 bytes", "200 bytes")
