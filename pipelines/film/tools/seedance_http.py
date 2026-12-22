@@ -552,15 +552,18 @@ def send(route, job_dir, args, job, inp, prompt, media, read, rq, s, key):
             r = store.ask(job_dir, route.name, f"{inp['duration']} s at {inp['resolution']}", ctx["usd"], kept)
             try:
                 extra = route.submit(rq, s, key, body, job)  # exactly once; exits on any doubt, never retries
-            except NotMade:
-                store.refuse(r)
-                raise
+            except NotMade as e:
+                left = unwritten(lambda: store.refuse(r))
+                raise NotMade(f"{e}\n  note: the record of take {r.take} could not be removed ({left})") if left else e
             except NoAnswer as e:
-                store.lose(r, e.pid)
-                raise
+                left = unwritten(lambda: store.lose(r, e.pid))
+                raise NoAnswer(f"{e}\n  note: its id {e.pid} could not be written to take {r.take} ({left})") if left else e
             pid, lint_kept = store.id_of(extra), {"prompt_lint": prompt_lint} if prompt_lint else {}
-            print(f"  request {pid} submitted -> take_{r.take}.json (resume with --resume {pid})", flush=True)
-            r = store.answer(r, pid, {**extra, **lint_kept})  # the id first, before anything else
+            try:
+                r = store.answer(r, pid, {**extra, **lint_kept})  # the id first, before anything else
+            finally:  # into the run's log whatever became of the record; an output that is closed costs neither
+                with contextlib.suppress(OSError, ValueError):
+                    print(f"  request {pid} submitted -> take_{r.take}.json (resume with --resume {pid})", flush=True)
         return store.keep(r, {
             "inputs": {k: v for k, v in body.items() if k != "prompt"},
             "local_files": {os.path.relpath(origin[Path(k)], job_dir).replace("\\", "/"): v for k, v in urls.items()},
@@ -568,6 +571,14 @@ def send(route, job_dir, args, job, inp, prompt, media, read, rq, s, key):
             "sent_prompt_sha256": hashlib.sha256(ctx["text"].encode("utf-8")).hexdigest(),
             "prompt_words": len(ctx["text"].split()), "prompt_chars": len(ctx["text"]),
             "quote": q, **({"prepared": prep} if prep else {})})
+
+
+def unwritten(step):
+    """Why a step after the provider's word could not be written, or None: it never hides that word."""
+    try:
+        step()
+    except Exception as e:
+        return str(e) if isinstance(e, base.UserError) else type(e).__name__
 
 
 @contextlib.contextmanager

@@ -291,6 +291,16 @@ def _elsewhere(world: Path | None) -> dict | None:
         return None
 
 
+def _once(rows: list[PaidRequest]) -> list[PaidRequest]:
+    """`rows` without a record that another one of the same asking replaced: an answer that found its file held went under
+    the next number (_go_on), and the file it left still says that nobody answered."""
+    best: dict[str, PaidRequest] = {}
+    for r in rows:
+        if key := _word(r.asked.get("id")):
+            best[key] = max(best.get(key, r), r, key=lambda x: (bool(x.id), bool(x.seen_id), x.take))
+    return [r for r in rows if best.get(_word(r.asked.get("id")) or "", r) is r]
+
+
 def of_job(folder: Path, known: Ledgered | None = None, away: dict | None = None, waits: bool | None = None) -> list[PaidRequest]:
     """The records of a job's folder, by number. known, away: when the caller has them (ledgered, elsewhere). waits: whether
     a run of the job waits for an answer, when the caller knows it: it holds the send lock."""
@@ -301,7 +311,7 @@ def of_job(folder: Path, known: Ledgered | None = None, away: dict | None = None
     world = base.world_of(folder)
     known = _look_up(world) if known is None else known
     away = _elsewhere(world) if away is None else away
-    out = [_read(folder, n, known, away) for n in ns]
+    out = _once([_read(folder, n, known, away) for n in ns])
     last = next((i for i in range(len(out) - 1, -1, -1) if out[i].open), None)  # a run numbers its take after every other
     if last is not None and (sending(folder) if waits is None else waits):
         out[last] = replace(out[last], state=ASKED)

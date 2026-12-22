@@ -641,6 +641,32 @@ def test_a_route_that_is_no_text_is_refused_in_plain_words(live, route):
     assert live.go().startswith("NOT READY: the job.json does not name its route in words")
 
 
+def test_the_id_survives_a_closed_output_and_a_record_that_cannot_be_written(live, monkeypatch, capsys):
+    real = print
+
+    def closed(*a, **k):
+        if a and "submitted ->" in str(a[0]):
+            raise BrokenPipeError
+        real(*a, **k)
+    monkeypatch.setattr(live.mod, "print", closed, raising=False)
+    assert live.go("--go") == "" and json.loads((live.jd / "take_1.json").read_text(encoding="utf-8"))["prediction_id"] == "r1"
+    monkeypatch.setattr(live.mod, "print", real)
+    monkeypatch.setattr(live.mod.store, "answer", lambda *a: (_ for _ in ()).throw(OSError("full")))
+    with pytest.raises(OSError):
+        live.go("--go")
+    assert "request r2 submitted -> take_2.json (resume with --resume r2)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer, step, said", [
+    (Answer({"detail": "no such size"}, status=422), "refuse", ["no such size", "could not be removed"]),
+    (Answer({"request_id": "seen-1"}, status=502), "lose", ["submit outcome unknown", "seen-1 could not be written"])])
+def test_what_the_provider_said_is_never_hidden_by_a_record_that_cannot_be_written(live, monkeypatch, answer, step, said):
+    live.net.answer = answer
+    monkeypatch.setattr(live.mod.store, step, lambda *a: (_ for _ in ()).throw(live.mod.store.StepRefused("held")))
+    ended = live.go("--go")
+    assert all(x in ended for x in said) and ended.endswith("(held)")
+
+
 def test_a_request_the_provider_refused_was_not_made_and_leaves_nothing_open(live):
     live.net.answer = Answer({"detail": "no such picture"}, status=422)
     assert live.go("--go", live.confirmed()).startswith("submit refused: HTTP 422")

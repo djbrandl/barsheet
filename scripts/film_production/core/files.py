@@ -1,6 +1,7 @@
 """A file written whole or not at all."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -14,10 +15,9 @@ def as_json(x) -> bytes:
 
 
 def swap_in(f: Path, data: bytes, was: bytes | None | bool = False, wait_s: float = 10.0) -> bool:
-    """`data` as the file `f`: written beside it, then swapped, so whatever is killed leaves the old file or the new one.
+    """`data` as the file `f`: written beside it, then swapped, so whatever is killed, the power included, leaves the old file or the new one.
     was: write only while `f` still holds these bytes (None: while it is not there); False is the answer when it does not."""
     tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
-    tmp.write_bytes(data)
 
     def swap() -> bool:
         if was is not False:
@@ -30,9 +30,14 @@ def swap_in(f: Path, data: bytes, was: bytes | None | bool = False, wait_s: floa
         os.replace(tmp, f)
         return True
     try:
+        with tmp.open("wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
         return base.retry(swap, wait_s)
     finally:
-        tmp.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # a file left over is no failure of the write
+            tmp.unlink(missing_ok=True)
 
 
 def place(part: Path, to: Path) -> None:

@@ -3,6 +3,7 @@ said when a record cannot be read. No network, no runner."""
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts" / "film_production"))
 import fp  # noqa: E402
-from film_production.core import base, requests_store as store  # noqa: E402
+from film_production.core import base, files, requests_store as store  # noqa: E402
 
 STATES = [store.NOTHING, store.ASKED, store.UNCLEAR, store.ANSWERED, store.FETCHED, store.FAILED, store.REGISTERED,
           store.NOT_MADE, store.HELD, store.WHOSE, store.DAMAGED, store.OTHER]
@@ -195,6 +196,36 @@ def test_an_answer_is_kept_whatever_became_of_its_file(jd, lock, how, take):
     assert (r.take, r.state) == (take, store.ANSWERED)
     kept = json.loads((jd / f"take_{take}.json").read_text(encoding="utf-8"))
     assert (kept["prediction_id"], kept["price_estimate_usd"], kept["sent"]) == ("req-1", 2.5, {"grade": "draft"})
+
+
+@pytest.mark.parametrize("seen", [None, "req-1"])
+def test_one_asking_in_two_files_is_one_request(world, jd, lock, seen):
+    """The answer found its file held and went under the next number; later the first file opens again."""
+    lock.acquire(0)
+    r = store.ask(jd, "fal-seedance", "5 s", 2.5, None)
+    good = r.file.read_bytes()
+    r.file.unlink()
+    r.file.mkdir()
+    r = store.lose(r, seen) if seen else store.answer(r, "req-1", {})
+    assert r.take == 2
+    lock.release()
+    (jd / "take_1.json").rmdir()
+    touch(jd / "take_1.json", good)
+    assert [x.take for x in store.of_job(jd)] == [2] and store.next_take(jd) == 3
+    [row] = fp.off_ledger(fp.Ledger(str(world)).load())
+    assert (row["take"], row["usd"]) == (2, 2.5)
+    if seen:  # still open, once: closing the one that stands closes the asking
+        assert [x.take for x in store.open_of(jd)] == [2]
+        assert store.clear(jd, 2).state == store.NOT_MADE
+    assert store.open_of(jd) == []
+
+
+def test_a_write_reaches_the_disk_and_a_leftover_is_no_failure(tmp_path, monkeypatch):
+    f, synced, real = tmp_path / "a.json", [], os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(f.exists()), real(fd)))
+    monkeypatch.setattr(Path, "unlink", lambda *a, **k: (_ for _ in ()).throw(PermissionError()))
+    assert files.swap_in(f, b"one") and f.read_bytes() == b"one" and synced == [False]
+    assert files.swap_in(f, b"two", b"other") is False and f.read_bytes() == b"one"
 
 
 def test_it_all_works_while_the_ledger_does_not_read(world, jd, lock):
