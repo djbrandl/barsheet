@@ -132,6 +132,7 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
   until filled) and it stays draft: tested or locked is refused ("rNNN has no file yet. Fill it first.") until filled.
   `route.stills` is `krea2` or `nano-banana-3` (`fp.STILLS_ROUTES`); Nano Banana 3 is made by hand in
   Google's own app: barsheet keeps the prompt and the references to attach and takes the file back with `fill`.
+- **A Krea 2 prompt has nine fields** (`krea_prompt.py`): `prompt_fields` beside the `prompt` they join to, which is what is sent.
 - **What made a picture** is `made_with` on its library entry, written by the run that made it (`still_run.py`, started by
   the director); a picture registered as a file has none. `fp ref another` and `fp ref same-look` read it. A wanted
   picture's recipe comes from `looks.resolve`: its own `look`, else the recipe of the picture it is `like` when that was

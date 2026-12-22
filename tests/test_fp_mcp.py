@@ -385,13 +385,17 @@ def test_a_turn_runs_the_reshapes_commands(world):
                   "--prompt", "a long hall at dusk"],
                  ["ref", "alpha", "fill", "r001", "refs/stray.png", "--surface", "Google's app", "--uses", "2"],
                  ["ref", "alpha", "state", "r001", "tested", "--evidence", "j_a/1"],
+                 ["ref", "alpha", "want", "--kind", "image", "--about", "the hall", "--route", "krea2"],
+                 ["ref", "alpha", "set", "r002", "--fields", json.dumps({"camera": "Eye level, wide shot: a hall.", "light": "a lamp"})],
+                 ["ref", "alpha", "check", "r002"],
                  ["ready", "alpha"]):
         text, err = call(cfg, "fp", args)
         assert not err, (args, text)
     led = json.loads((alpha / "production.json").read_text(encoding="utf-8"))
     assert [f["title"] for f in led["films"]][-1] == "The Second Film"
     assert fp.state_of(led["bible"]["cast"]["Zed"]) == "tested" and fp.state_of(led["locks"][0]) == "tested"
-    (r1,) = fp.library_of(led)
+    r1, r2 = fp.library_of(led)
+    assert r2["prompt"] == "Eye level, wide shot: a hall. a lamp."
     assert (r1["path"], r1.get("route"), fp.state_of(r1)) == ("refs/stray.png", "nano-banana-3", "tested")
     said = refused(cfg, "fp", ["take", "alpha", "j_a", "2", "reject", "--symptom", "identity"])  # a verdict
     assert said.startswith("That is the director's to do on the desk: recording a take's verdict.")

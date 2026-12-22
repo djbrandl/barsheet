@@ -79,6 +79,8 @@ fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [
     # a wanted entry rNNN, no file yet, state draft; no job sends it until filled; `ref state` to tested or locked
     #   is refused until filled: "rNNN has no file yet. Fill it first." + fp ref <p> fill rNNN FILE
 fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wanted entry, of its kind; clears wanted
+fp ref <p> set <rNNN> --fields '{"camera": "...", "light": "..."}'   # a Krea 2 prompt as its nine fields, joined into `prompt` in this order:
+    #   camera head hair skin clothing arms background light capture; a field not named stays; not with --prompt
 fp ref <p> set <rNNN> [add's flags; "" clears] | state <rNNN> draft|tested|locked [--evidence E] [--note T]
 fp ref <p> another <rNNN> | same-look <rNNN> --about T [want's flags]   # a wanted picture like one that is there: its words
     #   and look, or its look alone; `python scripts/film_production/still_run.py <p> <rNNN>` shows what making it here would send
