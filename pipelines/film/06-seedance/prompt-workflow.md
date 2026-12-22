@@ -35,7 +35,7 @@ add the bracket form as a second binding in the definitions block, in the entry'
 (`- `image_1` ([Image1]) — Name: ...`), never anywhere else. The lint accepts it there and nowhere else.
 
 ## Output contract
-1. `projects/<p>/jobs/<jid>/prompt.txt`, with the word count (record only) and the lint result.
+1. `projects/<p>/jobs/<jid>/prompt.txt` (a desk turn writes no file: `fp art <p> <jid> prompt add -` with the words as the call's `text`), with the word count (record only) and the lint result.
 2. The job inputs. **fal:** `prompt`, `task` "reference", `image_urls`, `video_urls`, `audio_urls`, `resolution`,
    `duration`, `aspect_ratio`, `generate_audio`. **Replicate:** `reference_images`, `reference_videos`,
    `reference_audios`, `duration`, `resolution`, `aspect_ratio`, `generate_audio`, `seed`. In `job.json` these are the

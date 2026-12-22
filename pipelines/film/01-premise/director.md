@@ -63,13 +63,14 @@ never edited once registered: stage 1 writes `beats_vNNN.md`; stage 2 writes a s
 
 **GATE 1 — the director approves the beats list before any shot is designed. Nothing is drawn, built or rendered before.**
 Write the header (without `Track:`), `## Structure` and `## Beats` to `beats_vNNN.md`; run `beats_check.py --beats-only`
-on it; show the Purpose card, the structure and the beats.
+on it; show the Purpose card, the structure and the beats. A desk turn writes no file for it: `beats_check` with `-` and the
+words as the call's `text`, then `fp art <p> <sid> beats add -` with the same `text`; fp names and writes the file.
 
 ## Stage 2 — Director's Plan
 Write a **separate** `plan_vNNN.md`. It copies the approved header, `## Structure` and `## Beats` verbatim, so
 `beats_check.py` runs on the plan file alone, and adds `Track:` and the stage 2 sections. The registered
 `beats_vNNN.md` is never edited. To change a beat, write the next `beats_vNNN.md`, get it approved, then write a new
-plan version that copies it.
+plan version that copies it. In a desk turn both go with the call, as in stage 1: `fp plan <p> <sid> add -` for the plan.
 
 Design each shot from its beats. Never lay shots over a finished performance.
 4. **Track** — `Track: full` (plan -> inspiration images -> pre-vis -> blockout) is the default. `Track: quick`

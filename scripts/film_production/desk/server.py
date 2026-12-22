@@ -3318,31 +3318,34 @@ class App:
 
     def text_new(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """Write the next version of a text kind where folder-layout.md puts it (never over a file: a temp file beside
-        it, hard-linked into place), then register it pending; a refusal by fp removes the file just written."""
+        it, hard-linked into place), then register it pending; a refusal by fp removes the file just written. A file left at
+        the next number is passed by, as fp does with words given to it (fp._register)."""
         kind, scope = v["kind"], v["scope"]
         kind_type, owner, sl = self.text_slot(name, L, kind, scope)
         if kind == "plan" and v.get("parent"):
             raise bad("parent does not apply to a plan")
         n = fp.next_vnum(sl)
-        rel = text_path(kind, owner, n, kind_type == "film")
-        dest = resolve_inside(base, rel)
-        if dest is None:
-            raise bad("that version would be written outside the project")
-        exists = HttpError(409, f"{rel} already exists: the desk never writes over a file; register it or move it first")
-        if os.path.lexists(dest):
-            raise exists
         tmp = None
         try:
+            while os.path.lexists(base / (rel := text_path(kind, owner, n, kind_type == "film"))):
+                n += 1
+            dest = resolve_inside(base, rel)
+            if dest is None:
+                raise bad("that version would be written outside the project")
             dest.parent.mkdir(parents=True, exist_ok=True)
             if not self.stays_inside(dest.parent, base):
                 raise OSError(f"{dest.parent.name} is not a plain folder of this project")
             tmp = dest.parent / f".desk-{uuid.uuid4().hex}.tmp"
             tmp.write_bytes(v["text"].encode("utf-8"))
-            os.link(tmp, dest)  # fails when the name was taken meanwhile: never a replace
-        except FileExistsError:
-            raise exists
+            while True:
+                try:
+                    os.link(tmp, dest)  # fails when the name was taken meanwhile: never a replace
+                    break
+                except FileExistsError:
+                    n += 1
+                    dest = dest.with_name(Path(text_path(kind, owner, n, kind_type == "film")).name)
         except OSError:
-            log.exception("could not write %s", rel)
+            log.exception("could not write a new %s", kind)
             raise HttpError(500, GENERIC)
         finally:
             if tmp is not None:
@@ -3357,7 +3360,7 @@ class App:
             try:
                 dest.unlink()
             except OSError:
-                log.exception("could not remove %s after the refusal", rel)
+                log.exception("could not remove %s after the refusal", dest.name)
             raise
 
     def version_text(self, base: Path, entry: dict | None) -> str:

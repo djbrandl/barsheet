@@ -2861,10 +2861,44 @@ def test_text_new_writes_each_kind_beside_its_versions_and_never_over_a_file(pde
     assert not (beta / "scenes/s01/beats_v003.md").exists()
     assert [p.name for p in (beta / "scenes/s01").iterdir() if p.name.startswith(".")] == []   # no temp file left
     touch(beta / "scenes/s01/beats_v003.md", "the director's own file\n")
-    status, body = put(d, {"op": "text.new", "scope": "s01", "kind": "beats", "text": "mine"})
-    assert status == 409 and "beats_v003.md already exists" in body["error"]
+    out = ok(d, {"op": "text.new", "scope": "s01", "kind": "beats", "text": "mine"})
+    assert fields(out)["beats"][1] == "v3 (4 characters)"
+    assert d.ledger("beta")["scenes"][0]["artifacts"]["beats"]["versions"][-1]["path"] == "scenes/s01/beats_v004.md"
     assert (beta / "scenes/s01/beats_v003.md").read_text(encoding="utf-8") == "the director's own file\n"
-    assert len(d.ledger("beta")["scenes"][0]["artifacts"]["beats"]["versions"]) == 2
+
+
+def test_a_new_version_passes_by_a_file_left_at_its_number(pdesk, monkeypatch):
+    """Every text the page saves, and the beats list a strike writes; a file that comes at the last moment too."""
+    d = pdesk
+    beta = d.projects / "beta"
+    left = {("project", "story"): "story/story_v001.md", ("film:f01", "script"): "story/f01/script_v001.md",
+            ("project", "song"): "story/song_v001.md", ("s01", "beats"): "scenes/s01/beats_v002.md",
+            ("s01", "plan"): "scenes/s01/plan_v002.md", ("j_b", "prompt"): "jobs/j_b/prompt_v2.txt"}
+    mine = "1. A door. [added]\n2. A knock.\n"
+    for path in left.values():
+        touch(beta / path, "left\n")
+    for scope, kind in left:
+        ok(d, {"op": "text.new", "scope": scope, "kind": kind, "text": BETA_PLAN if kind == "plan" else mine})
+    paths = {e["path"] for _, sl in fp.slots_of(d.ledger("beta")) for e in sl["versions"]}
+    assert {"story/story_v002.md", "story/f01/script_v002.md", "story/song_v002.md", "scenes/s01/beats_v003.md",
+            "scenes/s01/plan_v003.md", "jobs/j_b/prompt_v3.txt"} <= paths and not paths & set(left.values())
+    touch(beta / "scenes/s01/beats_v004.md", "left\n")
+    entry = d.ledger("beta")["scenes"][0]["artifacts"]["beats"]["versions"][-1]
+    ok(d, {"op": "text.settle", "scope": "s01", "kind": "beats", "v": entry["v"], "strike": [1],
+           "base": fp.words_mark(beta, entry)})
+    assert (beta / "scenes/s01/beats_v005.md").read_text(encoding="utf-8") == "1. A knock.\n"
+    real, came = os.link, []
+
+    def link(src, dst):
+        if not came:
+            came.append(touch(Path(dst), "came\n"))
+        real(src, dst)
+    monkeypatch.setattr(server.os, "link", link)
+    ok(d, {"op": "text.new", "scope": "project", "kind": "song", "text": "Last.\n"})
+    assert came[0].name == "song_v003.md" and (beta / "story/song_v004.md").read_text(encoding="utf-8") == "Last.\n"
+    for path in [*left.values(), "scenes/s01/beats_v004.md"]:
+        assert (beta / path).read_text(encoding="utf-8") == "left\n"
+    assert came[0].read_text(encoding="utf-8") == "came\n" and not list(beta.rglob(".desk-*"))
 
 
 def test_the_story_and_job_reads(pdesk):
@@ -4552,6 +4586,10 @@ def test_every_place_that_tells_a_turn_how_to_write_a_text_says_the_same(pdesk, 
         text = f.read_text(encoding="utf-8")
         assert not re.search(r"(?:story|script|song|beats|prompt|plan <p> <sid>) add (?!-)\S", text), f.name
         assert not re.search(r"beats_check\.py [^`]*<the file>", text), f.name
+    for name in ("01-premise/story.md", "01-premise/stage.md", "01-premise/director.md", "06-seedance/stage.md",
+                 "06-seedance/prompt-workflow.md"):  # where a stage says to write a text's file, it says how a turn does it
+        text = " ".join((REPO / "pipelines/film" / name).read_text(encoding="utf-8").split())
+        assert re.search(r"desk turn[^.]{0,80}`-`|desk turn writes no file[^.]{0,160} add -`|desk turn[^.]{0,80}with `-`", text), name
 
 
 def fp_mcp_docs():
