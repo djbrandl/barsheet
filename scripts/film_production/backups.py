@@ -6,10 +6,10 @@ inside the world (pipelines/film/rules.md):
 
   removed/<when>_<change>/    one per save that took something out: removed.json (when, who, what, its files),
                               production.json as it was before, files/ with the files the removal deletes; for an edit in
-                              place ("edit": true) only the file as it was. Emptied after a time the world sets (empty)
+                              place ("edit": true) only the file as it was. Emptied after a time the world sets (take)
   archives/<world>_<when>.zip the world's whole folder under its name, and MANIFEST beside it
 
-keep, kept, empty and drop are the store of removed things; an archive is never emptied. A removal that leaves its files on disk copies the ledger and names
+keep, kept, due, take, give_back and drop are the store of removed things; an archive is never emptied. A removal that leaves its files on disk copies the ledger and names
 the files; one that deletes files says so (Ledger.save(deletes=...)) and they are copied first."""
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from pathlib import Path
 PLACE = "backups"
 MANIFEST = "barsheet_archive.json"
 FACTS = "removed.json"
+OURS = re.compile(r"\d{4}-\d\d-\d\d_\d{6}_\d{5,}(-\d+)?")  # the folder of one save's copies, as keep() names it
 LEDGER = "production.json"
 PART = ".part-"  # a copy being written; it gets its name when it is whole
 OPENING = ".opening-"  # the same for an archive being unpacked beside the worlds
@@ -173,28 +174,46 @@ def kept(world: Path) -> list[dict]:
     return out
 
 
-def goes(name: str, days: int) -> datetime | None:
-    """When a kept folder is emptied, by the date in its name; None for a name that has none."""
+def goes(name: str, days: int, since: str | None = None) -> datetime | None:
+    """When a kept folder is emptied: `days` after the date in its name, or after `since` (UTC, when the world last changed
+    its keep time) when that is later, so a shorter time takes nothing at once. None for a name keep() did not give."""
+    if not OURS.fullmatch(name):
+        return None
     try:
-        return datetime.strptime(name[:17], "%Y-%m-%d_%H%M%S") + timedelta(days=days)
-    except ValueError:
+        made = datetime.strptime(name[:17], "%Y-%m-%d_%H%M%S")
+        if since:
+            made = max(made, datetime.fromisoformat(since.replace("Z", "+00:00")).astimezone().replace(tzinfo=None))
+        return made + timedelta(days=days)
+    except (ValueError, TypeError, AttributeError, OverflowError):
         return None
 
 
-def empty(world: Path, days: int) -> None:
-    """Delete what was kept before a removal or an edit more than `days` days ago. Never an archive. What cannot be
-    deleted now is left for the next time."""
-    folder = home(world) / "removed"
-    for d in list(folder.iterdir()) if folder.is_dir() else ():
-        when = goes(d.name, days)
-        if when is None or datetime.now() <= when:
-            continue
-        gone = folder / f"{PART}{uuid.uuid4().hex}"  # no longer listed, also when deleting it is cut short
+def due(world: Path, days: int, since: str | None = None) -> list[dict]:
+    """The rows of kept() whose copy was made more than `days` days ago (goes), oldest first. Never an archive."""
+    now = datetime.now()
+    return [r for r in reversed(kept(world)) if (when := goes(r["id"], days, since)) and when < now]
+
+
+def take(world: Path, days: int, since: str | None = None) -> list[tuple[dict, Path, Path]]:
+    """Set aside what is due, so it is listed no more: [(its row, where it was, where it is)], for the caller to drop or
+    to give back. What cannot be moved now is left for the next time."""
+    folder, out = home(world) / "removed", []
+    for r in due(world, days, since):
+        d, gone = folder / r["id"], folder / f"{PART}{uuid.uuid4().hex}"
         try:
             os.rename(d, gone)
         except OSError:
             continue
-        drop(gone)
+        out.append((r, d, gone))
+    return out
+
+
+def give_back(taken: list[tuple[dict, Path, Path]]) -> None:
+    for _, d, gone in taken:
+        try:
+            os.rename(gone, d)
+        except OSError:
+            continue
 
 
 def drop(folder: Path) -> None:

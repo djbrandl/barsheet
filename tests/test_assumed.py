@@ -55,7 +55,12 @@ def test_the_added_lines_and_the_questions_are_found_whole():
     ("7. **Open questions**:\n   - Who?\n8. More.\n", ["Who?"]),
     ("### Open question\nWho sent the dog?\n### Cast\nAnn\n", ["Who sent the dog?"]),
     ("## Open questions\n\nNone.\n", []), ("Open questions: none yet\n", []), ("Open questions:\n", []),
-    ("## Open questions\n- Who? [left open]\n", [])])
+    ("## Open questions\n- Who? [left open]\n", []),
+    ("## Open questions\n\nThese are yours to settle.\n\n- Who?\n- Why?\n\nNothing else is open.\n", ["Who?", "Why?"]),
+    ("## Open questions\n\nThe boat is hired for one night only.\nWho pays for it?\nWhen?\n\nIs it winter?\n",
+     ["The boat is hired for one night only. Who pays for it?", "When?", "Is it winter?"]),
+    ("Open questions:\nWho owns the boat?\nIs Mara alive?\nLength: 30 s\n", ["Who owns the boat?", "Is Mara alive?"]),
+    ("## Open questions\n\nNone.\n\nLength: 30 s\n", [])])
 def test_open_questions_in_the_ways_they_are_written(text, said):
     assert [x["text"] for x in assumed.find(text)] == said
 
@@ -69,6 +74,7 @@ Logline: a door keeper lets nobody in.
 ## Outline
 
 1. The empty hall, one lamp.
+   - his shadow first
 2. Morning.
 
 ## Open questions
@@ -80,16 +86,29 @@ Logline: a door keeper lets nobody in.
     assert [x[0] for x in found(rest)] == [8, 9, 16, 17] and rest.replace("in.\n", "in. [added]\n", 1) == STORY
 
 
+def test_a_paragraph_wrapped_before_a_capital_is_one_and_lines_of_their_own_are_not():
+    text = ("The keeper climbs the long stair of the lighthouse with old\nMara behind him, and neither of them speaks. [added]\n\n"
+            "Bronson waits by the door for the dog to come back home.\nMara lights the second lamp at the head of the stair. [added]\n"
+            "Place: the hall\nCast: Mara [added]\n")
+    assert found(text) == [
+        (1, "added", "The keeper climbs the long stair of the lighthouse with old Mara behind him, and neither of them speaks.", 0),
+        (5, "added", "Mara lights the second lamp at the head of the stair.", 0), (7, "added", "Cast: Mara", 0)]
+    assert assumed.settle(text, "script", set(), {1}).startswith("\nBronson waits")
+
+
 def test_a_question_on_its_labels_line_leaves_the_label():
     text = "7. **Open questions**: Who sent the dog?\n"
     out = assumed.settle(text, "story", set(), {1})
     assert out == "7. **Open questions**: none\n" and assumed.find(out) == []
 
 
-def test_a_struck_scene_takes_its_lines_and_no_other_scenes_id():
+def test_a_strike_takes_its_own_line_and_nothing_under_it():
     text = "## s01 The hall\nPurpose: x\n\n## s02 The dog [added]\nPurpose: y\n\nHe barks. [added]\n\n## s03 Morning\nPurpose: z\n"
     assert found(text) == [(4, "added", "s02 The dog", 2), (7, "added", "He barks.", 0)]
-    assert assumed.settle(text, "script", {7}, {4}) == "## s01 The hall\nPurpose: x\n\n## s03 Morning\nPurpose: z\n"
+    assert assumed.settle(text, "script", {7}, {4}) == text.replace("## s02 The dog [added]\n", "").replace(" [added]", "")
+    assert assumed.settle(text, "script", set(), {4, 7}) == "## s01 The hall\nPurpose: x\n\nPurpose: y\n\n## s03 Morning\nPurpose: z\n"
+    assert assumed.settle("1. A knock. [added]\n   - twice\n   - the bell [added]\n2. Morning.\n", "story", {3}, {1}) == (
+        "   - twice\n   - the bell\n1. Morning.\n")  # an accepted line and an unmarked one stay when the one above goes
     assert assumed.settle(text, "script", {4}, {7}) == text.replace("\n\nHe barks. [added]", "").replace(" [added]", "")
 
 

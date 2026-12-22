@@ -53,7 +53,8 @@ function undoPreview(ctx, p, { onDone, onFail, cancel }) {
 /** The More entry that undoes the last change of one item (its thread key). */
 export const undoItem = (ctx, key, label) => ["Undo the last change", () => openUndo(ctx, { item: key, label })];
 
-/** Undo one change in a dialog that first shows what goes back: change `n`, or the last of `item`. */
+/** Undo one change in a dialog that first shows what goes back: change `n`, or the last of `item`. When the last one stays
+    on record (a spend, a run), it is the newest one that can be undone, and the one passed over is named. */
 export async function openUndo(ctx, { n = "last", item, label }) {
   const body = h("div", { class: "act-list" }, spinner());
   let closed = false;
@@ -70,6 +71,7 @@ export async function openUndo(ctx, { n = "last", item, label }) {
   const list = button("Open Activity", { small: true, onClick: () => { m.close(); openActivity(ctx, item, label); } });
   const place = h("div", {});
   add(clear(body),
+    p.passed ? h("p", { class: "small muted" }, `Passed over, change ${p.passed.n} (${p.passed.events.join("; ")}): ${p.passed.why}`) : null,
     p.at ? h("div", { class: "row wrap" }, h("strong", {}, WHO[p.by] || "Not recorded"), h("span", { class: "small muted" }, fmt.datetime(p.at))) : null,
     (p.events || []).map((e) => h("div", { class: "act-said" }, e)),
     place);

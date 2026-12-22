@@ -1,11 +1,11 @@
 """What a first draft assumed: the lines it marked [added] and the questions it left open, each to accept or strike.
 Pure: it reads no file and no ledger. The marks are the first-draft routines' own (pipelines/film/01-premise/story.md).
 
-find(text) -> [{"line", "is": added | question, "text", "under"}]: line is the item's first line (from 1), under
-how many more lines a strike takes with it (a scene's lines, a list item's own list).
+find(text) -> [{"line", "is": added | question, "text", "under"}]: line is the item's first line (from 1), text all that
+a strike takes, under how many lines stand under it and stay when it goes (a scene's lines, a list item's own list).
 settle(text, kind, accept, strike) -> the text with those items settled, or a ValueError with a plain sentence. An
-accepted line loses its mark; an accepted question stays and is marked [left open]; a struck one goes, and the list it
-was in is numbered again. In a beats list the count and the structure's beat numbers follow."""
+accepted line loses its mark; an accepted question stays and is marked [left open]; a struck one goes, alone, and the
+list it was in is numbered again. In a beats list the count and the structure's beat numbers follow."""
 from __future__ import annotations
 
 import re
@@ -16,6 +16,10 @@ HEADING = re.compile(r"^(#{1,6})\s+\S")
 ITEM = re.compile(r"^(\s*)(?:[-*+]|(\d+)([.)]))\s+(?=\S)")
 QUESTIONS = re.compile(r"^\W*open questions?\b\W*", re.I)
 LABEL = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?\*\*[^*]+\*\*")
+NAMED = re.compile(r"^\s*(?:\*\*)?[^\W\d_][\w .'()-]{0,40}:(?:\*\*)?(?:\s|$)")  # Place: the hall; MARA: Who is it?
+SAID = re.compile(r"[.!?:;][\"'\u2019\u201d)\]*_]*\s*$|\]\s*$")  # a line that ends what it says, or ends in a mark
+ASKS = re.compile(r"\?\W*$")
+WRAP = 50  # the least width a paragraph is taken to be wrapped at
 NONE = re.compile(r"^\W*(?:none|nothing|n/?a|no open questions?)(?:\s+(?:yet|now|open|left))?\W*$", re.I)
 
 
@@ -32,17 +36,36 @@ class _Unit:
 
 def _units(lines: list[str]) -> list[_Unit]:
     out: list[_Unit] = []
+    asked = 0  # under the heading Open questions: its level
     for i, line in enumerate(lines):
         last = out[-1] if out else None
         if not line.strip():
             continue
-        carried = (last is not None and last.end == i and not last.level and not HEADING.match(line) and not ITEM.match(line)
-                   and (line.lstrip()[:1].islower() or (last.indent is not None and _indent(line) > last.indent)))
-        if carried:
+        head = HEADING.match(line)
+        if head and (not asked or len(head[1]) <= asked):
+            asked = len(head[1]) if QUESTIONS.match(line) else 0
+        joins = last is not None and last.end == i and not last.level and not head and not ITEM.match(line)
+        if joins and (line.lstrip()[:1].islower() or (last.indent is not None and _indent(line) > last.indent)
+                      or (not NAMED.match(line) and (_wrapped(lines, i) or (
+                          asked and last.indent is None and not ASKS.search(lines[i - 1]))))):
             last.end = i + 1
         else:
             out.append(_Unit(i, line))
     return out
+
+
+def _wrapped(lines: list[str], i: int) -> bool:
+    """Whether line i goes on with the sentence of the line before it: that one says nothing to its end, and is as wide as
+    its paragraph lets it be (the first word of line i did not fit)."""
+    if SAID.search(lines[i - 1]):
+        return False
+    first = last = i
+    while first and lines[first - 1].strip():
+        first -= 1
+    while last < len(lines) and lines[last].strip():
+        last += 1
+    width = max(len(MARK.sub("", x).rstrip()) for x in lines[first:last])  # a mark was put on after the wrapping
+    return width >= WRAP and len(lines[i - 1].rstrip()) + 1 + len(lines[i].split()[0]) > width
 
 
 def _indent(line: str) -> int:
@@ -51,7 +74,7 @@ def _indent(line: str) -> int:
 
 
 def _under(units: list[_Unit], k: int, lines: list[str]) -> int:
-    """The index after the last unit that belongs to unit k: a heading's section, a list item's own list."""
+    """The index after the last unit that stands under unit k: a heading's section, a list item's own list."""
     u, j = units[k], k + 1
     if u.level:
         while j < len(units) and not 0 < units[j].level <= u.level:
@@ -65,22 +88,33 @@ def _under(units: list[_Unit], k: int, lines: list[str]) -> int:
 def _questions(units: list[_Unit], lines: list[str]) -> tuple[set[int], set[int]]:
     """(the units that are open questions, those of them written on the label's own line)."""
     found, inline = set(), set()
+
+    def asks(x: _Unit) -> bool:
+        return bool(ASKS.search(MARK.sub("", lines[x.end - 1])))
+
+    def named(x: _Unit) -> bool:  # another field of the text (Length: 30 s), which no question is
+        return x.indent is None and bool(NAMED.match(lines[x.start])) and not asks(x)
+
     for k, u in enumerate(units):
         if not QUESTIONS.match(ITEM.sub("", lines[u.start]) if not u.level else lines[u.start]):
             continue
         if u.level:
-            found.update(range(k + 1, _under(units, k, lines)))
-            continue
-        rest = _words(lines, u, True)
-        if rest:
-            found.add(k)
-            inline.add(k)
-        for j in range(k + 1, len(units)):
-            x = units[j]
-            if x.level or LABEL.match(lines[x.start]) or (u.indent is not None and x.indent is not None and x.indent <= u.indent):
-                break
-            found.add(j)
-    return {k for k in found if not units[k].level}, inline
+            mine = [j for j in range(k + 1, _under(units, k, lines)) if not units[j].level and not named(units[j])]
+        else:
+            rest, mine = _words(lines, u, True), []
+            if rest:
+                found.add(k)
+                inline.add(k)
+            for j in range(k + 1, len(units)):
+                x = units[j]
+                if (x.level or LABEL.match(lines[x.start]) or named(x)
+                        or (u.indent is not None and x.indent is not None and x.indent <= u.indent)):
+                    break
+                mine.append(j)
+        # with a list its items are the questions, not the words around it; without one every paragraph is
+        listed = any(units[j].indent is not None for j in mine)
+        found.update(j for j in mine if not listed or units[j].indent is not None or asks(units[j]))
+    return found, inline
 
 
 def _words(lines: list[str], u: _Unit, inline: bool = False) -> str:
@@ -129,7 +163,7 @@ def settle(text: str, kind: str, accept: set[int], strike: set[int], beats_check
             out[u.start] = re.match(r"^(\s*(?:[-*+]\s+|\d+[.)]\s+)?\W*open questions?\b\W*)", lines[u.start], re.I)[1].rstrip() + " none"
             out[u.start + 1:u.end] = [None] * (u.end - u.start - 1)
             continue
-        gone.update(range(k, _under(units, k, lines)))
+        gone.add(k)
     for line in accept:
         k, what, _ = items[line]
         u = units[k]

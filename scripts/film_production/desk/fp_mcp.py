@@ -2,7 +2,8 @@
 
 A desk turn runs Claude Code in restricted mode with no code-running tool at all. Its only ways to change anything are
 the file edits its permission rules allow and the three tools here, each taking `args`: the command line exactly as
-the tool's own documentation gives it, after the program name.
+the tool's own documentation gives it, after the program name. fp takes `text` too, the words of an idea, a script or a
+song brief: a turn writes no file for one, fp puts the words into the version's own file (art ... add -, amend vN -).
 
   fp           scripts/film_production/fp.py <args>          (the ledger: status, notes, flags, versions, jobs, ...)
   learnings    scripts/film_production/learnings.py <args>   (the platform inbox: add, list; the platform turn also
@@ -56,7 +57,8 @@ PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 TIMEOUT_S = 120
 MAX_ARGS = 64
 MAX_ARG = 20_000
-MAX_OUT = 30_000  # holds one background at its longest (12000 characters), also as JSON with every character escaped
+MAX_OUT = 30_000  # holds one background at its longest (12000 characters), also as JSON with every character escaped,
+# and one part of a text (fp.SHOW_PART), so a text is never cut here
 GENERIC = "The tool could not do that. The desk's log has the reason."
 DIRECTOR = "That is the director's to do on the desk: {what}."
 PANEL_ENV = "FILM_DESK_PANEL"
@@ -76,7 +78,11 @@ TOOL_DOCS = {
            "Session notes: [\"session\", \"<project>\", \"list\"]; candidates, campaign and propose hand in what is drafted "
            "from them. "
            "Who changed what: [\"history\", \"<project>\", \"--item\", \"job:j1\"]. "
-           "An edit in place needs the base that [\"art\", \"<project>\", SCOPE, KIND, \"show\", \"vN\"] prints with the text. "
+           "An idea, a script or a song brief is never a file you write: give its whole words as `text` beside args. A new "
+           "version: [\"art\", \"<project>\", SCOPE, KIND, \"add\", \"-\", \"--note\", \"...\"], SCOPE film:<fid> with KIND story or "
+           "script, or project with song; fp names the file. The current one in place, when the director asks for that: read it with "
+           "[\"art\", \"<project>\", SCOPE, KIND, \"show\", \"vN\"], a long one part by part as each part says; the base comes with "
+           "the last part; then [\"art\", \"<project>\", SCOPE, KIND, \"amend\", \"vN\", \"-\", \"--base\", \"<base>\"]. "
            "Name the project by its name. Verdicts, changing a job's grade, the director's words, locking a cast member, "
            "place, library entry or lock, changing one that is locked, replacing the words or picture of a design "
            "marked as from a real game or world (--real, --real-refs) or writing a lock of one are the director's on "
@@ -171,6 +177,22 @@ def option_values(args: list[str]) -> list[str]:
     for a in args:
         out.append(a.split("=", 1)[1] if a.startswith("--") and "=" in a else a)
     return out
+
+
+def check_words(a, words) -> bytes | None:
+    """The `text` of a call as fp reads it: with an idea, a script or a song brief added or edited from `-`, never else."""
+    wants = a.cmd == "art" and fp.WORDS_FROM_CALL == (a.path if a.op == "add" else a.file if a.op == "amend" else None)
+    if words is None:
+        if wants:
+            raise Refused("give the words as `text`, beside args.")
+        return None
+    if not wants:
+        raise Refused("`text` goes with art SCOPE KIND add - and art SCOPE KIND amend vN - only.")
+    if not isinstance(words, str) or len(words) > fp.WORDS_MAX:
+        raise Refused(f"`text` is the words themselves, at most {fp.WORDS_MAX} characters.")
+    if any(unicodedata.category(c) in ("Cc", "Cs") and c not in "\n\t\r" for c in words):
+        raise Refused("`text` holds a control character.")
+    return words.replace("\r\n", "\n").encode("utf-8")
 
 
 def explicit(args: list[str], flag: str) -> bool:
@@ -280,8 +302,9 @@ def new_versions_only(cfg: Config, a, pdir: Path) -> None:
     raise Refused(f"this turn reads the ledger and registers its own new files, nothing else: {mine}.")
 
 
-def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
-    """The checked fp argument list (the project as its folder) and the project's name. Raises Refused."""
+def fp_argv(cfg: Config, args: list[str], words=None) -> tuple[list[str], str, bytes | None]:
+    """The checked fp argument list (the project as its folder), the project's name and the words for its standard
+    input. Raises Refused."""
     args = check_args(args)
     if args[0] in ("fp", "fp.py"):
         args = args[1:]
@@ -298,7 +321,7 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
     except SystemExit:
         raise Refused("fp did not accept those arguments.")
     if a.cmd == "symptoms":  # the symptom table: no project, nothing written
-        return list(args), ""
+        return list(args), "", check_words(a, words)
     name = a.project
     if len(args) < 2 or args[1] != name:
         raise Refused("give the project's name right after the command, e.g. status <project>.")
@@ -342,7 +365,7 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
     checked += [v for v in option_values(args[2:]) if looks_like_path(v) and v != background]
     for v in checked:
         check_path(cfg, v)
-    return [args[0], str(pdir), *args[2:]], name
+    return [args[0], str(pdir), *args[2:]], name, check_words(a, words)
 
 
 # --------------------------------------------------------------------------- learnings
@@ -420,23 +443,23 @@ def scrub(cfg: Config, text: str) -> str:
     return text
 
 
-def run(cfg: Config, script: str, argv: list[str], checks: bool = False) -> tuple[str, bool]:
-    """(text for the model, is_error). One process, an argument list, no shell. A nonzero exit is passed on only as
+def run(cfg: Config, script: str, argv: list[str], checks: bool = False, words: bytes | None = None) -> tuple[str, bool]:
+    """(text for the model, is_error). words: its standard input. One process, an argument list, no shell. A nonzero exit is passed on only as
     the program's own `error: ...` lines (or, for a checker, its exit 1 report); anything else is logged and generic."""
     env = {**os.environ, PANEL_ENV: "1", "PYTHONIOENCODING": "utf-8"}
     if cfg.inbox is not None:
         env[platform_learnings.ENV_FILE] = str(cfg.inbox)
     try:
         r = subprocess.run([cfg.python, str(FP_DIR / script), *argv], cwd=str(cfg.base), env=env,
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=cfg.timeout, shell=False)
+                           **({"stdin": subprocess.DEVNULL} if words is None else {"input": words}), capture_output=True,
+                           timeout=cfg.timeout, shell=False)
     except subprocess.TimeoutExpired:
         log.error("%s %s ran past %ss", script, argv[:2], cfg.timeout)
         return f"{script} ran past {int(cfg.timeout)} seconds and was stopped.", True
     except (OSError, subprocess.SubprocessError):
         log.exception("could not run %s", script)
         return GENERIC, True
-    out = r.stdout.decode("utf-8", "replace")
-    err = r.stderr.decode("utf-8", "replace")
+    out, err = (x.decode("utf-8", "replace").replace("\r\n", "\n") for x in (r.stdout, r.stderr))
     if CRASH.search(out) or CRASH.search(err):
         log.error("%s %s crashed (exit %s): %s", script, argv[:2], r.returncode, (err or out)[-1500:])
         return GENERIC, True
@@ -460,8 +483,8 @@ def call(cfg: Config, tool: str, arguments) -> tuple[str, bool]:
     args = arguments.get("args") if isinstance(arguments, dict) else None
     try:
         if tool == "fp":
-            argv, _ = fp_argv(cfg, args)
-            return run(cfg, "fp.py", argv)
+            argv, _, words = fp_argv(cfg, args, arguments.get("text") if isinstance(arguments, dict) else None)
+            return run(cfg, "fp.py", argv, words=words)
         if tool == "learnings":
             return run(cfg, "learnings.py", learnings_argv(cfg, args))
         if tool == "beats_check":
@@ -478,7 +501,10 @@ def tools_list() -> list[dict]:
     schema = {"type": "object", "additionalProperties": False, "required": ["args"],
               "properties": {"args": {"type": "array", "items": {"type": "string"},
                                       "description": "the command line after the program name, one item per word"}}}
-    return [{"name": name, "description": doc, "inputSchema": schema} for name, doc in TOOL_DOCS.items()]
+    text = {"type": "string", "description": "the whole words of an idea, a script or a song brief, where args hold -"}
+    return [{"name": name, "description": doc, "inputSchema": {
+        **schema, "properties": {**schema["properties"], "text": text}} if name == "fp" else schema}
+        for name, doc in TOOL_DOCS.items()]
 
 
 # --------------------------------------------------------------------------- the protocol

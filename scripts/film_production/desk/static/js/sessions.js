@@ -9,12 +9,12 @@ import { openProjectFacts } from "./forms.js";
 import { activityButton } from "./activity.js";
 import { draftButton } from "./routines.js";
 import { textRows } from "./compare.js";
+import { pickCard } from "./pickcard.js";
 import { stepHref } from "./nav.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const typed = new Map(); // world -> {title, text}: notes typed and not yet added, kept when the dialog is closed
-const unticked = new Map(); // "<world>/<notes>/<candidates>" -> Set(id): what the director took the tick from, kept while the page is open
 const SHOWN = 3; // sessions listed before "Show all"
 
 /** The body of the section: {el, reload}; it reads itself, so a long campaign file does not hold up the page. */
@@ -102,26 +102,19 @@ function found(ctx, s, reload) {
 
 /** What was found, all of it ticked: one Save makes what is ticked and leaves the rest out. */
 function waitingCard(ctx, s, wait, place, reload) {
-  const key = `${ctx().project}/${s.id}/${wait.map((x) => x.id).join()}`;
-  if (!unticked.has(key)) unticked.set(key, new Set());
-  const off = unticked.get(key);
   const films = wait.filter((x) => x.is === "film");
   const inFilm = (x) => films.find((f) => f.id === x.of);
-  const out = h("div", { class: "fm-out" });
-  const said = h("span", { class: "small muted", attrs: { role: "status" } });
-  const save = button("Save", { kind: "primary small", onClick: () => settle() });
   const words = (list) => [["film", "film"], ["scene", "scene"]].map(([is, one]) => [list.filter((x) => x.is === is).length, one])
     .filter(([n]) => n).map(([n, one]) => count(n, one)).join(" and ");
-  const paints = [];
-  const paint = () => {
-    for (const one of paints) one();
-    const on = wait.filter((x) => !off.has(x.id));
-    said.textContent = `${on.length ? `Makes ${words(on)}` : "Makes nothing"}${off.size ? `, leaves ${off.size} out` : ""}. One Undo takes it back.`;
-  };
+  const ticked = () => wait.filter((x) => !off.has(x.id));
+  const { picked: off, paints, paint, foot } = pickCard({ // it holds only what lost its tick
+    key: `${ctx().project}/${s.id}/${wait.map((x) => x.id).join()}`, none: true, save: settle,
+    tell: () => `${ticked().length ? `Makes ${words(ticked())}` : "Makes nothing"}${off.size ? `, leaves ${off.size} out` : ""}. One Undo takes it back.`,
+  });
   const row = (x) => {
     const box = h("input", { type: "checkbox", id: `ses-${s.id}-${x.id}` });
     box.addEventListener("change", () => {
-      const move = (id) => (box.checked ? off.delete(id) : off.add(id));
+      const move = (id) => (box.checked ? off.delete(id) : off.set(id, "strike"));
       move(x.id);
       for (const y of wait) if (y.of === x.id) move(y.id); // a film's scenes go with it,
       if (box.checked && inFilm(x)) off.delete(x.of); // and a scene brings its film
@@ -135,18 +128,16 @@ function waitingCard(ctx, s, wait, place, reload) {
     paints.push(() => { box.checked = !off.has(x.id); el.classList.toggle("off", off.has(x.id)); });
     return el;
   };
-  async function settle() {
-    save.disabled = true;
+  async function settle(out) {
     const c = ctx();
-    const on = wait.filter((x) => !off.has(x.id));
-    const res = await runOp(c.project, { op: "session.settle", id: s.id, accept: on.map((x) => x.id), strike: [...off] }, { host: out });
-    if (await finish(c, res, reload, on.length ? `Made: ${words(on)}.` : "Nothing was made.", out)) unticked.delete(key);
-    save.disabled = false;
+    const on = ticked();
+    const res = await runOp(c.project, { op: "session.settle", id: s.id, accept: on.map((x) => x.id), strike: [...off.keys()] }, { host: out });
+    return finish(c, res, reload, on.length ? `Made: ${words(on)}.` : "Nothing was made.", out);
   }
   const card = h("div", { class: "ses-found" },
     h("ul", { class: "ses-list" }, films.flatMap((f) => [row(f), ...wait.filter((x) => x.of === f.id).map(row)]),
       wait.filter((x) => x.is === "scene" && !inFilm(x)).map(row)),
-    h("div", { class: "row wrap" }, save, said), out);
+    foot);
   paint();
   return card;
 }

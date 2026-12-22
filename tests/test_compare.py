@@ -1,6 +1,8 @@
 """Tests for two versions of a text side by side: the lines (desk/compare.py) and the desk's GET .../compare."""
 from __future__ import annotations
 
+import time
+
 from test_film_desk import ok, pdesk, touch  # noqa: F401  (the desk's fixtures and builders)
 
 from film_production import fp  # noqa: E402  (test_film_desk puts scripts/ on the path)
@@ -39,6 +41,19 @@ def test_edges():
     assert shape("alpha beta\n", "wholly other words here\n") == ["removed", "added"]  # not one line changed into the other
     long = "word " * 45_000
     assert shape(long + "a", long + "b") == ["removed", "added"]  # past LONG: whole lines, no word by word
+
+
+def test_a_very_long_line_is_compared_by_its_sentences_and_in_no_time():
+    words = [f"word{i % 977} and more of it" for i in range(1600)]
+    for joint, marked in ((". ", ["changed here and more of it. "]), (" ", None)):
+        a = joint.join(words)
+        b = joint.join([*words[:800], "changed here and more of it", *words[801:]])
+        began = time.monotonic()
+        rows = compare.rows(a + "\n", b + "\n")
+        assert len(a) > 36_000 and time.monotonic() - began < 2
+        assert side(rows, "a") == [a] and side(rows, "b") == [b]
+        if marked:
+            assert [r["is"] for r in rows] == ["changed"] and [t for t, m in rows[0]["b"]["text"] if m] == marked
 
 
 def test_every_text_kind_compares_and_a_missing_file_is_said(pdesk):

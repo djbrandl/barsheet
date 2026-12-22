@@ -26,7 +26,7 @@ The desk's Draft buttons on an empty step send `Draft the routine <name> for <id
 
 - Do not ask. Take the recommendation the `Asks first` line names, and say in the report which one you took.
 - Work from the current version of what came before, approved or not. The ledger records work that is ahead of an approval; it never refuses for order.
-- The number NNN in a new file's name is the one `fp status` gives as "next is vN", else one more than the highest version; the number of a removed version is not given again.
+- The number NNN in a new file's name is the one `fp status` gives as "next is vN", else one more than the highest version; the number of a removed version is not given again. A new idea, script or song brief needs no name: its words go with the `fp` call as `text`, and fp names the file.
 - Nothing is settled for the director: a line they did not state is marked `[added]`, an open question stays open and is named in the report.
 - What you write is registered pending. Never a verdict, a render, an upload or a spend.
 - With nothing to work from (no story for a script, no beats for a plan), write nothing and say what is missing.

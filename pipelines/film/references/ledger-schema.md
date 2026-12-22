@@ -105,7 +105,8 @@ world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq
 film `f01` titled as the project, target null.
 
 The world may hold `bin_days`: how many days what was removed or edited over is kept in the backups, 0 for good; absent reads as 30, and a value
-that cannot be read empties nothing (added with no schema bump).
+that cannot be read empties nothing. `bin_since`: when that was last changed; what was kept before then gets the whole new time from there on
+(both added with no schema bump).
 The world may hold `campaign_file` (a whole path outside the platform; absent reads as none) and `sessions`, each `{id: "n001", title, path, sha1, bytes, date, by, candidates, campaign}`; absent reads as none (added with no schema bump). A candidate: `{id: "c01", is: "film|scene", title, about, said, state: "waiting|accepted|struck", made, of | film}`. A campaign change: `{id: "001", from, was: {path, sha1, bytes}, new: {path, sha1, bytes}, date, struck, written: {at, sha1}}`; `new` has no `sha1` until it is handed in. Ids are never reused (`sessions_seq`). The whole form is at the top of `sessions.py`.
 A scene may hold `continuity`: `{"time": "dusk", "time_why": "", "new_day": true, "scene_props": "...", "scene_props_why": "...", "cast": {"Fury": {"wardrobe": "...", "wardrobe_why": "...", "props": "...", "props_why", "injuries", "injuries_why"}}}`, every key optional, at most 200 characters each, the names from the cast (added with no schema bump; `continuity.py`).
 

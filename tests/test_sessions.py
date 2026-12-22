@@ -373,11 +373,12 @@ def test_a_write_cut_short_that_cannot_be_put_back_says_so_and_keeps_the_copy(ca
     mark = edited(capsys, world, camp)["mark"]
     real = fp._put
 
-    def half(L, f, raw):
+    def half(L, f, raw, done, new=False):
         if f == camp.resolve():
+            done.append(f)
             f.write_bytes(raw[:5])
             raise OSError(28, "full")
-        return real(L, f, raw)
+        return real(L, f, raw, done, new)
 
     monkeypatch.setattr(fp, "_put", half)
     err = no(capsys, world, "session", world, "write", "n001", "--seen", mark)

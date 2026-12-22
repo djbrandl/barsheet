@@ -384,6 +384,8 @@ class Ledger:
         entries = [{"date": stamp, "event": e, "n": len(log) + 1, "by": actor()} for e in events]
         was = self._as_read() if self.text is not None else None
         keep_numbers(self.data, was)
+        if was is not None and bin_days(was) != bin_days(self.data):
+            self.data["bin_since"] = stamp  # what is kept already gets the whole new time from here on (backups.goes)
         changed = changes.diff(was, self.data) if entries and was is not None else []
         if changed:
             entries[0]["changes"] = copy.deepcopy(changed)  # what was there then, never the entries as they live on
@@ -392,27 +394,50 @@ class Ledger:
         log += entries
         self.dir.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(LEDGER + ".tmp")
-        text = json.dumps(self.data, indent=2, ensure_ascii=False) + "\n"
         gone = changes.removed(was, self.data) if entries and was is not None else []
         written = [(p, abs_path(self, p).resolve(), raw) for p, raw in writes]
         was_there = {f: f.read_bytes() if f.is_file() else None for _, f, _ in written}
         over = [p for p, f, _ in written if was_there[f] is not None]
         kept = self._keep_removed(gone, deletes, over, entries) if gone or deletes or over else None
+        days, emptied, done = bin_days(self.data), [], []
         try:
+            if entries and days:  # what is past its time goes with this save, which says so
+                emptied = backups.take(self.dir, days, self.data.get("bin_since"))
+            if emptied:
+                log.append({"date": stamp, "event": f"emptied after {days} {'day' if days == 1 else 'days'}: "
+                            + _kept_names([r for r, *_ in emptied]), "n": entries[0]["n"], "by": entries[0]["by"]})
+            text = json.dumps(self.data, indent=2, ensure_ascii=False) + "\n"
             for _, f, raw in written:
-                _put(self, f, raw)
+                _put(self, f, raw, done, new=was_there[f] is None)
             tmp.write_text(text, encoding="utf-8")
             _retry(lambda: os.replace(tmp, self.path), 10.0)  # written beside, then swapped whole
-        except BaseException:
-            for f, raw in was_there.items():  # the ledger still holds what these were
-                f.unlink(missing_ok=True) if raw is None else _put(self, f, raw)
-            if kept:
+        except BaseException as exc:
+            left = self._take_back(tmp, {f: was_there[f] for f in done}, emptied)
+            if kept and not left:
                 backups.drop(kept)  # nothing was removed
+            if left:
+                raise refusal(f"This could not be saved, and the words before could not be put back into {', '.join(left)}, "
+                              "which holds the new ones now. The disk may be full. The words before are kept in "
+                              f"{backups.PLACE}/{self.dir.resolve().name}/removed/{kept.name}.") from exc
             raise
         self.text = text
-        days = bin_days(self.data)
-        if days:
-            backups.empty(self.dir, days)
+        for _, _, d in emptied:
+            backups.drop(d)
+
+    def _take_back(self, tmp: Path, wrote: dict, emptied: list) -> list[str]:
+        """After a save that failed: the files are what the ledger on disk says again. The half-written ledger goes first:
+        on a full disk its room is what the words before need. The files that still hold the new words."""
+        left = []
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        backups.give_back(emptied)
+        for f, raw in wrote.items():
+            try:
+                f.unlink(missing_ok=True) if raw is None else _put(self, f, raw, [])
+            except OSError:
+                if raw is not None:
+                    left.append(store_path(self, f))
+        return left
 
     def _keep_removed(self, gone: list[tuple], deletes: list[str], over: list[str], entries: list[dict]) -> Path:
         """Before a save that takes entries out or writes over a file: the ledger as it is, the names of the entries'
@@ -444,12 +469,20 @@ class Ledger:
 
 BIN_DAYS = 30  # how long what a removal or an edit in place took away is kept when the world does not say
 BIN_MOST = 3650
+BIN_NAMED = 20  # kept things a line names before it counts the rest
 
 
 def bin_days(data) -> int | None:
     """The days a world keeps what was removed: 0 for good, None for a value that cannot be read (nothing is emptied)."""
     x = data.get("bin_days", BIN_DAYS)
     return x if type(x) is int and 0 <= x <= BIN_MOST else None
+
+
+def _kept_names(rows: list[dict]) -> str:
+    """What copies were kept of (rows of backups.kept), as the log line names them."""
+    said = [plain_event(r["said"][0]) + (f" and {len(r['said']) - 1} more" if len(r["said"]) > 1 else "")
+            + f" (change {r['n']})" if r["n"] else f"a copy that cannot be read ({r['id']})" for r in rows]
+    return "; ".join(said[:BIN_NAMED]) + (f"; and {len(said) - BIN_NAMED} more" if len(said) > BIN_NAMED else "")
 
 
 def check_shape(data, path: Path) -> None:
@@ -905,8 +938,9 @@ def keep_numbers(data, was=None) -> None:
                 sc[seq] = kept[f"{sc['id']}/{seq}"]
 
 
-def new_version(L: Ledger, sl: dict, f: Path, note=None, parent=None, v=None, date=None) -> dict:
-    """Register a file as the next version (or an explicit one); the highest version becomes current."""
+def new_version(L: Ledger, sl: dict, f: Path, note=None, parent=None, v=None, date=None, raw: bytes | None = None) -> dict:
+    """Register a file as the next version (or an explicit one); the highest version becomes current. raw: what the file
+    will hold, when the save itself writes it."""
     v = v or f"v{next_vnum(sl)}"
     if any(x.get("v") == v for x in sl["versions"]):
         raise UserError(f"{v} is already registered")
@@ -916,7 +950,7 @@ def new_version(L: Ledger, sl: dict, f: Path, note=None, parent=None, v=None, da
     if parent:
         parent = norm_v(parent)
         get_version(sl, parent)
-    sha, size, nfiles = facts(f)
+    sha, size, nfiles = facts(f) if raw is None else (hashlib.sha1(raw).hexdigest(), len(raw), None)
     if nfiles == 0:
         raise UserError(f"directory has no files: {posix(f)}")
     entry = {"v": v, "path": store_path(L, f), "note": note or "", "date": date or now(), "verdict": "pending",
@@ -2918,8 +2952,16 @@ def ref_line(entry: dict | None) -> str | None:
 
 
 def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str, sc: dict):
-    sl = slot(kind_type, obj, kind)
-    f = need_version(L, kind, a.path)
+    sl, raw = slot(kind_type, obj, kind), None
+    if a.path == WORDS_FROM_CALL:
+        if kind not in KINDS[PROJECT]:
+            raise refusal("Only the idea, the script and the song brief are given with the call; any other version is a file.")
+        raw, n = called_words().encode("utf-8"), next_vnum(sl)
+        while (f := L.dir.resolve() / words_path(kind, n, obj["id"] if kind_type == "film" else None)).exists():
+            n += 1  # a file that is there is never written over, registered or not
+    else:
+        f = need_version(L, kind, a.path)
+        check_turn_file(L, kind_type, kind, f)
     if kind_type in (PROJECT, "film") and kind in FILM_KINDS + ("song",) and f.suffix.lower() != ".md":
         raise UserError(f"a {kind} version is one markdown file (.md): {f.name}")
     inputs = previs_inputs(L, kind, f)
@@ -2930,7 +2972,7 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str, sc: dict):
     else:
         reason = order_guard(L, sc, RUNG[kind], f"{oid(obj)} {kind}", a.out_of_order)
     note = "; ".join(x for x in (a.note, reason) if x)
-    entry = new_version(L, sl, f, note=note, parent=getattr(a, "parent", None))
+    entry = new_version(L, sl, f, note=note, parent=getattr(a, "parent", None), raw=raw)
     if note and PANEL_MARK in os.environ:  # a desk turn wrote this note: never shown as the director's
         entry["note_by"] = "claude"
     if inputs:
@@ -2944,7 +2986,7 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str, sc: dict):
             events.append(f"scene {oid(obj)} track {tr} (from plan {entry['v']})")
         obj["track"] = tr
         obj["track_by"] = "plan"
-    L.save(*events)
+    L.save(*events, writes=[(entry["path"], raw)] if raw is not None else [])
     print(f"{oid(obj)} {kind} {entry['v']} registered (pending): {entry['path']}" + (f"; track {tr}" if tr else "")
           + (f"; {ref_line(entry)}" if inputs else "") + (f"; {reason}" if reason else ""))
 
@@ -2965,12 +3007,14 @@ def cmd_art(a):
         raise refusal("The text a version held before is named only when it is edited in place.")
     if a.expect is not None and a.op != "remove":
         raise refusal("The versions expected are named only when versions are removed.")
+    if a.rest is not None and a.op != "show":
+        raise refusal("The rest of a text is asked for only when it is shown.")
     if a.op == "retire":
         return _retire(L, a, kind_type, obj, a.kind)
     if a.op in ("amend", "remove"):
         return (_amend if a.op == "amend" else _remove)(L, a, kind_type, obj, a.kind)
     if a.op == "show":
-        return _show(L, slot(kind_type, obj, a.kind), a.kind, a.path)
+        return _show(L, slot(kind_type, obj, a.kind), a.kind, a.path, a.rest)
     _register(L, a, kind_type, obj, a.kind, sc)
 
 
@@ -2998,8 +3042,13 @@ def _retire(L: Ledger, a, kind_type: str, obj: dict, kind: str):
 CHANGED_SINCE = "This version changed since you opened it; reopen it."
 
 
-def _show(L: Ledger, sl: dict, kind: str, v: str):
-    """A text version's words under the mark that names them: what an edit in place gives back as its --base."""
+SHOW_PART = 20_000  # characters of a text a desk turn is shown at once: under fp_mcp.MAX_OUT, so nothing is cut
+
+
+def _show(L: Ledger, sl: dict, kind: str, v: str, rest: str | None = None):
+    """A text version's words under the mark that names them: what an edit in place gives back as its --base. A desk turn
+    gets a long text in parts, each ending with the mark that asks for the next, and the base only with the last: it
+    rewrites a text it has read whole, and one that changed between two parts is read again."""
     entry = get_version(sl, norm_v(v))
     f = abs_path(L, entry["path"])
     if f.suffix.lower() not in (".md", ".txt"):
@@ -3007,8 +3056,23 @@ def _show(L: Ledger, sl: dict, kind: str, v: str):
     if not f.is_file():
         raise UserError(f"the file of {kind} {entry['v']} is missing: {entry['path']}")
     raw = f.read_bytes()
-    print(f"base {hashlib.sha1(raw).hexdigest()}  ({kind} {entry['v']} {entry.get('verdict')}: {entry['path']})\n")
-    print(_utf8(raw, f"the file of {kind} {entry['v']}"))
+    sha, words = hashlib.sha1(raw).hexdigest(), _utf8(raw, f"the file of {kind} {entry['v']}")
+    parts, about = [], f"{kind} {entry['v']} {entry.get('verdict')}: {entry['path']}"
+    while PANEL_MARK in os.environ and len(words) > SHOW_PART:
+        cut = words.rfind("\n", 0, SHOW_PART) + 1 or words.rfind(" ", 0, SHOW_PART) + 1 or SHOW_PART
+        parts.append(words[:cut])
+        words = words[cut:]
+    parts.append(words)
+    marks = [hashlib.sha1(f"{sha} {i}".encode()).hexdigest()[:12] for i in range(len(parts))]
+    if rest is not None and rest not in marks[1:]:
+        raise refusal("This text changed since its last part was shown; read it again from the start.",
+                      f"fp art {L.cli} SCOPE {kind} show {entry['v']}")
+    i = marks.index(rest) if rest is not None else 0
+    print((f"base {sha}  ({about})" if i == len(parts) - 1 else f"part {i + 1} of {len(parts)}  ({about})") + "\n")
+    print(parts[i])
+    if i < len(parts) - 1:
+        print(f"(part {i + 1} of {len(parts)} ends here{'' if parts[i].endswith(chr(10)) else ', in the middle of a line'}. "
+              f"The base comes with the last part. The next one: show {entry['v']} --rest {marks[i + 1]})")
 
 
 def check_text_kind(kind: str) -> None:
@@ -3121,25 +3185,65 @@ def _utf8(raw: bytes, what: str) -> str:
         raise UserError(f"{what} is not UTF-8 text")
 
 
-def _swap(target: Path, raw: bytes) -> None:
-    """Write a file whole: beside it, then swapped in."""
+def _swap(target: Path, raw: bytes, new: bool = False) -> None:
+    """Write a file whole: beside it, then swapped in. new: only where there is none, never over one that came since."""
     tmp = target.with_name(f".amend-{uuid.uuid4().hex}.tmp")
     try:
         tmp.write_bytes(raw)
-        _retry(lambda: os.replace(tmp, target), 10.0)
+        if not new:
+            _retry(lambda: os.replace(tmp, target), 10.0)
+        elif os.name == "nt":
+            os.rename(tmp, target)  # refuses a name that is taken
+        else:
+            os.link(tmp, target)
     finally:
-        tmp.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
 
 
-def _put(L: Ledger, f: Path, raw: bytes) -> None:
-    """Write a file of a save. One outside the world is written in place, so nothing is ever made beside it and it stays
-    the same file to whatever else holds it; it must be there already."""
+WORDS_FROM_CALL = "-"  # in place of a file: the words come with the command (standard input)
+WORDS_MAX = 200_000
+
+
+def words_path(kind: str, n: int, film: str | None = None) -> str:
+    """Where version n of an idea, script or song brief is written (pipelines/film/references/folder-layout.md)."""
+    return f"story/{film + '/' if film else ''}{kind}_v{n:03d}.md"
+
+
+def called_words() -> str:
+    """The words given with the command itself: how a desk turn gives an idea, a script or a song brief, so it writes no
+    file of its own and none is taken away after it."""
+    if sys.stdin is None or sys.stdin.isatty():
+        raise refusal("The words are missing: give them with the command.", "fp art ... - < FILE")
+    words = _utf8(sys.stdin.buffer.read(), "the text")
+    if not words.strip():
+        raise UserError("the new text is empty")
+    if len(words) > WORDS_MAX:
+        raise UserError(f"the new text is longer than {WORDS_MAX} characters")
+    return words
+
+
+def check_turn_file(L: Ledger, kind_type: str, kind: str, f: Path) -> None:
+    """A desk turn registers no file it can write to as an idea, a script or a song brief: a turn's file edits are kept
+    out of the story folder (server.PROJECT_TEXT_GLOBS), so no turn writes over a version."""
+    if (PANEL_MARK in os.environ and kind in KINDS[PROJECT] and kind_type in (PROJECT, "film")
+            and not f.is_relative_to((L.dir / "story").resolve())):
+        raise refusal(f"A turn gives the words of a new {TEXT_WORDS[kind].lower()} with the call itself, not as a file "
+                      "outside the story folder.", f"fp art {L.cli} SCOPE {kind} add {WORDS_FROM_CALL}   (the words in `text`)")
+
+
+def _put(L: Ledger, f: Path, raw: bytes, done: list, new: bool = False) -> None:
+    """Write a file of a save, and name it in done once it may hold other words than before. One outside the world is
+    written in place, so nothing is ever made beside it and it stays the same file to whatever else holds it; it must be
+    there already."""
     if f.is_relative_to(L.dir.resolve()):
         f.parent.mkdir(parents=True, exist_ok=True)
-        return _swap(f, raw)
+        _swap(f, raw, new=new)
+        return done.append(f)
     if f.read_bytes() == raw:  # a save that failed before it touched the file puts nothing back
         return
     with open(f, "r+b") as h:
+        done.append(f)
         h.write(raw)
         h.truncate()
 
@@ -3153,22 +3257,26 @@ def outside_write(L: Ledger, path: Path, was: bytes):
     """Around a save that writes the campaign file: a failure is one plain sentence, and a true one."""
     try:
         yield
-    except OSError:
+    except (OSError, UserError) as e:
         try:
             whole = path.read_bytes() == was
         except OSError:
             whole = False
+        if whole and isinstance(e, UserError):
+            raise  # the save says itself why it was refused
         raise refusal(NOT_WRITTEN if whole else
                       "The campaign file could not be written whole, and its text from before could not be put back. A copy "
                       f"of that text is in the platform's folder {backups.PLACE}/{L.dir.name}/removed, the newest one there.")
 
 
 def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
-    """Write a text file's words over the current version's own file (Ledger.save keeps the old ones). A desk turn edits only a version that waits on a verdict (panel_refusal says the same before the lock)."""
+    """Write new words over the current version's own file (Ledger.save keeps the old ones). A file they come from is read
+    and left, whoever wrote it. A desk turn edits only a version that waits on a verdict (panel_refusal says the same
+    before the lock)."""
     sl = _text_versions(a, kind_type, obj, kind)
     if a.file is None:
         raise refusal("Editing in place needs the version and the file that holds the new text.",
-                      f"fp art {L.cli} SCOPE {kind} amend vN FILE")
+                      f"fp art {L.cli} SCOPE {kind} amend vN FILE   ({WORDS_FROM_CALL}: the words come with the command)")
     entry = get_version(sl, norm_v(a.path))
     v, who, was = entry["v"], actor(), entry.get("verdict")
     check_amend(L, kind, sl, v)
@@ -3176,11 +3284,17 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         raise refusal(f"{v} is {was}: a turn edits in place only a version that waits on a verdict. Write a new version.")
     if PANEL_MARK in os.environ and a.base is None:
         raise refusal("A turn's edit in place names the words it read (--base): the director may have edited them since.",
-                      f"fp art {L.cli} SCOPE {kind} show {v}   (its first line is the base; then write the new text)")
-    target, source = abs_path(L, entry["path"]).resolve(), need_file(L, a.file)
-    if not source.is_relative_to(L.dir.resolve()):
-        raise UserError("the file with the new text must be inside the project")
-    old, new = target.read_bytes(), source.read_bytes()
+                      f"fp art {L.cli} SCOPE {kind} show {v}   (it gives the base with the words)")
+    target = abs_path(L, entry["path"]).resolve()
+    old = target.read_bytes()
+    if a.file == WORDS_FROM_CALL:
+        new = called_words()
+        new = (new.replace("\n", "\r\n") if b"\r\n" in old else new).encode("utf-8")
+    else:
+        source = need_file(L, a.file)
+        if not source.is_relative_to(L.dir.resolve()):
+            raise UserError("the file with the new text must be inside the project")
+        new = source.read_bytes()
     old_sha, new_sha = (hashlib.sha1(x).hexdigest() for x in (old, new))
     if a.base is not None and a.base.strip().lower() != old_sha:  # the file's own, not the one registered: a file can
         raise refusal(CHANGED_SINCE)                              # be written over without the ledger knowing
@@ -3198,8 +3312,6 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     L.save(f"{oid(obj)} {kind} {v} amended by {who} (was {was}; sha1 {old_sha[:8]} -> {new_sha[:8]}, "
            f"{len(old)} -> {len(new)} bytes): {entry['path']}", writes=[(entry["path"], new)])
     print(f"{oid(obj)} {kind} {v} amended ({entry['verdict']}): {entry['path']}")
-    if PANEL_MARK in os.environ and source != target and not _in_use(L, source, _named_paths(L)):
-        source.unlink(missing_ok=True)  # a turn's text for the edit is in the version now; its own file is no version
 
 
 KEPT = ("still used elsewhere", "outside the project", "it could not be deleted",  # why a removed version's file stays
@@ -4721,6 +4833,7 @@ def cmd_adopt(a):
     sl = slot(kind_type, obj, a.kind)
     check_date(a.date)
     f = need_version(L, a.kind, a.path)
+    check_turn_file(L, kind_type, a.kind, f)
     inputs = previs_inputs(L, a.kind, f)
     entry = new_version(L, sl, f, note=a.note, v=norm_v(a.v) if a.v else None, date=a.date)
     if inputs:
@@ -6240,6 +6353,25 @@ def last_change(data, item: str | None = None) -> dict | None:
     return next((s for s in history(data, item) if s["n"] is not None and s["reverts"] is None and not s["reverted_by"]), None)
 
 
+def next_undo(L: Ledger, item: str | None, below: int) -> tuple[dict, tuple] | None:
+    """(the newest change before change `below`, of the world or of an item, that an undo would take back as things stand,
+    its revert_plan); None when none of the UNDO_TRIES before it would."""
+    used, tried = run_used(L), 0
+    for s in history(L.data, item):
+        if s["n"] is None or s["n"] >= below or s["reverts"] is not None or s["reverted_by"] or on_record(L, s, used):
+            continue
+        try:
+            return s, revert_plan(L, s["n"])
+        except (UserError, LedgerError):
+            tried += 1
+            if tried == UNDO_TRIES:
+                break
+    return None
+
+
+UNDO_TRIES = 25
+
+
 def run_used(L: Ledger) -> dict[tuple, str]:
     """What runs were made with, each with a job that used it: ("prompt", job, version), ("library", id), ("sha1", s).
     A take says it itself (made_with). A run with no such take (running, sent and not fetched, or registered without
@@ -6477,11 +6609,21 @@ def _beside_current(L: Ledger, save: dict) -> tuple[list[dict], list[str]]:
     return found, said
 
 
-def _ruled_since(L: Ledger, n: int, version: list) -> int | None:
-    """The change that gave a version the verdict it has now, when that was after change n; None when it was before."""
-    ruled = [(s["n"], c) for s in history(L.data) if s["n"] and s["n"] > n
-             for c in s["changes"] if c["path"] == [*version, "verdict"]]  # newest first
-    return ruled[0][0] if ruled and ruled[-1][1].get("before") != changes.at(L.data, [*version, "verdict"]) else None
+def _unruled(L: Ledger, found: list[dict], said: list[str]) -> list[dict]:
+    """The changes to put back of an edit in place: a verdict on the edited words is not one on the words that come back,
+    so those come back waiting for one. A verdict the edit itself changed goes back as it was."""
+    out = list(found)
+    for c in found:
+        v = c["path"][:-1]
+        entry = changes.at(L.data, v)
+        if v[-2:-1] != ["versions"] or c["path"][-1] != "sha1" or not isinstance(entry, dict):
+            continue
+        now_, own = entry.get("verdict"), next((x for x in found if x["path"] == [*v, "verdict"]), None)
+        if now_ == (own.get("after") if own else "pending"):
+            continue
+        out = [x for x in out if x is not own] + [{"path": [*v, "verdict"], "before": "pending", "after": now_}]
+        said.append(f"{v[-1]} was {now_}, on the words it has now. It comes back waiting for your verdict.")
+    return out
 
 
 def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[str, bytes]]]:
@@ -6502,6 +6644,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
             if kind in LOCK_HOLDS and isinstance(entry, dict) and c["path"][depth:depth + 1] not in (["state"], ["state_log"]):
                 check_unlocked(kind, name, entry, c["path"][depth:depth + 1] or None)
     found, said = _beside_current(L, save)
+    found = _unruled(L, found, said)
     data, writes = copy.deepcopy(L.data), []
     try:
         changes.put_back(data, found)
@@ -6517,9 +6660,12 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         if outside:
             writes.append(outside)
         edit = p[-3:-2] == ["versions"] and p[-1] == "sha1"
-        if edit and (ruled := _ruled_since(L, n, p[:-1])):
-            raise refusal(f"{p[-2]} was {changes.at(L.data, [*p[:-1], 'verdict'])} since, on the words it has now, by change "
-                          f"{ruled}. Undo that one first.")
+        if edit and changes.at(L.data, [*p[:-3], "current"]) != p[-2]:
+            later = next((s for s in history(L.data) if s["n"] and s["n"] > n and s["reverts"] is None and not s["reverted_by"]
+                          and any(x["path"] == [*p[:-3], "current"] for x in s["changes"])), None)
+            raise refusal(f"{p[-2]} is not the current version any more, so its edit cannot be undone" + (
+                f": change {later['n']} came after it ({plain_event(later['events'][0])}). "
+                f"{on_record(L, later) or 'Undo that one first.'}" if later else "."))
         if p[-2:-1] == ["versions"] and "before" not in c:  # its number is not given again: its file is still there
             number_gone(changes.at(data, p[:-2]), vnum(p[-1]))
         back = changes.at(data, p if p[-1] not in ("path", "sha1") else p[:-1])
@@ -7171,8 +7317,10 @@ def build_parser() -> Parser:
     film_flag_ = {"help": "project story|script: the film (default: the only film)"}
     s = sub("art", cmd_art, "scope", "kind")
     s.add_argument("op", choices=["add", "retire", "amend", "remove", "show"])
-    s.add_argument("path", help="add: the file or folder | retire, amend, show: the version, vN | remove: vN, older or all")
-    s.add_argument("file", nargs="?", help="amend: the text file whose words replace the version's")
+    s.add_argument("path", help="add: the file or folder, or - for words given on standard input (story, script, song) | "
+                                "retire, amend, show: the version, vN | remove: vN, older or all")
+    s.add_argument("file", nargs="?", help="amend: the text file whose words replace the version's, or - as for add")
+    s.add_argument("--rest", help="show, in a desk turn: the mark the part before ended with")
     s.add_argument("--base", help="amend: the sha1 of the version's file when it was read (show prints it); refused when it "
                                   "changed since, and required of a desk turn")
     s.add_argument("--expect", help="remove: the versions that go, v1,v2; refused when they are not exactly these")
