@@ -218,3 +218,18 @@ def test_a_second_press_while_the_picture_is_made_shows_that_run_and_starts_none
       out(text(p.el));
     """)
     assert "The still render is going" in got and "Stop" in got
+
+
+def test_the_run_queue_names_a_picture_that_is_being_made(page):
+    got = page("""
+      const queue = (await import('./js/views/queue.js')).default;
+      serve([['/queue/canvas', { reachable: true, running: 1, pending: 0, holds: false, id: null, lines: [] }],
+        ['/queue', { going: [{ kind: 'still', world: 'beta', title: 'Beta', what: 'library:r002', started: null, time: null }],
+          rows: [], unread: [], broken: false, total: { usd: 0, priced: 0, unpriced: 0 } }]]);
+      const el = document.createElement('div');
+      document.body.appendChild(el);
+      queue.mount(el, { refreshProjects: async () => {}, navigate() {} });
+      await settle();
+      out(text(el));
+    """)
+    assert "A picture on this PC: library r002" in got
