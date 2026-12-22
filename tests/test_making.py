@@ -377,3 +377,98 @@ def test_the_desk_stops_between_two_and_keeps_the_first(desk):
     r = tool_done(desk.mgr, "alpha", "still")
     n = len(entry(desk.p)["candidates"])
     assert r["state"] == "stopped" and 1 <= n < 4 and r["outcome"].startswith(f"{n} of 4 pictures")
+
+
+# --------------------------------------------------------------------------- a new look from a picture that is there
+@pytest.fixture
+def sheet(env):
+    png(env.p / "refs" / "ada.png")
+    assert fp_run(env.p, "cast", "set", "Ada", "--sheet", "refs/ada.png") == 0
+    assert fp_run(env.p, "cast", "state", "Ada", "locked") == 0
+    return env
+
+
+def test_a_new_look_is_an_entry_that_names_its_parent_and_the_locked_sheet_stays(sheet):
+    was = ledger(sheet.p)["bible"]["cast"]["Ada"]
+    assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
+    e = entry(sheet.p)
+    assert e["parent"] == {"of": "cast:Ada", "path": "refs/ada.png", "change": "a red raincoat"}
+    assert e["prompt"].startswith("a red raincoat. Keep everything") and e["cast"] == ["Ada"] and "fills" not in e
+    row = server.App(sheet.projects).assets("alpha")["library"][0]
+    assert row["parent"]["file"]["exists"] and row["look_now"]["source"] == "edit" and row["write"] is None
+    code, out = sheet.run("r001", "--go")
+    assert code == 0, out
+    m = entry(sheet.p)["made_with"]
+    assert m["edit"] == {"of": "cast:Ada", "path": "refs/ada.png"} and m["references"] == ["refs/ada.png"]
+    assert [x["path"] for x in m["recipe"]["loras"]] == [EDIT] and m["recipe"]["size"] == {"width": 640, "height": 960}
+    by = {n["class_type"]: n["inputs"] for n in sheet.comfy.graphs[0].values()}
+    assert "CLIPTextEncode" not in by and by["Krea2EditGroundedEncode"]["grounding_px"] == 768
+    assert Path(by["VHS_LoadImagePath"]["image"]) == (sheet.p / "refs" / "ada.png").resolve()
+    assert by["Krea2EditModelPatch"]["ref_boost"] == 4 and by["KSampler"]["model"][0] in sheet.comfy.graphs[0]
+    assert ledger(sheet.p)["bible"]["cast"]["Ada"] == was
+    row = server.App(sheet.projects).assets("alpha")["library"][0]
+    assert row["parent"]["of"] == "cast:Ada" and row["made"]["edit"]
+
+
+def test_what_a_new_look_needs(sheet, capsys):
+    assert "Say what is different" in no(capsys, sheet.p, "picture", "new", "cast:Ada", "--change", " ")
+    assert "starts from a cast member's sheet or a library picture" in no(capsys, sheet.p, "picture", "new", "location:Hall", "--change", "x")
+    assert fp_run(sheet.p, "cast", "add", "Bo") == 0
+    assert "There is no picture of Bo" in no(capsys, sheet.p, "picture", "new", "cast:Bo", "--change", "x")
+    assert "made on this PC, or by hand" in no(capsys, sheet.p, "picture", "new", "cast:Ada", "--change", "x", "--route", "blender")
+    assert ledger(sheet.p)["library"] == []
+
+
+def test_an_edit_that_cannot_run_here_says_so_and_names_the_other_way(sheet):
+    assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
+    sheet.comfy.picture_nodes = ("VHS_LoadImagePath", "VAEEncode")
+    code, out = sheet.run("r001", "--go")
+    assert code == 3 and "Making it by hand works without it" in out and entry(sheet.p)["wanted"] and not sheet.comfy.graphs
+    (sheet.p / "refs" / "ada.png").unlink()
+    code, out = sheet.run("r001")
+    assert "is not there any more" in out
+    server.App(sheet.projects).assets("alpha")
+
+
+def test_by_hand_the_parent_picture_goes_first(sheet):
+    assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat", "--route", "nano-banana-3") == 0
+    assert entry(sheet.p)["prompt"].startswith("The first attached picture is the one to change.")
+    assert fp_run(sheet.p, "ref", "prepare", "r001") == 0
+    got = json.loads((sheet.p / fp.HAND_DIR / "r001" / fp.HAND_LIST).read_text(encoding="utf-8"))
+    assert [x["path"] for x in got["references"]] == ["refs/ada.png"]
+
+
+def test_another_of_an_edit_starts_from_the_same_picture_and_has_no_look_to_give(sheet, capsys):
+    assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
+    assert sheet.run("r001", "--go")[0] == 0
+    assert fp_run(sheet.p, "ref", "another", "r001") == 0
+    e = entry(sheet.p, "r002")
+    assert e["parent"]["path"] == "refs/ada.png" and e["wanted"]
+    assert sheet.run("r002", "--n", "2", "--go")[0] == 0 and entry(sheet.p, "r002")["candidates"][0]["made_with"]["edit"]
+    assert "no look of its own" in no(capsys, sheet.p, "ref", "same-look", "r001", "--about", "a mill")
+    assert "no look" in no(capsys, sheet.p, "look", "add", "--of", "r001")
+
+
+def test_a_new_look_of_a_library_picture_of_a_real_design_keeps_its_source(sheet):
+    png(sheet.p / "refs" / "b.png")
+    assert fp_run(sheet.p, "ref", "add", "refs/b.png", "--about", "a mill", "--real", "A Known Game") == 0
+    assert fp_run(sheet.p, "picture", "new", "library:r001", "--change", "in snow") == 0
+    e = entry(sheet.p, "r002")
+    assert e["parent"]["of"] == "library:r001" and e["real"] == "A Known Game"
+
+
+def test_the_presses_of_the_page(sheet):
+    """Each op as the page sends it: its answer names the entry, and the change says what it is on."""
+    app = server.App(sheet.projects)
+    res = app.field_set("alpha", {"op": "location.want", "name": "Hall"})
+    assert res["lines"][0].startswith("library r001 wanted: ") and res["change"]["item"] == "location:Hall"
+    res = app.field_set("alpha", {"op": "cast.newlook", "name": "Ada", "change": "a red raincoat", "route": "krea2"})
+    assert res["change"]["item"] == "library:r002"
+    assert sheet.run("r002", "--go")[0] == 0
+    res = app.field_set("alpha", {"op": "ref.newlook", "id": "r002", "change": "hood up", "route": "nano-banana-3"})
+    assert res["change"]["item"] == "library:r003" and entry(sheet.p, "r003")["parent"]["of"] == "library:r002"
+    app.field_set("alpha", {"op": "picture.make", "id": "r003", "route": "krea2"})
+    assert sheet.run("r003", "--n", "2", "--go")[0] == 0
+    for op in ("reject", "restore", "keep"):
+        assert app.field_set("alpha", {"op": f"picture.{op}", "id": "r003", "pick": "c02"})["change"]["item"] == "library:r003"
+    assert entry(sheet.p, "r003")["kept"] == "c02"

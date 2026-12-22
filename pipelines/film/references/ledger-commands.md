@@ -107,6 +107,7 @@ fp picture <p> want cast:NAME | location:NAME [--route R]   # the wanted entry f
 fp picture <p> make <rNNN> [--route R]   # gives a wanted picture the route (krea2) and the prompt it lacks; makes nothing by itself
 fp picture <p> keep|reject|restore <rNNN> <cNN>   # the director's choice between pictures made for an entry; keep fills it, or takes the place of its picture; no file goes
     # `still_run.py <p> <rNNN> --n 4 [--like cNN]` shows what making several, or more like one, would send
+fp picture <p> new cast:NAME | library:<rNNN> --change T [--route krea2|nano-banana-3|by-hand]   # a wanted picture that is a change of one that is there; the parent is not touched
 fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a job sends it or it is locked
 fp look <p> list [builds|loras|recipes [--words W]] [--json] | add [--title T] [--recipe <name> | --of <rNNN|LKNNN>] [settings]
     | set <LKNNN> [--title T] [settings] | use <LKNNN|none> [--film F | --for rNNN] | remove <LKNNN>
