@@ -168,6 +168,7 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 
 - **A press sends what the page showed.** When the prompt, a file, a line, a voice or a setting is not the one shown any more, nothing is uploaded or started; the page names what changed and shows it as it is now.
 - **The list beside the button** stops nothing. What the prompt check finds on a paid take stands first; then what is missing (no stills, no guide clip), then what changed since the last take. The press goes on past all of it. When the check finds something that was not in the list yet, nothing starts and the list shows it.
+- **A paid take sends what was shown, at the price that was shown, or nothing.** The tool that sends it checks both again on its own copy of the files: when the job was written again in between, the run ends as failed with "NOT SENT" and what changed, and nothing is uploaded or billed. The take remembers the prompt, files and length that were sent, also when it is fetched after the job changed.
 - **What stops a run** is one that cannot be made: no prompt or an empty one, a file that is gone, what the provider or the model does not take.
 - **Draft and final** say what a take is meant for. Nothing that is sent, checked or charged depends on it.
 - That label is the director's in both directions. It changes no take.

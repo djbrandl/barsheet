@@ -74,10 +74,11 @@ per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may
        "context_from": "j1/2 or null", "segments": [{"panel": "r004", "seed": 7}], "frames_per_segment": 209,
        "steps": 20} or null
 ```
-(`waiver` is kept from older ledgers as it stands and stops nothing); and per take `grade`, `target` (copied from the job when registered) and `made_with`: the snapshot of
-`jobs/<jid>/package.json` at registration, `{"package_sha1", "prompt": {"v", "sha1"}, "refs": [{"id", "sha1",
-"role"}], "guide_sha1", "duration_s", "segments": [{"panel", "sha1", "seed"}], "compiled"}`, or `null` when there
-was none or it did not parse; a take promoted with its job also holds `promoted: {"from": "draft", "date", "by",
+(`waiver` is kept from older ledgers as it stands and stops nothing); and per take `grade`, `target` (a paid take's as its run was sent, else the job's when registered) and `made_with`: for a
+local take the snapshot of `jobs/<jid>/package.json` at registration, for a paid one the prompt, files and length its run
+sent, `{"package_sha1", "prompt": {"v", "sha1"}, "refs": [{"id", "sha1", "role"}], "guide_sha1", "duration_s",
+"segments": [{"panel", "sha1", "seed"}], "compiled"}`, a paid one with `"sent": "job"` (a job.json the platform wrote) or
+`"hand"`, or `null` when that is not known; a take promoted with its job also holds `promoted: {"from": "draft", "date", "by",
 "waiver"}`. A version note written from the desk panel has `note_by: "claude"`. A take made before v4 has no
 `made_with` key. Ids `rNNN`, `LNNN`, `FNNN`, `RNNN` are never reused (`library_seq`, `learnings_seq`,
 `flags_seq`, `reports_seq`). A missing `grade` reads as `final`. Platform learnings (`PNNNN`) are not in the ledger:
