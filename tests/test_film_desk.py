@@ -2843,8 +2843,8 @@ def test_text_new_writes_each_kind_beside_its_versions_and_never_over_a_file(pde
 def test_the_story_and_job_reads(pdesk):
     d = pdesk
     assert d.get("/api/projects/beta/story")[1] == {"film": "f01", "scope": "film:f01",
-        "story": {"versions": [], "current": None, "text": None}, "script": {"versions": [], "current": None, "text": None},
-        "song": {"versions": [], "current": None, "text": None}}
+        "story": {"versions": [], "current": None, "text": None, "said": ""}, "script": {"versions": [], "current": None, "text": None, "said": ""},
+        "song": {"versions": [], "current": None, "text": None, "said": ""}}
     ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Once.\n", "note": "first"})
     story = d.get("/api/projects/beta/story")[1]["story"]
     assert story["current"] == "v1" and story["text"] == "Once.\n"
@@ -4443,3 +4443,26 @@ def test_a_removed_version_is_kept_and_neither_it_nor_an_edit_is_put_back_from_t
     assert "v2 amended by director" in amended["events"][0] and "undone here yet" in amended["stays"]
     assert "put back here yet" in refused(d, {"op": "change.revert", "n": removed["n"],
                                               "seen": len(d.ledger("beta")["log"])})
+
+
+def test_a_kept_versions_file_is_not_writable_by_a_turn(pdesk, monkeypatch):
+    d, beta = pdesk, pdesk.projects / "beta"
+    rule = lambda rel: f"Edit({server.rule_path(beta, rel)})"
+    denied = lambda: d.app.turn_settings("beta")["permissions"]["deny"]
+    texts = (("project", "story", "story/a [one].md", "story/a ?one?.md"), ("film:f01", "script", "story/s.md", None),
+             ("project", "song", "audio/song.md", None), ("s01", "beats", "scenes/s01/k.md", None),
+             ("s01", "plan", "scenes/s01/p.md", None), ("j_b", "prompt", "jobs/j_b/prompt_k.txt", None))
+    for scope, kind, rel, _ in texts:
+        assert fp.main(["art", str(beta), scope, kind, "add", str(touch(beta / rel, "mine\n"))]) in (0, None), kind
+    was = denied()
+    assert not [x for x in was if "k.md" in x or "s.md" in x]  # what is not kept a turn may still write
+    for scope, kind, rel, shown in texts:
+        v = next(sl["current"] for key, sl in fp.slots_of(d.ledger("beta")) if key.endswith(f"{scope}/{kind}") or key == kind
+                 or key == f"film:f01/{kind}")
+        assert fp.main(["review", str(beta), scope, kind, v, "keep"]) in (0, None), kind
+        assert rule(shown or rel) in denied(), kind
+    assert set(was) < set(denied())
+    assert fp.main(["review", str(beta), "s01", "beats", "v2", "unkeep"]) in (0, None)
+    assert rule("scenes/s01/k.md") not in denied()
+    monkeypatch.setattr(server, "KEPT_RULES", 2)  # too many for a command line: the fullest folder is closed whole
+    assert rule("story/**") in denied() and rule("story/s.md") not in denied()

@@ -807,6 +807,12 @@ def chosen(sl: dict) -> tuple[dict | None, str]:
                  if cur.get("verdict") == "rejected" else "")
 
 
+def kept_versions(data) -> list[dict]:
+    """Every version the director marked "Keep this one", of every text and picture of the world."""
+    return [x for _, sl in slots_of(data) if isinstance(sl, dict) and isinstance(sl.get("versions"), list)
+            for x in sl["versions"] if isinstance(x, dict) and x.get("verdict") in KEEP_MARKS]
+
+
 def pass_over_rejected(data) -> None:
     """An older ledger's version that was rejected under the old rule is not the one in use while another is left: the
     newest that is neither rejected nor retired stays in use (chosen says so). Rejecting one is no longer possible."""
@@ -2733,6 +2739,11 @@ def ref_line(entry: dict | None) -> str | None:
 def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     sl = slot(kind_type, obj, kind)
     f = need_version(L, kind, a.path)
+    if PANEL_MARK in os.environ and f.is_file():  # the words a turn wrote over a kept version are not registered
+        for x in kept_versions(L.data):
+            if x.get("path") and abs_path(L, str(x["path"])).resolve() == f.resolve():
+                raise refusal(f"The director kept the version in {x['path']}: a turn does not write over it. Write the new "
+                              "words into a new file and register that one.")
     if kind_type in (PROJECT, "film") and kind in FILM_KINDS + ("song",) and f.suffix.lower() != ".md":
         raise UserError(f"a {kind} version is one markdown file (.md): {f.name}")
     inputs = previs_inputs(L, kind, f)

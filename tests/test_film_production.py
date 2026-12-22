@@ -3731,6 +3731,8 @@ def test_a_turn_never_writes_over_a_kept_version(capsys, proj, monkeypatch):
     assert code == 1 and "a turn does not write over it" in err
     assert (proj / "production.json").read_bytes() == raw
     assert (proj / "story/story_v001.md").read_text(encoding="utf-8") == "text 1\n"
+    code, _, err = run(capsys, "art", proj, "project", "story", "add", proj / "story/story_v001.md")
+    assert code == 1 and "a turn does not write over it" in err  # nor does it register its words in the kept file
     ok(capsys, "art", proj, "project", "story", "add", new)  # a new version is how a turn goes on
     assert story(proj)["current"] == "v2"
 

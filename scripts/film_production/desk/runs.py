@@ -769,7 +769,7 @@ class RunManager:
         return "test" if str(found).lower().endswith(".py") else "live"
 
     def prepare(self, project: str, job: str, mark=None) -> dict:
-        """mark, on every prepare: what the page shows of the run (_mark). When it is not that any more, a paid take's
+        """mark, on every prepare: what the page shows of the run (shown_mark). When it is not that any more, a paid take's
         check does not begin (it would upload), and the others' answers name it in `changed`."""
         try:
             return self._prepare(project, job, mark)
@@ -1172,7 +1172,7 @@ class RunManager:
     def check_facts(self, project: str, job) -> dict:
         """What the paid check (the runner's dry run) of this job would upload, and the job's send facts and gate, read
         offline: nothing runs. {job, route, uploads: [{kind, path, bytes, exists}], upload_count, upload_bytes,
-        sends, gate: {ok, line}, notices; mark (_mark: the press sends it back); usd, usd_source (the price on file, null with none), budget (fp.film_budget at
+        sends, gate: {ok, line}, notices; mark (shown_mark: the press sends it back); usd, usd_source (the price on file, null with none), budget (fp.film_budget at
         that price), time and check_time (what past takes and past checks took)}. {job, write, gate} alone when the
         job's generated files are out of date (write: true) or cannot be written (gate.line says why)."""
         try:
@@ -1190,7 +1190,7 @@ class RunManager:
                     "job": j["jb"]["id"], "route": j["route"], "grade": fp.job_grade(j["jb"]), "uploads": ups,
                     "upload_count": len(ups), "upload_bytes": sum(u["bytes"] or 0 for u in ups),
                     "upload_size": size_text(sum(u["bytes"] or 0 for u in ups)),
-                    "mark": self._mark(j), "lock_notices": self._lock_notices(j), **g}
+                    "mark": self.shown_mark(j), "lock_notices": self._lock_notices(j), **g}
         except RunError:
             raise
         except Exception:
@@ -1203,9 +1203,9 @@ class RunManager:
 
     # ------------------------------------------------------------------ what a press was shown
     @classmethod
-    def _mark(cls, j: dict) -> dict:
+    def shown_mark(cls, j: dict) -> dict:
         """Everything a paid take of the job sends: {what it is: a hash}. The page gets it with what it shows, and the
-        press sends it back: _moved names what is not as shown."""
+        press sends it back: not_as_shown names what is not as shown."""
         inp = j["spec"].get("inputs") if isinstance(j["spec"].get("inputs"), dict) else {}
         lists = {"prompt_file", *(f"reference_{k}s" for k in MEDIA_KINDS)}
         shas, where = cls._hashes(j), {n: f for n, f in j["files"].items() if n not in ("job.json", "prompt")}
@@ -1215,7 +1215,7 @@ class RunManager:
                 **{f"{n}, {rel(f)}": str(shas[n]) for n, f in where.items()}}
 
     @staticmethod
-    def _moved(mark, now: dict) -> list[str]:
+    def not_as_shown(mark, now: dict) -> list[str]:
         """What is not as the page showed it (mark: the one it got), in words; mark None: the page has shown nothing yet."""
         if mark is None:
             return []
@@ -1350,8 +1350,8 @@ class RunManager:
             return {"ok": False, "stage": "gate", "lines": stuck}
         j = self._job(pdir, job)
         self._no_unfinished(j)
-        hashes, sent = self._hashes(j), self._mark(j)
-        if changed := self._moved(mark, sent):  # not what the page showed: nothing is uploaded
+        hashes, sent = self._hashes(j), self.shown_mark(j)
+        if changed := self.not_as_shown(mark, sent):  # not what the page showed: nothing is uploaded
             return {"ok": False, "stage": "changed", "lines": changed}
         g = self._job_gate(pdir, j["dir"])  # before the dry run: a refused run uploads nothing
         if not g["gate"]["ok"]:
@@ -1476,10 +1476,10 @@ class RunManager:
                 del self._quotes[key]  # single use: consumed here, before anything can spend
             with self._lock_for(key):
                 j = self._job(pdir, q["job"])
-                if (self._hashes(j) != q["hashes"] or self._mark(j) != q["mark"]
+                if (self._hashes(j) != q["hashes"] or self.shown_mark(j) != q["mark"]
                         or j["ledger_max"] != q["ledger_max"] or j["file_max"] != q["file_max"]
                         or j["seconds"] != q["seconds"] or j["res"] != q["res"] or j["guide"] != q["guide"]):
-                    raise RunError(409, "the job changed after the check: prepare again", self._moved(q["mark"], self._mark(j)))
+                    raise RunError(409, "the job changed after the check: prepare again", self.not_as_shown(q["mark"], self.shown_mark(j)))
                 self._no_unfinished(j)
                 g = self._job_gate(pdir, j["dir"])
                 if (g["sends"] or {}).get("package_drift"):
@@ -2097,7 +2097,7 @@ class RunManager:
         sent = {"the prompt": str(pr.get("sha1_now")), "the render's settings": self._package_settings(jdir),
                 "what ComfyUI holds": digest([canvas["id"], canvas["holds"], canvas["lines"]]),
                 **{f"{x['role']} {i}, {x['path']}": str(x["sha1_now"]) for i, x in enumerate(s["files"], 1)}}
-        out |= {"mark": sent, "changed": self._moved(mark, sent)}
+        out |= {"mark": sent, "changed": self.not_as_shown(mark, sent)}
         q = {"id": secrets.token_urlsafe(24), "job": job, "dir": jdir, "rev": rev, "pkg": pkg_sha,
              "size": facts["size"], "canvas": canvas["id"], "unread": canvas["holds"] is None,
              "expires": time.monotonic() + LOCAL_QUOTE_S}
@@ -2275,7 +2275,7 @@ class RunManager:
         sent = {f"line {x['id']} ({x['who']})": digest([words.get(x["id"], {}).get("text"), x["voice_id"], x["at_s"]]) for x in speak}
         for x in speak:
             x["text"] = words.get(x["id"], {}).get("text")
-        changed = self._moved(mark, {**sent, "the voice model": head.group(1), "what is spoken": expect})
+        changed = self.not_as_shown(mark, {**sent, "the voice model": head.group(1), "what is spoken": expect})
         changed = [x for x in changed if not x.startswith("what is spoken")] or changed  # said only when nothing else says it
         skipped = sum(1 for x in clean if re.match(r"  \S+ .+: skipped, current sound ", x))
         left = next((x[len("characters left: "):] for x in clean if x.startswith("characters left: ")), None)

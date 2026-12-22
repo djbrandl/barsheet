@@ -362,6 +362,7 @@ ROUTINES_DIR = ROOT / "pipelines" / "film" / "routines"
 ROUTINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 ROUTINE_ASK = re.compile(r"Run the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63})\.")
 REDRAFT_ASK = re.compile(r"Redraft what is out of date in (\S{1,120})\.")  # redraft.message
+KEPT_RULES = 60  # how many kept files a turn's rules name one by one
 COMMAND_MAX = 32767  # characters of one Windows command line, its closing zero counted
 REDRAFT_TOO_LONG = ("The house rules, the background and the last run's report leave no room for even one text in what Claude is "
                     "told in one turn. Shorten the background, or redraft the text on its own page.")
@@ -4010,7 +4011,27 @@ class App:
                 deny += [f"Edit({rule_path(home, g)})" for g in CODE_EDIT_DENY]
                 deny += [f"Read({rule_path(home, g)})" for g in KEY_NAME_GLOBS]
             deny += [f"Edit({rule_path(home, g)})" for g in PROJECT_EDIT_DENY]
+            if only is None:  # a redraft's turn writes its own new files and no other
+                deny += [f"Edit({rule_path(home, f)})" for f in self.kept_texts(name)]
         return {"permissions": {"defaultMode": TURN_MODE, "allow": allow, "deny": deny}}
+
+    def kept_texts(self, name: str) -> list[str]:
+        """The text file of every version the director kept, as it is when a turn starts: the turn's file tools may not
+        write it (deny rules stand above the allowed folders). A character a rule reads as a pattern becomes `?`. The
+        rules go on the command line: past KEPT_RULES files the fullest folders are closed whole."""
+        try:
+            L, base = self.load(name)
+        except HttpError:
+            return []  # no ledger to read: nothing is kept
+        base = base.resolve()
+        found = (resolve_inside(base, str(x["path"])) for x in fp.kept_versions(L.data) if x.get("path"))
+        rules = {re.sub(r"[][*?!#{}()]", "?", f.relative_to(base).as_posix()) for f in found
+                 if f is not None and f.suffix.lower() in (".md", ".txt")}
+        folders = Counter(x.rpartition("/")[0] for x in rules)
+        while len(rules) > KEPT_RULES and (folder := max(folders, key=folders.get, default="")):
+            rules = {x for x in rules if x.rpartition("/")[0] != folder} | {f"{folder}/**"}
+            del folders[folder]
+        return sorted(rules)
 
     def turn_mcp(self, name: str, only: list[tuple[str, str, str]] | None = None) -> dict:
         """The turn's one tool server: desk/fp_mcp.py for this project (or the platform), on this desk's inbox.
