@@ -138,8 +138,8 @@ export function makeBlock(ctx, e, { href, looks, model }) {
     if (arr(looks).length) add(host, field("Look for this picture", lookMenu(ctx, { looks, now: e.look, blank: e.like_look ? `as ${e.like} was made` : "the film's or the world's", label: `Look for ${e.id}`, body: { ref: e.id }, out, model })), out);
   }
   return add(host, h("div", { class: "row wrap" }, button("Make it on this PC", {
-    small: true, kind: "small primary", disabled: !e.prompt, title: e.prompt ? "Shows what would run first; nothing starts yet" : "It has no prompt yet",
-    onClick: () => openRun(ctx, { kind: "still", item: e.id, label: e.about || e.id }),
+    small: true, kind: "small primary", disabled: !e.prompt, title: e.prompt ? "Starts at once when nothing would be lost and pictures like it took under a minute; else it shows what would run first" : "It has no prompt yet",
+    onClick: () => openRun(ctx, { kind: "still", item: e.id, press: true, label: e.about || e.id }),
   })));
 }
 

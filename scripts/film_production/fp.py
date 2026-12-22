@@ -5059,7 +5059,7 @@ REF_FIELD_FLAGS = ("tags", "about", "cast", "location", "scene", "route", "surfa
 def krea_fields(data, entry: dict) -> tuple[dict, bool]:
     """(the nine fields of a wanted Krea picture, whether they are on record): its own, its prompt split into them, or with
     no prompt what the world has written about what it shows."""
-    if (entry.get("prompt") or "").strip():
+    if krea_prompt.words_of(entry).strip():
         return krea_prompt.fields_of(entry)
     bible = data["bible"]
     return krea_prompt.prefill(entry, bible.get("cast") or {}, bible.get("locations") or {}, data.get("locks") or []), False
@@ -5073,7 +5073,7 @@ HAND_LIST = "prepared.json"
 def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
     """What goes along with a picture made by hand, [(what it is, the file)]: the sheets of its cast and the plates of its
     places, in the order the prompt names them, then the others; one that is not there is left out."""
-    out, bible, named = [], L.data["bible"], (entry.get("prompt") or "").lower()
+    out, bible, named = [], L.data["bible"], krea_prompt.words_of(entry).lower()
     for kind, key, what in (("cast", "cast", "sheet"), ("locations", "locations", "plate")):
         for name in entry.get(key) or []:
             stored = ((bible.get(kind) or {}).get(name) or {}).get(what)
@@ -5091,7 +5091,7 @@ def prepare_by_hand(L: Ledger, entry: dict) -> tuple[Path, dict]:
         raise refusal(f"Library {rid} already has its file. Ask for another like it.")
     if entry.get("route") not in HAND_ROUTES:
         raise refusal(f"Library {rid} is not made by hand. Set its route first.")
-    prompt = (entry.get("prompt") or "").strip()
+    prompt = krea_prompt.words_of(entry).strip()
     if not prompt:
         raise refusal(f"Library {rid} has no prompt yet. Write one first.")
     folder = L.dir / HAND_DIR / rid
@@ -5358,7 +5358,7 @@ def cmd_ref(a):
         print(f"library {entry['id']} prepared: the prompt and {len(done['references'])} reference(s) in {posix(folder)}")
         return 0
     if a.op == "check":
-        if entry.get("route") != looks.ROUTE or not (entry.get("prompt") or "").strip():
+        if entry.get("route") != looks.ROUTE or not krea_prompt.words_of(entry).strip():
             raise refusal(f"Library {entry['id']} has no Krea 2 prompt to check.")
         say_check(L, entry)
         return 0

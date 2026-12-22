@@ -345,6 +345,60 @@ def test_the_desk_refuses_what_changed_what_is_blocked_and_a_second_run(desk):
     assert "has no prompt" in refused(409, desk.mgr.still_prepare, "alpha", "r001").message
 
 
+def test_a_canvas_job_that_ran_since_the_check_stops_the_start(desk):
+    prepare = lambda: desk.mgr.still_prepare("alpha", "r001")  # noqa: E731
+    start = lambda q: desk.mgr.still_start("alpha", q["quote"], "r001")  # noqa: E731
+    q = prepare()
+    assert q["problems"] == []
+    desk.comfy.canvas_ran()  # it ran and ended between Prepare and Start: the queue is empty again
+    e = refused(409, start, q)
+    assert e.message.startswith("ComfyUI ran a job from its canvas after this check") and desk.comfy.graphs == []
+    refused(410, start, q)
+    q = prepare()
+    (line,) = q["problems"]  # the quote's Problems row
+    assert line.startswith("A render replaces what the ComfyUI canvas holds") and q["one_press"] is False
+    desk.comfy.canvas_ran("another")
+    assert "after this check" in refused(409, start, q).message
+    for busy in ("running", "pending"):
+        q = prepare()
+        setattr(desk.comfy, busy, [OTHER])
+        assert "working on 1 job now" in refused(409, start, q).message
+        assert "working on 1 job now" in prepare()["problems"][0]
+        setattr(desk.comfy, busy, [])
+    q = prepare()
+    desk.comfy.canvas_ran("odd", {"prompt": "odd"})
+    assert "could not be read just now" in refused(409, start, q).message and desk.comfy.graphs == []
+    q = prepare()  # said at the check, the director presses all the same
+    assert "could not be read" in q["problems"][0]
+    start(q)
+    assert tool_done(desk.mgr, "alpha", "still")["state"] == "done"
+    assert fp_run(desk.p, "ref", "another", "r001") == 0
+    assert desk.mgr.still_prepare("alpha", "r002")["problems"] == []  # what ComfyUI holds now is the desk's own
+
+
+def test_one_press_is_enough_only_when_nothing_is_lost_and_it_is_known_to_be_short(desk):
+    ask = lambda rid="r001": desk.mgr.still_prepare("alpha", rid)["one_press"]  # noqa: E731
+    assert ask() is False  # no picture like it was made yet: how long it takes is not known
+    q = desk.mgr.still_prepare("alpha", "r001")
+    desk.mgr.still_start("alpha", q["quote"], "r001")
+    assert tool_done(desk.mgr, "alpha", "still")["state"] == "done"
+    assert fp_run(desk.p, "ref", "another", "r001") == 0
+    assert ask("r002") is True
+    times = desk.p / "takes/runs/times.jsonl"
+    (row,) = [json.loads(x) for x in times.read_text(encoding="utf-8").splitlines()]
+    times.write_text(json.dumps({**row, "seconds": 60}) + "\n", encoding="utf-8")
+    assert ask("r002") is True
+    times.write_text(json.dumps(row) + "\n" + json.dumps({**row, "run": "other", "seconds": 60.1}) + "\n", encoding="utf-8")
+    assert ask("r002") is False
+    times.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    desk.comfy.canvas_ran()
+    assert ask("r002") is False
+    desk.comfy.others.clear()
+    desk.mgr.comfy = "http://127.0.0.1:9"  # it does not answer
+    q = desk.mgr.still_prepare("alpha", "r002")
+    assert q["one_press"] is False and "does not answer" in q["problems"][0]
+
+
 def test_the_desk_says_how_a_failed_picture_ended(desk):
     desk.comfy.mode = "error"
     q = desk.mgr.still_prepare("alpha", "r001")

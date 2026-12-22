@@ -11,7 +11,7 @@ import { sec } from "./film.js";
 const POLL_MS = 3000;
 const CANVAS_EVERY = 5; // the canvas is asked every fifth look
 const arr = (x) => (Array.isArray(x) ? x : []);
-const GOING = { paid: "A paid take", local: "A local render", fetch: "Fetching a result", review: "A Gemini review", voice: "A voice run", archive: "An archive is being saved", turn: "Claude is working in a conversation" };
+const GOING = { paid: "A paid take", local: "A local render", still: "A picture on this PC", fetch: "Fetching a result", review: "A Gemini review", voice: "A voice run", archive: "An archive is being saved", turn: "Claude is working in a conversation" };
 const SOURCE = { job: "the job file's price", rates: "the rates on file" };
 let live = null; // {ctx, el, d, canvas, seq, timer, looks}
 

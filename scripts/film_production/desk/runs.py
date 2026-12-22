@@ -122,6 +122,7 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
 }
 # The local still (still_run.py: one wanted picture on ComfyUI): the render slot, as the local H3 render.
 STILL_IN_PANEL = "a picture cannot be made from the Claude panel: the director starts it on the desk"
+ONE_PRESS_S = 60  # a picture whose like never took longer, with nothing to warn of, starts on the press that asks for it
 STILL_END = {  # still_run.py's exit meanings, one sentence each
     "done": "The picture is made and in the library, as a draft.",
     "refused": "The picture was refused; nothing was started.",
@@ -2085,13 +2086,7 @@ class RunManager:
                 with self._guard:
                     self._local_quotes.pop(key, None)
                 raise RunError(409, "the ledger or the package changed since the dry run: prepare the render again")
-            n = canvas["running"] + canvas["pending"]
-            lost = (f"ComfyUI is working on {n} job{'' if n == 1 else 's'} now, and the render would replace the results: "
-                    "prepare the render again when its queue is empty" if n else
-                    "ComfyUI ran a job from its canvas after this check, and the render would replace its results: "
-                    "prepare the render again" if canvas["holds"] and canvas["id"] != q["canvas"] else
-                    "whether ComfyUI holds results of your canvas could not be read just now: prepare the render again"
-                    if canvas["holds"] is None and not q["unread"] else None)  # said at the check, it was pressed knowing it
+            lost = comfy_canvas.lost(canvas, q["canvas"], q["unread"], "render")
             if lost:
                 with self._guard:
                     self._local_quotes.pop(key, None)
@@ -2130,18 +2125,24 @@ class RunManager:
         s = facts["settings"]
         n = len(s["loras"])
         size = f"{s['size']}, {s['steps']} steps, {s['build']}" + (f", {n} LoRA{'s' if n > 1 else ''}" if n else "")
-        q = {"id": secrets.token_urlsafe(24), "entry": entry, "rev": rev, "size": size,
+        canvas = comfy_canvas.read(comfy_canvas.address(self))
+        warns = canvas["lines"] if canvas["reachable"] else ["ComfyUI does not answer. Start it, then make the picture."]
+        took = run_times.longest(self.times(), "still", self.still_kind(), size)
+        q = {"id": secrets.token_urlsafe(24), "entry": entry, "rev": rev, "size": size, "canvas": canvas["id"],
+             "unread": canvas["holds"] is None,
              "args": [*args, f"--seed={facts['seed']}"], "expires": time.monotonic() + LOCAL_QUOTE_S}
         with self._guard:
             self._still_quotes[pdir.name] = q
         return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": entry, **facts,
                 "comfy": next((x[len("comfyui: "):] for x in clean if x.startswith("comfyui: ")), None),
-                **writes_fields(pdir, text, "picture"), "problems": [],
+                **writes_fields(pdir, text, "picture"), "problems": warns,
+                "one_press": not warns and took is not None and took <= ONE_PRESS_S,
                 "time": self.time_said("still", size, self.still_kind())}
 
     def _still_start(self, project: str, quote, confirm) -> dict:
         pdir = self._gate_tool(project, STILL_IN_PANEL)
         key, gone = pdir.name, "that is not a live quote for a picture: prepare it again"
+        canvas = comfy_canvas.read(comfy_canvas.address(self))  # asked again: a quote holds for ten minutes
         with self._op:
             q = self._tool_quote(self._still_quotes, key, quote, gone)
             if not isinstance(confirm, str) or confirm != q["entry"]:
@@ -2150,6 +2151,11 @@ class RunManager:
                 with self._guard:
                     self._still_quotes.pop(key, None)
                 raise RunError(409, "the project changed since this was prepared: prepare the picture again")
+            lost = comfy_canvas.lost(canvas, q["canvas"], q["unread"], "picture")
+            if lost:
+                with self._guard:
+                    self._still_quotes.pop(key, None)
+                raise RunError(409, lost)
             self._reconcile()
             self._refuse_if_busy()
             self._use_quote(self._still_quotes, key, q, gone)

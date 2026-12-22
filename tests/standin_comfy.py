@@ -127,13 +127,14 @@ def workspace(home: Path, client: bool = True) -> Path:
 
 class StillComfy:
     """mode: ok, error (the job fails), no_graph (metadata switched off), garbage (not a picture). seconds: how long one
-    takes. `graphs` holds every graph that was queued, `posts` what else was asked of it. forget(): it was restarted, and
+    takes. canvas_ran(): a job of the canvas ran and ended. `graphs` holds every graph that was queued, `posts` what else was asked of it. forget(): it was restarted, and
     knows no job. on_specs: called when it is asked what it offers."""
 
     def __init__(self, mode: str = "ok", seconds: float = 0.0):
         self.mode, self.seconds = mode, seconds
         self.posts, self.stopped, self.on_specs = [], set(), lambda: None
         self.running, self.pending, self.graphs, self.done_at = [], [], [], {}
+        self.others = []  # (when, id, its record): jobs ComfyUI ran that no desk sent
         owner = self
 
         class H(BaseHTTPRequestHandler):
@@ -149,7 +150,7 @@ class StillComfy:
                 if u.path == "/view":
                     n = int(parse_qs(u.query)["filename"][0].split("_")[1])
                     return self.answer(owner.picture(n), "image/png")
-                out = owner.get(u.path)
+                out = owner.newest() if self.path == "/history?max_items=1" else owner.get(u.path)
                 return self.answer(json.dumps(out if out is not None else {}).encode(), code=200 if out is not None else 404)
 
             def do_POST(self):
@@ -217,8 +218,20 @@ class StillComfy:
         Image.new("RGB", (size["width"] // 8, size["height"] // 8), (seed % 200, seed // 7 % 200, 90)).save(out, "PNG", pnginfo=meta)
         return out.getvalue()
 
+    def newest(self) -> dict:
+        """The last job that ended, whoever sent it, as GET /history?max_items=1 gives it."""
+        now = time.monotonic()
+        mine = [(t, f"p{n}", {"prompt": [n, f"p{n}", self.graphs[n - 1], {"client_id": "a-desk"}, []]}) for n, t in self.done_at.items() if t <= now]
+        return {pid: job for _, pid, job in sorted([*mine, *self.others], key=lambda x: x[0])[-1:]}
+
+    def canvas_ran(self, pid: str = "canvas", job: object = None) -> None:
+        self.others.append((time.monotonic(), pid, job or {
+            "prompt": [1, pid, {}, {"client_id": "a-browser", "extra_pnginfo": {"workflow": {}}}, []],
+            "status": {"messages": [["execution_start", {"timestamp": int(time.time() * 1000)}]]}}))
+
     def forget(self):
         self.done_at.clear()
+        self.others.clear()
 
     def close(self):
         self.srv.shutdown()

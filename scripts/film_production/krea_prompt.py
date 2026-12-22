@@ -56,6 +56,11 @@ _PRAISE = re.compile(r"\b(?:masterpiece|best quality|high quality|highest qualit
 _QUOTED = re.compile('["“][^"“”]+["”]')
 
 
+def words_of(entry: dict) -> str:
+    """The prompt of an entry; "" for one written by hand as anything but words."""
+    return entry["prompt"] if isinstance(entry.get("prompt"), str) else ""
+
+
 def text_of(x) -> dict:
     """The fields that hold words, of whatever is on record."""
     return {k: x[k].strip() for k in FIELDS if isinstance(x, dict) and isinstance(x.get(k), str) and x[k].strip()}
@@ -89,7 +94,7 @@ def split(prompt: str) -> dict:
 def fields_of(entry: dict) -> tuple[dict, bool]:
     """(the nine fields of a library entry, whether they are the ones on record). On record only while they still say the
     entry's prompt: a prompt changed as one text is split again."""
-    prompt, kept = entry.get("prompt") or "", text_of(entry.get("prompt_fields"))
+    prompt, kept = words_of(entry), text_of(entry.get("prompt_fields"))
     if kept and join(kept) == prompt:
         return {k: kept.get(k, "") for k in FIELDS}, True
     return split(prompt), False

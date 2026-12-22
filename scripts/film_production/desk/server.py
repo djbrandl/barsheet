@@ -3573,7 +3573,7 @@ class App:
         look, write = fp.looks.resolve(data, x), None
         if x.get("route") == fp.looks.ROUTE:
             words, kept = fp.krea_fields(data, x)
-            write = {"fields": words, "kept": kept, "check": fp.krea_check(data, x) if x.get("prompt") else None}
+            write = {"fields": words, "kept": kept, "check": fp.krea_check(data, x) if fp.krea_prompt.words_of(x) else None}
         return {"write": write, "look": x.get("look"),
                 "look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"]),
                              "negative": fp.looks.negative_of(look["recipe"])},

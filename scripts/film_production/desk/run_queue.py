@@ -180,7 +180,7 @@ def view(app) -> dict:
         entries, unread, broken = app.queue.read()
         if all(x["ended"] or x["run"] is None or x["run"] in live for x in entries):
             break
-    slot = next((g for g in going if g["kind"] in ("paid", "local", "fetch", None)), None)
+    slot = next((g for g in going if g["kind"] in ("paid", "local", "still", "fetch", None)), None)
     turn = any(g["kind"] == "turn" for g in going)
     saving = {g["world"] for g in going if g["kind"] == "archive"}
     ledgers, titles, ahead, rows = {}, {}, {}, []  # ahead: {(world, film): dollars that will be spent before a row}

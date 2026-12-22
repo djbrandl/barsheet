@@ -47,7 +47,7 @@ const KIND = {
 };
 
 const RUN_WORDS = { local: "local render", review: "review", voice: "voice run", still: "still render", paid: "paid take" };
-const ONE_PRESS = { review: "Start the review", still: "Make the picture" }; // started by a press and a dialog; the others by typing
+const ONE_PRESS = { review: "Start the review", still: "Make the picture" }; // started by a press; the others by typing
 
 function refusal(host, e) {
   add(host, h("div", { class: "rn-refused", attrs: { role: "alert" } },
@@ -208,7 +208,9 @@ function quoteView(kind, q) {
 
 /**
  * runPanel(ctx, {kind: local|review|voice|still, item: job id | item key | scene id | library id, brief?, lines?, label?}) ->
- * {el, stop()}. The panel opens at its Prepare step; nothing runs until the director presses Start and confirms.
+ * {el, stop()}. The panel opens at its Prepare step; nothing runs until the director presses Start and confirms. `press`
+ * (a still): the panel was opened by the press that makes it, so it prepares at once, and starts when the server says one
+ * press is enough (nothing to warn of, and pictures like it took under a minute).
  */
 export function runPanel(ctx, it) {
   const K = KIND[it.kind];
@@ -352,16 +354,13 @@ export function runPanel(ctx, it) {
       S.phase = "refused";
     }
     if (alive()) paint();
+    if (it.press && S.phase === "ready" && S.quote.one_press && el.isConnected) await start(); // closed meanwhile: nothing starts
   }
 
   async function start() {
     if (S.phase !== "ready" || !S.quote) return;
     const want = it.kind === "local" ? S.quote.job || it.item : String(S.quote.chars);
     if (!ONE_PRESS[it.kind] && S.typed.trim() !== want) return;
-    if (it.kind === "still") {
-      const yes = await confirmDialog({ title: "Make the picture", text: `Make ${S.quote.entry} on this PC? What ComfyUI's canvas holds is replaced by this job: save it there first. Time: ${S.quote.time}.`, confirmLabel: "Make it" });
-      if (yes !== true) return;
-    }
     if (it.kind === "review") {
       const files = arr(S.quote.files);
       const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a review of ${S.quote.key}? Time: ${S.quote.time}.`, confirmLabel: "Send for review" });
@@ -381,7 +380,7 @@ export function runPanel(ctx, it) {
       poll();
     } catch (e) {
       S.error = e;
-      S.phase = "ready";
+      S.phase = it.kind === "still" ? "refused" : "ready"; // a picture has nothing typed to keep: it is prepared again
       paint();
     }
   }
@@ -420,7 +419,8 @@ export function runPanel(ctx, it) {
   // what this item's last run did, and whether a run of this kind is going now; read once on opening
   Promise.resolve().then(async () => {
     try { S.model = await api.model(project); } catch { S.model = null; }
-    poll();
+    await poll();
+    if (it.press && S.phase !== "running" && el.isConnected) prepare();
   });
   return { el, stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
 }

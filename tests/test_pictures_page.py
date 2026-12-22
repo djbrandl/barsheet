@@ -176,3 +176,45 @@ def test_the_by_hand_press_copies_first_and_says_what_happened(pdesk, page):  # 
     assert got["sent"] == ["a mill", body, "selected: a mill", body]
     assert "The prompt is copied. The folder is open, with 1 reference in the prompt's order: C:/x/by_hand/r001" in got["said"][0]
     assert "The browser would not copy" in got["said"][1] and "is copied" not in got["said"][1] and "by_hand" not in got["said"][1]
+
+
+QUOTE = {"quote": "q1", "entry": "r001", "expires_s": 600, "problems": [], "one_press": True, "time": "the last run like this took 9 s",
+         "settings": {"loras": []}, "look": {}, "check": [], "prompt": "a mill"}
+
+
+@pytest.mark.parametrize("quote, how, calls, said", [
+    ({}, "stays", ["prepare", "start"], "The still render is going"),                                # nothing to warn of: one press
+    ({"one_press": False}, "stays", ["prepare"], "Time the last run like this took 9 s"),            # else the quote and its own press
+    ({"one_press": False, "problems": ["A render replaces what the ComfyUI canvas holds"]}, "stays", ["prepare"], "Problems A render replaces what the ComfyUI canvas holds"),
+    ({}, "closed", ["prepare"], None),                                                               # closed while it prepared: nothing starts
+    ({}, "refused", ["prepare", "start"], "Prepare again"),
+])
+def test_the_press_on_a_card_makes_the_picture_or_says_what_stands_first(page, quote, how, calls, said):
+    got = page("""
+      const { runPanel } = await import('./js/runs.js');
+      const calls = [];
+      let run = null, p = null;
+      serve([['/model', {}],
+        ['/still/prepare', () => { calls.push('prepare'); if (DATA.how === 'closed') p.el.remove(); return DATA.quote; }],
+        ['/still/start', (b) => { calls.push('start'); if (DATA.how === 'refused') throw new Error('no'); run = { key: 'library:r001', state: 'running' }; return { ok: true, run }; }],
+        ['/run', () => ({ still: { run, busy: null } })]]);
+      p = runPanel({ project: 'beta' }, { kind: 'still', item: 'r001', press: true });
+      document.body.appendChild(p.el);
+      await settle(60);
+      out({ calls, text: text(p.el).replace(/([a-z])(A render)/, '$1 $2') });
+    """, {"quote": {**QUOTE, **quote}, "how": how})
+    assert got["calls"] == calls
+    if said:
+        assert said.replace(" ", "") in got["text"].replace(" ", ""), got["text"]
+
+
+def test_a_second_press_while_the_picture_is_made_shows_that_run_and_starts_none(page):
+    got = page("""
+      const { runPanel } = await import('./js/runs.js');
+      serve([['/model', {}], ['/run', { still: { run: { key: 'library:r001', state: 'running' }, busy: null } }]]);
+      const p = runPanel({ project: 'beta' }, { kind: 'still', item: 'r001', press: true });
+      document.body.appendChild(p.el);
+      await settle(60);
+      out(text(p.el));
+    """)
+    assert "The still render is going" in got and "Stop" in got

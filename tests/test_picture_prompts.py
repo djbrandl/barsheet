@@ -96,6 +96,19 @@ def test_an_odd_record_of_the_fields_reads_as_the_prompt(pdesk, odd):  # noqa: F
     assert row(pdesk, rid)["write"]["fields"]["camera"] == "A mill."
 
 
+@pytest.mark.parametrize("odd", [{"prompt": 5}, {"prompt": ["a"]}, {"about": 5}, {"cast": "Mara"}, {"cast": [5]},
+                                 {"locations": {"a": 1}}, {"like": "r001"}, {"look": 5}, {"made_with": {"by": "hand", "references": [5]}}])
+@pytest.mark.parametrize("route", ["krea2", "nano-banana-3"])
+def test_an_odd_value_written_by_hand_stays_with_its_picture(pdesk, route, odd):  # noqa: F811
+    d, rid = pdesk, want(pdesk, prompt="A mill.", route=route)
+    patch(d, rid, **odd)
+    assert row(d, rid)["wanted"] is True and d.get("/api/projects/beta/model")[0] == 200
+    d.app.open_folder = lambda folder: True
+    for ask in ("hand", "still"):
+        code, got, _ = d.post(f"/api/projects/beta/{ask}/prepare", {"id": rid}, headers=SAME)
+        assert code in (200, 400, 409) and "Traceback" not in str(got)
+
+
 def test_another_like_it_keeps_the_fields(pdesk):  # noqa: F811
     d = pdesk
     prompt = kp.join(WORDS)
