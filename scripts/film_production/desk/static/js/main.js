@@ -588,7 +588,7 @@ function worldMenu() {
     list.length ? h("div", { class: "top-menu-rule" }) : null,
     h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: jump } }, "Find and go to (J)"),
     h("a", { class: `top-menu-item${state.tab === "board" ? " on" : ""}`, href: "#/", on: { click: close } }, "All worlds"),
-    h("a", { class: `top-menu-item${state.tab === "runs" ? " on" : ""}`, href: QUEUE_HREF, on: { click: close } }, "Run queue"),
+    h("a", { class: `top-menu-item${state.tab === "runs" ? " on" : ""}`, href: QUEUE_HREF, on: { click: close } }, `Run queue${state.projects && state.projects.queued ? ` (${state.projects.queued})` : ""}`),
     h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: () => { close(); newProject(ctx()); } } }, "New world"),
     h("div", { class: "top-menu-rule" }),
     toolLines(),
@@ -648,12 +648,6 @@ function waitingLink() {
     "Waiting on you", n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
 }
 
-/** The way to the run queue, only while something is in it. */
-function queueLink() {
-  const n = (state.projects && state.projects.queued) || 0;
-  return n ? h("a", { class: "top-platform top-waiting", href: QUEUE_HREF, title: "The run queue: takes and renders you lined up", attrs: { "aria-label": `Run queue: ${n}`, ...(state.tab === "runs" ? { "aria-current": "page" } : {}) } }, "Queued", h("b", { attrs: { "aria-hidden": "true" } }, String(n))) : null;
-}
-
 let dockToggle = null;
 
 function renderTop() {
@@ -685,7 +679,6 @@ function renderTop() {
         attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}` } : {}, on: { click: showSpend } }, // no address changes when it is open already
         h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,
       toolLines(),
-      queueLink(),
       waitingLink(),
       h("a", { class: "top-platform", href: "#/health", title: "What each tool is wired to, what answers, what a key is missing for", attrs: state.tab === "health" ? { "aria-current": "page" } : {} }, "Health"),
       h("a", { class: "top-platform", href: "#/platform", attrs: state.tab === "platform" ? { "aria-current": "page" } : {} }, "Platform"),

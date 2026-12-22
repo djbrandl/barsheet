@@ -86,10 +86,13 @@ class RunQueue:
             lock.release()
 
     # ---- the director's changes
-    def add(self, world: str, job: str) -> dict:
-        """The job at the end of the queue. One that is there after a run that gave no take waits again, in its place."""
+    def add(self, world: str, job: str, going: set[tuple]) -> dict:
+        """The job at the end of the queue. One that is there after a run that gave no take waits again, in its place.
+        going: the (world, job) of the runs that are going now; a job is queued before its run or after it."""
         def fn(rows):
             hit = next((x for x in rows if (x["world"], x["job"]) == (world, job)), None)
+            if (world, job) in going:
+                raise film_runs.RunError(409, f"a run of job {job} is going now: queue it again when that has ended")
             if hit is None:
                 if len(rows) >= MAX:
                     raise film_runs.RunError(409, f"the run queue holds {MAX} jobs at most")
@@ -102,11 +105,15 @@ class RunQueue:
             return [again if x is hit else x for x in rows], again
         return self._change(fn)
 
-    def order(self, ids: list[str]) -> None:
-        """The rows named, in that order; one the page did not know of yet keeps its place after them."""
+    def move(self, ident: str, past: str, after: bool) -> None:
+        """The row to just before, or after, the row `past`; every other row keeps its place, seen by that page or not."""
         def fn(rows):
-            at = {i: n for n, i in enumerate(ids)}
-            return sorted(rows, key=lambda x: at.get(x["id"], len(ids))), None
+            by = {x["id"]: x for x in rows}
+            if ident not in by or past not in by or ident == past:
+                raise film_runs.RunError(409, GONE)
+            rest = [x for x in rows if x["id"] != ident]
+            at = rest.index(by[past]) + after
+            return [*rest[:at], by[ident], *rest[at:]], None
         self._change(fn)
 
     def remove(self, ident: str, going: set[str]) -> None:
@@ -152,11 +159,19 @@ def going_now(app) -> list[dict]:
     return now
 
 
+def in_flight(L: fp.Ledger, run: dict) -> tuple[str | None, bool]:
+    """(the film of a paid run that is going, whether its take or its request is on record, so in what is spent)."""
+    sc, jb = next(((s, j) for s in L.data["scenes"] for j in s["jobs"] if j["id"] == run["what"]), ({}, {"takes": []}))
+    sent = (any(t.get("n") == run["take"] for t in jb["takes"])
+            or any(r["job"] == run["what"] and r["take"] in (run["take"], run["file_n"]) for r in fp.off_ledger(L)))
+    return sc.get("film"), sent
+
+
 def view(app) -> dict:
     """{going: [{kind, world, title, what, started, time}], rows: [row], unread, broken, total: {usd, priced, unpriced}}.
     A row: {id, world, title, film, film_title, scene, job, state: waits | going | ended, said, kind, route, grade, usd,
     usd_source, time, budget, cannot, blocked}. cannot: why this job cannot run at all; blocked: why nothing of it can be
-    checked at this moment. budget counts the priced takes that stand before it."""
+    checked at this moment. budget counts a paid take that is going and the priced takes that stand before it, each once."""
     app.paid.busy()  # a run that ended while no desk was open is finished first
     for _ in range(2):  # a run that starts or ends between the two reads is read again, not called lost
         going = going_now(app)
@@ -167,7 +182,7 @@ def view(app) -> dict:
     slot = next((g for g in going if g["kind"] in ("paid", "local", "fetch", None)), None)
     turn = any(g["kind"] == "turn" for g in going)
     saving = {g["world"] for g in going if g["kind"] == "archive"}
-    ledgers, titles, queued, rows = {}, {}, {}, []
+    ledgers, titles, ahead, rows = {}, {}, {}, []  # ahead: {(world, film): dollars that will be spent before a row}
 
     def world(name):
         if name not in ledgers:
@@ -181,6 +196,15 @@ def view(app) -> dict:
                 log.info("the world %s of the run queue could not be read: %s", name, exc)
         return ledgers[name]
 
+    for g in going:  # a paid take that is going: on record once its request is sent, counted here until then
+        if g["kind"] == "paid" and g["usd"] and (L := world(g["world"])):
+            try:
+                film, sent = in_flight(L, g)
+                if film and not sent:
+                    ahead[g["world"], film] = ahead.get((g["world"], film), 0) + g["usd"]
+            except Exception:
+                log.exception("the money of the run %s could not be read", g["run"])
+
     for x in entries:
         L = world(x["world"])
         state = "ended" if x["ended"] else "waits" if x["run"] is None else "going" if x["run"] in live else "ended"
@@ -189,24 +213,25 @@ def view(app) -> dict:
                "film": None, "film_title": None, "scene": None, "budget": None,
                "kind": None, "route": None, "grade": None, "usd": None, "usd_source": None, "time": None, "cannot": None,
                "blocked": None}
-        if L is None:
-            row["cannot"] = "its world cannot be read, or is gone"
-        else:
-            sc = next((s for s in L.data["scenes"] if any(j.get("id") == x["job"] for j in s["jobs"])), None)
-            if sc:
-                f = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), {})
-                row.update(film=f.get("id"), film_title=f.get("title"), scene=sc.get("name") or sc["id"])
-            try:
+        try:
+            if L is None:
+                row["cannot"] = "its world cannot be read, or is gone"
+            else:
+                sc = next((s for s in L.data["scenes"] if any(j.get("id") == x["job"] for j in s["jobs"])), None)
+                if sc:
+                    f = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), {})
+                    row.update(film=f.get("id"), film_title=f.get("title"), scene=sc.get("name") or sc["id"])
                 row.update(app.paid.estimate(x["world"], x["job"], L))
-            except film_runs.RunError as exc:
-                row["cannot"] = exc.message
-            except Exception:
-                log.exception("the job %s of %s could not be read for the run queue", x["job"], x["world"])
-                row["cannot"] = "the desk could not read this job"
-        if row["usd"] is not None and state != "going":
-            film = (row["world"], row["film"])
-            queued[film] = round(queued.get(film, 0) + row["usd"], 2)
-            row["budget"] = fp.film_budget(L, row["job"], queued[film])
+                if row["usd"] is not None and state != "going" and not row["cannot"]:
+                    film = (row["world"], row["film"])
+                    after = round(ahead.get(film, 0) + row["usd"], 2)
+                    row["budget"] = fp.film_budget(L, row["job"], after)
+                    ahead[film] = after
+        except film_runs.RunError as exc:
+            row["cannot"] = exc.message
+        except Exception:  # one odd value of a ledger stays with its row
+            log.exception("the job %s of %s could not be read for the run queue", x["job"], x["world"])
+            row["cannot"] = "the desk could not read this job, or its film's money"
         row["blocked"] = ("Claude is working in a conversation: a check waits until that ends." if turn else
                           f"A run is going for {slot.get('what') or 'another job'}: one paid take or render at a time."
                           if slot else fp.ARCHIVING if row["world"] in saving else None)

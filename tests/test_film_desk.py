@@ -94,9 +94,9 @@ FAKE_CLAUDE = textwrap.dedent('''
     if msg.startswith("Redraft what is out of date") and os.environ.get("FAKE_FP"):  # does what the turn is told, in order
         import re, subprocess
         told = " ".join(sys.argv)
-        for i, (text, ident) in enumerate(re.findall(r"\\d+[.] the (script|beats|plan|prompt)(?: of (\\S+))? with", told)):
+        for text, ident, path in re.findall(r"\\d+[.] the (script|beats|plan|prompt)(?: of (\\S+))? with \\S+ into (\\S+)[.;] ", told):
             film = re.search(r"Redraft for the film (\\S+)[.]", told)[1]
-            new = os.path.join(os.getcwd(), "redrafted", f"{i}_{text}.md")
+            new = os.path.join(os.getcwd(), path)
             os.makedirs(os.path.dirname(new), exist_ok=True)
             with open(new, "w") as fh:
                 fh.write(f"# {text} of {ident or film}, again\\n")

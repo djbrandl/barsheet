@@ -64,7 +64,8 @@ function filmBody(L, f, again) {
   return [
     f.steps.length ? h("div", { class: "od-part" }, h("h3", {}, "Texts, in the order they are redrafted"),
       h("ol", { class: "od-steps" }, f.steps.map((s) => stepRow(L, f, s))),
-      go ? h("div", { class: "row wrap" }, go, h("span", { class: "small muted" }, "Claude writes each as its next version, waiting on you. The versions that stand stay as they are.")) : null) : null,
+      go ? h("div", { class: "row wrap" }, go, h("span", { class: "small muted" }, `Claude writes each as its next version, waiting on you. The versions that stand stay as they are. It may work up to ${Math.max(1, Math.round(p.limit_s / 60))} minutes; checks and runs wait until it ends.`)) : null,
+      p && p.idea_waits ? h("p", { class: "small amber" }, `The idea itself (${p.idea_waits}) still waits for your verdict. These are written from it as it stands.`) : null) : null,
     f.held.length ? h("div", { class: "od-part" }, h("h3", {}, "Held for your press"), f.held.map((x) => heldRow(L, f, x, again))) : null,
     f.settle.length ? h("div", { class: "od-part" }, h("h3", {}, "Yours to settle"), entries(L, f.settle)) : null,
   ];

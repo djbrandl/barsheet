@@ -97,13 +97,14 @@ def quiet():
 
 class Config:
     def __init__(self, projects: Path, project: str | None, inbox: Path | None, workspace: Path = ROOT,
-                 timeout: float = TIMEOUT_S, python: str = sys.executable):
+                 timeout: float = TIMEOUT_S, python: str = sys.executable, new_versions: bool = False):
         self.projects = Path(projects).resolve()
         self.project = project  # None: the platform turn
         self.inbox = Path(inbox).resolve() if inbox else None
         self.workspace = Path(workspace).resolve()
         self.timeout = timeout
         self.python = python
+        self.new_versions = new_versions  # a redraft: this turn writes next versions, and amends none
 
     @property
     def base(self) -> Path:
@@ -263,6 +264,8 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
     what = director_act(a)
     if what:
         raise Refused(DIRECTOR.format(what=what))
+    if cfg.new_versions and a.cmd == "art" and a.op == "amend":
+        raise Refused("this turn writes each text as its next version: it changes no version in place.")
     if explicit(args, "--by") and getattr(a, "by", None) not in (None, "claude"):
         raise Refused(DIRECTOR.format(what="speaking as the director") if a.by == "director"
                       else f"a turn writes as claude, never as {a.by}.")
@@ -479,12 +482,14 @@ def main(argv=None) -> int:
     who.add_argument("--project")
     who.add_argument("--platform", action="store_true")
     ap.add_argument("--inbox")
+    ap.add_argument("--new-versions", action="store_true", help="refuse an edit in place (a redraft turn)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="fp-mcp %(levelname)s %(message)s", stream=sys.stderr)
     if a.project is not None and not fp.ID_RE.fullmatch(a.project):
         log.error("not a project name: %r", a.project)
         return 2
-    serve(Config(Path(a.projects), a.project, Path(a.inbox) if a.inbox else None), sys.stdin.buffer, sys.stdout.buffer)
+    serve(Config(Path(a.projects), a.project, Path(a.inbox) if a.inbox else None,
+                 new_versions=a.new_versions), sys.stdin.buffer, sys.stdout.buffer)
     return 0
 
 

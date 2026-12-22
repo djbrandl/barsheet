@@ -34,13 +34,12 @@ async function change(L, fn) {
   if (live !== L) return;
   if (d && d.rows) take(L, d);
   else await look(L).catch(() => {}); // refused: it changed meanwhile
-  L.ctx.refreshProjects().catch(() => {}); // the count in the top bar
+  L.ctx.refreshProjects().catch(() => {}); // the count in the world menu
 }
 
 function move(L, rows, i, by) {
-  const ids = rows.map((r) => r.id);
-  ids.splice(i + by, 0, ...ids.splice(i, 1));
-  return change(L, () => api.queueOrder(ids));
+  const past = rows[i + by].id;
+  return change(L, () => api.queueMove(rows[i].id, by < 0 ? { before: past } : { after: past }));
 }
 
 function row(L, rows, r, i, shared) {

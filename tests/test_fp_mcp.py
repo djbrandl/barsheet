@@ -430,6 +430,25 @@ def test_a_turn_reads_and_sets_background_even_when_it_looks_like_a_path(world):
     assert "outside" in refused(cfg, "fp", ["project", "alpha", "set", "--background-file", "C:/Windows/win.ini"])
 
 
+def test_a_redraft_turn_changes_no_version_in_place(world, monkeypatch):
+    _, _, alpha, projects, inbox = world
+    song = touch(alpha / "story/song_v001.md", "one\n")
+    assert fp.main(["art", str(alpha), "project", "song", "add", str(song)]) in (0, None)
+    touch(alpha / "new.md", "two\n")
+    made = []
+    monkeypatch.setattr(mcp, "serve", lambda cfg, *_: made.append(cfg))
+    base = ["--projects", str(projects), "--project", "alpha", "--inbox", str(inbox)]
+    assert mcp.main(base) == mcp.main([*base, "--new-versions"]) == 0
+    plain, redraft = made
+    assert "it changes no version in place" in refused(redraft, "fp", ["art", "alpha", "project", "song", "amend", "v1", "new.md"])
+    assert song.read_text(encoding="utf-8") == "one\n"
+    text, err = call(redraft, "fp", ["art", "alpha", "project", "song", "add", "new.md"])
+    assert not err, text
+    touch(alpha / "newer.md", "three\n")
+    text, err = call(plain, "fp", ["art", "alpha", "project", "song", "amend", "v2", "newer.md"])
+    assert not err, text
+
+
 def test_a_turn_amends_a_text_version_and_never_removes_one(world, monkeypatch, tmp_path):
     cfg, _, alpha, *_ = world
     touch(alpha / "story/song_v001.md", "one\n")

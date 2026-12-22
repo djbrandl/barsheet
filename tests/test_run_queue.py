@@ -71,10 +71,14 @@ def test_jobs_of_every_world_wait_in_the_directors_order_with_their_cost_and_tim
     assert paid["time"] == local["time"] == "no run yet"
     assert v["total"] == {"usd": 2.64, "priced": 2, "unpriced": 0} and q.app.projects()["queued"] == 3
     ids = [r["id"] for r in v["rows"]]
-    v = q.app.queue_order({"ids": [ids[2], ids[0]]})  # a row the page did not name keeps its place after them
+    v = q.app.queue_move({"id": ids[2], "before": ids[0]})
     assert order(v) == [("beta", "j_a"), ("alpha", "j_a"), ("h3", "j1")]
+    v = q.app.queue_move({"id": ids[2], "after": ids[0]})
+    assert order(v) == [("alpha", "j_a"), ("beta", "j_a"), ("h3", "j1")]
     v = q.app.queue_remove({"id": ids[0]})
     assert order(v) == [("beta", "j_a"), ("h3", "j1")]
+    assert refused(409, q.app.queue.move, ids[2], ids[0], True).message == run_queue.GONE  # another window removed it
+    assert order(q.view()) == order(v)
     time.sleep(0.5)
     assert not q.started() and q.app.paid.going() == []
 
@@ -88,9 +92,70 @@ def test_what_cannot_be_queued_is_refused_with_the_reason(q):
         q.add("beta", "j_a")
     assert e.value.code == 409 and "job.json" in e.value.message
     assert refused(409, lambda: q.app.queue_remove({"id": "0" * 16})).message == run_queue.GONE
-    for ids in (None, "x", [1], ["a"] * (run_queue.MAX + 1)):
+    for past in ({}, {"before": None}, {"after": 7}, {"before": "../x"}):
         with pytest.raises(server.HttpError):
-            q.app.queue_order({"ids": ids})
+            q.app.queue_move({"id": "0" * 16, **past})
+
+
+def test_a_move_changes_one_row_whatever_the_page_has_not_seen(q):
+    """Two windows, or a row whose run is going and which the page shows elsewhere: every other row keeps its place."""
+    for w, j in (("alpha", "j_a"), ("beta", "j_a"), ("h3", "j1")):
+        q.add(w, j)
+    a, b, h = (r["id"] for r in q.view()["rows"])
+    q.app.queue.started({"id": "r1", "phase": "paid", "project": "alpha", "job": "j_a"})  # the first is going
+    q.app.queue_move({"id": h, "before": b})
+    assert [x["id"] for x in q.app.queue.read()[0]] == [a, h, b]
+    q.app.queue_move({"id": h, "after": b})
+    assert [x["id"] for x in q.app.queue.read()[0]] == [a, b, h]
+
+
+def test_a_job_is_not_queued_while_its_own_run_is_going(q, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_SECONDS", "2")
+    pay(q.app)
+    assert "is going now" in refused(409, q.add, "alpha", "j_a").message
+    assert q.add("beta", "j_a")["rows"][0]["state"] == "waits"
+    until(lambda: not q.app.paid.busy())
+    assert order(q.add("alpha", "j_a")) == [("beta", "j_a"), ("alpha", "j_a")]
+
+
+def test_one_odd_ledger_value_stays_with_its_row(q):
+    q.add("alpha", "j_a")
+    q.add("beta", "j_a")
+    led = json.loads((q.alpha / "production.json").read_text(encoding="utf-8"))
+    led["films"][0]["budget_usd"] = "ten"
+    (q.alpha / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    a, b = q.view()["rows"]
+    assert a["cannot"] == "the desk could not read this job, or its film's money"
+    assert (b["cannot"], b["usd"]) == (None, 1.32)
+
+
+def test_a_take_that_is_going_or_sent_counts_once_in_the_budget_of_the_next(q, monkeypatch):
+    assert fp.main(["film", str(q.alpha), "set", "f01", "--budget", "20"]) in (0, None)
+    tfr.add_no_guide_job(q.alpha, "j_d", "draft")
+    before = fp.film_facts(fp.Ledger(str(q.alpha)).load(), "f01")["spend"]["total"]
+    q.add("alpha", "j_a")
+    price = q.add("alpha", "j_d")["rows"][1]["usd"]
+    due = round(before + 1.32 + price, 2)
+    budget = lambda: next(r for r in q.view()["rows"] if r["job"] == "j_d")["budget"]["after"]  # noqa: E731
+    assert budget() == due
+    seen, was = [], fp.off_ledger
+    L = fp.Ledger(str(q.alpha)).load()
+    run = {"what": "j_a", "take": 3, "file_n": 3}
+    assert run_queue.in_flight(L, run) == ("f01", False)  # pressed, its request not sent yet
+    monkeypatch.setattr(fp, "off_ledger", lambda L: [{"job": "j_a", "take": 3, "film": "f01", "usd": 1.32}])
+    assert run_queue.in_flight(L, run) == ("f01", True)
+    monkeypatch.setattr(fp, "off_ledger", was)
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "fail")
+    monkeypatch.setenv("FAKE_RUNNER_SECONDS", "2")
+    pay(q.app)
+    while q.app.paid.busy():
+        seen.append(budget())
+        time.sleep(0.1)
+    assert seen and set(seen) == {due}, seen  # going: before its request is on record, and after
+    row = next(r for r in q.view()["rows"] if r["job"] == "j_a")
+    assert row["said"] == run_queue.TO_FETCH and row["budget"] is None
+    spent = fp.film_facts(fp.Ledger(str(q.alpha)).load(), "f01")["spend"]["total"]
+    assert budget() == round(spent + price, 2)  # sent and not fetched: in what is spent, not counted again
 
 
 def test_the_budget_line_counts_the_takes_queued_before_it(q):
@@ -137,6 +202,7 @@ def test_a_paid_take_that_was_sent_and_not_fetched_says_so_and_leaves_when_it_is
     until(lambda: not q.app.paid.busy())
     (row,) = q.view()["rows"]
     assert (row["state"], row["said"], row["cannot"]) == ("ended", run_queue.TO_FETCH, runs.UNFETCHED)
+    assert row["budget"] is None
     monkeypatch.delenv("FAKE_RUNNER_MODE")
     (u,) = q.app.paid.status("alpha")["unfinished"]
     q.app.paid.resume("alpha", "j_a", u["request_id"])
@@ -229,3 +295,28 @@ def test_a_render_says_what_it_would_replace_on_the_canvas_before_the_press(q):
     quote = prepare()  # told, the director presses all the same
     assert q.app.paid.local_start("h3", quote["quote"], "j1")["run"]["state"] == "running"
     assert q.comfy.other == []
+
+
+def test_a_render_never_starts_over_a_job_comfyui_has_or_a_history_it_cannot_read(q):
+    prepare = lambda: q.app.paid.local_prepare("h3", "j1")  # noqa: E731
+    start = lambda quote: refused(409, q.app.paid.local_start, "h3", quote["quote"], "j1").message  # noqa: E731
+    for busy in ("running", "pending"):
+        quote = prepare()
+        setattr(q.comfy, busy, [["x"]])
+        assert start(quote).startswith("ComfyUI is working on 1 job now")
+        setattr(q.comfy, busy, [])
+        refused(410, q.app.paid.local_start, "h3", quote["quote"], "j1")
+    quote = prepare()
+    q.comfy.history["odd"] = {"prompt": "odd"}
+    assert "could not be read just now" in start(quote)
+    assert q.app.paid.going() == []
+    quote = prepare()  # the check says it cannot be read; the director presses knowing it
+    assert "could not be read" in quote["problems"][0]
+    assert q.app.paid.local_start("h3", quote["quote"], "j1")["run"]["state"] == "running"
+
+
+def test_the_top_bar_has_no_queue_link_and_the_world_menu_has_its_count():
+    main = (server.STATIC / "js" / "main.js").read_text(encoding="utf-8")
+    top, menu = main.split("function renderTop()")[1].split("\nfunction ")[0], main.split("function renderTop()")[0]
+    assert "QUEUE_HREF" not in top and "queueLink" not in main
+    assert "Run queue${state.projects && state.projects.queued" in menu

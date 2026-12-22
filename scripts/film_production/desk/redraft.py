@@ -108,40 +108,46 @@ def message(film: dict) -> str:
     return f"Redraft what is out of date in {film['id']}."
 
 
-def kept_files(L: fp.Ledger, s: dict) -> list:
-    """The files of a step's current and approved versions: the turn that redrafts it may not edit them."""
+def slot_of(L: fp.Ledger, s: dict) -> dict:
+    """The versions of a step's text."""
     if s["kind"] == "script":
-        sl = fp.slot("film", fp.find_film(L.data, s["id"]), "script")
-    elif s["kind"] == "prompt":
-        sl = fp.slot("job", next(j for sc in L.data["scenes"] for j in sc["jobs"] if j["id"] == s["id"]), "prompt")
-    else:
-        sl = fp.slot("scene", next(sc for sc in L.data["scenes"] if sc["id"] == s["id"]), s["kind"])
-    return [fp.abs_path(L, x["path"]) for x in sl["versions"]
-            if x.get("path") and (x.get("v") == sl.get("current") or x.get("verdict") == "approved")]
+        return fp.slot("film", fp.find_film(L.data, s["id"]), "script")
+    if s["kind"] == "prompt":
+        return fp.slot("job", next(j for sc in L.data["scenes"] for j in sc["jobs"] if j["id"] == s["id"]), "prompt")
+    return fp.slot("scene", next(sc for sc in L.data["scenes"] if sc["id"] == s["id"]), s["kind"])
 
 
-def batch(L: fp.Ledger, steps: list[dict], room: int) -> list[tuple[dict, list]]:
-    """[(step, the files it leaves alone)]: the steps one turn takes, in order, as many as fit in room characters of its
-    command line, and one at least."""
+def new_path(L: fp.Ledger, s: dict, text_path) -> str:
+    """Where a step's next version is written, from the world's folder: a file that is not there yet, whatever an
+    earlier turn left behind. text_path: the desk's own (kind, owner, number, film) -> path."""
+    n = fp.next_vnum(slot_of(L, s))
+    while (L.dir / (path := text_path(s["kind"], s["id"], n, s["kind"] == "script"))).exists():
+        n += 1
+    return path
+
+
+def batch(L: fp.Ledger, steps: list[dict], text_path, room: int) -> list[tuple[dict, str]]:
+    """[(step, the path of its new version)]: the steps one turn takes, in order, as many as fit in room characters of
+    its command line (each stands in the words and, whole, in the turn's settings), and one at least."""
     out = []
     for s in (s for s in steps if s["can"]):
-        keep = kept_files(L, s)
-        room -= 60 + sum(len(str(f)) + 20 for f in keep)
+        path = new_path(L, s, text_path)
+        room -= len(f"99. {s['label']} with {s['routine']} into {path}; ") + len(str(L.dir)) + len(path) + 20
         if room < 0 and out:
             break
-        out.append((s, keep))
+        out.append((s, path))
     return out
 
 
-def words(film: dict, taken: list[dict], folder: str) -> str:
+def words(film: dict, taken: list[tuple[dict, str]], folder: str) -> str:
     """What the turn is told. Only ids of the ledger stand in it, never its text."""
-    todo = "; ".join(f"{n}. {s['label']} with {s['routine']}" for n, s in enumerate(taken, 1))
+    todo = "; ".join(f"{n}. {s['label']} with {s['routine']} into {path}" for n, (s, path) in enumerate(taken, 1))
     return (f"The director pressed Redraft for the film {film['id']}. Redraft these texts, one at a time, in this order: "
             f"{todo}. The routines are the files of those names in {folder}: read each before its first use and follow its "
             "Process for the text that exists, from the current version of what comes before it (the one you have just "
             "written, when it is in this list). Do not put a routine's Asks first question: keep what is on file (length, "
-            "track, model, references) and say in the report what you kept. Write each as a new file with the next version "
-            "number and register it; it stays pending, and the next one follows without waiting for a verdict. Never edit, "
+            "track, model, references) and say in the report what you kept. Write each into the new file named "
+            "with it, the only files this turn can write, and register it; it stays pending, and the next one follows without waiting for a verdict. Never edit, "
             "amend, replace or remove a file that is registered. Add no "
             "scene, shot, job or reference, and change no setting, lock or grade. When one cannot be written, say why and "
             "leave out what follows from it. Start no run. End with the new versions, and what only the director can make "

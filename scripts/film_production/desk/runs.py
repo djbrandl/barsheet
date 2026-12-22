@@ -885,8 +885,8 @@ class RunManager:
         return out
 
     def going(self) -> list[dict]:
-        """Every run that is going, in every world: {kind, world, what, run, started, time}; kind None: its marker does
-        not read now."""
+        """Every run that is going, in every world: {kind, world, what, run, started, time, usd, take and file_n (a paid
+        take's)}; kind None: its marker does not read now."""
         out = []
         for d in self._projects():
             for path in (marker_path(d), slot_path(d, "review"), slot_path(d, "voice")):
@@ -895,13 +895,15 @@ class RunManager:
                     continue
                 if not usable(m):
                     out.append({"kind": None if path.name == MARKER else path.stem, "world": d.name, "what": None,
-                                "run": None, "started": None, "time": None})
+                                "run": None, "started": None, "time": None, "usd": None, "take": None, "file_n": None})
                     continue
                 size = {"paid": self._paid_size(m) if m["phase"] == "paid" else None, "resume": FETCHED}.get(
                     m["phase"], m.get("size"))
                 kind = "fetch" if m["phase"] == "resume" else m["phase"]
                 out.append({"kind": kind, "world": d.name, "what": m.get("job") or m.get("key") or m.get("scene"),
                             "run": m["run_id"], "started": m["started"],
+                            "usd": finite_num(m.get("usd")) if m["phase"] == "paid" else None, "take": m.get("take"),
+                            "file_n": m.get("file_n"),
                             "time": self.time_said(kind, size if isinstance(size, str) else None, m["runner"])})
         return out
 
@@ -1994,7 +1996,7 @@ class RunManager:
             out["minutes"] = next((hit.group(0).strip() for x in clean if (hit := re.search(r"GPU budget[^;]*", x))),
                                   None)
         q = {"id": secrets.token_urlsafe(24), "job": job, "dir": jdir, "rev": rev, "pkg": pkg_sha,
-             "size": facts["size"], "canvas": canvas["id"],
+             "size": facts["size"], "canvas": canvas["id"], "unread": canvas["holds"] is None,
              "expires": time.monotonic() + LOCAL_QUOTE_S}
         with self._op:
             self._reconcile()
@@ -2015,11 +2017,17 @@ class RunManager:
                 with self._guard:
                     self._local_quotes.pop(key, None)
                 raise RunError(409, "the ledger or the package changed since the dry run: prepare the render again")
-            if canvas["holds"] and canvas["id"] != q["canvas"]:
+            n = canvas["running"] + canvas["pending"]
+            lost = (f"ComfyUI is working on {n} job{'' if n == 1 else 's'} now, and the render would replace the results: "
+                    "prepare the render again when its queue is empty" if n else
+                    "ComfyUI ran a job from its canvas after this check, and the render would replace its results: "
+                    "prepare the render again" if canvas["holds"] and canvas["id"] != q["canvas"] else
+                    "whether ComfyUI holds results of your canvas could not be read just now: prepare the render again"
+                    if canvas["holds"] is None and not q["unread"] else None)  # said at the check, it was pressed knowing it
+            if lost:
                 with self._guard:
                     self._local_quotes.pop(key, None)
-                raise RunError(409, "ComfyUI ran a job from its canvas after this check, and the render would replace its "
-                                    "results: prepare the render again")
+                raise RunError(409, lost)
             g = self._job_gate(pdir, q["dir"])
             if not g["gate"]["ok"]:
                 raise RunError(409, g["gate"]["line"])
