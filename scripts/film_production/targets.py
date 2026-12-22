@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, prompt_lint  # noqa: E402
+from film_production.core import files as files_  # noqa: E402
 
 PACKAGE = "package.json"
 PACKAGE_SCHEMA = "film_package/v1"
@@ -424,7 +425,7 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
     text, blocks = "", {}
     if pkg.get("prompt") and pkg["prompt"].get("sha1"):
         try:
-            text = fp.abs_path(L, pkg["prompt"]["path"]).read_text(encoding="utf-8")
+            text = files_.text(files_.named(L.dir, pkg["prompt"]["path"]))
         except (OSError, UnicodeDecodeError):
             problems.append(f"the prompt {pkg['prompt']['path']} does not read as UTF-8 text")
         blocks, bp = prompt_blocks(text)
@@ -612,16 +613,16 @@ def sent_prompt(L, job: dict, inputs: dict, text: str | None, v: str | None) -> 
     """(the text of the prompt file a hand-written job.json names, how to call it): the current version when it is that
     file, else the file by its path in the project (text None: it does not read, or lies outside the project)."""
     named = inputs.get("prompt_file")
-    f = (job_dir(L, job) / (named if isinstance(named, str) and named else "prompt.txt")).resolve()
-    cur, root = fp.current(fp.slot("job", job, "prompt")), Path(L.dir).resolve()
-    if cur and f == fp.abs_path(L, cur["path"]).resolve():
+    at = files_.named(L.dir, named if isinstance(named, str) and named else "prompt.txt", job_dir(L, job))
+    cur = fp.current(fp.slot("job", job, "prompt"))
+    if cur and at.file == files_.named(L.dir, cur["path"]).file:
         return text, v
-    if not f.is_relative_to(root):
-        return None, "the file job.json names, outside the project"
     try:
-        return f.read_text(encoding="utf-8"), rel_to(root, f)
+        return files_.text(at), at.stored
+    except files_.Outside:
+        return None, "the file job.json names, outside the project"
     except (OSError, ValueError):
-        return None, rel_to(root, f)
+        return None, at.stored
 
 
 def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
@@ -706,9 +707,7 @@ def compile(L, sc: dict, job: dict) -> tuple[dict, list[str]]:  # noqa: A001 (th
 def write_json(path: Path, obj: dict) -> None:
     """Written beside, then swapped whole (contract law 7)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    files_.swap_in(path, files_.as_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n"))
 
 
 def write_package(L, sc: dict, job: dict) -> tuple[list[str], list[str]]:

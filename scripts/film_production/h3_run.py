@@ -33,7 +33,6 @@ import http.client
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -43,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, targets  # noqa: E402
-from film_production.core import requests_store  # noqa: E402
+from film_production.core import files, requests_store  # noqa: E402
 
 ROUTE = "h3-local"
 DEFAULT_COMFY = "http://localhost:8000"
@@ -164,19 +163,7 @@ def spec_check(longtake: Path, spec: Path) -> list[str]:
     return lines
 
 
-def copy_beside(src: Path, dst: Path) -> None:
-    """Copy src to dst through a file beside dst, swapped in whole; never over an existing file."""
-    if dst.exists():
-        raise FileExistsError(str(dst))
-    tmp = dst.with_name(dst.name + ".tmp")
-    try:
-        shutil.copyfile(src, tmp)
-        if dst.exists():
-            raise FileExistsError(str(dst))
-        os.replace(tmp, dst)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+copy_beside = files.copy_new  # a take as the renderer left it, never over a file
 
 
 def runner_path(p: str) -> Path:
@@ -184,31 +171,7 @@ def runner_path(p: str) -> Path:
     return q if q.is_absolute() else fp.ROOT / q
 
 
-class RunLog:
-    """This run's own log beside the job: a new name per run, rewritten beside and swapped whole on every line."""
-
-    def __init__(self, job_dir: Path):
-        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        base = f"h3_run_{stamp}_{os.getpid()}"
-        k = 0
-        while True:
-            self.path = job_dir / (f"{base}.log" if k == 0 else f"{base}_{k}.log")
-            try:
-                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-                break
-            except FileExistsError:
-                k += 1
-        self.run_id = f"{ROUTE}-{self.path.stem[len('h3_run_'):]}"
-        self.lines: list[str] = []
-
-    def add(self, line: str) -> None:
-        self.lines.append(line.rstrip("\n"))
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text("\n".join(self.lines) + "\n", encoding="utf-8")
-        os.replace(tmp, self.path)
-
-
-def stream(cmd: list[str], env: dict, log: RunLog | None) -> tuple[int | None, list[str]]:
+def stream(cmd: list[str], env: dict, log: files.RunLog | None) -> tuple[int | None, list[str]]:
     """Run cmd from the workspace root, echoing and (with a log) keeping every line. (None, []) if it cannot start."""
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=str(fp.ROOT),
@@ -352,8 +315,9 @@ def run(argv=None) -> int:
               f"nothing was queued.")
         return EXIT_REFUSED
 
-    log = RunLog(job_dir)
-    log.add(f"{fp.now()} {log.run_id} start: {subprocess.list2cmdline(cmd)}")
+    log = files.RunLog(job_dir, f"h3_run_{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}_{os.getpid()}")
+    run_id = f"{ROUTE}-{log.path.stem[len('h3_run_'):]}"
+    log.add(f"{fp.now()} {run_id} start: {subprocess.list2cmdline(cmd)}")
     log.add(gate_line)
     log.add(state_line(a.comfy, st))
     env = dict(os.environ, COMFY_URL=a.comfy)  # h3_studio reads COMFY_URL (scripts/digital_double/common.py)
@@ -411,7 +375,7 @@ def run(argv=None) -> int:
         log.add(f"{fp.now()} failed: {why}")
         print(f"failed: {why}; log {fp.posix(log.path)}")
         return EXIT_FAILED
-    line = fp.record_take(job_dir, take, usd=0, request_id=log.run_id, route=ROUTE)
+    line = fp.record_take(job_dir, take, usd=0, request_id=run_id, route=ROUTE)
     log.add(f"{fp.now()} take {fp.posix(take)}; {line}")
     print(f"take: {fp.posix(take)}")
     print(line)

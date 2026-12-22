@@ -50,7 +50,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import comfy_canvas  # noqa: E402  (reads ComfyUI, sends it nothing)
 import run_times  # noqa: E402
-from film_production.core import requests_store as store  # noqa: E402
+from film_production.core import files as files_, requests_store as store  # noqa: E402
 from film_production.core.base import Unreadable  # noqa: E402
 
 log = logging.getLogger("film-desk.runs")
@@ -594,9 +594,7 @@ def write_marker(path: Path, data: dict, exclusive: bool) -> None:
         finally:
             os.close(fd)
         return
-    tmp = path.with_name(f"{path.name}.{data['run_id']}.tmp")
-    tmp.write_bytes(body)
-    fp._retry(lambda: os.replace(tmp, path), 10.0)
+    files_.swap_in(path, body)
 
 
 def remove_marker(path: Path) -> None:
@@ -621,10 +619,7 @@ def write_kept(pdir: Path, m: dict, request_id: str | None) -> None:
     rec = {"kind": KEPT_KIND, "job": m["job"], "file_n": m["file_n"], "request_id": request_id,
            "label": m.get("label"), "changed": m.get("changed"), "seconds": m["seconds"], "res": m["res"],
            "guide": m["guide"], "route": m.get("route"), "kept": utc()}
-    path = kept_path(pdir, m["job"], m["file_n"])
-    tmp = path.with_name(path.name + f".{secrets.token_hex(4)}.tmp")
-    tmp.write_bytes(json.dumps(rec, indent=2).encode("utf-8"))
-    fp._retry(lambda: os.replace(tmp, path), 10.0)
+    files_.swap_in(kept_path(pdir, m["job"], m["file_n"]), json.dumps(rec, indent=2).encode("utf-8"))
 
 
 def read_kept(pdir: Path, job: str, file_n: int, request_id: str | None) -> dict | None:
@@ -1106,17 +1101,14 @@ class RunManager:
             raise RunError(409, f"job {job}'s job.json has a resolution the desk cannot read")
         refs = inp.get("reference_videos")
         guide = secs if isinstance(refs, list) and refs else 0.0
-        pf = inp.get("prompt_file") if isinstance(inp.get("prompt_file"), str) and inp.get("prompt_file") else "prompt.txt"
-        prompt = (jdir / pf).resolve()
-        if not prompt.is_relative_to(pdir):
+        try:
+            named = files_.job_files(pdir, jdir, inp)  # every file the runner sends: the quote covers them all
+        except files_.NotAPath:
+            raise RunError(409, f"job {job}'s job.json names a file the desk cannot read")
+        if not isinstance(named["prompt"], files_.WorldPath):
             raise RunError(409, f"job {job}'s prompt file is outside the project")
-        files = {"job.json": jf, "prompt": prompt}  # every file the runner sends: the quote covers them all
-        for kind in MEDIA_KINDS:
-            items = inp.get(f"reference_{kind}s")
-            for i, rel in enumerate(items if isinstance(items, list) else []):
-                if isinstance(rel, str) and rel.strip():
-                    files[f"{kind} {i + 1}"] = (jdir / rel).resolve()
-        return {**at, "spec": spec, "route": route, "seconds": secs, "res": res, "guide": guide, "prompt": prompt,
+        files = {"job.json": jf, **{name: x.file for name, x in named.items()}}
+        return {**at, "spec": spec, "route": route, "seconds": secs, "res": res, "guide": guide, "prompt": files["prompt"],
                 "files": files, "file_max": max(store.numbers(jdir), default=0), "runner_max": store.next_take(jdir) - 1}
 
     # ------------------------------------------------------------------ the job's send facts
@@ -1181,8 +1173,7 @@ class RunManager:
                 size = f.stat().st_size if f.is_file() else None
             except OSError:
                 size = None
-            rel = fp.posix(f.relative_to(j["pdir"])) if f.is_relative_to(j["pdir"]) else fp.posix(f)
-            out.append({"kind": kind, "path": rel, "bytes": size, "size": size_text(size), "exists": size is not None})
+            out.append({"kind": kind, "path": files_.named(j["pdir"], f).stored, "bytes": size, "size": size_text(size), "exists": size is not None})
         return out
 
     @staticmethod
@@ -1650,7 +1641,7 @@ class RunManager:
         starting at the same moment) withdraws it: both may refuse, neither spends twice."""
         runs_dir = pdir / "takes" / "runs"
         runs_dir.mkdir(parents=True, exist_ok=True)
-        if not runs_dir.resolve().is_relative_to(pdir):
+        if not files_.inside(pdir, runs_dir):
             raise RunError(409, "the project's takes/runs folder is outside the project")
         path = marker_path(pdir)
         with self._guard:
@@ -2290,10 +2281,10 @@ class RunManager:
             hit = FILE_LINE.match(x)
             if not hit:
                 break
-            src = (pdir / hit.group(1)).resolve()  # the tool prints MB to one decimal: the bytes come from the file
-            try:
-                n = src.stat().st_size if src.is_relative_to(pdir) and src.is_file() else None
-            except OSError:
+            try:  # the tool prints MB to one decimal: the bytes come from the file
+                src = files_.named(pdir, hit.group(1))
+                n = src.file.stat().st_size if isinstance(src, files_.WorldPath) and src.file.is_file() else None
+            except (OSError, files_.NotAPath):
                 n = None
             n = round(float(hit.group(2)) * 1e6) if n is None else n
             files.append({"name": hit.group(1), "bytes": n, "size": size_text(n), "mb": n / 1e6,
@@ -2477,7 +2468,7 @@ class RunManager:
         """A review's or a voice run's marker, created exclusively in this project (not the render slot)."""
         runs_dir = pdir / "takes" / "runs"
         runs_dir.mkdir(parents=True, exist_ok=True)
-        if not runs_dir.resolve().is_relative_to(pdir):
+        if not files_.inside(pdir, runs_dir):
             raise RunError(409, "the project's takes/runs folder is outside the project")
         with self._guard:
             self._watching.add(m["run_id"])

@@ -66,9 +66,10 @@ def writes(node) -> bool:
 
 
 def asks(node) -> bool:
-    """A request over the network: urlopen, or a get, post, put, request or open that has a request's own arguments."""
+    """A request over the network: urlopen, or a get, post, put, request or open of something that has a request's own arguments
+    (a queue's get names nothing it gets)."""
     at = called(node)
-    return at is not None and (at[1] == "urlopen" or at[1] in ("get", "post", "put", "request", "open")
+    return at is not None and (at[1] == "urlopen" or at[1] in ("get", "post", "put", "request", "open") and bool(node.args)
                                and any(k.arg in ("headers", "timeout", "stream", "allow_redirects") for k in node.keywords))
 
 
@@ -84,11 +85,12 @@ def counts(tree: ast.AST) -> Counter:
         n["write"] += writes(node) and id(node) not in ledger
         n["network"] += asks(node)
         n["takes"] += key_of(node) == "takes"
+        n["inside"] += (called(node) or ("", ""))[1] == "is_relative_to"
     return n
 
 
 def measured() -> dict[str, dict[str, int]]:
-    out: dict[str, dict[str, int]] = {"request": {}, "write": {}, "network": {}, "takes": {}}
+    out: dict[str, dict[str, int]] = {"request": {}, "write": {}, "network": {}, "takes": {}, "inside": {}}
     for f in FILES:
         name = f.relative_to(REPO).as_posix()
         n = counts(ast.parse(f.read_text(encoding="utf-8")))
@@ -98,22 +100,23 @@ def measured() -> dict[str, dict[str, int]]:
     return out
 
 
-# Where each thing belongs, and so is not counted. "network": what talks to this PC's ComfyUI only.
+# Where each thing belongs, and so is not counted. "network": sends.py for what costs money, the others talk to this PC's ComfyUI or
+# look whether an address answers. "inside": whether a file belongs to a world is files.named's to say; the rest is about the
+# repository's own folders.
 HOME = {
     "request": {FP + "core/requests_store.py"},
     "write": {FP + "core/files.py"},
-    "network": {FP + "core/sends.py", FP + "h3_run.py", FP + "desk/comfy_canvas.py", FP + "desk/tool_health.py"},
+    "inside": {FP + "core/files.py"},
+    "network": {FP + "core/sends.py", RUNNERS + "seedance_comfy.py", FP + "h3_run.py", FP + "desk/comfy_canvas.py", FP + "desk/tool_health.py"},
     "takes": {FP + "fp.py", *(f.relative_to(REPO).as_posix() for f in FILES if f.parent.name == "core")},
 }
 CEILING: dict[str, dict[str, int]] = {
     "request": {},
-    "write": {RUNNERS + "seedance_comfy.py": 1, RUNNERS + "seedance_http.py": 5, FP + "backups.py": 8,
-              FP + "desk/run_queue.py": 3, FP + "desk/run_times.py": 1, FP + "desk/runs.py": 6, FP + "desk/server.py": 9,
-              FP + "draft_set.py": 9, FP + "fp.py": 10, FP + "h3_run.py": 4, FP + "learnings.py": 1,
-              FP + "review_run.py": 5, FP + "review_site/build_site.py": 3, FP + "review_site/serve.py": 2,
-              FP + "side_by_side.py": 1, FP + "takes.py": 2, FP + "targets.py": 2, FP + "voice_run.py": 5},
-    "network": {RUNNERS + "seedance_comfy.py": 3, RUNNERS + "seedance_http.py": 16, FP + "desk/server.py": 1,
-                FP + "voice_run.py": 1},
+    "write": {RUNNERS + "seedance_http.py": 1, FP + "backups.py": 8, FP + "desk/run_times.py": 1, FP + "desk/runs.py": 2,
+              FP + "desk/server.py": 1, FP + "draft_set.py": 9, FP + "fp.py": 2, FP + "learnings.py": 1,
+              FP + "review_site/build_site.py": 3, FP + "review_site/serve.py": 2, FP + "side_by_side.py": 1, FP + "takes.py": 2},
+    "network": {},
+    "inside": {RUNNERS + "seedance_comfy.py": 1, FP + "backups.py": 1, FP + "desk/server.py": 4, FP + "desk/tool_health.py": 1},
     "takes": {FP + "desk/finder.py": 1, FP + "desk/redraft.py": 1, FP + "desk/run_queue.py": 1, FP + "desk/runs.py": 4,
               FP + "desk/server.py": 29, FP + "edit_list.py": 1, FP + "h3_run.py": 1,
               FP + "targets.py": 1},
@@ -136,6 +139,13 @@ def test_nothing_new_goes_round_the_doors(kind):
     more = {f: f"{n}, at most {CEILING[kind].get(f, 0)}" for f, n in now.items() if n > CEILING[kind].get(f, 0)}
     assert not more, f"{kind}: call what core/ has for it"
     assert now == CEILING[kind], f"{kind}: fewer than before: write the lower number down, so that it stays"
+
+
+def test_a_request_that_costs_money_goes_through_one_of_five_functions():
+    """Two that carry a provider's key, the voice's own, and two that carry none."""
+    tree = ast.parse((REPO / FP / "core/sends.py").read_text(encoding="utf-8"))
+    at = [f.name for f in tree.body if any(asks(x) for x in ast.walk(f))]
+    assert at == ["key_get", "key_post", "put_to_ticket", "download", "voice_call"]
 
 
 @pytest.mark.parametrize("way", [["{fp}", "--help"], ["{runner}", "--help"], ["{comfy}", "--help"], ["{takes}", "--help"],

@@ -277,15 +277,15 @@ def test_an_upload_remembered_before_that_was_so_is_made_again(live):
 
 
 def test_every_route_checks_and_uploads_one_private_copy(live, monkeypatch):
-    seen, w = [], live.mod.WAVESPEED
-    monkeypatch.setattr(live.mod, "ws_upload", lambda rq, s, key, p: seen.append(p) or "https://cdn.test/v.mp4")
-    monkeypatch.setattr(live.mod, "ws_quote", lambda *a: "a quote")
+    seen, w = [], live.mod.sends.WAVESPEED
+    monkeypatch.setattr(live.mod.sends, "ws_upload", lambda rq, s, key, p: seen.append((p.file, p.data)) or "https://cdn.test/v.mp4")
+    monkeypatch.setattr(live.mod.sends, "ws_quote", lambda *a: "a quote")
     clip = touch(live.jd / "clip.mp4", b"clip")
     copies, origin, _ = live.mod.private_copy({"image": [], "video": [clip], "audio": []}, live.p, {})
     ctx = {"videos": copies["video"], "origin": origin, "text": "", "keep": False}
     inp = {"resolution": "720p", "duration": 5, "aspect_ratio": "16:9"}
     assert w.dry_quote(w, live.net, live.net, "k", live.jd, inp, ctx).startswith("a quote")
-    assert seen == copies["video"] != [clip]
+    assert seen == [(copies["video"][0], b"clip")] and copies["video"] != [clip]
     [entry] = json.loads((live.jd / "wavespeed_uploads.json").read_text(encoding="utf-8")).values()
     assert entry["file"] == "clip.mp4"
 
@@ -584,7 +584,7 @@ def test_every_route_keeps_its_key_at_home(live):
     def call(url, **kw):
         calls.append((url, kw.get("allow_redirects")))
         return Answer({}, status=302)
-    s, m = SimpleNamespace(get=call, post=call), live.mod
+    s, m = SimpleNamespace(get=call, post=call), live.mod.sends
     for fetch in (lambda: m.rp_fetch(None, s, "k", {"poll_url": "https://queue.fal.run/x"}),  # another provider's host
                   lambda: m.fal_queue_wait(None, s, "k", "https://evil.test/s", "https://evil.test/r", "create-voice", 1)):
         with pytest.raises(SystemExit, match="not the provider's own"):
@@ -600,7 +600,7 @@ def test_every_route_keeps_its_key_at_home(live):
         with pytest.raises(m.NoAnswer):
             m.ROUTES[r].submit(rq, s, "k", body, {"version": "v", "model": "m"})
         with pytest.raises(SystemExit):
-            m.ROUTES[r].upload(rq, s, "k", live.picture)
+            m.ROUTES[r].upload(rq, s, "k", m.piece(live.picture))
     m.ws_quote(rq, s, "k", body, {})
     assert len(calls) > 8 and all(follow is False for _, follow in calls)
 
@@ -610,7 +610,7 @@ def test_the_voice_a_folder_brought_along_cannot_send_the_key_elsewhere(live):
     st = {"request_id": "v1", "status_url": "https://evil.test/s", "response_url": "https://evil.test/r"}
     touch(live.jd / "fal_voice.json", json.dumps({hashlib.sha256(b"voice").hexdigest(): st}))
     with pytest.raises(SystemExit, match="not the provider's own"):
-        live.mod.fal_prepare(live.net, live.net, "test", {"audios": [clip], "origin": {}}, live.jd)
+        live.mod.sends.fal_prepare(live.net, live.net, "test", {"audios": [clip], "origin": {}}, live.jd)
     assert live.net.keyed == []
 
 
@@ -621,7 +621,7 @@ def test_an_answer_with_an_id_and_no_address_of_its_own_keeps_the_id(live, extra
     assert live.net.fetched == [f"https://queue.fal.run/bytedance/seedance-2.5/requests/r%2F7{x}" for x in ("/status", "")]
     assert job_of(live.p)["takes"][0]["request_id"] == "r/7"
     post = SimpleNamespace(post=lambda *a, **k: Answer({"id": "p1", "urls": None}, status=201))
-    assert live.mod.rp_submit(live.net, post, "k", {}, {"version": "v", "model": "m"})["poll_url"] == "https://api.replicate.com/v1/predictions/p1"
+    assert live.mod.sends.rp_submit(live.net, post, "k", {}, {"version": "v", "model": "m"})["poll_url"] == "https://api.replicate.com/v1/predictions/p1"
 
 
 def test_an_unclear_answer_that_names_an_id_leaves_it_with_the_open_request(live):
@@ -753,7 +753,7 @@ def test_a_take_added_without_its_request_id_takes_it_from_the_runs_record(live)
 
 
 def test_a_take_does_not_remember_a_sound_its_route_drops(live, monkeypatch):
-    route, sound = live.mod.REPLICATE, touch(live.jd / "voice.wav", b"voice")
+    route, sound = live.mod.sends.REPLICATE, touch(live.jd / "voice.wav", b"voice")
     touch(live.jd / "job.json", json.dumps({"route": "replicate", "model": "m", "version": "v", "inputs": {
         "prompt_file": "prompt.txt", "duration": 5, "resolution": "720p", "aspect_ratio": "16:9",
         "reference_images": ["../../" + live.picture.relative_to(live.p).as_posix()], "reference_audios": [sound.name]}}))

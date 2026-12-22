@@ -122,7 +122,7 @@ def main() -> None:
             pid = "fake-" + secrets.token_hex(6)
             r = real.store.ask(job_dir, job.get("route"), f"{inp.get('duration')} s at {inp.get('resolution')}", usd, kept)
             if mode == "noanswer":
-                sys.exit(real.UNSURE.format("the requests list on the fal dashboard") + " HTTP 502 <html>Bad gateway</html>")
+                sys.exit(real.sends.UNSURE.format("the requests list on the fal dashboard") + " HTTP 502 <html>Bad gateway</html>")
             if mode == "refused":
                 real.store.refuse(r)
                 raise real.NotMade("submit refused: HTTP 422 a reply of the provider.")

@@ -394,9 +394,9 @@ def test_a_write_failure_leaves_no_file(env, capsys, monkeypatch, where):
     no_leak(env, out)
 
 
-def test_place_audio_never_overwrites(tmp_path):
+def test_a_spoken_line_never_goes_over_a_file(tmp_path):
     (tmp_path / "s01_l01_X.mp3").write_bytes(b"old")
-    p = voice_run.place_audio(tmp_path, "s01_l01_X", ".mp3", MP3)
+    p = voice_run.files.new_named(tmp_path, "s01_l01_X", ".mp3", MP3)
     assert p.name == "s01_l01_X_1.mp3" and p.read_bytes() == MP3
     assert (tmp_path / "s01_l01_X.mp3").read_bytes() == b"old"
     assert sorted(f.name for f in tmp_path.iterdir()) == ["s01_l01_X.mp3", "s01_l01_X_1.mp3"]
@@ -454,7 +454,7 @@ def test_voices_go_lists_pages_and_characters_left(env, capsys):
 
 
 def test_voices_failure_writes_nothing(env, capsys, monkeypatch):
-    monkeypatch.setattr(voice_run, "call", lambda *a, **k: (_ for _ in ()).throw(
+    monkeypatch.setattr(voice_run, "voice_call", lambda *a, **k: (_ for _ in ()).throw(
         voice_run.Failed("ElevenLabs did not accept the key (401)", 401, "invalid_api_key")))
     code, out = run("voices", "--go", capsys=capsys)
     assert code == 4 and "did not accept the key" in out and not env.voices.exists()

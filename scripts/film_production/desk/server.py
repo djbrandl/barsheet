@@ -215,6 +215,7 @@ import finder  # noqa: E402  (reads a loaded ledger)
 import redraft  # noqa: E402  (reads a loaded ledger)
 import run_queue  # noqa: E402  (keeps an order; starts nothing)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
+from film_production.core import files as files_  # noqa: E402
 
 log = logging.getLogger("film-desk")
 
@@ -677,12 +678,6 @@ def posix(p) -> str:
 _BEATS_CHECK = None
 
 
-@lru_cache(maxsize=512)
-def file_sha1_at(path: str, mtime_ns: int, size: int) -> str:
-    """A file's sha1, read again only when the file changes: Waiting on you is read every few seconds, a take is large."""
-    return fp.file_sha1(Path(path))
-
-
 def beats_check():
     """The plan checker module (read only), loaded once the way fp.py loads it."""
     global _BEATS_CHECK
@@ -696,25 +691,7 @@ def positive_number(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0 else None
 
 
-def plain_relative(rel) -> bool:
-    """A client path that is relative in every reading: no drive (a UNC share would make the server open the network),
-    no root, no colon (a drive or an alternate data stream), no control character."""
-    if not isinstance(rel, str) or "\x00" in rel or ":" in rel or rel.startswith(("/", "\\")):
-        return False
-    pure = PureWindowsPath(rel)
-    return not pure.drive and not pure.root
-
-
-def resolve_inside(base: Path, rel: str) -> Path | None:
-    """`base / rel` resolved, or None when it leaves `base` (or cannot be resolved). `base` is already resolved. A
-    path that is not plainly relative is refused before the file system is touched."""
-    if not plain_relative(rel):
-        return None
-    try:
-        cand = (base / rel).resolve()
-        return cand if cand == base or cand.is_relative_to(base) else None
-    except (OSError, ValueError):
-        return None
+plain_relative, resolve_inside = files_.plain_relative, files_.resolve_inside
 
 
 def is_hidden_part(part: str) -> bool:
@@ -1700,17 +1677,15 @@ class App:
         if not isinstance(stored, str) or not stored.strip():
             return None
         raw = stored.strip()
-        p = Path(raw)
-        res: Path | None
+        at, res, exists = None, None, False
         try:
             if raw.startswith(("\\\\", "//")):  # a network path: never touched
                 raise OSError("network path")
-            res = (p if p.is_absolute() else base / p).resolve()
-            exists = res.exists()
-        except (OSError, ValueError):
-            res, exists = None, False
-        inside = res is not None and (res == base or res.is_relative_to(base))
-        rel = res.relative_to(base).as_posix() if inside and res is not None else None
+            at = files_.named(base, raw)
+            exists, res = at.file.exists(), at.file
+        except (OSError, ValueError, files_.NotAPath):
+            pass
+        rel = at.stored if res is not None and isinstance(at, files_.WorldPath) else None
         kind = file_kind(res, exists)
         out = {"name": posix(raw).rstrip("/").rsplit("/", 1)[-1], "path": rel if rel is not None else posix(raw),
                "url": None, "text_url": None, "kind": kind, "exists": exists,
@@ -1719,8 +1694,8 @@ class App:
             if kind in ("image", "video", "audio"):
                 if rel is not None and not any(is_hidden_part(s) for s in rel.split("/")):
                     out["url"] = "/media/" + url_path(pname, *rel.split("/"))
-                elif rel is None and res.is_relative_to(self.media_root):
-                    mrel = res.relative_to(self.media_root).as_posix()
+                elif rel is None and isinstance(own := files_.named(self.media_root, res), files_.WorldPath):
+                    mrel = own.stored
                     if not any(is_hidden_part(s) for s in mrel.split("/")):
                         out["url"] = "/media-root/" + url_path(*mrel.split("/"))
             elif kind == "text" and rel is not None and not any(is_hidden_part(s) for s in rel.split("/")):
@@ -1820,9 +1795,11 @@ class App:
                 scenes = {sc["id"]: sc.get("name") for sc in L.data["scenes"]}
                 title = L.data.get("title")
                 row.update(title=title if isinstance(title, str) and title else name,
-                           films=[{"id": f["id"], "title": f.get("title")} for f in fp.films_in_order(L.data)],
-                           items=[{**w, "scene_name": scenes.get(w["scene"]), "gemini": self.take_report(L, w["take"])}
-                                  for w in self.waiting_view(L, name, base)])
+                           films=[{"id": f["id"], "title": f.get("title")} for f in fp.films_in_order(L.data)])
+                waits = self.waiting_view(L, name, base)
+                with files_.for_show(L.dir):  # this is read every few seconds, and a take is large
+                    row["items"] = [{**w, "scene_name": scenes.get(w["scene"]), "gemini": self.take_report(L, w["take"])}
+                                    for w in waits]
             except Exception as exc:
                 row["error"] = self.unread(name, exc)
             if row["items"] or row["error"]:
@@ -1859,9 +1836,7 @@ class App:
         if not r:
             return None
         try:
-            of = fp.abs_path(L, r.get("of") or "")
-            at = of.stat()
-            stale = file_sha1_at(str(of), at.st_mtime_ns, at.st_size) != r.get("of_sha1")
+            stale = fp.file_sha1(fp.abs_path(L, r.get("of") or "")) != r.get("of_sha1")
         except (OSError, ValueError, fp.UserError):
             stale = True
         return {"id": r["id"], "date": r.get("date"), "stale": stale}
@@ -2092,16 +2067,7 @@ class App:
         return {"path": "/".join(rel_parts), "text": data[:MAX_TEXT].decode("utf-8", "replace"),
                 "truncated": len(data) > MAX_TEXT}
 
-    @staticmethod
-    def stays_inside(path: Path, base: Path) -> bool:
-        """Not a link or junction, and resolving to somewhere in `base`."""
-        try:
-            if os.path.islink(path) or (hasattr(os.path, "isjunction") and os.path.isjunction(path)):
-                return False
-            res = path.resolve()
-            return res == base or res.is_relative_to(base)
-        except (OSError, ValueError):
-            return False
+    stays_inside = staticmethod(files_.stays_inside)
 
     def walk(self, folder: Path, base: Path, recursive: bool = True) -> list[Path]:
         """The files under `folder` (a folder inside `base`), never through a link or junction and never one that
@@ -2950,7 +2916,7 @@ class App:
             folder.mkdir(exist_ok=True)
             if not App.stays_inside(folder, base):
                 raise OSError(f"{target} is not a plain folder of this project")
-            os.replace(src, dst)
+            files_.move_new(src, dst)
         except OSError:
             log.exception("could not move %s into %s", src.name, target)
             raise HttpError(500, GENERIC)
@@ -3053,7 +3019,7 @@ class App:
     def put_back(moves: list) -> None:
         for src, dst in reversed(moves):
             try:
-                os.replace(dst, src)
+                files_.place(dst, src)
             except OSError:
                 log.exception("could not put %s back in the inbox", dst.name)
 
@@ -3184,7 +3150,7 @@ class App:
             text = v["text"].replace("\r\n", "\n")
             if res.is_file() and b"\r\n" in res.read_bytes():
                 text = text.replace("\n", "\r\n")
-            tmp.write_bytes(text.encode("utf-8"))
+            files_.pour(tmp, [text.encode("utf-8")])
         except OSError:
             log.exception("could not write beside %s", res)
             tmp.unlink(missing_ok=True)
@@ -3221,22 +3187,16 @@ class App:
         exists = HttpError(409, f"{rel} already exists: the desk never writes over a file; register it or move it first")
         if os.path.lexists(dest):
             raise exists
-        tmp = None
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
             if not self.stays_inside(dest.parent, base):
                 raise OSError(f"{dest.parent.name} is not a plain folder of this project")
-            tmp = dest.parent / f".desk-{uuid.uuid4().hex}.tmp"
-            tmp.write_bytes(v["text"].encode("utf-8"))
-            os.link(tmp, dest)  # fails when the name was taken meanwhile: never a replace
+            files_.new(dest, v["text"].encode("utf-8"))  # fails when the name was taken meanwhile: never a replace
         except FileExistsError:
             raise exists
         except OSError:
             log.exception("could not write %s", rel)
             raise HttpError(500, GENERIC)
-        finally:
-            if tmp is not None:
-                tmp.unlink(missing_ok=True)
         args = (["plan", str(base), scope, "add", str(dest)] if kind == "plan"
                 else ["art", str(base), scope, kind, "add", str(dest)])
         args += [f"--note={v['note']}"] if v.get("note") else []
@@ -3688,7 +3648,8 @@ class App:
                 continue
             try:
                 of = fp.abs_path(L, r.get("of") or "")
-                stale = not r.get("of") or not (of.is_file() or of.is_dir()) or fp.facts(of)[0] != r.get("of_sha1")
+                with files_.for_show(base):
+                    stale = not r.get("of") or not (of.is_file() or of.is_dir()) or fp.facts(of)[0] != r.get("of_sha1")
             except (OSError, ValueError, fp.UserError):
                 stale = True
             text, _ = self.read_project_text(base, r.get("path"))
@@ -4058,19 +4019,22 @@ class App:
             raise HttpError(409, f"{fname} is already in the inbox")
         inbox.mkdir(parents=True, exist_ok=True)
         tmp = inbox / f".upload-{uuid.uuid4().hex}.tmp"
+
+        def sent():
+            left = length
+            while left > 0:
+                chunk = stream.read(min(CHUNK, left))
+                if not chunk:
+                    raise ConnectionResetError("upload ended early")
+                yield chunk
+                left -= len(chunk)
+
         try:
-            with open(tmp, "wb") as fh:
-                left = length
-                while left > 0:
-                    chunk = stream.read(min(CHUNK, left))
-                    if not chunk:
-                        raise ConnectionResetError("upload ended early")
-                    fh.write(chunk)
-                    left -= len(chunk)
+            files_.pour(tmp, sent())
             with self.guard:
-                if dest.exists():
-                    raise HttpError(409, f"{fname} is already in the inbox")
-                os.replace(tmp, dest)
+                files_.move_new(tmp, dest)
+        except FileExistsError:
+            raise HttpError(409, f"{fname} is already in the inbox")
         finally:
             tmp.unlink(missing_ok=True)
         return {"ok": True, "file": self.file_obj(name, base, str(dest))}
@@ -4240,10 +4204,8 @@ class App:
                 f.unlink(missing_ok=True)
                 return
             f.parent.mkdir(exist_ok=True)
-            tmp = f.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"desk": [os.getpid(), film_runs.proc_created(os.getpid())], "turns": kids}),
-                           encoding="utf-8")
-            os.replace(tmp, f)
+            files_.swap_in(f, json.dumps({"desk": [os.getpid(), film_runs.proc_created(os.getpid())], "turns": kids})
+                           .encode("utf-8"))
         except OSError:
             log.exception("could not write the turn marker")
 

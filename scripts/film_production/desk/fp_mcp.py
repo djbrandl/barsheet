@@ -47,6 +47,7 @@ if str(FP_DIR) not in sys.path:
     sys.path.insert(0, str(FP_DIR))
 import fp  # noqa: E402  (its parser only: every call runs fp.py as its own process)
 import learnings as platform_learnings  # noqa: E402  (its parser and inbox variable only)
+from film_production.core import files as files_  # noqa: E402
 
 log = logging.getLogger("fp-mcp")
 
@@ -151,13 +152,11 @@ def check_path(cfg: Config, value: str) -> None:
     p = Path(value.strip())
     if any(fnmatch.fnmatchcase(p.name.lower(), n) for n in fp.KEY_NAMES):
         raise Refused("that file's name reads as a key or a secret; a turn does not read those.")
-    full = p if p.is_absolute() else cfg.base / p
     try:
-        res = full.resolve()
-    except (OSError, ValueError, RuntimeError):
+        inside = files_.inside(cfg.base, p)
+    except files_.NotAPath:
         raise Refused("that path cannot be read.")
-    base = cfg.base.resolve()
-    if not (res == base or res.is_relative_to(base)):
+    if not inside:
         where = "the project" if cfg.project else "the projects folder"
         raise Refused(f"the path {value.strip()[:120]} is outside {where}.")
 

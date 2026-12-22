@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import secrets
 from pathlib import Path
 
 import fp
 import runs as film_runs
+from film_production.core import files
 
 log = logging.getLogger("film-desk.queue")
 
@@ -77,12 +77,10 @@ class RunQueue:
         try:
             rows, _, broken = self.read()
             if broken:  # kept aside, never written over
-                fp._retry(lambda: os.replace(self.path, self.path.with_name("queue.unreadable.json")), 5.0)
+                files.place(self.path, self.path.with_name("queue.unreadable.json"))
             new, answer = fn(rows)
             if new != rows or broken:
-                tmp = self.path.with_name(f"queue.{secrets.token_hex(4)}.tmp")
-                tmp.write_text(json.dumps({"entries": new}, indent=1), encoding="utf-8")
-                fp._retry(lambda: os.replace(tmp, self.path), 10.0)
+                files.swap_in(self.path, files.as_text(json.dumps({"entries": new}, indent=1)))
             return answer
         finally:
             lock.release()

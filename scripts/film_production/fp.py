@@ -18,10 +18,8 @@ import json
 import math
 import os
 import re
-import shutil
 import sys
 import unicodedata
-import uuid
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, requests_store  # noqa: E402
+from film_production.core import base, files as files_, requests_store  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -192,29 +190,7 @@ def seconds(text: str) -> float:
     return x
 
 
-IGNORED_FILES = {"thumbs.db", "desktop.ini", ".ds_store"}  # OS clutter that appears in folders on its own
-
-
-def file_sha1(path: Path) -> str:
-    h = hashlib.sha1()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def facts(path: Path) -> tuple[str, int, int | None]:
-    """(sha1, bytes, files). A directory hashes its sorted relative names + sizes + content hashes (no mtimes)."""
-    if not path.is_dir():
-        return file_sha1(path), path.stat().st_size, None
-    files = sorted((p.relative_to(path).as_posix(), p) for p in path.rglob("*")
-                   if p.is_file() and p.name.lower() not in IGNORED_FILES)
-    h, total = hashlib.sha1(), 0
-    for rel, p in files:
-        size = p.stat().st_size
-        h.update(f"{rel}\0{size}\0{file_sha1(p)}\n".encode("utf-8"))
-        total += size
-    return h.hexdigest(), total, len(files)
+IGNORED_FILES, file_sha1, facts = files_.IGNORED_FILES, files_.sha1, files_.facts
 
 
 PANEL_MARK = "FILM_DESK_PANEL"  # set by the desk on its Claude turns; the desk's own routes call fp without it
@@ -470,16 +446,11 @@ def route_target(route) -> str | None:
 
 def store_path(L: Ledger, p: Path) -> str:
     """Relative to the project folder when inside it, absolute otherwise; forward slashes."""
-    p = p.resolve()
-    try:
-        return p.relative_to(L.dir.resolve()).as_posix()
-    except ValueError:
-        return posix(p)
+    return files_.named(L.dir, p).stored
 
 
 def abs_path(L: Ledger, stored: str) -> Path:
-    q = Path(stored)
-    return q if q.is_absolute() else L.dir / q
+    return files_.place_of(L.dir, stored)
 
 
 def picture_there(L: Ledger, stored: str | None) -> bool:
@@ -1608,7 +1579,7 @@ def job_cast_places(data, job: dict) -> tuple[list[str], list[str]]:
 
 
 def in_world(L: Ledger, stored: str) -> bool:
-    return abs_path(L, stored).resolve().is_relative_to(L.dir.resolve())
+    return files_.inside(L.dir, stored)
 
 
 def outside_prompt(L: Ledger, job: dict) -> str | None:
@@ -1624,11 +1595,9 @@ def prompt_text(L: Ledger, job: dict) -> tuple[str | None, str | None]:
     cur = current(slot("job", job, "prompt"))
     if cur is None:
         return None, None
-    if outside_prompt(L, job):
-        return None, cur["v"]
     try:
-        return abs_path(L, cur["path"]).read_text(encoding="utf-8", errors="replace"), cur["v"]
-    except OSError:
+        return files_.text(files_.named(L.dir, cur["path"]), "replace"), cur["v"]
+    except (OSError, files_.Outside):
         return None, cur["v"]
 
 
@@ -2758,17 +2727,8 @@ def prompt_brought_in(L: Ledger, obj: dict, kind: str, entry: dict) -> Path | No
     if kind != "prompt" or in_world(L, entry["path"]):
         return None
     words = abs_path(L, entry["path"]).read_bytes()
-    folder, n, k = L.dir / "jobs" / obj["id"], vnum(entry["v"]), 1
-    folder.mkdir(parents=True, exist_ok=True)
-    name = "prompt" if n == 1 else f"prompt_v{n}"
-    while True:
-        copy = folder / (f"{name}.txt" if k == 1 else f"{name}_{k}.txt")
-        try:
-            with copy.open("xb") as out:
-                out.write(words)
-            break
-        except FileExistsError:
-            k += 1
+    n = vnum(entry["v"])
+    copy = files_.new_named(L.dir / "jobs" / obj["id"], "prompt" if n == 1 else f"prompt_v{n}", ".txt", words, nth=2)
     entry.update(path=store_path(L, copy), sha1=hashlib.sha1(words).hexdigest(), bytes=len(words))
     return copy
 
@@ -2865,14 +2825,14 @@ def check_amend(L: Ledger, kind: str, sl: dict, v: str) -> None:
     """A version whose words may be written over in its own file: the current one, not history, its file there, inside
     the project and named by nothing else."""
     check_text_kind(kind)
-    entry, root = get_version(sl, v), L.dir.resolve()
+    entry = get_version(sl, v)
     if entry.get("verdict") == "retired":
         raise UserError(f"{kind} {v} is retired: history is not edited")
     if v != sl.get("current"):
         raise UserError(f"only the current version is edited in place (current {sl.get('current') or '-'}): "
                         f"save {v} as a new version instead")
     target = abs_path(L, entry["path"]).resolve()
-    if not target.is_relative_to(root):
+    if not files_.inside(L.dir, target):
         raise UserError(f"the file of {kind} {v} is not inside the project")
     if not target.is_file():
         raise UserError(f"the file of {kind} {v} is missing: {entry['path']}")
@@ -2950,7 +2910,7 @@ def _in_use(L: Ledger, f: Path, named: tuple[set[str], set[str]]) -> bool:
     """Whether the file `f` is among the paths of _named_paths, itself or by a folder of the project that holds it."""
     root = L.dir.resolve()
     return os.path.normcase(str(f)) in named[0] or any(
-        os.path.normcase(str(p)) in named[1] for p in f.parents if p != root and p.is_relative_to(root))
+        os.path.normcase(str(p)) in named[1] for p in f.parents if p != root and files_.inside(root, p))
 
 
 def _utf8(raw: bytes, what: str) -> str:
@@ -2959,16 +2919,6 @@ def _utf8(raw: bytes, what: str) -> str:
         return raw.decode("utf-8-sig").replace("\r\n", "\n")
     except UnicodeDecodeError:
         raise UserError(f"{what} is not UTF-8 text")
-
-
-def _swap(target: Path, raw: bytes) -> None:
-    """Write a file whole: beside it, then swapped in."""
-    tmp = target.with_name(f".amend-{uuid.uuid4().hex}.tmp")
-    try:
-        tmp.write_bytes(raw)
-        _retry(lambda: os.replace(tmp, target), 10.0)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
@@ -2986,7 +2936,7 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     if a.base is not None and a.base.strip().lower() != entry.get("sha1"):
         raise refusal("This version changed since you opened it; reopen it.")
     target, source = abs_path(L, entry["path"]).resolve(), need_file(L, a.file)
-    if not source.is_relative_to(L.dir.resolve()):
+    if not files_.inside(L.dir, source):
         raise UserError("the file with the new text must be inside the project")
     old, new = target.read_bytes(), source.read_bytes()
     words = _utf8(new, "the new text")
@@ -3001,12 +2951,12 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         entry["verdict"] = "pending"
     if a.note:
         add_note(entry, a.note, None, who)
-    _swap(target, new)
+    files_.swap_in(target, new)
     try:
         L.save(f"{oid(obj)} {kind} {v} amended by {who} (sha1 {old_sha[:8]} -> {new_sha[:8]}, "
                f"{len(old)} -> {len(new)} bytes): {entry['path']}")
     except BaseException:
-        _swap(target, old)  # the ledger still holds the old words' sha1
+        files_.swap_in(target, old)  # the ledger still holds the old words' sha1
         raise
     print(f"{oid(obj)} {kind} {v} amended: {entry['path']}")
 
@@ -3048,7 +2998,7 @@ def _remove(L: Ledger, a, kind_type: str, obj: dict, kind: str):
 
 def _stays(L: Ledger, f: Path, named: tuple[set[str], set[str]]) -> str | None:
     """Why a removed version's file is not deleted (one of KEPT), None when it is."""
-    if not f.is_relative_to(L.dir.resolve()):
+    if not files_.inside(L.dir, f):
         return KEPT[1]
     if f == L.path.resolve() or _in_use(L, f, named):
         return KEPT[0]
@@ -4056,9 +4006,6 @@ def _sha_now(f: Path) -> tuple[str | None, int | None, bool]:
     return None, None, False
 
 
-SENT_LISTS = {"reference_images": "image", "reference_videos": "video", "reference_audios": "audio"}  # job.json's
-
-
 def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
     """What a start of this job would send, as facts; read-only. The shape: ledger-commands.md (`fp sends`).
     problems: plain sentences, each one a reason the run cannot be made (a file that is gone, no prompt). notices: what
@@ -4093,18 +4040,18 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
             since = {"date": log[at].get("date"),
                      "what": f"take {event.split('/', 1)[1].split()[0]}" if event.startswith("take ") else
                      f"prompt {cur['v']} was written"}
-        f_, x, path, root = abs_path(L, cur["path"]).resolve(), cur, cur["path"], L.dir.resolve()
+        at_, x, path = files_.named(L.dir, cur["path"]), cur, cur["path"]
         named = (ji or {}).get("prompt_file") if job.get("target") != "h3" else None
-        if isinstance(named, str) and named and (jf.parent / named).resolve() != f_:
-            f_ = (jf.parent / named).resolve()  # the run sends the file job.json names, whichever version is in use
-            path = posix(f_.relative_to(root)) if f_.is_relative_to(root) else f_.name
+        if isinstance(named, str) and named and (other := files_.named(L.dir, named, jf.parent)).file != at_.file:
+            at_ = other  # the run sends the file job.json names, whichever version is in use
+            path = at_.stored if isinstance(at_, files_.WorldPath) else at_.file.name
             x = next((x for x in job["prompt"]["versions"] if isinstance(x, dict) and isinstance(x.get("path"), str)
-                      and abs_path(L, x["path"]).resolve() == f_), {})
+                      and files_.named(L.dir, x["path"]).file == at_.file), {})
             notices.append(f"the job's inputs name {'prompt ' + str(x.get('v')) if x else path}: the run sends that, not "
                            f"{cur.get('v')}, the one in use")
-        outside = outside_prompt(L, job) or (None if f_.is_relative_to(root) else
+        outside = outside_prompt(L, job) or (None if isinstance(at_, files_.WorldPath) else
                                              f"jobs/{jid}/job.json names a prompt outside this world: name one inside it")
-        sha, size, exists = (None, None, f_.is_file()) if outside else _sha_now(f_)
+        sha, size, exists = (None, None, at_.file.is_file()) if outside else _sha_now(at_.file)
         said = x.get("v") or path
         prompt = {"path": path, "v": x.get("v"), "kept": x.get("verdict") in KEEP_MARKS,
                   "registered_sha1": x.get("sha1"), "sha1_now": sha, "bytes": size, "exists": exists,
@@ -4113,7 +4060,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
             problems.append(outside)
         elif not exists:
             problems.append(f"prompt {said} of job {jid} is missing on disk: {path}. Write a new version")
-        elif not f_.read_bytes().strip():
+        elif not files_.words(at_).strip():
             problems.append(f"prompt {said} of job {jid} is empty")
         elif x.get("sha1") and sha != x["sha1"]:
             notices.append(f"the prompt's file was edited after it was saved as {said}: the run sends the edited words")
@@ -4123,7 +4070,8 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         return [] if at is None else [e for e in log[at + 1:] if str(e.get("event", "")).startswith(prefixes)]
 
     left = []  # what a job.json written by hand does not send
-    by_hand = {(jf.parent / rel).resolve() for key in SENT_LISTS for rel in ji.get(key) or [] if isinstance(rel, str)} \
+    listed = {name: x for name, x in files_.job_files(L.dir, jf.parent, ji or {}).items() if name != "prompt"}  # job.json's own
+    by_hand = {x.file for x in listed.values()} \
         if ji is not None and job.get("target") != "h3" and not spec.get("written_by") else None
 
     def leaves_out(path) -> bool:
@@ -4181,27 +4129,21 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         except OSError:
             pass
     sent = {abs_path(L, x["path"]).resolve() for x in files if x.get("path")}
-    for key, role in SENT_LISTS.items():
-        for rel in (ji or {}).get(key) or []:
-            if not isinstance(rel, str):
-                continue
-            fpath = (jf.parent / rel).resolve()
-            if fpath in sent:
-                continue
-            sent.add(fpath)
-            e = by_path.get(fpath)
-            sha, size, exists = _sha_now(fpath)
-            reg = e.get("sha1") if e else None
-            item = {"role": role, "ref": e["id"] if e else None, "path": posix(fpath.relative_to(L.dir))
-                    if fpath.is_relative_to(L.dir) else posix(fpath), "bytes": size, "exists": exists,
-                    "registered_sha1": reg, "sha1_now": sha,
-                    "changed": (sha != reg) if exists and reg else (None if exists else True),
-                    "changed_since": None}
-            files.append(item)
-            if not exists:
-                problems.append(f"job.json sends {item['path']}, which is missing on disk")
-            elif item["changed"]:
-                notices.append(f"{role} {e['id']}: the file {item['path']} changed since it was added to the library")
+    for name, x in listed.items():
+        if x.file in sent:
+            continue
+        sent.add(x.file)
+        e, role = by_path.get(x.file), name.split(" ")[0]
+        sha, size, exists = _sha_now(x.file)
+        reg = e.get("sha1") if e else None
+        item = {"role": role, "ref": e["id"] if e else None, "path": x.stored, "bytes": size, "exists": exists,
+                "registered_sha1": reg, "sha1_now": sha,
+                "changed": (sha != reg) if exists and reg else (None if exists else True), "changed_since": None}
+        files.append(item)
+        if not exists:
+            problems.append(f"job.json sends {item['path']}, which is missing on disk")
+        elif item["changed"]:
+            notices.append(f"{role} {e['id']}: the file {item['path']} changed since it was added to the library")
     for f in files:
         if f["role"] == "guide" and f["exists"] is False:
             problems.append(f"the guide video {f['path']} is missing on disk")
@@ -4314,20 +4256,14 @@ def run_mark(job_dir: Path, route: str, spec: dict, files: dict[str, tuple[Path,
     inp = spec["inputs"] if isinstance(spec.get("inputs"), dict) else {}
     lists = {"prompt_file", "reference_images", "reference_videos", "reference_audios"}
     settings = [route, {k: v for k, v in inp.items() if k not in lists}, {k: spec[k] for k in ("model", "version") if k in spec}]
-    rel = lambda f: posix(f.relative_to(proj)) if f.is_relative_to(proj) else f.name  # noqa: E731
+    rel = lambda f: x.stored if isinstance(x := files_.named(proj, f), files_.WorldPath) else f.name  # noqa: E731
     return {"the prompt": str(files["prompt"][1]), "the run's settings": digest(settings),
             **{f"{name}, {rel(f)}": str(sha) for name, (f, sha) in files.items() if name != "prompt"}}
 
 
 def job_json_files(jdir: Path, spec: dict) -> dict[str, Path]:
     """The files a job.json sends, by the names of run_mark."""
-    inp = spec["inputs"]
-    out = {"prompt": (jdir / (inp.get("prompt_file") or "prompt.txt")).resolve()}
-    for k in ("image", "video", "audio"):
-        rows = inp.get(f"reference_{k}s")
-        out |= {f"{k} {i}": (jdir / x).resolve() for i, x in enumerate(rows if isinstance(rows, list) else [], 1)
-                if isinstance(x, str) and x.strip()}
-    return out
+    return {name: x.file for name, x in files_.job_files(base.world_of(jdir) or jdir, jdir, spec["inputs"]).items()}
 
 
 def sent_facts(L: Ledger, job: dict, spec: dict, files: dict[str, tuple[Path, str | None]],
@@ -4434,7 +4370,7 @@ def sends_now(L: Ledger, job: dict, pkg: dict) -> dict | None:
         spec = json.loads((jdir / "job.json").read_text(encoding="utf-8"))
         return sent_facts(L, job, spec, {k: (f, file_sha1(f) if f.is_file() else None)
                                          for k, f in job_json_files(jdir, spec).items()})
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, UserError):
         return None
 
 
@@ -4855,7 +4791,13 @@ def file_problems(L: Ledger) -> list[tuple[str, str, dict, str]]:
 
 def affected(L: Ledger, film: dict | None = None) -> list[dict]:
     """Everything that no longer agrees, as facts: [{"item", "kind", "text", "cause"}], in a fixed order. Read-only.
-    film: only what belongs to that film (its story, script, scenes and what they hold, its length)."""
+    film: only what belongs to that film (its story, script, scenes and what they hold, its length). It is only ever shown:
+    a file that did not change since it was read is not read again (files.for_show)."""
+    with files_.for_show(L.dir):
+        return _affected(L, film)
+
+
+def _affected(L: Ledger, film: dict | None) -> list[dict]:
     data, out = L.data, []
 
     def add(item, kind, text, cause):
@@ -5707,7 +5649,7 @@ def _copy_job_json(L: Ledger, old: str, new: str, copied: dict[Path, Path], made
     if not isinstance(spec, dict):  # it does not read: the copy is refused for what its parent is refused for
         now_.mkdir(parents=True, exist_ok=True)
         made.append(now_ / "job.json")
-        made[-1].write_bytes(text)
+        files_.new(made[-1], text)
         return
     if spec.get("written_by") == load_targets().WRITTEN_BY:
         return
@@ -5715,7 +5657,7 @@ def _copy_job_json(L: Ledger, old: str, new: str, copied: dict[Path, Path], made
     def moved(rel):
         if not isinstance(rel, str) or not rel.strip():
             return rel
-        f = (was / rel).resolve()
+        f = files_.named(L.dir, rel, was).file
         try:
             return posix(os.path.relpath(copied.get(f, f), now_.resolve()))
         except ValueError:  # another drive
@@ -5732,7 +5674,7 @@ def _copy_job_json(L: Ledger, old: str, new: str, copied: dict[Path, Path], made
                 inputs[key] = [moved(x) for x in inputs[key]]
     now_.mkdir(parents=True, exist_ok=True)
     made.append(now_ / "job.json")
-    made[-1].write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    files_.new(made[-1], files_.as_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n"))
 
 
 def _copy_text(L: Ledger, entry: dict, folder: str, copied: dict[Path, Path], made: list[Path]) -> None:
@@ -5751,7 +5693,7 @@ def _copy_text(L: Ledger, entry: dict, folder: str, copied: dict[Path, Path], ma
             target = L.dir / folder / f"{f.stem}_{n}{f.suffix}"
         target.parent.mkdir(parents=True, exist_ok=True)
         made.append(target)
-        shutil.copyfile(f, target)
+        files_.copy_new(f, target)
         copied[f] = target.resolve()
     entry["path"] = store_path(L, copied[f])
 
@@ -5999,7 +5941,8 @@ def cmd_background(a):
 def cmd_ready(a):
     """What each shot still needs, and whether it can run: a read, it writes and blocks nothing."""
     L = Ledger(a.project).load()
-    r = readiness(L, a.film, a.scene, a.job)
+    with files_.for_show(L.dir):
+        r = readiness(L, a.film, a.scene, a.job)
     if a.json:
         print(json.dumps(r, indent=2, ensure_ascii=False))
         return 0
@@ -6421,9 +6364,8 @@ def cmd_revert(a):
 def outside_files(L: Ledger) -> list[str]:
     """The files the ledger names that are not in the world's folder: an archive of the folder does not hold them."""
     data = {k: v for k, v in L.data.items() if k != "log"}
-    root = L.dir.resolve()
     named = dict.fromkeys([*(x["path"] for x in _files_of(data)), *_typed_files("", data)])
-    return [p for p in named if not abs_path(L, p).resolve().is_relative_to(root)]
+    return [p for p in named if not files_.inside(L.dir, p)]
 
 
 ARCHIVING = "An archive of this world is being saved. Wait until it is done."
@@ -6711,7 +6653,7 @@ def cmd_board(a):
     out += ["", "## Log (last 15)", ""] + [f"- {e.get('date')} {e.get('event')}" for e in data["log"][-15:]]
     out += ["", "## Next", "", next_step(L, film), ""]
     dest = L.dir / ("production.md" if film is None else f"production_{film['id']}.md")
-    dest.write_text("\n".join(out), encoding="utf-8")
+    files_.swap_in(dest, files_.as_text("\n".join(out)))
     print(f"wrote {posix(dest)}")
 
 
@@ -6735,7 +6677,7 @@ def cmd_handoff(a):
             fh.write("\n" + "\n".join(section))
         print(f"appended a {stamp:%H:%M} section to {posix(dest)}")
     else:
-        dest.write_text(f"# Handoff {stamp:%Y-%m-%d} - {data.get('title')}\n\n" + "\n".join(section), encoding="utf-8")
+        files_.swap_in(dest, files_.as_text(f"# Handoff {stamp:%Y-%m-%d} - {data.get('title')}\n\n" + "\n".join(section)))
         print(f"wrote {posix(dest)}")
 
 

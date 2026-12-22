@@ -101,7 +101,7 @@ def test_the_paid_routes_are_the_runners_own():
     http = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(http)
     assert tuple(r["route"] for r in health.PAID) == server.film_runs.ROUTES
-    hosts = {"fal": http.FAL_QUEUE, "replicate": http.RP_API, "wavespeed": http.WS_API}
+    hosts = {"fal": http.sends.FAL_QUEUE, "replicate": http.sends.RP_API, "wavespeed": http.sends.WS_API}
     for r in health.PAID:
         route = http.ROUTES[r["route"]]
         assert (r["env"], r["key"]) == (route.key_env, route.key_file)

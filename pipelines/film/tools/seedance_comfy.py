@@ -15,7 +15,6 @@ import importlib.util
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -26,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import requests_store as store  # noqa: E402
+from film_production.core import files as files_, requests_store as store  # noqa: E402
 
 PROJECT = None  # set in main() from the job folder
 
@@ -121,7 +120,10 @@ def main():
     job_dir = Path(args.job).resolve()
     PROJECT = project_of(job_dir)
     job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
-    prompt = (job_dir / job["prompt_file"]).read_text(encoding="utf-8").strip()
+    try:
+        prompt = files_.text(files_.named(PROJECT, job["prompt_file"], job_dir)).strip()
+    except files_.Outside:  # a job.json from an archive can name any file of this PC
+        sys.exit("NOT READY: the prompt that job.json names lies outside this world. Nothing was read or sent.")
     images = [PROJECT / p for p in job["reference_images"]]
     audios = [PROJECT / p for p in job["reference_audios"]]
     videos = [(job_dir / p).resolve() for p in job.get("reference_videos", [])]  # job-folder relative; the node takes a path
@@ -224,7 +226,7 @@ def main():
             break
     src = ROOT / "output" / gifs[0]["subfolder"] / gifs[0]["filename"]
     dst = job_dir / f"take_{n}.mp4"
-    shutil.copy2(src, dst)
+    files_.copy_new(src, dst)
     print(f"done in {time.time() - t0:.0f} s -> {dst.relative_to(PROJECT) if dst.is_relative_to(PROJECT) else dst}")
     ledger_take(job_dir, dst, round(cost, 2), pid, lint_rec)
 

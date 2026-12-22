@@ -14,6 +14,9 @@ absolute otherwise. Registering an artifact records its sha1 and size so a silen
 (`fp verify`). A version may be a **directory** (a stills, pre-vis or refs version folder): it records `bytes` = total
 size, `files` = file count and `sha1` over the sorted relative file names + each file's size + each file's content sha1
 (no mtimes; `Thumbs.db`, `desktop.ini`, `.DS_Store` ignored).
+What is only shown (`affected`, `ready`, the desk's pages) reads a file again only when its size or time of change is not
+what it was: the sha1 are kept in this PC's folder for temporary files (`barsheet_seen/`), never in the world, and may be
+deleted at any time. What is registered, verified, confirmed or sent is always read.
 
 ## World and films
 A **world** is the project folder and its one ledger: what films share (cast, places, the look, locks, the reference
