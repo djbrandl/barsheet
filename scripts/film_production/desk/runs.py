@@ -53,7 +53,8 @@ import run_times  # noqa: E402
 log = logging.getLogger("film-desk.runs")
 
 ROUTES = ("fal-seedance", "replicate", "wavespeed")
-LOG_ROUTE = {"fal-seedance": "fal", "replicate": "replicate"}  # the take log's route; wavespeed has no rates on file
+finite_num = takes.real_num
+LOG_ROUTE = takes.LOG_ROUTE  # the take log's route; wavespeed has no rates on file
 LABELS = ("performance", "action", "test")
 MEDIA_KINDS = ("image", "video", "audio")  # job.json inputs.reference_<kind>s, as the runners read them
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
@@ -161,16 +162,6 @@ def sha1(path: Path | None) -> str | None:
         return fp.file_sha1(path) if path is not None and path.is_file() else None
     except OSError:
         return None
-
-
-def finite_num(x) -> float | None:
-    if isinstance(x, bool) or not isinstance(x, (int, float)):
-        return None
-    try:
-        x = float(x)
-    except OverflowError:
-        return None
-    return x if math.isfinite(x) else None
 
 
 def cents(x) -> int | None:
@@ -979,14 +970,12 @@ class RunManager:
         if route not in ROUTES:
             raise RunError(409, f"job {job} names no route the desk runs (one of {', '.join(ROUTES)})")
         inp = spec.get("inputs") if isinstance(spec.get("inputs"), dict) else {}
-        secs = finite_num(inp.get("duration"))
+        ask = takes.asked(spec)
+        secs, res, guide = ask["seconds"], ask["res"], ask["guide"]
         if secs is None or secs <= 0:
             raise RunError(409, f"job {job}'s job.json has no duration")
-        res = inp.get("resolution") or "480p"
         if not isinstance(res, str) or not NAME_RE.fullmatch(res):
             raise RunError(409, f"job {job}'s job.json has a resolution the desk cannot read")
-        refs = inp.get("reference_videos")
-        guide = secs if isinstance(refs, list) and refs else 0.0
         pf = inp.get("prompt_file") if isinstance(inp.get("prompt_file"), str) and inp.get("prompt_file") else "prompt.txt"
         prompt = (jdir / pf).resolve()
         if not prompt.is_relative_to(pdir):
@@ -1007,9 +996,10 @@ class RunManager:
                 "runner_max": max(runner_ns, default=0), "ledger_ns": sorted(set(ledger_ns))}
 
     # ------------------------------------------------------------------ the job's send facts and its gate
-    def _job_gate(self, pdir: Path, jdir: Path, videos=()) -> dict:
+    def _job_gate(self, pdir: Path, jdir: Path, videos=None) -> dict:
         """fp.send_facts and fp.run_gate for the job in `jdir`, offline: {sends, gate: {ok, line}, notices}. A final
-        whose gate fails is refused by the caller with `line`; a draft passes with its problems as notices."""
+        whose gate fails is refused by the caller with `line`; a draft passes with its problems as notices. videos: what a
+        paid run's job.json sends (None: a local run, which reads none)."""
         sends = None
         try:
             L, jb, sc = fp.job_ledger(jdir)
@@ -1017,7 +1007,7 @@ class RunManager:
                 sends = fp.send_facts(L, sc, jb)
         except Exception:
             log.exception("the send facts of %s/%s could not be read", pdir.name, jdir.name)
-        ok, line = fp.run_gate(jdir, list(videos))
+        ok, line = fp.run_gate(jdir, videos)
         line = " ".join(Cleaner(pdir).text(line)).removeprefix("ledger: ") or "the stage gate gave no reason"
         notices = list(sends["problems"]) if ok and sends else []
         return {"sends": sends, "gate": {"ok": bool(ok), "line": line}, "notices": notices}
@@ -1037,28 +1027,6 @@ class RunManager:
             rel = fp.posix(f.relative_to(j["pdir"])) if f.is_relative_to(j["pdir"]) else f.name
             out.append({"kind": kind, "path": rel, "bytes": size, "size": size_text(size), "exists": size is not None})
         return out
-
-    @staticmethod
-    def _a_price(x) -> float | None:
-        """x as a take's price, to the cent; None for what cannot be one (nothing, under a cent, absurd)."""
-        v = finite_num(x)
-        return round(v, 2) if v is not None and 0 < round(v, 2) and v <= 1e6 else None
-
-    @classmethod
-    def _price_on_file(cls, j: dict) -> tuple[float | None, str | None]:
-        """A take's price without asking the runner: the job file's, else the rates on file. (None, None): neither, or
-        the job file names a figure that is no price."""
-        pr = j["spec"].get("price")
-        v = finite_num(pr.get("usd")) if isinstance(pr, dict) else None
-        if v is not None:
-            v = cls._a_price(v)
-            return v, "job" if v is not None else None
-        if j["route"] in LOG_ROUTE:
-            try:
-                return takes.price(j["seconds"], j["res"], j["guide"], LOG_ROUTE[j["route"]]), "rates"
-            except takes.UserError:
-                pass
-        return None, None
 
     @staticmethod
     def _lock_notices(j: dict) -> list[str]:
@@ -1086,7 +1054,7 @@ class RunManager:
             j = self._job(pdir, job)
             ups = self._uploads(j)
             g = self._job_gate(pdir, j["dir"], self._videos(j))
-            usd, source = self._price_on_file(j)
+            usd, source = takes.price_on_file(j["spec"])
             return {"usd": usd, "usd_source": source, "budget": fp.film_budget(j["L"], j["jb"]["id"], usd),
                     "time": self.time_said("paid", self._paid_size(j)),
                     "check_time": self.time_said("check", self._check_size(ups)),
@@ -1259,8 +1227,8 @@ class RunManager:
             if found:
                 usd, source = float(found[-1]), "runner"
         if usd is None:
-            usd, source = self._price_on_file(j)
-        usd = self._a_price(usd)
+            usd, source = takes.price_on_file(j["spec"])
+        usd = takes.a_price(usd)
         if usd is None:
             return {"ok": False, "stage": "price", "lines": [*dry_lines[-5:], "no price for this take: not the "
                                                              "runner's, not the job file's, not the rates on file"]}
@@ -1718,6 +1686,8 @@ class RunManager:
                     args.append(f"--usd={est:g}")
                 if pid:
                     args.append(f"--request-id={pid}")
+                if m.get("route") in LOG_ROUTE:  # what the run was started with, whatever the job is aimed at by now
+                    args.append("--target=seedance")
                 c, text = self._tool("fp.py", args)
                 said = Cleaner(pdir).text(text)
                 take = self._new_take(pdir, jid, set(m.get("before") or []), mp4, pid)

@@ -51,6 +51,8 @@ FAL_GUIDE_FACTOR = 0.6
 DEFAULT_MODEL = "seedance-2.5"
 NOTE_AT_TAKES = 5
 CAP_TAKES = 7
+LOG_ROUTE = {"fal-seedance": "fal", "replicate": "replicate"}  # job.json's route -> the log's; no other has rates on file
+DRAFT_RES = "480p"  # what a job.json that names no resolution asks for
 TEXT_FIELDS = ("changed", "win", "fail", "verdict")
 LIST_FIELDS = ("facts", "flags", "assets")
 
@@ -87,6 +89,48 @@ def price(seconds: float, res: str, guide: float = 0.0, route: str = "fal") -> f
     if route == "fal" and guide > 0:
         return (seconds + guide) * rate * FAL_GUIDE_FACTOR
     return seconds * rate
+
+
+def real_num(x) -> float | None:
+    """x as a finite number; None for anything else (a bool, text, nothing)."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    try:
+        x = float(x)
+    except OverflowError:
+        return None
+    return x if math.isfinite(x) else None
+
+
+def asked(spec: dict) -> dict:
+    """What a job.json asks its runner for: {route, seconds (None: no number), res, guide: seconds of guide video}."""
+    inp = spec.get("inputs") if isinstance(spec.get("inputs"), dict) else {}
+    seconds, videos = real_num(inp.get("duration")), inp.get("reference_videos")
+    return {"route": spec.get("route"), "seconds": seconds, "res": inp.get("resolution") or DRAFT_RES,
+            "guide": (seconds or 0.0) if isinstance(videos, list) and videos else 0.0}
+
+
+def a_price(x) -> float | None:
+    """x as a take's price, to the cent; None for what cannot be one (nothing, under a cent, absurd)."""
+    v = real_num(x)
+    return round(v, 2) if v is not None and 0 < round(v, 2) and v <= 1e6 else None
+
+
+def price_on_file(spec: dict) -> tuple[float | None, str | None]:
+    """A take's price without asking the runner: the job.json's own ("job"), else the rates here ("rates"). (None, None):
+    neither, or the file names a figure that is no price."""
+    pr, ask = spec.get("price"), asked(spec)
+    v = real_num(pr.get("usd")) if isinstance(pr, dict) else None
+    if v is not None:
+        v = a_price(v)
+        return v, "job" if v is not None else None
+    route = LOG_ROUTE.get(ask["route"]) if isinstance(ask["route"], str) else None
+    if route and ask["seconds"] is not None and isinstance(ask["res"], str):
+        try:
+            return price(ask["seconds"], ask["res"], ask["guide"], route), "rates"
+        except UserError:
+            pass
+    return None, None
 
 
 # --------------------------------------------------------------------------- the log
@@ -199,6 +243,15 @@ def ledger_takes(proj: Path, job: str) -> dict[int, float | None]:
                     usd = tk.get("usd")
                     out[tk["n"]] = float(usd) if isinstance(usd, (int, float)) else None
     return out
+
+
+def on_record(proj: Path, entries: list[dict], job: str) -> tuple[list[dict], dict[int, float | None], float]:
+    """What the cap check counts for a job: its logged takes (entries: the merged log), the takes only the ledger holds
+    with their charge, and the dollars of both."""
+    mine = job_entries(logged(entries), job)
+    in_log = {e.get("take") for e in mine}
+    only_ledger = {n: usd for n, usd in ledger_takes(proj, job).items() if n not in in_log}
+    return mine, only_ledger, spent(mine) + sum(usd or 0 for usd in only_ledger.values())
 
 
 def entry_line(e: dict) -> str:
@@ -414,7 +467,6 @@ def cmd_check(a) -> int:
     proj = project_dir(a.project)
     raw = read_log(proj)
     entries = merged(raw)
-    mine = job_entries(logged(entries), a.job)
     refusals: list[str] = []
     notes: list[str] = []
 
@@ -442,10 +494,8 @@ def cmd_check(a) -> int:
             print(f"REFUSED: the rates on file cannot price this take ({e}); give the runner's price with "
                   "--price-usd X.")
             return 1
-    in_log = {e.get("take") for e in mine}
-    only_ledger = {n: usd for n, usd in ledger_takes(proj, a.job).items() if n not in in_log}
+    mine, only_ledger, done = on_record(proj, entries, a.job)
     count = len(mine) + len(only_ledger)
-    done = spent(mine) + sum(usd or 0 for usd in only_ledger.values())
     unpriced = sorted(n for n, usd in only_ledger.items() if usd is None)
     where = f"{len(mine)} logged" + (f", {len(only_ledger)} in the ledger only" if only_ledger else "")
     nxt_text = "not priced here" if unrated else money(nxt)

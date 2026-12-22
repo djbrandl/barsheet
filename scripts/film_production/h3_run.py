@@ -246,7 +246,8 @@ def run(argv=None) -> int:
     if not pfile.is_file():
         raise fp.UserError(f"no {targets.PACKAGE} in {fp.posix(job_dir)}: run fp package <p> {job_dir.name} --write")
     try:
-        pkg = json.loads(pfile.read_text(encoding="utf-8"))
+        raw = pfile.read_bytes()  # what this run is started with: its take remembers it, whatever is written meanwhile
+        pkg = json.loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
         raise fp.UserError(f"{targets.PACKAGE} in {fp.posix(job_dir)} does not read as JSON: write it again with "
                            f"fp package <p> {job_dir.name} --write")
@@ -410,7 +411,7 @@ def run(argv=None) -> int:
         log.add(f"{fp.now()} failed: {why}")
         print(f"failed: {why}; log {fp.posix(log.path)}")
         return EXIT_FAILED
-    line = fp.record_take(job_dir, take, usd=0, request_id=log.run_id, route=ROUTE)
+    line = fp.record_take(job_dir, take, usd=0, request_id=log.run_id, route=ROUTE, package=raw)
     log.add(f"{fp.now()} take {fp.posix(take)}; {line}")
     print(f"take: {fp.posix(take)}")
     print(line)

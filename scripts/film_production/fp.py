@@ -549,6 +549,11 @@ def route_target(route) -> str | None:
     return next((t for t in ("h3", "seedance") if t in r), None)
 
 
+def job_model(job: dict) -> str | None:
+    """The video model a job is aimed at: its target, else the one its route names."""
+    return job.get("target") or route_target(job.get("route"))
+
+
 def store_path(L: Ledger, p: Path) -> str:
     """Relative to the project folder when inside it, absolute otherwise; forward slashes."""
     p = p.resolve()
@@ -3528,6 +3533,24 @@ def cmd_job(a):
     return _grade_job(L, a, sc, job)
 
 
+def check_aim(L: Ledger, jid: str) -> None:
+    """A job keeps its model while a run of it is going (the desk's run marker): the run was started for that model."""
+    if _run_mark(L.dir / "takes" / "runs" / RUN_MARK).get("job") == jid:
+        raise refusal(f"A run of job {jid} is going. Aim it at another model when the run has ended.")
+
+
+def lift_waiver(L: Ledger, job: dict, was: str | None) -> list[str]:
+    """After a change of a job's model from `was`: refused while a run of it is going, and the director's "as it stands"
+    waiver, given for the other model, is lifted (a revert of the change brings it back). What to log."""
+    if job_model(job) == was:
+        return []
+    check_aim(L, job["id"])
+    if not job.get("waiver"):
+        return []
+    job["waiver"] = None
+    return [f"waiver lifted (it was given for {was or 'no model'})"]
+
+
 def _add_job(L: Ledger, a, sc: dict):
     """fp job add: an upsert. A new job is a draft unless --grade final, which must pass the final gate."""
     check_id(L.data, a.jid, "job", sc)
@@ -3579,7 +3602,9 @@ def _add_job(L: Ledger, a, sc: dict):
     # an upsert's changed target or length is logged as a set, so the send facts hold it against the prompt's approval
     moved = [] if created else ([f"target {target}"] if target != job.get("target") else []) + \
         ([f"duration {num(duration)} s"] if duration != job.get("duration_s") else [])
+    was = job_model(job)
     job.update({"shots": shots, "route": route, "duration_s": duration, "target": target})
+    moved += [] if created else lift_waiver(L, job, was)
     inputs = job.setdefault("inputs", {})
     if clip:
         job["clip"] = clip
@@ -3624,7 +3649,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
     if all(getattr(a, k) is None for k in JOB_SET_FLAGS):
         raise refusal(f"Nothing to change: give job {job['id']} at least one new value.",
                       "fields: " + ", ".join("--" + k.replace("_", "-") for k in JOB_SET_FLAGS))
-    changed = []
+    changed, was = [], job_model(job)
     if a.shots is not None:
         job["shots"] = job_shots(sc, job["id"], a.shots, job_grade(job))
         changed.append(f"shots {','.join(job['shots']) or '-'}")
@@ -3647,6 +3672,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
             raise refusal("The route is empty.")
         job["route"] = a.route.strip()
         changed.append(f"route {job['route']}")
+    changed += lift_waiver(L, job, was)
     inputs = job.setdefault("inputs", {})
     if a.video is not None:
         inputs["video"] = path_or_ref(L, a.video) if a.video else None
@@ -3964,7 +3990,7 @@ def _grade_job(L: Ledger, a, sc: dict, job: dict):
         mw = t.get("made_with")
         why = ("it has no record of what it was made with" if not mw else
                "the job's package could not be compiled to compare it with" if now_ is None else
-               next((text for text, _ in facts_drift(mw, now_, "it")), None))
+               next((text for text, _ in take_drift(t, now_, job, "it")), None))
         (kept if why else drafts).append((t, why))
     drafts = [t for t, _ in drafts]
     stamp = now()
@@ -3983,14 +4009,16 @@ def _grade_job(L: Ledger, a, sc: dict, job: dict):
 
 
 def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None, verdict="pending",
-             note=None, t=None) -> tuple[dict, list[dict]]:
-    """Append take N+1 with its file facts; a decided verdict supersedes as in decide().
+             note=None, t=None, target=None, package: bytes | None = None) -> tuple[dict, list[dict]]:
+    """Append take N+1 with its file facts; a decided verdict supersedes as in decide(). target: the model that made it
+    (None: the job's now); package: the package.json its run was started with (None: the one there now).
     Returns (take, superseded)."""
     sha, size, _ = facts(f)
     n = max((x.get("n", 0) for x in job["takes"]), default=0) + 1
+    target = target or job.get("target")
     take = {"n": n, "path": store_path(L, f), "usd": usd, "date": date or now(), "request_id": request_id,
             "verdict": "pending", "notes": [], "sha1": sha, "bytes": size, "grade": job_grade(job),
-            "target": job.get("target"), "made_with": made_with(L, job)}
+            "target": target, "made_with": made_with(L, job, target, package)}
     job["takes"].append(take)
     sup = decide(job["takes"], take, verdict) if verdict != "pending" else []
     if note:  # a decided take's note is the director's verdict note; a pending take's is the registrar's
@@ -4189,6 +4217,13 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         names = list(dict.fromkeys(n for what, _ in moved for n in what))
         problems.append(f"job {jid}'s {' and '.join(names)} changed on {moved[-1][1]}, after the director approved "
                         f"prompt {cur['v']} on {since}: approve the prompt again on the desk after looking at it")
+    if at is None and cur and cur.get("verdict") == "approved":  # no date to hold a change against: a new model asks
+        aims = [e.get("date") for e in log if str(e.get("date") or "") >= str(cur.get("date") or "")
+                and (any(c["path"] == ["scenes", sid, "jobs", jid, "target"] for c in e["changes"]) if e.get("changes")
+                     else re.match(rf"job {re.escape(jid)} (set|updated)\b.*\btarget ", str(e.get("event"))))]
+        if aims:
+            problems.append(f"job {jid} was aimed at another model on {aims[-1]}, and the history does not say when "
+                            f"prompt {cur['v']} was approved: approve the prompt again on the desk after looking at it")
     sent_by = {"refs": "references", "target": "target", "duration_s": "length", "route": "route", "h3": "H3 settings",
                "shots": "shots", "clip": "clip", "inputs": "inputs"}  # a revert is known by what it changed, not its words
     back = [(sent_by[c["path"][4]], e.get("date")) for e in ([] if at is None else log[at + 1:]) if e.get("reverts")
@@ -4200,9 +4235,12 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
                         f"prompt again on the desk after looking at it")
     try:
         drift = package_drift(L, sc, job)
+        stale = stale_job_json(L, sc, job) if job_model(job) == "seedance" else None
     except UserError as e:
-        drift = None
+        drift = stale = None
         problems.append(f"the package of job {jid} could not be compiled ({e})")
+    if stale:
+        problems.append(stale)
     if drift:
         problems.append(f"jobs/{jid}/package.json differs from what the job compiles to now "
                         f"({', '.join(drift[:6])}): write the package again (fp package {L.cli} {jid} --write)")
@@ -4239,7 +4277,7 @@ def cmd_sends(a):
     return 0
 
 
-def run_gate(job_dir, videos=(), strict: bool = False) -> tuple[bool, str]:
+def run_gate(job_dir, videos=None, strict: bool = False) -> tuple[bool, str]:
     """Runner preflight for --go; the gate sits on the final run only. A draft job passes (its take is marked draft);
     the director's waiver covers only the rungs it names (blockout: the clip checks), and a waived pass names it. The
     judgement is final_judgement's, shared with readiness. A final job runs when every rung of the scene's ladder
@@ -4247,7 +4285,8 @@ def run_gate(job_dir, videos=(), strict: bool = False) -> tuple[bool, str]:
     was cut from that version, the clip is unchanged and the runner sends it (no clip on the direct track), and
     send_facts finds no problem: an approved prompt whose file is unchanged, every sent file as registered, the
     written package what the job compiles to, no reference added, changed or removed since that approval (a waiver
-    does not cover these). A draft passes with those facts as notices. strict=True now only makes a folder with no
+    does not cover these). A draft passes with those facts as notices. Draft or final, a run that reads job.json
+    (`videos` given, what it sends; or a Seedance job) never starts on one fp wrote for the job as it was. strict=True now only makes a folder with no
     ledger, or a job the ledger does not list, fail closed; the prompt rule holds for every final. Never raises."""
     try:
         job_dir = Path(job_dir).resolve()
@@ -4262,6 +4301,9 @@ def run_gate(job_dir, videos=(), strict: bool = False) -> tuple[bool, str]:
             return True, (f"ledger: {L.data.get('project')} has no job {job_dir.name}; no stage gate, and a take will "
                           f"not be registered")
         jid = job["id"]
+        stale = stale_job_json(L, sc, job) if videos is not None or job_model(job) == "seedance" else None
+        if stale:
+            return False, f"ledger: job {jid} may not run: {stale}"
         if job_grade(job) == "draft":
             notes = send_facts(L, sc, job)["problems"]
             return True, (f"ledger: job {jid} is a draft: no stage gate; the take is marked draft"
@@ -4296,9 +4338,10 @@ def run_gate(job_dir, videos=(), strict: bool = False) -> tuple[bool, str]:
         return False, f"ledger: {e}; --go waits until the ledger reads"
 
 
-def record_take(job_dir, take_path, *, usd, request_id, route, lint=None, error=None) -> str:
+def record_take(job_dir, take_path, *, usd, request_id, route, lint=None, error=None, package=None) -> str:
     """Runner hook: register a downloaded take, or a failed paid request's record, as a pending take of the job named
-    by its folder, in the ledger found above that folder. Never raises: a ledger problem must not lose a paid take;
+    by its folder, in the ledger found above that folder. The take is the model's that `route` names, whatever the job is
+    aimed at by now; package: the package.json the run was started with, as bytes. Never raises: a ledger problem must not lose a paid take;
     the returned line says what happened. A request id already in the job's takes is not added twice."""
     try:
         job_dir = Path(job_dir).resolve()
@@ -4306,12 +4349,12 @@ def record_take(job_dir, take_path, *, usd, request_id, route, lint=None, error=
         if proj is None:
             return f"ledger: no {LEDGER} above {posix(job_dir)}; take not registered"
         with ledger_lock(proj):
-            return _record_take(job_dir, Path(take_path).resolve(), usd, request_id, route, lint, error)
+            return _record_take(job_dir, Path(take_path).resolve(), usd, request_id, route, lint, error, package)
     except (UserError, LedgerError, OSError) as e:
         return f"ledger: {e}; take not registered"
 
 
-def _record_take(job_dir: Path, f: Path, usd, request_id, route, lint, error) -> str:
+def _record_take(job_dir: Path, f: Path, usd, request_id, route, lint, error, package=None) -> str:
     """record_take's body, under the ledger lock."""
     L, job, _ = job_ledger(job_dir)
     if L is None:
@@ -4322,7 +4365,7 @@ def _record_take(job_dir: Path, f: Path, usd, request_id, route, lint, error) ->
     dup = next((x for x in job["takes"] if request_id and x.get("request_id") == request_id), None)
     if dup:
         return f"ledger: request {request_id} is already take {dup['n']} of {job['id']}; nothing added"
-    take, _ = add_take(job, f, L, usd=usd, request_id=request_id)
+    take, _ = add_take(job, f, L, usd=usd, request_id=request_id, target=route_target(route), package=package)
     note = f"runner {route}, request {request_id}"
     if usd is not None:
         note += f"; usd {money(usd)} is the runner's price estimate"
@@ -4358,7 +4401,8 @@ def cmd_take(a):
         if dup:  # as record_take: one request is one take
             raise UserError(f"request {a.request_id} is already take {dup['n']} of {job['id']}")
         verdict = a.verdict or "pending"
-        take, sup = add_take(job, need_file(L, args[1]), L, a.usd, a.request_id, a.date, verdict, a.note, a.t)
+        take, sup = add_take(job, need_file(L, args[1]), L, a.usd, a.request_id, a.date, verdict, a.note, a.t,
+                             a.target)
         if symptoms:
             take["symptoms"] = symptoms
         n = take["n"]
@@ -4520,6 +4564,34 @@ def package_drift(L: Ledger, sc: dict, job: dict, compiled: dict | None = None) 
     return _diff_paths(written, now_)
 
 
+JOB_JSON_WORDS = {"duration": "length", "reference_images": "pictures", "reference_videos": "guide video",
+                  "reference_audios": "sounds", "prompt_file": "prompt", "usd": "price", "rate_per_s": "price",
+                  "billed_seconds": "price", "basis": "price"}
+
+
+def stale_job_json(L: Ledger, sc: dict, job: dict, compiled: dict | None = None) -> str | None:
+    """Why the job.json fp wrote (targets.write_package) is not what the job is now: one sentence. None: it is, or there
+    is none, or it is hand-written, which is the director's own. A run never starts on a stale one (run_gate)."""
+    targets = load_targets()
+    written = targets.read_job_json(L, job)
+    if written is None or targets.by_hand(written):
+        return None
+    where, again = f"jobs/{job['id']}/job.json", f"write the package again (fp package {L.cli} {job['id']} --write)"
+    if job_model(job) != "seedance":
+        return (f"{where} was written for Seedance and the job is aimed at {job_model(job) or 'no model'} now: aim it at "
+                f"Seedance again, then {again}")
+    try:
+        spec = (compiled or targets.compile(L, sc, job)[0])["job_json"]["spec"]
+    except UserError:
+        raise
+    except Exception:  # the executor's failure: one sentence, never its text
+        raise UserError(f"the compile of job {job['id']} failed inside targets.py")
+    differs = [JOB_JSON_WORDS.get(x.split(".")[-1], x.split(".")[-1])
+               for x in _diff_paths(written, json.loads(json.dumps(spec, default=str)))]
+    return (f"{where} was written for the job as it was ({', '.join(dict.fromkeys(differs))} changed since): {again}"
+            if differs else None)
+
+
 def package_facts(pkg: dict) -> dict:
     """The fields of a compiled package a take remembers and `fp affected` compares: prompt version and sha1, each
     ref's id, sha1 and role, the guide's sha1, the duration, and a chain's segments (panel id, its sha1, seed)."""
@@ -4535,17 +4607,19 @@ def package_facts(pkg: dict) -> dict:
                          for x in segs if isinstance(x, dict)]}
 
 
-def made_with(L: Ledger, job: dict) -> dict | None:
-    """A take's snapshot of jobs/<jid>/package.json at registration; None when there is none or it does not parse.
-    Never raises (record_take must not lose a paid take)."""
+def made_with(L: Ledger, job: dict, target: str | None = None, package: bytes | None = None) -> dict | None:
+    """A take's snapshot of the package its run was started with (None: jobs/<jid>/package.json as it is now); None when
+    there is none, it does not parse, or it is another model's than `target`, the take's: written since, it says nothing
+    of that run. Never raises (record_take must not lose a paid take)."""
     try:
         f = L.dir / "jobs" / job["id"] / "package.json"
-        if not f.is_file():
+        if package is None and not f.is_file():
             return None
-        pkg = json.loads(f.read_text(encoding="utf-8"))
-        if not isinstance(pkg, dict):
+        raw = f.read_bytes() if package is None else package
+        pkg = json.loads(raw.decode("utf-8"))
+        if not isinstance(pkg, dict) or (target and pkg.get("target") not in (None, target)):
             return None
-        return {"package_sha1": file_sha1(f), **package_facts(pkg), "compiled": pkg.get("compiled")}
+        return {"package_sha1": hashlib.sha1(raw).hexdigest(), **package_facts(pkg), "compiled": pkg.get("compiled")}
     except (OSError, ValueError, TypeError, AttributeError):
         return None
 
@@ -4589,6 +4663,16 @@ def facts_drift(then: dict, now_: dict, what: str) -> list[tuple[str, str]]:
         out.append((f"{what} was made at {then.get('duration_s')} s; the job is {now_.get('duration_s')} s now",
                     "duration"))
     return out
+
+
+def take_drift(t: dict, now_: dict | None, job: dict, what: str) -> list[tuple[str, str]]:
+    """(text, cause) for everything a take was made with that differs from what its job sends now: the model first, then
+    facts_drift where the take has a record. now_: package_facts of the job's compile (None: it does not compile)."""
+    made, aimed, rows, out = t.get("target"), job_model(job), load_targets().TARGETS, []
+    if made and aimed and made != aimed:
+        name = lambda m: (rows.get(m) or {}).get("label") or m  # noqa: E731
+        out.append((f"{what} was made with {name(made)}; the job is aimed at {name(aimed)} now", "model"))
+    return out + (facts_drift(t["made_with"], now_, what) if t.get("made_with") and now_ else [])
 
 
 def scene_length(sc: dict) -> float | None:
@@ -4704,9 +4788,8 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
         except Exception:  # the executor's own failure: the job is not compared, never a traceback
             continue
         for t in jb["takes"]:
-            if t.get("made_with"):
-                for text, cause in facts_drift(t["made_with"], now_, f"take {t['n']} of {jid}"):
-                    add(f"take:{jid}/{t['n']}", "stale-take", text, cause)
+            for text, cause in take_drift(t, now_, jb, f"take {t['n']} of {jid}"):
+                add(f"take:{jid}/{t['n']}", "stale-take", text, cause)
         drift = package_drift(L, sc, jb, pkg)
         if drift == [PACKAGE_UNREADABLE]:
             add(f"job:{jid}", "stale-package", f"jobs/{jid}/package.json does not parse", "package")
@@ -4715,6 +4798,8 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
                 f"now: {', '.join(drift[:8])}" + (f" and {len(drift) - 8} more" if len(drift) > 8 else ""), "package")
         elif drift is None and any("made_with" in t for t in jb["takes"]):  # takes registered since v4; a v3 take predates packages
             add(f"job:{jid}", "stale-package", f"job {jid} has takes and no jobs/{jid}/package.json", "package")
+        if job_model(jb) == "seedance" and (stale := stale_job_json(L, sc, jb, pkg)):
+            add(f"job:{jid}", "stale-package", stale, "package")
     users: dict[str, list[str]] = {}  # file item -> the jobs and takes made with it
     for sc, jb in jobs:
         for r in jb.get("refs") or []:
@@ -5781,6 +5866,9 @@ def run_used(L: Ledger) -> dict[tuple, str]:
     return {k: jid for k, jid in used.items() if k[-1]}
 
 
+RUN_MARK = "going.json"  # takes/runs/: the render or paid run in progress, as the desk marks it (desk/runs.py MARKER)
+
+
 def _run_mark(f: Path) -> dict:
     """A run marker of the desk; {} when it cannot be read."""
     try:
@@ -5906,6 +5994,8 @@ def _job_problems(L: Ledger, sc: dict, jb: dict, was: dict | None, rule, one_app
         rule((jid, "symptoms", t.get("n")), f"take {jid}/{t.get('n')}", check_symptoms, t.get("symptoms"), t.get("verdict"))
     if grade == "final" and (was is None or job_grade(was) != "final" or was.get("waiver") != jb.get("waiver")):
         rule((jid, "final"), "", check_final, jid, final_unmet(L, sc, jb), (jb.get("waiver") or {}).get("unmet") or [])
+    if was and job_model(was) != job_model(jb):
+        rule((jid, "aim"), "", check_aim, L, jid)
     if was and (was.get("clip") or {}).get("sha1") != (jb.get("clip") or {}).get("sha1"):
         rule((jid, "clip"), "", check_clip_change, was)
     if was and h3 and was.get("h3") and was["h3"] != h3:
@@ -6000,8 +6090,8 @@ def cmd_history(a):
         print(json.dumps(rows[:a.limit], indent=2, ensure_ascii=False))
         return 0
     for s in rows[:a.limit]:
-        print(f"{s['n'] or '-'} {s['date']} {s['by'] or '?'}{f" by phone ({s['phone']})" if s['phone'] else ''}: {'; '.join(s['events'])}"
-              + (f" [reverted by {s['reverted_by']}]" if s["reverted_by"] else ""))
+        print(f"{s['n'] or '-'} {s['date']} {s['by'] or '?'}" + (f" by phone ({s['phone']})" if s["phone"] else "")
+              + f": {'; '.join(s['events'])}" + (f" [reverted by {s['reverted_by']}]" if s["reverted_by"] else ""))
     print(f"changes: {min(len(rows), a.limit)} of {len(rows)}")
     return 0
 
@@ -6681,6 +6771,7 @@ def build_parser() -> Parser:
     s.add_argument("--date")
     s.add_argument("--verdict", choices=["approved", "rejected", "pending"])
     s.add_argument("--symptom", action="append", help="with a rejection, repeatable: " + " | ".join(SYMPTOMS))
+    s.add_argument("--target", choices=TARGETS, help="add: the model that made it (default: the job's now)")
 
     s = sub("cost", cmd_cost)
     s.add_argument("op", choices=["add"])
@@ -6763,6 +6854,9 @@ def panel_refusal(a) -> str | None:
         return f"making job {a.jid} final" + (" with the director's words (--as-is)" if a.as_is is not None else "")
     if a.cmd == "job" and a.op == "grade" and a.rest == ["draft"] and stored_job_grade(a) == "final":
         return f"making final job {a.jid} a draft"  # it loosens the gate and drops the director's waiver
+    if a.cmd == "job" and a.op in ("set", "add") and a.target and (jb := stored_job(a)) and jb.get("waiver") \
+            and job_model(jb) != a.target:
+        return f"aiming final job {a.jid} at another model, which lifts the director's waiver"
     if a.cmd == "revert":  # it can put back a verdict, a lock or a grade as easily as a title
         return f"reverting change {a.n}"
     if a.cmd == "archive":
@@ -6786,15 +6880,19 @@ def panel_refusal(a) -> str | None:
     return None
 
 
-def stored_job_grade(a) -> str | None:
-    """The grade the ledger holds now for the job a `fp job` command names (None when it cannot be read: the command
-    itself then says why)."""
+def stored_job(a) -> dict | None:
+    """The job a `fp job` command names, as the ledger holds it now (None when it cannot be read: the command itself then
+    says why)."""
     try:
         sc = find_scene(Ledger(a.project).load().data, a.sid)
-        jb = next((x for x in sc["jobs"] if x["id"] == a.jid), None)
-        return job_grade(jb) if jb else None
+        return next((x for x in sc["jobs"] if x["id"] == a.jid), None)
     except (UserError, LedgerError, OSError):
         return None
+
+
+def stored_job_grade(a) -> str | None:
+    jb = stored_job(a)
+    return job_grade(jb) if jb else None
 
 
 def stored_verdict(a) -> str | None:

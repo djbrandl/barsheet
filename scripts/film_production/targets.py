@@ -14,6 +14,7 @@ pipelines/film/06-seedance/stage.md (paid), pipelines/film/07-h3-local/CONTEXT.m
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -197,6 +198,48 @@ def num_text(x) -> str:
     return str(fp.num(x))
 
 
+def sha_of(L, f: Path) -> str:
+    """A file's sha1, each file read once for a ledger that remembers them (fits)."""
+    known = getattr(L, "hashed", None)
+    if known is None:
+        return fp.facts(f)[0]
+    if f not in known:
+        known[f] = fp.facts(f)[0]
+    return known[f]
+
+
+def read_job_json(L, job: dict) -> dict | None:
+    """jobs/<jid>/job.json, what a paid run reads; None: there is none; {}: it does not read as one."""
+    f = job_dir(L, job) / "job.json"
+    if not f.is_file():
+        return None
+    try:
+        written = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return written if isinstance(written, dict) else {}
+
+
+def by_hand(written: dict) -> bool:
+    return written.get("written_by") != WRITTEN_BY
+
+
+def hand_file(L, job: dict) -> dict | None:
+    """The job's hand-written job.json, which is what a paid run sends and is charged for, not the job's own fields:
+    {reads, route, seconds, res, files: [(kind, path)], usd (None: no price from here)}; None: there is none."""
+    written = read_job_json(L, job)
+    if written is None or not by_hand(written):
+        return None
+    takes = fp.take_log()
+    inputs = written.get("inputs")
+    lists = inputs if isinstance(inputs, dict) else {}
+    files = [(k, (job_dir(L, job) / x).resolve()) for k in SEEDANCE_MAX
+             for x in (lists.get(f"reference_{k}s") if isinstance(lists.get(f"reference_{k}s"), list) else [])
+             if isinstance(x, str) and x.strip()]
+    return {**takes.asked(written), "reads": isinstance(inputs, dict), "files": files,
+            "usd": takes.price_on_file(written)[0]}
+
+
 # --------------------------------------------------------------------------- shared parts
 def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
     sl = job.get("prompt") or {}
@@ -211,7 +254,7 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
     if not f.is_file():
         problems.append(f"prompt {cur.get('v')} is missing on disk: {cur['path']}")
         return part
-    part["sha1"] = fp.facts(f)[0]
+    part["sha1"] = sha_of(L, f)
     if cur.get("sha1") and part["sha1"] != cur["sha1"]:
         problems.append(f"prompt {cur.get('v')} ({cur['path']}) changed on disk since it was registered: register the "
                         f"file as a new version (fp art {L.cli} {jid} prompt add {cur['path']})")
@@ -237,7 +280,7 @@ def ref_entries(L, job: dict, problems: list[str]) -> list[dict]:
         if not f.is_file():
             problems.append(f"{rid} is missing on disk: {e.get('path')}")
         else:
-            ent["sha1"] = fp.facts(f)[0]
+            ent["sha1"] = sha_of(L, f)
         want = ("image" if role in IMAGE_ROLES else "video" if role in VIDEO_ROLES
                 else "audio" if role in AUDIO_ROLES else None)
         if want is None:
@@ -265,7 +308,7 @@ def clip_video(L, job: dict, problems: list[str]) -> dict | None:
     if not f.is_file():
         problems.append(f"the guide video {stored} is missing on disk")
         return g
-    g["sha1"] = fp.facts(f)[0]
+    g["sha1"] = sha_of(L, f)
     if clip.get("path") and clip.get("sha1") and clip["sha1"] != g["sha1"]:
         problems.append(f"the job clip {stored} changed since fp job add: cut a new job from the blockout")
     return g
@@ -311,15 +354,8 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
         problems.append(f"seedance takes a whole number of seconds from 4 to 30 (seedance_http.py): this job has "
                         f"{d if d is not None else 'no duration'} (fp job {L.cli} {sc['id']} set {jid} --duration S)")
 
-    jj = jdir / "job.json"
-    existing = None
-    if jj.is_file():
-        try:
-            existing = json.loads(jj.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            existing = {}
-    hand = existing is not None and not (isinstance(existing, dict) and existing.get("written_by") == WRITTEN_BY)
-    if hand:
+    jj, written = jdir / "job.json", read_job_json(L, job)
+    if written is not None and by_hand(written):
         pkg["job_json"] = {"path": rel_to(Path(L.dir), jj), "by": "hand", "spec": None,
                            "note": "job.json is hand-written: the runner sends its lists, and the package leaves it "
                                    "as it is"}
@@ -453,7 +489,7 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
             problems.append(f"segment {k}'s panel {rid} is missing on disk: {e.get('path')}")
             panels.append(None)
             continue
-        out["sha1"] = fp.facts(f)[0]
+        out["sha1"] = sha_of(L, f)
         panels.append(f)
         size = picture_size(f) if kind == "image" else None
         if kind == "image" and size is None:
@@ -644,22 +680,63 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
 
 
 # --------------------------------------------------------------------------- the adapters
-def seedance_leaves(job: dict) -> list[str]:
-    h3, out = job.get("h3") or {}, []
+def hand_problems(L, hand: dict) -> list[str]:
+    """What a paid run refuses in a hand-written job.json; its length is compile_seedance's to say."""
+    if not hand["reads"]:
+        return ["job.json is hand-written and does not read: what it would send cannot be told"]
+    out, count, routes = [], {k: sum(kind == k for kind, _ in hand["files"]) for k in SEEDANCE_MAX}, fp.take_log().LOG_ROUTE
+    if hand["route"] not in routes:
+        out.append(f"the hand-written job.json names {'the route ' + str(hand['route']) if hand['route'] else 'no route'}: "
+                   f"the desk runs Seedance over {' or '.join(routes)}")
+    if not count["image"]:
+        out.append("the hand-written job.json sends no picture: the runner needs at least one")
+    out += [f"seedance takes at most {mx} {k} references: the hand-written job.json has {count[k]}"
+            for k, mx in SEEDANCE_MAX.items() if count[k] > mx]
+    if len(hand["files"]) > SEEDANCE_MAX_FILES:
+        out.append(f"seedance takes at most {SEEDANCE_MAX_FILES} files in total: the hand-written job.json has "
+                   f"{len(hand['files'])}")
+    return out + [f"the hand-written job.json sends {fp.store_path(L, f)}, which is missing on disk"
+                  for _, f in hand["files"] if not f.is_file()]
+
+
+def hand_asks(hand: dict) -> str:
+    return ", ".join(x for x in (f"{num_text(hand['seconds'])} s" if hand["seconds"] is not None else "no length",
+                                 str(hand["res"]), f"route {hand['route']}" if hand["route"] else "") if x)
+
+
+def guide_of(job: dict) -> str | None:
+    return (job.get("clip") or {}).get("path") or (job.get("inputs") or {}).get("video")
+
+
+def seedance_leaves(L, job: dict, hand: dict | None) -> list[str]:
+    h3, out, guide = job.get("h3") or {}, [], guide_of(job)
     if h3.get("continuity") == "chain" and h3.get("segments"):
         out.append(f"the chain: its {len(h3['segments'])} segments with their panels")
     if h3.get("width") and h3.get("height"):
-        out.append(f"the size {h3['width']}x{h3['height']}: it makes {SEEDANCE_RESOLUTION}, {SEEDANCE_ASPECT}")
+        makes = str(hand["res"]) if hand else f"{SEEDANCE_RESOLUTION}, {SEEDANCE_ASPECT}"
+        out.append(f"the size {h3['width']}x{h3['height']}: it makes {makes}")
+    if guide and hand and hand["reads"] and fp.abs_path(L, guide).resolve() not in [f for _, f in hand["files"]]:
+        out.append(f"the guide video {guide}: the hand-written job.json does not list it")
     return out
 
 
-def h3_leaves(job: dict) -> list[str]:
-    guide = (job.get("clip") or {}).get("path") or (job.get("inputs") or {}).get("video")
-    return [f"the guide video {guide}"] if guide else []
+def h3_leaves(L, job: dict, hand: dict | None) -> list[str]:
+    guide = guide_of(job)
+    out = [f"the guide video {guide}"] if guide else []
+    if hand is None:
+        return out
+    library = {e.get("id"): e for e in L.data.get("library") or []}
+    own = [guide, *((library.get(r.get("ref")) or {}).get("path") for r in job.get("refs") or [])]
+    said = {fp.abs_path(L, x).resolve() for x in own if x}
+    words = {"image": "picture", "video": "video", "audio": "sound"}
+    return out + [f"the hand-written job.json ({hand_asks(hand)}): H3 is sent the job's own length and references, and that "
+                  f"file's stay behind"] + [f"the {words[k]} {fp.store_path(L, f)}, from job.json"
+                                            for k, f in dict.fromkeys(hand["files"]) if f not in said]
 
 
 # target -> (compile: the job into this model's package, with what the model refuses as problems;
-#            leaves: what the job holds that this model is not sent, where the compile counts it as no problem)
+#            leaves: what the job, or its hand-written job.json, holds that this model is not sent, where the compile
+#            counts it as no problem)
 ADAPTERS = {"seedance": (compile_seedance, seedance_leaves), "h3": (compile_h3, h3_leaves)}
 
 
@@ -755,43 +832,108 @@ def plain(L, sentence: str) -> str:
     return re.sub(rf"(?:[:;,]| or)?\s*{cmd}.*$", "", re.sub(rf"\s*\({cmd}\)", "", s), flags=re.S).strip()
 
 
-def fits(L, sc: dict, job: dict) -> list[dict]:
+def money_said(L, job: dict, label: str, usd: float | None) -> list[str]:
+    """What stands against paying for a take of this job at `usd`: its cap (as the cap check counts) and its film's
+    budget. One sentence each; [] when neither is passed."""
+    takes, out, money = fp.take_log(), [], fp.money
+    try:
+        raw = takes.read_log(Path(L.dir))
+        cap = takes.cap_for(raw, job["id"])
+        spent = takes.on_record(Path(L.dir), takes.merged(raw), job["id"])[2]
+        past = fp.over_by(spent + (usd or 0), cap)
+        if past:
+            out.append(f"A {label} take goes {money(past)} above the job's cap of {money(cap)} ({money(spent)} spent)."
+                       if usd is not None else f"The job is {money(past)} above its cap of {money(cap)}.")
+    except takes.UserError:
+        out.append("The take log does not read, so the job's cap could not be checked.")
+    b = fp.film_budget(L, job["id"], usd)
+    now_ = fp.over_by(b["spent"], b["usd"]) if b else None
+    if now_:
+        out.append(f"The film {b['title'] or b['film']} is {money(now_)} over its budget of {money(b['usd'])}.")
+    elif b and b["over"]:
+        out.append(f"A {label} take puts the film {b['title'] or b['film']} {money(b['over'])} over its budget of "
+                   f"{money(b['usd'])}.")
+    return out
+
+
+def count_said(own: int, shared: int, prompt: int) -> str:
+    """Every problem of a job on one model, counted in one sentence."""
+    n = own + shared + prompt
+    if not n:
+        return "No problem found in this job for it."
+    parts = [f"{own} of its own" if own else "", f"{shared} on {'both models' if len(TARGETS) == 2 else 'every model'}" if shared
+             else "", f"{prompt} prompt rule{'s' if prompt > 1 else ''} that refuse{'' if prompt > 1 else 's'} a paid take"
+             if prompt else ""]
+    return f"{n} problem{'s' if n > 1 else ''}: {', '.join(x for x in parts if x)}."
+
+
+def fits(L, sc: dict, job: dict, package: dict | None = None) -> list[dict]:
     """The one job against every model of TARGETS, nothing written: {target, label, kind, now: the job is aimed at it,
-    set: the fields that aim it there (None when now), cannot: what this model's compile refuses, leaves: what it is
-    not sent, usd: a paid take's price at the rates above (None: no price from here), prompt: {v, broken, refused:
-    broken rules a paid take is refused for} or None, asks_again: a final's prompt approval is asked for again, can: the
-    model's capabilities}. What every model refuses alike is the job's own problem and is not repeated here."""
-    cur, out, slot = job_target(job), [], job.get("prompt") or {}
+    set: the fields that aim it there (None when now), cannot: what this model refuses, shared: what every model refuses
+    alike (the same list on each), leaves: what it is not sent, usd: a paid take's price (None: no price from here),
+    prompt: {v, broken, refused: broken rules a paid take is refused for} or None, problems: how many in all, said: that
+    count in a sentence, note: a hand-written job.json is what runs, money: what is over its cap or budget, asks_again: a
+    final's prompt approval is asked for again, lifts_waiver: the director's "as it stands" waiver ends, wait: why the job
+    cannot be aimed now, can: the model's capabilities}. package: the job's compile, when the caller has it: the files it
+    read are not read again."""
+    L = copy.copy(L)
+    L.hashed = {fp.abs_path(L, x["path"]): x["sha1"] for x in package_files(package or {}) if x.get("path") and x.get("sha1")}
+    cur, out, slot, hand = job_target(job), [], job.get("prompt") or {}, hand_file(L, job)
     prompt = fp.current(slot) if isinstance(slot.get("versions"), list) else None
-    asks = bool(prompt) and fp.job_grade(job) == "final" and fp.approved_at(L.data.get("log") or [], job["id"], prompt) is not None
+    asks = fp.job_grade(job) == "final" and (prompt or {}).get("verdict") == "approved"
+    try:
+        fp.check_aim(L, job["id"])
+        wait = None
+    except fp.UserError as e:
+        wait = str(e).splitlines()[0]
     for t, row in TARGETS.items():
         aimed, change = (job, None) if t == cur else aim(sc, job, t)
-        pkg, problems = compile(L, sc, aimed)
+        file = hand if t == "seedance" else None  # what a run of it reads in place of the job's own fields
+        d = aimed.get("duration_s") if not file else fp.num(file["seconds"]) if file["seconds"] is not None else None
+        # a file that does not read has no length to judge: hand_problems says so, once
+        pkg, problems = compile(L, sc, {**aimed, "duration_s": d if not file or file["reads"] else SEEDANCE_DURATIONS[0]})
         check = prompt_check(L, aimed, pkg)
-        spec, d = (pkg.get("job_json") or {}).get("spec") or {}, job.get("duration_s")
+        spec = (pkg.get("job_json") or {}).get("spec") or {}
+        usd = file["usd"] if file else spec["price"]["usd"] if spec.get("price") and d in SEEDANCE_DURATIONS else None
         out.append({"target": t, "label": row["label"], "kind": row["kind"], "now": t == cur, "set": change,
-                    "cannot": problems, "leaves": ADAPTERS[t][1](job),
-                    "usd": spec["price"]["usd"] if spec.get("price") and d in SEEDANCE_DURATIONS else None,
-                    "prompt": check and {"v": check["v"], "broken": check["broken"],
-                                         "refused": sum(r["gate"] and r["state"] == "broken" for r in check["rows"])},
-                    "asks_again": bool(change) and asks, "can": row["can"]})
-    alike = set.intersection(*(set(m["cannot"]) for m in out))
+                    "cannot": problems + (hand_problems(L, file) if file else []), "leaves": ADAPTERS[t][1](L, job, hand),
+                    "usd": usd, "prompt": check and {"v": check["v"], "broken": check["broken"], "refused": sum(
+                        r["gate"] and r["state"] == "broken" for r in check["rows"])},
+                    "note": f"job.json is hand-written: what is sent and its price are that file's ({hand_asks(file)})."
+                    if file and file["reads"] else None,
+                    "money": money_said(L, job, row["label"].split(" (")[0], usd) if row["kind"] == "paid" else [],
+                    "asks_again": bool(change) and asks, "lifts_waiver": bool(change) and bool(job.get("waiver")),
+                    "wait": wait if change else None, "can": row["can"]})
+    alike = [p for p in out[0]["cannot"] if all(p in m["cannot"] for m in out)]
     for m in out:
         m["cannot"] = [plain(L, p) for p in m["cannot"] if p not in alike]
+        m["shared"] = [plain(L, p) for p in alike]
+        counts = len(m["cannot"]), len(alike), (m["prompt"] or {}).get("refused") or 0
+        m["problems"], m["said"] = sum(counts), count_said(*counts)
     return out
+
+
+def package_files(pkg: dict) -> list[dict]:
+    """Every file a compiled package names with its sha1."""
+    lists = pkg.get("refs"), pkg.get("audio"), (pkg.get("continuity") or {}).get("segments")
+    return [x for x in (pkg.get("prompt"), pkg.get("guide"), *(y for z in lists if isinstance(z, list) for y in z))
+            if isinstance(x, dict)]
 
 
 def fits_lines(models: list[dict]) -> list[str]:
     """fits as text (fp package --models)."""
-    out = []
+    out = [f"{'both' if len(models) == 2 else 'all'} refuse: {p}" for p in models[0]["shared"]]
     for m in models:
         cost = ("no charge" if m["kind"] == "local" else "no price from here" if m["usd"] is None
                 else f"about ${m['usd']:.2f} a take")
         out.append(f"{m['target']}: {m['label']}, {cost}" + (" (the job is aimed at it)" if m["now"] else ""))
+        out += [f"  {m['said']}"] + [f"  {x}" for x in (m["note"], *m["money"], m["wait"]) if x]
         out += [f"  cannot: {p}" for p in m["cannot"]] + [f"  not sent: {x}" for x in m["leaves"]]
         if m["prompt"] and m["prompt"]["broken"]:
             out.append(f"  prompt {m['prompt']['v']}: {m['prompt']['broken']} rules broken for this model"
                        + (f", {m['prompt']['refused']} of them refuse a paid take" if m["prompt"]["refused"] else ""))
+        out += ["  aiming it there asks for the prompt's approval again"] if m["asks_again"] else []
+        out += ["  aiming it there lifts the director's \"as it stands\" waiver"] if m["lifts_waiver"] else []
         out += [f"  {c['what'].lower()}: {c['says']}" for c in m["can"]]
     return out
 
