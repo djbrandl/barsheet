@@ -60,6 +60,16 @@ export const api = {
   /** Every verdict waiting on the director: {worlds: [{name, title, films, items, error}]}. */
   waiting: () => request("GET", "/api/waiting"),
   createProject: (body) => request("POST", "/api/projects", body),
+  /** Every archive: {folder, archives: [{file, world, title, saved, files, bytes, left_out, error}]}. */
+  allBackups: () => request("GET", "/api/backups"),
+  /** body: {file, name}: an archive as a new world. */
+  openBackup: (body) => request("POST", "/api/backups/open", body),
+  /** A world's backups: {folder, bytes, saving, archives, removed: [{id, at, by, n, said, files, bytes}], now}; now
+      {files, bytes}, what an archive would hold, only with `measure`. */
+  backups: (p, measure = false) => request("GET", pUrl(p, `/backups${measure ? "?measure=1" : ""}`)),
+  archive: (p) => request("POST", pUrl(p, "/archive"), {}),
+  /** The film's cut as an edit list: {name, text, takes, sounds, length_s, gaps, left_out}. */
+  editList: (p, film) => request("GET", pUrl(p, "/edit-list" + filmQuery(film))),
   /** The world, or with `film` that film's scenes, waiting and next step. */
   project: (p, film) => request("GET", pUrl(p, filmQuery(film))),
   rev: (p) => request("GET", pUrl(p, "/rev")),

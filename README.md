@@ -22,6 +22,7 @@ Local rendering goes through a ComfyUI workspace: copy `barsheet.example.json` t
 - `pipelines/film-platform/` what the platform can do today, and its learnings inbox
 - `.claude/skills/` the specialist skills an agent session loads
 - `projects/` your films (not in the repository)
+- `backups/` your worlds as archives, and the ledger as it was before each removal (not in the repository)
 - `tests/` run with `python -m pytest tests -q`; `python tests/scratch_desk.py --port 8791` serves the desk over a throwaway world with stand-in tools
 
 Agents start at `AGENTS.md`.

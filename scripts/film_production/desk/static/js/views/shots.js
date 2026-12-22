@@ -907,10 +907,10 @@ function resultsView(run, unfinished, rs) {
       h("div", { class: "rev-sub" }, "Paid for, not yet in the ledger"),
       rest.map((u) => h("div", { class: "row wrap rev-unf-row" },
         h("span", {}, u.take !== null && u.take !== undefined ? `Take ${u.take}` : "A take"),
-        h("span", { class: "faint small" }, u.on_disk ? "the file is here" : "sent, not fetched"),
+        h("span", { class: "faint small" }, u.original ? `sent from the world ${u.original}: fetch it there` : u.on_disk ? "the file is here" : "sent, not fetched"),
         h("span", { class: "faint small mono truncate", title: "request id" }, u.request_id),
         h("span", { class: "spacer" }),
-        fetchButton(tk.jobId, u.request_id, rs, u.on_disk === true)))));
+        u.original ? null : fetchButton(tk.jobId, u.request_id, rs, u.on_disk === true)))));
   }
   return parts.length ? h("div", { class: "col" }, parts) : null;
 }

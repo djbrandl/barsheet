@@ -337,6 +337,15 @@ def test_a_thing_the_director_locked_is_not_changed_by_a_turn_at_either_layer(wo
     assert r.returncode == 3 and "director's to do on the desk" in r.stderr
 
 
+def test_a_turn_saves_and_opens_no_archive(world, monkeypatch):
+    cfg, _, alpha, projects, _ = world
+    touch(alpha / "a.zip", "x")
+    monkeypatch.setattr(mcp.subprocess, "run", lambda *a, **k: pytest.fail("nothing may run"))
+    assert "director's to do on the desk: saving an archive" in refused(cfg, "fp", ["archive", "alpha"])
+    assert refused(cfg, "fp", ["open-archive", "alpha", "a.zip"])
+    assert not (projects.parent / "backups").exists()
+
+
 def test_a_turn_cannot_loosen_a_finals_gate_by_grading_it_draft(world, monkeypatch):
     cfg, _, alpha, *_ = world
     led = json.loads((alpha / "production.json").read_text(encoding="utf-8"))

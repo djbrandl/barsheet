@@ -1,6 +1,7 @@
 // barsheet: the Cut step (#/p/<world>/f/<film>/cut[/<scene>]): one scene of the film at a time, and the film's finish.
 // The scene's cut as it stands, played in the page from the takes, the guide and the animatic, with the scene's sound
-// laid under it. Nothing is rendered, exported or written here except the director's own sound, note and add clicks.
+// laid under it, and the film's cut as an edit list to save. Nothing is rendered here, and nothing is written except the
+// director's own sound, note and add clicks.
 //
 // The engine: one clock drives everything. While playing, t = t0 + (performance.now() - p0) / 1000 * rate, read in
 // requestAnimationFrame; no media element ever moves the clock. The picture is a list of segments built from the chosen
@@ -10,7 +11,7 @@
 
 import { api } from "../api.js";
 import { stepHref } from "../nav.js";
-import { runOp } from "../form.js";
+import { runOp, refusalView } from "../form.js";
 import { h, add, clear, fmt, button, section, field, emptyState, spinner, toast, attempt, modal, confirmDialog, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
 import { activityButton } from "../activity.js";
 
@@ -966,6 +967,7 @@ function build(mine) {
   const hint = h("div", { class: "faint small" }, "Space plays, left and right step a frame, shift steps a bar, Home goes to the start. Ctrl and the wheel zoom the lanes.");
   els.insp = h("div", { class: "tl-inspbox" });
   els.sound = h("div", {});
+  els.editList = editListSection(mine);
   els.finish = h("div", {});
 
   add(clear(mine.root),
@@ -979,9 +981,52 @@ function build(mine) {
       hint,
       els.insp,
       els.sound,
+      els.editList,
       els.finish));
   mine.built = true;
 }
+
+/** The film's cut as an edit list: read, said what it holds and leaves out, then saved by the browser as a file. */
+function editListSection(mine) {
+  const out = h("div", { class: "fm-out" });
+  const list = (title, rows) => (rows.length ? [h("div", { class: "small amber" }, title), h("ul", { class: "small" }, rows.map((x) => h("li", {}, x)))] : null);
+  const make = button("Make the edit list", {
+    small: true,
+    onClick: async () => {
+      make.disabled = true;
+      add(clear(out), spinner());
+      let r = null;
+      try {
+        r = await api.editList(mine.project, mine.film);
+      } catch (e) {
+        add(clear(out), refusalView(e));
+      }
+      make.disabled = false;
+      if (!r) return;
+      const save = button(`Save ${r.name}`, {
+        kind: "primary small",
+        onClick: () => {
+          const url = URL.createObjectURL(new Blob([r.text], { type: "text/plain" }));
+          const a = h("a", { href: url, download: r.name });
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+        },
+      });
+      add(clear(out),
+        h("p", {}, `${r.takes} approved ${r.takes === 1 ? "take" : "takes"} and ${r.sounds} laid ${r.sounds === 1 ? "sound" : "sounds"} over ${fmt.tc(r.length_s)}.`),
+        list("Empty in the picture, no approved take:", texts(r.gaps)),
+        list("Left out:", texts(r.left_out)),
+        h("div", { class: "row" }, save));
+    },
+  });
+  return section("Edit list of this film", { actions: [make] },
+    h("p", { class: "small muted" }, "Every scene in order, with its approved takes and its laid sound, as a text file an editing program opens (CMX 3600, .edl). It points at the files where they are now; nothing is rendered or copied."),
+    out);
+}
+
+const texts = (x) => (Array.isArray(x) ? x.map(String) : []);
 
 /**
  * The film's finish: the per-film gate as the project read gives it (finish {state, date, evidence}, finish_file),

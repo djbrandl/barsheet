@@ -865,7 +865,8 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
               ["board"], ["handoff"], ["package", "j_a", "--write"]]
     sub = next(a for a in fp.build_parser()._actions if isinstance(a.choices, dict))
     worded = {c for c in sub.choices if c in server.FP_READING or c in server.FP_WRITING}
-    assert worded == {c[0] for c in reads + writes} and set(sub.choices) - worded == {"init", "review", "gate", "revert"}
+    assert worded == {c[0] for c in reads + writes} and set(sub.choices) - worded == {"init", "review", "gate", "revert", "archive",
+                                                                              "open-archive"}  # refused to a turn
 
     def tree() -> dict:
         return {f.relative_to(p).as_posix(): f.read_bytes() for f in p.rglob("*") if f.is_file() and f.suffix != ".lock"}
@@ -4067,3 +4068,156 @@ def test_a_prompt_is_written_after_a_job_was_taken_away_and_made_again(desk):
     write()
     jb = next(j for sc in desk.ledger()["scenes"] for j in sc["jobs"] if j["id"] == "j_again")
     assert [x["path"] for x in jb["prompt"]["versions"]] == ["jobs/j_again/prompt_v2.txt"]
+
+
+# --------------------------------------------------------------------------- backups and the edit list
+def test_a_world_is_saved_as_one_archive_and_opened_again_from_the_page(desk):
+    here = {f["file"] for f in desk.get("/api/backups")[1]["archives"]}
+    assert here == set()
+    status, b, _ = desk.get("/api/projects/alpha/backups")
+    assert status == 200 and (b["folder"], b["archives"], b["removed"], b["saving"]) == ("backups/alpha", [], [], False)
+    assert b["now"] is None and b["bytes"] == 0  # the world's folder is walked only when the page asks
+    now = desk.get("/api/projects/alpha/backups?measure=1")[1]["now"]
+    assert now["files"] > 10 and now["bytes"] > 0
+    touch(desk.alpha / "notes/fal_token.txt", "SECRETVALUE")
+    status, out, _ = desk.post("/api/projects/alpha/archive")
+    assert status == 200 and str(desk.tmp) not in json.dumps(out) and "SECRETVALUE" not in json.dumps(out)
+    assert "notice: not in it: notes/fal_token.txt (its name reads as a key)" in out["lines"]
+    (a,) = desk.get("/api/backups")[1]["archives"]
+    assert a == desk.get("/api/projects/alpha/backups")[1]["archives"][0] and a["title"] == "Alpha Film" and not a["error"]
+    assert (desk.tmp / "backups" / a["file"]).is_file()
+    assert a["left_out"] == [{"path": "notes/fal_token.txt", "why": "its name reads as a key"}]
+    assert desk.get("/api/projects/alpha/backups")[1]["bytes"] == a["bytes"] > 0
+
+    status, out, _ = desk.post("/api/backups/open", {"file": a["file"], "name": "alpha"})
+    assert status == 400 and "already" in out["error"]
+    for bad_name in ("..", "a/b", "", "nul", "x" * 81, None, "../x"):
+        assert desk.post("/api/backups/open", {"file": a["file"], "name": bad_name})[0] == 400, bad_name
+    for bad_file in ("../projects/alpha/production.json", str(desk.tmp / "backups" / a["file"]), "nope.zip", None, ["x"]):
+        assert desk.post("/api/backups/open", {"file": bad_file, "name": "beta2"})[0] == 404, bad_file
+    status, out, _ = desk.post("/api/backups/open", {"file": a["file"], "name": "alpha_2"})
+    assert status == 201 and out["name"] == "alpha_2"
+    assert (desk.projects / "alpha_2/production.json").read_bytes() == (desk.alpha / "production.json").read_bytes()
+    assert {p["name"] for p in desk.get("/api/projects")[1]["projects"]} == {"alpha", "alpha_2"}
+    assert desk.post("/api/backups/open", {"file": a["file"], "name": "alpha_3"}, origin="http://evil.test")[0] == 403
+    assert desk.post("/api/projects/alpha/archive", origin="http://evil.test")[0] == 403
+
+
+def test_an_archive_waits_for_a_run_and_for_another_archive(desk, monkeypatch):
+    desk.app.archiving.add("alpha")
+    status, out, _ = desk.post("/api/projects/alpha/archive")
+    assert status == 409 and "is being saved" in out["error"]
+    assert desk.get("/api/projects/alpha/backups")[1]["saving"] is True
+    desk.app.archiving.clear()
+    monkeypatch.setattr(desk.app.paid, "busy", lambda project=None: True)  # the marker below is not a real run's
+    touch(desk.alpha / "takes/runs/voice.json", "{}")
+    status, out, _ = desk.post("/api/projects/alpha/archive")
+    assert status == 400 and "A run of this world is going" in out["error"] and desk.app.archiving == set()
+
+
+def test_no_run_and_no_turn_starts_in_a_world_that_is_archived(claude_desk):
+    d = claude_desk
+    say = {"project": "alpha", "message": "hello", "thread": "project"}
+    d.app.archiving.add("alpha")
+    for route in server.NO_TURN_ROUTES:
+        status, out, _ = d.post(f"/api/projects/alpha/{route}", {}, headers={"Sec-Fetch-Site": "same-origin"})
+        assert status == 409 and out["error"] == fp.ARCHIVING, route
+    status, events = d.sse(say)
+    assert status == 409 and events[0]["error"] == fp.ARCHIVING
+    d.app.archiving.clear()
+    fp.backups.home(d.alpha).mkdir(parents=True)
+    with fp.archive_lock(d.alpha):  # another desk's, or the command line's
+        status, events = d.sse(say)
+        assert status == 409 and events[0]["error"] == fp.ARCHIVING
+    assert not (d.alpha / "discussions").exists() and d.app.runs == {}  # nothing was written, the slot is free
+    assert d.sse(say)[0] == 200
+    d.app.runs["alpha"] = object()  # a turn that starts between the two checks
+    try:
+        with pytest.raises(server.HttpError) as e:
+            d.app.archive("alpha", {})
+    finally:
+        del d.app.runs["alpha"]
+    assert e.value.code == 409 and d.app.archiving == set()
+
+
+def test_an_opened_world_keeps_the_talk_and_starts_a_new_session(claude_desk):
+    d = claude_desk
+    d.sse({"project": "alpha", "message": "propose a sound", "thread": "project"})
+    assert d.get("/api/projects/alpha/thread?key=project")[1]["proposal"] is True
+    d.post("/api/projects/alpha/archive")
+    (a,) = d.get("/api/backups")[1]["archives"]
+    assert d.post("/api/backups/open", {"file": a["file"], "name": "alpha_2"})[0] == 201
+    turns = lambda name: d.get(f"/api/projects/{name}/thread?key=project")[1]
+    assert turns("alpha_2")["turns"] == turns("alpha")["turns"] != [] and turns("alpha_2")["proposal"] is False
+    assert "--resume" in argv_of(d.sse({"project": "alpha", "message": "two", "thread": "project"})[1])
+    assert "--resume" not in argv_of(d.sse({"project": "alpha_2", "message": "two", "thread": "project"})[1])
+    assert "--resume" in argv_of(d.sse({"project": "alpha_2", "message": "three", "thread": "project"})[1])
+
+
+def test_every_approved_take_is_in_the_edit_list_or_named_with_the_reason(desk, beta, monkeypatch, tmp_path):
+    from test_review_run import FFPROBE
+    monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "ffprobe_stub.py", FFPROBE)))
+    led = json.loads((beta / "production.json").read_text(encoding="utf-8"))
+    sc = led["scenes"][0]
+    base = next(j for j in sc["jobs"] if j["id"] == "j_b")
+    ok_take = next(t for t in base["takes"] if t["verdict"] == "approved")
+
+    def job(jid, takes=1, **k):
+        out = {**json.loads(json.dumps(base)), "id": jid, "takes": [], **k}
+        for n in range(1, takes + 1):
+            f = touch(beta / f"jobs/{jid}/take_{n}.mp4", b"video")
+            out["takes"].append({**ok_take, "n": n, "path": f"jobs/{jid}/{f.name}", "request_id": f"{jid}-{n}"})
+        sc["jobs"].append(out)
+        return out
+
+    job("j_draft", grade="draft")
+    job("j_noclip", clip=None)
+    job("j_notime", shots=["sh999"])
+    job("j_gone")
+    (beta / "jobs/j_gone/take_1.mp4").unlink()
+    job("j_two", takes=2)
+    save = lambda: (beta / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+    save()
+    out = desk.get("/api/projects/beta/edit-list?film=f01")[1]
+    approved = {(j["id"], t["n"]) for j in sc["jobs"] for t in j["takes"] if t["verdict"] == "approved"}
+    named = {(m[1], int(m[0])) for x in out["left_out"] for m in re.findall(r"^s01: take (\d+) of (\w+)", x)}
+    listed = {(m[1], int(m[0])) for m in re.findall(r"^\* COMMENT: s01, take (\d+) of (\w+)$", out["text"], re.M)}
+    assert named | listed == approved and not named & listed and ("j_b", 2) in listed
+    assert {x for x in out["left_out"] if "j_two has" not in x} == {
+        "s01: take 1 of j_draft: its job is a draft, and only final jobs are on the cut.",
+        "s01: take 1 of j_noclip: its job was not cut from the blockout that is approved now.",
+        "s01: take 1 of j_notime: the shots of its job have no times.",
+        "s01: take 1 of j_gone: its file is not there.",
+        "s01: take 1 of j_two: take 2 of the same job is newer and approved."}
+    sc["jobs"] = [j for j in sc["jobs"] if j["id"] == "j_draft"]
+    save()
+    status, out, _ = desk.get("/api/projects/beta/edit-list?film=f01")
+    assert status == 400 and "None of this film's approved takes is on its cut" in out["error"]
+    assert out["lines"] == ["s01: take 1 of j_draft: its job is a draft, and only final jobs are on the cut."]
+
+
+def test_a_removal_from_the_page_is_kept_first(desk):
+    assert desk.post("/api/projects/alpha/set", {"op": "cast.remove", "name": "Zed"})[0] == 200
+    (row,) = desk.get("/api/projects/alpha/backups")[1]["removed"]
+    assert row["by"] == "director" and "Zed" in row["said"][0] and row["files"] == []
+    kept = json.loads((desk.tmp / "backups/alpha/removed" / row["id"] / "production.json").read_text(encoding="utf-8"))
+    assert "Zed" in kept["bible"]["cast"] and "Zed" not in desk.ledger()["bible"]["cast"]
+
+
+def test_the_cut_as_an_edit_list_is_the_cut_the_page_shows(desk, beta, monkeypatch, tmp_path):
+    from test_review_run import FFPROBE
+    monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "ffprobe_stub.py", FFPROBE)))
+    status, out, _ = desk.get("/api/projects/beta/edit-list?film=f01")
+    assert status == 200 and out["name"] == "beta_f01.edl"
+    assert (out["takes"], out["sounds"], out["length_s"], out["gaps"], out["left_out"]) == (1, 2, 8, [], [])
+    lines = out["text"].splitlines()
+    assert lines[1] == "FCM: NON-DROP FRAME"
+    assert "001  T001     B     C        00:00:00:00 00:00:08:00 01:00:00:00 01:00:08:00" in lines
+    assert f"* SOURCE FILE: {(desk.projects / 'beta/jobs/j_b/take_2.mp4').resolve().as_posix()}" in lines
+    assert "003  S003     NONE  C        00:00:00:00 00:00:05:00 01:00:03:00 01:00:08:00" in lines  # cut at the scene's end
+    monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "broken.py", "raise SystemExit(1)")))
+    out = desk.get("/api/projects/beta/edit-list?film=f01")[1]
+    assert out["takes"] == 1 and out["sounds"] == 0 and len(out["left_out"]) == 2
+    status, out, _ = desk.get("/api/projects/alpha/edit-list?film=f01")
+    assert status == 400 and "No take of this film is approved yet" in out["error"]
+    assert desk.get("/api/projects/beta/edit-list?film=f09")[0] == 404

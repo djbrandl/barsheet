@@ -1,6 +1,7 @@
 # films: footage, references and paid takes stay on this machine
 projects/*
 !projects/.gitkeep
+/backups/
 # keys and this machine's settings
 pipelines/film/tools/*.txt
 *token*.txt

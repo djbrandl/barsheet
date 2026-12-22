@@ -1048,8 +1048,14 @@ class RunManager:
 
     def _unfinished(self, pdir: Path, L: fp.Ledger | None = None, include_live: bool = False) -> list[dict]:
         """Requests whose result the ledger does not hold: `on_disk` false when only take_N.json is there (fetch it
-        with the runner), true when take_N.mp4 is there too (register it). The take a live run is making is left out."""
+        with the runner), true when take_N.mp4 is there too (register it). The take a live run is making is left out.
+        `original`: the world that sent it, when this one was opened from that one's archive; it is fetched there only."""
         L = L or self._ledger(pdir)
+        try:
+            away = fp.requests_elsewhere(pdir)
+        except (OSError, ValueError):
+            log.exception("%s of %s could not be read", fp.OPENED, pdir.name)
+            raise RunError(409, "which paid requests belong to another world could not be read")
         m = None if include_live else read_marker(marker_path(pdir))
         live = (m.get("job"), m.get("file_n")) if usable(m) else None
         out = []
@@ -1084,11 +1090,12 @@ class RunManager:
                     held = os.path.normcase(str((mp4 if on_disk else f).resolve())) in paths
                     if held or (not on_disk and os.path.normcase(str(f.resolve())) in paths):
                         continue
-                    out.append({"job": jid, "take": int(mt.group(1)), "request_id": pid, "on_disk": on_disk})
+                    out.append({"job": jid, "take": int(mt.group(1)), "request_id": pid, "on_disk": on_disk,
+                                **({"original": away[pid]} if pid in away and not on_disk else {})})
         return out
 
     def _no_unfinished(self, j: dict) -> None:
-        hits = [u for u in self._unfinished(j["pdir"], j["L"]) if u["job"] == j["jb"]["id"]]
+        hits = [u for u in self._unfinished(j["pdir"], j["L"]) if u["job"] == j["jb"]["id"] and not u.get("original")]
         if hits:
             raise RunError(409, ON_DISK if any(u["on_disk"] for u in hits) else UNFETCHED)
 
@@ -1293,6 +1300,8 @@ class RunManager:
                             if u["job"] == j["jb"]["id"] and u["request_id"] == request_id), None)
                 if hit is None:
                     raise RunError(409, "that is not an unfinished request of this job")
+                if hit.get("original"):
+                    raise RunError(409, f"this request was sent from the world {hit['original']}: fetch it there")
                 m = self._new_marker(j, "resume", hit["take"], hit["take"], None, None, None)
                 if not hit["on_disk"]:
                     run = self._launch(pdir, m, [f"--resume={request_id}"])
@@ -1332,6 +1341,7 @@ class RunManager:
             with self._guard:
                 self._watching.discard(m["run_id"])
             raise RunError(409, "a run is going for this project")
+        self._not_while_archiving(pdir, m, path)
         if any(d != pdir for d, _ in self._present()):
             remove_marker(path)
             with self._guard:
@@ -2097,6 +2107,15 @@ class RunManager:
             with self._guard:
                 self._watching.discard(m["run_id"])
             raise RunError(409, busy)
+        self._not_while_archiving(pdir, m, slot_path(pdir, m["phase"]))
+
+    def _not_while_archiving(self, pdir: Path, m: dict, path: Path) -> None:
+        """Withdraw a marker just written when the world is being archived (fp.archive_lock): nothing has started."""
+        if fp.archiving(pdir):
+            remove_marker(path)
+            with self._guard:
+                self._watching.discard(m["run_id"])
+            raise RunError(409, fp.ARCHIVING)
 
     def _tool_run(self, pdir: Path, m: dict, proc: subprocess.Popen | None = None, found: bool = False) -> dict:
         return {"id": m["run_id"], "kind": m["phase"], "project": pdir.name, "job": m.get("job"), "key": m.get("key"),

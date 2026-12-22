@@ -1,0 +1,98 @@
+"""A film's cut as an edit list: CMX 3600 text, the plain list a video editor reads to lay the same files on a timeline.
+Pure: the desk hands over what its Cut page shows and gets the text back. Nothing is rendered, copied or written.
+
+The film's scenes follow one another from 01:00:00:00. In a scene each approved take starts where its job starts; an
+earlier job wins an overlap, as on the page; a span with no approved take stays empty and is named. A take with sound
+goes on the picture track and on A1; the laid sounds go on A2, A3 and A4, cut at the scene's ends."""
+from __future__ import annotations
+
+HOUR = 3600
+SOUND_TRACKS = (2, 3, 4)  # A1 is the takes' own sound; the format has four
+# the format's own way to name a sound track: 3 and 4 stand on a line of their own under the event
+CHANNEL = {1: "A", 2: "A2", 3: "NONE", 4: "NONE"}
+
+
+def timecode(frame: int, fps: int) -> str:
+    s, f = divmod(frame, fps)
+    return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}:{f:02d}"
+
+
+def _line(text) -> str:
+    return " ".join(str(text or "").split())
+
+
+def _s(x: float) -> str:
+    return f"{round(x, 2):g}"
+
+
+def build(title: str, fps: float, scenes: list[dict]) -> dict:
+    """scenes: [{"id", "length_s", "takes": [{"job", "n", "start_s", "end_s", "file", "dur_s", "sound"}], "sounds":
+    [{"id", "label", "at_s", "in_s", "gain_db", "mute", "file", "dur_s"}]}], times on the scene's own clock, dur_s None
+    when a file's length is not known, file None when it is not there; sound is
+    whether a take has any.
+    -> {"text", "takes", "sounds", "length_s", "gaps": [sentence], "left_out": [sentence]}."""
+    fps = max(1, round(fps))
+    at = lambda s: int(s * fps + 0.5)
+    events, gaps, left, reels = [], [], [], {}
+    busy = dict.fromkeys(SOUND_TRACKS, 0)
+    off = count = laid = 0
+
+    def event(kind: str, channel: str, x: dict, src: int, rec: int, n: int, name: str, extra=()) -> None:
+        reel = reels.setdefault(x["file"], f"{kind}{len(reels) + 1:03d}")
+        tc = [timecode(f, fps) for f in (src, src + n, HOUR * fps + rec, HOUR * fps + rec + n)]
+        head = f"{len(events) + 1:03d}  {reel:<8} {channel:<5} C        {' '.join(tc)}"
+        events.append("\n".join([head, *extra, f"* FROM CLIP NAME: {_line(x['file'].rsplit('/', 1)[-1])}",
+                                 f"* SOURCE FILE: {_line(x['file'])}", f"* COMMENT: {_line(name)}"]))
+
+    for sc in scenes:
+        sid, end = sc["id"], at(sc["length_s"] or 0)
+        if end <= 0:
+            left.append(f"{sid}: it has no length yet (no shot with times and no job).")
+            continue
+        cur = 0
+
+        def gap(a: int, b: int) -> None:
+            if b - a > 1:  # a single frame is rounding
+                gaps.append(f"{sid}, {_s(a / fps)} to {_s(b / fps)} s")
+
+        for t in sorted(sc["takes"], key=lambda t: (t["start_s"], t["job"])):
+            if not t["file"]:
+                left.append(f"{sid}: take {t['n']} of {t['job']}: its file is not there.")
+                continue
+            a, b = max(at(t["start_s"]), cur), min(at(t["end_s"]), end)
+            src = a - at(t["start_s"])
+            if t["dur_s"] is not None:
+                b = min(b, a + int(t["dur_s"] * fps + 0.5) - src)  # a take shorter than its span ends where it ends
+            if b <= a:
+                left.append(f"{sid}: take {t['n']} of {t['job']} has nothing to show in its span.")
+                continue
+            gap(cur, a)
+            event("T", "B" if t["sound"] else "V", t, src, off + a, b - a, f"{sid}, take {t['n']} of {t['job']}")
+            cur, count = b, count + 1
+        gap(cur, end)
+        for x in sorted(sc["sounds"], key=lambda x: (x["at_s"], str(x["id"]))):
+            name = f"{sid}: sound {x['id']}" + (f" ({_line(x['label'])})" if x["label"] else "")
+            if x["mute"]:
+                left.append(f"{name} is muted.")
+                continue
+            if not x["file"] or x["dur_s"] is None:
+                left.append(f"{name}: {'its length could not be read' if x['file'] else 'its file is not there'}.")
+                continue
+            a = max(at(x["at_s"]), 0) if x["at_s"] > 0 else 0
+            src = at(x["in_s"] + max(0.0, -x["at_s"]))
+            b = min(end, a + int(x["dur_s"] * fps + 1e-6) - src)
+            if b <= a:
+                left.append(f"{name} plays outside the scene.")
+                continue
+            track = next((k for k in SOUND_TRACKS if busy[k] <= off + a), None)
+            if track is None:
+                left.append(f"{name}: three other sounds play at that moment, and an edit list holds no more.")
+                continue
+            extra = [f"AUD   {track}"] if CHANNEL[track] == "NONE" else []
+            gain = f", {x['gain_db']:g} dB on the desk (set it in the editor)" if x["gain_db"] else ""
+            event("S", CHANNEL[track], x, src, off + a, b - a, name + gain, extra)
+            busy[track], laid = off + b, laid + 1
+        off += end
+    head = f"TITLE: {_line(title)[:70]}\nFCM: NON-DROP FRAME\n"
+    return {"text": head + "".join(f"\n{e}\n" for e in events), "takes": count, "sounds": laid,
+            "length_s": round(off / fps, 3), "gaps": gaps, "left_out": left}

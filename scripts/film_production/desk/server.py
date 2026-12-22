@@ -21,6 +21,13 @@ GET  /api/waiting                   {worlds: [{name, title, films: [{id, title}]
                                     + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: every open verdict of every world, worlds by title; only those with one, or
                                     whose ledger cannot be read
 POST /api/projects                  {name, title, aspect?, fps?, length?}            -> fp init
+GET  /api/backups                   {folder, archives: [{file, world, title, saved, files, bytes, left_out, error}]}: every one
+POST /api/backups/open              {file: one of those, name}                       -> fp open-archive (a new world)
+GET  /api/projects/<p>/backups      {folder, bytes, saving, archives: [this world's], removed: [{id, at, by, n, said, files,
+                                    bytes}], now}: ?measure=1: now {files, bytes}, what an archive would hold
+POST /api/projects/<p>/archive      {} -> {ok, lines}: fp archive; refused while a turn or a run of the world is going
+GET  /api/projects/<p>/edit-list?film=  {name, text, takes, sounds, length_s, gaps, left_out}: the film's cut as an edit
+                                    list (edit_list.py), from what the Cut page shows; nothing is written
 GET  /api/projects/<p>              the project: next step, waiting items, scenes with ladders and jobs, cast, log, its
                                     films (fp.film_facts), the seven steps per film, asset counts by state
 GET  /api/projects/<p>/rev          {rev, run}: rev changes whenever production.json or takes/log.jsonl changes; run is
@@ -153,6 +160,7 @@ import unicodedata
 import uuid
 import webbrowser
 from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -174,6 +182,8 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import runs as film_runs  # noqa: E402  (the only code that may start a paid run)
 import tool_health  # noqa: E402  (looks only: starts nothing, opens no key)
+import edit_list  # noqa: E402  (pure)
+import review_run  # noqa: E402  (its reading of a file's length and sound only)
 
 log = logging.getLogger("film-desk")
 
@@ -335,7 +345,8 @@ TURN_RUNNING = "Claude is still working in a conversation. Wait until it ends, o
 NO_TURN_ROUTES = ("run/prepare", "run/start", "run/resume", "local/start", "review/start", "voice/start")
 # the director's acts, refused the same way: a verdict, a take's judgment, a spend cap (and, in POST set, job.grade in
 # either direction and a new job added final; the ruling and learning-answer routes check it themselves)
-NO_TURN_WRITES = ("review", "takes/verdict", "takes/judge", "takes/cap")
+NO_TURN_WRITES = ("review", "takes/verdict", "takes/judge", "takes/cap", "archive")
+ARCHIVE_TIMEOUT = 4 * 3600  # seconds: a world can hold many gigabytes, on a slow disk
 MAX_RAMIFY_NOTE = 300
 MAX_RAMIFY_LIST = 80
 PROPOSAL_LINE = "PROPOSED CHANGE"
@@ -487,6 +498,9 @@ def thread_state(lines, keep: int = MAX_SHOWN) -> SimpleNamespace:
         if x.get("type") == "reset":
             after.clear()
             count, session, last, last_turn, learning = 0, None, None, None, None
+            continue
+        if x.get("type") == "opened":  # the world was opened from an archive (fp.settle_opened): the text is kept,
+            session = last_turn = None  # the Claude session and what it waited for are not here
             continue
         if x.get("type") != "turn" or x.get("role") not in ("director", "claude"):
             continue
@@ -1497,6 +1511,7 @@ class App:
         self.claude_cmd = list(claude_cmd)
         self.runs: dict[str, ClaudeRun] = {}
         self.guard = threading.Lock()
+        self.archiving: set[str] = set()  # the worlds whose archive is being saved
         self.locks: dict[str, threading.Lock] = {}
         self.thread_locks: dict[str, threading.RLock] = {}  # appends to a project's discussions
         self.thread_guard = threading.Lock()
@@ -1651,8 +1666,9 @@ class App:
     # ---- tools (the only writers)
     def run_tool(self, script: str, args: list[str]) -> tuple[int, str, str]:
         cmd = [sys.executable, str(FP_DIR / script), *args]
+        limit = ARCHIVE_TIMEOUT if args[0] in ("archive", "open-archive") else 120
         try:
-            r = subprocess.run(cmd, capture_output=True, timeout=120, cwd=str(ROOT), stdin=subprocess.DEVNULL,
+            r = subprocess.run(cmd, capture_output=True, timeout=limit, cwd=str(ROOT), stdin=subprocess.DEVNULL,
                                env={**os.environ, "PYTHONIOENCODING": "utf-8", fp.PRESS_MARK: "1",
                                     platform_learnings.ENV_FILE: str(self.platform_inbox)})
         except (OSError, subprocess.SubprocessError):
@@ -2596,6 +2612,113 @@ class App:
                 raise bad(f"a folder named {name} already exists")
         self.write(name, "fp.py", args)
         return {"ok": True, "name": name}
+
+    # ---- backups: a world as one archive, and what was kept before each removal
+    def all_backups(self) -> dict:
+        place = fp.backups.place(self.root)
+        return {"folder": place.name, "archives": fp.backups.archives(place)}
+
+    def world_backups(self, name: str, measure: bool) -> dict:
+        """`measure` walks the world's whole folder: the page asks for it once, when it is opened."""
+        world = self.proj_dir(name)
+        place = fp.backups.place(self.root)
+        with self.guard:
+            saving = name in self.archiving
+        archives, removed = fp.backups.archives(place, name), fp.backups.kept(world)
+        return {"folder": f"{place.name}/{name}", "saving": saving, "archives": archives, "removed": removed,
+                "bytes": sum(x["bytes"] for x in (*archives, *removed)),
+                "now": fp.backups.measure(world, fp.reads_as_key) if measure else None}
+
+    def archive(self, name: str, body: dict) -> dict:
+        """Save the world as one archive. No project lock: a long copy must not hold up the world's other saves."""
+        world = self.proj_dir(name)
+        with self.guard:
+            if name in self.archiving:
+                raise HttpError(409, fp.ARCHIVING)
+            if name in self.runs:  # no turn starts in the world from here on (start_claude)
+                raise HttpError(409, TURN_RUNNING)
+            self.archiving.add(name)
+        try:
+            self.paid.busy(name)  # a run that ended while no desk looked is finished first
+            out, err = self.run_checked(name, "fp.py", ["archive", str(world)])
+        finally:
+            with self.guard:
+                self.archiving.discard(name)
+        return {"ok": True, "lines": self.tool_lines(name, out, err)}
+
+    def open_archive(self, body: dict) -> dict:
+        """An archive of the list as a new world, never over a folder that is there (fp open-archive)."""
+        name, file = body.get("name"), body.get("file")
+        if not isinstance(name, str) or len(name) > 80 or not fp.ID_RE.fullmatch(name):
+            raise bad("name must be 1 to 80 letters, digits, _ . or - and start with a letter or digit")
+        name = clean_filename(name)
+        place = fp.backups.place(self.root)
+        if not isinstance(file, str) or file not in {a["file"] for a in fp.backups.archives(place)}:
+            raise HttpError(404, "There is no such archive.")
+        out, err = self.run_checked(name, "fp.py", ["open-archive", str(self.root / name), str(place / file)])
+        return {"ok": True, "name": name, "lines": self.tool_lines(name, out, err)}
+
+    def takes_off_the_cut(self, name: str, base: Path, sc: dict, placed: list[dict]) -> list[str]:
+        """The scene's approved takes that its cut does not hold (`placed`: timeline's jobs), each with the reason."""
+        ladder = {jb["id"] for jb in fp.ladder_jobs(sc)}
+        on = {j["id"]: j["take"] for j in placed}
+        out = []
+        for jb in sc["jobs"]:
+            for t in jb["takes"]:
+                used = on.get(jb["id"])
+                if t.get("verdict") != "approved" or (used and used["n"] == t.get("n")):
+                    continue
+                f = self.file_obj(name, base, t.get("path"))
+                if not f or not f["exists"]:
+                    why = "its file is not there"
+                elif f["kind"] != "video":
+                    why = "its file is not a video"
+                elif fp.job_grade(jb) != "final":
+                    why = "its job is a draft, and only final jobs are on the cut"
+                elif jb["id"] not in ladder:
+                    why = "its job was not cut from the blockout that is approved now"
+                elif jb["id"] not in on:
+                    why = "the shots of its job have no times"
+                else:
+                    why = f"take {used['n']} of the same job is newer and approved"
+                out.append(f"{sc['id']}: take {t.get('n')} of {jb['id']}: {why}.")
+        return out
+
+    def edit_list(self, name: str, fid) -> dict:
+        """The film's cut as an edit list: the approved takes and the sounds its Cut page shows, scene after scene."""
+        L, base = self.load(name)
+        film = self.film_of(L, name, fid)
+        if film is None:
+            raise bad("film is required")
+        scenes, off = [], []
+        for sc in fp.film_scenes(L.data, film):
+            t = self.timeline(name, sc["id"], film["id"])
+            off += self.takes_off_the_cut(name, base, sc, t["jobs"])
+            full = lambda f: posix(fp.abs_path(L, f["path"]).resolve()) if f and f["exists"] else None
+            scenes.append({"id": sc["id"], "length_s": t["length_s"] if t["shots"] or t["jobs"] else 0,
+                           "takes": [{"job": j["id"], "n": j["take"]["n"], "start_s": j["start_s"], "end_s": j["end_s"],
+                                      "file": full(j["take"]["file"])} for j in t["jobs"] if j["take"]],
+                           "sounds": [{**{k: x[k] for k in ("id", "label", "at_s", "in_s", "gain_db", "mute")},
+                                       "file": full(x["file"])} for x in t["audio"]]})
+        if not any(s["takes"] for s in scenes):
+            if off:
+                raise HttpError(400, "None of this film's approved takes is on its cut, so there is no cut to export.", off)
+            raise bad("No take of this film is approved yet, so there is no cut to export. Approve takes at Pick first.")
+        rows = [x for s in scenes for x in (*s["takes"], *s["sounds"])]
+        files = list(dict.fromkeys(x["file"] for x in rows if x["file"]))
+        found = os.environ.get("FILM_FFPROBE") or shutil.which("ffprobe")
+        tool = review_run.tool_cmd(found) if found else None
+        with ThreadPoolExecutor(8) as pool:
+            facts = dict(zip(files, pool.map(lambda f: review_run.probe(tool, Path(f)) or {}, files)))
+        for x in rows:
+            x["dur_s"], x["sound"] = facts.get(x["file"], {}).get("duration"), facts.get(x["file"], {}).get("sound")
+        titles = dict.fromkeys((str(L.data.get("title") or name), str(film.get("title") or film["id"])))  # often the same
+        out = edit_list.build(": ".join(titles),
+                              positive_number((L.data.get("format") or {}).get("fps")) or 24, scenes)
+        out["left_out"] = off + out["left_out"]
+        if not tool:
+            out["left_out"].insert(0, "The lengths and the takes' own sound could not be read: ffprobe is not on this PC.")
+        return {"name": f"{name}_{film['id']}.edl", **out}
 
     def review(self, name: str, body: dict) -> dict:
         d = self.proj_dir(name)
@@ -3693,11 +3816,15 @@ class App:
         with self.guard:
             if name in self.runs:
                 raise HttpError(409, "Claude is already answering in this project")
+            if name in self.archiving:
+                raise HttpError(409, fp.ARCHIVING)
             self.runs[name] = run
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC"))}
         env["FILM_DESK_PANEL"] = "1"  # the paid runners refuse --go while this is set
         env[platform_learnings.ENV_FILE] = str(self.platform_inbox)  # a turn's learnings go to this desk's inbox
         try:
+            if name != PLATFORM and fp.archiving(self.root / name):  # by another desk or the command line
+                raise HttpError(409, fp.ARCHIVING)
             if prepare is not None:
                 session = prepare()
             run.proc = subprocess.Popen(self.claude_command(name, session, model, focus, extra),
@@ -3794,6 +3921,11 @@ class App:
         with self.guard:
             if self.runs:
                 raise HttpError(409, TURN_RUNNING)
+
+    def refuse_while_archiving(self, name: str) -> None:
+        with self.guard:
+            if name in self.archiving:
+                raise HttpError(409, fp.ARCHIVING)
 
     def release_claude(self, name: str, run: ClaudeRun) -> None:
         with self.guard:
@@ -4934,6 +5066,8 @@ def make_handler(app: App):
                 return self._json(200, app.projects())
             if path == "/api/waiting":
                 return self._json(200, app.waiting())
+            if path == "/api/backups":
+                return self._json(200, app.all_backups())
             if path == "/api/price":
                 return self._json(200, app.price(q))
             if path == "/api/platform":
@@ -4983,6 +5117,7 @@ def make_handler(app: App):
                      "assets": lambda: app.assets(name, film),
                      "job": lambda: app.job_view(name, (q.get("id") or [""])[0]),
                      "affected": lambda: app.affected_view(name, film),
+                     "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
                      "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
                      "activity": lambda: app.activity(name, (q.get("item") or [""])[0], (q.get("before") or [None])[0]),
                      "activity/preview": lambda: app.revert_preview(name, (q.get("n") or [""])[0])}
@@ -5000,6 +5135,8 @@ def make_handler(app: App):
                 return self._json(200, {"ok": True, "stopped": isinstance(name, str) and app.stop_claude(name)})
             if path == "/api/projects":
                 return self._json(201, app.create_project(self._body()))
+            if path == "/api/backups/open":
+                return self._json(201, app.open_archive(self._body()))
             if path == "/api/platform/rule":  # a ruling is the director's click on this page only
                 if self.headers.get("Sec-Fetch-Site", "").lower() != "same-origin":
                     raise HttpError(403, "a ruling is made from the desk's own page only")
@@ -5037,6 +5174,7 @@ def make_handler(app: App):
                 app.proj_dir(name)
                 if sub in NO_TURN_ROUTES:
                     app.refuse_during_turn()
+                    app.refuse_while_archiving(name)  # before a quote is used up; runs.py asks again at its marker
                 fn, code = paid[sub]
                 return self._json(code, fn(name, self._body()))
             routes = {"review": app.review, "cast": app.cast_add, "location": app.location_add,
@@ -5044,7 +5182,7 @@ def make_handler(app: App):
                       "audio/set": app.audio_set, "audio/remove": app.audio_remove,
                       "takes/verdict": app.take_verdict, "takes/note": app.take_note, "takes/judge": app.take_judge,
                       "takes/cap": app.take_cap, "check": app.check, "thread/reset": app.thread_reset,
-                      "set": app.field_set}
+                      "set": app.field_set, "archive": app.archive}
             if sub == "thread/learning":
                 app.proj_dir(name)
                 self._same_origin("a learning is answered from the desk's own page only")

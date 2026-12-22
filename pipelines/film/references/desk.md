@@ -17,7 +17,7 @@ The steps are the navigation, in the order a film is usually made. The order is 
 
 | Page | Shows | The director's writes |
 |---|---|---|
-| World | the films with their step, length and spend; the world's out-of-date list, flags, learnings and settings | new film, film title, about, length, order, removal; world settings |
+| World | the films with their step, length and spend; the world's out-of-date list, flags, learnings and settings; its archives and what was kept before each removal | new film, film title, about, length, order, removal; world settings; an archive |
 | Film (the strip) | one strip across the window in the film's own bars: scenes in order, each current job a stretch on its shots' range, each showing the furthest picture made for it. Above it one sentence: what waits on the director, what is running, or the next step; and planned length against the film's target. Below: this film's waiting items, or the selected stretch | verdicts; every Edit and Add below |
 | Idea | the film's idea, by version, and the world's song brief | new versions, verdicts |
 | Script | the film's script, by version, and the spoken lines scene by scene | new versions, verdicts, lines |
@@ -25,7 +25,7 @@ The steps are the navigation, in the order a film is usually made. The order is 
 | Assets | first, readiness by shot: what each shot needs, what exists, its state, the earliest missing thing. Then cast, places, look and locks, voices and sound, guides (pre-vis and blockout, each its own job), wanted pictures, the library, the inbox | uploads, tags, descriptions, voices; state (draft, tested, locked); a lock's exact words; a wanted picture and the file that fills it |
 | Shots | a job: its prompt, references, lock notices, package, what a run would send, spend against the cap, the run section | job form, references and roles, grade, caps, a run |
 | Pick | the takes of the film's jobs: watch, the Gemini review, approve or reject | verdicts; on a rejection, what was wrong |
-| Cut | one scene's cut on a time axis with sound; the film's finish gate | sounds, notes, a voice run, the finish gate |
+| Cut | one scene's cut on a time axis with sound; the film's cut as an edit list; the film's finish gate | sounds, notes, a voice run, the finish gate |
 | Waiting on you | every open verdict of every world and film, by world: each row names the item (the link to its own page), its film, scene and step, opens its file, and says for a take whether Gemini has reviewed it | verdicts, in place, as on the item's own page |
 | Platform | the platform inbox, the capability list, the rules | a ruling on each learning |
 | Health | one row per tool (Claude Code, the paid routes, ComfyUI, the Gemini reviewer, ElevenLabs, ffmpeg, Blender): live, stand-in or not set up; whether it answers; whether its key is in place; what cannot run now and why | none; "Check again" looks again |
@@ -72,6 +72,21 @@ Every item in the ledger has an Activity button beside Discuss: the world, a fil
 - **Files.** A revert changes the ledger, never a file. A version it takes away keeps its file, and its number is not used again, also when its job or scene is made again.
 - **Not in it:** a text file edited in place by a turn, and what the take log holds (caps, a test take's judgement). Changes made before 2026-12-22 are listed on the world without who made them, and cannot be reverted.
 
+## Backup: archives, and what is kept before a removal
+
+Both are in `backups/<world>/` beside `projects/`, on the same disk and not in the repository. The Backup section of the world page lists them.
+
+- **An archive** is one zip of the world's whole folder, read back before it gets its name. "Open an archive" (All worlds, or the world's own list) unpacks one as a new world; it never writes over a world. A zip from another disk is put in `backups/` first. The world's title is the saved one.
+- **What an archive leaves out** is named on its row and before it is opened: a file whose name reads as a key or a secret (`fp.KEY_NAMES`, the names a turn may not read; pictures, video, sound and documents are spared), a link to another folder, and a file the world uses from outside its folder. A file or folder that cannot be read stops the archive, with its name.
+- **It waits** for a run of the world and for a conversation turn to end, and while it is saved no run and no turn starts in that world.
+- **An opened world** keeps the text of its conversations; each starts a new Claude session on its next turn. A paid request that was sent and never fetched stays with the world that sent it and is fetched there only. To get a lost world back whole, open its archive under its own name.
+- **Before every removal** the ledger as it was is copied to `removed/` and the removed thing's files are named: any entry a save takes out, by a form, a command or a revert. A ledger removal leaves the files in the world, so they are copied only when the removal deletes them. If the copy cannot be written nothing is removed. A field that is cleared removes nothing. To put a removed thing back use Revert in Activity.
+- The section says what `backups/<world>` holds in all. Nothing in it is ever deleted by the desk.
+
+## Edit list
+
+"Make the edit list" on the Cut page gives the film's cut as CMX 3600 text (`.edl`), saved by the browser. It holds what "The cut" plays: scenes in order from 01:00:00:00, each approved take at its job's place, the laid sounds cut to their scene. The page says what it leaves out: a span with no approved take, a muted sound, a sound past the three tracks the format has beside the takes' own, a file whose length cannot be read. An approved take that is not on the cut is named with the reason: a draft job, a job cut from a blockout that is not the approved one, shots with no times, a missing file, a newer approved take of the same job. A sound's level is only a comment in it. It names files by where they are now, copies none and renders nothing.
+
 ## Runs
 
 Four kinds, each started only by the director on the desk: a paid Seedance take, a local H3 render or chain, a Gemini review of a picture or video, spoken lines through ElevenLabs.
@@ -116,7 +131,8 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 - Server: `scripts/film_production/desk/server.py`, stdlib only. Reads import `fp`, `takes`, `beats_check`; every write is a subprocess call. A read for one film takes `?film=<id>`. How a turn is launched and what it may touch is `claude_command`; the turn's tools are `scripts/film_production/desk/fp_mcp.py`. Change either only with its tests, the probe and an adversarial review.
 - Runs: `scripts/film_production/desk/runs.py`, the only code that starts a tool with `--go`. Same rule.
 - Health: `scripts/film_production/desk/tool_health.py`. A new tool gets a row there; the paid routes' key names and addresses are copied from the runner and a test holds them together.
-- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`, `waiting`); `forms.js` holds every form; `verdicts.js` the dialogs for a verdict, which every page that takes one opens; `activity.js` the Activity dialog; `runs.js` the run section; `claude.js` the conversation, `nextmessage.js` when the message held behind a turn may go. The page never decides whether a job can run or by which route: the server says. An item's buttons come in one order: Edit, Flag, Activity, Discuss.
+- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`, `waiting`); `forms.js` holds every form; `verdicts.js` the dialogs for a verdict, which every page that takes one opens; `activity.js` the Activity dialog; `backups.js` the Backup section and "Open an archive"; `runs.js` the run section; `claude.js` the conversation, `nextmessage.js` when the message held behind a turn may go. The page never decides whether a job can run or by which route: the server says. An item's buttons come in one order: Edit, Flag, Activity, Discuss.
+- What is removed: `scripts/film_production/backups.py` is the one store. `Ledger.save` asks it before a save that takes an entry out; a command that deletes files names them in `save(deletes=...)` and deletes them after it.
 - A new ledger field: the command in `fp.py`, the field operation in the server, the form, then the forms audit.
 - After a change: run the tests, then use the page that changed on the scratch desk.
 
@@ -124,8 +140,9 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 
 - Nano Banana 3 called from code (it would bill an API key per picture: a paid service that needs the director's go).
 - Splitting one scene's version history into two films.
-- A rough cut written to a file (waits on a ruling, `craft/ownership.md`).
+- A rough cut rendered to a video file (the edit list names the files, it renders nothing; waits on a ruling, `craft/ownership.md`).
 - Starting a pre-vis or a blockout from the desk; re-rolling one segment of a chain.
+- Putting one kept file back from `backups/`, or emptying it after a time.
 - Retiring or deleting a reference, a board or a version.
 - Speaking to the agent, or hearing it.
 - The ComfyUI workspace's shot planner stays as it is, for projects without a film ledger.

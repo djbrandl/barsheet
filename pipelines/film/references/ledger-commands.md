@@ -167,10 +167,18 @@ or differs. A `notice:` line says what does not come back: a sheet, plate or voi
 cost. It moves and deletes no file.
 `--seen`: the log's length when it was looked at; refused when it grew.
 
+**Backups** (`backups.py`; `backups/<world>/` beside `projects/`): every save that takes an entry out first copies the
+ledger as it was to `removed/<when>_<change>/` (`removed.json` names the entry's files), with the files the command
+deletes (`Ledger.save(deletes=...)`); no copy, no removal. `fp archive <p>` writes `archives/<world>_<when>.zip`; it is
+refused while a run of the world is going, and no run or turn starts until it is done (`fp.archive_lock`); a `notice:`
+line, and the zip's manifest, name each thing that is not in it. `fp open-archive <new world> <zip>` unpacks one as a new
+world, never over a folder, and leaves nothing when the archive is damaged; `takes/runs/opened_from.json` then names the
+unfetched paid requests that stay with the world that sent them.
+
 **The desk's Claude panel** (`FILM_DESK_PANEL` set, any value): exit 3, "that is the director's to do on the desk:
 ...", for `review`, a take `approve|reject` or `--verdict approved|rejected`, `adopt --verdict approved|rejected`,
 `job grade final`, `job add --grade final`, `job grade draft` of a final job ("making final job <jid> a draft"), any
-`--as-is`, every `gate` write, every `revert`, `learn set --state`, `flag set --state addressed|ignored`,
+`--as-is`, every `gate` write, every `revert`, `archive`, `open-archive`, `learn set --state`, `flag set --state addressed|ignored`,
 a `cast|location|ref|lock state` to `locked` or of a thing that is locked; takes.py: `log judge`, `log cap`, `log add` with a verdict, `check --cap-usd` or a raised `--cap-takes`. Under it `--out-of-order` words are Claude's
 ("Claude worked ahead: ...", job note `by: claude`, version `note_by: claude`).
 

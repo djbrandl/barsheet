@@ -10,6 +10,7 @@ import { fieldForm, opAction, ramifyToggle, withDialogRamify, affectedList, item
 import { openProjectFacts } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
+import { backupBody } from "../backups.js";
 import { sec, flagRow, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -212,7 +213,8 @@ function draw(L) {
     backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
     assetCounts(L),
     worldAttention(L),
-    worldFacts(L)));
+    worldFacts(L),
+    sec("Backup", null, null, L.backup.el)));
   L.el.scrollTop = top;
 }
 
@@ -234,6 +236,7 @@ async function load(L) {
 export default {
   async mount(el, ctx) {
     const L = { el, ctx, project: ctx.project, data: ctx.data, extra: { model: null, takes: null, run: null, aff: null }, film: { model: null, aff: null }, strips: [], busy: false, learn: null, seq: 0 };
+    L.backup = backupBody(() => L.ctx);
     live = L;
     el.appendChild(h("div", { class: "muted" }, spinner(), " Reading the world..."));
     try {
@@ -247,6 +250,7 @@ export default {
     if (!L || ctx.project !== L.project) return;
     L.ctx = ctx;
     L.data = ctx.data;
+    L.backup.reload(); // the change may have removed something
     try {
       await load(L);
     } catch {

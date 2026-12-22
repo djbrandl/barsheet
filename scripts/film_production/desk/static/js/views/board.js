@@ -2,6 +2,7 @@
 // Renders from ctx.projects (the shell fetched it); refreshProjects() keeps it current.
 
 import { api } from "../api.js";
+import { openArchive } from "../backups.js";
 import { h, add, clear, fmt, pill, button, emptyState, field, modal, errorText, toast, nextTask, missingText } from "../ui.js";
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
@@ -85,6 +86,7 @@ function draw() {
     h("div", { class: "row lib-board-head" },
       h("span", { class: "muted" }, list.length ? `${list.length} ${list.length === 1 ? "world" : "worlds"}` : ""),
       h("span", { class: "spacer" }),
+      button("Open an archive", { onClick: () => openArchive(L.ctx) }),
       button("New world", { kind: "primary", onClick: () => newProject(L.ctx) })),
     list.length
       ? h("div", { class: "grid lib-cards" }, list.map(projectCard))

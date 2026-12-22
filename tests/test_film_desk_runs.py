@@ -541,6 +541,34 @@ def test_unfinished_listing(desk):
         {"job": "j_a", "take": 2, "request_id": "req-bbbbbb", "on_disk": True}]  # a file the ledger does not hold
 
 
+def test_a_request_of_the_world_an_archive_was_saved_from_is_fetched_there_only(desk):
+    touch(desk.alpha / "jobs/j_a/take_1.json", json.dumps({"prediction_id": "req-aaaaaa"}))
+    assert fp.main(["archive", str(desk.alpha)]) in (0, None)
+    z = next((desk.tmp / "backups/alpha/archives").glob("*.zip"))
+    assert fp.main(["open-archive", str(desk.projects / "alpha_2"), str(z)]) in (0, None)
+    row = {"job": "j_a", "take": 1, "request_id": "req-aaaaaa", "on_disk": False}
+    assert desk.mgr.status("alpha")["unfinished"] == [row]
+    assert desk.mgr.status("alpha_2")["unfinished"] == [{**row, "original": "alpha"}]
+    e = refused(409, desk.mgr.resume, "alpha_2", "j_a", "req-aaaaaa")
+    assert "from the world alpha: fetch it there" in e.message and desk.calls("--resume") == []
+    assert desk.mgr.prepare("alpha_2", "j_a")["ok"]  # it is not the copy's debt: a take of its own can be made
+    assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == runs.UNFETCHED
+    touch(desk.projects / "alpha_2/takes/runs/opened_from.json", "{broken")
+    refused(409, desk.mgr.resume, "alpha_2", "j_a", "req-aaaaaa")  # it cannot be told whose it is
+
+
+def test_no_run_starts_in_a_world_that_is_archived(desk):
+    q = ready(desk.mgr)
+    fp.backups.home(desk.alpha).mkdir(parents=True)
+    with fp.archive_lock(desk.alpha):
+        e = refused(409, desk.mgr.start, "alpha", q["id"], q["usd"], "test", None)
+        assert e.message == fp.ARCHIVING
+        for kind in ("review", "voice"):
+            m = desk.mgr._tool_marker(desk.alpha, kind, key="x", scene="s01")
+            assert refused(409, desk.mgr._reserve_slot, desk.alpha, m, "busy").message == fp.ARCHIVING
+    assert desk.calls("--go") == [] and not list((desk.alpha / "takes/runs").glob("*.json"))
+
+
 def until(cond, timeout=30.0):
     t0 = time.time()
     while not cond():

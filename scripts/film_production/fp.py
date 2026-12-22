@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import fnmatch
 import hashlib
 import importlib.util
 import json
@@ -128,8 +129,18 @@ ABOUT_MAX = 600  # a library entry's, a cast member's and a location's `about`
 LEARNING_MAX = 1000
 BACKGROUND_MAX = 12000  # the world's and a film's background: backstory and context, the director's words
 # file names that read as a key or a secret: a conversation turn may not read one, by its own tools or through fp
-KEY_NAMES = ("*token*", "*credential*", "*secret*", "*apikey*", "*api_key*", "*key.txt", "*.key", "*.pem", ".env",
+KEY_NAMES = ("*token*", "*credential*", "*secret*", "*apikey*", "*api_key*", "*api-key*", "*key.txt", "*.key", "*.pem", ".env",
              ".env.*")
+
+
+# pictures, video, sound and documents: no key is kept in one, so a world's token_sheet.pdf or secret_door.png is none
+NO_KEY_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm", ".mkv", ".m4v", ".wav", ".mp3", ".flac",
+              ".ogg", ".m4a", ".pdf", ".md", ".docx"}
+
+
+def reads_as_key(name: str) -> bool:
+    """A file that stays out of a backup (backups.py): KEY_NAMES, sparing media and documents."""
+    return any(fnmatch.fnmatchcase(name.lower(), n) for n in KEY_NAMES) and Path(name).suffix.lower() not in NO_KEY_EXT
 
 
 class UserError(Exception):
@@ -338,9 +349,10 @@ class Ledger:
         self.data = data
         return self
 
-    def save(self, *events: str, reverts: int | None = None) -> None:
+    def save(self, *events: str, reverts: int | None = None, deletes: list[str] = ()) -> None:
         """Write the ledger with its events. The events of one save share its number n and who made it; the first one
-        holds what the save changed (changes.py), which is what fp history shows and fp revert undoes."""
+        holds what the save changed (changes.py), which is what fp history shows and fp revert undoes. deletes: the files
+        the caller deletes once this is saved; they are copied to the backups first."""
         if os.path.normcase(str((self.dir / (LEDGER + ".lock")).resolve())) not in HELD:
             # a read runs without the lock (main: READS), so a write that reached here unlocked is a bug in fp itself
             raise UserError(f"internal: a save of {posix(self.path)} without the ledger lock; nothing written")
@@ -362,9 +374,31 @@ class Ledger:
         self.dir.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(LEDGER + ".tmp")
         text = json.dumps(self.data, indent=2, ensure_ascii=False) + "\n"
-        tmp.write_text(text, encoding="utf-8")
-        _retry(lambda: os.replace(tmp, self.path), 10.0)  # written beside, then swapped whole
+        gone = changes.removed(was, self.data) if entries and was is not None else []
+        kept = self._keep_removed(gone, deletes, entries) if gone or deletes else None
+        try:
+            tmp.write_text(text, encoding="utf-8")
+            _retry(lambda: os.replace(tmp, self.path), 10.0)  # written beside, then swapped whole
+        except BaseException:
+            if kept:
+                backups.drop(kept)  # nothing was removed
+            raise
         self.text = text
+
+    def _keep_removed(self, gone: list[tuple], deletes: list[str], entries: list[dict]) -> Path:
+        """Before a save that takes entries out: the ledger as it is, the names of the entries' files, and a copy of the
+        files the caller deletes (backups.py). Every removal passes here, a revert's too. No copy, no removal."""
+        paths = [x["path"] for _, entry in gone for x in _files_of(entry)]
+        paths += [p for name, entry in gone for p in _typed_files(name, entry)]
+        going = {abs_path(self, p).resolve(): str(p) for p in deletes}
+        files = {abs_path(self, p).resolve(): p for p in paths}
+        try:
+            return backups.keep(self.dir, [(p, f, f in going) for f, p in {**going, **files}.items()], {
+                "at": entries[0]["date"], "by": entries[0]["by"], "n": entries[0]["n"],
+                "said": [e["event"] for e in entries]}, reads_as_key)
+        except OSError:
+            raise refusal("The copy that is made before a removal could not be written, so nothing was removed. The disk "
+                          "may be full, or a file may be open in another program.")
 
     def _as_read(self) -> dict:
         """The ledger as this command read it, in today's schema: a migration is not one of the save's changes."""
@@ -1781,6 +1815,7 @@ def sibling(name: str):
 
 
 changes = sibling("changes")
+backups = sibling("backups")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -5454,6 +5489,117 @@ def cmd_revert(a):
     return 0
 
 
+def outside_files(L: Ledger) -> list[str]:
+    """The files the ledger names that are not in the world's folder: an archive of the folder does not hold them."""
+    data = {k: v for k, v in L.data.items() if k != "log"}
+    root = L.dir.resolve()
+    named = dict.fromkeys([*(x["path"] for x in _files_of(data)), *_typed_files("", data)])
+    return [p for p in named if not abs_path(L, p).resolve().is_relative_to(root)]
+
+
+ARCHIVING = "An archive of this world is being saved. Wait until it is done."
+
+
+def archive_lock(world: Path) -> FileLock:
+    """Held while a world is archived. A run writes its marker and then looks here; an archive takes this and then looks
+    for markers: whichever comes second gives way."""
+    return FileLock(backups.home(world) / "archive.lock", busy=ARCHIVING)
+
+
+def archiving(world: Path) -> bool:
+    lock = archive_lock(world)
+    if not lock.path.exists():
+        return False
+    if not lock.acquire(0.3):  # two that look at the same moment do not take each other for an archive
+        return True
+    lock.release()
+    return False
+
+
+def cmd_archive(a):
+    """The world's folder as one zip, outside projects/ (backups.py). It does not take the ledger's lock: a long copy must
+    not hold up the world's other saves."""
+    L = Ledger(a.project).load()
+    try:
+        backups.home(L.dir).mkdir(parents=True, exist_ok=True)
+        with archive_lock(L.dir):
+            file, facts = backups.save_archive(L.dir, str(L.data.get("title") or L.dir.name), reads_as_key,
+                                               outside_files(L))
+    except backups.Problem as e:
+        raise refusal(str(e))
+    except OSError:
+        raise refusal("The archive could not be written. The disk may be full or read only.")
+    print(f"archive saved: {posix(file)}")
+    print(f"{facts['files']} files, {facts['bytes'] / 1e6:.1f} MB")
+    for x in facts["left_out"]:
+        print(f"notice: not in it: {x['path']} ({x['why']})")
+
+
+OPENED = "opened_from.json"  # takes/runs/: {request id: the world that sent it}, the requests that are fetched there
+
+
+def requests_elsewhere(world: Path) -> dict:
+    """The paid requests this world's folder names that another world sent and fetches. Raises OSError or ValueError when
+    that cannot be told."""
+    f = Path(world) / "takes" / "runs" / OPENED
+    data = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    if not isinstance(data, dict) or not all(isinstance(x, str) for x in data.values()):
+        raise ValueError(f"{OPENED} is not a list of requests")
+    return data
+
+
+def settle_opened(L: Ledger, name: str, came_from: str) -> None:
+    """What an opened world may not take over from the one that was archived. Its conversations keep their text, and the
+    next turn starts a new Claude session (the old ones are not in the archive). A paid request that was sent and never
+    fetched stays the world's that sent it, unless this is that world again, under its own name."""
+    for f in sorted((L.dir / "discussions").glob("*.jsonl")):
+        text = f.read_bytes()
+        with open(f, "ab") as fh:
+            fh.write((b"" if not text or text.endswith(b"\n") else b"\n")
+                     + (json.dumps({"type": "opened", "at": now(), "from": came_from}, ensure_ascii=False) + "\n").encode("utf-8"))
+    held = {t.get("request_id") for sc in L.data["scenes"] for jb in sc["jobs"] for t in jb["takes"]}
+    away = {}
+    for f in L.dir.glob("jobs/*/take_*.json"):
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        rid = rec.get("prediction_id") if isinstance(rec, dict) else None
+        if isinstance(rid, str) and rid not in held and not f.with_suffix(".mp4").exists():
+            away[rid] = came_from
+    away = {rid: w for rid, w in {**away, **requests_elsewhere(L.dir)}.items() if w.casefold() != name.casefold()}
+    out = L.dir / "takes" / "runs" / OPENED
+    if away or out.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(away, indent=2) + "\n", encoding="utf-8")
+
+
+def cmd_open_archive(a):
+    """An archive as a new world; never over a folder that is there."""
+    world = project_dir(a.project)
+    if not ID_RE.fullmatch(world.name):
+        raise refusal("The folder name needs a letter or digit to start, then only letters, digits, dot, dash and underscore.")
+    if world.exists():
+        raise refusal(f"There is a folder named {world.name} already. Choose another name.")
+    if not Path(a.file).is_file():
+        raise refusal("There is no such archive.")
+
+    def check(folder: Path, facts: dict) -> None:
+        try:
+            L = Ledger(str(folder)).load()
+        except LedgerError:
+            raise backups.Problem("The ledger in this archive cannot be read here. Nothing was opened.")
+        settle_opened(L, world.name, facts["world"])
+
+    try:
+        facts = backups.open_archive(Path(a.file), world, check)
+    except backups.Problem as e:
+        raise refusal(str(e))
+    except OSError:
+        raise refusal("The archive could not be opened. The disk may be full or read only.")
+    print(f"opened as {world.name}: {facts['files']} files, saved {facts.get('saved')}")
+
+
 def cmd_symptoms(a):
     if a.json:
         print(json.dumps(SYMPTOMS, indent=2, ensure_ascii=False))
@@ -6018,13 +6164,16 @@ def build_parser() -> Parser:
     s = sub("revert", cmd_revert)
     s.add_argument("n", type=int, help="the change's number (fp history)")
     s.add_argument("--seen", type=int, help="how many entries the log held when it was looked at; refused when it moved")
+    sub("archive", cmd_archive)
+    sub("open-archive", cmd_open_archive, "file")
     s = sub("handoff", cmd_handoff)
     s.add_argument("--note")
     s.add_argument("--film")
     return ap
 
 
-READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history")  # commands that only read the ledger
+READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
+         "archive")  # commands that only read the ledger (archive writes outside the project folder)
 LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock")  # `list`
 # is a read
 
@@ -6060,6 +6209,10 @@ def panel_refusal(a) -> str | None:
         return f"making final job {a.jid} a draft"  # it loosens the gate and drops the director's waiver
     if a.cmd == "revert":  # it can put back a verdict, a lock or a grade as easily as a title
         return f"reverting change {a.n}"
+    if a.cmd == "archive":
+        return "saving an archive of the world"
+    if a.cmd == "open-archive":
+        return "opening an archive as a world"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
         return f"recording gate {a.name} as {a.state}"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:

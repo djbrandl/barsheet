@@ -151,6 +151,33 @@ def _put_back(data, c: dict) -> None:
         box[box.index(now)] = before
 
 
+def removed(a, b, path: tuple = ()) -> list[tuple]:
+    """The entries a holds and b no longer does, as (name, entry): a scene, a cast member, a version, a segment of a
+    chain. Judged by what is gone, however the save wrote it (an emptied list, None, a holder taken away whole). A field
+    that is cleared or a gate that is reset holds no entry."""
+    if a == b:
+        return []
+    if isinstance(a, dict):
+        b, out = b if isinstance(b, dict) else {}, []
+        for k, x in a.items():
+            if path in NAMED[:2] and k not in b:
+                out.append((k, x))
+            elif not _skipped(path, k):
+                out += removed(x, b.get(k), (*path, k))
+        return out
+    if not isinstance(a, list) or not a or not all(isinstance(x, dict) for x in a):
+        return []
+    b = [x for x in b if isinstance(x, dict)] if isinstance(b, list) else []
+    key = id_key(a, b)
+    if key:
+        now = {str(x[key]): x for x in b}
+        return [e for x in a for e in (removed(x, now[str(x[key])], (*path, str(x[key]))) if str(x[key]) in now
+                                       else [(str(x[key]), x)])]
+    if len(b) < len(a):  # no names to tell them by: what b has no equal of
+        return [(path[-1], x) for x in a if x not in b] or [(path[-1], a[-1])]
+    return []
+
+
 def items_of(path, film=None) -> list[tuple[str, int]]:
     """The items a change belongs to, outermost first: (thread key, how much of the path names it). film: the id of the
     film a scene is in."""
