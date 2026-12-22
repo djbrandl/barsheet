@@ -376,7 +376,9 @@ function buildControl(spec, onInput) {
  * values: the server's values by key. `fixed`: the op's identifying args (sid, scene, id, name...).
  * Resolves nothing; returns {el, refresh(values), dirty(), focus()}.
  * A field marked `required` is always sent (an add); the rest only when changed. Fields marked `fold` stand together in one
- * closed part under the others. `view`: what a save shows (runOp).
+ * closed part under the others. `view`: what a save shows (runOp). onSaved(res, sent): `sent` holds the control values that
+ * were saved; what was typed since stays in the form as an unsaved change. An add takes no typing while it is saved, since
+ * its form goes away.
  */
 export function fieldForm({ project, op, fixed = {}, fields, values = {}, title, saveLabel = "Save", model, onSaved, extra, view }) {
   let server = {};
@@ -450,10 +452,11 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
     clear(result);
     const keys = dirtyKeys();
     const send = { op, ...fixed };
+    const sent = Object.fromEntries(keys.map((k) => [k, rows.get(k).ctl.get()]));
     let bad = false;
     for (const k of keys) {
       const r = rows.get(k);
-      const out = toBody(r.spec, r.ctl.get());
+      const out = toBody(r.spec, sent[k]);
       if (out.error) {
         r.problem.textContent = out.error;
         bad = true;
@@ -467,12 +470,19 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
     }
     busy = true;
     sync();
+    const adds = fields.some((f) => f.required);
+    const at = document.activeElement;
+    if (adds) body.inert = inner.inert = true;
     const res = await runOp(project, send, { host: result, ramify, model, place, view });
     busy = false;
+    if (adds) {
+      body.inert = inner.inert = false;
+      if (!res && at && (body.contains(at) || inner.contains(at))) at.focus();
+    }
     if (res) {
       // what was sent is now the server's value: the form is clean until the re-read says otherwise
-      for (const k of keys) server[k] = rows.get(k).ctl.get();
-      if (onSaved) await onSaved(res);
+      for (const k of keys) server[k] = sent[k];
+      if (onSaved) await onSaved(res, sent);
     }
     sync();
   }

@@ -859,9 +859,9 @@ class RunManager:
             log.exception("local start %s failed", project)
             raise RunError(500, START_FAILED)
 
-    def still_prepare(self, project: str, entry) -> dict:
+    def still_prepare(self, project: str, entry, mark=None) -> dict:
         try:
-            return self._still_prepare(project, entry)
+            return self._still_prepare(project, entry, mark)
         except RunError:
             raise
         except Exception:
@@ -2103,7 +2103,8 @@ class RunManager:
                 run = self._launch_tool(pdir, m, "h3_run.py", [str(q["dir"]), *self._local_args(), "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
-    def _still_prepare(self, project: str, entry) -> dict:
+    def _still_prepare(self, project: str, entry, mark) -> dict:
+        """mark: what the card showed (looks.mark). One press is enough only for that; anything else is shown first."""
         pdir = self._gate_tool(project, STILL_IN_PANEL)
         if not isinstance(entry, str) or not re.fullmatch(r"r\d{1,9}", entry):
             raise RunError(409, "that is not a library entry")
@@ -2135,8 +2136,8 @@ class RunManager:
             self._still_quotes[pdir.name] = q
         return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": entry, **facts,
                 "comfy": next((x[len("comfyui: "):] for x in clean if x.startswith("comfyui: ")), None),
-                **writes_fields(pdir, text, "picture"), "problems": warns,
-                "one_press": not warns and took is not None and took <= ONE_PRESS_S,
+                **writes_fields(pdir, text, "picture"), "problems": warns, "changed": mark is not None and mark != facts["mark"],
+                "one_press": mark == facts["mark"] and not warns and took is not None and took <= ONE_PRESS_S,
                 "time": self.time_said("still", size, self.still_kind())}
 
     def _still_start(self, project: str, quote, confirm) -> dict:

@@ -38,7 +38,7 @@ const KIND = {
   },
   still: {
     title: "Make this picture on this PC",
-    prepare: (p, it) => api.stillPrepare(p, { id: it.item }),
+    prepare: (p, it) => api.stillPrepare(p, { id: it.item, mark: it.mark }),
     start: (p, q) => api.stillStart(p, { quote: q.quote, confirm: q.entry }),
     stop: (p, it) => api.stillStop(p, { id: it.item }),
     mine: (run, it) => run.key === `library:${it.item}`,
@@ -157,7 +157,7 @@ function quoteView(kind, q) {
     const s = q.settings || {};
     return [
       facts([
-        ["Picture", q.about || q.entry],
+        ["Picture", [q.about || q.entry, q.changed ? h("div", { class: "amber" }, "Its words or look changed since the page was read. This is what they are now.") : null]],
         ["Cost", "none: it is made on this PC"],
         timeRow(q.time),
         ["Look", lookWords(q.look || {})],
@@ -266,7 +266,7 @@ export function runPanel(ctx, it) {
         toolLines(own));
     }
     const filled = it.kind === "still" && S.phase === "ended" && S.run && S.run.state === "done"; // one entry, one picture
-    if ((S.phase === "idle" || S.phase === "ended" || S.phase === "refused") && !filled) {
+    if ((S.phase === "idle" || S.phase === "ended" || S.phase === "refused") && !filled && !S.opening) {
       const prep = button(S.phase === "idle" ? "Prepare" : "Prepare again", { kind: "primary small", onClick: () => prepare() });
       prep.dataset.rn = "prepare";
       add(body,
@@ -274,7 +274,7 @@ export function runPanel(ctx, it) {
         h("div", { class: "row" }, prep));
       if (S.error) refusal(body, S.error);
     }
-    if (S.phase === "preparing") add(body, h("div", { class: "muted small" }, spinner(), " Preparing..."));
+    if (S.phase === "preparing" || S.opening) add(body, h("div", { class: "muted small" }, spinner(), " Preparing..."));
     if ((S.phase === "ready" || S.phase === "starting") && S.quote) {
       const q = S.quote;
       add(body, quoteView(it.kind, q));
@@ -338,7 +338,8 @@ export function runPanel(ctx, it) {
         button("Cancel", { kind: "ghost small", onClick: () => { S.quote = null; S.typed = ""; S.phase = "idle"; S.error = null; paint(); } })));
   }
 
-  async function prepare() {
+  /** `press`: the press that opened the panel, which starts it too when nothing stands first; no later press does. */
+  async function prepare(press = false) {
     if (S.phase === "preparing" || S.phase === "starting" || S.phase === "running") return;
     S.phase = "preparing";
     S.error = null;
@@ -353,7 +354,7 @@ export function runPanel(ctx, it) {
       S.phase = "refused";
     }
     if (alive()) paint();
-    if (it.press && S.phase === "ready" && S.quote.one_press && el.isConnected) await start(); // closed meanwhile: nothing starts
+    if (press && S.phase === "ready" && S.quote.one_press && el.isConnected) await start(); // closed meanwhile: nothing starts
   }
 
   async function start() {
@@ -414,12 +415,14 @@ export function runPanel(ctx, it) {
     if (S.phase === "running" || busy) S.timer = setTimeout(poll, POLL_MS);
   }
 
+  S.opening = !!it.press; // no "Prepare" to press meanwhile
   paint();
   // what this item's last run did, and whether a run of this kind is going now; read once on opening
   Promise.resolve().then(async () => {
     try { S.model = await api.model(project); } catch { S.model = null; }
     await poll();
-    if (it.press && S.phase !== "running" && el.isConnected) prepare();
+    S.opening = false;
+    if (it.press && S.phase !== "running" && el.isConnected) prepare(true);
   });
   return { el, stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
 }

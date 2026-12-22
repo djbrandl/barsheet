@@ -630,6 +630,11 @@ def library_of(data) -> list[dict]:
     return data.get("library") or []
 
 
+def links(entry: dict, key: str) -> list[str]:
+    """The cast, locations or scenes a library entry names; none for a value written by hand that is no list of names."""
+    return [x for x in entry[key] if isinstance(x, str)] if isinstance(entry.get(key), list) else []
+
+
 def find_ref(data, rid: str) -> dict:
     hit = next((x for x in library_of(data) if x["id"] == rid), None)
     if hit is None:
@@ -1884,9 +1889,9 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                         needs.append(_need(f"motion:{jb['id']}", "motion", "the chain's panels", segs, None, None,
                                            f"{len(segs)} panel(s)"))
                 for x in library_of(data):
-                    if x.get("wanted") and (sid in (x.get("scenes") or [])
-                                            or set(x.get("cast") or []) & set(sh.get("cast") or [])
-                                            or (loc and loc in (x.get("locations") or []))):
+                    if x.get("wanted") and (sid in links(x, "scenes")
+                                            or set(links(x, "cast")) & set(sh.get("cast") or [])
+                                            or (loc and loc in links(x, "locations"))):
                         needs.append(_need(f"wanted:{x['id']}", "wanted", x.get("about") or x["id"], False,
                                            state_of(x), "picture" if x.get("kind") == "image" else None,
                                            f"wanted {x.get('kind')}" + (f", route {x['route']}" if x.get("route") else "")))
@@ -2365,7 +2370,7 @@ def bible_users(data, field: str, name: str) -> list[str]:
             hits += [f"line {sc['id']}/{ln['id']}" for ln in sc.get("lines") or [] if ln.get("who") == name]
             hits += [f"the continuity of {sc['id']}"] if name in continuity.view(sc)["cast"] else []
     key = "cast" if field == "cast" else "locations"
-    hits += [f"library {x['id']}" for x in library_of(data) if name in (x.get(key) or [])]
+    hits += [f"library {x['id']}" for x in library_of(data) if name in links(x, key)]
     hits += [f"lock {k['id']}" for k in data.get("locks") or []
              if k.get("owner") == name and LOCK_OWNER.get(k.get("kind")) in (("cast", "any") if field == "cast"
                                                                              else ("place", "any"))]
@@ -2718,7 +2723,7 @@ def _remove_scene(L: Ledger, sc: dict):
     held += [f"flag(s) {', '.join(flagged)}"] if flagged else []
     if PANEL_MARK in os.environ and sc.get("continuity"):  # a turn may not rewrite it by removing the scene (E14)
         held.append("continuity")
-    users = [f"library {x['id']}" for x in library_of(L.data) if sc["id"] in (x.get("scenes") or [])]
+    users = [f"library {x['id']}" for x in library_of(L.data) if sc["id"] in links(x, "scenes")]
     if held or users:
         raise refusal(f"Scene {sc['id']} holds {', '.join(held + users)}; only an empty scene is removed (retire its "
                       f"versions instead).", f"fp art {L.cli} {sc['id']} KIND retire vN --note ...")
@@ -5216,13 +5221,20 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
     if prompt is not None:
         entry["prompt"] = prompt or None
         changed.append("prompt")
+    if a.fields_of is not None and a.fields is None:
+        raise refusal("The mark of a prompt goes with its nine fields.", "--fields JSON --fields-of MARK")
     if a.fields is not None:
         if prompt is not None:
             raise refusal("Give the prompt as one text or as its nine fields, not both.")
-        entry["prompt_fields"] = prompt_fields(L.data, entry, a.fields)
-        entry["prompt"] = krea_prompt.join(entry["prompt_fields"]) or None
-        if entry["prompt"] is None:
-            entry.pop("prompt_fields")
+        if a.fields_of is not None and a.fields_of != krea_prompt.text_mark(krea_prompt.words_of(entry)):
+            raise refusal(f"The prompt of {entry['id']} was changed after it was split into these fields, so they were not saved. "
+                          "Open the prompt again to work from the new one.")
+        fields = prompt_fields(L.data, entry, a.fields)
+        if not krea_prompt.words_of(entry).strip() or fields != krea_prompt.text_of(krea_prompt.fields_of(entry)[0]):
+            entry["prompt"] = krea_prompt.join(fields) or None  # fields as they were split change no word of the prompt
+        entry.pop("prompt_fields", None)
+        if entry["prompt"] and krea_prompt.join(fields) == entry["prompt"]:
+            entry["prompt_fields"] = fields
         if len(entry["prompt"] or "") > PROMPT_MAX:
             raise refusal(f"The nine fields together are too long: keep the prompt under {PROMPT_MAX} characters.")
         changed.append("prompt")
@@ -5247,7 +5259,7 @@ def krea_fields(data, entry: dict) -> tuple[dict, bool]:
     no prompt what the world has written about what it shows."""
     if krea_prompt.words_of(entry).strip():
         return krea_prompt.fields_of(entry)
-    bible, named = data["bible"], entry.get("scenes") if isinstance(entry.get("scenes"), list) else []
+    bible, named = data["bible"], links(entry, "scenes")
     return krea_prompt.prefill(entry, bible.get("cast") or {}, bible.get("locations") or {}, data.get("locks") or [],
                                [{**continuity.view(sc), "places": continuity.places(sc)} for sc in data["scenes"] if sc["id"] in named]), False
 
@@ -5270,7 +5282,7 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
             out.append((what, f, at))
 
     for kind, key, what in (("cast", "cast", "sheet"), ("locations", "locations", "plate")):
-        for name in entry.get(key) or []:
+        for name in links(entry, key):
             one, at = (bible.get(kind) or {}).get(name) or {}, words.find(str(name).lower())
             at = at if at >= 0 else len(words)
             put(f"{name}'s {what}", one.get(what), at)
@@ -5301,28 +5313,40 @@ def prepare_by_hand(L: Ledger, entry: dict) -> tuple[Path, dict]:
 
 
 def lay_out(L: Ledger, entry: dict, folder: Path, prompt: str) -> dict:
+    """The list goes first, marked unfinished, and again when all is there: a copy that fails halfway is on it, so the next
+    press takes it away."""
+    if os.path.normcase(folder.resolve()) != os.path.normcase(L.dir.resolve() / HAND_DIR / entry["id"]):
+        raise refusal(f"The folder {HAND_DIR}/{entry['id']} leads to another place on this PC, so nothing was put there. "
+                      "Take that link away and press again.")
     folder.mkdir(parents=True, exist_ok=True)
-    for x in hand_list(L, entry["id"]).get("references", []):
+    for x in hand_list(L, entry["id"], unfinished=True).get("references", []):
         if re.match(r"\d\d_", Path(x["copy"]).name):  # only a copy this made
             (folder / Path(x["copy"]).name).unlink(missing_ok=True)
-    refs = []
+    refs, files = [], []
     for n, (what, f) in enumerate(hand_references(L, entry), 1):
         copy_name = f"{n:02d}_{re.sub(r'[^A-Za-z0-9-]+', '_', what.replace(chr(39) + 's', '')).strip('_')}{f.suffix.lower()}"
-        shutil.copyfile(f, folder / copy_name)
         refs.append({"what": what, "path": store_path(L, f), "copy": copy_name})
-    (folder / "prompt.txt").write_text(prompt + "\n", encoding="utf-8")
+        files.append(f)
     done = {"date": now(), "route": entry["route"], "prompt": prompt, "references": refs}
-    (folder / HAND_LIST).write_text(json.dumps(done, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write = lambda x: (folder / HAND_LIST).write_text(json.dumps(x, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")  # noqa: E731
+    write({**done, "unfinished": True})
+    for f, x in zip(files, refs):
+        shutil.copyfile(f, folder / x["copy"])
+    (folder / "prompt.txt").write_text(prompt + "\n", encoding="utf-8")
+    write(done)
     return done
 
 
-def hand_list(L: Ledger, rid: str) -> dict:
-    """What was last prepared for a picture made by hand; {} when nothing was, or it does not read."""
+def hand_list(L: Ledger, rid: str, unfinished: bool = False) -> dict:
+    """What was last prepared for a picture made by hand; {} when nothing was, or it does not read. One that was not
+    finished counts only when asked for."""
     try:
         x = json.loads((L.dir / HAND_DIR / rid / HAND_LIST).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(x, dict) or not isinstance(x.get("prompt"), str) or not isinstance(x.get("references"), list):
+        return {}
+    if x.get("unfinished") and not unfinished:
         return {}
     x["references"] = [y for y in x["references"] if isinstance(y, dict) and all(isinstance(y.get(k), str) for k in ("what", "path", "copy"))]
     return x
@@ -5417,7 +5441,9 @@ def want_after(L: Ledger, a, src: dict) -> dict:
              "locations": [], "scenes": [], "state": "draft", "date": now(),
              "route": looks.ROUTE if made else src.get("route"), "like": looks.like_of(src)}
     if a.op == "another":
-        entry.update({"about": src.get("about") or f"another like {src['id']}", "prompt": made.get("prompt") or src.get("prompt"),
+        hand = looks.as_dict(src.get("made_with"))  # what was laid out for one made by hand
+        entry.update({"about": src.get("about") or f"another like {src['id']}",
+                      "prompt": made.get("prompt") or (hand.get("by") == "hand" and hand.get("prompt")) or src.get("prompt"),
                       **{k: list(src.get(k) or []) for k in ("cast", "locations", "scenes")},
                       **{k: copy.deepcopy(src[k]) for k in real_designs.FIELDS if src.get(k)}})
         if entry["prompt"] and krea_prompt.fields_of({**src, "prompt": entry["prompt"]})[1]:
@@ -5433,6 +5459,11 @@ def want_after(L: Ledger, a, src: dict) -> dict:
     return entry
 
 
+def changed_since(entry: dict, prompt: str) -> dict:
+    """{"changed": True} for made_with when the entry's prompt is no longer the one its picture was made from."""
+    return {} if krea_prompt.words_of(entry).strip() == prompt.strip() else {"changed": True}
+
+
 def record_still(proj: Path, rid: str, file: Path, made: dict) -> str:
     """Runner hook: the picture a local render made fills its wanted entry, with what made it. Never raises: the picture
     is on disk; the returned line says what happened."""
@@ -5446,9 +5477,11 @@ def record_still(proj: Path, rid: str, file: Path, made: dict) -> str:
             stored = library_file(L, L.data["library"], entry, Path(file))
             entry.pop("wanted")
             entry.pop("look", None)  # chosen for the making; made_with says which it was
-            entry["made_with"] = made
+            entry["made_with"] = {**made, **changed_since(entry, made["prompt"])}
             L.save(f"library {rid} filled by a local render: {stored}, seed {made['recipe']['sampler']['seed']}")
-            return f"ledger: library {rid} registered (draft): {stored}"
+            return f"ledger: library {rid} registered (draft): {stored}" + (
+                "; its prompt was changed while it was made, and what made it names the one that was sent"
+                if entry["made_with"].get("changed") else "")
     except (UserError, LedgerError, OSError) as e:
         return f"ledger: {str(e).splitlines()[0]}; the picture is not registered"
 
@@ -5548,10 +5581,12 @@ def cmd_ref(a):
         used = hand_list(L, entry["id"]) if entry.get("route") in HAND_ROUTES else {}
         if used:  # the desk knows what it laid out, not what was sent
             entry["made_with"] = {"by": "hand", "date": now(), "route": used.get("route"), "prompt": used["prompt"],
-                                  "references": [x["path"] for x in used["references"]], "prepared": used.get("date")}
+                                  "references": [x["path"] for x in used["references"]], "prepared": used.get("date"), **changed_since(entry, used["prompt"])}
         changed = ref_fields(L, a, entry)
         L.save(f"library {entry['id']} filled: {entry['kind']} {stored}" + (f"; {', '.join(changed)}" if changed else ""))
         print(f"library {entry['id']} filled: {ref_cell(entry)}")
+        if used and entry["made_with"].get("changed"):
+            print("The prompt was changed after it was laid out; what made it names the one that was laid out.")
         return 0
     if a.op in ("check", "prepare") and any(getattr(a, k) is not None for k in REF_FIELD_FLAGS):
         raise refusal(f"To {a.op} a picture takes only its id; change its fields first.", f"fp ref {L.cli} set {entry['id']} ...")
@@ -6134,7 +6169,7 @@ def _fork_film(L: Ledger, a, film: dict) -> int:
         for old, jid in jids.items():
             _copy_job_json(L, old, jid, copied.setdefault(f"jobs/{jid}", {}), made)
         for x in library_of(data):  # a picture kept for a scene is kept for its copy too
-            named = [sids[s] for s in x.get("scenes") or [] if s in sids]
+            named = [sids[s] for s in links(x, "scenes") if s in sids]
             if named:
                 x["scenes"] = [*x["scenes"], *named]
         films.append(new)
@@ -6183,7 +6218,7 @@ def _remove_variant(L: Ledger, film: dict) -> int:
     if flags:
         data["flags"] = [x for x in data["flags"] if x["id"] not in flags]
     for x in library_of(data):
-        if sids & set(x.get("scenes") or []):
+        if sids & set(links(x, "scenes")):
             x["scenes"] = [s for s in x["scenes"] if s not in sids]
     there = ledger_problems(L, L.data)
     new = [said for key, said in ledger_problems(L, data).items() if key not in there]
@@ -7077,8 +7112,8 @@ def cmd_board(a):
     out += ["", "## Library", ""]
     out += md_table(["id", "kind", "path", "tags", "about", "cast", "locations", "scenes"],
                     [[x["id"], x.get("kind"), x.get("path"), ", ".join(x.get("tags") or []), x.get("about"),
-                      ", ".join(x.get("cast") or []), ", ".join(x.get("locations") or []),
-                      ", ".join(x.get("scenes") or [])] for x in library_of(data)]) \
+                      ", ".join(links(x, "cast")), ", ".join(links(x, "locations")),
+                      ", ".join(links(x, "scenes"))] for x in library_of(data)]) \
         if library_of(data) else ["(no library entries)"]
     learned = data.get("learnings") or []
     out += ["", "## Learnings", ""]
@@ -7313,6 +7348,8 @@ def build_parser() -> Parser:
     s.add_argument("target", nargs="?", help="add: the file | set, remove, state, fill, another, same-look, check, prepare: the library id rNNN")
     s.add_argument("--fields", help="a Krea 2 prompt as its nine fields, JSON {name: words}; those not named stay: "
                                     + ", ".join(krea_prompt.FIELDS))
+    s.add_argument("--fields-of", metavar="MARK", help="with --fields: the mark of the prompt they were split from; "
+                                                       "refused when it is another one now")
     s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)} | fill: the file")
     for flag in ("--tags", "--about", "--cast", "--location", "--scene", "--surface", "--prompt", "--prompt-file",
                  "--evidence", "--note"):

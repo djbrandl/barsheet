@@ -27,10 +27,12 @@ import argparse
 import http.client
 import json
 import os
+import re
 import secrets
 import sys
 import time
 import urllib.error
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -45,6 +47,7 @@ EXIT_STOPPED = 6
 POLL_S = 1.0
 CLOSED_S = 10  # nothing has taken a connection for this long: ComfyUI is closed (a busy one takes it and answers late)
 LOST_POLLS = 3  # it answers and has the job neither in its queue nor in its history
+MUTE_S = 60  # it answers with errors, and its queue does not show the job
 STOP_WAIT_S = 60  # how long a stopped job may take to leave: it ends at its next step
 
 
@@ -119,45 +122,69 @@ def in_queue(q, pid: str) -> str | None:
     return None
 
 
-def cancel(c, pid: str) -> None:
-    """Take this job out of ComfyUI and leave any other alone: out of the queue while it waits, stopped while it runs."""
-    where = in_queue(c._get("/queue"), pid)
+def cancel(c, q, pid: str, told: set) -> None:
+    """Take this job out of ComfyUI and leave any other alone: out of the queue while it waits, stopped while it runs. Each is
+    asked once (`told`); called on every round, so a job that began just as it was taken out of the queue is stopped too."""
+    where = in_queue(q, pid)
+    if where is None or where in told:
+        return
     if where == "pending":
         c._post("/queue", {"delete": [pid]})
-    elif where == "running":
+    else:
         c._post("/interrupt", {"prompt_id": pid})
+    told.add(where)
+
+
+def send(c, nodes: dict) -> str:
+    """Queue the graph and give the job's id. The id is ours and goes with it, so when ComfyUI's answer is lost follow() can
+    still look whether it has the job. Raises when it was not taken."""
+    pid = str(uuid.uuid4())
+    try:
+        got = c._post("/prompt", {"prompt": nodes, "client_id": getattr(c, "client_id", "barsheet"), "prompt_id": pid})
+    except (OSError, http.client.HTTPException, ValueError, RuntimeError) as e:
+        code = getattr(e, "code", None) or next((int(m[1]) for m in [re.search(r"-> (\d{3}):", str(e))] if m), None)
+        if (code and code < 500) or isinstance(getattr(e, "reason", e), ConnectionRefusedError):
+            raise
+        print(f"ComfyUI's answer to the job was lost: {type(e).__name__} {one_line(e)[:300]}; looking for the job {pid}")
+        return pid
+    if not isinstance(got, dict) or "error" in got or not isinstance(got.get("prompt_id"), str):
+        raise RuntimeError(f"ComfyUI did not take the job: {one_line(json.dumps(got))[:3000]}")
+    return got["prompt_id"]  # its own, from a ComfyUI that does not take ours
 
 
 def follow(c, pid: str, stop: Path | None) -> tuple[dict | None, str | None, str | None]:
     """Wait for this one job: (ComfyUI's record of it, None, None), else (None, failed | stopped, why). The workspace
     client's own wait is not used: it takes a closed ComfyUI for a busy one, and at its time limit it stops whatever is
     running there."""
-    refused_at = asked = None
-    sent, lost = False, 0
+    refused_at = mute_at = asked = None
+    told, lost = set(), 0
     while True:
         if stop and asked is None and stop.exists():
             asked = time.monotonic()
+        held = None
         try:
-            if asked and not sent:
-                cancel(c, pid)
-                sent = True
             q = c._get("/queue")
+            held = in_queue(q, pid)
+            if asked:
+                cancel(c, q, pid, told)
             hist = c._get(f"/history/{pid}")  # after the queue: a job that just ended is in one of the two
-            refused_at = None
+            refused_at = mute_at = None
             if isinstance(hist, dict) and isinstance(hist.get(pid), dict):
                 return (None, "stopped", "The picture was stopped") if asked else (hist[pid], None, None)
-            lost = 0 if in_queue(q, pid) else lost + 1
+            lost = 0 if held else lost + 1
             if lost >= LOST_POLLS:
                 return (None, "stopped", "The picture was stopped") if asked else (
                     None, "failed", "ComfyUI no longer has this job: it was restarted, or the job was taken out there")
         except (OSError, http.client.HTTPException, ValueError, RuntimeError) as e:
             if isinstance(getattr(e, "reason", e), TimeoutError):  # it holds the connection and is busy
-                refused_at = None
+                refused_at = mute_at = None
             elif isinstance(e, (urllib.error.HTTPError, ValueError, RuntimeError)):  # it answers, but not about this job
-                refused_at, lost = None, lost + 1
-                if lost >= LOST_POLLS and not asked:
+                refused_at, lost = None, 0
+                mute_at = None if held else mute_at or time.monotonic()  # while its queue holds the job, it is being made
+                if mute_at and time.monotonic() - mute_at >= MUTE_S and not asked:
                     return None, "failed", "ComfyUI does not answer about this job any more"
             else:
+                mute_at = None
                 refused_at = refused_at or time.monotonic()
                 if time.monotonic() - refused_at >= CLOSED_S:
                     return None, "stopped" if asked else "failed", "ComfyUI was closed while it made the picture"
@@ -191,7 +218,7 @@ def render(url: str, recipe: dict, stem: str, dest: Path, stop: Path | None = No
         why = not_free(url, comfy_state(url))  # again: the checks above took a while
         if why:
             return "refused", why
-        entry, state, why = follow(c, c.queue(nodes), stop)
+        entry, state, why = follow(c, send(c, nodes), stop)
         if entry is None:
             return state, why
         said = entry.get("status") if isinstance(entry.get("status"), dict) else {}
@@ -255,7 +282,7 @@ def run(argv=None) -> int:
     print("facts: " + json.dumps({"id": rid, "about": entry.get("about"), "seed": seed,
                                   "prompt": recipe["prompts"]["positive"], "negative": recipe["prompts"]["negative"],
                                   "look": {k: look[k] for k in ("id", "title", "source", "of")},
-                                  "settings": looks.facts(recipe), "check": fp.krea_check(L.data, entry)}))
+                                  "settings": looks.facts(recipe), "mark": looks.mark(look, prompt), "check": fp.krea_check(L.data, entry)}))
     print(state_line(a.comfy, st))
     print(f"writes: {fp.posix(out)}, which fills library {rid}; ComfyUI keeps its own copy in its output folder")
     for b in blocked:

@@ -491,7 +491,7 @@ export function openKreaPrompt(ctx, e) {
       const boxes = new Map();
       const hints = new Map();
       let base = {};
-      let kept = false;
+      let kept = !!e.write.kept;
       const control = (onInput) => {
         const el = h("div", { class: "fm-nine" });
         const now = () => ({ words: Object.fromEntries([...boxes].map(([k, b]) => [k, b.value])), kept: true });
@@ -502,23 +502,24 @@ export function openKreaPrompt(ctx, e) {
           hints.set(k, h("span", {}));
           el.appendChild(field(label, box, hints.get(k)));
         }
-        return { el, get: now, set: (v) => { base = v.words; kept = v.kept; for (const [k, b] of boxes) b.value = v.words[k] || ""; }, focus: () => boxes.values().next().value.focus() };
+        return { el, get: now, set: (v) => { base = v.words; for (const [k, b] of boxes) b.value = v.words[k] || ""; }, focus: () => boxes.values().next().value.focus() };
       };
       const send = (v) => {
         const said = Object.fromEntries(Object.entries(v.words).filter(([k, x]) => !kept || x !== (base[k] || ""))); // only what changed: another's edit of the rest stays
         return Object.keys(said).length ? { value: said } : { value: v.words };
       };
       const form = fieldForm({
-        project: ctx.project, op: "ref.set", fixed: { id: e.id }, model: data.model, saveLabel: "Save the prompt",
+        project: ctx.project, op: "ref.set", model: data.model, saveLabel: "Save the prompt",
+        fixed: { id: e.id, get of() { return kept ? undefined : e.write.of; } }, // the prompt they were split from: refused when it is another one by now
         fields: [{ key: "fields", label: "Nine fields, sent as one prompt in this order", kind: "own", control, send }],
-        values: { fields: { words: Object.fromEntries(vocab(data, "krea_fields").map(([k]) => [k, e.write.fields[k] || ""])), kept: !!e.write.kept } },
+        values: { fields: { words: Object.fromEntries(vocab(data, "krea_fields").map(([k]) => [k, e.write.fields[k] || ""])), kept: !!(e.write.kept || e.prompt) } }, // a prefill can be saved as it is; a split alone changes nothing
         view: (project, res, model) => {
           const own = arr(res.affected).filter((x) => x && x.item === `library:${e.id}`);
           return h("div", { class: "fm-result", attrs: { role: "status" } }, h("div", { class: "fm-sub" }, "Saved."),
             Array.isArray(res.check) && res.change && arr(res.change.fields).some((f) => f.field === "prompt" && !f.after) ? null : checkRows(res.check),
             own.length ? affectedList(project, own, model, "What no longer agrees") : null);
         },
-        onSaved: async () => { base = Object.fromEntries([...boxes].map(([k, b]) => [k, b.value])); kept = true; await again(); },
+        onSaved: async (res, sent) => { base = sent.fields.words; kept = true; await again(); },
       });
       api.kreaGuide().then((g) => {
         guide.textContent = g.there ? "Under each field: what the Krea guide says goes in it."

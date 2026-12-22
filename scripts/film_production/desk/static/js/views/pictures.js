@@ -64,7 +64,7 @@ export function madeBlock(ctx, e, { href, model }) {
     const show = () => { if (item) ctx.navigate(href("assets", item)); };
     if (!item || !here) return show();
     const from = location.hash; // the press makes it too; closed, the page goes to it, unless they went elsewhere
-    openRun(ctx, { kind: "still", item: item.replace("library:", ""), press: true, label: e.about || "", closed: () => { if (location.hash === from) show(); } });
+    openRun(ctx, { kind: "still", item: item.replace("library:", ""), mark: m.mark, press: true, label: e.about || "", closed: () => { if (location.hash === from) show(); } });
   };
   const rows = [
     ["prompt", promptView(m.prompt)],
@@ -78,6 +78,7 @@ export function madeBlock(ctx, e, { href, model }) {
     m.by_run ? ["ComfyUI", m.graph && e.file && e.file.url
       ? [h("a", { href: e.file.url, download: e.file.name }, "The file"), " holds its graph: drop it on ComfyUI's canvas to open it."]
       : "the file holds no graph, so ComfyUI cannot open it as a workflow"] : null,
+    m.changed ? ["note", m.by_hand ? "The prompt was changed after it was laid out. This is the one that was laid out." : "The prompt was changed while the picture was made. This is the one it was made with."] : null,
     e.surface ? ["made on", e.surface] : null,
     e.uses === null || e.uses === undefined ? null : ["generations", String(e.uses)],
     e.like ? ["asked for", h("a", { href: href("assets", `library:${e.like}`) }, `after ${e.like}`)] : null,
@@ -144,7 +145,7 @@ export function makeBlock(ctx, e, { href, looks, model }) {
   }
   return add(host, h("div", { class: "row wrap" }, button("Make it on this PC", {
     small: true, kind: "small primary", disabled: !e.prompt, title: e.prompt ? "Starts at once when nothing would be lost and pictures like it took under a minute; else it shows what would run first" : "It has no prompt yet",
-    onClick: () => openRun(ctx, { kind: "still", item: e.id, press: true, label: e.about || e.id }),
+    onClick: () => openRun(ctx, { kind: "still", item: e.id, mark: e.mark, press: true, label: e.about || e.id }),
   })));
 }
 

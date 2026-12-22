@@ -3412,7 +3412,8 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
              ("review/start", {"quote": "q2"}, 202, ("review_start", ("beta", "q2"))),
              ("voice/prepare", {"scene": "s01", "lines": ["l01"]}, 200, ("voice_prepare", ("beta", "s01", ["l01"]))),
              ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))),
-             ("still/prepare", {"id": "r001"}, 200, ("still_prepare", ("beta", "r001"))),
+             ("still/prepare", {"id": "r001"}, 200, ("still_prepare", ("beta", "r001", None))),
+             ("still/prepare", {"id": "r001", "mark": "ab"}, 200, ("still_prepare", ("beta", "r001", "ab"))),
              ("still/start", {"quote": "q4", "confirm": "r001"}, 202, ("still_start", ("beta", "q4", "r001"))),
              ("still/stop", {"id": "r001"}, 202, ("still_stop", ("beta", "r001"))))
     for sub, body, code, call in cases:

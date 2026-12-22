@@ -73,8 +73,9 @@ GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by f
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, runner_check?} | local/start {quote, confirm} (202)   the local H3 render
-POST /api/projects/<p>/still/prepare {id} | still/start {quote, confirm: id} (202) | still/stop {id} (202)   one wanted
-                                    picture on ComfyUI (Krea 2); stop ends that job only
+POST /api/projects/<p>/still/prepare {id, mark?} | still/start {quote, confirm: id} (202) | still/stop {id} (202)   one
+                                    wanted picture on ComfyUI (Krea 2); stop ends that job only. mark: the assets read's, of
+                                    what the card showed; one_press only when it is still that, changed when it is not
 POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc} | review/start {quote} (202)   a Gemini review
 POST /api/projects/<p>/voice/prepare {scene, lines?} | voice/start {quote, confirm_chars} (202)   a voice run
 POST /api/voices/refresh            the voices list from the provider (the director's click); GET /api/voices
@@ -109,7 +110,8 @@ POST /api/projects/<p>/set         {op, ...args, ramify?} -> {ok, lines, rev, ch
                                     still has the sha1 `base`; text.remove {v: vN|older|all, expect: [vN]} drops
                                     versions and their files (the director's) when they are exactly the ones expected;
                                     its answer holds kept: [{v, path, reason}] when a file was not deleted; ref.set with
-                                    `fields` answers with check too: what the Krea guide misses in the prompt now
+                                    `fields` answers with check too: what the Krea guide misses in the prompt now; `of`, the
+                                    assets read's write.of, refuses fields split from a prompt that is another one now
 GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations, library, learnings, flags, reports, vocab
 GET  /api/projects/<p>/story        {story: {versions, current, text}, script: {...}}
 GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_error, written: {exists, stale}, prompt,
@@ -1454,7 +1456,7 @@ FIELD_OPS = {
                          (Arg("name", "name", required=True), *STATE_ARGS), lambda v, b, a: f"location:{v['name']}"),
     "ref.add": Op(("ref", P, "add", "{file}"), (Arg("file", "file", required=True, exts=REF_EXTS), *REF_FIELDS,
                                                 *REF_MADE, *REAL_FIELDS), _added_ref),
-    "ref.set": Op(("ref", P, "set", "{id}"), (JOB_ID, *REF_FIELDS, *REF_MADE, *REAL_FIELDS), lambda v, b, a: f"library:{v['id']}"),
+    "ref.set": Op(("ref", P, "set", "{id}"), (JOB_ID, *REF_FIELDS, _text("of", "--fields-of", 40), *REF_MADE, *REAL_FIELDS), lambda v, b, a: f"library:{v['id']}"),
     "ref.remove": Op(("ref", P, "remove", "{id}"), (JOB_ID,), lambda v, b, a: f"library:{v['id']}"),
     "ref.state": Op(("ref", P, "state", "{id}", "{state}"), (JOB_ID, *STATE_ARGS), lambda v, b, a: f"library:{v['id']}"),
     "ref.want": Op(("ref", P, "want"), (Arg("kind", "choice", "--kind", required=True, choices=tuple(fp.REF_KINDS)),
@@ -3644,8 +3646,8 @@ class App:
         look, write = fp.looks.resolve(data, x), None
         if x.get("route") == fp.looks.ROUTE:
             words, kept = fp.krea_fields(data, x)
-            write = {"fields": words, "kept": kept, "check": fp.krea_check(data, x) if fp.krea_prompt.words_of(x) else None}
-        return {"write": write, "look": x.get("look"),
+            write = {"fields": words, "kept": kept, "of": fp.krea_prompt.text_mark(fp.krea_prompt.words_of(x)), "check": fp.krea_check(data, x) if fp.krea_prompt.words_of(x) else None}
+        return {"write": write, "look": x.get("look"), "mark": fp.looks.mark(look, fp.krea_prompt.words_of(x)),
                 "look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"]),
                              "negative": fp.looks.negative_of(look["recipe"])},
                 "like": like, "like_look": isinstance(fp.looks.as_dict(x.get("like")).get("recipe"), dict)}
@@ -3864,7 +3866,7 @@ class App:
         return self.paid.local_start(name, body.get("quote"), body.get("confirm"))
 
     def still_prepare(self, name: str, body: dict) -> dict:
-        return self.paid.still_prepare(name, body.get("id"))
+        return self.paid.still_prepare(name, body.get("id"), body.get("mark"))
 
     def still_start(self, name: str, body: dict) -> dict:
         return self.paid.still_start(name, body.get("quote"), body.get("confirm"))
