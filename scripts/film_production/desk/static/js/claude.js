@@ -798,11 +798,14 @@ export function mountPanel(el, shell) {
     const r = runningT(t.project);
     if (goingNext(t.project)) return; // it stays in the box: the held one goes first
     // while a turn runs, what he typed is held; a full hold or a turn on its way out leaves it in the box
-    if (r && (!typed || r.stopping || !next.hold(t.project, { t, text: message, typed, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t) }))) return;
+    if (r && (!typed || r.stopping || !holdNext(t, message))) return;
     if (typed) box.value = "";
     t.draft = "";
     if (!r) await runTurn(t, message, t.mode, {}, { typed, ...asked(t) });
   }
+
+  /** Hold what he typed or pressed behind the running turn; false when a message is held already. */
+  const holdNext = (t, text) => next.hold(t.project, { t, text, typed: true, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t) });
 
   /** How a message of `t` is asked, as chosen now: the mode, the model and the page he looks at. */
   const asked = (t) => ({ mode: t.mode, model: modelSel.value, focus: t.project === project && !isPlat(t.project) ? focus : null });
@@ -1426,7 +1429,8 @@ export function mountPanel(el, shell) {
     box.setSelectionRange(text.length, text.length);
   }
 
-  /** Open a thread of the open project; select `mode`; prefill `text`, or send it with `send`. */
+  /** Open a thread of the open project; select `mode`; prefill `text`, or send it with `send`: while a turn runs it is
+   *  held as the next message, and with one held already it goes in the box. */
   function discuss(key, label, { mode, text, send: sendNow = false } = {}) {
     if (!project || typeof key !== "string" || !key) return;
     if (isPlat(project)) key = PLATFORM_KEY; // the platform has one thread
@@ -1440,9 +1444,10 @@ export function mountPanel(el, shell) {
     if (mode && MODES.some(([m]) => m === mode)) t.mode = mode;
     updateControls();
     if (typeof text === "string" && text) {
-      if (sendNow && claudeFound() && !t.running && !t.busy && !projectRunning(t.project) && !goingNext(t.project)) {
-        send(text);
-        return;
+      if (sendNow && claudeFound() && !t.busy && !goingNext(t.project)) {
+        const r = runningT(t.project);
+        if (!r) return void send(text);
+        if (!r.stopping && holdNext(t, text)) return;
       }
       putText(text);
       return;
