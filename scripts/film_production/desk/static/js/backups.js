@@ -51,7 +51,7 @@ export function backupBody(ctx) {
       arr(d.archives).map((a) => archiveRow(ctx, a)),
       h("h3", { class: "wd-sub" }, "Kept before a removal"),
       h("p", { class: "small muted wd-note" }, removed.length
-        ? "Before anything is removed, the ledger as it was is copied here, and any file the removal deletes. To put a removed thing back, use Revert in the world's Activity."
+        ? "Before anything is removed, the ledger as it was is copied here, and any file the removal deletes. To put a removed thing back, use Revert in the world's Activity. A removed version of an idea, script or song brief has no Revert yet: its file is in the copy, in the folder removed."
         : "Nothing has been removed since copies are made."),
       (all ? removed : removed.slice(0, SHOWN)).map(removedRow),
       removed.length > SHOWN && !all ? button(`Show all ${removed.length}`, { small: true, onClick: () => { all = true; paint(d); } }) : null);

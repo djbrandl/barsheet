@@ -17,6 +17,19 @@ export function routineButton(ctx, name, words) {
   return button(words, { small: true, title: `Runs the routine ${name} in the world conversation; Claude asks its first question before acting`, onClick: () => runRoutine(ctx, name) });
 }
 
+/**
+ * The primary button on an empty step: a first draft with one routine, for a film or scene `id`, without its question.
+ * A press while a turn runs is held as the world's next message; when one is held already it waits in the box.
+ */
+export function draftButton(ctx, name, id, words, small = true) {
+  return button(words, {
+    kind: "primary", small, title: "Claude writes a first draft without asking first; what it writes waits on you",
+    onClick: () => {
+      if (ctx && ctx.discuss) ctx.discuss("project", "The world's conversation", { mode: "do", text: `Draft the routine ${name} for ${id}.`, send: true });
+    },
+  });
+}
+
 /** The list of routines (title and its "Asks first" line); `choose(name)` is called with the one picked. */
 export function openRoutines(choose) {
   const body = h("div", { class: "rt" }, h("div", { class: "muted small" }, spinner(), " Reading the routines..."));
