@@ -137,6 +137,7 @@ function normalize(raw) {
   const bpm = num(d.bpm, 0);
   const sc = d.scene && typeof d.scene === "object" ? d.scene : {};
   const byStart = (a, b) => a.start - b.start || a.end - b.end;
+  const pieces = (list) => objs(list).map((p) => { const sp = spanOf(p); return sp && { job: str(p.job), ...sp, in: num(p.in_s), take: takeOf(p.take) }; }).filter(Boolean);
   return {
     scene: { id: str(sc.id), name: str(sc.name) },
     scenes: objs(d.scenes).map((s) => ({ id: str(s.id), name: str(s.name) })).filter((s) => s.id),
@@ -164,7 +165,10 @@ function normalize(raw) {
         id: str(j.id), ...sp, take: takeOf(j.take), newest: takeOf(j.newest),
         counts: { total: num(c.total), pending: num(c.pending), approved: num(c.approved), rejected: num(c.rejected) },
       };
-    }).filter(Boolean).sort(byStart),
+    }).filter(Boolean),
+    cut: pieces(d.cut),
+    newest: pieces(d.newest),
+    said: texts(d.said),
     audio: objs(d.audio).map((a) => ({
       id: str(a.id), kind: str(a.kind), label: str(a.label), at: num(a.at_s), in: Math.max(0, num(a.in_s)),
       gainDb: num(a.gain_db), mute: a.mute === true, file: a.file && typeof a.file === "object" ? a.file : null,
@@ -178,8 +182,8 @@ function normalize(raw) {
 // ----------------------------------------------------------------------------- segments
 /**
  * The picture for the chosen source as a sorted list covering [0, length] with no gaps and no overlaps:
- * {start, end, kind: "video" | "still" | "none", url, mediaAt, label}. A take's media time 0 sits at its job's start;
- * the guide and the animatic run on scene time. An earlier job wins an overlap.
+ * {start, end, kind: "video" | "still" | "none", url, mediaAt, label}. The takes come laid by the server, piece by piece
+ * in order, each with its place in its file; the guide and the animatic run on scene time.
  */
 function buildSegments(D, mode) {
   const L = D.length;
@@ -216,14 +220,13 @@ function buildSegments(D, mode) {
 
   let c = 0;
   if (fromTakes) {
-    for (const j of D.jobs) {
-      const take = mode === "cut" ? j.take : j.newest;
-      if (!take || !playable(take.file, "video")) continue;
-      const s = Math.max(j.start, c);
-      const e = Math.min(j.end, L);
+    for (const p of mode === "cut" ? D.cut : D.newest) {
+      if (!p.take || !playable(p.take.file, "video")) continue;
+      const s = Math.max(p.start, c);
+      const e = Math.min(p.end, L);
       if (e - s <= 1e-3) continue;
       fill(c, s);
-      push({ start: s, end: e, kind: "video", url: take.file.url, mediaAt: s - j.start, label: `take ${str(take.n) || "?"} of ${j.id}, ${verdictWords(take.verdict)}` });
+      push({ start: s, end: e, kind: "video", url: p.take.file.url, mediaAt: p.in + (s - p.start), label: `take ${str(p.take.n) || "?"} of ${p.job}, ${verdictWords(p.take.verdict)}` });
       c = e;
     }
   }
@@ -1092,10 +1095,9 @@ function renderHead(mine) {
       discussButton(mine.ctx, `timeline:${D.scene.id}`, `the timeline of ${D.scene.id}`),
       picker);
   });
-  patch(els.banner, JSON.stringify([D.shots.length > 0, D.length > 0]), () => {
-    if (!D.shots.length) return emptyState("This scene has no plan yet: the timeline starts from the plan's shots.");
-    return null;
-  });
+  patch(els.banner, JSON.stringify([D.shots.length > 0, D.length > 0, D.said]), () => (D.shots.length
+    ? D.said.map((x) => h("p", { class: "small muted" }, x))
+    : emptyState("This scene has no plan yet: the timeline starts from the plan's shots.")));
 }
 
 // ----------------------------------------------------------------------------- lanes
@@ -1221,13 +1223,13 @@ function rowsView(mine) {
 
   // takes
   rows.push(laneRow(h("span", {}, "Takes"), D.jobs.length
-    ? track(D.jobs.map((j) => {
+    ? track(D.jobs.map((j, i) => {
         const state = j.take ? "approved" : j.counts.pending > 0 ? "pending" : "none";
         const shown = j.take || j.newest;
         const counts = [`${j.counts.total} ${j.counts.total === 1 ? "take" : "takes"}`, j.counts.pending ? `${j.counts.pending} waiting` : null].filter(Boolean).join(", ");
         const hash = hashTo(mine.project, "shots", j.id);
         return h("button", {
-          class: `tl-block tl-take ${state}`, type: "button", style: place(j.start, j.end), dataset: { key: `job:${j.id}` },
+          class: `tl-block tl-take ${state}`, type: "button", style: place(j.start, j.end), dataset: { key: `job:${j.id}:${i}` },
           title: `${j.id}: ${shown ? `take ${str(shown.n) || "?"}, ${verdictWords(shown.verdict)}; ` : ""}${counts}`,
           on: { click: () => mine.ctx.navigate(hash) },
         },

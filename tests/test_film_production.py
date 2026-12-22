@@ -3809,3 +3809,65 @@ def test_a_script_is_older_than_an_idea_amended_after_it(capsys, proj, monkeypat
     ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story/story_v002.md", "2\n"))
     said = [x["text"] for x in fp.affected(fp.Ledger(str(proj)).load()) if x["item"] == "script"]
     assert said == ["the current script was registered before the current story"]  # no edit of the story: as it was
+
+
+# --------------------------------------------------------------------------- the film's picture, shot by shot
+def laid(shots, jobs, older=(), **k):
+    """lay_shots over a scene s01 of 3 s shots (or their ranges) and jobs {id: (shots, takes' verdicts[, grade])}."""
+    sc = {"id": "s01", "shots": [], "jobs": [
+        {"id": j, "shots": v[0].split(","), "grade": (v[2:] or ("draft",))[0],
+         "takes": [{"n": n, "verdict": x} for n, x in enumerate(v[1].split(","), 1) if x]} for j, v in jobs.items()]}
+    rows = lambda group: [{"id": f"s01_{n}", "range_s": r} for n, r in group]
+    return [(x["job"]["id"], x["take"] and x["take"]["n"], x["start_s"], x["end_s"], x["in_s"])
+            for x in fp.lay_shots(sc, rows(shots), rows(older), **k)]
+
+
+THREE = [("sh1", [0, 3]), ("sh2", [3, 6]), ("sh3", [6, 9])]
+ALL = "s01_sh1,s01_sh2,s01_sh3"
+
+
+def test_each_shot_is_carried_by_the_newest_job_with_a_picked_take_of_it():
+    assert laid(THREE, {"j1": (ALL, "approved")}) == [("j1", 1, 0, 9, 0)]                      # neighbours are one piece
+    assert laid(THREE, {"j1": (ALL, "approved"), "j2": ("s01_sh1", "approved")}) == [("j2", 1, 0, 3, 0), ("j1", 1, 3, 9, 3)]
+    assert laid(THREE, {"j1": (ALL, "approved"), "j2": ("s01_sh2", "rejected,approved")}) == [
+        ("j1", 1, 0, 3, 0), ("j2", 2, 3, 6, 0), ("j1", 1, 6, 9, 6)]                            # a job in the middle
+    assert laid(THREE, {"j2": ("s01_sh2", "approved"), "j1": (ALL, "approved")}) == [("j1", 1, 0, 9, 0)]
+    # the grade counts for nothing, a newer try without a picked take takes nothing away, a short id is the same shot
+    for grades in (("draft", "final"), ("final", "draft")):
+        assert laid(THREE, {"a": ("sh1", "approved", grades[0]), "b": ("s01_sh1", "approved", grades[1])}) == [("b", 1, 0, 3, 0)]
+    assert laid(THREE, {"a": ("s01_sh1", "approved"), "b": ("s01_sh1", "pending", "final"), "c": ("s01_sh1", "")}) == [("a", 1, 0, 3, 0)]
+    assert laid(THREE, {"a": ("s01_sh1", "pending")}) == []
+
+
+def test_pieces_across_a_gap_an_overlap_and_shots_the_plan_dropped():
+    gap = [("sh1", [0, 3]), ("sh3", [5, 9])]
+    assert laid(gap, {"j1": (ALL, "approved")}) == [("j1", 1, 0, 9, 0)]                        # no shot lies in the gap: the take runs on
+    assert laid(THREE, {"j1": ("s01_sh1,s01_sh3", "approved")}) == [("j1", 1, 0, 3, 0), ("j1", 1, 6, 9, 6)]  # sh2 is nobody's
+    over = [("sh1", [0, 4]), ("sh2", [3, 6])]
+    assert laid(over, {"a": ("s01_sh1", "approved"), "b": ("s01_sh2", "approved")}) == [("a", 1, 0, 4, 0), ("b", 1, 4, 6, 1)]
+    assert laid([("sh1", [0, 9]), ("sh2", [3, 6])], {"b": ("s01_sh2", "approved"), "a": ("s01_sh1", "approved")}) == [("a", 1, 0, 9, 0)]
+    # an older world: its approved job holds shots the plan no longer names; they show where no shot of the plan is carried
+    old = [("sh8", [0, 5])]
+    assert laid(THREE, {"o": ("s01_sh8", "approved"), "n": ("s01_sh1", "pending")}, old) == [("o", 1, 0, 5, 0)]
+    assert laid(THREE, {"o": ("s01_sh8", "approved,approved"), "n": ("s01_sh1", "approved")}, old) == [("n", 1, 0, 3, 0), ("o", 2, 3, 5, 3)]
+    assert laid([("sh1", None), ("sh2", [3]), ("sh3", [4, 4])], {"j1": (ALL, "approved")}) == []  # no times
+
+
+def test_status_and_next_stand_on_the_same_job_as_the_cut(capsys, proj):
+    """The reviewer's two worlds: a newer job for one shot of a longer one, and an older draft against a newer final."""
+    init(capsys, proj)
+    ok(capsys, "scene", proj, "add", "s01", "--name", "One")
+    for n, rng in (("sh010", (0, 3)), ("sh020", (3, 6))):
+        ok(capsys, "shot", proj, "s01", "add", n, "--range", *rng)
+    for jid, shots, grade in (("j1", "sh010,sh020", "draft"), ("j2", "sh010", "final"), ("j3", "sh010", "draft"), ("j4", "sh010", "final")):
+        ok(capsys, "job", proj, "s01", "add", jid, "--shots", shots, "--duration", "3", "--target", "seedance", "--grade", grade)
+        ok(capsys, "take", proj, jid, "add", touch(proj / f"jobs/{jid}/take_1.mp4", jid))
+        if jid != "j4":
+            ok(capsys, "take", proj, jid, "1", "approve")
+    sc = scene(proj)
+    assert [(x["job"]["id"], x["start_s"], x["end_s"], x["in_s"]) for x in fp.lay_shots(sc, sc["shots"])] == [("j3", 0, 3, 0), ("j1", 3, 6, 3)]
+    assert [jb["id"] for jb in fp.ladder_jobs(sc)] == ["j1", "j3"]
+    said = ok(capsys, "status", proj)
+    assert said.count("(its shots are carried by another job)") == 2
+    ok(capsys, "take", proj, "j3", "1", "reject")  # the next newest picked one takes its place
+    assert [jb["id"] for jb in fp.ladder_jobs(scene(proj))] == ["j1", "j2"]

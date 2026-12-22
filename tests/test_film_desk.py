@@ -4299,7 +4299,7 @@ def test_every_approved_take_is_in_the_edit_list_or_named_with_the_reason(desk, 
         "s01: take 2 of j_b: a newer job carries its shots.",
         "s01: take 1 of j_draft: a newer job carries its shots.",
         "s01: take 1 of j_noclip: a newer job carries its shots.",
-        "s01: take 1 of j_notime: the shots of its job have no times.",
+        "s01: take 1 of j_notime: its shots have no times, or other shots lie over them.",
         "s01: take 1 of j_gone: its file is not there.",
         "s01: take 1 of j_two: take 2 of the same job is newer and approved."}
     sc["jobs"] = [j for j in sc["jobs"] if j["id"] == "j_draft"]
@@ -4309,6 +4309,40 @@ def test_every_approved_take_is_in_the_edit_list_or_named_with_the_reason(desk, 
     status, out, _ = desk.get("/api/projects/beta/edit-list?film=f01")
     assert status == 400 and "None of this film's approved takes is on its cut" in out["error"]
     assert out["lines"] == ["s01: take 1 of j_draft: its file is not there."]
+
+
+def test_cut_the_edit_list_and_the_strip_hold_the_same_take_for_each_shot(desk, beta, monkeypatch, tmp_path):
+    """The reviewer's worlds: a newer job for a shot of a longer one, and an older approved draft beside a newer final."""
+    from test_review_run import FFPROBE
+    monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "ffprobe_stub.py", FFPROBE)))
+    led = json.loads((beta / "production.json").read_text(encoding="utf-8"))
+    sc = led["scenes"][0]
+    base = next(j for j in sc["jobs"] if j["id"] == "j_b")
+    ok_take = next(t for t in base["takes"] if t["verdict"] == "approved")
+
+    def read(*jobs):
+        sc["jobs"] = [{**json.loads(json.dumps(base)), "id": j, "shots": shots, "grade": grade, "takes": [
+            {**ok_take, "n": 1, "path": f"jobs/{j}/{touch(beta / f'jobs/{j}/take_1.mp4', b'video').name}", "request_id": j}]}
+            for j, shots, grade in jobs]
+        (beta / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+        t = desk.get("/api/projects/beta/timeline?scene=s01")[1]
+        out = desk.get("/api/projects/beta/edit-list?film=f01")[1]
+        strip = desk.get("/api/projects/beta?film=f01")[1]["scenes"][0]["laid"]
+        cut = [(x["job"], x["take"]["n"], x["start_s"], x["end_s"], x["in_s"]) for x in t["cut"]]
+        assert re.findall(r"^\* COMMENT: s01, take 1 of (\w+)$", out["text"], re.M) == [x[0] for x in cut]
+        assert [(x["job"], x["start_s"], x["end_s"]) for x in strip] == [(x[0], x[2], x[3]) for x in cut]
+        assert [(x["id"], x["start_s"]) for x in t["jobs"]] == [(x[0], x[2]) for x in cut]
+        return cut, t["said"], out
+
+    one, two = ["s01_sh010", "sh020"], ["s01_sh010"]
+    cut, said, out = read(("j_long", one, "draft"), ("j_new", two, "final"))
+    assert cut == [("j_new", 1, 0, 4, 0), ("j_long", 1, 4, 8, 4)] and out["left_out"] == []
+    assert said == ["sh010: take 1 of j_new is on the cut, the newest. Also approved: take 1 of j_long."]
+    assert "00:00:04:00 00:00:08:00 01:00:04:00 01:00:08:00" in out["text"]  # its place in its own file
+    cut, said, out = read(("z_draft", one, "draft"), ("a_final", one, "final"))
+    assert cut == [("a_final", 1, 0, 8, 0)] and out["left_out"] == ["s01: take 1 of z_draft: a newer job carries its shots."]
+    assert said == ["sh010, sh020: take 1 of a_final is on the cut, the newest. Also approved: take 1 of z_draft."]
+    assert read(("a_final", one, "final"))[1] == []
 
 
 def test_a_removal_from_the_page_is_kept_first(desk):

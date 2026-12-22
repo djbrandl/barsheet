@@ -192,7 +192,6 @@ export function layFilm(F) {
   for (const sc of arr(d.scenes)) {
     const bsc = bScenes.get(sc.id);
     const msc = mScenes.get(sc.id);
-    const shots = new Map(arr(msc && msc.shots).map((s) => [s.id, s]));
     const mJobs = new Map(arr(msc && msc.jobs).map((j) => [j.id, j]));
     const jobs = arr(sc.jobs).filter((j) => j.on_ladder); // the jobs that carry its shots
     // the scene's length is the server's planned_s (null: no length yet)
@@ -211,20 +210,14 @@ export function layFilm(F) {
       return null;
     })();
     // the job stretches, on their shots' range (else one after another by duration)
+    const laid = arr(sc.laid);
     const stretches = [];
     let cursor = 0;
     for (const j of jobs) {
-      const rs = arr((mJobs.get(j.id) || {}).shots || j.shots).map((id) => shots.get(id)).filter((s) => s && Array.isArray(s.range_s));
-      let a;
-      let b;
-      if (rs.length) {
-        a = Math.min(...rs.map((s) => s.range_s[0]));
-        b = Math.max(...rs.map((s) => s.range_s[1]));
-      } else {
-        a = cursor;
-        b = cursor + (durOf(j) ?? 0);
-      }
-      cursor = Math.max(cursor, b);
+      // where the server laid its shots (a job under newer ones can have several pieces), else after the one before it
+      const own = laid.filter((p) => p.job === j.id);
+      const places = own.length ? own.map((p) => [p.start_s, p.end_s, p.in_s]) : [[cursor, cursor + (durOf(j) ?? 0), 0]];
+      cursor = Math.max(cursor, ...places.map((p) => p[1]));
       const tj = tJobs.get(j.id);
       const mj = mJobs.get(j.id) || {};
       const waits = byJob.get(j.id) || [];
@@ -238,11 +231,11 @@ export function layFilm(F) {
       else if (m.stale || takeMarks.some((x) => x.stale)) lamp = ["ring", "out of date"];
       else if (m.flags || takeMarks.some((x) => x.flags)) lamp = ["ring", "open flag"];
       const draft = mj.grade === "draft";
-      stretches.push({
-        key: `job:${j.id}`, select: `job:${j.id}`, kind: "job", sid: sc.id, job: j, mjob: mj, tjob: tj, a, b, waits,
+      places.forEach(([a, b, inS], k) => stretches.push({
+        key: k ? `job:${j.id}#${k}` : `job:${j.id}`, in: inS, select: `job:${j.id}`, kind: "job", sid: sc.id, job: j, mjob: mj, tjob: tj, a, b, waits,
         name: jobName(j.id, sc.id), picture: jobPicture(j, tj, fallback),
         state: `${jobAt(j, tj)}${draft ? ", draft" : ""}`, lamp, draft,
-      });
+      }));
     }
     // the time no job covers: the scene itself at its furthest rung
     const covered = stretches.map((s) => [s.a, s.b]).sort((x, y) => x[0] - y[0]);
@@ -301,7 +294,7 @@ function framesOf(st, slim) {
   if (!pic || pic.kind !== "video" || slim) return [frameOf(pic, { t: 1, slim })];
   // two or three frames across a wide stretch, at times inside the clip
   const dur = Math.max(1, (st.b || 0) - (st.a || 0)) || num(st.job && st.job.duration_s) || 4;
-  return [0.2, 0.5, 0.8].map((x) => frameOf(pic, { t: round1(dur * x), slim }));
+  return [0.2, 0.5, 0.8].map((x) => frameOf(pic, { t: round1((st.in || 0) + dur * x), slim }));
 }
 
 function lampEl(lamp) {

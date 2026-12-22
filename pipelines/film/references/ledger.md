@@ -63,8 +63,9 @@ Cut is what is left (`fp gate <p> finish pass [--film F] [--evidence "a note"]`;
 nobody. `keep` marks a version they like: optional, never asked for, never counted, and a desk turn does not write over
 a kept one. Several versions may be kept.
 
-The **ladder jobs** are the ones that carry the scene's shots: per shot the newest job with a picked take, else the
-newest final, else the newest draft. A job whose shots all have another carrier is history: it stays in the ledger, its
+The **ladder jobs** are the ones that carry the scene's shots: per shot the newest job (order of adding) that holds it
+and has a picked take, else the newest that holds it; the grade counts for nothing. The film's picture is laid by the
+same rule, shot by shot, by one function (`fp.lay_shots`): Cut, the edit list, the timeline and the strip read it. A job whose shots all have another carrier is history: it stays in the ledger, its
 spend counts, its takes can still be picked, it never holds the scene up. A job that already has a prompt or takes
 cannot take a different clip: add a new job.
 

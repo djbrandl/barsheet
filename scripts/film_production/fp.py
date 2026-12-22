@@ -1023,14 +1023,68 @@ def job_grade(jb: dict) -> str:
     return jb.get("grade") or "final"
 
 
+def holds(sc: dict, jb: dict, shot_id: str) -> bool:
+    """Whether a job names a shot, by its id or by its short one (sh010 for s01_sh010)."""
+    short = str(shot_id).removeprefix(f"{sc['id']}_")
+    return any(x in (shot_id, short, f"{sc['id']}_{short}") for x in jb.get("shots") or [])
+
+
 def shot_job(sc: dict, shot_id: str) -> dict | None:
-    """The job that carries a shot: the newest with a picked take, else the newest final, else the newest draft."""
-    holding = [jb for jb in sc["jobs"] if shot_id in (jb.get("shots") or [])]
-    return max(reversed(holding), key=lambda jb: (picked(jb), job_grade(jb) == "final"), default=None)
+    """The job that carries a shot: the newest that holds it and has a picked take, else the newest that holds it."""
+    holding = [jb for jb in reversed(sc["jobs"]) if holds(sc, jb, shot_id)]
+    return next((jb for jb in holding if picked(jb)), holding[0] if holding else None)
+
+
+def picked_take(jb: dict) -> dict | None:
+    """The job's picked take; an older ledger can hold several, and the newest counts."""
+    return max((t for t in jb["takes"] if t.get("verdict") == "approved"), key=lambda t: t.get("n") or 0, default=None)
 
 
 def picked(jb: dict) -> bool:
-    return any(t.get("verdict") == "approved" for t in jb["takes"])
+    return picked_take(jb) is not None
+
+
+def on_the_cut(sc: dict, shot_id: str) -> tuple[dict, dict] | None:
+    """(job, take) of the take the film shows for a shot: its job's picked take. None: no take of it is picked."""
+    jb = shot_job(sc, shot_id)
+    t = picked_take(jb) if jb else None
+    return (jb, t) if t else None
+
+
+def lay_shots(sc: dict, shots: list[dict], older: list[dict] = (), carrier=on_the_cut) -> list[dict]:
+    """The scene's picture, laid per shot: [{job, take, start_s, end_s, in_s, shots}] in order, on the scene's clock, none
+    over another. The one answer to which take is where: Cut, the edit list, the timeline and the strip read it.
+    shots: {id, range_s} of the plan (else the ledger's own); older: shots the plan no longer names, laid only where
+    no shot of the plan is carried. carrier(sc, shot id) -> (job, take) | None. A piece starts in its take's file where
+    it starts on the clock after the job's first shot (in_s); neighbouring shots of one take are one piece. Where two
+    shots share a time, the one that starts first has it."""
+    def timed(group):
+        rows = [(s["id"], *map(float, s["range_s"])) for s in group if isinstance(s.get("range_s"), list) and
+                len(s["range_s"]) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in s["range_s"])]
+        return sorted((r for r in rows if r[2] > r[1]), key=lambda r: r[1])
+
+    groups, laid = (timed(shots), timed(older)), []
+    for group in groups:
+        for sid, a, b in group:
+            if not (got := carrier(sc, sid)):
+                continue
+            free = [(a, b)]
+            for x in laid:
+                free = [(s, e) for lo, hi in free for s, e in ((lo, min(hi, x["start_s"])), (max(lo, x["end_s"]), hi))
+                        if e - s > 1e-6]
+            first = min(r[1] for g in groups for r in g if holds(sc, got[0], r[0]))
+            laid += [{"job": got[0], "take": got[1], "start_s": s, "end_s": e, "in_s": s - first, "shots": [sid]}
+                     for s, e in free]
+    out = []
+    for x in sorted(laid, key=lambda x: x["start_s"]):
+        last = out[-1] if out else None
+        if last and last["job"] is x["job"] and last["take"] is x["take"] and not any(
+                last["end_s"] - 1e-6 <= a and b <= x["start_s"] + 1e-6 for _, a, b in groups[0]):
+            last["end_s"] = x["end_s"]
+            last["shots"] += [s for s in x["shots"] if s not in last["shots"]]
+        else:
+            out.append(x)
+    return [{**x, **{k: num(round(x[k], 6)) for k in ("start_s", "end_s", "in_s")}} for x in out]
 
 
 def ladder_jobs(sc: dict) -> list[dict]:
