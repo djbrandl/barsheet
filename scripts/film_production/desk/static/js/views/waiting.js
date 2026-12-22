@@ -8,6 +8,7 @@ import { h, add, clear, fmt, button, errorText, emptyState, spinner, toast, atte
 import { stepHref } from "../nav.js";
 import { ruleVersion, approveTake, rejectTake, verdictNotices, routeView } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
+import { phoneButton } from "../phonedesk.js";
 import { sec, waitTitle, lookButton, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -135,7 +136,8 @@ export default {
     L.said = h("div", { attrs: { role: "status" } });
     L.list = h("div", {}, spinner());
     add(el, h("div", { class: "fl-work wq" }, L.head, L.said,
-      h("p", { class: "small faint" }, "Keys: N and P choose a row, A approves it, R rejects it. Both ask first."), L.list));
+      h("p", { class: "small faint" }, "Keys: N and P choose a row, A approves it, R rejects it. Both ask first."),
+      h("div", { class: "wq-phone" }, phoneButton(ctx)), L.list));
     ctx.refreshProjects().catch(() => {}); // the count in the top bar and the rows from the same moment
     try {
       await look(L);

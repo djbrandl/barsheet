@@ -22,6 +22,9 @@ GET  /api/projects                  {projects: [...], others: [...]}
 GET  /api/waiting                   {worlds: [{name, title, films: [{id, title}], items: [a project's waiting item + scene_name
                                     + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: every open verdict of every world, worlds by title; only those with one, or
                                     whose ledger cannot be read
+GET  /api/phone                     {on, url, addresses, code: {code, seconds}|null, phones: [{id, name, paired, last}], said}:
+                                    phone review (desk/phone.py); this page's own request only, as the next
+POST /api/phone/<on|off|code|remove>  {address} | {} | {} | {id}                     -> the same
 POST /api/projects                  {name, title, aspect?, fps?, length?}            -> fp init
 GET  /api/backups                   {folder, archives: [{file, world, title, saved, files, bytes, left_out, error, time}]}: every one;
                                     time: what opening one took before
@@ -193,6 +196,7 @@ import runs as film_runs  # noqa: E402  (the only code that may start a paid run
 import tool_health  # noqa: E402  (looks only: starts nothing, opens no key)
 import edit_list  # noqa: E402  (pure)
 import finder  # noqa: E402  (reads a loaded ledger)
+import phone  # noqa: E402  (a second listener, off until the director turns it on; it imports nothing from here)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
 
 log = logging.getLogger("film-desk")
@@ -1497,7 +1501,8 @@ class App:
     def __init__(self, projects_root, port: int = 8770, claude_cmd: list[str] | None = None,
                  claude_timeout: float = 1800.0, media_root: Path | None = None, ping_s: float = 5.0,
                  socket_timeout: float = 60.0, runner_cmd: list[str] | None = None, platform_dir: Path | None = None,
-                 run_options: dict | None = None, routines_dir: Path | None = None, workspace: Path | None = None):
+                 run_options: dict | None = None, routines_dir: Path | None = None, workspace: Path | None = None,
+                 phone_options: dict | None = None):
         self.root = Path(projects_root).resolve()
         # the workspace a turn's documentation folders are taken from (the real one; a probe's decoy copy in tests)
         self.workspace = Path(workspace or ROOT).resolve()
@@ -1537,6 +1542,7 @@ class App:
         # run_options: h3_studio, longtake, comfy, reviewer_tool, voice_api, voice_key_file, voices_file (server options)
         self.paid = film_runs.RunManager(self.root, runner_cmd, FP_DIR, lock_for=self.project_lock, **(run_options or {}))
         self.routines_dir = Path(routines_dir or ROUTINES_DIR)
+        self.phone = phone.Door(self, lambda: make_handler(self), **(phone_options or {}))  # tests: addresses, port
         self.set_port(port)
 
     def set_port(self, port: int) -> None:
@@ -1553,6 +1559,7 @@ class App:
             return self.thread_locks.setdefault(name, threading.RLock())
 
     def shutdown(self) -> None:
+        self.phone.off()
         with self.guard:
             turns = list(self.runs.values())
         for run in turns:
@@ -1693,10 +1700,13 @@ class App:
             raise HttpError(500, GENERIC)
         return (r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace"))
 
-    def write(self, name: str, script: str, args: list[str]) -> str:
+    def write(self, name: str, script: str, args: list[str], still=None) -> str:
         """Run fp.py or takes.py for a change to project `name`; returns the tool's last output line. A refusal
-        (exit 1) is the tool's own message; any other failure is logged and answered generically."""
+        (exit 1) is the tool's own message; any other failure is logged and answered generically. `still` as in
+        take_verdict."""
         with self.project_lock(name):
+            if still:
+                still()
             out, _ = self.run_checked(name, script, args)
         return last_line(out)
 
@@ -3685,7 +3695,8 @@ class App:
                     break
         return out
 
-    def take_verdict(self, name: str, body: dict) -> dict:
+    def take_verdict(self, name: str, body: dict, still=None) -> dict:
+        """`still` refuses, by raising, once nothing else can write: a phone's take may have been ruled meanwhile."""
         d = self.proj_dir(name).resolve()
         if body.get("verdict") not in ("approve", "reject"):
             raise bad("verdict must be approve or reject")
@@ -3703,6 +3714,8 @@ class App:
                 raise bad("symptoms must list keys from: " + ", ".join(fp.SYMPTOMS))
             args += [f"--symptom={k}" for k in dict.fromkeys(symptoms)]
         with self.project_lock(name):
+            if still:
+                still()
             out, _ = self.run_checked(name, "fp.py", args)
         line, notices = last_line(out), [self.scrub(x, name) for x in asides(out, "notice:")]
         L, _ = self.load(name)  # where each symptom sends the work, and the job's same-failure notice, as fp reads them
@@ -3716,13 +3729,13 @@ class App:
     def symptoms() -> dict:
         return {"symptoms": [{"key": k, **v} for k, v in fp.SYMPTOMS.items()]}
 
-    def take_note(self, name: str, body: dict) -> dict:
+    def take_note(self, name: str, body: dict, still=None) -> dict:
         d = self.proj_dir(name).resolve()
         args = ["note", str(d), need_id(body, "job"), "take", str(need_take(body)),
                 f"--text={need_text(body, 'text', MAX_FREE_TEXT)}", "--by=director"]
         if opt_t(body):
             args.append(opt_t(body))
-        return {"ok": True, "line": self.write(name, "fp.py", args)}
+        return {"ok": True, "line": self.write(name, "fp.py", args, still)}
 
     def take_judge(self, name: str, body: dict) -> dict:
         d = self.proj_dir(name).resolve()
@@ -5133,13 +5146,17 @@ def make_handler(app: App):
                 return self._json(200, {"ok": True, "app": "film-desk", "claude": {"found": bool(app.claude_cmd)},
                                         "rates_date": takes.RATES_DATE,
                                         "caps": {"takes": takes.CAP_TAKES, "note_at": takes.NOTE_AT_TAKES},
-                                        "models": MODELS, "runner": app.paid.runner, **app.paid.health()})
+                                        "models": MODELS, "runner": app.paid.runner, "phone": app.phone.on,
+                                        **app.paid.health()})
             if path == "/api/health/tools":
                 return self._json(200, tool_health.tools(app))
             if path == "/api/projects":
                 return self._json(200, app.projects())
             if path == "/api/waiting":
                 return self._json(200, app.waiting())
+            if path == "/api/phone":  # it names the open code
+                self._same_origin("phone review is shown on the desk's own page only")
+                return self._json(200, app.phone.state())
             if path == "/api/find":
                 return self._json(200, app.find())
             if path == "/api/backups":
@@ -5219,6 +5236,14 @@ def make_handler(app: App):
                     raise HttpError(403, "a ruling is made from the desk's own page only")
                 app.refuse_during_turn()
                 return self._json(200, app.platform_rule(self._body()))
+            if path.startswith("/api/phone/"):  # who may reach this PC is the director's press on this page only
+                if "%" in self._raw_path:
+                    raise HttpError(404, "no such endpoint")
+                self._same_origin("phone review is turned on from the desk's own page only")
+                what = path[len("/api/phone/"):]
+                if what in ("on", "code"):  # closing it is never refused
+                    app.refuse_during_turn()
+                return self._json(200, app.phone.act(what, self._body()))
             if path == "/api/voices/refresh":  # the director's click: a request to the voice provider
                 if "%" in self._raw_path:
                     raise HttpError(404, "no such endpoint")
@@ -5439,7 +5464,7 @@ def make_handler(app: App):
             target = resolve_inside(STATIC.resolve(), path[len("/static/"):]) if STATIC.is_dir() else None
             if target is None or not target.is_file():
                 raise HttpError(404, "not found")
-            extra = {"Content-Security-Policy": CSP} if target.name == "index.html" else None
+            extra = {"Content-Security-Policy": CSP} if target.suffix == ".html" else None
             self._file(target, STATIC_TYPES.get(target.suffix.lower(), "application/octet-stream"), "no-store", extra)
 
         def _media(self, base: Path, rel: str) -> None:

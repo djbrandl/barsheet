@@ -43,8 +43,11 @@ export async function ruleVersion(project, { scope, kind, v }, verdict, what) {
 }
 
 // ----------------------------------------------------------------------------- a take
-/** Approve a take, asked first. `where` names its world on a page that shows several. Resolves the server's answer, or null. */
-export async function approveTake(project, jobId, n, where = "") {
+/**
+ * Approve a take, asked first. `where` names its world on a page that shows several; `extra` goes with the request (the
+ * phone sends the mark of the file it was shown). Resolves the server's answer, or null.
+ */
+export async function approveTake(project, jobId, n, where = "", extra = {}) {
   const yes = await confirmDialog({
     title: `Approve take ${n}`,
     text: `Approve take ${n} of ${jobId}${where}? The ledger keeps the verdict.`,
@@ -52,14 +55,14 @@ export async function approveTake(project, jobId, n, where = "") {
     kind: "approve",
   });
   if (yes !== true) return null;
-  return attempt(() => api.takeVerdict(project, { job: jobId, take: n, verdict: "approve" }), `Take ${n} approved.`);
+  return attempt(() => api.takeVerdict(project, { ...extra, job: jobId, take: n, verdict: "approve" }), `Take ${n} approved.`);
 }
 
 /**
  * Reject a take: the note (needed) and its symptoms, one or more, from fp's table. The server keeps both with the
  * verdict; afterwards the take shows where each symptom sends the work. Resolves the server's answer, or null.
  */
-export function rejectTake(project, jobId, n, symptomTable, where = "") {
+export function rejectTake(project, jobId, n, symptomTable, where = "", extra = {}) {
   const note = h("textarea", { class: "textarea", rows: 3 });
   const boxes = symptomTable.map((sy) => h("input", { type: "checkbox", value: sy.key }));
   const list = h("div", { class: "rev-symptoms", attrs: { role: "group", "aria-label": "Symptoms" } },
@@ -82,7 +85,7 @@ export function rejectTake(project, jobId, n, symptomTable, where = "") {
     busy = true;
     let res;
     try {
-      const body = { job: jobId, take: n, verdict: "reject", note: text };
+      const body = { ...extra, job: jobId, take: n, verdict: "reject", note: text };
       if (symptoms.length) body.symptoms = symptoms;
       res = await api.takeVerdict(project, body);
     } catch (e) {

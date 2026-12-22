@@ -404,6 +404,13 @@ async function pollWorlds() {
     return; // the server is away; the next thing the director does will say so
   }
   if (state.tab === "waiting") await updateView(); // it redraws only when its rows changed
+  if (state.health && state.health.phone) { // it can turn itself off
+    const now = await api.health().catch(() => null);
+    if (now && !now.phone) {
+      state.health = now;
+      renderTop();
+    }
+  }
   const sig = (d) => JSON.stringify(((d && d.projects) || []).map((p) => [p.name, p.title, p.waiting, p.updated, p.error]));
   if (seq !== worldsSeq || sig(fresh) === sig(state.projects) || topMenus.some((m) => m.open)) return;
   state.projects = fresh;
@@ -535,6 +542,7 @@ function toolLines() {
   const rows = [["paid takes", H.runner], ["this PC", H.local], ["Gemini", H.reviewer], ["voice", H.voice]];
   const out = rows.filter(([, v]) => typeof v === "string").map(([k, v]) =>
     h("span", { class: `top-tool ${v}` }, k, h("b", {}, RUN_STATE[v] || v)));
+  if (H.phone) out.push(h("span", { class: "top-tool" }, "phone review", h("b", {}, "on")));
   if (H.claude && !H.claude.found) out.unshift(h("span", { class: "top-tool missing" }, "Claude Code", h("b", {}, "not found")));
   return h("div", { class: "top-tools", attrs: { "aria-label": "What each tool is wired to" } }, out);
 }

@@ -61,6 +61,13 @@ export const api = {
   waiting: () => request("GET", "/api/waiting"),
   /** What every world holds, for the jump box: {worlds: [{name, title, films, items, error}]}. */
   find: () => request("GET", "/api/find"),
+  /** Phone review: {on, url, addresses, code: {code, seconds} | null, phones: [{id, name, paired, last}], said}. */
+  phone: () => request("GET", "/api/phone"),
+  /** what: on {address}, off, code, remove {id} -> the same. */
+  phoneSet: (what, body) => request("POST", `/api/phone/${what}`, body ?? {}),
+  // the phone's own page (phone.js), answered by its own listener only
+  phonePair: (code) => request("POST", "/api/phone/pair", { code }),
+  phoneTakes: () => request("GET", "/api/phone/takes"),
   createProject: (body) => request("POST", "/api/projects", body),
   /** Every archive: {folder, archives: [{file, world, title, saved, files, bytes, left_out, error}]}. */
   allBackups: () => request("GET", "/api/backups"),

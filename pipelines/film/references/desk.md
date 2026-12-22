@@ -7,7 +7,7 @@ A local browser app over the film pipeline. An agent fills in the world's data m
 - The director: `start.bat` in the platform's folder (any Python 3.11 or later; local rendering needs `comfy_home` set in `barsheet.local.json`). It opens `http://127.0.0.1:8770/`; closing its window stops the desk, never a run that is going.
 - A Claude session: the preview named `barsheet` in `.claude/launch.json`. It runs with the live tools: never press a check or a start there. Opening Health is safe there: it makes one bare connection per internet service, with no key, no request and no charge.
 - To exercise runs: `python tests/scratch_desk.py --port <n>`. It serves these page files over a throwaway world with two films, wired to stand-in tools; nothing real can be started from it, and it never touches `projects/` or the platform inbox.
-- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`, `test_find.py`, `test_backups.py`, `test_edit_list.py`, `test_run_times.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
+- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`, `test_find.py`, `test_backups.py`, `test_edit_list.py`, `test_run_times.py`, `test_phone.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
 
 ## Pages
 
@@ -45,6 +45,16 @@ The top bar's "Waiting on you" counts the open verdicts of every world and opens
 - **It never rules for the director.** Nothing is prefilled, nothing is ordered by merit, and there is no press for several at once. While a conversation turn runs, a verdict is refused here as everywhere.
 - **What is not in it:** a learning waiting for a ruling (Platform), a proposed change (its conversation), a flag (its film).
 - A world whose ledger cannot be read is named as not listed; the others are shown. The page and the count read the worlds again every 15 seconds.
+
+## Phone review
+
+"Review from your phone" on Waiting on you turns it on, shows an address and a six-digit code, and lists the paired phones. The phone opens the address on the same Wi-Fi, takes the code once, and shows every take that waits, of every world: watch it, Approve, Reject (the same dialogs, with what was wrong), Save note, at the moment the clip stands at if ticked. The top bar says "phone review on" while it is.
+
+- **Off until the director turns it on**, at every start of the desk. Turning it on and a new code are presses on the desk's own page and refused while a conversation turn runs; Turn off never is. It turns itself off when the PC sleeps or leaves the network, and says so. Off, or closing the desk, forgets every phone.
+- **What a phone reaches.** Those takes' clips, their verdicts and notes. No run, spend, form, conversation, Gemini fact or other file: anything else is not found. A clip is served only while its take waits.
+- **The code** pairs one phone, for ten minutes, and closes after five wrong tries. Remove takes one phone out and stops what it plays.
+- **A verdict** is refused when the take was ruled, removed or replaced since the phone showed it, and while a turn runs. A take whose video is missing is named on the phone and ruled at the desk. A note typed and not saved holds the verdict back, and stays readable when its take leaves the list.
+- **Home network only.** It opens one home address of this PC and answers home addresses only, on the port after the desk's (8771). What passes is not encrypted beyond the Wi-Fi's own password.
 
 ## Finding things, and the keys
 
@@ -143,7 +153,7 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 - **Writes go through the tools.** The server never writes a ledger or a take log itself. `fp` holds a lock while it writes.
 - **The director's click is the director's word.** Verdicts, caps, labels and what changed are never prefilled or written as a side effect.
 - **It never judges.** No quality words: facts, and the verdicts the director gave. Review of pictures and video is Gemini's report, shown as facts.
-- **This machine only.** It binds 127.0.0.1, checks the Host header, takes writes only from its own page, serves media only from inside the workspace, never `_archive/`.
+- **This machine only.** Phone review is a second listener with its own short list of answers (above). The desk itself binds 127.0.0.1, checks the Host header, takes writes only from its own page, serves media only from inside the workspace, never `_archive/`.
 - **Health looks, it never runs.** A key is looked for by name, never opened. A service on the internet gets one connection opened and closed: no key, no request, no charge. ComfyUI is asked for its queue. Claude Code, the reviewer, ffmpeg and Blender are looked for on this PC and not started, so whether a login or a key is accepted shows only when it is used.
 - **Never raw error text.** A failure is one plain sentence; the log has the rest.
 
@@ -152,8 +162,9 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 - Server: `scripts/film_production/desk/server.py`, stdlib only. Reads import `fp`, `takes`, `beats_check`; every write is a subprocess call. A read for one film takes `?film=<id>`. How a turn is launched and what it may touch is `claude_command`; the turn's tools are `scripts/film_production/desk/fp_mcp.py`. Change either only with its tests, the probe and an adversarial review.
 - Runs: `scripts/film_production/desk/runs.py`, the only code that starts a tool with `--go`. Same rule.
 - Health: `scripts/film_production/desk/tool_health.py`. A new tool gets a row there; the paid routes' key names and addresses are copied from the runner and a test holds them together.
+- Phone review: `scripts/film_production/desk/phone.py`. An answer to a phone is added there by name, never by letting a phone into the desk's own handler, and only with an adversarial review. Its tests and the scratch desk stay on 127.0.0.1.
 - What the jump box finds: `scripts/film_production/desk/finder.py`.
-- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`, `waiting`); `forms.js` holds every form; `verdicts.js` the dialogs for a verdict, which every page that takes one opens; `keys.js` the keys and the marks a page puts on what they act on; `jump.js` the jump box; `activity.js` the Activity dialog; `backups.js` the Backup section and "Open an archive"; `runs.js` the run section; `claude.js` the conversation, `nextmessage.js` when the message held behind a turn may go. The page never decides whether a job can run or by which route: the server says. An item's buttons come in one order: Edit, Flag, Activity, Discuss.
+- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`, `waiting`); `forms.js` holds every form; `verdicts.js` the dialogs for a verdict, which every page that takes one opens; `keys.js` the keys and the marks a page puts on what they act on; `jump.js` the jump box; `activity.js` the Activity dialog; `phonedesk.js` the phone review dialog, `phone.html` and `phone.js` the phone's own page; `backups.js` the Backup section and "Open an archive"; `runs.js` the run section; `claude.js` the conversation, `nextmessage.js` when the message held behind a turn may go. The page never decides whether a job can run or by which route: the server says. An item's buttons come in one order: Edit, Flag, Activity, Discuss.
 - Run times: `scripts/film_production/desk/run_times.py` keeps them and writes the sentence. The money of a world: `fp.spend_facts` and `fp.film_budget`.
 - What is removed: `scripts/film_production/backups.py` is the one store. `Ledger.save` asks it before a save that takes an entry out; a command that deletes files names them in `save(deletes=...)` and deletes them after it.
 - A new ledger field: the command in `fp.py`, the field operation in the server, the form, then the forms audit.

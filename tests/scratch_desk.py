@@ -175,7 +175,8 @@ def main() -> int:
                    "voices_file": str(root / "voices.json")}
     server = tfd.server
     app = server.App(projects, a.port, claude_cmd=[sys.executable, str(fake_claude)], media_root=root,
-                     runner_cmd=[sys.executable, str(tfd.FAKE_RUNNER)], platform_dir=plat, run_options=run_options)
+                     runner_cmd=[sys.executable, str(tfd.FAKE_RUNNER)], platform_dir=plat, run_options=run_options,
+                     phone_options={"addresses": lambda: ["127.0.0.1"]})  # phone review stays on this PC here
     assert app.paid.runner == "test", app.paid.runner
     httpd = server.make_server(app)
     print(f"scratch desk on http://127.0.0.1:{app.port}/ (pid {os.getpid()}), files in {root}", flush=True)
