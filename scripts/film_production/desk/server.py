@@ -111,8 +111,9 @@ GET  /api/projects/<p>/thread?key=  {key, kind, id, label, exists, turns (the la
                                     times: {mode: what the last turns in it took}}
 GET  /api/projects/<p>/gemini-sends?key=&film=&of=   {sent, left_out}: by name, what a Gemini turn asked now would be given
                                     (of: a second opinion on that reply); /api/platform/gemini-sends?of= the platform's
-GET  /api/projects/<p>/consistency  {running, ready, missing, sends, ended, time, last: {at, rows: [{n, what, flag_on, flag,
-                                    a, b: {item, label, quote, line, link, changed}}], left_out, missing, read, changed}|null}:
+GET  /api/projects/<p>/consistency  {running, ready, missing, sends (whole), cut (not, or not whole), ended, time, last: {at,
+                                    rows: [{n, what, flag, a, b: {item, label, quote, line, found, link, changed}}], left_out,
+                                    over, missing, read, changed}|null}:
                                     the last world consistency read (desk/consistency.py)
 POST /api/projects/<p>/thread/reset {key}  "New conversation": the next turn starts a fresh session (409 mid-turn)
 POST /api/projects/<p>/thread/learning {key, action: keep|platform|drop} -> {ok, lines, learning: {text, action}}:
@@ -1512,9 +1513,8 @@ FIELD_OPS = {
                    (Arg("item", "key", "--item", required=True, limit=MAX_KEY),
                     _text("text", "--text", required=True), _text("cause", "--cause")),
                    lambda v, b, a: v["item"].strip()),
-    "check.flag": Op((), (Arg("item", "key", required=True, limit=MAX_KEY), _text("at", None, 40, required=True),
-                          Arg("n", "int", required=True, lo=1, hi=consistency.MAX_ROWS)),
-                     lambda v, b, a: v["item"].strip(), run="check_flag"),  # a row of the consistency read, as Gemini's flag
+    "check.flag": Op((), (_text("at", None, 40, required=True), Arg("n", "int", required=True, lo=1, hi=consistency.MAX_ROWS)),
+                     lambda v, b, a: "project", run="check_flag"),  # a row of the consistency read, as Gemini's flag
     "flag.set": Op(("flag", P, "set", "{id}"),
                    (JOB_ID, Arg("state", "choice", "--state", required=True, choices=fp.FLAG_STATES),
                     _text("note", "--note")), _flag_item),
@@ -4940,7 +4940,7 @@ class App:
         path = self.thread_path(name, item.key, create=True)
 
         def line(obj) -> bytes:
-            return (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+            return (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8", "replace")
 
         with self.thread_lock(name):
             try:
@@ -5137,48 +5137,56 @@ class App:
         return run, turn
 
     # ---- the world consistency read
-    def last_check(self, name: str) -> tuple[dict | None, str | None]:
-        """(the last finished consistency read as its line keeps it, how the newest one ended), read from the world's
-        general conversation; a New conversation does not hide it."""
-        path, last, ended = self.thread_path(name, "project"), None, None
+    def past_checks(self, name: str) -> tuple[list[dict], str | None]:
+        """(every finished consistency read as its line keeps it, oldest first; how the newest one ended), read from the
+        world's general conversation; a New conversation does not hide them."""
+        path, reads, ended = self.thread_path(name, "project"), [], None
         with self.thread_lock(name):
             try:
                 with open(path, "rb") as fh:
                     for x in iter_thread(fh):
                         if (x.get("type"), x.get("role"), x.get("mode")) == ("turn", GEMINI, CHECK):
-                            last, ended = consistency.kept(x) or last, x.get("ended")
+                            kept, ended = consistency.kept(x), x.get("ended")
+                            reads += [kept] if kept else []
             except FileNotFoundError:
                 pass
             except OSError:
-                log.exception("could not read the last consistency read of %s", name)
+                log.exception("could not read the consistency reads of %s", name)
                 raise HttpError(500, GENERIC)
-        return last, ended
+        return reads, ended
 
     def consistency_view(self, name: str) -> dict:
         """The Contradictions section of the world page: what a read would be given, the last one, how the newest ended."""
         L, base = self.load(name)
         given, missing = consistency.sources(L, base)
+        consistency.packet(given)  # shares out the room as the press will
         with self.guard:
             run = self.runs.get(name)
-        last, ended = self.last_check(name)
+        reads, ended = self.past_checks(name)
+
+        def link(key: str) -> str:
+            kind, _, ident = key.partition(":")
+            if kind in ("cast", "location", "lock") and L.data.get("films"):  # marked on the first film's Assets page
+                mark = f"{'place' if kind == 'location' else kind}:{ident}"
+                return self.hash_link(name, "f", fp.films_in_order(L.data)[0]["id"], "assets", mark)
+            return self.key_link(name, L, key)
+
         return {"running": bool(run and run.mode == CHECK), "ready": any(s["script"] for s in given), "missing": missing,
-                "sends": [s["label"] for s in given], "ended": ended,
+                "sends": [s["label"] for s in given if s["sent"] == s["text"]], "cut": consistency.cut(given), "ended": ended,
                 "time": film_runs.run_times.last_said(self.paid.times(), "turn", self.paid.reviewer_kind(), f"{CHECK}-{GEMINI}",
                                                       "check"),
-                "last": consistency.shown(last, given, L.data.get("flags") or [], fp.ABOUT_MAX,
-                                          lambda key: self.key_link(name, L, key))}
+                "last": consistency.shown(reads, given, L.data, link)}
 
     def check_flag(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
-        """File one contradiction of the last read as a flag by Gemini: its words are the kept ones, never the page's."""
-        last, n = self.last_check(name)[0], int(v["n"])
-        if last is None or last["at"] != v["at"] or n > len(last["rows"]):
+        """File one contradiction of the last read as a flag by Gemini: its words are the kept ones, never the page's, and it
+        goes where the ledger as it is now can hold it."""
+        reads, n = self.past_checks(name)[0], int(v["n"])
+        if not reads or reads[-1]["at"] != v["at"] or n > len(reads[-1]["rows"]):
             raise HttpError(409, CHECK_GONE)
-        row = last["rows"][n - 1]
-        if v["item"] != consistency.flag_on(row):
-            raise bad("item must be the one the contradiction is flagged on")
-        if consistency.flagged(row, v["at"], n, L.data.get("flags") or [], fp.ABOUT_MAX):
+        row = reads[-1]["rows"][n - 1]
+        if consistency.flagged(row, v["at"], n, L.data.get("flags") or [], reads):
             raise HttpError(409, "That contradiction is flagged already")
-        return self.run_checked(name, "fp.py", ["flag", str(base), "add", f"--by={GEMINI}", f"--item={v['item']}",
+        return self.run_checked(name, "fp.py", ["flag", str(base), "add", f"--by={GEMINI}", f"--item={consistency.flag_on(row, L.data)}",
                                                 f"--cause={consistency.cause(v['at'], n)}",
                                                 f"--text={consistency.flag_text(row, fp.ABOUT_MAX)}"])
 
@@ -5744,7 +5752,8 @@ def make_handler(app: App):
             kill_run(run)
 
         def _emit(self, event: dict) -> None:
-            self.wfile.write(b"data: " + json.dumps(event, ensure_ascii=False).encode("utf-8") + b"\n\n")
+            # half a character of a model's answer must not read as a closed browser (a ValueError, as a UnicodeError is)
+            self.wfile.write(b"data: " + json.dumps(event, ensure_ascii=False).encode("utf-8", "replace") + b"\n\n")
             self.wfile.flush()
 
         def _watch(self, name: str, turn: Turn, events: list[dict]) -> None:

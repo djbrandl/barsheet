@@ -32,17 +32,29 @@ def view(d) -> dict:
     return d.get("/api/projects/alpha/consistency")[1]
 
 
+def answers(d, *rows) -> None:
+    """What the stand-in answers from now on."""
+    touch(d.projects.parent / "tools/list.json", json.dumps({"contradictions": list(rows)}))
+
+
+def source(d, label: str) -> str:
+    """The number a text has in the packet, by its label's start."""
+    given, _ = C.sources(*d.app.load("alpha"))
+    C.packet(given)
+    return next(s["id"] for s in given if s["label"].startswith(label))
+
+
 def flag(d, **body):
     return d.post("/api/projects/alpha/set", {"op": "check.flag", **body}, headers=SAME(d))
 
 
 def given(*texts) -> list[dict]:
-    out = [{"item": f"film:f0{i}/script", "label": f"Script {i}", "text": t, "script": True} for i, t in enumerate(texts, 1)]
+    out = [{"item": f"film:f0{i}/script", "label": f"Script {i}", "text": t, "script": True, "first": 1} for i, t in enumerate(texts, 1)]
     C.packet(out)
     return out
 
 
-def row(a="S1", qa="red door", b="S2", qb="blue door", what="The door has two colours.") -> dict:
+def row(a="S1", qa="the red door", b="S2", qb="the blue door", what="The door has two colours.") -> dict:
     return {"what": what, "a": {"source": a, "quote": qa}, "b": {"source": b, "quote": qb}}
 
 
@@ -119,30 +131,98 @@ def test_what_does_not_fit_is_named():
     events = [e for x in (INIT, {**END, "result": {**END["result"], "response": '{"contradictions": []}'}})
               for e in t.feed(json.dumps(x).encode())]
     kept = events[-1]["check"]
-    assert kept["missing"] == ["Script of X: not written yet", "Script 2: only the start", "Script 3: no room left"]
-    assert [s["label"] for s in kept["read"]] == ["Script 1", "Script 2"]
+    assert kept["missing"] == ["Script of X: not written yet", "Script 2: only its first 100,000 characters", "Script 3: no room left"]
+    assert [s["label"] for s in kept["read"] if s["sent"]] == ["Script 1", "Script 2"]
+
+
+def test_what_will_not_fit_is_named_before_the_press_and_is_no_change_after_it(desk):
+    add_script(desk, "It rains on. " * 20_000)  # 260,000 characters
+    for film in ("f02", "f03"):
+        assert fp.main(["film", str(desk.projects / "alpha"), "add", "--title", f"Film {film}"]) in (0, None)
+        add_script(desk, "The sun is out. " * 12_000, film)
+    before = view(desk)
+    (half, none) = before["cut"]
+    assert half.startswith("Script of Film f02 (f02): only its first ") and none == "Script of Film f03 (f03): no room left"
+    assert not [x for x in before["sends"] if "f02" in x or "f03" in x] and [x for x in before["sends"] if "(f01)" in x]
+    check(desk)
+    last = view(desk)["last"]
+    assert last["missing"] == before["cut"] and not last["changed"] and "Script of Film f03 (f03)" not in last["read"]
+
+
+def test_the_locks_are_sent_and_a_flag_goes_to_a_locks_owner(desk):
+    alpha = str(desk.projects / "alpha")
+    add_script(desk)
+    who = next(iter(desk.app.load("alpha")[0].data["bible"]["cast"]))
+    for argv in (["--kind", "behaviour", "--owner", who, "--title", "calm", "--text", "Never opens a door himself."],
+                 ["--kind", "lens", "--text", "Only 35mm, low contrast."]):
+        assert fp.main(["lock", alpha, "add", *argv]) in (0, None)
+    assert {f"Lock K001: behaviour of {who}", "Lock K002: lens of the world"} <= set(view(desk)["sends"])
+    answers(desk, row(source(desk, "Lock K001"), "Never opens a door himself.", source(desk, "Script of"), "She opens the door."),
+            row(source(desk, "Lock K002"), "Only 35mm, low contrast.", source(desk, "Script of"), "She opens the door."))
+    check(desk)
+    assert "Never opens a door himself." in desk.calls()[0]["text"] and "Only 35mm, low contrast." in desk.calls()[0]["text"]
+    last = view(desk)["last"]
+    assert last["rows"][0]["a"]["link"].endswith("/f/f01/assets/lock%3AK001") and last["rows"][0]["a"]["line"] is None
+    assert [flag(desk, at=last["at"], n=n)[0] for n in (1, 2)] == [200, 200]
+    assert [f["item"] for f in desk.app.load("alpha")[0].data["flags"]] == [f"cast:{who}", "project"]
+
+
+def test_a_line_number_is_the_files_own_and_a_cast_member_has_none(desk):
+    add_script(desk, "\n\n  Ann is ten.\nShe opens the door.\n")
+    who = next(iter(desk.app.load("alpha")[0].data["bible"]["cast"]))
+    check(desk)
+    (r,) = view(desk)["last"]["rows"]
+    assert (r["a"]["line"], r["b"]["line"]) == (None, 4) and r["a"]["link"] == f"#/p/alpha/f/f01/assets/cast%3A{who}"
 
 
 # --------------------------------------------------------------------------- what it answers
+@pytest.mark.parametrize("quote,text,found,line", [
+    ("Ann is ten", "Ann is tense.\nOften.", 0, None), ("Ann is ten.", "Now\nAnn is ten, she says.", 1, 2), ("ten", "Ann is ten.", None, None),
+    ("door creaks", "The door creaks.", None, None), ("Ann is ten", "Ann is ten.\nann  is\nten!", 2, 1), ("\"I'm not here,\"", "\u201cI\u2019m not here\u201d", 1, 1),
+    ("...", "x ... y", None, None), ("(she is) late", "Ann (she is) late", 1, 1), ("Ann is \u2026", "Ann is", None, None)])
+def test_a_quote_is_found_by_whole_words_and_counted(quote, text, found, line):
+    assert C.find(quote, text) == (found, line)
+
+
+def test_a_quote_found_twice_or_too_short_says_so():
+    got = C.read_answer(json.dumps({"contradictions": [row(qa="Ann is ten", qb="ten")]}), given("Ann is ten. Ann is ten.", "ten"))
+    words = C.in_words({**got, "missing": [], "read": []})
+    assert "Script 1, line 1, there 2 times, the first shown:" in words and "Script 2, too few words to look for:" in words
+
+
+def test_half_a_character_in_the_answer_loses_nothing(desk):
+    add_script(desk)
+    half = "\\ud83d"
+    answers(desk, row(qa="x y z", what="The door HALF differs.", b=source(desk, "Script of"), qb="She opens HALF the door."))
+    path = desk.projects.parent / "tools/list.json"
+    path.write_text(path.read_text(encoding="utf-8").replace("HALF", half), encoding="utf-8")
+    events = check(desk)[1]
+    assert events[-1]["type"] == "done"
+    (r,) = view(desk)["last"]["rows"]
+    assert r["what"] == "The door differs." and (r["b"]["quote"], r["b"]["found"]) == ("She opens the door.", 1)
+
+
 def test_a_quote_is_looked_for_in_the_text_that_went():
-    two = given(f"One.\nThe  Red\ndoor {chr(0x2018)}creaks{chr(0x2019)}.", "A blue door.")
+    two = given(f"One.\nThe  Red\ndoor {chr(0x2018)}creaks{chr(0x2019)}.", "A door.")
     got = C.read_answer(json.dumps({"contradictions": [row(qa="the red door 'creaks'"), row(qa="a green door")]}), two)
-    assert [(r["a"]["line"], r["b"]["line"]) for r in got["rows"]] == [(2, 1), (None, 1)] and got["left_out"] == 0
+    assert [(r["a"]["line"], r["b"]["line"]) for r in got["rows"]] == [(2, None), (None, None)] and got["left_out"] == 0
     assert "not found there word for word" in C.in_words({**got, "missing": [], "read": []})
 
 
 @pytest.mark.parametrize("bad", [None, 5, "x", {}, row(a="S9"), row(qa=""), row(what=""), row(qb=None), {**row(), "a": "S1"},
-                                 row(b="S1", qb="red door"), row(a=["S1"]), row(qa=7)])
+                                 row(b="S1", qb="the red door"), row(a=["S1"]), row(qa=7)])
 def test_a_row_that_names_no_two_places_is_left_out_and_counted(bad):
-    got = C.read_answer(json.dumps({"contradictions": [bad, row()]}), given("red door", "blue door"))
+    got = C.read_answer(json.dumps({"contradictions": [bad, row()]}), given("the red door", "the blue door"))
     assert len(got["rows"]) == 1 and got["left_out"] == 1
 
 
 def test_the_list_is_found_with_words_or_a_fence_round_it_and_has_a_limit():
-    two = given("red door", "blue door")
+    two = given("the red door", "the blue door")
     fenced = "Here {it} is:\n```json\n" + json.dumps({"contradictions": [row()] * (C.MAX_ROWS + 3)}) + "\n```"
     got = C.read_answer(fenced, two)
-    assert (len(got["rows"]), got["left_out"]) == (C.MAX_ROWS, 3)
+    assert (len(got["rows"]), got["left_out"], got["over"]) == (C.MAX_ROWS, 0, 3)
+    words = C.in_words({**got, "missing": [], "read": []})
+    assert f"3 more rows not shown: a read keeps {C.MAX_ROWS}." in words and "no two places" not in words
     for none in ("", "No contradictions.", "[]", '{"contradictions": "none"}', '{"contradictions": [', "{" * 3000):
         assert C.read_answer(none, two) is None, none[:40]
 
@@ -166,7 +246,7 @@ def test_none_named_is_an_answer(desk):
 
 
 def test_a_tool_that_ran_gives_no_list():
-    t = C.Translator(given("red door", "blue door"), [])
+    t = C.Translator(given("the red door", "the blue door"), [])
     ran = step("tool", tool_name="command", tool_info={"name": "command", "output": "x"})
     events = [e for x in (INIT, ran) for e in t.feed(json.dumps(x).encode())]
     assert events[-1] == {"type": "error", "message": G.USED_A_TOOL} and t.finished
@@ -228,47 +308,60 @@ def test_flag_it_files_the_kept_words_once_as_geminis(desk):
     check(desk)
     last = view(desk)["last"]
     r = last["rows"][0]
-    assert r["flag_on"] == r["a"]["item"] and r["flag_on"].startswith("cast:")
-    status, res, *_ = flag(desk, item=r["flag_on"], at=last["at"], n=1)
+    status, res, *_ = flag(desk, at=last["at"], n=1)
     assert status == 200, res
     L, _ = desk.app.load("alpha")
     (f,) = [f for f in L.data["flags"] if f["by"] == "gemini"]
-    assert f["item"] == r["flag_on"] and f["state"] == "open" and r["what"] in f["text"]
+    assert f["item"] == r["a"]["item"] and f["item"].startswith("cast:") and f["state"] == "open" and r["what"] in f["text"]
     assert view(desk)["last"]["rows"][0]["flag"] == {"id": f["id"], "state": "open"}
-    assert flag(desk, item=r["flag_on"], at=last["at"], n=1)[0] == 409
+    assert flag(desk, at=last["at"], n=1)[0] == 409
 
 
-def test_the_same_contradiction_named_again_keeps_its_flag_until_it_was_addressed(desk):
-    add_script(desk)
+def test_the_same_contradiction_named_in_other_words_keeps_its_flag_until_it_was_addressed(desk):
+    add_script(desk, "Ann is ten.\nShe opens the red door at night.")
+    cast, script = source(desk, "Cast: "), source(desk, "Script of")
+    quote = f"name: {next(iter(desk.app.load('alpha')[0].data['bible']['cast']))}"
+    answers(desk, row(cast, quote, script, "She opens the red door", "The door."), row(cast, quote, script, "Ann is ten."))
     check(desk)
     first = view(desk)["last"]
-    on = first["rows"][0]["flag_on"]
-    assert flag(desk, item=on, at=first["at"], n=1)[0] == 200
+    assert flag(desk, at=first["at"], n=1)[0] == 200
     time.sleep(1.1)  # the flag names its read to the second
+    # the other way round, in another place of the list, said in other words, with more of the line quoted
+    answers(desk, row(cast, quote, script, "Ann is ten."), row(script, "she opens the red door at night.", cast, quote, "Who opens it?"))
     check(desk)
     again = view(desk)["last"]
-    assert again["at"] != first["at"] and again["rows"][0]["flag"]["state"] == "open"
-    assert flag(desk, item=on, at=again["at"], n=1)[0] == 409
-    fid = again["rows"][0]["flag"]["id"]
+    assert again["at"] != first["at"] and [bool(x["flag"]) for x in again["rows"]] == [False, True]
+    assert flag(desk, at=again["at"], n=2)[0] == 409
+    fid = again["rows"][1]["flag"]["id"]
     assert fp.main(["flag", str(desk.projects / "alpha"), "set", fid, "--state", "addressed"]) in (0, None)
-    assert view(desk)["last"]["rows"][0]["flag"] is None and flag(desk, item=on, at=again["at"], n=1)[0] == 200
+    assert view(desk)["last"]["rows"][1]["flag"] is None and flag(desk, at=again["at"], n=2)[0] == 200
 
 
-def test_a_flag_on_another_list_row_or_item_is_refused(desk):
+def test_a_flag_on_another_list_or_row_is_refused(desk):
     add_script(desk)
     at = "2020-01-01T00:00:00"
-    assert flag(desk, item="project", at=at, n=1)[0] == 409
+    assert flag(desk, at=at, n=1)[0] == 409
     check(desk)
     last = view(desk)["last"]
-    on = last["rows"][0]["flag_on"]
-    assert flag(desk, item=on, at=at, n=1)[0] == 409 and flag(desk, item=on, at=last["at"], n=2)[0] == 409
-    assert flag(desk, item="project", at=last["at"], n=1)[0] == 400
-    assert flag(desk, item=on, at=last["at"], n=0)[0] == 400 and flag(desk, item=on, at=last["at"], n="1")[0] == 400
+    assert flag(desk, at=at, n=1)[0] == 409 and flag(desk, at=last["at"], n=2)[0] == 409
+    assert flag(desk, at=last["at"], n=0)[0] == 400 and flag(desk, at=last["at"], n="1")[0] == 400
     assert not [f for f in desk.app.load("alpha")[0].data.get("flags") or [] if f.get("by") == "gemini"]
 
 
-def test_the_longest_row_fits_a_flag():
-    long = {"item": "film:f01/script", "label": "L" * 300, "quote": "q" * C.QUOTE_MAX, "line": 3}
-    assert len(C.flag_text({"what": "w" * C.WHAT_MAX, "a": long, "b": long}, fp.ABOUT_MAX)) == fp.ABOUT_MAX
-    assert C.flag_on({"a": {"item": "film:f01/script"}, "b": {"item": "location:Hall"}}) == "location:Hall"
-    assert C.flag_on({"a": {"item": "film:f01/script"}, "b": {"item": "film:f02"}}) == "project"
+def test_a_flag_on_a_cast_member_that_is_gone_goes_to_the_world(desk):
+    add_script(desk)
+    check(desk)
+    last = view(desk)["last"]
+    path = desk.projects / "alpha/production.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["bible"]["cast"].pop(last["rows"][0]["a"]["item"][5:])
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert flag(desk, at=last["at"], n=1)[0] == 200
+    assert [f["item"] for f in desk.app.load("alpha")[0].data["flags"]] == ["project"]
+
+
+def test_the_longest_row_fits_a_flag_and_names_both_places():
+    def long(item, mark):
+        return {"item": item, "label": mark * 300, "quote": mark.lower() * C.QUOTE_MAX, "line": 3000, "found": 200}
+    text = C.flag_text({"what": "w" * C.WHAT_MAX, "a": long("project", "L"), "b": long("film:f02", "M")}, fp.ABOUT_MAX)
+    assert len(text) <= fp.ABOUT_MAX and all(x in text for x in ("LLL...", '"lll', "MMM...", '"mmm')) and text.endswith('..."')

@@ -552,6 +552,8 @@ class Translator:
             answer = whole
         else:
             answer = f"{streamed}\n\n{whole}"
+        # an emoji cut in two over two lines is whole again here; half of one alone is dropped
+        answer = answer.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "ignore")
         if not answer.strip():
             return self.stop(WORDS["failed"], "an empty answer")
         self.finished = True
