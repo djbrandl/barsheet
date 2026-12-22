@@ -786,6 +786,19 @@ def current(sl: dict) -> dict | None:
     return next((x for x in sl["versions"] if x.get("v") == sl.get("current")), None)
 
 
+def words_mark(world: Path, entry: dict) -> str:
+    """What names the words of a version as they are now: the sha1 of its text file (a turn can write over the file
+    itself), of anything else what it was registered with. A verdict names the words that were read by it."""
+    f = Path(world) / str(entry.get("path") or "")
+    if f.suffix.lower() in (".md", ".txt"):
+        try:
+            return file_sha1(f)
+        except OSError:
+            pass  # not there: what was registered
+    return entry.get("sha1") or hashlib.sha1(  # a folder has no sha1 of its own
+        f"{entry.get('path')}|{entry.get('bytes')}|{entry.get('date')}".encode("utf-8", "replace")).hexdigest()
+
+
 def approved_current(sl: dict) -> bool:
     c = current(sl)
     return c is not None and c.get("verdict") == "approved"
@@ -1388,6 +1401,15 @@ def vcell(sl: dict) -> str:
     return f"{c['v']} {c.get('verdict')}" if c else "-"
 
 
+def vnext(sl: dict) -> str:
+    """The next version's number where the list alone would mislead, since a removed number is not given again."""
+    return f" (next is v{next_vnum(sl)})" if next_vnum(sl) != next_vnum({"versions": sl["versions"]}) else ""
+
+
+def vline(sl: dict) -> str:
+    return vcell(sl) + vnext(sl)
+
+
 def take_summary(jb: dict) -> str:
     return ", ".join(f"#{t['n']} {t.get('verdict')} {money(t.get('usd'))}" for t in jb["takes"])
 
@@ -1412,9 +1434,9 @@ def project_line(data) -> str:
     and script are the only film's (with several films each film's line carries its own)."""
     n = Counter(x.get("state") for x in data.get("learnings") or [])
     films = data.get("films") or []
-    own = (f"story {vcell(slot('film', films[0], 'story'))} | script {vcell(slot('film', films[0], 'script'))} | "
+    own = (f"story {vline(slot('film', films[0], 'story'))} | script {vline(slot('film', films[0], 'script'))} | "
            if len(films) == 1 else "")
-    return (f"project: {own}song {vcell(slot(PROJECT, data, 'song'))} | "
+    return (f"project: {own}song {vline(slot(PROJECT, data, 'song'))} | "
             f"library {len(data.get('library') or [])} | learnings {n['open']} open, {n['kept']} kept, "
             f"{n['dropped']} dropped")
 
@@ -1425,8 +1447,8 @@ def film_line(L: Ledger, film: dict) -> str:
     f = film_facts(L, film["id"])
     target = f" of {num(f['target_length_s'])} s" if f["target_length_s"] else ""
     return (f"film {film['id']} \"{film.get('title')}\"  [{f['step']} | {len(f['scenes'])} scene(s), "
-            f"{num(round(f['planned_s'], 3))} s planned{target} | story {vcell(slot('film', film, 'story'))} | "
-            f"script {vcell(slot('film', film, 'script'))} | finish {(film.get('finish') or {}).get('state') or '-'}"
+            f"{num(round(f['planned_s'], 3))} s planned{target} | story {vline(slot('film', film, 'story'))} | "
+            f"script {vline(slot('film', film, 'script'))} | finish {(film.get('finish') or {}).get('state') or '-'}"
             f" | spend {money(f['spend']['total'])}"
             + (f" of {money(f['budget_usd'])} budget" if f["budget_usd"] is not None else "")
             + f" | waiting {f['waiting']}]")
@@ -1479,10 +1501,10 @@ def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
         for kind in KINDS["scene"]:
             sl = slot("scene", sc, kind)
             if not sl["versions"]:
-                out.append(f"  {kind:<8} -" + ("" if kind in ladder(sc) else "  (skipped: quick track)"
+                out.append(f"  {kind:<8} -{vnext(sl)}" + ("" if kind in ladder(sc) else "  (skipped: quick track)"
                                                  if track(sc) == "quick" else "  (optional on the direct track)"))
                 continue
-            out.append(f"  {kind:<8} {slot_counts(sl)}")
+            out.append(f"  {kind:<8} {slot_counts(sl)}{vnext(sl)}")
             if ref_line(current(sl)):
                 out.append(f"  {'':<8} {sl['current']} {ref_line(current(sl))}")
         for kind in LEGACY["scene"]:
@@ -1512,7 +1534,7 @@ def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
             out.append(f"  job {jb['id']} [{','.join(jb.get('shots', []))}] {jb.get('route')} "
                        f"{num(jb.get('duration_s') or 0)} s  "
                        + ("direct (no guide clip)" if track(sc) == "direct" else clip_cell(sc, jb))
-                       + f"  prompt {vcell(slot('job', jb, 'prompt'))}  "
+                       + f"  prompt {vline(slot('job', jb, 'prompt'))}  "
                        f"takes {len(jb['takes'])}" + (f": {take_summary(jb)}" if jb["takes"] else "")
                        + (f"  waiver {w.get('date')} (unmet: {', '.join(w.get('unmet') or []) or 'none'})"
                           if w else ""))
@@ -1520,7 +1542,7 @@ def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
             if job_grade(jb) == "draft":
                 out.append(f"  draft {jb['id']} [{','.join(jb.get('shots', []))}] target {jb.get('target') or '-'} "
                            f"{jb.get('route')} {num(jb.get('duration_s') or 0)} s  refs {len(jb.get('refs') or [])}  "
-                           f"prompt {vcell(slot('job', jb, 'prompt'))}  takes {len(jb['takes'])}"
+                           f"prompt {vline(slot('job', jb, 'prompt'))}  takes {len(jb['takes'])}"
                            + (f": {take_summary(jb)}" if jb["takes"] else "") + "  (off the ladder)")
         for jb in sc["jobs"]:
             out += [f"  notice: {x}" for x in same_failure_notices_job(jb)]
@@ -2678,6 +2700,8 @@ def cmd_art(a):
         return _retire(L, a, kind_type, obj, a.kind)
     if a.op in ("amend", "remove"):
         return (_amend if a.op == "amend" else _remove)(L, a, kind_type, obj, a.kind)
+    if a.op == "show":
+        return _show(L, slot(kind_type, obj, a.kind), a.kind, a.path)
     _register(L, a, kind_type, obj, a.kind, sc)
 
 
@@ -2700,6 +2724,22 @@ def _retire(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         sl["current"] = max(live, key=lambda x: vnum(x["v"]))["v"] if live else None
     L.save(f"{oid(obj)} {kind} {entry['v']} retired (was {entry['retired_from']}): {a.note}")
     print(f"{oid(obj)} {kind} {entry['v']} retired (was {entry['retired_from']}); current {sl['current'] or '-'}")
+
+
+CHANGED_SINCE = "This version changed since you opened it; reopen it."
+
+
+def _show(L: Ledger, sl: dict, kind: str, v: str):
+    """A text version's words under the mark that names them: what an edit in place gives back as its --base."""
+    entry = get_version(sl, norm_v(v))
+    f = abs_path(L, entry["path"])
+    if f.suffix.lower() not in (".md", ".txt"):
+        raise UserError(f"{kind} {entry['v']} is not a text")
+    if not f.is_file():
+        raise UserError(f"the file of {kind} {entry['v']} is missing: {entry['path']}")
+    raw = f.read_bytes()
+    print(f"base {hashlib.sha1(raw).hexdigest()}  ({kind} {entry['v']} {entry.get('verdict')}: {entry['path']})\n")
+    print(_utf8(raw, f"the file of {kind} {entry['v']}"))
 
 
 def check_text_kind(kind: str) -> None:
@@ -2830,18 +2870,21 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     check_amend(L, kind, sl, v)
     if PANEL_MARK in os.environ and was != "pending":
         raise refusal(f"{v} is {was}: a turn edits in place only a version that waits on a verdict. Write a new version.")
-    if a.base is not None and a.base.strip().lower() != entry.get("sha1"):
-        raise refusal("This version changed since you opened it; reopen it.")
+    if PANEL_MARK in os.environ and a.base is None:
+        raise refusal("A turn's edit in place names the words it read (--base): the director may have edited them since.",
+                      f"fp art {L.cli} SCOPE {kind} show {v}   (its first line is the base; then write the new text)")
     target, source = abs_path(L, entry["path"]).resolve(), need_file(L, a.file)
     if not source.is_relative_to(L.dir.resolve()):
         raise UserError("the file with the new text must be inside the project")
     old, new = target.read_bytes(), source.read_bytes()
+    old_sha, new_sha = (hashlib.sha1(x).hexdigest() for x in (old, new))
+    if a.base is not None and a.base.strip().lower() != old_sha:  # the file's own, not the one registered: a file can
+        raise refusal(CHANGED_SINCE)                              # be written over without the ledger knowing
     words = _utf8(new, "the new text")
     if not words.strip():
         raise UserError("the new text is empty")
     if words == _utf8(old, f"the file of {kind} {v}"):
         raise UserError("nothing changed")
-    old_sha, new_sha = (hashlib.sha1(x).hexdigest() for x in (old, new))
     entry["sha1"], entry["bytes"] = new_sha, len(new)
     entry["edited"], entry["edited_by"] = now(), who
     if was == "rejected":
@@ -2856,6 +2899,8 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         _swap(target, old)  # the ledger still holds the old words' sha1
         raise
     print(f"{oid(obj)} {kind} {v} amended ({entry['verdict']}): {entry['path']}")
+    if PANEL_MARK in os.environ and source != target and not _in_use(L, source, _named_paths(L)):
+        source.unlink(missing_ok=True)  # a turn's text for the edit is in the version now; its own file is no version
 
 
 KEPT = ("still used elsewhere", "outside the project", "it could not be deleted",  # why a removed version's file stays
@@ -3038,6 +3083,8 @@ def cmd_review(a):
     entry = get_version(sl, norm_v(a.v))
     if a.t is not None and not a.note:
         raise UserError("--t anchors a --note; give the note too")
+    if a.seen is not None and a.seen.strip().lower() != words_mark(L.dir, entry):
+        raise refusal(CHANGED_SINCE)
     verdict = "approved" if a.verdict == "approve" else "rejected"
     if verdict == "approved" and kind_type == "scene" and a.kind == "plan":
         check_plan_approval(L, oid(obj), entry)
@@ -5640,6 +5687,13 @@ def on_record(L: Ledger, save: dict, used: dict | None = None) -> str | None:
             return "This learning is also in the platform's inbox, where a revert does not reach."
         if p[0] == "scenes" and len(p) == 4 and p[2] == "jobs" and "before" not in c and job_was_run(L, p[3]):
             return f"Job {p[3]} was run or is running, so it stays."
+        if "after" in c and "versions" in p[:-1]:  # an entry of a version that was taken out since
+            i = p.index("versions") + 2
+            if changes.at(L.data, p[:i]) is changes.MISSING:
+                gone = next((s["n"] for s in history(L.data) if s["n"] and s["n"] > save["n"] and any(
+                    x["path"] == p[:i] and "after" not in x for x in s["changes"])), None)
+                return (f"{p[i - 1]} was removed since" + (f", by change {gone}" if gone else "")
+                        + ", so there is nothing here to put back.")
         what, keys = "", []
         if p[0] == "library" and len(p) > 1 and ("before" not in c if len(p) == 2 else p[2] in ("path", "sha1", "wanted")):
             what, keys = f"Library {p[1]}", [("library", p[1])]
@@ -6480,10 +6534,11 @@ def build_parser() -> Parser:
 
     film_flag_ = {"help": "project story|script: the film (default: the only film)"}
     s = sub("art", cmd_art, "scope", "kind")
-    s.add_argument("op", choices=["add", "retire", "amend", "remove"])
-    s.add_argument("path", help="add: the file or folder | retire, amend: the version, vN | remove: vN, older or all")
+    s.add_argument("op", choices=["add", "retire", "amend", "remove", "show"])
+    s.add_argument("path", help="add: the file or folder | retire, amend, show: the version, vN | remove: vN, older or all")
     s.add_argument("file", nargs="?", help="amend: the text file whose words replace the version's")
-    s.add_argument("--base", help="amend: the sha1 the version had when it was opened; refused when it changed since")
+    s.add_argument("--base", help="amend: the sha1 of the version's file when it was read (show prints it); refused when it "
+                                  "changed since, and required of a desk turn")
     s.add_argument("--expect", help="remove: the versions that go, v1,v2; refused when they are not exactly these")
     s.add_argument("--note")
     s.add_argument("--parent")
@@ -6492,6 +6547,7 @@ def build_parser() -> Parser:
 
     s = sub("review", cmd_review, "scope", "kind", "v")
     s.add_argument("verdict", choices=["approve", "reject"])
+    s.add_argument("--seen", help="the mark of the words that were read (words_mark); refused when they changed since")
     s.add_argument("--note")
     s.add_argument("--t", type=seconds)
     s.add_argument("--film", **film_flag_)
@@ -6620,7 +6676,7 @@ LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audi
 def is_read(a) -> bool:
     """A command that reads the ledger and writes nothing in the project folder. board and handoff write their
     files; package --write writes the job's package; both stay under the lock with every other write."""
-    return (a.cmd in READS or (a.cmd == "package" and not a.write)
+    return (a.cmd in READS or (a.cmd == "package" and not a.write) or (a.cmd == "art" and a.op == "show")
             or (a.cmd in LIST_OPS and getattr(a, "op", None) == "list"))
 
 

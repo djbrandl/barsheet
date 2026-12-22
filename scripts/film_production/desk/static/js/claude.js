@@ -805,7 +805,10 @@ export function mountPanel(el, shell) {
   }
 
   /** Hold what he typed or pressed behind the running turn; false when a message is held already. */
-  const holdNext = (t, text) => next.hold(t.project, { t, text, typed: true, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t) });
+  const holdNext = (t, text, typed = true) => next.hold(t.project, { t, text, typed, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t) });
+
+  /** Whether exactly this message runs in project `p` now, or is held to go next. */
+  const withClaude = (p, text) => [runningT(p), next.of(p)].some((x) => x && (x.asked || x.text) === text);
 
   /** How a message of `t` is asked, as chosen now: the mode, the model and the page he looks at. */
   const asked = (t) => ({ mode: t.mode, model: modelSel.value, focus: t.project === project && !isPlat(t.project) ? focus : null });
@@ -1027,6 +1030,7 @@ export function mountPanel(el, shell) {
     if (how.focus) body.focus = how.focus;
 
     t.running = true;
+    t.asked = message;
     t.status = statusLine(t);
     t.stopping = false;
     t.ctrl = new AbortController();
@@ -1444,10 +1448,11 @@ export function mountPanel(el, shell) {
     if (mode && MODES.some(([m]) => m === mode)) t.mode = mode;
     updateControls();
     if (typeof text === "string" && text) {
+      if (sendNow && withClaude(t.project, text)) return void toast("Claude has that already: it runs now, or goes next.", "info"); // a second press
       if (sendNow && claudeFound() && !t.busy && !goingNext(t.project)) {
         const r = runningT(t.project);
         if (!r) return void send(text);
-        if (!r.stopping && holdNext(t, text)) return;
+        if (!r.stopping && holdNext(t, text, false)) return;
       }
       putText(text);
       return;

@@ -441,9 +441,13 @@ def test_a_turn_amends_a_text_version_and_never_removes_one(world, monkeypatch, 
         "That is the director's to do on the desk: ")
     assert refused(cfg, "fp", ["art", "alpha", "project", "song", "remove", "all"]).startswith(
         "That is the director's to do on the desk: ")
-    text, err = call(cfg, "fp", ["art", "alpha", "project", "song", "amend", "v1", "new.md"])
+    assert "names the words it read" in refused(cfg, "fp", ["art", "alpha", "project", "song", "amend", "v1", "new.md"])
+    shown, err = call(cfg, "fp", ["art", "alpha", "project", "song", "show", "v1"])
+    assert not err and shown.startswith("base ") and shown.endswith("one"), shown
+    text, err = call(cfg, "fp", ["art", "alpha", "project", "song", "amend", "v1", "new.md", "--base", shown.split()[1]])
     assert not err, text
     assert (alpha / "story/song_v001.md").read_text(encoding="utf-8") == "two\n"
+    assert not (alpha / "new.md").exists()  # the turn's own file is taken away once its words are in the version
 
 
 @pytest.mark.parametrize("scope", [["project", "story", "--film", "f01"], ["project", "story", "--film=f01"],

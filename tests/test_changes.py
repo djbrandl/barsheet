@@ -841,7 +841,7 @@ def test_an_edit_in_place_and_a_removal_are_in_the_history_and_are_not_put_back_
     err = refused(capsys, world, removed["n"])
     assert "removed version cannot be put back here yet" in err and "Backup" in err
     err = refused(capsys, world, approved)  # what stands in the way cannot be reverted either: that is said, not advised
-    assert f"by change {removed['n']}" in err and "cannot be put back here yet" in err and "Revert that one first" not in err
+    assert f"v1 was removed since, by change {removed['n']}" in err and "Revert that one first" not in err
     ok(capsys, "art", world, "project", "story", "remove", "all")
     assert "cannot be put back here yet" in refused(capsys, world)
     seen = [s["n"] for s in fp.history(ledger(world), "film:f01/story")]

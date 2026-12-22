@@ -73,6 +73,7 @@ TOOL_DOCS = {
            "Backstory and context: [\"background\", \"<project>\"] reads the world's, with \"--film\", \"f01\" that film's; "
            "project set and film set take --background. "
            "Who changed what: [\"history\", \"<project>\", \"--item\", \"job:j1\"]. "
+           "An edit in place needs the base that [\"art\", \"<project>\", SCOPE, KIND, \"show\", \"vN\"] prints with the text. "
            "Name the project by its name. Verdicts, changing a job's grade, the director's words, locking a cast member, "
            "place, library entry or lock, and changing one that is locked are the director's on the desk and are "
            "refused here, as are reverting a change and saving or opening a world's archive."),
@@ -278,7 +279,7 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
     checked = []
     for dest in FP_PATH_DESTS:
         v = getattr(a, dest, None)
-        if a.cmd == "art" and dest == "path" and getattr(a, "op", None) in ("retire", "amend", "remove"):
+        if a.cmd == "art" and dest == "path" and getattr(a, "op", None) in ("retire", "amend", "remove", "show"):
             continue  # the version to retire, amend or remove, vN (remove: or `older`, `all`)
         if isinstance(v, str) and v.strip():
             checked.append(v)

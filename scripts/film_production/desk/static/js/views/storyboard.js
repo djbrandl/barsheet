@@ -177,7 +177,7 @@ function render(L, scene, missingShot) {
 }
 
 // ----------------------------------------------------------------------------- verdicts
-/** target: {scope, kind, v, what}. Reject asks for a note, Approve takes an optional one. */
+/** target: {scope, kind, v, seen, url, what}. Reject asks for a note, Approve takes an optional one. */
 async function decide(L, target, verdict) {
   if (live !== L || L.busy) return;
   L.busy = true;
@@ -200,11 +200,10 @@ function verdictButtons(L, target, keyBase) {
 // ----------------------------------------------------------------------------- the page
 function page(L, scene, missingShot) {
   if (!scene) {
-    return h("div", { class: "sb" }, emptyState("This film has no scenes yet."),
+    return h("div", { class: "sb" }, emptyState(hasScript(L) ? "This film has no scenes yet." : "This film has no scenes yet, and no script to draft them from."),
       h("div", { class: "row wrap" },
         hasScript(L) ? draftButton(L.ctx, "script-to-scenes", L.film, "Draft the scenes from the script", false) : null,
-        button("Add a scene", { onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(storyHref(L.project, sid))) }),
-        routineButton(L.ctx, "script-to-scenes", "Run the routine: script to scenes")));
+        button("Add a scene", { onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(storyHref(L.project, sid))) })));
   }
   const empty = !scene.beats.length && !scene.shots.length && !scene.rungs.beats && !scene.rungs.plan;
   return h("div", { class: "sb" },
@@ -213,10 +212,11 @@ function page(L, scene, missingShot) {
     empty
       ? h("div", { class: "sb-empty" },
           emptyState("No beats yet."),
-          hasText(L) ? keyed(draftButton(L.ctx, "beats-from-script", scene.id, "Draft the beats from the script", false), "draft-beats") : null,
-          keyed(button("Ask Claude to write the beats", {
-            onClick: () => L.ctx.discuss(`rung:${scene.id}/beats`, `the beats of ${scene.id}`, { mode: "revise", text: `Write the purpose card and the beats list for ${scene.id}.` }),
-          }), "write-beats"))
+          hasText(L)
+            ? keyed(draftButton(L.ctx, "beats-from-script", scene.id, `Draft the beats from the ${hasScript(L) ? "script" : "idea"}`, false), "draft-beats")
+            : keyed(button("Ask Claude to write the beats", {
+                onClick: () => L.ctx.discuss(`rung:${scene.id}/beats`, `the beats of ${scene.id}`, { mode: "revise", text: `Write the purpose card and the beats list for ${scene.id}.` }),
+              }), "write-beats"))
       : [layout === "beats" ? beatsBody(L, scene) : boardsBody(L, scene), historyFold(L, scene)]);
 }
 
@@ -289,7 +289,7 @@ function rungTile(L, scene, key, label) {
       ? keyed(h("button", { class: "sb-rung-main", type: "button", title: `Open ${label.toLowerCase()} ${v.v || ""}`.trim(), on: { click: () => openFile(file, L.project) } }, inner), `rung:${key}`)
       : h("div", { class: "sb-rung-main" }, inner),
     h("div", { class: "row wrap sb-rung-actions" },
-      pending ? verdictButtons(L, { scope: scene.id, kind: key, v: v.v, what: `${label.toLowerCase()} ${v.v}`, keys: [`rung:${key}`] }, `${scene.id}:${key}`) : null,
+      pending ? verdictButtons(L, { scope: scene.id, kind: key, v: v.v, seen: v.seen, url: file && file.text_url, what: `${label.toLowerCase()} ${v.v}`, keys: [`rung:${key}`] }, `${scene.id}:${key}`) : null,
       write,
       activity,
       discuss,
@@ -682,7 +682,7 @@ function boardBlock(L, d, shot) {
       b.date ? h("span", { class: "small muted" }, fmt.date(b.date)) : null),
     b.note ? h("p", { class: "small muted" }, b.note) : null,
     h("div", { class: "row wrap" },
-      pending ? verdictButtons(L, { scope: shot.id, kind: "board", v: b.v, what: `the board ${b.v} of ${shot.short}`, keys: ["attach"] }, `board:${shot.id}`) : null,
+      pending ? verdictButtons(L, { scope: shot.id, kind: "board", v: b.v, seen: b.seen, what: `the board ${b.v} of ${shot.short}`, keys: ["attach"] }, `board:${shot.id}`) : null,
       attach));
   return pending ? ruleItem(box, `board:${shot.id}:${b.v}`, `Board ${b.v} of ${shot.short}`) : box;
 }

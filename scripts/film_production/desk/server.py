@@ -38,7 +38,9 @@ GET  /api/projects/<p>/rev          {rev, run}: rev changes whenever production.
                                     true while a paid or resume run is going for this project
 GET  /api/projects/<p>/text?path=   a md/txt/json file in the project (400 KB cap)
 GET  /api/projects/<p>/files?path=  the files of a folder in the project (recursive, 500 at most)
-POST /api/projects/<p>/review       {scope, kind, v, verdict, note?, t?}             -> fp review
+POST /api/projects/<p>/review       {scope, kind, v, verdict, seen, note?, t?}       -> fp review; seen: the mark
+                                    of the words that were read, given with the version and with its text; refused
+                                    when the version was rewritten since
 GET  /api/projects/<p>/refs         cast, locations, per-scene look refs and stills, inbox, loose files
 POST /api/projects/<p>/upload?name= raw body -> refs/_inbox/<name> (never overwrites)
 POST /api/projects/<p>/cast         {name, sheet?, voice?, height?, colour?}         -> fp cast add
@@ -926,6 +928,7 @@ PROJECT_TEXT = ("story", "script", "song")
 TEXT_FILES = {"story": "story/story_v{n:03d}.md", "script": "story/script_v{n:03d}.md",
               "song": "story/song_v{n:03d}.md",
               "beats": "scenes/{owner}/beats_v{n:03d}.md", "plan": "scenes/{owner}/plan_v{n:03d}.md"}
+TEXT_VERSION_GLOBS = ("story/**/*.md", "scenes/*/*.md", "jobs/*/prompt*.txt")  # where those and the prompts are
 REF_EXTS = tuple(e for exts in fp.REF_KINDS.values() for e in exts)
 SIZE_RE = re.compile(r"\d{1,5}[xX]\d{1,5}")
 CONTEXT_RE = re.compile(r"none|[A-Za-z0-9][A-Za-z0-9_.-]{0,119}/\d{1,5}")
@@ -952,6 +955,14 @@ def targets_package_name() -> str:
         return fp.load_targets().PACKAGE
     except fp.UserError:
         return "package.json"
+
+
+def file_stamp(f: Path) -> str:
+    try:
+        st = f.stat()
+    except OSError:
+        return "-"
+    return f"{st.st_mtime_ns:x}-{st.st_size:x}"
 
 
 def text_path(kind: str, owner: str, n: int, film: bool = False) -> str:
@@ -1672,16 +1683,18 @@ class App:
         except takes.UserError as exc:
             raise HttpError(409, self.scrub(str(exc), base.name))
 
-    def rev(self, name: str) -> str:
+    def ledger_rev(self, name: str) -> str:
+        """What changes with the ledger or the take log."""
         base = self.proj_dir(name)
-        parts = []
-        for f in (base / fp.LEDGER, takes.log_path(base)):
-            try:
-                st = f.stat()
-                parts.append(f"{st.st_mtime_ns:x}-{st.st_size:x}")
-            except OSError:
-                parts.append("-")
-        return "|".join(parts)
+        return "|".join(map(file_stamp, (base / fp.LEDGER, takes.log_path(base))))
+
+    def rev(self, name: str) -> str:
+        """What an open page watches: the ledger, the take log and the text files a version can be, since a turn may
+        write over one without the ledger changing."""
+        base = self.proj_dir(name)
+        texts = sorted({f for g in TEXT_VERSION_GLOBS for f in base.glob(g)})
+        stamps = "".join(f"{f.relative_to(base).as_posix()} {file_stamp(f)}\n" for f in texts)
+        return f"{self.ledger_rev(name)}|{hashlib.sha1(stamps.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}"
 
     # ---- {file} objects
     def file_obj(self, pname: str, base: Path, stored) -> dict | None:
@@ -1892,7 +1905,8 @@ class App:
     # ---- one project
     def version_view(self, name: str, base: Path, entry: dict) -> dict:
         return {"v": entry.get("v"), "verdict": entry.get("verdict"), "date": entry.get("date"),
-                "note": entry.get("note"), "file": self.file_obj(name, base, entry.get("path"))}
+                "note": entry.get("note"), "file": self.file_obj(name, base, entry.get("path")),
+                "seen": fp.words_mark(base, entry)}
 
     def rung_view(self, L: fp.Ledger, name: str, base: Path, sc: dict, rung: str) -> dict:
         met = fp.rung_met(sc, rung)
@@ -1929,7 +1943,8 @@ class App:
             entry = fp.current(fp.slot(kind_type, obj, kind))
             out.append({"scene": None, "film": fid, "rung": kind, "step": fp.step(kind),
                         "what": film_words(what, L.data, False),
-                        "review": {"scope": scope, "kind": kind, "v": entry["v"]}, "take": None,
+                        "review": {"scope": scope, "kind": kind, "v": entry["v"], "seen": fp.words_mark(base, entry)},
+                        "take": None,
                         "file": self.file_obj(name, base, entry.get("path"))})
         for sc in self.scenes_of(L, film):
             for rung, what, _cmd in fp.open_items(L, sc):
@@ -1942,9 +1957,9 @@ class App:
                     row["file"] = self.file_obj(name, base, fp.find_take(job, n).get("path"))
                 else:
                     scope, kind, v = what.split(" ")
-                    row["review"] = {"scope": scope, "kind": kind, "v": v}
                     kind_type, obj, _ = fp.resolve_scope(L.data, scope)
                     entry = fp.get_version(fp.slot(kind_type, obj, kind), v)
+                    row["review"] = {"scope": scope, "kind": kind, "v": v, "seen": fp.words_mark(base, entry)}
                     row["file"] = self.file_obj(name, base, entry.get("path"))
                 out.append(row)
         return out
@@ -2068,10 +2083,11 @@ class App:
         try:
             with open(res, "rb") as fh:
                 data = fh.read(MAX_TEXT + 1)
+                mark = hashlib.sha1(data + fh.read()).hexdigest()
         except OSError:
             log.exception("could not read %s", res)
             raise HttpError(500, GENERIC)
-        return {"path": "/".join(rel_parts), "text": data[:MAX_TEXT].decode("utf-8", "replace"),
+        return {"seen": mark, "path": "/".join(rel_parts), "text": data[:MAX_TEXT].decode("utf-8", "replace"),
                 "truncated": len(data) > MAX_TEXT}
 
     @staticmethod
@@ -2574,7 +2590,7 @@ class App:
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
                     "guide": self.file_obj(name, base, clip),
-                    "prompt": ({"v": cur["v"], "verdict": cur.get("verdict"),
+                    "prompt": ({"v": cur["v"], "verdict": cur.get("verdict"), "seen": fp.words_mark(base, cur),
                                 "file": self.file_obj(name, base, cur.get("path"))} if cur else None),
                     "cap": {"usd": float(cap["usd"]), "date": cap.get("date")} if cap else None,
                     "spend": {"usd": round(usd, 2), "unpriced": sum(1 for t in jb["takes"] if t.get("usd") is None)},
@@ -2828,6 +2844,10 @@ class App:
         if body.get("verdict") not in ("approve", "reject"):
             raise bad("verdict must be approve or reject")
         args = ["review", str(d.resolve()), scope, kind, v, body["verdict"]]
+        seen = need_text(body, "seen", 40)
+        if not re.fullmatch(r"[0-9a-f]{40}", seen):
+            raise bad("seen must be the mark the page was given with the version")
+        args.append(f"--seen={seen}")
         note = need_text(body, "note", MAX_FREE_TEXT, required=False)
         if note:
             args.append(f"--note={note}")
@@ -3514,6 +3534,7 @@ class App:
             sl = fp.slot("film", film, kind) if kind in fp.FILM_KINDS else fp.slot(fp.PROJECT, L.data, kind)
             cur = fp.current(sl)
             out[kind] = {"versions": [{**{k: x.get(k) for k in ("v", "path", "date", "verdict", "note", "sha1")},
+                                       "seen": fp.words_mark(base, x),
                                        **{k: x[k] for k in ("edited", "edited_by") if x.get(k)},
                                        **({"notes": [{"date": n.get("date"), "text": n.get("text")} for n in x["notes"]]}
                                           if x.get("notes") else {})}
@@ -3720,6 +3741,10 @@ class App:
                          if any(x.get("id") == m[2] for x in rows or [])), None)
             if what is None:
                 raise HttpError(404, "no such film or scene")
+            filled = draft_filled(data, m[1], what, m[2])
+            if filled:  # a second press, or a press held until the first draft was written
+                raise HttpError(409, f"There {filled} already, so no first draft was started. Ask for a change in your "
+                                     "own words.")
             return safe_words(f"The director asked for a first draft with the routine {m[1]} for {what} {m[2]}: read "
                               f"{rel} and pipelines/film/routines/CONTEXT.md (A first draft) first; do not put the "
                               "routine's Asks first question: take the recommendation it names, act, and say in the "
@@ -3912,7 +3937,19 @@ class App:
                 deny += [f"Edit({rule_path(home, g)})" for g in CODE_EDIT_DENY]
                 deny += [f"Read({rule_path(home, g)})" for g in KEY_NAME_GLOBS]
             deny += [f"Edit({rule_path(home, g)})" for g in PROJECT_EDIT_DENY]
+            deny += [f"Edit({rule_path(home, f)})" for f in self.edited_in_place(name)]
         return {"permissions": {"defaultMode": TURN_MODE, "allow": allow, "deny": deny}}
+
+    def edited_in_place(self, name: str) -> list[str]:
+        """The files of the ideas, scripts and song brief as they stand. A turn changes one only through fp (art ...
+        amend), which refuses when the director edited it meanwhile and keeps what it replaces."""
+        try:
+            L, base = self.load(name)
+        except HttpError:
+            return []  # no ledger to read: nothing is registered
+        slots = [fp.slot("film", f, k) for f in L.data["films"] for k in fp.FILM_KINDS] + [fp.slot(fp.PROJECT, L.data, "song")]
+        found = (resolve_inside(base.resolve(), str((fp.current(sl) or {}).get("path") or "")) for sl in slots)
+        return sorted({f.relative_to(base.resolve()).as_posix() for f in found if f is not None and f.is_file()})
 
     def turn_mcp(self, name: str) -> dict:
         """The turn's one tool server: desk/fp_mcp.py for this project (or the platform), on this desk's inbox."""
@@ -4457,8 +4494,13 @@ class App:
                      "every render, upload, review, voice run and spend are the director's on the desk's buttons; the "
                      "tools refuse them. A text version is changed by writing a new version, unless the director asks "
                      "for an edit in place, which is fp art with amend on the current version while it waits on a "
-                     "verdict; editing an approved or rejected version and removing versions are the director's on "
-                     "the desk.")
+                     "verdict: first show it (fp art with show; its first line is the base), then write the whole new "
+                     "text to a file beside it and amend with that file and --base; the tool takes the file away once "
+                     "its words are in the version, and refuses when the director edited the version meanwhile: show "
+                     "it again and start from their words. Never write over a registered version's own file. The next "
+                     "version's number is the one status gives as next, else one more than the highest; a removed "
+                     "number is not given again. Editing an approved or rejected version and removing versions are "
+                     "the director's on the desk.")
         if mode != "ramify":
             rules += (" To propose a learning, end the reply with a line that is exactly PROPOSED LEARNING and one "
                       "sentence on the next line.")
@@ -4681,7 +4723,7 @@ class App:
             found = {self.affected_sig(x) for x in self.affected_list(name)}
         except HttpError:
             found = None
-        rev = self.rev(name)
+        rev = self.ledger_rev(name)
         return SimpleNamespace(rev=rev, seen=rev, snaps=snaps, flags={f.get("id") for f in L.data.get("flags") or []},
                                affected=found, events={})
 
@@ -4689,7 +4731,7 @@ class App:
         """`change` events for the items that differ from the turn's start since the last report (only when the rev
         moved)."""
         try:
-            rev = self.rev(name)
+            rev = self.ledger_rev(name)
             if rev == w.seen:
                 return []
             w.seen = rev
@@ -4716,7 +4758,7 @@ class App:
         """(the last change events, the done event's additions: changed, changes, flags filed, new affected count)."""
         events = self.watch_poll(name, w)
         try:
-            changed = self.rev(name) != w.rev
+            changed = self.ledger_rev(name) != w.rev
             L, _ = self.load(name)
             flags = [f.get("id") for f in L.data.get("flags") or [] if f.get("id") not in w.flags]
         except HttpError:
@@ -4951,6 +4993,30 @@ def summary_of(inp) -> str:
         if isinstance(inp.get(key), str):
             return inp[key][:160]
     return next((v[:160] for v in inp.values() if isinstance(v, str)), "")
+
+
+def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
+    """What a first draft with this routine would write and the film or scene holds already ("is an idea"), else None:
+    the same emptiness the page's Draft button stands on."""
+    if what == "film":
+        film = fp.find_film(data, ident)
+        if routine in ("story-from-idea", "script-from-story"):
+            kind, words = ("story", "is an idea") if routine == "story-from-idea" else ("script", "is a script")
+            return words if fp.slot("film", film, kind)["versions"] else None
+        if routine == "script-to-scenes":
+            return "are scenes" if fp.film_scenes(data, film) else None
+        if routine == "assets-from-script":
+            bible = data["bible"]
+            wanted = any(x.get("wanted") for x in fp.library_of(data))
+            return "is a list of cast, places or pictures" if bible.get("cast") or bible.get("locations") or wanted else None
+        return None
+    sc = fp.find_scene(data, ident)
+    if routine in ("beats-from-script", "plan-from-beats"):
+        kind, words = ("beats", "are beats") if routine == "beats-from-script" else ("plan", "is a plan")
+        return words if fp.slot("scene", sc, kind)["versions"] else None
+    if routine == "scenes-to-prompt":
+        return "is a prompt" if any(fp.slot("job", jb, "prompt")["versions"] for jb in sc["jobs"]) else None
+    return None
 
 
 # what a turn is doing, in plain words, for the status line of the conversation panel

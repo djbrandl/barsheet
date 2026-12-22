@@ -145,7 +145,7 @@ async function decide(L, item, verdict) {
   if (!L || L.busy || !item.review) return;
   const r = item.review;
   const what = textRow(item) ? `the ${TEXT_ROWS[item.rung][0].toLowerCase()} ${r.v}` : `${item.rung || r.kind} ${r.v}`;
-  if (!(await ruleVersion(L.project, r, verdict, what))) return;
+  if (!(await ruleVersion(L.project, { ...r, url: item.file && item.file.text_url }, verdict, what))) return;
   await L.ctx.refreshAll().catch((e) => toast(errorText(e), "error"));
 }
 

@@ -11,6 +11,10 @@ export class ApiError extends Error {
 
 import { filmQuery } from "./nav.js";
 
+const seenMarks = new Map(); // a text file's address -> the mark of the words last read from it here
+/** The mark of the words last read at a file's `text_url` on this page, or undefined. */
+export const seenAt = (url) => seenMarks.get(url);
+
 const GENERIC = "The desk could not do that. The server log has the reason.";
 
 async function request(method, path, body) {
@@ -78,8 +82,8 @@ export const api = {
   refs: (p, film) => request("GET", pUrl(p, "/refs" + filmQuery(film))),
   takes: (p, film) => request("GET", pUrl(p, "/takes" + filmQuery(film))),
   files: (p, rel) => request("GET", pUrl(p, "/files?" + query({ path: rel }))),
-  /** `url` is a file's `text_url`. */
-  text: (url) => request("GET", url),
+  /** `url` is a file's `text_url`. What was read is remembered: a verdict is on those words (seenAt). */
+  text: (url) => request("GET", url).then((d) => { if (d && d.seen) seenMarks.set(url, d.seen); return d; }),
 
   review: (p, body) => request("POST", pUrl(p, "/review"), body),
   castAdd: (p, body) => request("POST", pUrl(p, "/cast"), body),

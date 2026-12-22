@@ -530,7 +530,7 @@ function promptButton(job, v, verdict) {
   return ruleKey(button(`${verdict === "approve" ? "Approve" : "Reject"} prompt ${v}`, {
     kind: verdict, small: true,
     onClick: async () => {
-      if (!(await ruleVersion(S.project, { scope: job.id, kind: "prompt", v }, verdict, `prompt ${v} of ${job.id}`))) return;
+      if (!(await ruleVersion(S.project, { scope: job.id, kind: "prompt", v, seen: job.prompt.seen, url: job.prompt.file && job.prompt.file.text_url }, verdict, `prompt ${v} of ${job.id}`))) return;
       if (!S) return; // the director left Shots while the answer was on its way
       if (S.tk) { S.tk.refused = null; S.tk.facts = null; }
       await afterWrite(S.project);
