@@ -13,6 +13,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | A wanted picture with its prompt and route, filled by a file | built, unproven | 2026-12-21. Routes: Krea 2 on this PC, Nano Banana 3 by hand. |
 | Every picture keeps what made it (prompt, look, settings, seed, route, references); another like it, or its look on another subject, from that record | built, unproven | 2026-12-22. Pictures brought in as files read "not recorded". |
 | A Krea 2 prompt written in nine fields in the guide's order, filled in from what the world says, sent as one prompt | built, unproven | 2026-12-22. The field hints are read from the ComfyUI workspace's Krea guide. |
+| A Krea 2 prompt checked against the Krea guide, the failing field named, before it is sent; a draft written by Claude against the same guide | built, unproven | 2026-12-22. The rules are written from the guide by hand; a guide whose list changes is said, and the rules then need a look. No draft by the real Claude yet. |
 | A rejected take names what was wrong and where the work goes back to | built, unproven | 2026-12-21. The fix ladder in `pipelines/film/rules.md` decides. |
 | Work out of order; draft and final grades; a final held to the gates, or waived in the director's words | built, unproven | |
 | "What no longer agrees" after a change (`fp affected`) | built, unproven | Ran read-only on Dragon Waltz: 9 facts. |
