@@ -111,7 +111,8 @@ fp flag <p> add --item KEY --text T [--cause C] [--by claude|director|gemini|pla
 fp flag <p> set <FNNN> --state open|addressed|task|ignored [--note T] | list [--state S] [--item KEY] [--json]
 fp report <p> add --item KEY --by gemini|claude --file <report.md> --of <reviewed file> [--model M]
 fp report <p> list [--item KEY] [--json]
-fp take <p> <jid> add <path> [--usd X] [--request-id ID] [--note "..." [--t SEC]] [--date ISO] [--verdict approved|rejected|pending] [--symptom K ...]
+fp take <p> <jid> add <path> [--usd X] [--request-id ID] [--note "..." [--t SEC]] [--date ISO] [--verdict approved|rejected|pending] [--symptom K ...] [--target seedance|h3]
+    # --target: the model that made it, when the job is aimed at another by now
 fp take <p> <jid> <N> approve|reject [--note "..."] [--t SEC] [--symptom K ...]
     # --symptom (repeatable) only with a rejection: identity place look voice acting staging camera missing pacing artefact sound other
 fp take <p> <jid> <N> price --usd X [--note "..."]           # a failed run's charge, confirmed on the dashboard
