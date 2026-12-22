@@ -14,7 +14,7 @@ as take_N.mp4 (its 24 fps take and QC report beside it as take_N_24fps.mp4, take
 take; no take is registered when the HANDOVER says there is none. --auto-reroll is never passed: a re-roll is a new go.
 
 --go refuses inside a desk panel turn (FILM_DESK_PANEL set at all), when the package has problems, a file or the
-ledger changed since the package was written, the ledger's run gate fails, ComfyUI cannot be reached, or its queue is
+ledger changed since the package was written, fp.run_gate says the run cannot be what it is, ComfyUI cannot be reached, or its queue is
 not empty. A run writes its own log h3_run_<stamp>_<pid>.log in the job folder and registers the take as pending
 (fp.record_take, usd 0, route h3-local). A dry run writes nothing.
 

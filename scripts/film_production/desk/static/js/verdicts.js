@@ -1,45 +1,54 @@
-// barsheet: the director's verdict, one way for every page: the dialog for a version (approve or reject, with a note), the
-// dialogs for a take (a rejection can name what went wrong), and what a verdict answers (a repeated failure, where the
-// work goes back to). A page opens a dialog here and redraws itself; nothing here rules without his press, and nothing
-// is prefilled.
+// barsheet: what the director says of a version and of a take, one way for every page. A version: "Keep this one" (a mark
+// nothing waits for) and "Use this version" (going back to an earlier one), one press each, in the version menu or beside
+// the version dropdown. A take: the dialogs that pick or reject it (a rejection can name what went wrong), and what the
+// verdict answers (a repeated failure, where the work goes back to).
 
 import { api } from "./api.js";
-import { h, clear, field, toast, attempt, confirmDialog, promptDialog, modal, refusalWords } from "./ui.js";
+import { h, clear, field, pill, button, fmt, toast, attempt, confirmDialog, modal, openFile, refusalWords } from "./ui.js";
 import { itemHref } from "./form.js";
 import { stepHref, STEP_LABELS } from "./nav.js";
 
 // ----------------------------------------------------------------------------- a version
-/**
- * Ask the director for the verdict's note. Reject needs one; Approve takes an optional one.
- * Resolves {note} ("" when left empty) or null when the director backs out. `act(note)` sends the verdict from inside
- * the dialog, so a refusal is shown there and what was typed is kept.
- */
-async function askVerdict(verdict, what, act = null) {
-  const reject = verdict === "reject";
-  const note = await promptDialog({
-    // with `act`, the dialog sends the verdict itself and stays open, with the note, when it is refused
-    act,
-    title: `${reject ? "Reject" : "Approve"} ${what}`,
-    text: reject ? "Say what is wrong. The note is kept with your verdict." : "",
-    label: reject ? "Note (needed)" : "Note (optional)",
-    required: reject,
-    multiline: true,
-    confirmLabel: reject ? "Reject" : "Approve",
-    kind: reject ? "reject" : "approve",
-  });
-  return note === null ? null : { note };
-}
+const isKept = (x) => String((x && x.mark) || "").startsWith("kept");
+const DONE = { keep: "is kept.", unkeep: "is no longer marked.", use: "is the one in use." };
 
 /**
- * The director's verdict on a waiting version: {scope, kind, v}, named `what` in the dialog. Resolves true once it is
- * kept, false when he backed out; a refusal stays in the dialog with what was typed.
+ * The two presses on version `x` ({v, mark}) of `at` ({scope, kind, what}): keep it or not, and, on one that is not in
+ * use, use it. done() after either; the desk's notices (a plan that no longer adds up) are said and stop nothing.
  */
-export async function ruleVersion(project, { scope, kind, v }, verdict, what) {
-  const body = { scope, kind, v, verdict };
-  const ans = await askVerdict(verdict, what, (note) => api.review(project, note ? { ...body, note } : body));
-  if (!ans) return false;
-  toast(verdict === "approve" ? "Approved." : "Rejected.", "ok");
-  return true;
+export function versionActs(project, at, x, inUse, done) {
+  let busy = false;
+  const send = (act) => async () => {
+    if (busy) return;
+    busy = true;
+    const res = await attempt(() => api.review(project, { scope: at.scope, kind: at.kind, v: x.v, act }), `${x.v} of ${at.what} ${DONE[act]}`);
+    busy = false;
+    if (!res) return;
+    for (const line of Array.isArray(res.notices) ? res.notices : []) toast(line, "info");
+    await done();
+  };
+  const keep = button(isKept(x) ? "Take the mark off" : "Keep this one", {
+    small: true, kind: "ghost", title: "A mark for a version you like: Claude does not write over it. Nothing waits for it.", onClick: send(isKept(x) ? "unkeep" : "keep"),
+  });
+  return [inUse ? null : button("Use this version", { small: true, onClick: send("use") }), keep];
+}
+
+/** "v3" or "v3, kept": the button (with its caret) that opens every version of a thing, to read one, go back to it or keep it. */
+export function versionMenu(project, at, slot, done) {
+  const open = () => {
+    let m = null;
+    const row = (x) => h("div", { class: "fl-row" },
+      h("div", { class: "fl-row-text" },
+        h("span", { class: "row wrap" }, h("b", {}, x.v), x.v === slot.v ? pill("met", "in use") : null, x.mark ? pill("none", x.mark) : null, h("span", { class: "small muted" }, fmt.date(x.date))),
+        x.note ? h("span", { class: "small muted" }, x.note) : null),
+      h("div", { class: "fl-row-acts" },
+        x.file && x.file.exists ? button(x.file.kind === "text" ? "Read" : "Look", { small: true, onClick: () => openFile(x.file, project) }) : h("span", { class: "small muted" }, "not on disk"),
+        versionActs(project, at, x, x.v === slot.v, async () => { m.close(); await done(); })));
+    m = modal({ title: `Versions of ${at.what}`, wide: true, body: slot.versions.map(row), actions: [{ label: "Close", kind: "ghost" }] });
+  };
+  const btn = button(`${[slot.v, slot.mark].filter(Boolean).join(", ")} ▾`, { small: true, kind: "ghost mono", title: "Every version: read one, go back to it, keep it", onClick: open });
+  btn.setAttribute("aria-label", `Versions of ${at.what}: ${slot.v} is in use`);
+  return btn;
 }
 
 // ----------------------------------------------------------------------------- a take

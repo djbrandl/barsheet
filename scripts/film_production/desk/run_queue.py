@@ -6,7 +6,8 @@ keeps only {id, world, job, at, run, ended}: what a job costs, how long such run
 from the ledger and the job's files each time it is shown, so a price never goes stale here.
 
 runs.py says when a run starts and ends (RunManager.on_start, on_end). A row leaves when its run gave its take, and stays
-with the reason when it did not. Stdlib only.
+with the reason when it did not; a run that failed without having been queued gets its row then, so that no failure is
+lost (failed(), what waits on the director). Stdlib only.
 """
 from __future__ import annotations
 
@@ -139,10 +140,23 @@ class RunQueue:
         kind = run.get("kind") or run.get("phase")
         if kind == "resume" and run["state"] == "done":  # the take that did not arrive has been fetched
             self._mark(lambda x: None if x["ended"] and (x["world"], x["job"]) == (run["project"], run["job"]) else x)
+        elif kind in QUEUED and run["state"] == "done":
+            self._mark(lambda x: None if x["run"] == run["id"] else x)
         elif kind in QUEUED:
-            said = run.get("outcome") or (TO_FETCH if run.get("resume_id") else NO_TAKE)
-            self._mark(lambda x: x if x["run"] != run["id"] else None if run["state"] == "done"
-                       else {**x, "ended": {"said": said, "at": film_runs.utc()}})
+            self._change(lambda rows: self._failed(rows, run))
+
+    @staticmethod
+    def _failed(rows: list[dict], run: dict):
+        said = {"said": run.get("outcome") or (TO_FETCH if run.get("resume_id") else NO_TAKE), "at": film_runs.utc()}
+        if any((x["world"], x["job"]) == (run["project"], run["job"]) for x in rows):
+            return [{**x, "ended": said} if x["run"] == run["id"] else x for x in rows], None
+        row = {"id": secrets.token_hex(8), "world": run["project"], "job": run["job"], "at": run["started"], "run": run["id"],
+               "ended": said}
+        return ([*rows, row] if len(rows) < MAX else rows), None
+
+    def failed(self, world: str) -> list[dict]:
+        """The runs of a world that gave no take, until the director clears the row or the job runs again."""
+        return [x for x in self.read()[0] if x["world"] == world and x["ended"]]
 
     def _mark(self, fn) -> None:
         if self.path.exists():  # most runs are of no row

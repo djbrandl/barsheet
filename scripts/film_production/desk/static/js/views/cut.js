@@ -1047,7 +1047,7 @@ function renderFinish(mine) {
           g.evidence ? [h("dt", {}, "Evidence"), h("dd", {}, file && file.exists && file.url
             ? h("a", { class: "mono", href: file.url, target: "_blank", rel: "noopener" }, file.name || str(g.evidence))
             : h("span", { class: "mono" }, `${str(g.evidence)}${file && !file.exists ? " (missing)" : ""}`))] : null)
-      : h("p", { class: "muted" }, `The finish gate of ${f ? f.title || f.id : "this film"} is not passed yet.`),
+      : h("p", { class: "muted" }, `The finish of ${f ? f.title || f.id : "this film"} is not recorded yet.`),
     f ? finishForm(mine, g) : null));
 }
 

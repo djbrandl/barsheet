@@ -8,7 +8,6 @@ package); `settle`, facts that need their decision. Reads a loaded ledger; write
 from __future__ import annotations
 
 import fp
-import runs as film_runs
 
 # one routine per text; a routine whose file is not there leaves its text listed, and everything after it waiting
 ROUTINES = {"script": "script-from-story", "beats": "beats-from-script", "plan": "plan-from-beats",
@@ -20,14 +19,14 @@ HOLD = {"stale-take": "take", "stale-package": "package", "stale-voice": "voice"
 
 def version(sl: dict) -> dict | None:
     c = fp.current(sl)
-    return {k: c.get(k) for k in ("v", "date", "verdict")} if c else None
+    return {"v": c.get("v"), "date": c.get("date"), "kept": c.get("verdict") in fp.KEEP_MARKS} if c else None
 
 
 def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
     """{steps, held, settle} of one film. found: fp affected's entries of it; has(routine): whether its file is there.
 
     A step: {key, kind, id, scene, label, current, since, follows, routine, can, why_not}. since: the version it is older
-    than {what, v, date, verdict}; follows: the label of the step above that it comes after, when only that one leaves it
+    than {what, v, date, kept}; follows: the label of the step above that it comes after, when only that one leaves it
     behind. A held row: {key, act: take | package | voice | review | guide, label, why: [text], job}."""
     data, steps, by, held = L.data, [], {}, {}
     older = {x["item"] for x in found if x["kind"] == "older-than"}
@@ -64,7 +63,7 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
              "script", fid, "the script", script)
         step("plan", sid, f"rung:{sid}/plan", f"rung:{sid}/plan" in older, shots, f"the plan of {sid}", sid,
              "beats", sid, f"the beats of {sid}", beats)
-        for jb in film_runs.runnable_jobs(sc):
+        for jb in fp.standing_jobs(sc):
             jid = jb["id"]
             step("prompt", jid, f"job:{jid}", f"job:{jid}" in older, fp.slot("job", jb, "prompt"),
                  f"the prompt of {jid}", sid, "plan", sid, f"the plan of {sid}", shots)
@@ -94,7 +93,7 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
                 c = fp.current(fp.slot("scene", sc, kind))
                 if c:
                     hold(f"rung:{sid}/{kind}", "guide", f"the {word} of {sid}", f"{c.get('v')} was made from the plan as it is now")
-        for jb in film_runs.runnable_jobs(sc):
+        for jb in fp.standing_jobs(sc):
             if ("prompt", jb["id"]) in by and jb["takes"] and ("take", jb["id"]) not in held:
                 hold(f"job:{jb['id']}", "take", f"a new take of {jb['id']}", "its takes were made with the prompt as it is now",
                      jb["id"])
@@ -144,8 +143,8 @@ def words(film: dict, taken: list[tuple[dict, str]], folder: str) -> str:
             "Process for the text that exists, from the current version of what comes before it (the one you have just "
             "written, when it is in this list). Do not put a routine's Asks first question: keep what is on file (length, "
             "track, model, references) and say in the report what you kept. Write each into the new file named "
-            "with it, the only files this turn can write, and register it once, when its text is done; it stays pending, and the next one follows "
-            "without waiting for a verdict. Beside reading, the fp tool takes those registrations and nothing else in this "
+            "with it, the only files this turn can write, and register it once, when its text is done: it is then the one "
+            "in use, and the next one follows from it. Beside reading, the fp tool takes those registrations and nothing else in this "
             "turn: leave out a routine's other steps (a cast entry, a job's fields, its package), notes, flags and "
             "learnings, and name in the report what they would have been. When one cannot be written, say why and "
             "leave out what follows from it. Start no run. End with the new versions, and what only the director can make "

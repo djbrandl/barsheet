@@ -39,7 +39,7 @@ const STOP_MS = 5000; // a stopped turn's stream that has not ended by then is c
 const MODES = [
   ["ask", "Ask", "Answers. Changes nothing."],
   ["review", "Review", "Reports facts against the plan and the rules. Changes nothing."],
-  ["revise", "Revise", "Makes a new version for your verdict, or proposes the change for you to accept."],
+  ["revise", "Revise", "Makes a new version, or proposes the change for you to accept."],
   ["do", "Do", "May take the free steps."],
 ];
 const MODE_TAG = { ask: "Ask", review: "Review", revise: "Revise", do: "Do", apply: "Apply", decline: "Do not apply", ramify: "Ramifications" };

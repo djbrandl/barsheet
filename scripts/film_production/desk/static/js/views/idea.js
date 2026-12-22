@@ -1,13 +1,12 @@
 // barsheet: the Idea step (#/p/<world>/f/<film>/idea[/<kind>:<version>]). The film's idea (its `story` slot) beside the world's song
 // brief: their versions as a dropdown beside the name, the chosen version's text as text, "Edit" (text.new for a new
 // version, text.amend for the current one in place), removal of versions and the wipe of a column (text.remove), a
-// first draft from the step before on an empty column, the verdict buttons on a version waiting on the director, Activity and Discuss. The columns are shared with the Script step (textPage).
+// first draft from the step before on an empty column, keeping a version or going back to it, Activity and Discuss. The columns are shared with the Script step (textPage).
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, spinner, discussButton, versionSelect } from "../ui.js";
 import { activityButton } from "../activity.js";
-import { ruleVersion } from "../verdicts.js";
-import { ruleItem, ruleKey } from "../keys.js";
+import { versionActs } from "../verdicts.js";
 import { ramifyToggle, runOp } from "../form.js";
 import { routineButton, draftButton } from "../routines.js";
 
@@ -18,7 +17,7 @@ const arr = (x) => (Array.isArray(x) ? x : []);
 const vnum = (v) => Number(String(v).replace(/^v/, ""));
 /** The number a new version gets: the server says it when a removed number must not be given again. */
 const nextOf = (block) => `v${block.next || Math.max(0, ...arr(block.versions).map((x) => vnum(x.v))) + 1}`;
-/** The versions older than the current one. */
+/** The versions older than the one in use. */
 const olderOf = (block) => arr(block.versions).filter((x) => block.current && vnum(x.v) < vnum(block.current));
 
 /** Whether the world or the open film says anything an idea could be drafted from. */
@@ -91,7 +90,7 @@ async function textOf(L, kind, version) {
   return L.texts.get(version.path);
 }
 
-/** The scope a verdict, a note or a new version names: the song is the world's; an idea or script is the film's
+/** The scope a mark, a note or a new version names: the song is the world's; an idea or script is the film's
  * (film:<fid>, as the story read gives it). */
 const scopeOf = (L, kind) => (kind === "song" ? "project" : L.data.scope);
 
@@ -108,8 +107,6 @@ function paintColumn(L, kind) {
   const active = document.activeElement;
   const hadFocus = !!(active && col.contains(active) && active.classList.contains("ver-select"));
   const textBox = h("div", { class: "st-text" });
-  const waits = !!version && version.v === block.current && version.verdict === "pending";
-  const asItem = (el) => (waits ? ruleItem(el, `${kind}:${version.v}`, `${label} ${version.v}`) : el);
   clear(col);
   add(col,
     h("div", { class: "row wrap st-head" },
@@ -131,21 +128,16 @@ function paintColumn(L, kind) {
       ? h("div", { class: "row wrap st-routines" }, routineButton(L.ctx, "script-to-scenes", "Run the routine: script to scenes"))
       : null,
     version
-      ? asItem(h("div", { class: "row wrap st-meta" },
-          h("span", { class: "small muted" }, [version.date ? fmt.date(version.date) : "", version.edited ? `edited ${fmt.date(version.edited)}` : "", version.v === block.current ? "" : "not the current version"].filter(Boolean).join(" · ")),
+      ? h("div", { class: "row wrap st-meta" },
+          h("span", { class: "small muted" }, [version.date ? fmt.date(version.date) : "", version.edited ? `edited ${fmt.date(version.edited)}` : "", version.v === block.current ? "" : "not the one in use"].filter(Boolean).join(" · ")),
           version.path ? h("span", { class: "mono faint small truncate", title: version.path }, version.path) : null,
           h("span", { class: "spacer" }),
-          waits
-            ? [
-                ruleKey(button("Approve", { kind: "approve", small: true, onClick: () => decide(L, kind, version, "approve") }), "approve"),
-                ruleKey(button("Reject", { kind: "reject", small: true, onClick: () => decide(L, kind, version, "reject") }), "reject"),
-              ]
-            : null))
+          versionActs(L.project, { scope: scopeOf(L, kind), kind, what: words }, version, version.v === block.current, () => after(L)))
       : null,
     version && version.note ? h("div", { class: "small muted" }, version.note) : null,
     version ? arr(version.notes).map((n) => h("div", { class: "small faint" }, [n.date ? fmt.date(n.date) : "", n.text || ""].filter(Boolean).join(" · "))) : null,
     version ? textBox : null,
-    // removing is kept under the text, away from the verdict buttons
+    // removing is kept under the text, away from the version's own buttons
     version
       ? h("div", { class: "row wrap st-tidy" },
           h("span", { class: "spacer" }),
@@ -173,12 +165,6 @@ function paintColumn(L, kind) {
   }
 }
 
-async function decide(L, kind, version, verdict) {
-  if (L.busy) return;
-  if (!(await ruleVersion(L.project, { scope: scopeOf(L, kind), kind, v: version.v }, verdict, `${WORDS[kind][1]} ${version.v}`)) || live !== L) return;
-  await after(L);
-}
-
 async function after(L) {
   try {
     await L.ctx.refreshProject();
@@ -202,12 +188,12 @@ async function edit(L, kind, version) {
   const inPlace = current && typeof start === "string"; // a file that could not be read is never written over
   const next = nextOf(block);
   const about = !version
-    ? `Save writes the first version of ${words}, waiting on your verdict.`
+    ? `Save writes the first version of ${words}.`
     : inPlace
       ? `Save changes ${version.v} itself. Save as a new version keeps ${version.v} and writes ${next}.`
       : current
         ? `The file of ${version.v} could not be read, so it is not changed. Save as a new version writes ${next}.`
-        : `${version.v} is not the current version, so it is edited as a new one: Save as a new version keeps ${version.v} and writes ${next}.`;
+        : `${version.v} is not the one in use, so it is edited as a new one: Save as a new version keeps ${version.v} and writes ${next}.`;
   const area = h("textarea", { class: "textarea st-edit", rows: 22, attrs: { "aria-label": `The text of ${words}` } });
   area.value = typeof start === "string" ? start : "";
   const note = h("input", { class: "input", type: "text", attrs: { "aria-label": "Note (optional)" } });
@@ -229,8 +215,8 @@ async function edit(L, kind, version) {
     for (const b of m.buttons.slice(1)) b.disabled = false;
     if (res) {
       m.close();
-      toast(amend ? `${version.v} of ${words} is saved.` : `A new version of ${words} is registered, waiting on your verdict.`, "ok");
-      L.chosen[kind] = null; // show the current version
+      toast(amend ? `${version.v} of ${words} is saved.` : `The new version of ${words} is the one in use.`, "ok");
+      L.chosen[kind] = null; // show the one in use
       if (live === L) await after(L);
     }
   };
@@ -304,7 +290,7 @@ function confirmRemove(L, kind, which, names, { title, text, act, done }) {
     if (!res) return;
     close();
     toast(`${done} The copy is listed on the world page, under Backup.${keptWords(arr(res.kept), names.length)}`, "ok");
-    L.chosen[kind] = null; // show the current version
+    L.chosen[kind] = null; // show the one in use
     if (live === L) await after(L);
   };
   modal({

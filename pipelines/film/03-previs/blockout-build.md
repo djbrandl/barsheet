@@ -2,7 +2,7 @@
 
 ## Build order
 
-0. **Probe.** Read the approved pre-vis folder (or plan), cast.json and set.json. Note what is ours to add:
+0. **Probe.** Read the pre-vis folder (or plan), cast.json and set.json. Note what is ours to add:
    performance lines, light events, a POV shot's held prop.
 1. **Format.** `L.start_scene` sets 16:9, 24 fps, 1280x720 (or 960x540 with `--size` for speed) and frames
    1..fps x seconds. It also parks the defaults, sets a dark world and the Standard view transform, and builds the
@@ -41,7 +41,7 @@ Skipping it leaves the site's toggle off, with the reason shown.
 
 **Conform version (after the plates).** When a shot's painted plate disagrees with the set about a mass, the
 `conform` block in this blockout's `set.json` is changed to match the plate (shape and rules: film-production "Conform
-geometry"; applied by the runner after `build_set`, so the approved pre-vis is untouched), with that shot camera held fixed, and the scene renders as the next version.
+geometry"; applied by the runner after `build_set`, so the pre-vis is untouched), with that shot camera held fixed, and the scene renders as the next version.
 Cameras, cuts, timing and figure keys are unchanged, so nothing is re-animated; a figure that touches a changed mass
 gets that one key re-set and the contact, intersection and ground audits must pass. Hand it over as "same cameras,
 set conformed to the plates" with a side-by-side against the previous version (film-production "The location phase").

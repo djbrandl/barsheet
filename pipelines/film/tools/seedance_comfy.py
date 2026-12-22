@@ -58,8 +58,9 @@ def load_fp():
 
 
 def ledger_gate(job_dir, videos):
-    """(ok, line): fp.run_gate, the stage gate for --go (the scene's blockout approved, this job's clip cut from it and
-    sent). A ledger tool that does not load refuses --go: nothing has been spent yet."""
+    """(ok, line): fp.run_gate, whether a final can be what it says (its files are there, its prompt has words, job.json
+    is the job's); what is missing before it is in the line. A ledger tool that does not load refuses --go: nothing has
+    been spent yet."""
     try:
         return load_fp().run_gate(job_dir, videos)
     except Exception as e:  # report, do not crash the dry run; --go waits
@@ -158,10 +159,10 @@ def main():
     print(*lint_mod.summary_lines(lint_res), sep="\n")  # the dry run prints it with the price line; --go is gated on it
     gate_ok, gate_line = ledger_gate(job_dir, videos)
     print("  " + gate_line + ("" if gate_ok or args.go else " (--go will be refused)"))  # informational on a dry run
-    if args.go and not gate_ok:  # the ladder's gate: no take before the approved blockout's clip; nothing is sent
+    if args.go and not gate_ok:  # the run cannot be what it says; nothing is sent
         problems.append(gate_line)
     lint_override = None
-    if args.go and not lint_res["ok"]:  # the lint is the stage gate: a failing prompt stops the paid run before any upload
+    if args.go and not lint_res["ok"]:  # a failing prompt stops the paid run before any upload
         lint_override = (args.lint_override or "").strip() or None
         if not lint_override:
             problems.append("prompt lint FAILED (failure lines above): --go is refused. Fix the prompt, or pass "

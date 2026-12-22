@@ -50,18 +50,18 @@ SCHEMA = "film_production/v5"
 OLD_SCHEMAS = ("film_production/v1", "film_production/v2", "film_production/v3", "film_production/v4")  # migrated on
 # load, saved as SCHEMA
 LEDGER = "production.json"
-# The rungs `draft` and `final` (a take exists / an approved take exists) keep their names: the desk reads them. They
-# are not the job grade `draft | final` (exploration / where the gate applies).
+# The rungs `draft` and `final` (a take exists / a picked take exists) keep their names: the desk reads them. They
+# are not the job grade `draft | final` (the quality and price of a run). No rung waits on an approval (2026-12-22).
 LADDER = ("beats", "plan", "stills", "previs", "blockout", "refs", "prompt", "draft", "final", "finish")
 KINDS = {"scene": ("beats", "plan", "stills", "previs", "blockout", "refs"), "shot": ("board", "paint"),
          "job": ("prompt",), "project": ("story", "script", "song"), "film": ("story", "script")}
 PROJECT = "project"  # the scope word for the world's own kinds; never a scene, shot or job id
 FILM_KINDS = KINDS["film"]  # held by a film; `project story|script` means the film named by --film, or the only film
 FILM_SCOPE = "film:"  # `film:<fid>` is a film's scope as it is typed
-LEGACY = {"scene": ("legacy_boards",)}  # retired rungs: kept as history, never on the ladder, never an open verdict
+LEGACY = {"scene": ("legacy_boards",)}  # retired rungs: kept as history, never on the ladder
 RUNG = {"beats": "beats", "plan": "plan", "stills": "stills", "previs": "previs", "blockout": "blockout",
         "refs": "refs", "prompt": "prompt", "board": "board", "paint": "refs",  # shot paint = painted blockout frames
-        "story": "story", "script": "script", "song": "song"}  # project kinds: not rungs, never held
+        "story": "story", "script": "script", "song": "song"}  # project kinds: not rungs
 # quick: plan -> stills -> blockout; full: plan -> stills -> previs -> blockout; direct: no guide video, plan -> refs
 TRACKS = ("quick", "full", "direct")
 GUIDE_RUNGS = ("stills", "previs", "blockout")  # optional on the direct track, never required there
@@ -72,7 +72,7 @@ REF_ROLES = ("character", "location", "look", "prop", "first", "last", "anchor",
              "sound")
 H3_MODES = ("t2v", "i2v", "fl2v", "ref2v")
 FILE_KINDS = ("beats", "plan", "blockout", "story", "script", "song")  # one file per version (story, script: markdown)
-DIR_KINDS = ("stills",)  # one folder per version: the approved shot stills, stills/<sid>/vNNN
+DIR_KINDS = ("stills",)  # one folder per version: the shot stills, stills/<sid>/vNNN
 # The seven steps (2026-12-21) over the ladder's rungs: a recommended path, never a wall. Idea and script are the
 # film's story and script (not rungs); a shot board is storyboard work, a shot paint asset work, a take a pick.
 STEP_NAMES = ("idea", "script", "storyboard", "assets", "shots", "pick", "cut")
@@ -590,7 +590,7 @@ STILLS_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*_.+\.png|CONTACT_.+\.jpe?g|S
 
 def need_stills(L: Ledger, value: str) -> Path:
     """A stills version folder, flat: the approved panels/boards `<shot id>_*.png`, an optional `CONTACT_*.jpg` and an
-    optional `SHOTLIST.md`. Anything else is refused, so the version holds only what the director approved."""
+    optional `SHOTLIST.md`. Anything else is refused, so the version holds only its stills."""
     d = locate(L, value, "dir")
     if d is None:
         raise UserError(f"a stills version is a folder (stills/<sid>/vNNN); directory not found: {value}")
@@ -787,9 +787,25 @@ def current(sl: dict) -> dict | None:
     return next((x for x in sl["versions"] if x.get("v") == sl.get("current")), None)
 
 
-def approved_current(sl: dict) -> bool:
-    c = current(sl)
-    return c is not None and c.get("verdict") == "approved"
+def in_use(sl: dict) -> bool:
+    """Whether the slot has a version in use: the newest, or the one the director went back to. A step is done when
+    its text or picture exists; no verdict is asked."""
+    return current(sl) is not None
+
+
+KEEP_MARKS = ("approved", "superseded")  # how a kept version is stored: superseded is an older ledger's earlier approval
+MARK_WORDS = {"pending": "", "approved": "kept", "superseded": "kept earlier"}
+
+
+def mark_of(x: dict) -> str:
+    """A version's mark in words: '', 'kept', 'kept earlier', 'retired', or an older ledger's 'rejected'."""
+    verdict = x.get("verdict") or ""
+    return MARK_WORDS.get(verdict, verdict)
+
+
+def version_words(x: dict) -> str:
+    """'v2', 'v2 kept', 'v1 rejected': a version and its mark."""
+    return f"{x.get('v')} {mark_of(x)}".strip()
 
 
 def get_version(sl: dict, v: str) -> dict:
@@ -854,7 +870,8 @@ def keep_numbers(data, was=None) -> None:
 
 
 def new_version(L: Ledger, sl: dict, f: Path, note=None, parent=None, v=None, date=None) -> dict:
-    """Register a file as the next version (or an explicit one); the highest version becomes current."""
+    """Register a file as the next version (or an explicit one); the highest version is the one in use. Its verdict
+    `pending` means no mark: nobody waits on it."""
     v = v or f"v{next_vnum(sl)}"
     if any(x.get("v") == v for x in sl["versions"]):
         raise UserError(f"{v} is already registered")
@@ -879,15 +896,13 @@ def new_version(L: Ledger, sl: dict, f: Path, note=None, parent=None, v=None, da
     return entry
 
 
-def decide(items: list[dict], entry: dict, verdict: str) -> list[dict]:
-    """Set a verdict; approving supersedes the previously approved item of the same kind. A verdict on a retired
-    version brings it back from history."""
-    entry["verdict"] = verdict
-    entry.pop("retired_from", None)
+def decide(takes: list[dict], take: dict, verdict: str) -> list[dict]:
+    """Set a take's verdict; a picked take supersedes the job's take picked before it."""
+    take["verdict"] = verdict
     superseded = []
     if verdict == "approved":
-        for x in items:
-            if x is not entry and x.get("verdict") == "approved":
+        for x in takes:
+            if x is not take and x.get("verdict") == "approved":
                 x["verdict"] = "superseded"
                 superseded.append(x)
     return superseded
@@ -905,6 +920,11 @@ def check_date(text: str | None) -> None:
             datetime.fromisoformat(text)
         except ValueError:
             raise refusal(f"The date '{text}' is not a calendar date such as 2026-10-30 or 2026-10-30T18:00:00Z.")
+
+
+def no_video(t: dict) -> bool:
+    """A take that is only the record of a paid request that failed: there is nothing to pick."""
+    return str(t.get("path") or "").lower().endswith(".json")
 
 
 def find_take(job: dict, n: str) -> dict:
@@ -937,53 +957,57 @@ def motion(sc: dict) -> dict:
 
 
 def job_grade(jb: dict) -> str:
-    """draft | final. A job with no grade predates v4 (the migration grades those final)."""
+    """draft | final: the quality and the price of a run. A job with no grade predates v4 (migrated as final)."""
     return jb.get("grade") or "final"
 
 
-def blockout_verdict(sc: dict, jb: dict) -> str | None:
-    """The verdict of the blockout version the job's clip was cut from (None: no clip)."""
-    v = (jb.get("clip") or {}).get("blockout")
-    if v is None:
-        return None
-    versions = slot("scene", sc, "blockout")["versions"]
-    return next((x.get("verdict") for x in versions if x.get("v") == v), "unregistered")
+def shot_job(sc: dict, shot_id: str) -> dict | None:
+    """The job that carries a shot: the newest with a picked take, else the newest final, else the newest draft."""
+    holding = [jb for jb in sc["jobs"] if shot_id in (jb.get("shots") or [])]
+    return max(reversed(holding), key=lambda jb: (picked(jb), job_grade(jb) == "final"), default=None)
+
+
+def picked(jb: dict) -> bool:
+    return any(t.get("verdict") == "approved" for t in jb["takes"])
 
 
 def ladder_jobs(sc: dict) -> list[dict]:
-    """Final-grade jobs only (a draft is never on the ladder). On the full and quick tracks, those cut from the
-    approved blockout (`fp job add --clip`): a job with no clip predates the blockout stage and a job cut from a
-    blockout that was later superseded or rejected is stale, both history. On the direct track every final job."""
-    finals = [jb for jb in sc["jobs"] if job_grade(jb) == "final"]
-    if track(sc) == "direct":
-        return finals
-    return [jb for jb in finals if blockout_verdict(sc, jb) == "approved"]
+    """The jobs the scene stands on, in their order: the one that carries each shot (shot_job). The others are history
+    or tries. A scene whose jobs name no shot stands on those cut from the blockout in use, else on them all."""
+    ids = dict.fromkeys([sh["id"] for sh in sc["shots"]] + [s for jb in sc["jobs"] for s in jb.get("shots") or []])
+    live = {jb["id"] for s in ids if (jb := shot_job(sc, s))}
+    unnamed, bo = [jb for jb in sc["jobs"] if not jb.get("shots")], current(slot("scene", sc, "blockout"))
+    cut = [jb for jb in unnamed if bo and (jb.get("clip") or {}).get("blockout") == bo["v"]]
+    return [jb for jb in sc["jobs"] if jb["id"] in live] or cut or unnamed
 
 
-def take_counts(t: dict) -> bool:
-    """A take counts toward a rung only when its own grade is final (a take with no grade is from before grades:
-    final). A draft take of a job later made final counts once `fp job grade final` promotes it."""
-    return (t.get("grade") or "final") == "final"
+def standing_jobs(sc: dict) -> list[dict]:
+    """What is out of date is asked of these: the jobs the scene stands on, and those that name no shot."""
+    live = {jb["id"] for jb in ladder_jobs(sc)}
+    return [jb for jb in sc["jobs"] if jb["id"] in live or not jb.get("shots")]
+
+
+def shots_without_job(sc: dict) -> list[str]:
+    return [sh["id"] for sh in sc["shots"] if shot_job(sc, sh["id"]) is None] if ladder_jobs(sc) else []
 
 
 def rung_met(sc: dict, rung: str) -> bool:
     jobs = ladder_jobs(sc)
     if rung in KINDS["scene"]:
-        return approved_current(slot("scene", sc, rung))
+        return in_use(slot("scene", sc, rung))
     if rung == "prompt":
-        return bool(jobs) and all(approved_current(slot("job", jb, "prompt")) for jb in jobs)
+        return bool(jobs) and not shots_without_job(sc) and all(in_use(slot("job", jb, "prompt")) for jb in jobs)
     if rung == "draft":
-        return bool(jobs) and all(any(take_counts(t) for t in jb["takes"]) for jb in jobs)
+        return bool(jobs) and all(jb["takes"] for jb in jobs)
     if rung == "final":
-        return bool(jobs) and all(any(take_counts(t) and t.get("verdict") == "approved" for t in jb["takes"])
-                                  for jb in jobs)
+        return bool(jobs) and all(picked(jb) for jb in jobs)
     raise ValueError(rung)
 
 
 def derive_status(data) -> None:
     for sc in data["scenes"]:
         for sh in sc["shots"]:
-            sh["status"] = next((k for k in ("paint", "board") if approved_current(slot("shot", sh, k))), "new")
+            sh["status"] = next((k for k in ("paint", "board") if in_use(slot("shot", sh, k))), "new")
         run = []  # the unbroken run of met rungs from beats, never the furthest rung touched
         for rung in ladder(sc):
             if not rung_met(sc, rung):
@@ -1007,146 +1031,39 @@ def scene_step(sc: dict) -> str:
     return step(next((r for r in ladder(sc) if not rung_met(sc, r)), "finish"))
 
 
-VERSION_HINT = {"beats": "<beats.md>", "stills": "stills/{sid}/vNNN", "previs": "previs/{sid}/vNNN",
-                "blockout": "blockout/{sid}/guide_vNNN.mp4", "refs": "<refs folder>"}
-
-
-def meet_cmd(L: Ledger, sc: dict, rung: str) -> str:
-    """The command that meets an unmet scene rung: the review of its pending current version, else the add."""
-    c = current(slot("scene", sc, rung))
-    if c and c.get("verdict") == "pending":
-        return f'fp review {L.cli} {sc["id"]} {rung} {c["v"]} approve --note "..."'
-    if rung == "plan":
-        return f"fp plan {L.cli} {sc['id']} add <plan.md>"
-    return f"fp art {L.cli} {sc['id']} {rung} add {VERSION_HINT[rung].format(sid=sc['id'])}"
-
-
-def order_guard(L: Ledger, sc: dict | None, rung: str, what: str, words: str | None) -> str | None:
-    """The order is a recommended path, not a rail (the director, 2026-12-20): registering work never refuses for
-    order. When earlier rungs of the scene's ladder are unmet it prints one `note:` line naming each with the command
-    that meets it, and returns `ahead of: <rungs> unmet` (with the director's --out-of-order words when given) to
-    record in the version note (or the job note) and the log. None when nothing is ahead of the path."""
-    if words is not None and not words.strip():
-        raise refusal("Working ahead needs the words saying why; the reason is empty.")
-    if sc is None or rung not in LADDER:  # shot boards and the project's story and script are not rungs
-        return None
-    unmet = [r for r in ladder(sc) if LADDER.index(r) < LADDER.index(rung) and not rung_met(sc, r)]
-    if not unmet:
-        if words is not None:
-            print(f"warning: nothing before {rung} is unmet; --out-of-order not recorded", file=sys.stderr)
-        return None
-    print(f"note: {what} is ahead of the recommended path: "
-          + "; ".join(f"{r} ({step(r)}) -> {meet_cmd(L, sc, r)}" for r in unmet), file=sys.stderr)
-    if not words:
-        return f"ahead of: {', '.join(unmet)} unmet"
-    who = f"Claude worked ahead: \"{words.strip()}\"" if PANEL_MARK in os.environ else \
-        f"the director: \"{words.strip()}\""  # a turn's words never read as the director's
-    return f"ahead of: {', '.join(unmet)} unmet, {who}"
-
-
-def gate_rungs(sc: dict) -> list[str]:
-    """The rungs the final gate needs met: every rung of the scene's ladder before prompt, except blockout, which the
-    clip checks own on the guided tracks (a newer pending blockout does not block a job cut from the approved one,
-    2026-11-08)."""
-    return [r for r in ladder(sc) if LADDER.index(r) < LADDER.index("prompt") and r != "blockout"]
-
-
-def clip_problem(L: Ledger, sc: dict, job: dict, videos=None) -> str | None:
-    """Why a final job on the full or quick track may not run on its guide clip (None: it may): the clip's own
-    blockout version is approved and no newer version is, the clip is unchanged, and the runner sends it. `videos`:
-    the video files a Seedance runner's job.json sends (an empty list sends none, so not the clip); None when the
-    caller is not a run (final_unmet). An H3 job sends its guide through its package (send_facts), not this list."""
-    bo = current(slot("scene", sc, "blockout"))
-    clip = job.get("clip")
+def final_notices(L: Ledger, sc: dict, job: dict) -> list[str]:
+    """What is missing or older than what is in use when this job runs, as sentences: listed beside the button, never a
+    reason to refuse."""
+    out = []
+    for r in ladder(sc):
+        if LADDER.index(r) >= LADDER.index("prompt"):
+            break
+        c = current(slot("scene", sc, r))
+        if c is None:
+            out.append(f"{sc['id']} has no {r} ({step(r)})")
+        elif c.get("verdict") == "rejected":
+            out.append(f"{sc['id']}'s {r} {c['v']} was rejected earlier and is the one in use")
+    if not job.get("shots"):
+        out.append(f"job {job['id']} names no shots, so its take has no place in the cut")
+    if track(sc) == "direct":
+        return out
+    clip, bo = job.get("clip"), current(slot("scene", sc, "blockout"))
     if not clip:
-        return (f"job {job['id']} has no blockout clip (history); cut a new job from blockout "
-                f"{bo['v'] if bo else '<vN>'}: fp job {L.cli} {sc['id']} add <jid> --clip ...")
-    if blockout_verdict(sc, job) != "approved":
-        state = f"{bo['v']} {bo.get('verdict')}" if bo else "none"
-        return (f"job {job['id']} was cut from blockout {clip.get('blockout')} ({blockout_verdict(sc, job)}); the "
-                f"scene's current blockout is {state}; the take waits for an approved version")
-    if bo and bo.get("verdict") == "approved" and clip.get("blockout") != bo["v"]:
-        return (f"job {job['id']} was cut from blockout {clip.get('blockout')}, not the approved {bo['v']}; slice "
-                f"{bo['v']} into a new job")
-    f = abs_path(L, clip["path"])
-    if not f.is_file() or facts(f)[0] != clip.get("sha1"):
-        return f"the clip {clip['path']} is missing or changed since fp job add"
-    if videos is None or job.get("target") == "h3":
-        return None
-    if not videos:
-        return (f"job.json sends no video, so not the ledger's clip {clip['path']}; a final on the {track(sc)} track "
-                f"runs on its clip: add it to job.json's reference_videos, or make the job a draft: "
-                f"fp job {L.cli} {sc['id']} grade {job['id']} draft")
-    if os.path.normcase(str(f.resolve())) not in {os.path.normcase(str(Path(v).resolve())) for v in videos}:
-        return f"job.json does not send the ledger's clip {clip['path']}"
-    return None
-
-
-def final_unmet(L: Ledger, sc: dict, job: dict) -> list[tuple[str, str]]:
-    """(rung, what meets it) for every rung check the final gate would fail on this job with no waiver: what a waiver
-    must name (fp job grade final --as-is); [] when none would fail. The prompt and the files sent are not here: a
-    waiver never covers them (final_judgement)."""
-    out = [(r, f"{step(r)} -> {meet_cmd(L, sc, r)}") for r in gate_rungs(sc) if not rung_met(sc, r)]
-    if track(sc) != "direct":
-        why = clip_problem(L, sc, job)
-        if why:
-            out.append(("blockout", why))
+        out.append(f"job {job['id']} has no guide clip cut from a blockout")
+    elif bo and clip.get("blockout") != bo["v"]:
+        out.append(f"the guide clip was cut from blockout {clip.get('blockout')}; {bo['v']} is the one in use")
     return out
 
 
-def final_judgement(L: Ledger, sc: dict, job: dict, videos=None) -> dict:
-    """The final gate's judgement of this job run as a final: one function behind run_gate and readiness, so the two
-    cannot drift. A waiver covers only the rungs it names (`blockout` covers the clip checks). `videos`: the files a
-    Seedance runner's job.json sends (None: not a run, the clip's send check is left to the runner).
-    {"waiver": the job's waiver or None, "waived": the rungs it names, "rungs": [(rung, meet command)] unmet and not
-    waived, "clip": why the guide clip stops the run or None, "problems": send_facts problems (never waived)}."""
-    w = job.get("waiver") or None
-    waived = list(w.get("unmet") or []) if w else []
-    rungs = [(r, meet_cmd(L, sc, r)) for r in gate_rungs(sc) if not rung_met(sc, r) and r not in waived]
-    clip = None if track(sc) == "direct" or "blockout" in waived else clip_problem(L, sc, job, videos)
-    return {"waiver": w, "waived": waived, "rungs": rungs, "clip": clip,
-            "problems": send_facts(L, sc, job)["problems"]}
-
-
 def open_items(L: Ledger | None, sc: dict):
-    """Pending verdicts in ladder order: (rung, what, command). L None: a count without the project's name."""
+    """The takes to pick: (rung, what, command). Nothing else waits on the director in the ledger. L None: a count
+    without the project's name."""
     p = L.cli if L is not None else "<p>"
-
-    def pending(kind_type, obj, kind):
-        c = current(slot(kind_type, obj, kind))
-        if c and c.get("verdict") == "pending":
-            yield (RUNG[kind], f"{oid(obj)} {kind} {c['v']}",
-                   f'fp review {p} {oid(obj)} {kind} {c["v"]} approve|reject --note "..." [--t SEC]')
-
-    for kind in ("beats", "plan", "stills", "previs", "blockout"):
-        yield from pending("scene", sc, kind)
-    for kind in ("board", "paint"):
-        for sh in sc["shots"]:
-            yield from pending("shot", sh, kind)
-    yield from pending("scene", sc, "refs")
-    for jb in sc["jobs"]:
-        yield from pending("job", jb, "prompt")
     for jb in sc["jobs"]:
         for t in jb["takes"]:
-            if t.get("verdict") == "pending":
+            if t.get("verdict") == "pending" and not no_video(t):
                 yield ("take", f"{jb['id']} take {t['n']}",
                        f'fp take {p} {jb["id"]} {t["n"]} approve|reject --note "..." [--t SEC]')
-
-
-WORLD_SONG = "the world's song"  # what an open verdict on it is called: it belongs to no film
-
-
-def project_open(L: Ledger, films: list[dict] | None = None):
-    """Pending verdicts on the films' story and script, then the world's song: (kind, scope, what, command). films:
-    those to cover (default every film; the song is the world's and always covered)."""
-    data = L.data
-    owners = [(f, film_scope(data, f)) for f in (films_in_order(data) if films is None else films)]
-    for owner, scope in [*owners, (data, PROJECT)]:
-        for kind in (FILM_KINDS if owner is not data else ("song",)):
-            c = current(slot("film" if owner is not data else PROJECT, owner, kind))
-            if c and c.get("verdict") == "pending":
-                yield (kind, scope, f"{f'{scope} {kind}' if owner is not data else WORLD_SONG} {c['v']}",
-                       f'fp review {L.cli} {scope} {kind} {c["v"]} approve|reject --note "..."')
 
 
 def next_step(L: Ledger, film: dict | None = None) -> str:
@@ -1162,19 +1079,15 @@ def film_step(L: Ledger, film: dict) -> str:
 
 
 def next_work(L: Ledger, film: dict | None = None) -> tuple[str | None, str]:
-    """(rung, '<scene> <rung>: <what to do>') for the world (film None: films in order, pending verdicts first
-    everywhere) or one film, where the world's song is left out (it is no film's work); the rung is None once
-    everything is done."""
+    """(rung, '<scene> <rung>: <what to do>') for the world (film None: films in order, takes to pick first
+    everywhere) or one film; the rung is None once everything is done."""
     p, data = L.cli, L.data
     films = [film] if film else films_in_order(data)
     strays = [] if film else orphan_scenes(data)
     scenes = [sc for f in films for sc in film_scenes(data, f)] + strays
-    for kind, _scope, what, cmd in project_open(L, films):  # pending verdicts come before new work, the films' first
-        if film is None or kind != "song":
-            return kind, f"{what.rsplit(' ', 1)[0]}: director review of {what} -> {cmd}"
     for sc in scenes:
-        for rung, what, cmd in open_items(L, sc):
-            return rung, f"{sc['id']} {rung}: director review of {what} -> {cmd}"
+        for rung, what, cmd in open_items(L, sc):  # takes to pick come before new work
+            return rung, f"{sc['id']} {rung}: the director picks {what} -> {cmd}"
     if not films and not strays:
         return "story", f"(no film): fp film {p} add --title T"
     for f in films:
@@ -1185,12 +1098,12 @@ def next_work(L: Ledger, film: dict | None = None) -> tuple[str | None, str]:
         said = _scene_next(L, sc)
         if said:
             return said
-    return None, "done: every scene is final and the finish gate passed"
+    return None, "done: every scene has its picked takes and the film is finished"
 
 
 def _film_next(L: Ledger, film: dict) -> tuple[str, str] | None:
-    """The film's next new work: its story and script while no scene has approved beats, a first scene, the scenes'
-    rungs, then its finish gate. None: the film is done."""
+    """The film's next new work: its story and script while no scene has beats, a first scene, the scenes'
+    rungs, then its finish. None: the film is done."""
     p, data = L.cli, L.data
     scope, flag = film_scope(data, film), film_flag(data, film)
     scenes = film_scenes(data, film)
@@ -1208,7 +1121,7 @@ def _film_next(L: Ledger, film: dict) -> tuple[str, str] | None:
             return said
     if (film.get("finish") or {}).get("state") != "passed":
         where = "(all scenes)" if not flag else f"(film {film['id']}, all scenes)"
-        return ("finish", f"{where} finish: assemble and polish the approved takes, then "
+        return ("finish", f"{where} finish: assemble and polish the picked takes, then "
                           f"fp gate {p} finish pass{flag} --evidence <path>")
     return None
 
@@ -1233,7 +1146,7 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
                               f"(render_recipes.py --out stills/{sid}/vNNN), one note at a time with the director, "
                               f"then fp art {p} {sid} stills add stills/{sid}/vNNN")
     if "previs" in ladder(sc) and not rung_met(sc, "previs"):
-        return say("previs", f" (track full): /blender-previs from the approved stills then fp art {p} {sid} "
+        return say("previs", f" (track full): /blender-previs from the stills then fp art {p} {sid} "
                               f"previs add <previs/{sid}/vNNN>; the director judges the contact sheet and "
                               f"animatic, notes with --t")
     if "blockout" in ladder(sc) and not rung_met(sc, "blockout"):
@@ -1245,35 +1158,29 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
                            f"location plate per shot camera (krea/krea2_blockout_plate.json), voices, then "
                            f"fp art {p} {sid} refs add <refs folder>")
     if not rung_met(sc, "prompt"):
-        drafts = [jb["id"] for jb in sc["jobs"] if job_grade(jb) == "draft"]
-        tail = (f"; drafts off the ladder: {', '.join(drafts)} (one becomes final with fp job {p} {sid} grade "
-                f"<jid> final)" if drafts else "")
-        if not jobs and track(sc) == "direct":
+        bare = shots_without_job(sc)
+        cover = f" for {', '.join(bare)}" if bare else ""
+        if (not jobs or bare) and track(sc) == "direct":
             return say("prompt", f" (track direct): fp job {p} {sid} add <jid> --shots ... --duration S "
-                                 f"--target seedance|h3 --grade final, then the target's prompt skill and "
-                                 f"fp art {p} <jid> prompt add <prompt.txt>{tail}")
-        if not jobs:
+                                 f"--target seedance|h3{cover}, then the target's prompt skill and "
+                                 f"fp art {p} <jid> prompt add <prompt.txt>")
+        if not jobs or bare:
             cur = current(slot("scene", sc, "blockout"))["v"]
-            stale = [f"{jb['id']} (blockout {jb['clip'].get('blockout')} {blockout_verdict(sc, jb)})"
-                     for jb in sc["jobs"] if jb.get("clip") and job_grade(jb) == "final"]
             return say("prompt", f": slice blockout {cur} (slice_jobs.py, 10-15 s clips; --out jobs/<jid> for "
                                  f"one clip, jobs/_slices_{sid}_vNNN for several, each then its own jobs/<jid>/) "
                                  f"then fp job {p} {sid} add <jid> --clip <clip.mp4> --shots ... --route ... "
-                                 f"--duration S --grade final" + (
-                                     f"; jobs cut from older blockouts are history: {', '.join(stale)}"
-                                     if stale else "") + tail)
-        missing = [jb["id"] for jb in jobs if not approved_current(slot("job", jb, "prompt"))]
+                                 f"--duration S{cover}")
+        missing = [jb["id"] for jb in jobs if not in_use(slot("job", jb, "prompt"))]
         return say("prompt", f": /seedance-prompt-writing from the hand-off sheet, prompt_lint.py, then "
                               f"fp art {p} {missing[0]} prompt add <prompt.txt>")
     if not rung_met(sc, "draft"):
-        jid = next(jb["id"] for jb in jobs if not any(take_counts(t) for t in jb["takes"]))
+        jid = next(jb["id"] for jb in jobs if not jb["takes"])
         return say("draft", f": dry-run {jid} for the price line, run it on the user's go-word; the runner "
                             f"registers the take (by hand: fp take {p} {jid} add <take.mp4> --usd X "
                             f"--request-id ID)")
     if not rung_met(sc, "final"):
-        jid = next(jb["id"] for jb in jobs
-                   if not any(take_counts(t) and t.get("verdict") == "approved" for t in jb["takes"]))
-        return say("final", f": every take of {jid} is rejected; apply the fix-ladder rung from the last "
+        jid = next(jb["id"] for jb in jobs if not picked(jb))
+        return say("final", f": no take of {jid} is picked; apply the fix-ladder rung from the last "
                             f"rejection, then run it again on the user's go-word (the runner registers the take)")
     return None
 
@@ -1386,7 +1293,7 @@ def format_line(data) -> str:
 
 def vcell(sl: dict) -> str:
     c = current(sl)
-    return f"{c['v']} {c.get('verdict')}" if c else "-"
+    return version_words(c) if c else "-"
 
 
 def take_summary(jb: dict) -> str:
@@ -1395,21 +1302,20 @@ def take_summary(jb: dict) -> str:
 
 def slot_counts(sl: dict) -> str:
     n = Counter(x.get("verdict") for x in sl["versions"])
-    rest = "".join(f", {k} {n[k]}" for k in ("rejected", "superseded", "retired") if n[k])
-    return (f"current {vcell(sl):<12} versions {len(sl['versions'])}: "
-            f"approved {n['approved']}, pending {n['pending']}{rest}")
+    rest = [f"{MARK_WORDS.get(k, k)} {n[k]}" for k in ("approved", "superseded", "rejected", "retired") if n[k]]
+    return f"current {vcell(sl):<12} versions {len(sl['versions'])}" + (f": {', '.join(rest)}" if rest else "")
 
 
 def clip_cell(sc: dict, jb: dict) -> str:
-    c, verdict = jb.get("clip"), blockout_verdict(sc, jb)
+    c, bo = jb.get("clip"), current(slot("scene", sc, "blockout"))
     if not c:
-        return "history: no blockout clip"
-    where = f"clip {Path(c['path']).name} (blockout {c.get('blockout')})"
-    return where if verdict in ("approved", "pending") else f"history: {where} is {verdict}"
+        return "no blockout clip"
+    return (f"clip {Path(c['path']).name} (blockout {c.get('blockout')}"
+            + (f"; {bo['v']} is in use)" if bo and bo["v"] != c.get("blockout") else ")"))
 
 
 def project_line(data) -> str:
-    """'project: story v1 approved | script - | song - | library 3 | learnings 1 open, 2 kept, 0 dropped'; the story
+    """'project: story v1 kept | script - | song - | library 3 | learnings 1 open, 2 kept, 0 dropped'; the story
     and script are the only film's (with several films each film's line carries its own)."""
     n = Counter(x.get("state") for x in data.get("learnings") or [])
     films = data.get("films") or []
@@ -1421,7 +1327,7 @@ def project_line(data) -> str:
 
 
 def film_line(L: Ledger, film: dict) -> str:
-    """'film f01 "Title"  [step 3/7 storyboard | 2 scene(s), 12 s planned of 36 s | story v1 approved | script - |
+    """'film f01 "Title"  [step 3/7 storyboard | 2 scene(s), 12 s planned of 36 s | story v1 | script - |
     finish -]'."""
     f = film_facts(L, film["id"])
     target = f" of {num(f['target_length_s'])} s" if f["target_length_s"] else ""
@@ -1495,8 +1401,7 @@ def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
         for kind, label in (("board", "boards"), ("paint", "paint")):
             sls = [slot("shot", sh, kind) for sh in shots]
             parts.append(f"{label} {sum(1 for s in sls if s['versions'])}/{len(shots)} "
-                         f"approved {sum(1 for s in sls if approved_current(s))} "
-                         f"pending {sum(1 for s in sls if (current(s) or {}).get('verdict') == 'pending')}")
+                         f"kept {sum(1 for s in sls if (current(s) or {}).get('verdict') == 'approved')}")
         out.append(f"  shots    {len(shots)}: " + " | ".join(parts) if shots else "  shots    0")
         sound = Counter(x.get("kind") for x in sc.get("audio") or [])
         if sound:
@@ -1506,23 +1411,17 @@ def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
         n_lines, n_cur = line_counts(data, sc)
         if n_lines:
             out.append(f"  lines    {n_lines} ({n_cur} with a current sound)")
+        live = {jb["id"] for jb in ladder_jobs(sc)}
         for jb in sc["jobs"]:
-            if job_grade(jb) == "draft":
-                continue
-            w = jb.get("waiver")
-            out.append(f"  job {jb['id']} [{','.join(jb.get('shots', []))}] {jb.get('route')} "
-                       f"{num(jb.get('duration_s') or 0)} s  "
-                       + ("direct (no guide clip)" if track(sc) == "direct" else clip_cell(sc, jb))
-                       + f"  prompt {vcell(slot('job', jb, 'prompt'))}  "
+            w = jb.get("waiver")  # an older ledger's; nothing asks for one now
+            out.append(f"  job {jb['id']} [{','.join(jb.get('shots', []))}] {job_grade(jb)} "
+                       f"{jb.get('target') or '-'} {jb.get('route')} {num(jb.get('duration_s') or 0)} s  "
+                       + ("" if track(sc) == "direct" else clip_cell(sc, jb) + "  ")
+                       + f"refs {len(jb.get('refs') or [])}  prompt {vcell(slot('job', jb, 'prompt'))}  "
                        f"takes {len(jb['takes'])}" + (f": {take_summary(jb)}" if jb["takes"] else "")
-                       + (f"  waiver {w.get('date')} (unmet: {', '.join(w.get('unmet') or []) or 'none'})"
-                          if w else ""))
-        for jb in sc["jobs"]:
-            if job_grade(jb) == "draft":
-                out.append(f"  draft {jb['id']} [{','.join(jb.get('shots', []))}] target {jb.get('target') or '-'} "
-                           f"{jb.get('route')} {num(jb.get('duration_s') or 0)} s  refs {len(jb.get('refs') or [])}  "
-                           f"prompt {vcell(slot('job', jb, 'prompt'))}  takes {len(jb['takes'])}"
-                           + (f": {take_summary(jb)}" if jb["takes"] else "") + "  (off the ladder)")
+                       + (f"  waiver {w.get('date')} (unmet: {', '.join(w.get('unmet') or []) or 'none'})" if w else "")
+                       + ("" if jb["id"] in live else "  (its shots are carried by another job)" if jb.get("shots")
+                          else "  (names no shots)"))
         for jb in sc["jobs"]:
             out += [f"  notice: {x}" for x in same_failure_notices_job(jb)]
         if not sc["jobs"]:
@@ -1533,7 +1432,7 @@ def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
 # --------------------------------------------------------------------------- films, assets, locks, readiness (v5)
 def film_facts(L: Ledger, fid: str) -> dict:
     """What a film adds up to: its scenes in order, planned seconds (the sum of scene_planned_s), spend (takes of its
-    jobs + costs naming its jobs + its jobs' takes the ledger does not hold), over (dollars past its budget), verdicts waiting on the director, its step."""
+    jobs + costs naming its jobs + its jobs' takes the ledger does not hold), over (dollars past its budget), takes waiting on the director, its step."""
     data = L.data
     film = find_film(data, fid)
     scenes = film_scenes(data, film)
@@ -1543,8 +1442,7 @@ def film_facts(L: Ledger, fid: str) -> dict:
     c_usd = sum(float(c.get("usd") or 0) for c in data["costs"] if c.get("job") in jids)
     spent = money_sum(t_usd, c_usd, sum(1 for t in takes if t.get("usd") is None),
                       [r for r in off_ledger(L) if r["film"] == film["id"]])
-    waiting = sum(1 for k in FILM_KINDS if (current(slot("film", film, k)) or {}).get("verdict") == "pending")
-    waiting += sum(1 for sc in scenes for _ in open_items(None, sc))
+    waiting = sum(1 for sc in scenes for _ in open_items(None, sc))
     st = film_step(L, film)
     return {"id": film["id"], "title": film.get("title"), "about": film.get("about") or "", "order": film.get("order"),
             "background_characters": len(background_of(film)), "forked_from": forks.parent(data, film),
@@ -1675,7 +1573,7 @@ def locks_for_job(L: Ledger, job: dict) -> list[dict]:
 
 
 def lock_notices(L: Ledger, job: dict) -> list[str]:
-    """A locked lock whose words are not in the job's prompt: a notice, never a gate."""
+    """A locked lock whose words are not in the job's prompt: a notice."""
     _, v = prompt_text(L, job)
     return [f"Lock {x['id']} ({x['kind']}" + (f" of {x['owner']}" if x["owner"] else "") + f") is locked and its words "
             f"are not in job {job['id']}'s prompt {v}." for x in locks_for_job(L, job)
@@ -1753,16 +1651,6 @@ def _need(key, kind, label, exists, state=None, own_job=None, note="", optional=
     """One need of a shot. `optional`: a lock (the method's optional part): never missing, never the earliest."""
     return {"key": key, "kind": kind, "label": label, "exists": bool(exists), "state": state, "own_job": own_job,
             "note": note, "optional": optional}
-
-
-def shot_job(sc: dict, shot_id: str) -> dict | None:
-    """The job holding a shot: one on the ladder, else the latest final, else the latest draft."""
-    holding = [jb for jb in sc["jobs"] if shot_id in (jb.get("shots") or [])]
-    if not holding:
-        return None
-    live = {jb["id"] for jb in ladder_jobs(sc)}
-    return (next((jb for jb in holding if jb["id"] in live), None)
-            or next((jb for jb in reversed(holding) if job_grade(jb) == "final"), None) or holding[-1])
 
 
 def line_shot(sc: dict, ln: dict) -> str | None:
@@ -1863,11 +1751,11 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                                   (("blockout", "blockout"),) if tr == "quick" else ()):
                     c = current(slot("scene", sc, rung))
                     needs.append(_need(f"guide:{sid}/{rung}", "guide", f"{sid}'s {own}", c, None, own,
-                                       f"{c['v']} {c.get('verdict')}" if c else "no version"))
+                                       version_words(c) if c else "no version"))
                 if tr in ("quick", "full"):
                     c = current(slot("scene", sc, "stills"))
                     needs.append(_need(f"stills:{sid}", "stills", f"{sid}'s stills", c, None, "stills",
-                                       f"{c['v']} {c.get('verdict')}" if c else "no version"))
+                                       version_words(c) if c else "no version"))
                 jb = shot_job(sc, sh["id"])
                 mode = motion(sc)["mode"]
                 if mode in ("context", "chain") and jb and jb.get("target") == "h3":
@@ -1896,21 +1784,18 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                                                 [r.get("ref") for r in (jb or {}).get("refs") or []])
                 p_need = _need(f"prompt:{jb['id'] if jb else sh['id']}", "prompt", "the prompt", cur, None, None,
                                "no job holds this shot" if jb is None else
-                               f"job {jb['id']} prompt {cur['v']} {cur.get('verdict')}" if cur else
+                               f"job {jb['id']} prompt {version_words(cur)}" if cur else
                                f"job {jb['id']} has no prompt")
                 p_need["notices"] = notices
                 needs.append(p_need)
                 needs = [x for x in needs if x["exists"] or not x["optional"]] + \
                     [x for x in needs if not x["exists"] and x["optional"]]  # absent locks: last
-                if jb:  # what would stop this job's final run: the gate's own judgement, less what only a runner knows
-                    j = final_judgement(L, sc, jb)
-                    unmet = ([{"rung": r, "why": f"{step(r)} -> {cmd}"} for r, cmd in j["rungs"]]
-                             + ([{"rung": "blockout", "why": j["clip"]}] if j["clip"] else [])
-                             + [{"rung": "prompt", "why": p} for p in j["problems"]])
-                    final = {"ready": not unmet, "unmet": unmet, "waived": bool(j["waiver"]), "waived_unmet": j["waived"]}
+                if jb:  # the runner's own judgement (run_gate): what stops a final, and what is only listed beside it
+                    s = send_facts(L, sc, jb)
+                    final = {"ready": not s["problems"], "unmet": s["problems"],
+                             "notices": s["notices"] if job_grade(jb) == "final" else final_notices(L, sc, jb) + s["notices"]}
                 else:
-                    final = {"ready": False, "unmet": [{"rung": "job", "why": "no job holds this shot"}], "waived": False,
-                             "waived_unmet": []}
+                    final = {"ready": False, "unmet": ["no job holds this shot"], "notices": []}
                 missing = sorted((x for x in needs if not x["exists"] and not x["optional"]),
                                  key=lambda x: NEED_STEP[x["kind"]])
                 shots_out.append({
@@ -2634,40 +2519,29 @@ def cmd_continuity(a):
     return 0
 
 
-def check_quick(L: Ledger, sc: dict) -> None:
-    """The quick track holds only a scene whose current plan fits its limits."""
-    plan = current(slot("scene", sc, "plan"))
-    reasons = quick_problems(L, plan) if plan else []
-    if reasons:
-        raise UserError(f"scene {sc['id']} cannot go quick on plan {plan['v']}: " + "; ".join(reasons))
-
-
 def set_track(L: Ledger, sc: dict, value: str) -> str:
-    """The director's track switch; quick is held to the current plan's limits. Returns the log event."""
-    if value == "quick":
-        check_quick(L, sc)
-    was = sc.get("track")
-    sc["track"] = value
-    sc["track_by"] = "director"  # approving a plan keeps it unless the plan contradicts it (track_on_approval)
+    """The director's track switch. Returns the log event; what does not fit the quick limits is said, not refused."""
+    was, plan = sc.get("track"), current(slot("scene", sc, "plan"))
+    sc["track"], sc["track_by"] = value, "director"
+    if value == "quick" and plan:
+        for x in quick_problems(L, plan):
+            print(f"notice: plan {plan['v']} is past the quick track's limits: {x}")
     return f"scene {sc['id']} track {value}" + (f" (was {was})" if was and was != value else "")
 
 
-def track_on_approval(L: Ledger, sc: dict, entry: dict) -> str | None:
-    """An approved plan restores its own track, unless the director switched the track himself (`fp scene track`,
-    `fp scene set --track`) to one this plan does not contradict. The only contradiction is quick on a plan over the
-    quick limits. Returns a note when the director's track is kept or overruled."""
-    tr = entry.get("track")
-    if tr not in TRACKS or sc.get("track") == tr:
-        return None
-    mine = sc.get("track")
-    if sc.get("track_by") == "director" and mine in TRACKS:
-        reasons = quick_problems(L, entry) if mine == "quick" else []
-        if not reasons:
-            return f"note: track {mine} kept (the director's); plan {entry['v']} says Track: {tr}"
-        sc["track"], sc["track_by"] = tr, "plan"
-        return f"note: track {tr} from plan {entry['v']}: quick does not fit it ({'; '.join(reasons)})"
+def use_plan(L: Ledger, sc: dict, entry: dict) -> list[str]:
+    """A plan that comes into use (registered, or gone back to) sets the scene's track, and is checked: every problem is
+    a `notice:` line, none stops it. Returns the log events."""
+    tr, was = entry.get("track"), sc.get("track")
+    problems = plan_check(L, entry)[2]
+    if (tr or was) == "quick":
+        problems = list(dict.fromkeys(problems + quick_problems(L, entry)))
+    for x in problems:
+        print(f"notice: plan {entry['v']} of {sc['id']}: {x}")
+    if tr not in TRACKS:
+        return []
     sc["track"], sc["track_by"] = tr, "plan"
-    return None
+    return [f"scene {sc['id']} track {tr} (from plan {entry['v']})"] if was != tr else []
 
 
 def _set_scene(L: Ledger, a, sc: dict):
@@ -2768,17 +2642,6 @@ def quick_problems(L: Ledger, entry: dict) -> list[str]:
     return reasons
 
 
-def check_plan_approval(L: Ledger, sid: str, entry: dict) -> None:
-    """The plan gate's audit: an approved plan passes beats_check, and one that says quick fits the quick limits."""
-    _, _, problems = plan_check(L, entry)
-    if problems:
-        raise UserError(f"{sid} plan {entry['v']} fails beats_check; not approved\n"
-                        + "\n".join(f"FAIL {x}" for x in problems))
-    reasons = quick_problems(L, entry) if entry.get("track") == "quick" else []
-    if reasons:
-        raise UserError(f"{sid} plan {entry['v']} says Track: quick but " + "; ".join(reasons))
-
-
 def previs_inputs(L: Ledger, kind: str, f: Path) -> dict | None:
     """A pre-vis version folder whose set was built from a location still holds match_frame.json (blender-previs) ->
     the version's inputs {"reference_image": <its `image_resolved`, stored like every ledger path: relative to the
@@ -2803,42 +2666,33 @@ def ref_line(entry: dict | None) -> str | None:
     return f"ref: {ref}" if ref else None
 
 
-def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str, sc: dict):
+def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     sl = slot(kind_type, obj, kind)
     f = need_version(L, kind, a.path)
     if kind_type in (PROJECT, "film") and kind in FILM_KINDS + ("song",) and f.suffix.lower() != ".md":
         raise UserError(f"a {kind} version is one markdown file (.md): {f.name}")
     inputs = previs_inputs(L, kind, f)
-    if kind_type == "job" and job_grade(obj) == "draft":  # a draft is never on the ladder: nothing to be ahead of
-        reason = None
-        if a.out_of_order is not None:
-            print(f"warning: job {oid(obj)} is a draft, off the ladder; --out-of-order not recorded", file=sys.stderr)
-    else:
-        reason = order_guard(L, sc, RUNG[kind], f"{oid(obj)} {kind}", a.out_of_order)
-    note = "; ".join(x for x in (a.note, reason) if x)
-    entry = new_version(L, sl, f, note=note, parent=getattr(a, "parent", None))
-    if note and PANEL_MARK in os.environ:  # a desk turn wrote this note: never shown as the director's
+    entry = new_version(L, sl, f, note=a.note, parent=getattr(a, "parent", None))
+    if a.note and PANEL_MARK in os.environ:  # a desk turn wrote this note: never shown as the director's
         entry["note_by"] = "claude"
     if inputs:
         entry["inputs"] = inputs
-    events = [f"{oid(obj)} {kind} {entry['v']} registered: {entry['path']}" + (f" ({note})" if note else "")
+    events = [f"{oid(obj)} {kind} {entry['v']} registered: {entry['path']}" + (f" ({a.note})" if a.note else "")
               + (f"; {ref_line(entry)}" if inputs else "")]
     tr = plan_track(f) if kind == "plan" else None
-    if tr:  # the latest plan sets the scene's track; approving a plan version restores that version's track
+    if tr:
         entry["track"] = tr
-        if obj.get("track") != tr:
-            events.append(f"scene {oid(obj)} track {tr} (from plan {entry['v']})")
-        obj["track"] = tr
-        obj["track_by"] = "plan"
+    if kind == "plan":
+        events += use_plan(L, obj, entry)
     L.save(*events)
-    print(f"{oid(obj)} {kind} {entry['v']} registered (pending): {entry['path']}" + (f"; track {tr}" if tr else "")
-          + (f"; {ref_line(entry)}" if inputs else "") + (f"; {reason}" if reason else ""))
+    print(f"{oid(obj)} {kind} {entry['v']} registered, now in use: {entry['path']}" + (f"; track {tr}" if tr else "")
+          + (f"; {ref_line(entry)}" if inputs else ""))
 
 
 def cmd_plan(a):
     L = Ledger(a.project).load()
     sc = find_scene(L.data, a.sid)
-    _register(L, a, "scene", sc, "plan", sc)
+    _register(L, a, "scene", sc, "plan")
 
 
 def cmd_art(a):
@@ -2855,35 +2709,38 @@ def cmd_art(a):
         return _retire(L, a, kind_type, obj, a.kind)
     if a.op in ("amend", "remove"):
         return (_amend if a.op == "amend" else _remove)(L, a, kind_type, obj, a.kind)
-    _register(L, a, kind_type, obj, a.kind, sc)
+    _register(L, a, kind_type, obj, a.kind)
 
 
 def _retire(L: Ledger, a, kind_type: str, obj: dict, kind: str):
-    """Take a version off the ladder as history without a verdict: verdict `retired` (the old one kept in
-    `retired_from`), a note saying why. A retired current version hands `current` to the approved version, if any."""
+    """Take a version out of use as history: verdict `retired` (the old one kept in `retired_from`), a note saying why.
+    A retired version in use hands over to the newest one that is not history."""
     if not a.note:
         raise refusal("Retiring a version needs a note saying why it is history.")
-    if a.parent or a.out_of_order is not None:
-        raise refusal("A parent version and working ahead apply when a version is added, not when it is retired.")
+    if a.parent:
+        raise refusal("A parent version applies when a version is added, not when it is retired.")
     sl = slot(kind_type, obj, kind)
     entry = get_version(sl, norm_v(a.path))
     if entry.get("verdict") == "retired":
         raise UserError(f"{oid(obj)} {kind} {entry['v']} is already retired")
     entry["retired_from"] = entry.get("verdict")
     entry["verdict"] = "retired"
+    events = [f"{oid(obj)} {kind} {entry['v']} retired (was {entry['retired_from']}): {a.note}"]
     add_note(entry, a.note, None, "claude")
     if sl.get("current") == entry["v"]:
-        live = [x for x in sl["versions"] if x.get("verdict") == "approved"]
+        live = [x for x in sl["versions"] if x.get("verdict") not in ("retired", "rejected")]
         sl["current"] = max(live, key=lambda x: vnum(x["v"]))["v"] if live else None
-    L.save(f"{oid(obj)} {kind} {entry['v']} retired (was {entry['retired_from']}): {a.note}")
+        if kind == "plan" and live:
+            events += use_plan(L, obj, current(sl))
+    L.save(*events)
     print(f"{oid(obj)} {kind} {entry['v']} retired (was {entry['retired_from']}); current {sl['current'] or '-'}")
 
 
 def check_text_kind(kind: str) -> None:
     """The versions that may be edited in place or removed: the idea's (story), the script's, the song brief's."""
     if kind not in KINDS[PROJECT]:
-        raise refusal("Only the idea, the script and the song brief are edited in place or removed; any other version "
-                      "has gates that run on its approval, so register a new one or retire it.")
+        raise refusal("Only the idea, the script and the song brief are edited in place or removed; for any "
+                      "other text, register a new version or retire this one.")
 
 
 def check_amend(L: Ledger, kind: str, sl: dict, v: str) -> None:
@@ -2919,8 +2776,8 @@ def check_remove(kind: str, sl: dict, gone: list[dict], every: bool) -> None:
 def _text_versions(a, kind_type: str, obj: dict, kind: str) -> dict:
     """The slot an edit in place or a removal is about."""
     check_text_kind(kind)
-    if a.parent or a.out_of_order is not None:
-        raise refusal("A parent version and working ahead apply when a version is added.")
+    if a.parent:
+        raise refusal("A parent version applies when a version is added.")
     return slot(kind_type, obj, kind)
 
 
@@ -2998,7 +2855,7 @@ def _swap(target: Path, raw: bytes) -> None:
 
 def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     """Write a text file's words over the current version's own file; the old words are put back when the ledger cannot
-    be saved. A desk turn edits only a version that waits on a verdict (panel_refusal says the same before the lock)."""
+    be saved. A desk turn never writes over a version the director kept (panel_refusal says the same before the lock)."""
     sl = _text_versions(a, kind_type, obj, kind)
     if a.file is None:
         raise refusal("Editing in place needs the version and the file that holds the new text.",
@@ -3006,8 +2863,8 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     entry = get_version(sl, norm_v(a.path))
     v, who, was = entry["v"], actor(), entry.get("verdict")
     check_amend(L, kind, sl, v)
-    if PANEL_MARK in os.environ and was != "pending":
-        raise refusal(f"{v} is {was}: a turn edits in place only a version that waits on a verdict. Write a new version.")
+    if PANEL_MARK in os.environ and was in KEEP_MARKS:
+        raise refusal(f"The director kept {v}: a turn does not write over it. Write a new version.")
     if a.base is not None and a.base.strip().lower() != entry.get("sha1"):
         raise refusal("This version changed since you opened it; reopen it.")
     target, source = abs_path(L, entry["path"]).resolve(), need_file(L, a.file)
@@ -3028,12 +2885,12 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         add_note(entry, a.note, None, who)
     _swap(target, new)
     try:
-        L.save(f"{oid(obj)} {kind} {v} amended by {who} (was {was}; sha1 {old_sha[:8]} -> {new_sha[:8]}, "
+        L.save(f"{oid(obj)} {kind} {v} amended by {who} (sha1 {old_sha[:8]} -> {new_sha[:8]}, "
                f"{len(old)} -> {len(new)} bytes): {entry['path']}")
     except BaseException:
         _swap(target, old)  # the ledger still holds the old words' sha1
         raise
-    print(f"{oid(obj)} {kind} {v} amended ({entry['verdict']}): {entry['path']}")
+    print(f"{oid(obj)} {kind} {v} amended: {entry['path']}")
 
 
 KEPT = ("still used elsewhere", "outside the project", "it could not be deleted",  # why a removed version's file stays
@@ -3061,7 +2918,8 @@ def _remove(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         sl["current"] = None
     number_gone(sl, max(vnum(x["v"]) for x in gone))
     named = _named_paths(L)
-    L.save(*(f"{oid(obj)} {kind} {x['v']} removed by {actor()} (was {x.get('verdict')}): {x.get('path')}" for x in gone),
+    L.save(*(f"{oid(obj)} {kind} {x['v']} removed by {actor()}"
+             f"{' (was kept)' if x.get('verdict') in KEEP_MARKS else ''}: {x.get('path')}" for x in gone),
            deletes=[x["path"] for x in gone if x.get("path") and not _stays(L, abs_path(L, x["path"]).resolve(), named)])
     for x in gone:
         print(f"{oid(obj)} {kind} {x['v']} removed")
@@ -3209,6 +3067,8 @@ def cmd_shot(a):
 
 
 def cmd_review(a):
+    """The director's three acts on a text or picture: `keep` (a mark that says they like this version), `unkeep`, and
+    `use` (go back to an earlier version, or forward again). None of them is needed for anything to go on."""
     L = Ledger(a.project).load()
     kind_type, obj, _ = resolve_scope(L.data, a.scope)
     kind_type, obj = scope_owner(L.data, a, kind_type, obj, a.kind)
@@ -3216,21 +3076,29 @@ def cmd_review(a):
     entry = get_version(sl, norm_v(a.v))
     if a.t is not None and not a.note:
         raise UserError("--t anchors a --note; give the note too")
-    verdict = "approved" if a.verdict == "approve" else "rejected"
-    if verdict == "approved" and kind_type == "scene" and a.kind == "plan":
-        check_plan_approval(L, oid(obj), entry)
-    sup = decide(sl["versions"], entry, verdict)
-    if verdict == "approved":
-        sl["current"] = entry["v"]
+    v, was, said, events = entry["v"], sl.get("current"), {"keep": "kept", "unkeep": "no longer kept", "use": "in use"}[a.act], []
+    if a.act == "use":
+        if v == was:
+            raise UserError(f"{oid(obj)} {a.kind} {v} is the version in use already")
+        verdict = entry.get("verdict")
+        if verdict == "retired":
+            verdict = entry.get("retired_from")
+        entry["verdict"] = "approved" if verdict in KEEP_MARKS else "pending"  # it is work again, not history
+        sl["current"] = v
+        said += f" (was {was or 'none'})"
         if a.kind == "plan":
-            kept = track_on_approval(L, obj, entry)
-            if kept:
-                print(kept, file=sys.stderr)
+            events = use_plan(L, obj, entry)
+    else:
+        if a.act == "keep" and entry.get("verdict") == "approved":
+            raise UserError(f"{oid(obj)} {a.kind} {v} is kept already")
+        if a.act == "unkeep" and entry.get("verdict") not in KEEP_MARKS:
+            raise UserError(f"{oid(obj)} {a.kind} {v} is not kept")
+        entry["verdict"] = "approved" if a.act == "keep" else "pending"
+    entry.pop("retired_from", None)
     if a.note:
         add_note(entry, a.note, a.t, "director")
-    tail = f"; superseded {', '.join(x['v'] for x in sup)}" if sup else ""
-    L.save(f"{oid(obj)} {a.kind} {entry['v']} {verdict}" + (f": {a.note}" if a.note else "") + tail)
-    print(f"{oid(obj)} {a.kind} {entry['v']} {verdict}{tail}; current {sl['current']}")
+    L.save(f"{oid(obj)} {a.kind} {v} {said}" + (f": {a.note}" if a.note else ""), *events)
+    print(f"{oid(obj)} {a.kind} {v} {said}")
 
 
 def cmd_note(a):
@@ -3546,7 +3414,7 @@ def clip_blockout(L: Ledger, sc: dict, clip: Path) -> str:
         raise refusal(f"{clip.name} was cut from {guide}, which is not a registered blockout version of {sc['id']}; "
                       f"register it, or name the blockout version.", "--blockout vN")
     c = current(sl)
-    if c and c.get("verdict") == "approved":
+    if c:
         return c["v"]
     raise refusal(f"Which blockout {clip.name} came from is not recorded beside it; name the blockout version.",
                       "--blockout vN")
@@ -3554,31 +3422,25 @@ def clip_blockout(L: Ledger, sc: dict, clip: Path) -> str:
 
 JOB_USAGE = ("fp job <p> <sid> add <jid> ... | set <jid> ... | ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | "
              "ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|\"\"] [--pos k] | "
-             "ref <jid> remove <rNNN> [--role R] | ref <jid> clear | grade <jid> draft|final [--as-is \"<the director's words>\"] | "
+             "ref <jid> remove <rNNN> [--role R] | ref <jid> clear | grade <jid> draft|final | "
              "segment <jid> add --panel rNNN [--seed N] [--pos k] | segment <jid> set <k> [--panel rNNN] [--seed N] | "
              "segment <jid> remove <k> | segment <jid> clear")
 JOB_SET_FLAGS = ("shots", "duration", "target", "route", "video", "images", "audio", "h3_mode", "h3_size", "h3_final",
                  "continuity", "context_from", "frames_per_segment", "steps")
 
 
-def check_covers(jid: str, shots: list[str], grade: str, how: str | None = None) -> None:
-    if not shots and grade == "final":
-        raise refusal(f"Job {jid} names no shots; a final job must name the shots it covers.", how)
-
-
-def check_job_shots(sc: dict, jid: str, shots: list[str], grade: str) -> None:
+def check_job_shots(sc: dict, jid: str, shots: list[str]) -> None:
     """A job names shots of its scene."""
     known = {sh["id"] for sh in sc["shots"]}
     unknown = [s for s in shots if s not in known]
     if unknown:
         raise UserError(f"Scene {sc['id']} has no shot {', '.join(unknown)}.")
-    check_covers(jid, shots, grade, "only a draft may have none")
 
 
-def job_shots(sc: dict, jid: str, value: str, grade: str) -> list[str]:
+def job_shots(sc: dict, jid: str, value: str) -> list[str]:
     """--shots as typed."""
     shots = name_list(value)
-    check_job_shots(sc, jid, shots, grade)
+    check_job_shots(sc, jid, shots)
     return shots
 
 
@@ -3625,7 +3487,7 @@ def cmd_job(a):
 
 
 def _add_job(L: Ledger, a, sc: dict):
-    """fp job add: an upsert. A new job is a draft unless --grade final, which must pass the final gate."""
+    """fp job add: an upsert. A new job is a draft unless --grade final."""
     check_id(L.data, a.jid, "job", sc)
     job = next((jb for jb in sc["jobs"] if jb["id"] == a.jid), None)
     if job is not None and a.grade and a.grade != job_grade(job):
@@ -3633,9 +3495,7 @@ def _add_job(L: Ledger, a, sc: dict):
                       f"fp job {L.cli} {sc['id']} grade {a.jid} {a.grade}")
     grade = a.grade or (job_grade(job) if job else "draft")
     target = a.target or (job or {}).get("target") or route_target(a.route) or "seedance"
-    shots = job_shots(sc, a.jid, a.shots, grade) if a.shots is not None else (job or {}).get("shots") or []
-    if job is None:
-        check_covers(a.jid, shots, grade, f"fp job {L.cli} {sc['id']} add {a.jid} --shots a,b ... (only a draft may have none)")
+    shots = job_shots(sc, a.jid, a.shots) if a.shots is not None else (job or {}).get("shots") or []
     if a.duration is None and job is None:
         raise refusal(f"A new job needs its length in seconds.", f"fp job {L.cli} {sc['id']} add {a.jid} --duration S")
     if a.duration is not None and a.duration <= 0:
@@ -3645,10 +3505,9 @@ def _add_job(L: Ledger, a, sc: dict):
     for name in ("images", "audio"):
         if getattr(a, name) is not None and getattr(a, name) < 0:
             raise refusal(f"The number of {name} inputs cannot be below 0.")
-    if a.as_is is not None or a.role or a.new_role or a.at is not None or a.pos is not None or a.panel \
-            or a.seed is not None:
-        raise refusal("A waiver belongs to the grade, a role, time or position to a reference, and a panel or seed to "
-                      "a chain segment; none of them to adding a job.")
+    if a.role or a.new_role or a.at is not None or a.pos is not None or a.panel or a.seed is not None:
+        raise refusal("A role, time or position belongs to a reference, and a panel or seed to a chain segment; none "
+                      "of them to adding a job.")
     if any(getattr(a, k) is not None for k in JOB_SET_FLAGS[7:]):
         raise refusal("The H3 settings are changed on an existing job, not when it is added.",
                       f"fp job {L.cli} {sc['id']} set {a.jid} --h3-mode M ...")
@@ -3656,12 +3515,9 @@ def _add_job(L: Ledger, a, sc: dict):
     if a.clip:
         f = need_file(L, a.clip)
         v = norm_v(a.blockout) if a.blockout else clip_blockout(L, sc, f)
-        bv = get_version(slot("scene", sc, "blockout"), v)
+        get_version(slot("scene", sc, "blockout"), v)
         sha, size, _ = facts(f)
         clip = {"path": store_path(L, f), "blockout": v, "sha1": sha, "bytes": size}
-        if bv.get("verdict") != "approved":
-            print(f"warning: blockout {v} is {bv.get('verdict')}; the prompt waits for an approved blockout",
-                  file=sys.stderr)
     elif a.blockout:
         raise refusal("A blockout version names where a guide clip was cut from; give the clip too.")
     if clip and job is not None and (job.get("clip") or {}).get("sha1") != clip["sha1"]:
@@ -3669,10 +3525,10 @@ def _add_job(L: Ledger, a, sc: dict):
     created = job is None
     if created:
         job = {"id": a.jid, "shots": [], "route": None, "duration_s": None, "target": target, "grade": grade,
-               "waiver": None, "refs": [], "h3": None, "prompt": empty_slot(),
+               "refs": [], "h3": None, "prompt": empty_slot(),
                "inputs": {"video": None, "images": 0, "audio": 0}, "takes": []}
         sc["jobs"].append(job)
-    # an upsert's changed target or length is logged as a set, so the send facts hold it against the prompt's approval
+    # an upsert's changed target or length is logged as a set, so the send facts can say it changed
     moved = [] if created else ([f"target {target}"] if target != job.get("target") else []) + \
         ([f"duration {num(duration)} s"] if duration != job.get("duration_s") else [])
     job.update({"shots": shots, "route": route, "duration_s": duration, "target": target})
@@ -3685,36 +3541,16 @@ def _add_job(L: Ledger, a, sc: dict):
     for name in ("images", "audio"):
         if getattr(a, name) is not None:
             inputs[name] = getattr(a, name)
-    reason = None
-    if grade == "final" and created:  # an upsert never re-judges: the gate is judged at creation and by fp job grade
-        unmet = final_unmet(L, sc, job)
-        if unmet:  # nothing is saved: the ledger in memory is dropped with the refusal
-            raise refusal(f"Job {a.jid} cannot be added final: earlier steps are unmet "
-                          f"({', '.join(r for r, _ in unmet)}). Add it as a draft; the director may waive the steps.",
-                          "; ".join(f"{r}: {why}" for r, why in unmet)
-                          + f" | then fp job {L.cli} {sc['id']} grade {a.jid} final --as-is \"WORDS\"")
-        reason = order_guard(L, sc, "prompt", f"job {a.jid}", a.out_of_order)
-    elif a.out_of_order is not None:
-        print(f"warning: job {a.jid} is " + ("a draft, off the ladder" if grade == "draft" else "already final")
-              + "; --out-of-order not recorded", file=sys.stderr)
-    if reason:  # a job has no version note; the reason is a note on the job
-        add_note(job, reason, None, "director" if a.out_of_order and PANEL_MARK not in os.environ else "claude")
     tail = f", clip {clip['path']} from blockout {clip['blockout']}" if clip else ""
-    tail += f"; {reason}" if reason else ""
     L.save(f"job {a.jid} " + ("added" if created else "updated") + f" ({grade}, {target}): {','.join(shots)} "
            f"{route} {num(duration)} s{tail}" + (f"; set: {'; '.join(moved)}" if moved else ""))
     print(f"job {a.jid} " + ("added" if created else "updated") + f" ({grade}, {target})" + tail)
-    if grade == "draft":
-        print(f"note: job {a.jid} is a draft: it stays off the ladder until fp job {L.cli} {sc['id']} grade {a.jid} "
-              f"final", file=sys.stderr)
     return 0
 
 
 def _set_job(L: Ledger, a, sc: dict, job: dict):
     """fp job set: only the flags given change; h3 settings need target h3 and start the job's h3 block."""
-    if a.clip or a.blockout or a.grade or a.as_is is not None or a.role or a.new_role or a.at is not None \
-            or a.pos is not None \
-            or a.out_of_order is not None:
+    if a.clip or a.blockout or a.grade or a.role or a.new_role or a.at is not None or a.pos is not None:
         raise refusal("That is not a job setting: a new clip is a new job, and the grade is changed on its own.",
                       "fields: " + ", ".join("--" + k.replace("_", "-") for k in JOB_SET_FLAGS))
     if all(getattr(a, k) is None for k in JOB_SET_FLAGS):
@@ -3722,7 +3558,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
                       "fields: " + ", ".join("--" + k.replace("_", "-") for k in JOB_SET_FLAGS))
     changed = []
     if a.shots is not None:
-        job["shots"] = job_shots(sc, job["id"], a.shots, job_grade(job))
+        job["shots"] = job_shots(sc, job["id"], a.shots)
         changed.append(f"shots {','.join(job['shots']) or '-'}")
     if a.duration is not None:
         if a.duration <= 0:
@@ -4016,75 +3852,20 @@ def panel_ref(L: Ledger, rid: str) -> str:
     return rid
 
 
-def check_final(jid: str, unmet: list[tuple[str, str]], waived: list[str]) -> None:
-    """A job becomes final when each step before it is met (unmet: final_unmet) or named by the director's waiver."""
-    left = [(r, why) for r, why in unmet if r not in waived]
-    if left:
-        raise refusal(f"Job {jid} cannot be final: earlier steps are unmet ({', '.join(r for r, _ in left)}). Only the "
-                      f"director's words can waive them.", "; ".join(f"{r}: {why}" for r, why in left)
-                      + " | or --as-is \"WORDS\"")
-
-
 def _grade_job(L: Ledger, a, sc: dict, job: dict):
-    """fp job grade <jid> draft|final [--as-is WORDS]. final refuses while the final gate would fail, listing each
-    unmet rung and the command that meets it, unless the director's words come with --as-is (the waiver)."""
+    """fp job grade <jid> draft|final: the quality and the price of the next run, nothing else."""
     if len(a.rest) != 1 or a.rest[0] not in GRADES:
         raise refusal("Say which job change this is.", JOB_USAGE)
-    grade, jid = a.rest[0], job["id"]
-    if a.as_is is not None and not a.as_is.strip():
-        raise refusal("A waiver needs the director's words; they are empty.")
-    if grade == "draft":
-        if a.as_is is not None:
-            raise refusal("A waiver is for a final job; a draft has no gate to waive.")
-        was = job_grade(job)
-        job["grade"], job["waiver"] = "draft", None
-        L.save(f"job {jid} grade draft (was {was})")
-        print(f"job {jid} grade draft (was {was}); off the ladder")
-        return 0
-    check_covers(jid, job.get("shots") or [], grade, f"fp job {L.cli} {sc['id']} set {jid} --shots a,b")
-    unmet = final_unmet(L, sc, job)
-    if a.as_is is None:
-        check_final(jid, unmet, [])
-    if not unmet and a.as_is is not None:
-        print(f"warning: the final gate passes for {jid}; --as-is not recorded", file=sys.stderr)
-    was = job_grade(job)
-    job["grade"] = "final"
-    job["waiver"] = ({"words": free_text(a.as_is, "the director's words", ABOUT_MAX), "unmet": [r for r, _ in unmet],
-                      "date": now()} if unmet else None)
-    tail = (f"; waiver: unmet {', '.join(job['waiver']['unmet'])}, the director: \"{job['waiver']['words']}\""
-            if unmet else "")
-    # promoted with the job (a later draft grade keeps them), but only a take made with what the job sends now as a
-    # final: its made_with snapshot against the compile, the comparison fp affected makes
-    try:
-        now_ = package_facts(load_targets().compile(L, sc, job)[0])
-    except Exception:  # targets.py missing or its compile failed: nothing to compare with, so nothing is promoted
-        now_ = None
-    drafts, kept = [], []
-    for t in (t for t in job["takes"] if not take_counts(t)):
-        mw = t.get("made_with")
-        why = ("it has no record of what it was made with" if not mw else
-               "the job's package could not be compiled to compare it with" if now_ is None else
-               next((text for text, _ in facts_drift(mw, now_, "it")), None))
-        (kept if why else drafts).append((t, why))
-    drafts = [t for t, _ in drafts]
-    stamp = now()
-    for t in drafts:
-        t["grade"] = "final"
-        t["promoted"] = {"from": "draft", "date": stamp, "by": "director",
-                         "waiver": job["waiver"]["words"] if job["waiver"] else None}
-    if drafts:
-        tail += f"; {len(drafts)} draft take(s) promoted to final: {', '.join(str(t['n']) for t in drafts)}"
-    stays = [f"take {t['n']} stays a draft: {why}" for t, why in kept]
-    L.save(f"job {jid} grade final (was {was}){tail}" + "".join(f"; {x}" for x in stays))
-    print(f"job {jid} grade final (was {was}){tail}")
-    for x in stays:
-        print(x)
+    grade, was = a.rest[0], job_grade(job)
+    job["grade"] = grade
+    L.save(f"job {job['id']} grade {grade} (was {was})")
+    print(f"job {job['id']} grade {grade} (was {was})")
     return 0
 
 
 def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None, verdict="pending",
              note=None, t=None) -> tuple[dict, list[dict]]:
-    """Append take N+1 with its file facts; a decided verdict supersedes as in decide().
+    """Append take N+1 with its file facts; a picked one supersedes as in decide().
     Returns (take, superseded)."""
     sha, size, _ = facts(f)
     n = max((x.get("n", 0) for x in job["takes"]), default=0) + 1
@@ -4120,10 +3901,9 @@ def job_ledger(job_dir: Path) -> tuple[Ledger | None, dict | None, dict | None]:
 
 
 SEND_CANNOT_KNOW = [
-    "whether the director looked at each reference file itself: a job's references have no approval of their own, so "
-    "the prompt's approval stands for the job's (the latest approval of the current prompt version, read from the log)",
+    "whether the director looked at each file this sends",
     "a change made by editing production.json or its log by hand",
-    "the bytes the director saw of a file job.json sends that is not in the project library (it has no registered "
+    "whether a file job.json sends has changed when it is not in the project library (it has no registered "
     "sha1; `registered_sha1` is null and `changed` is null)",
     "files a runner sends beyond job.json's inputs, the job's clip and its library references",
     "a file changed and changed back to the same bytes (only the sha1 is compared)",
@@ -4140,49 +3920,46 @@ def _sha_now(f: Path) -> tuple[str | None, int | None, bool]:
 
 
 def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
-    """What a start of this job would send and whether it is what the director approved, as facts; read-only.
-    The shape: ledger-commands.md (`fp sends`). problems: plain sentences, each one a
-    reason a final job may not run; a draft shows them as notices."""
+    """What a start of this job would send, as facts; read-only. The shape: ledger-commands.md (`fp sends`).
+    problems: plain sentences, each one a reason the run could not be what it says it is (a file that is gone, no
+    prompt, a package that no longer matches): a final does not start on them, a draft lists them. notices: what
+    changed since the job last ran, or since its prompt in use was written; for a final, what is missing before it too
+    (final_notices). They stop nothing."""
     jid, sid, data = job["id"], sc["id"], L.data
     log = data.get("log") or []
-    sl = slot("job", job, "prompt")
-    cur = current(sl)
+    cur = current(slot("job", job, "prompt"))
     problems: list[str] = []
+    notices: list[str] = final_notices(L, sc, job) if job_grade(job) == "final" else []
     prompt = None
-    approval = {"date": None, "basis": None}
-    at = None  # index in the log of the approval the job's files are held to
+    at, since = None, {"date": None, "what": None}  # the log entry changes are counted from
     if cur is None:
-        problems.append(f"job {jid} has no prompt version: write the prompt, register it (fp art {L.cli} {jid} prompt "
-                        f"add <prompt.txt>) and approve it on the desk")
+        problems.append(f"job {jid} has no prompt yet")
     else:
-        sha, size, exists = _sha_now(abs_path(L, cur["path"]))
-        approved = cur.get("verdict") == "approved"
-        marks = (f"{jid} prompt {cur['v']} approved", f"adopt {jid} prompt {cur['v']} (approved)")
-        at = next((i for i in range(len(log) - 1, -1, -1) if str(log[i].get("event", "")).startswith(marks)), None)
-        if not approved:
-            at = None
-        elif at is not None:
-            approval = {"date": log[at].get("date"), "basis": f"the approval of prompt {cur['v']} (log)"}
-        else:
-            approval = {"date": cur.get("date"), "basis": f"prompt {cur['v']} is approved but no approval is in "
-                                                          f"the log; later changes cannot be dated"}
-        prompt = {"path": cur["path"], "v": cur["v"], "verdict": cur.get("verdict"), "approved": approved,
-                  "approved_date": approval["date"], "registered_sha1": cur.get("sha1"), "sha1_now": sha,
-                  "bytes": size, "exists": exists,
+        f_ = abs_path(L, cur["path"])
+        sha, size, exists = _sha_now(f_)
+        marks = tuple([f"{jid} prompt {cur['v']} {x}" for x in ("registered", "approved", "kept", "in use")]
+                      + [f"adopt {jid} prompt {cur['v']} "])
+        runs = tuple(f"take {jid}/{t['n']} added" for t in job["takes"])
+        at = next((i for i in range(len(log) - 1, -1, -1)
+                   if str(log[i].get("event", "")).startswith(marks + runs)), None)
+        if at is not None:
+            event = str(log[at].get("event"))
+            since = {"date": log[at].get("date"),
+                     "what": f"take {event.split('/', 1)[1].split()[0]}" if event.startswith("take ") else
+                     f"prompt {cur['v']} was written"}
+        prompt = {"path": cur["path"], "v": cur["v"], "kept": cur.get("verdict") in KEEP_MARKS,
+                  "registered_sha1": cur.get("sha1"), "sha1_now": sha, "bytes": size, "exists": exists,
                   "matches_registered": (sha == cur.get("sha1")) if exists and cur.get("sha1") else None}
-        if not approved:
-            problems.append(f"prompt {cur['v']} of job {jid} is {cur.get('verdict')}, not approved: approve the "
-                            f"prompt version on the desk")
         if not exists:
             problems.append(f"prompt {cur['v']} of job {jid} is missing on disk: {cur['path']}")
+        elif not f_.read_bytes().strip():
+            problems.append(f"prompt {cur['v']} of job {jid} is empty")
         elif cur.get("sha1") and sha != cur["sha1"]:
-            problems.append(f"the prompt file {cur['path']} differs from prompt {cur['v']} as registered"
-                            + (" and approved" if approved else "") + f": register the file as a new version (fp art "
-                            f"{L.cli} {jid} prompt add {cur['path']}) and approve it on the desk")
-    since = approval["date"]
+            problems.append(f"the prompt file {cur['path']} was edited after it was saved as {cur['v']}: save it as a "
+                            f"new version, so the take names the words it was made with")
 
     def later(prefixes) -> list[dict]:
-        """Log entries after the approval, in order (the log is append-only; same-second entries keep their order)."""
+        """Log entries after `at`, in order (the log is append-only; same-second entries keep their order)."""
         return [] if at is None else [e for e in log[at + 1:] if str(e.get("event", "")).startswith(prefixes)]
 
     files = []
@@ -4196,7 +3973,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
                       "registered_sha1": reg, "sha1_now": sha,
                       "changed": (sha != reg) if exists and reg else (None if exists else True),
                       # a job with a prompt version refuses a new clip (it must be a new job)
-                      "after_approval": False if at is not None else None})
+                      "changed_since": False if at is not None else None})
     entries = [(r.get("ref"), r.get("role")) for r in job.get("refs") or []]
     if job.get("target") == "h3":
         entries += [(x.get("panel"), "panel") for x in (job.get("h3") or {}).get("segments") or []]
@@ -4204,27 +3981,24 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         e = lib.get(rid)
         if e is None:
             files.append({"role": role, "ref": rid, "path": None, "bytes": None, "exists": False,
-                          "registered_sha1": None, "sha1_now": None, "changed": True, "after_approval": None})
+                          "registered_sha1": None, "sha1_now": None, "changed": True, "changed_since": None})
             problems.append(f"{role} {rid} is not in the project library: remove it from job {jid} or add the file")
             continue
         sha, size, exists = _sha_now(abs_path(L, e.get("path") or ""))
         hit = later((f"job {jid} ref {rid} ", f"job {jid} segment"))
         hit = [x for x in hit if f" {rid} " in f" {x.get('event')} ".replace(":", " ").replace(",", " ")
                .replace(".", " ")]
-        when = hit[-1].get("date") if hit else None
         item = {"role": role, "ref": rid, "path": e.get("path"), "bytes": size, "exists": exists,
                 "registered_sha1": e.get("sha1"), "sha1_now": sha,
                 "changed": (sha != e.get("sha1")) if exists else True,
-                "after_approval": bool(hit) if at is not None else None}
+                "changed_since": bool(hit) if at is not None else None}
         files.append(item)
         if not exists:
             problems.append(f"{role} {rid} is missing on disk: {e.get('path')}")
         elif item["changed"]:
-            problems.append(f"{role} {rid} ({e.get('path')}) differs from its registered file: register it again "
-                            f"(fp ref {L.cli} add) or restore it, then approve the prompt on the desk")
-        elif when:
-            problems.append(f"{role} {rid} was added or changed on {when}, after the director approved prompt "
-                            f"{cur['v']} on {since}: approve the prompt again on the desk after looking at it")
+            notices.append(f"{role} {rid}: the file {e.get('path')} changed since it was added to the library")
+        elif hit:
+            notices.append(f"{role} {rid} was added or changed since {since['what']}")
     jf = L.dir / "jobs" / jid / "job.json"  # a Seedance job's hand-written inputs: what seedance_* uploads
     try:
         ji = json.loads(jf.read_text(encoding="utf-8")).get("inputs") if jf.is_file() else None
@@ -4253,24 +4027,22 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
                     if fpath.is_relative_to(L.dir) else posix(fpath), "bytes": size, "exists": exists,
                     "registered_sha1": reg, "sha1_now": sha,
                     "changed": (sha != reg) if exists and reg else (None if exists else True),
-                    "after_approval": None}
+                    "changed_since": None}
             files.append(item)
             if not exists:
                 problems.append(f"job.json sends {item['path']}, which is missing on disk")
             elif item["changed"]:
-                problems.append(f"{role} {item['path']} differs from library {e['id']} as registered: register it "
-                                f"again (fp ref {L.cli} add) or restore it, then approve the prompt on the desk")
+                notices.append(f"{role} {e['id']}: the file {item['path']} changed since it was added to the library")
     for f in files:
         if f["role"] == "guide" and f["exists"] is False:
             problems.append(f"the guide video {f['path']} is missing on disk")
         elif f["role"] == "guide" and f["changed"]:
-            problems.append(f"the guide video {f['path']} differs from the clip as registered: cut the job again")
+            notices.append(f"the guide video {f['path']} changed since the job was made")
     gone = [e for e in later((f"job {jid} ref ", f"job {jid} refs cleared", f"job {jid} segments cleared"))
             if "removed" in str(e.get("event")) or "cleared" in str(e.get("event"))]
     if gone:
-        problems.append(f"a reference was removed from job {jid} after the director approved prompt {cur['v']}: "
-                        f"approve the prompt again on the desk")
-    moved = []  # the approval also covers the job's target, length and H3 settings (its h3 block, segments included)
+        notices.append(f"a reference was removed since {since['what']}")
+    moved = []  # the job's target, length and H3 settings (its h3 block, segments included)
     for e in later((f"job {jid} set: ", f"job {jid} updated ", f"job {jid} segment ")):
         text = str(e.get("event"))
         parts = text.split("set: ", 1)[1].split("; ") if "set: " in text else []
@@ -4279,20 +4051,16 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         if text.startswith(f"job {jid} segment "):
             what.append("H3 settings")
         if what:
-            moved.append((what, e.get("date")))
+            moved += what
     if moved:
-        names = list(dict.fromkeys(n for what, _ in moved for n in what))
-        problems.append(f"job {jid}'s {' and '.join(names)} changed on {moved[-1][1]}, after the director approved "
-                        f"prompt {cur['v']} on {since}: approve the prompt again on the desk after looking at it")
+        notices.append(f"the {' and '.join(dict.fromkeys(moved))} changed since {since['what']}")
     sent_by = {"refs": "references", "target": "target", "duration_s": "length", "route": "route", "h3": "H3 settings",
                "shots": "shots", "clip": "clip", "inputs": "inputs"}  # a revert is known by what it changed, not its words
-    back = [(sent_by[c["path"][4]], e.get("date")) for e in ([] if at is None else log[at + 1:]) if e.get("reverts")
+    back = [sent_by[c["path"][4]] for e in ([] if at is None else log[at + 1:]) if e.get("reverts")
             for c in e.get("changes") or [] if c["path"][:4] == ["scenes", sid, "jobs", jid] and c["path"][4:5]
             and c["path"][4] in sent_by]
     if back:
-        problems.append(f"job {jid}'s {' and '.join(dict.fromkeys(name for name, _ in back))} went back to an earlier "
-                        f"state on {back[-1][1]}, after the director approved prompt {cur['v']} on {since}: approve the "
-                        f"prompt again on the desk after looking at it")
+        notices.append(f"the {' and '.join(dict.fromkeys(back))} went back to an earlier state since {since['what']}")
     try:
         drift = package_drift(L, sc, job)
     except UserError as e:
@@ -4302,8 +4070,8 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         problems.append(f"jobs/{jid}/package.json differs from what the job compiles to now "
                         f"({', '.join(drift[:6])}): write the package again (fp package {L.cli} {jid} --write)")
     return {"job": jid, "scene": sid, "target": job.get("target"), "route": job.get("route"),
-            "grade": job_grade(job), "duration_s": job.get("duration_s"), "prompt": prompt, "approval": approval,
-            "files": files, "package_drift": drift, "problems": problems, "cannot_know": SEND_CANNOT_KNOW}
+            "grade": job_grade(job), "duration_s": job.get("duration_s"), "prompt": prompt, "since": since,
+            "files": files, "package_drift": drift, "problems": problems, "notices": notices, "cannot_know": SEND_CANNOT_KNOW}
 
 
 def cmd_sends(a):
@@ -4319,74 +4087,54 @@ def cmd_sends(a):
     print(f"job {f['job']} ({f['scene']}): {f['grade']}, target {f['target']}, route {f['route']}, "
           f"{num(f['duration_s'] or 0)} s")
     print("prompt: " + ("none" if pr is None else
-                        f"{pr['v']} {pr['verdict']} {pr['path']}, file "
+                        f"{pr['v']}{' kept' if pr['kept'] else ''} {pr['path']}, file "
                         + {True: "matches", False: "DIFFERS", None: "not checked"}[pr["matches_registered"]]
-                        + (f", approved {pr['approved_date']}" if pr["approved"] else "")))
+                        ))
     for x in f["files"]:
         print(f"  {x['role']:<9} {x['ref'] or '-':<5} {x['path']}  {x['bytes'] if x['bytes'] is not None else '?'} "
-              f"bytes" + ("  CHANGED" if x["changed"] else "") + ("  after approval" if x["after_approval"] else ""))
+              f"bytes" + ("  CHANGED" if x["changed"] else "") + ("  new since the last run or prompt" if x["changed_since"] else ""))
     if f["package_drift"] is not None:
         print("package: " + ("matches the compile" if not f["package_drift"] else
                              "differs: " + ", ".join(f["package_drift"][:6])))
     for p_ in f["problems"]:
         print(f"problem: {p_}")
+    for n_ in final_notices(L, sc, job) + f["notices"]:
+        print(f"notice: {n_}")
     print(f"sends: {len(f['files'])} file(s), {len(f['problems'])} problem(s)")
     return 0
 
 
 def run_gate(job_dir, videos=(), strict: bool = False) -> tuple[bool, str]:
-    """Runner preflight for --go; the gate sits on the final run only. A draft job passes (its take is marked draft);
-    the director's waiver covers only the rungs it names (blockout: the clip checks), and a waived pass names it. The
-    judgement is final_judgement's, shared with readiness. A final job runs when every rung of the scene's ladder
-    before prompt is met and, on the full and quick tracks, its scene's current blockout is approved, the job's clip
-    was cut from that version, the clip is unchanged and the runner sends it (no clip on the direct track), and
-    send_facts finds no problem: an approved prompt whose file is unchanged, every sent file as registered, the
-    written package what the job compiles to, no reference added, changed or removed since that approval (a waiver
-    does not cover these). A draft passes with those facts as notices. strict=True now only makes a folder with no
-    ledger, or a job the ledger does not list, fail closed; the prompt rule holds for every final. Never raises."""
+    """Runner preflight for --go: (may it start, one line). A final does not start when send_facts finds a problem
+    (the run could not be what it says it is), or when `videos`, the files a Seedance runner's job.json sends, lack the
+    job's guide clip. What is missing or changed is listed in the line and stops nothing; a draft starts on whatever
+    exists. Nothing here asks for an approval. strict=True makes a folder with no ledger, or a job the ledger does not
+    list, fail closed. Never raises."""
     try:
         job_dir = Path(job_dir).resolve()
         L, job, sc = job_ledger(job_dir)
         if L is None:
             return (False, f"ledger: no {LEDGER} above {posix(job_dir)}; strict gate refused") if strict else (
-                True, f"ledger: no {LEDGER} above {posix(job_dir)}; no stage gate"
+                True, f"ledger: no {LEDGER} above {posix(job_dir)}; nothing to check"
             )
         if job is None:
             if strict:
                 return False, f"ledger: {L.data.get('project')} has no registered job {job_dir.name}; strict gate refused"
-            return True, (f"ledger: {L.data.get('project')} has no job {job_dir.name}; no stage gate, and a take will "
+            return True, (f"ledger: {L.data.get('project')} has no job {job_dir.name}; nothing to check, and a take will "
                           f"not be registered")
-        jid = job["id"]
-        if job_grade(job) == "draft":
-            notes = send_facts(L, sc, job)["problems"]
-            return True, (f"ledger: job {jid} is a draft: no stage gate; the take is marked draft"
-                          + (f"; notices: {' | '.join(notes)}" if notes else ""))
-
-        def refused(problems):
+        jid, grade, s = job["id"], job_grade(job), send_facts(L, sc, job)
+        problems, notes = s["problems"], s["notices"]
+        clip = (job.get("clip") or {}).get("path")
+        if clip and job.get("target") != "h3":
+            sent = {os.path.normcase(str(Path(v).resolve())) for v in videos or ()}
+            if os.path.normcase(str(abs_path(L, clip).resolve())) not in sent:
+                problems = problems + [f"job.json does not send the job's guide clip {clip}: add it to its "
+                                       f"reference_videos"]
+        if problems and grade == "final":
             more = f" ({len(problems) - 1} more: fp sends {L.cli} {jid})" if len(problems) > 1 else ""
-            return False, f"ledger: job {jid} is final and may not run: {problems[0]}{more}"
-
-        # One judgement with readiness (final_judgement). A waiver covers only the rungs it names; the clip is held
-        # unless it names blockout. The clip's own version must be approved: a newer version still pending does not
-        # block a job cut from the approved one (2026-11-08), a newer APPROVED version does (re-cut the job).
-        j = final_judgement(L, sc, job, list(videos or ()))
-        w = j["waiver"]
-        if j["rungs"]:
-            return False, (f"ledger: job {jid} is final but earlier rung(s) are unmet: "
-                           + "; ".join(f"{r} -> {cmd}" for r, cmd in j["rungs"])
-                           + f"; or make it a draft: fp job {L.cli} {sc['id']} grade {jid} draft")
-        if j["clip"]:
-            return False, f"ledger: {j['clip']}"
-        if j["problems"]:  # a final always needs its approved prompt and unchanged files (strict, waived or not)
-            return refused(j["problems"])
-        if w:
-            return True, (f"ledger: job {jid} is final as it stands by the director's waiver of {w.get('date')} "
-                          f"(unmet: {', '.join(j['waived']) or 'none'}); no stage gate")
-        if track(sc) == "direct":
-            return True, f"ledger: job {jid} is final on the direct track; every rung before prompt is met"
-        bo, clip = current(slot("scene", sc, "blockout")), job["clip"]
-        return True, (f"ledger: job {jid} is cut from the approved blockout {clip.get('blockout')}; clip unchanged"
-                      + (f" (the scene's current blockout {bo['v']} is {bo.get('verdict')})" if bo and bo["v"] != clip.get("blockout") else ""))
+            return False, f"ledger: job {jid} cannot run: {problems[0]}{more}"
+        notes = problems + notes
+        return True, f"ledger: job {jid} is a {grade}" + (f"; notices: {' | '.join(notes)}" if notes else "")
     except (UserError, LedgerError, OSError) as e:
         return False, f"ledger: {e}; --go waits until the ledger reads"
 
@@ -4557,14 +4305,16 @@ def cmd_adopt(a):
     entry = new_version(L, sl, f, note=a.note, v=norm_v(a.v) if a.v else None, date=a.date)
     if inputs:
         entry["inputs"] = inputs
-    tail = ""
+    events = []
     if a.verdict != "pending":
-        sup = decide(sl["versions"], entry, a.verdict)
+        entry["verdict"] = a.verdict
         if a.verdict == "approved":
             sl["current"] = entry["v"]
-        tail = f"; superseded {', '.join(x['v'] for x in sup)}" if sup else ""
-    L.save(f"adopt {oid(obj)} {a.kind} {entry['v']} ({a.verdict}): {entry['path']}{tail}")
-    print(f"{oid(obj)} {a.kind} {entry['v']} adopted ({a.verdict}{tail}); current {sl['current']}: {entry['path']}")
+    if a.kind == "plan" and sl["current"] == entry["v"]:
+        entry["track"] = plan_track(f)
+        events = use_plan(L, obj, entry)
+    L.save(f"adopt {oid(obj)} {a.kind} {entry['v']} ({a.verdict}): {entry['path']}", *events)
+    print(f"{oid(obj)} {a.kind} {entry['v']} adopted ({a.verdict}); current {sl['current']}: {entry['path']}")
 
 
 # --------------------------------------------------------------------------- what a change touches (Part 6)
@@ -4574,7 +4324,8 @@ REPORT_BY = ("gemini", "claude")
 LENGTH_TOL_S = 0.5
 
 
-PACKAGE_VOLATILE = ("compiled", "written_by", "generated_by")  # stamps and markers: never a difference in the job
+PACKAGE_VOLATILE = ("compiled", "written_by", "generated_by", "grade", "verdict")  # stamps and marks: never a difference
+# in what the run sends (verdict: the prompt's, in packages written before it was dropped)
 PACKAGE_UNREADABLE = "(package.json does not parse)"
 
 
@@ -4700,7 +4451,7 @@ def scene_planned_s(L: Ledger, sc: dict) -> float | None:
         return own
     lengths = [float(d) for jb in ladder_jobs(sc)
                if isinstance(d := jb.get("duration_s"), (int, float)) and not isinstance(d, bool) and d > 0]
-    if lengths:
+    if lengths and not shots_without_job(sc):
         return num(round(sum(lengths), 3))
     return plan_runtime(L, sc)
 
@@ -4837,11 +4588,11 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
                     add(f"job:{jb['id']}", "length", f"job {jb['id']} runs {num(jb['duration_s'])} s; its shots "
                         f"span {num(round(total, 3))} s", "duration")
         runtime = plan_runtime(L, sc)
-        finals = ladder_jobs(sc)
-        if runtime is not None and finals:
-            total = sum(float(jb.get("duration_s") or 0) for jb in finals)
+        jobs_ = ladder_jobs(sc)
+        if runtime is not None and jobs_ and not shots_without_job(sc):
+            total = sum(float(jb.get("duration_s") or 0) for jb in jobs_)
             if abs(total - runtime) > LENGTH_TOL_S:
-                add(f"scene:{sid}", "length", f"{sid}'s final jobs run {num(round(total, 3))} s; the plan runs "
+                add(f"scene:{sid}", "length", f"{sid}'s jobs run {num(round(total, 3))} s; the plan runs "
                     f"{num(runtime)} s", "duration")
         length = runtime if runtime is not None else length
         if length is None:
@@ -4906,10 +4657,7 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
         if beats and plan and plan < beats:
             add(f"rung:{sid}/plan", "older-than", f"{sid}'s current plan was registered before its current beats",
                 "beats")
-        live = {jb["id"] for jb in ladder_jobs(sc)}  # history jobs (off the ladder, not drafts) are not current work
-        for jb in sc["jobs"]:
-            if jb["id"] not in live and job_grade(jb) != "draft":
-                continue
+        for jb in standing_jobs(sc):
             prompt = date_of(slot("job", jb, "prompt"))
             if plan and prompt and prompt < plan:
                 add(f"job:{jb['id']}", "older-than", f"job {jb['id']}'s current prompt was registered before "
@@ -5914,11 +5662,12 @@ def cmd_ready(a):
             for sh in sc["shots"]:
                 e = sh["earliest"]
                 print(f"    {sh['shot']} [job {sh['job'] or '-'}] draft {'ready' if sh['draft']['ready'] else 'not ready: ' + sh['draft']['why']}"
-                      f" | final {'ready' if sh['final']['ready'] else 'unmet ' + ', '.join(dict.fromkeys(u['rung'] for u in sh['final']['unmet']))}"
-                      + (f" (waived: {', '.join(sh['final']['waived_unmet']) or 'none'})" if sh["final"]["waived"] else "")
+                      f" | final {'can run' if sh['final']['ready'] else 'cannot run'}"
                       + (f" | earliest missing: {e['label']}" + (f" ({e['own_job']})" if e["own_job"] else "") if e else ""))
                 for u in sh["final"]["unmet"]:
-                    print(f"      final   {u['rung']}: {u.get('why') or 'unmet'}")
+                    print(f"      final   {u}")
+                for u in sh["final"]["notices"]:
+                    print(f"      notice  {u}")
                 for x in sh["needs"]:
                     if x["optional"] and not x["exists"]:
                         print(f"      none    {x['label']} (optional)")
@@ -6102,8 +5851,8 @@ def job_was_run(L: Ledger, jid: str) -> bool:
 def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
     """What the commands would refuse in the ledger `data`, {what is wrong: one sentence}. Every rule is the function the
     command itself calls (check_*, and those they share), so a revert is held to it without a second copy. A revert may
-    add no problem to those of the ledger L holds now. Rules a command judges only at the moment of a change (the final
-    gate, a clip that is replaced, an H3 setting) are asked only where data differs from L's."""
+    add no problem to those of the ledger L holds now. Rules a command judges only at the moment of a change (a
+    clip that is replaced, an H3 setting) are asked only where data differs from L's."""
     out: dict[tuple, str] = {}
     then = copy.copy(L)
     then.data = data
@@ -6115,9 +5864,9 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
             said = str(e).splitlines()[0]
             out[key] = f"{who}: {said}" if who else said
 
-    def one_approved(who: str, names: list) -> None:
+    def one_picked(who: str, names: list) -> None:
         if len(names) > 1:  # decide() never leaves two
-            out[("approved", who, *names)] = f"{who} has two approved, {' and '.join(str(x) for x in names)}"
+            out[("approved", who, *names)] = f"{who} has two picked, {' and '.join(str(x) for x in names)}"
 
     named = Counter(x["id"] for sc in data["scenes"] for x in (sc, *sc["shots"], *sc["jobs"]))
     for sc in data["scenes"]:
@@ -6132,7 +5881,6 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
             rule(("version", key, v), who, get_version, full, v)
         if cur and any(x.get("v") == cur and x.get("verdict") == "retired" for x in vs):  # as _retire leaves it
             out[("retired", key, cur)] = f"{who} would stand on {cur}, which is retired"
-        one_approved(who, [x.get("v") for x in vs if x.get("verdict") == "approved"])
         sha = {x.get("v"): x.get("sha1") for x in was_slots.get(key, {}).get("versions") or []}
         for v in [x["v"] for x in vs if x.get("sha1") != sha.get(x["v"], x.get("sha1"))]:  # other words in the same version
             rule(("amend", key, v), who, check_amend, L, key.split("/")[-1], was_slots[key], v)
@@ -6145,13 +5893,8 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         rule(("plate", name), "", check_plate, L, name, entry, (L.data["bible"].get("locations") or {}).get(name))
     jobs = {jb["id"]: jb for sc in L.data["scenes"] for jb in sc["jobs"]}
     for sc in data["scenes"]:
-        sid, plan = sc["id"], current(slot("scene", sc, "plan"))
+        sid = sc["id"]
         rule(("film", sid, sc.get("film")), f"scene {sid}", find_film, data, sc.get("film"))
-        if plan and track(sc) == "quick" and not (sc.get("track_by") == "plan" and plan.get("track") == "quick"):
-            rule(("quick", sid, plan["v"]), "", check_quick, then, sc)  # a plan that says so itself: its approval asks
-        for x in sc["plan"]["versions"]:
-            if x.get("verdict") == "approved":
-                rule(("plan", sid, x["v"]), "", check_plan_approval, then, sid, x)
         for who in continuity.view(sc)["cast"]:
             rule(("continuity", sid, who), f"the continuity of scene {sid}", check_named, data, "cast", [who])
         for ln in sc.get("lines") or []:
@@ -6160,7 +5903,7 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
             if (au.get("made_from") or {}).get("line"):
                 rule(("line", sid, au["id"]), f"sound {sid}/{au['id']}", find_line, sc, au["made_from"]["line"])
         for jb in sc["jobs"]:
-            _job_problems(then, sc, jb, jobs.get(jb["id"]), rule, one_approved)
+            _job_problems(then, sc, jb, jobs.get(jb["id"]), rule, one_picked)
     lib = library_of(data)
     for x in lib:
         who = f"library {x['id']}"
@@ -6185,13 +5928,12 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
     return out
 
 
-def _job_problems(L: Ledger, sc: dict, jb: dict, was: dict | None, rule, one_approved) -> None:
+def _job_problems(L: Ledger, sc: dict, jb: dict, was: dict | None, rule, one_picked) -> None:
     """ledger_problems for one job; was: the job as it is now (None: it would come back)."""
     jid, who, refs, h3 = jb["id"], f"job {jb['id']}", jb.get("refs") or [], jb.get("h3") or {}
-    grade, segments = job_grade(jb), h3.get("segments") or []
+    segments = h3.get("segments") or []
     for sh in jb.get("shots") or []:
-        rule((jid, "shot", sh), who, check_job_shots, sc, jid, [sh], grade)
-    rule((jid, "covers"), "", check_covers, jid, jb.get("shots") or [], grade)
+        rule((jid, "shot", sh), who, check_job_shots, sc, jid, [sh])
     if jb.get("clip"):
         v = jb["clip"].get("blockout")
         rule((jid, "blockout", v), f"{who} blockout", get_version, slot("scene", sc, "blockout"), v)
@@ -6205,11 +5947,9 @@ def _job_problems(L: Ledger, sc: dict, jb: dict, was: dict | None, rule, one_app
     rule((jid, "chain"), who, check_chain, segments)
     if h3.get("context_from"):
         rule((jid, "context", h3["context_from"]), who, context_job, L.data, h3["context_from"].split("/")[0])
-    one_approved(f"{who} takes", [t.get("n") for t in jb["takes"] if t.get("verdict") == "approved"])
+    one_picked(f"{who} takes", [t.get("n") for t in jb["takes"] if t.get("verdict") == "approved"])
     for t in jb["takes"]:
         rule((jid, "symptoms", t.get("n")), f"take {jid}/{t.get('n')}", check_symptoms, t.get("symptoms"), t.get("verdict"))
-    if grade == "final" and (was is None or job_grade(was) != "final" or was.get("waiver") != jb.get("waiver")):
-        rule((jid, "final"), "", check_final, jid, final_unmet(L, sc, jb), (jb.get("waiver") or {}).get("unmet") or [])
     if was and (was.get("clip") or {}).get("sha1") != (jb.get("clip") or {}).get("sha1"):
         rule((jid, "clip"), "", check_clip_change, was)
     if was and h3 and was.get("h3") and was["h3"] != h3:
@@ -6647,14 +6387,13 @@ def cmd_handoff(a):
     stamp = datetime.now().astimezone()
     dest = L.dir / f"HANDOFF_{stamp:%Y-%m-%d}.md"
     film = find_film(data, a.film) if a.film else None
-    opened = [f"- {scope} {kind}: {what} -> {cmd}" for kind, scope, what, cmd in project_open(L, [film] if film else None)]
-    opened += [f"- {sc['id']} {rung}: {what} -> {cmd}" for sc in (film_scenes(data, film) if film else scenes_in_order(data))
-               for rung, what, cmd in open_items(L, sc)]
+    opened = [f"- {sc['id']} {what} -> {cmd}" for sc in (film_scenes(data, film) if film else scenes_in_order(data))
+              for _rung, what, cmd in open_items(L, sc)]
     section = [f"## {stamp:%H:%M}", ""] + ([f"Film {film['id']} \"{film.get('title')}\"", ""] if film else [])
     if a.note:
         section += [a.note, ""]
     section += ["### Status", "", "```text", *status_lines(L, with_next=False, film=film), "```", "",
-                "### Open verdicts", "", *(opened or ["- none"]), "",
+                "### Takes to pick", "", *(opened or ["- none"]), "",
                 "### Last 20 log lines", "", *[f"- {e.get('date')} {e.get('event')}" for e in data["log"][-20:]], "",
                 "### Next", "", next_step(L, film), ""]
     if dest.exists():
@@ -6883,13 +6622,10 @@ def build_parser() -> Parser:
     s.add_argument("--model")
     s.add_argument("--json", action="store_true")
 
-    out_of_order = {"metavar": "WORDS", "help": "the director's words for work ahead of the recommended path; "
-                                                "recorded in the note and the log, never required"}
     s = sub("plan", cmd_plan, "sid")
     s.add_argument("op", choices=["add"])
     s.add_argument("path")
     s.add_argument("--note")
-    s.add_argument("--out-of-order", **out_of_order)
 
     s = sub("shots", cmd_shots, "sid")
     s.add_argument("op", choices=["import"])
@@ -6915,11 +6651,11 @@ def build_parser() -> Parser:
     s.add_argument("--expect", help="remove: the versions that go, v1,v2; refused when they are not exactly these")
     s.add_argument("--note")
     s.add_argument("--parent")
-    s.add_argument("--out-of-order", **out_of_order)
     s.add_argument("--film", **film_flag_)
 
     s = sub("review", cmd_review, "scope", "kind", "v")
-    s.add_argument("verdict", choices=["approve", "reject"])
+    s.add_argument("act", choices=["keep", "unkeep", "use"], help="keep: the director likes this version (optional) | "
+                   "use: make it the version in use, to go back to an earlier one")
     s.add_argument("--note")
     s.add_argument("--t", type=seconds)
     s.add_argument("--film", **film_flag_)
@@ -6965,7 +6701,7 @@ def build_parser() -> Parser:
     s.add_argument("--route", help="the provider route (default from the target: fal-seedance | h3-local)")
     s.add_argument("--duration", type=finite)
     s.add_argument("--target", choices=TARGETS)
-    s.add_argument("--grade", choices=GRADES, help="add: draft (default) or final (the final gate must pass)")
+    s.add_argument("--grade", choices=GRADES, help="add: draft (default) or final, the run's quality and price")
     s.add_argument("--video")
     s.add_argument("--clip", help="the blockout job slice (slice_jobs.py) this job sends as its guide video")
     s.add_argument("--blockout", help="the blockout version the clip was cut from (inferred from jobs.json)")
@@ -6984,8 +6720,6 @@ def build_parser() -> Parser:
     s.add_argument("--at", help="ref add|set, role anchor: seconds into the job; ref set: \"\" clears")
     s.add_argument("--pos", type=int, help="ref add|set: 1-based position in the job's refs")
     s.add_argument("--new-role", help="ref set: the entry's new role, " + "|".join(REF_ROLES))
-    s.add_argument("--as-is", metavar="WORDS", help="grade final: the director's words waiving the unmet gate")
-    s.add_argument("--out-of-order", **out_of_order)
 
     s = sub("take", cmd_take, "jid")
     s.add_argument("args", nargs="+", help="add <path> | <N> approve|reject | <N> price")
@@ -7054,18 +6788,19 @@ def is_read(a) -> bool:
 
 
 def panel_refusal(a) -> str | None:
-    """What a Claude turn inside the desk may not do (the director's acts): record a verdict, change a job's grade
-    (make it final, or make a final job a draft), give
-    the director's words (--as-is), keep or drop a learning, mark a flag addressed or ignored. None: allowed. Reads
-    and field edits are always allowed; a turn may add a flag, set it to task or open, and propose."""
+    """What a Claude turn inside the desk may not do (the director's acts): pick or reject a take, keep a version or go
+    back to one, change a job's grade (it is the price of a run), keep or drop a learning, mark a flag addressed or
+    ignored. None: allowed. Reads and field edits are always allowed; a turn may add a flag, set it to task or open, and
+    propose."""
     if PANEL_MARK not in os.environ:
         return None
     if a.cmd == "review":
-        return f"recording a verdict ({a.scope} {a.kind} {a.v} {a.verdict})"
+        return (f"going back to a version ({a.scope} {a.kind} {a.v})" if a.act == "use" else
+                f"marking a version kept or not ({a.scope} {a.kind} {a.v})")
     if a.cmd == "art" and a.op == "remove":
         return f"removing versions ({a.scope} {a.kind} {a.path})"
-    if a.cmd == "art" and a.op == "amend" and (was := stored_verdict(a)) in ("approved", "rejected"):
-        return f"editing {'an' if was == 'approved' else 'a'} {was} version ({a.scope} {a.kind} {a.path})"
+    if a.cmd == "art" and a.op == "amend" and stored_verdict(a) in KEEP_MARKS:
+        return f"writing over a version they kept ({a.scope} {a.kind} {a.path})"
     if a.cmd == "take":
         args = list(a.args)
         if len(args) >= 2 and args[1] in ("approve", "reject"):
@@ -7073,12 +6808,11 @@ def panel_refusal(a) -> str | None:
         if a.verdict in ("approved", "rejected"):
             return f"recording a verdict (a take registered as {a.verdict})"
     if a.cmd == "adopt" and a.verdict in ("approved", "rejected"):
-        return f"recording a verdict (adopted as {a.verdict})"
-    if a.cmd == "job" and (getattr(a, "as_is", None) is not None
-                           or (a.op == "grade" and a.rest == ["final"]) or (a.op == "add" and a.grade == "final")):
-        return f"making job {a.jid} final" + (" with the director's words (--as-is)" if a.as_is is not None else "")
+        return f"marking a version ({a.kind} adopted as {a.verdict})"
+    if a.cmd == "job" and ((a.op == "grade" and a.rest == ["final"]) or (a.op == "add" and a.grade == "final")):
+        return f"making job {a.jid} final"
     if a.cmd == "job" and a.op == "grade" and a.rest == ["draft"] and stored_job_grade(a) == "final":
-        return f"making final job {a.jid} a draft"  # it loosens the gate and drops the director's waiver
+        return f"making final job {a.jid} a draft"
     if a.cmd == "revert":  # it can put back a verdict, a lock or a grade as easily as a title
         return f"reverting change {a.n}"
     if a.cmd == "archive":

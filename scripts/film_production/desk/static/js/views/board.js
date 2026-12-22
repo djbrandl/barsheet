@@ -22,7 +22,7 @@ function takesLine(t) {
     h("span", { class: "muted" }, `${t.total} ${t.total === 1 ? "take" : "takes"}`),
     part(t.approved, "approved", "approved"),
     part(t.rejected, "rejected", "rejected"),
-    part(t.pending, "pending", "waiting"));
+    part(t.pending, "pending", "to pick"));
 }
 
 function thumbFor(p) {

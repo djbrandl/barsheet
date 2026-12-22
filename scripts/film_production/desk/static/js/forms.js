@@ -3,7 +3,7 @@
 // model's `vocab`; after a save the model is re-read and the forms take its values without dropping what was typed.
 
 import { api } from "./api.js";
-import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, promptDialog, spinner, errorText, mediaThumb } from "./ui.js";
+import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, spinner, errorText, mediaThumb } from "./ui.js";
 import { fieldForm, opAction, runOp, ramifyToggle, resultView, withDialogRamify, refusalView } from "./form.js";
 import { sourceFields } from "./sources.js";
 
@@ -613,29 +613,12 @@ function gradeBlock(ctx, data, sc, jb, again) {
   add(host, h("h3", { class: "fm-title" }, "Grade"), facts, result);
   const paint = (job) => {
     clear(facts);
-    const w = job.waiver;
     const grades = vocab(data, "grades");
     add(facts,
       h("div", { class: "row wrap" },
         gradePill(job.grade),
-        w ? h("span", { class: "small muted" }, `made final as it stands on ${fmt.date(w.date)}; unmet: ${arr(w.unmet).join(", ") || "none"}`) : null),
-      w && w.words ? h("p", { class: "small" }, `The director's words: ${w.words}`) : null,
-      h("div", { class: "row wrap" },
         grades.includes("draft") && job.grade !== "draft" ? button("Make it a draft", { small: true, onClick: () => go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "draft" }) }) : null,
         grades.includes("final") && job.grade !== "final" ? button("Make final", { small: true, onClick: () => go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "final" }) }) : null,
-        grades.includes("final") && job.grade !== "final"
-          ? button("Make final as it stands", {
-              small: true,
-              onClick: async () => {
-                const words = await promptDialog({
-                  title: `Make ${jb.id} final as it stands`,
-                  text: "The earlier steps of the scene are not all met. Your words are recorded with the waiver.",
-                  label: "Your words (needed)", required: true, multiline: true, confirmLabel: "Make final", kind: "primary",
-                });
-                if (words) go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "final", as_is: words });
-              },
-            })
-          : null,
         ramify.el));
   };
   paint(jb);
@@ -1065,7 +1048,7 @@ export function openTextForm(ctx, scope, kind, { textUrl = null, version = null 
       });
       return {
         el: h("div", { class: "fm" },
-          h("p", { class: "small muted" }, version ? `Starts from ${version}. Saving adds a version waiting for your read; the earlier ones stay.` : "Saving adds the first version, waiting for your read."),
+          h("p", { class: "small muted" }, version ? `Starts from ${version}. Saving adds a version, which is then the one in use; the earlier ones stay.` : "Saving adds the first version."),
           h("div", { class: "field" }, h("label", { htmlFor: area.id }, "Text"), area),
           h("div", { class: "field" }, h("label", { htmlFor: note.id }, "Note on this version"), note),
           h("div", { class: "row wrap fm-foot" }, save, ramify.el),

@@ -15,13 +15,13 @@ from test_targets import add_job, build, fp, load, png, save, targets  # noqa: E
 
 @pytest.fixture
 def p(tmp_path, monkeypatch):
-    """A world whose film f01 has an idea and two scenes: s01 with approved beats, a shot, a line, a job with a take."""
+    """A world whose film f01 has an idea and two scenes: s01 with kept beats, a shot, a line, a job with a take."""
     monkeypatch.delenv(fp.PANEL_MARK, raising=False)
     p = build(tmp_path)
     run(p, "art", "project", "story", "add", str(touch(p / "story/story_v001.md", "# one\n")))
-    run(p, "review", "project", "story", "v1", "approve")
+    run(p, "review", "project", "story", "v1", "keep")
     run(p, "art", "s01", "beats", "add", str(touch(p / "scenes/s01/beats_v001.md", "1. A door.\n")))
-    run(p, "review", "s01", "beats", "v1", "approve")
+    run(p, "review", "s01", "beats", "v1", "keep")
     run(p, "scene", "add", "s02", "--name", "Two")
     run(p, "line", "s01", "add", "--who", "narrator", "--text", "Once.")
     run(p, "shot", "s01", "add", "s01_sh010", "--range", "0", "5")
@@ -58,7 +58,7 @@ def test_a_variant_starts_as_its_parent_and_names_it(p):
     assert [a["name"], b["name"]] == [s["name"] for s in old] and (a["id"], b["id"]) == ("s03", "s04")
     assert a["artifacts"]["beats"]["versions"][0]["verdict"] == "approved" and a["lines"] == old[0]["lines"]
     jb = a["jobs"][0]
-    assert (jb["id"], jb["takes"], jb["grade"], jb["prompt"]["versions"][0]["verdict"]) == ("f02_j1", [], "draft", "pending")
+    assert (jb["id"], jb["takes"], jb["grade"], jb["prompt"]["versions"][0]["verdict"]) == ("f02_j1", [], "draft", "approved")
     assert scenes(led, "f01") == scenes(before, "f01") and film(led, "f01") == film(before, "f01")  # the parent is as it was
     assert jb["shots"] == ["s03_sh010"]
     run(p, "verify")  # every registered file is there and as registered
@@ -106,17 +106,17 @@ def test_the_shared_pictures_stay_shared_and_a_scenes_pictures_follow(p):
     assert scenes(after, "f02")[0]["jobs"][0]["refs"] == scenes(led, "f01")[0]["jobs"][0]["refs"]
 
 
-def test_a_final_with_a_waiver_and_a_history_job(p, capsys):
+def test_an_old_waiver_and_a_job_that_is_history_stay_behind(p, capsys):
     led = load(p)
     jobs = led["scenes"][0]["jobs"]
     jobs[0].update(grade="final", waiver={"words": "go", "date": "2026-12-01", "unmet": ["beats"]})
-    led["scenes"][0]["track"] = "full"
-    jobs.append({**json.loads(json.dumps(jobs[0])), "id": "j2", "takes": [], "grade": "draft", "waiver": None})
-    jobs[0].pop("clip", None)  # not cut from the approved blockout: history
+    jobs[0]["takes"] = []
+    jobs.append({**json.loads(json.dumps(jobs[0])), "id": "j2"})  # the newer final carries the shot: j1 is history
     save(p, led)
     run(p, "film", "fork", "f01")
     assert "1 job(s) that are history stay with f01" in capsys.readouterr().out
-    assert [(j["id"], j["grade"], j["waiver"]) for j in scenes(load(p), "f02")[0]["jobs"]] == [("f02_j2", "draft", None)]
+    assert [(j["id"], j["grade"], j.get("waiver")) for j in scenes(load(p), "f02")[0]["jobs"]] == [("f02_j2", "draft", None)]
+    assert scenes(load(p), "f01")[0]["jobs"][0]["waiver"]["words"] == "go"  # an old waiver is kept where it was given
 
 
 def test_a_hand_written_job_json_names_its_files_from_the_new_folder(p):

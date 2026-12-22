@@ -1,12 +1,11 @@
-# The stage ladder: per stage, what goes in, the work, the files that come out, the gate, the audit, the fp commands
+# The stage ladder: per stage, what goes in, the work, the files that come out, the audit, the fp commands
 
 Order: **setup -> beats -> plan -> inspiration images (stills) -> pre-vis (full track only) -> blockout -> look refs ->
 prompt -> take -> final**. These are the tools under the director's seven steps (`pipelines/film/overview.md`): storyboard = stages 1-3,
 assets = 4-6, shots = 7-8, pick = 9; idea and script come before the ladder and the cut after it. The numbers here
 are ladder positions; `fp status` prints the director's step numbers.
-Every stage ends with an `fp` command and a director verdict, and one stage is one turn; `fp next` says where the project
-stands. The ledger refuses to register a stage's version while an earlier rung of the scene's ladder is unmet; the only
-override is `--out-of-order "<the director's words>"` (`fp adopt` is exempt). Nothing below spends money or GPU time
+Every stage ends with an `fp` command: what it registers is the version in use, and the next stage follows from it.
+`fp next` says where the project stands. Any stage may be worked at any time; what is missing is said, not refused. Nothing below spends money or GPU time
 without the director's go for that step. The stage skills own the method; this page owns the order, the hand-offs and the
 ledger. Reasoning: `_archive/tasks/research_previs_process_2026-11-01.md` (sections 3 and 6a).
 
@@ -19,10 +18,10 @@ other command runs from the repo root and spells the path out: `projects/<p>/...
 |---|---|---|
 | the story and the script, one file per version | `story/story_vNNN.md`, `story/script_vNNN.md` | `pipelines/film/01-premise/story.md` |
 | beats list, one file per version | `scenes/<sid>/beats_vNNN.md` | cinematic-director stage 1 |
-| Director's Plan, a NEW file per version: the approved beats copied in, stage 2 sections added; the registered beats file is never edited | `scenes/<sid>/plan_vNNN.md` | cinematic-director stage 2 |
+| Director's Plan, a NEW file per version: the beats copied in, stage 2 sections added; the registered beats file is never edited | `scenes/<sid>/plan_vNNN.md` | cinematic-director stage 2 |
 | cast file (heights, colours, legend words) | `cast.json` (project-wide) | setup; read by blender-previs and blender-blockout |
 | set files | `scenes/<sid>/set.json` (pre-vis) and the blockout's set file beside it | blender-previs, blender-blockout |
-| shot stills, one version folder: the approved panels and boards (`<shot id>_*.png`), optional `CONTACT_*.jpg`, optional `SHOTLIST.md` | `stills/<sid>/vNNN/` | `scripts/film_production/render_recipes.py`, from the recipes in `user/default/workflows/recipes/projects/<p>/` |
+| shot stills, one version folder: the panels and boards (`<shot id>_*.png`), optional `CONTACT_*.jpg`, optional `SHOTLIST.md` | `stills/<sid>/vNNN/` | `scripts/film_production/render_recipes.py`, from the recipes in `user/default/workflows/recipes/projects/<p>/` |
 | pre-vis version folder | `previs/<sid>/vNNN/` | blender-previs (`previs_run.py --out`) |
 | blockout files | `blockout/<sid>/guide_vNNN.mp4`, `guide_env_vNNN.mp4`, `guide_labeled_vNNN.mp4`, `handoff_vNNN.md`, `cutlist_vNNN.json`, `audit_vNNN.json`, `stills_vNNN/`, `contact_vNNN.png`, `blockout_vNNN.blend` | blender-blockout (`blockout_run.py --out blockout/<sid>`) |
 | review site (regenerated with the version, never hand-edited) | `previs/<sid>/vNNN/review/`; `blockout/<sid>/review/` (the newest version) | the stage runner, via `scripts/film_production/review_site/build_site.py` |

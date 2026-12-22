@@ -32,7 +32,7 @@
 Name each beat with an **active verb** ("boasts", "stalls", "dares", "relents"). Record who dominates the frame in each
 beat; when power changes, the blocking should change with it — that change is often the visible turn.
 
-## Beats of information (stage 1, the first approved output)
+## Beats of information (stage 1, the first output)
 Source: Scenario Labs' previs skill, from Hjalti Hjalmarsson's Blender Studio method. A **beat of information** is one
 fact the audience must learn or see. The list is the scene told as facts, before any camera exists.
 
@@ -43,7 +43,7 @@ fact the audience must learn or see. The list is the scene told as facts, before
 | A beat names a fact, never a shot or a camera: "the mug is raised", not "close-up on the mug" | the treatment decides the camera; the facts must survive any treatment |
 | Mark `[added]` on every beat the director did not state | the director sees exactly what was invented and keeps or strikes it |
 | Size the list from the runtime: about 1.6 to 1.9 s per beat for a cinematic cut | 20 s -> 11 beats; 40 s -> about 23. Fewer beats and shots drag; more and the cut cannot breathe |
-| A new treatment re-orders the same facts | write a new list (same facts, new order, renumbered) and re-approve it; the shot table never reorders |
+| A new treatment re-orders the same facts | write a new list (same facts, new order, renumbered) and register it; the shot table never reorders |
 | Design each shot from its beats | shots laid over a finished performance miss the facts they were meant to carry |
 
 A beat that is only atmosphere ("the tavern is warm") is not a fact the audience must learn. Either it is the opening
@@ -55,7 +55,7 @@ value (then it is beat 1: "nobody is looking at Bronson") or it belongs in the s
   beats it contains in `## Structure` (`... — beats 4-5`), and together the lists cover every fact once, in order.
 - **Shots** (2-4 s typical) group consecutive information beats. One dramatic beat can take two shots (action, then
   reaction); one held shot can carry two dramatic beats (a comic hold with the reaction inside it, or a turn and its
-  button). Write the dramatic beats, then the facts, get the facts approved, then group them into shots.
+  button). Write the dramatic beats, then the facts, register the facts, then group them into shots.
 
 ## Music-video mapping
 The D&D videos are narrative-concept hybrids with a sung narration track: no one performs the song on camera by

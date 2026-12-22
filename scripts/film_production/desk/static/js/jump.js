@@ -32,7 +32,7 @@ function hrefOf(world, x, film) {
       return stepHref(world.name, film, "assets", `${x.kind}:${x.name}`);
     case "take":
       return pageOf(world, x);
-    default: { // a version: the address names it where the page can show more than the current one
+    default: { // a version: the address names it where the page can show more than the one in use
       const { kind, v } = x.review;
       if (!x.scene) return textRowHref(world.name, x, film) + (x.film || film ? `/${enc(`${kind}:${v}`)}` : "");
       return kind === "refs" ? at("assets", `rung:${x.scene}/refs@${v}`) : pageOf(world, x);
@@ -40,11 +40,8 @@ function hrefOf(world, x, film) {
   }
 }
 
-/** A take's or a version's verdict; a version left without one when a newer came was never reviewed. */
-function verdictOf(x) {
-  if (x.verdict === "pending") return x.kind === "take" || x.current ? "waiting on you" : "not reviewed";
-  return x.verdict || "no verdict";
-}
+/** A take's verdict, or a version's mark. */
+const stateOf = (x) => (x.kind === "take" ? (x.verdict === "pending" ? "waiting on you" : x.verdict || "") : x.mark || "");
 
 const plain = (s) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const wordsOf = (s) => plain(s).split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || w).filter(Boolean);
@@ -65,8 +62,8 @@ export function entriesOf(worlds, here = {}) {
         x.kind !== "scene" && x.scene ? scenes.get(x.scene) : x.kind === "scene" && name !== x.id ? x.id : "",
         x.kind !== "film" && films.length > 1 ? titles.get(x.film) : "",
         worlds.length > 1 ? world.title : "",
-        ruled ? verdictOf(x) : "",
-        x.current ? "current" : "",
+        ruled ? stateOf(x) : "",
+        x.current ? "in use" : "",
       ].filter(Boolean).join(" · ");
       out.push({
         kind: KINDS[x.kind], name, sub, href: hrefOf(world, x, film && film.id), file: x.file || null, world: world.name,
@@ -165,7 +162,7 @@ export function openJump(here, go) {
       input,
       unsavedText() ? h("p", { class: "small amber" }, "What you typed on this page and did not save is lost when you go.") : null,
       count, add(list, h("div", { class: "muted small" }, spinner(), " Reading the worlds...")), problem,
-      h("p", { class: "small faint" }, "On a page: A approves and R rejects (each asks first), N next, P previous, J this box, / the conversation. No key acts while you type in a field."),
+      h("p", { class: "small faint" }, "On a page: A approves a take and R rejects it (each asks first), N next, P previous, J this box, / the conversation. No key acts while you type in a field."),
     ],
     onClose: () => { closed = true; },
   });

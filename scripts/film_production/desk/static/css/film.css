@@ -163,7 +163,6 @@
 .wd-wait { color: var(--you); font-weight: 600; font-size: 13px; }
 .wd-about { max-width: 80ch; }
 .wd-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.wd-texts { margin: 0; color: var(--muted); }
 .wd-film .fs.slim { padding: 4px 0 0; border-bottom: 0; }
 .wd-note { margin-bottom: 8px; }
 /* a film's jobs on the world's spend */

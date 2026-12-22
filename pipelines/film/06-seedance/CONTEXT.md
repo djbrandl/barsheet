@@ -4,12 +4,12 @@ The prompt is written from the blockout hand-off sheet and the locked sheets, in
 
 | Doing | Load | Then, only when needed |
 |---|---|---|
-| Any of it | `pipelines/film/06-seedance/stage.md` (ledger side, gates, runners) | |
+| Any of it | `pipelines/film/06-seedance/stage.md` (ledger side, runners) | |
 | Write the prompt | `pipelines/film/06-seedance/prompt.md`, `pipelines/film/06-seedance/prompt-from-sheet.md`, `pipelines/film/06-seedance/prompt-workflow.md` | `pipelines/film/06-seedance/references/framework.md` (Subject, Action, Camera); `pipelines/film/06-seedance/references/framework-constraints.md`; `pipelines/film/06-seedance/references/framework-handoff.md` (sheet layout, skeleton) |
 | Voices, sound, singing | `pipelines/film/06-seedance/references/audio-voice.md` | |
 | Job limits, price, a failed job | `pipelines/film/06-seedance/references/replicate.md` | |
 
-- **Check:** `scripts/film_production/prompt_lint.py` is the prompt's gate. A false positive is overridden with `--lint-override "<my words>"`; the prompt is never bent to fit the lint.
+- **Check:** `scripts/film_production/prompt_lint.py` checks the prompt before money is spent. A false positive is overridden with `--lint-override "<my words>"`; the prompt is never bent to fit the lint.
 - **Runners (dry run by default; `--go` is paid):** `python pipelines/film/tools/seedance_http.py <job folder>` (fal) or `python pipelines/film/tools/seedance_comfy.py <job folder>` (Replicate through the ComfyUI node). Every `job.json` names its `route`. Never open the key files beside the runners.
 - **Out:** `jobs/<jid>/prompt.txt`, `job.json`, `take_N.mp4`; the runner registers the take.
 - **Finish:** `fp gate <project> finish pass --evidence <final.mp4>`, then `fp verify`. No final or assembly without my go.

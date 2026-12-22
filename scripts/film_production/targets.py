@@ -168,7 +168,7 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
                         f"(fp art {L.cli} {jid} prompt add jobs/{jid}/prompt.txt)")
         return None
     f = fp.abs_path(L, cur["path"])
-    part = {"path": cur["path"], "v": cur.get("v"), "verdict": cur.get("verdict"), "sha1": None}
+    part = {"path": cur["path"], "v": cur.get("v"), "sha1": None}
     if not f.is_file():
         problems.append(f"prompt {cur.get('v')} is missing on disk: {cur['path']}")
         return part

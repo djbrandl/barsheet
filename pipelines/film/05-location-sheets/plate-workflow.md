@@ -4,7 +4,7 @@
 **Purpose.** A location plate tells the video model what the place looks like. A plate whose framing disagrees with the
 guide clip wins over the guide (Seedance and H3 both, 2026-11-04: the bridge, dive and landing shots followed the
 Storyboard inspiration stills, not the blockout). So every plate is painted FROM the shot camera it serves: same camera,
-horizon and masses as the guide, in the approved look, with no people or creatures. Approved method, director
+horizon and masses as the guide, in the chosen look, with no people or creatures. Approved method, director
 2026-11-04 ("the 0.8 really nails it").
 
 **Tool.** ComfyUI workflow `krea/krea2_blockout_plate.json` (built by `scripts/workflows/build_krea2_blockout_plate.py`;
@@ -15,9 +15,9 @@ style LoRAs + its style text). It saves two plates per run, control 0.8 and 1.0,
 plate-vs-blockout wipe.
 
 **Inputs.**
-- The APPROVED blockout `.blend` (Assets: the blockout), the shot id (camera `CAM_<shot>`) and a frame (0 = middle of the shot).
+- The blockout `.blend` (Assets: the blockout), the shot id (camera `CAM_<shot>`) and a frame (0 = middle of the shot).
 - Optional set additions: a JSON of boxes `{name, min, max, becomes}` in metres, plus `hide` (blockout parts they
-  replace). Used to close the set where the shot looks into a void; once approved, they belong in the scene's set file
+  replace). Used to close the set where the shot looks into a void; once the plate is used, they belong in the scene's set file
   and the next blockout version, never left as test-only boxes.
 - Near clamp in metres (0 = automatic; 15-25 when the subject is far away).
 - The layout prompt (written per shot, below) and the look (LoRAs + style text) decided in Storyboard.
@@ -36,7 +36,7 @@ plate-vs-blockout wipe.
    edge overlay; the director judges the plate.
 4. Compare plate and blockout (edge overlay, wipe). Where a mass disagrees, conform the set (location phase, item 4)
    and re-render the guide; the plate stays.
-5. Save each approved plate as its own image at or below output size, named for its shot (`plate_<shot>.png`), in the
+5. Save each chosen plate as its own image at or below output size, named for its shot (`plate_<shot>.png`), in the
    refs folder with the character figures. One image, one purpose: never a collage or a labelled multi-panel sheet.
 
 **Ruled out** (2026-11-04 tests): image-to-image, Identity Edit v1/V2, Kroma + Identity Edit V2 + NAG, embellishment

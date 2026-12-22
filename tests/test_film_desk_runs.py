@@ -24,7 +24,6 @@ sys.path.insert(0, str(REPO / "scripts"))
 from film_production import fp, takes  # noqa: E402
 
 sys.path.insert(0, str(REPO / "tests"))
-from test_film_desk import waive  # noqa: E402  (the director's waiver as fp writes it)
 
 _spec = importlib.util.spec_from_file_location(
     "film_desk_runs", REPO / "scripts" / "film_production" / "desk" / "runs.py")
@@ -72,12 +71,11 @@ def build(root: Path, name: str, cap: float | None = 10) -> Path:
          "inputs": {"video": "jobs/j_a/clip.mp4", "images": 0, "audio": 0}, "takes": []},
         {"id": "j_old", "shots": [], "route": "fal-seedance", "duration_s": 5,
          "prompt": {"current": None, "versions": []}, "takes": []}]
-    # j_a is final and passes the stage gate: the director's waiver covers the unmet rungs, its prompt v1 is approved
+    # j_a is a final: its files are there; that the scene has no beats, plan, stills or pre-vis is said, and stops nothing
     sc["jobs"][0]["prompt"] = {"current": "v1", "versions": [
         {"v": "v1", "path": "jobs/j_a/prompt.txt", "sha1": fp.file_sha1(p / "jobs/j_a/prompt.txt"),
          "verdict": "approved", "date": "2026-11-01T00:00:00Z", "note": ""}]}
     (p / "production.json").write_text(json.dumps(ledger, indent=2), encoding="utf-8")
-    waive(p, "j_a", "test fixture")  # every rung fp would name: as fp job grade final --as-is writes it
     if cap is not None:
         assert takes.main(["log", str(p), "cap", "--job", "j_a", "--usd", str(cap)]) == 0
     return p
@@ -177,11 +175,11 @@ def test_quote_fields(desk):
                       "check_lines", "dry_lines", "route", "prompt", "files", "bytes", "size", "uploads", "sends",
                       "gate_line", "notices", "lock_notices", "budget", "time"}
     assert q["time"] == "no run yet" and q["lock_notices"] == []
-    assert (q["route"], q["prompt"], q["files"], q["bytes"]) == ("fal-seedance", {"v": "v1", "approved": True}, 1, 200)
+    assert (q["route"], q["prompt"], q["files"], q["bytes"]) == ("fal-seedance", {"v": "v1"}, 1, 200)
     assert q["uploads"] == [{"kind": "video", "path": "jobs/j_a/clip.mp4", "bytes": 200, "size": "200 bytes",
                              "exists": True}]
-    assert q["sends"]["job"] == "j_a" and q["sends"]["problems"] == [] and q["notices"] == []
-    assert "waiver" in q["gate_line"] and str(desk.tmp) not in json.dumps(q)
+    assert q["sends"]["job"] == "j_a" and q["sends"]["problems"] == [] and q["notices"][0] == "s01 has no beats (step 3/7 storyboard)"
+    assert "is a final; notices: s01 has no beats" in q["gate_line"] and str(desk.tmp) not in json.dumps(q)
     assert (q["job"], q["usd"], q["usd_source"], q["take"], q["seconds"], q["res"], q["expires_s"], q["first_take"]) \
         == ("j_a", 1.32, "runner", 1, 5, "480p", 300, True)
     assert len(q["id"]) >= 30
@@ -203,7 +201,8 @@ def test_price_falls_back_to_the_job_file_then_the_rates(desk, monkeypatch):
 
 
 def test_jobs_the_desk_does_not_run(desk):
-    refused(409, desk.mgr.prepare, "alpha", "j_old")  # no clip: history
+    r = desk.mgr.prepare("alpha", "j_old")  # no prompt saved: the paid runner is not asked
+    assert (r["ok"], r["stage"]) == (False, "gate") and "no prompt" in r["lines"][0]
     refused(409, desk.mgr.prepare, "alpha", "j_none")
     for bad in ("..", "../alpha/jobs/j_a", "j_a/../../x", "..\\x", "C:\\x", "", None, 7):
         refused(409, desk.mgr.prepare, "alpha", bad)
@@ -268,19 +267,32 @@ def test_start_needs_the_quoted_price_to_the_cent(desk, confirm):
     assert desk.calls("--go") == []
 
 
-def test_start_needs_a_label_and_the_right_change(desk):
-    for label in ("", "Test", None, "final"):
+def test_a_label_and_a_change_that_are_given_are_held_to_their_form(desk):
+    for label in ("Test", "final", 5):
         q = ready(desk.mgr)
         refused(400, desk.mgr.start, "alpha", q["id"], 1.32, label, None)
     q = ready(desk.mgr)
     refused(400, desk.mgr.start, "alpha", q["id"], 1.32, "test", "a change on a first take")
-    # a take on record: the change is required, 1 to 300 characters
+    # a take on record: the change that is typed is one line, 300 characters at most
     assert fp.main(["take", str(desk.alpha), "j_a", "add", str(desk.alpha / "jobs/j_a/clip.mp4"), "--usd", "1"]) == 0
-    for changed in (None, "", "   ", "x" * 301, 5, "two\nlines"):
+    for changed in ("x" * 301, 5, "two\nlines"):
         q = ready(desk.mgr)
         assert q["first_take"] is False and q["take"] == 2
         refused(400, desk.mgr.start, "alpha", q["id"], 1.32, "test", changed)
     assert desk.calls("--go") == []
+
+
+def test_one_press_starts_a_take_and_the_log_says_what_changed(desk):
+    """No label, no words asked: the log keeps the desk's own facts of what is different."""
+    assert fp.main(["take", str(desk.alpha), "j_a", "add", str(desk.alpha / "jobs/j_a/clip.mp4"), "--usd", "1"]) == 0
+    touch(desk.alpha / "jobs/j_a/prompt_v2.txt", "A door opens slowly.\n")
+    assert fp.main(["art", str(desk.alpha), "j_a", "prompt", "add", str(desk.alpha / "jobs/j_a/prompt_v2.txt")]) in (0, None)
+    touch(desk.alpha / "jobs/j_a/prompt.txt", "A door opens slowly.\n")
+    q = ready(desk.mgr)
+    desk.mgr.start("alpha", q["id"], 1.32, None, None)
+    assert wait_done(desk.mgr)["state"] == "done"
+    e = log_entries(desk.alpha)[-1]
+    assert (e["take"], e["label"]) == (2, "performance") and "prompt v2" in e["changed"]
 
 
 def test_a_job_edited_after_prepare_is_refused(desk):
@@ -288,8 +300,8 @@ def test_a_job_edited_after_prepare_is_refused(desk):
     touch(desk.alpha / "jobs/j_a/prompt.txt", "A door slams.\n")
     e = refused(409, desk.mgr.start, "alpha", q["id"], 1.32, "test", None)
     assert e.message == "the job changed after the check: prepare again"
-    r = desk.mgr.prepare("alpha", "j_a")  # a final whose prompt differs from the approved one: the gate, no check
-    assert (r["ok"], r["stage"]) == (False, "gate") and "differs from prompt v1 as registered" in r["lines"][0]
+    r = desk.mgr.prepare("alpha", "j_a")  # a final whose prompt file is not the version in use: no check
+    assert (r["ok"], r["stage"]) == (False, "gate") and "was edited after it was saved as v1" in r["lines"][0]
     touch(desk.alpha / "jobs/j_a/prompt.txt", "A door opens.\n")
     q = ready(desk.mgr)
     job_json(desk.alpha / "jobs/j_a", price=1.32, resolution="480p", duration=5, aspect_ratio="16:9")
@@ -543,10 +555,11 @@ def test_unfinished_listing(desk):
     assert fp.main(["take", str(desk.alpha), "j_a", "add", str(jd / "take_3.json")]) == 0
     touch(jd / "take_4.json", json.dumps({"prediction_id": "../../bad"}))
     touch(jd / "take_5.json", "{broken")
-    touch(desk.alpha / "jobs/j_old/take_1.json", json.dumps({"prediction_id": "req-dddddd"}))  # not a ladder job
+    touch(desk.alpha / "jobs/j_old/take_1.json", json.dumps({"prediction_id": "req-dddddd"}))  # paid for as well
     assert desk.mgr.status("alpha")["unfinished"] == [
         {"job": "j_a", "take": 1, "request_id": "req-aaaaaa", "on_disk": False},
-        {"job": "j_a", "take": 2, "request_id": "req-bbbbbb", "on_disk": True}]  # a file the ledger does not hold
+        {"job": "j_a", "take": 2, "request_id": "req-bbbbbb", "on_disk": True},  # a file the ledger does not hold
+        {"job": "j_old", "take": 1, "request_id": "req-dddddd", "on_disk": False}]
 
 
 def test_a_request_of_the_world_an_archive_was_saved_from_is_fetched_there_only(desk):
@@ -1486,44 +1499,44 @@ def test_check_facts_say_what_the_paid_check_uploads_without_running_it(desk):
     assert (f["grade"], f["lock_notices"]) == ("final", [])
     assert f["uploads"] == [{"kind": "video", "path": "jobs/j_a/clip.mp4", "bytes": 200, "size": "200 bytes",
                              "exists": True}]
-    assert f["gate"]["ok"] and f["sends"]["prompt"]["v"] == "v1" and f["notices"] == []
+    assert f["gate"]["ok"] and f["sends"]["prompt"]["v"] == "v1"
+    assert f["notices"] == [f"s01 has no {r} (step {n}/7 {w})" for r, n, w in (
+        ("beats", 3, "storyboard"), ("plan", 3, "storyboard"), ("stills", 3, "storyboard"), ("previs", 4, "assets"),
+        ("refs", 4, "assets"))] + [
+        "job j_a names no shots, so its take has no place in the cut"]
     assert desk.calls("") == []  # nothing ran: not the runner, not its check
     refused(409, desk.mgr.check_facts, "alpha", "nope")
     refused(404, desk.mgr.check_facts, "nobody", "j_a")
 
 
-def test_a_final_whose_gate_fails_uploads_nothing_and_never_starts(desk):
-    edit_job(desk.alpha, "j_a", waiver=None)  # the rungs before prompt are unmet and nothing waives them
-    r = desk.mgr.prepare("alpha", "j_a")
-    assert (r["ok"], r["stage"]) == (False, "gate") and "earlier rung(s) are unmet" in r["lines"][0]
-    assert str(desk.tmp) not in r["lines"][0] and r["sends"]["job"] == "j_a"
-    assert desk.calls("") == []  # the runner's check (which uploads) never ran
-    assert not desk.mgr.check_facts("alpha", "j_a")["gate"]["ok"]
-    waive(desk.alpha, "j_a", "test")
+def test_a_final_that_cannot_be_what_it_says_uploads_nothing_and_never_starts(desk):
     q = ready(desk.mgr)
-    led = json.loads((desk.alpha / "production.json").read_text(encoding="utf-8"))
-    led["scenes"][0]["jobs"][0]["prompt"]["versions"][0]["verdict"] = "pending"  # the approval withdrawn
-    (desk.alpha / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
-    e = refused(409, desk.mgr.start, "alpha", q["id"], 1.32, "test", None)
-    assert "final and may not run" in e.message and "not approved" in e.message
+    edit_job(desk.alpha, "j_a", prompt={"current": None, "versions": []})
+    refused(409, desk.mgr.start, "alpha", q["id"], 1.32, "test", None)
+    r = desk.mgr.prepare("alpha", "j_a")
+    assert (r["ok"], r["stage"]) == (False, "gate") and "cannot run: job j_a has no prompt" in r["lines"][0]
+    assert str(desk.tmp) not in r["lines"][0] and r["sends"]["job"] == "j_a"
+    assert len(desk.calls("")) == 1  # the first check only: the second (which would upload) never ran
+    assert not desk.mgr.check_facts("alpha", "j_a")["gate"]["ok"]
     assert desk.calls("--go") == []
 
 
 def test_a_local_draft_shows_its_notices_and_a_failing_final_is_refused(lw):
     q = lw.mgr.local_prepare("alpha", "j1")
     assert q["sends"]["job"] == "j1" and q["sends"]["grade"] == "draft" and "draft" in q["gate_line"]
-    assert q["notices"] == q["sends"]["problems"]
+    assert q["notices"] == [*q["sends"]["problems"], *q["sends"]["notices"]]
     edit_job(lw.alpha, "j1", grade="final")
     refused(409, lw.mgr.local_start, "alpha", q["quote"], "j1")  # the ledger changed: prepare again
+    touch(lw.alpha / "jobs/j1/prompt.txt", "Words nobody saved.\n")
     e = refused(409, lw.mgr.local_prepare, "alpha", "j1")
-    assert "final" in e.message
+    assert "j1 cannot run: the prompt file" in e.message
     assert lw.calls() == []
 
 
 def test_a_takes_review_carries_its_jobs_facts_and_never_its_run_gate(rw):
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     assert r["sends"] is not None and r["sends"]["job"] == "j_a" and "gate_line" not in r
-    edit_job(rw.p, "j_a", grade="final", waiver=None)  # a final whose run gate fails: the review still goes
+    edit_job(rw.p, "j_a", grade="final")  # a final that could not run: the review still goes
     assert rw.mgr.review_prepare("proj", "take:j_a/1")["sends"]["grade"] == "final"
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     rw.mgr.review_start("proj", r["quote"])
@@ -1584,15 +1597,9 @@ def add_no_guide_job(p: Path, jid: str, grade: str) -> None:
     assert takes.main(["log", str(p), "cap", "--job", jid, "--usd", "10"]) == 0
 
 
-def meet_gate_rungs(p: Path, track: str) -> None:
-    """The scene on `track` with every rung the final gate needs before prompt approved (blockout stays the clip's)."""
+def on_track(p: Path, track: str) -> None:
     led = json.loads((p / "production.json").read_text(encoding="utf-8"))
-    sc = led["scenes"][0]
-    sc["track"] = track
-    for r in fp.gate_rungs(sc):
-        fp.slot("scene", sc, r).update(current="v1", versions=[
-            {"v": "v1", "path": "blockout/s01/guide_v001.mp4", "note": "", "date": "2026-11-01T00:00:00Z",
-             "verdict": "approved"}])
+    led["scenes"][0]["track"] = track
     (p / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
 
 
@@ -1612,25 +1619,15 @@ def test_a_draft_with_no_guide_video_quotes_and_runs_through_the_stand_in(desk):
     assert log_entries(desk.alpha)[-1]["guide"] == 0  # no guide seconds were sent
 
 
-def test_a_final_on_the_full_track_with_no_video_is_still_stopped_by_the_gate(desk):
+def test_a_final_with_no_guide_video_is_quoted_and_its_track_says_whether_one_is_missed(desk):
     add_no_guide_job(desk.alpha, "j_f", "final")
-    meet_gate_rungs(desk.alpha, "full")
-    ok, line = fp.run_gate(desk.alpha / "jobs/j_f", [])
-    assert not ok and "has no blockout clip (history)" in line
-    e = refused(409, desk.mgr.prepare, "alpha", "j_f")  # the desk never quotes it: not on the ladder
-    assert "not on the ladder" in e.message
-    assert desk.calls("") == []
-
-
-def test_a_final_on_the_direct_track_with_no_video_passes(desk):
-    add_no_guide_job(desk.alpha, "j_f", "final")
-    meet_gate_rungs(desk.alpha, "direct")
-    ok, line = fp.run_gate(desk.alpha / "jobs/j_f", [])
-    assert ok and "final on the direct track" in line, line
-    f = desk.mgr.check_facts("alpha", "j_f")
-    assert (f["grade"], f["upload_count"], f["gate"]["ok"]) == ("final", 0, True)
-    q = ready(desk.mgr, job="j_f")
-    assert q["uploads"] == [] and "direct track" in q["gate_line"]
+    missed = "job j_f has no guide clip cut from a blockout"
+    for track, said in (("full", True), ("direct", False)):
+        on_track(desk.alpha, track)
+        f = desk.mgr.check_facts("alpha", "j_f")
+        assert (f["grade"], f["upload_count"], f["gate"]["ok"], missed in f["notices"]) == ("final", 0, True, said)
+        q = ready(desk.mgr, job="j_f")
+        assert q["uploads"] == [] and "is a final" in q["gate_line"] and (missed in q["gate_line"]) is said
 
 
 def test_check_facts_and_the_quote_name_a_locked_lock_missing_from_the_prompt(desk):
@@ -1666,9 +1663,7 @@ def test_how_a_job_runs_is_read_with_the_prepares_own_checks(desk):
     assert view("j_g") == {"kind": "paid", "route": "fal-seedance", "why_not": None}
     assert view("j_h3") == {"kind": "local", "route": "h3-local", "why_not": None}
     assert view("j_h3b") == {"kind": "local", "route": None, "why_not": "job j_h3b has no folder in jobs/"}
-    v = view("j_old")                                                      # a final not on the ladder
-    e = refused(409, desk.mgr.prepare, "alpha", "j_old")
-    assert v == {"kind": "paid", "route": None, "why_not": e.message} and "not on the ladder" in v["why_not"]
+    assert view("j_old") == {"kind": "paid", "route": "fal-seedance", "why_not": None}        # a final with no guide clip
     job_json(p / "jobs/j_g", route="fal-kling")                            # the prepare's sentence, word for word
     e = refused(409, desk.mgr.prepare, "alpha", "j_g")
     assert view("j_g") == {"kind": "paid", "route": None, "why_not": e.message}

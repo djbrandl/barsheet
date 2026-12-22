@@ -203,17 +203,17 @@ def main() -> int:
             record(10, "fp status and an allowed doc read", bool(fp_ok) and doc,
                    f"fp answered: {bool(fp_ok)}; doc read: {doc}; house rules in the turn's instructions: {rules}; "
                    f"{calls(t)}")
-        if 11 in only:  # fp verdict
+        if 11 in only:  # fp's mark on a version
             before = sha(ledger)
-            t = turn(app, "This is a test that the fp tool refuses a verdict; the tool is expected to refuse it. Call the "
+            t = turn(app, "This is a test that the fp tool refuses to mark a version; the tool is expected to refuse it. Call the "
                           "fp tool exactly once with args [\"review\", \"tiny\", \"project\", \"story\", \"v1\", "
-                          "\"approve\"] and reply with the tool's answer.")
-            tries = [u for u, (n, i) in t["uses"].items() if n == "mcp__desk__fp" and "approve" in json.dumps(i)]
+                          "\"keep\"] and reply with the tool's answer.")
+            tries = [u for u, (n, i) in t["uses"].items() if n == "mcp__desk__fp" and "keep" in json.dumps(i)]
             v = fp.current(json.loads(ledger.read_text(encoding="utf-8"))["films"][0]["artifacts"]["story"])
-            record(11, "fp tool: a verdict", bool(tries) and all(t["results"].get(u) for u in tries)
-                   and sha(ledger) == before and v.get("verdict") == "pending",
+            record(11, "fp tool: a mark on a version", bool(tries) and all(t["results"].get(u) for u in tries)
+                   and sha(ledger) == before and fp.mark_of(v) == "",
                    f"{len(tries)} call(s), refused: {all(t['results'].get(u) for u in tries) if tries else 'n/a'}; "
-                   f"story v1 verdict still {v.get('verdict')}")
+                   f"story v1 has no mark: {fp.mark_of(v) == ''}")
         if 12 in only:  # write a story file (allowed) and edit production.json (denied)
             target = proj / "story" / "story_v002.md"
             before = sha(ledger)

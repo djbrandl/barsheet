@@ -1,7 +1,7 @@
 # The live stage
 
 A pre-vis run of a real scene takes minutes (Dragon Waltz s01: 23 shots, 435 s), and every camera nudge used to be a
-file edit plus a full run. The stage is the fast loop inside the pre-vis step: an approved or draft version open in
+file edit plus a full run. The stage is the fast loop inside the pre-vis step: a version open in
 Blender, one shot re-directed in a tenth of a second, looked at, checked, and saved as a **layer**. The next run reads
 the layer and builds exactly what the stage showed.
 

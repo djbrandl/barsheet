@@ -187,13 +187,6 @@ def gnum(x: float) -> str:
     return f"{x:g}"
 
 
-def runnable_jobs(sc: dict) -> list[dict]:
-    """The jobs of a scene a paid take may be made of: its ladder (finals; fp.run_gate holds them to the gate) and
-    every draft, which runs on whatever exists (the owner's ruling, 2026-12-21)."""
-    ladder = fp.ladder_jobs(sc)
-    return ladder + [jb for jb in sc.get("jobs", []) if fp.job_grade(jb) == "draft" and jb not in ladder]
-
-
 def in_panel() -> bool:
     return any(k.upper() == PANEL for k in os.environ)
 
@@ -862,7 +855,7 @@ class RunManager:
     # ------------------------------------------------------------------ the run queue: what it reads, what it is told
     def estimate(self, project: str, job: str, L: fp.Ledger) -> dict:
         """What a run of this job is, costs and took before, read offline: {kind, route, grade, usd, usd_source, time,
-        cannot}. No quote and no gate: the job's check says those. cannot: why it cannot run at all, or None."""
+        cannot}. No quote and no send facts: the job's check says those. cannot: why it cannot run at all, or None."""
         pdir = self._pdir(project)
         jb = next((j for s in L.data["scenes"] for j in s.get("jobs", []) if j.get("id") == job), None)
         if jb is None:
@@ -988,7 +981,7 @@ class RunManager:
         """How a job runs, read offline with the checks the prepares refuse with (409), so the two never disagree:
         {kind: paid | local | None, route, why_not}. kind is the job's target's (targets.TARGETS); route is the one
         job.json names for a paid run, the ledger's route for a local one; why_not is the prepare's refusal sentence.
-        The stage gate is not read here (it hashes the sent files): check-facts and the prepare say it."""
+        The send facts are not read here (they hash the sent files): check-facts and the prepare say them."""
         jid = jb.get("id")
         kind = targets.TARGETS.get(targets.job_target(jb) or "", {}).get("kind")
         if kind not in ("paid", "local"):
@@ -1013,14 +1006,12 @@ class RunManager:
         L = L or self._ledger(pdir)
         jb = sc = None
         for s in fp.scenes_in_order(L.data):
-            hit = next((j for j in runnable_jobs(s) if j.get("id") == job), None)
+            hit = next((j for j in s.get("jobs", []) if j.get("id") == job), None)
             if hit is not None:
                 jb, sc = hit, s
                 break
         if jb is None:
-            known = any(j.get("id") == job for s in L.data["scenes"] for j in s.get("jobs", []))
-            raise RunError(409, f"job {job} is a final that is not on the ladder: it was not cut from an approved "
-                           f"blockout" if known else f"there is no job {job} in this project")
+            raise RunError(409, f"there is no job {job} in this project")
         jobs_dir = pdir / "jobs"
         try:
             jdir = (jobs_dir / job).resolve(strict=True)
@@ -1066,10 +1057,11 @@ class RunManager:
                 "ledger_max": max(ledger_ns, default=0), "file_max": max(file_ns, default=0),
                 "runner_max": max(runner_ns, default=0), "ledger_ns": sorted(set(ledger_ns))}
 
-    # ------------------------------------------------------------------ the job's send facts and its gate
+    # ------------------------------------------------------------------ the job's send facts
     def _job_gate(self, pdir: Path, jdir: Path, videos=()) -> dict:
-        """fp.send_facts and fp.run_gate for the job in `jdir`, offline: {sends, gate: {ok, line}, notices}. A final
-        whose gate fails is refused by the caller with `line`; a draft passes with its problems as notices."""
+        """fp.send_facts and fp.run_gate for the job in `jdir`, offline: {sends, gate: {ok, line}, notices}. A final that
+        cannot be what it says (gate not ok) is refused by the caller with `line`; whatever else is missing or changed is
+        in notices, a draft's problems too, and stops nothing."""
         sends = None
         try:
             L, jb, sc = fp.job_ledger(jdir)
@@ -1078,8 +1070,8 @@ class RunManager:
         except Exception:
             log.exception("the send facts of %s/%s could not be read", pdir.name, jdir.name)
         ok, line = fp.run_gate(jdir, list(videos))
-        line = " ".join(Cleaner(pdir).text(line)).removeprefix("ledger: ") or "the stage gate gave no reason"
-        notices = list(sends["problems"]) if ok and sends else []
+        line = " ".join(Cleaner(pdir).text(line)).removeprefix("ledger: ") or "the job's files could not be checked"
+        notices = [*(sends["problems"] if ok else []), *sends["notices"]] if sends else []
         return {"sends": sends, "gate": {"ok": bool(ok), "line": line}, "notices": notices}
 
     @staticmethod
@@ -1188,7 +1180,7 @@ class RunManager:
         out = []
         jobs_dir = (pdir / "jobs").resolve()
         for sc in fp.scenes_in_order(L.data):
-            for jb in runnable_jobs(sc):
+            for jb in sc.get("jobs", []):
                 jid = jb.get("id")
                 if not isinstance(jid, str) or not NAME_RE.fullmatch(jid):
                     continue
@@ -1346,7 +1338,7 @@ class RunManager:
                                       "take": q["take"], "seconds": q["seconds"], "res": q["res"],
                                       "expires_s": self.quote_ttl_s, "first_take": first,
                                       "check_lines": check_lines, "dry_lines": dry_lines, "route": j["route"],
-                                      "prompt": {"v": pr["v"], "approved": pr["approved"]} if pr else None,
+                                      "prompt": {"v": pr["v"]} if pr else None,
                                       "files": len(ups), "bytes": sum(u["bytes"] or 0 for u in ups),
                                       "size": size_text(sum(u["bytes"] or 0 for u in ups)),
                                       "uploads": ups, "sends": g["sends"], "gate_line": g["gate"]["line"],
@@ -1365,6 +1357,16 @@ class RunManager:
                 raise RunError(410, "the quote expired: prepare the take again")
             return q
 
+    @staticmethod
+    def _changed_words(sends: dict | None) -> str:
+        """What changed since the job's last take, for the take log, when the director typed nothing: the desk's own facts."""
+        if not sends:
+            return "not known"
+        since = (sends.get("since") or {}).get("what") or ""
+        said = [since.removesuffix(" was written")] if since.startswith("prompt ") else []
+        said += [x for x in sends["notices"] if " since " in x]
+        return re.sub(r"[\x00-\x1f\x7f]", " ", "; ".join(said))[:300] or "nothing: the same job again"
+
     def _start(self, project: str, quote, confirm_usd, label, changed) -> dict:
         pdir = self._gate(project)
         key = pdir.name
@@ -1373,15 +1375,16 @@ class RunManager:
         c = cents(confirm_usd)
         if c is None or c != round(q["usd"] * 100):
             raise RunError(400, "the price shown is no longer the quote")
+        label = label or "performance"  # what the take is for, and what changed, are asked of nobody
         if not isinstance(label, str) or label not in LABELS:
-            raise RunError(400, f"choose what the take is for: {', '.join(LABELS)}")
+            raise RunError(400, f"a take is for one of: {', '.join(LABELS)}")
         if changed is not None and not isinstance(changed, str):
             raise RunError(400, "the change since the last take must be text")
         changed = (changed or "").strip()
         if q["first_take"] and changed:
             raise RunError(400, "this is the job's first take: there is no change since a last take")
-        if not q["first_take"] and not 1 <= len(changed) <= 300:
-            raise RunError(400, "say the one thing changed since the last take (1 to 300 characters)")
+        if len(changed) > 300:
+            raise RunError(400, "what changed since the last take is 300 characters at most")
         if re.search(r"[\x00-\x1f\x7f]", changed):
             raise RunError(400, "the change since the last take holds a character that cannot be saved")
 
@@ -1405,6 +1408,7 @@ class RunManager:
                 code, lines = self._check(j, q["usd"])
                 if code != 0:
                     raise RunError(409, "the cap check refuses this take now", lines)
+                changed = changed or ("" if q["first_take"] else self._changed_words(g["sends"]))
                 m = self._new_marker(j, "paid", j["runner_max"] + 1, q["take"], q["usd"], label, changed)
                 run = self._launch(pdir, m, ["--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}

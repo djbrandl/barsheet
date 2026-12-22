@@ -314,14 +314,14 @@ def resolve(L, key: str) -> Item:
                                    f"{'animatic_vNNN.mp4' if what == 'animatic' else 'guide'}: name one with --file")
         else:
             files = pictures_of(root)
-        return Item(key, what, f"{sid} {rung} {cur['v']} ({cur.get('verdict')})", root, files, sc=sc, version=cur)
+        return Item(key, what, f"{sid} {rung} {fp.version_words(cur)}", root, files, sc=sc, version=cur)
     if kind == "shot":
         shot, sc = find_shot(L, ident)
         for art in ("board", "paint"):
             cur = fp.current(fp.slot("shot", shot, art))
             if cur:
                 root = need_media(fp.abs_path(L, cur["path"]), f"shot {ident} {art} {cur['v']}")
-                return Item(key, "board", f"shot {ident} {art} {cur['v']} ({cur.get('verdict')})", root,
+                return Item(key, "board", f"shot {ident} {art} {fp.version_words(cur)}", root,
                             pictures_of(root), sc=sc, shot=shot, version=cur)
         raise fp.UserError(f"shot {ident} has no board or paint version")
     if kind == "library":
@@ -454,7 +454,7 @@ def prompt_text(L, job: dict, take: dict | None) -> tuple[str, str]:
         return f"prompt {v['v']} (missing on disk: {v['path']})", ""
     if len(text) > PROMPT_MAX:
         text = text[:PROMPT_MAX] + f"\n[cut at {PROMPT_MAX} characters]"
-    return f"prompt {v['v']} ({v.get('verdict')})", text
+    return f"prompt {fp.version_words(v)}", text
 
 
 def brief_take(L, item: Item, sends) -> list[str]:

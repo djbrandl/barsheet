@@ -19,14 +19,10 @@
 .sb-rungs { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
 /* a stage tile: the pill carries the state, the full 1px border repeats it at low alpha */
 .sb-rung { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-s); min-width: 0; transition: border-color var(--t) var(--ease); }
-.sb-rung.approved { border-color: var(--green-line); }
-.sb-rung.pending { border-color: var(--amber-line); }
-.sb-rung.rejected { border-color: var(--red-line); }
 .sb-rung-main { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; min-width: 0; }
 button.sb-rung-main { cursor: pointer; }
 button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
 .sb-rung-name { font-weight: 600; }
-.sb-rung-line { gap: 8px; }
 
 .sb-toolbar { gap: 10px; }
 .sb-toggle { display: inline-flex; gap: 4px; }
@@ -39,7 +35,6 @@ button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
 .sb-cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .sb-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px; cursor: pointer; }
 .sb-card:hover { border-color: var(--grey); }
-.sb-card.sb-wait { border-color: var(--amber-line); }
 .sb-pic { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .sb-nopic { cursor: default; }
 .sb-flip { display: flex; flex-wrap: wrap; gap: 4px; }

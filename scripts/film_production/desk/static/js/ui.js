@@ -70,11 +70,11 @@ const RUNG_TASK = {
   refs: "make the character figures, location plates and voices",
   prompt: "set up the scene's jobs and write each prompt",
   draft: "price the job with a dry run, then run it on your go",
-  final: "every take of a job is rejected: apply the fix, then run again on your go",
-  finish: "assemble and polish the approved takes",
+  final: "no take of a job is picked: apply the fix, then run again on your go",
+  finish: "assemble and polish the picked takes",
 };
 
-/** The next step as the director reads it. A review waiting on the director is already plain words. */
+/** The next step as the director reads it. A take waiting to be picked is already plain words. */
 export function nextTask(next) {
   if (!next) return "";
   if (next.waiting_on_director || !next.step) return next.what || "";
@@ -123,13 +123,11 @@ export function pill(state, text) {
 }
 
 /**
- * The versions of one thing as a dropdown beside its name, in the order given: "v3 · waiting on you · current".
- * `chosen` is the version shown, `current` the one the ledger holds as current; onPick(v) on a change.
+ * The versions of one thing as a dropdown beside its name, in the order given: "v3 · kept · in use".
+ * `chosen` is the version shown, `current` the one in use; onPick(v) on a change.
  */
 export function versionSelect(versions, chosen, current, label, onPick) {
-  // only the current version can be ruled on: an older one left without a verdict was never reviewed
-  const verdict = (x) => (x.verdict === "pending" ? (x.v === current ? "waiting on you" : "not reviewed") : x.verdict || "no verdict");
-  const words = (x) => [x.v, verdict(x), x.v === current ? "current" : ""].filter(Boolean).join(" · ");
+  const words = (x) => [x.v, x.mark, x.v === current ? "in use" : ""].filter(Boolean).join(" · ");
   const sel = h("select", { class: "select ver-select", attrs: { "aria-label": label } }, versions.map((x) => h("option", { value: x.v }, words(x))));
   sel.value = chosen;
   sel.addEventListener("change", () => onPick(sel.value));
@@ -138,7 +136,7 @@ export function versionSelect(versions, chosen, current, label, onPick) {
 
 /** A job's grade. No stored grade reads as the model reads it: final, made before drafts existed. */
 export function gradePill(grade) {
-  const el = pill(!grade || grade === "final" ? "approved" : "none", grade || "final");
+  const el = pill("none", grade || "final");
   if (!grade) el.title = "made before drafts existed";
   return el;
 }

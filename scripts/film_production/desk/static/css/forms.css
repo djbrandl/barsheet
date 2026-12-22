@@ -117,7 +117,7 @@
 .rn-facts dd .rn-list { padding-left: 16px; }
 .rn-tool > summary { cursor: pointer; color: var(--muted); font-size: 13px; width: max-content; }
 .rn-tool > summary:hover { color: var(--text); }
-.rn-confirm-label { font-weight: 600; }
+.rn-missing { color: var(--muted); }
 .rn-list li { overflow-wrap: anywhere; }
 .rn-confirm { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
 .rn-state { display: flex; align-items: center; gap: 6px; }

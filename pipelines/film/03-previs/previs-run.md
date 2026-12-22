@@ -59,13 +59,13 @@ is `projects/<p>/previs/<sid>/notes_vNNN.json`, beside the version folder and ne
 folder, so a file added to it after registering breaks `fp verify`. The site is built before registering and is part
 of the hashed folder; never rebuild it after that.
 
-Register the folder, then record the director's verdict and timed notes (the site's "Send to ledger" runs the same
+Register the folder, then record the director's timed notes (the site's "Send to ledger" runs the same
 `fp note`, one per note, with its time):
 
 ```
 python scripts/film_production/fp.py art <project> <sid> previs add projects/<p>/previs/<sid>/v001 --note "..."
 python scripts/film_production/fp.py note <project> <sid> previs v1 --text "hold sh020 a bar longer" --t 4.5
-python scripts/film_production/fp.py review <project> <sid> previs v1 approve|reject --note "..."
+python scripts/film_production/fp.py review <project> <sid> previs v1 keep|use --note "..."
 ```
 
 The ledger's `vN` is its own counter, so a refused run's folder (v002) never becomes a ledger version. A rhythm

@@ -24,8 +24,8 @@ GET  /api/queue/canvas              {reachable, running, pending, holds, id, lin
 POST /api/queue/add                 {project, job} | queue/move {id, before | after: id} | queue/remove {id} -> the queue again. None starts a run
 GET  /api/projects                  {projects: [...], others: [...], queued: rows of the run queue that wait}
 GET  /api/waiting                   {worlds: [{name, title, films: [{id, title}], items: [a project's waiting item + scene_name
-                                    + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: every open verdict of every world, worlds by title; only those with one, or
-                                    whose ledger cannot be read
+                                    + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: takes to pick, runs that failed, takes paid for and
+                                    not fetched, of every world, by title; only those with one, or whose ledger cannot be read
 POST /api/projects                  {name, title, aspect?, fps?, length?}            -> fp init
 GET  /api/backups                   {folder, archives: [{file, world, title, saved, files, bytes, left_out, error, time}]}: every one;
                                     time: what opening one took before
@@ -42,7 +42,7 @@ GET  /api/projects/<p>/rev          {rev, run}: rev changes whenever production.
                                     true while a paid or resume run is going for this project
 GET  /api/projects/<p>/text?path=   a md/txt/json file in the project (400 KB cap)
 GET  /api/projects/<p>/files?path=  the files of a folder in the project (recursive, 500 at most)
-POST /api/projects/<p>/review       {scope, kind, v, verdict, note?, t?}             -> fp review
+POST /api/projects/<p>/review       {scope, kind, v, act: keep|unkeep|use, note?, t?}  -> fp review: {ok, line, notices}
 GET  /api/projects/<p>/refs         cast, locations, per-scene look refs and stills, inbox, loose files
 POST /api/projects/<p>/upload?name= raw body -> refs/_inbox/<name> (never overwrites)
 POST /api/projects/<p>/cast         {name, sheet?, voice?, height?, colour?}         -> fp cast add
@@ -50,8 +50,8 @@ POST /api/projects/<p>/location     {name, plate?}                              
 GET  /api/projects/<p>/takes        jobs with ledger takes and the merged take log, the scene's continuity (lines), the take a
                                     local job carries on from (carries_on: {take, there}), log-only tests, caps (a take's
                                     provider reply is never answered: `error` is one sentence and `failed` true)
-GET  /api/projects/<p>/takes/check-facts?job=  runs.py check_facts: what the paid check would upload, sends, gate,
-                                    notices (offline: nothing runs)
+GET  /api/projects/<p>/takes/check-facts?job=  runs.py check_facts: what the paid check would upload, sends, gate
+                                    ({ok, line}: whether the run can be what it says), notices (offline: nothing runs)
 GET  /api/projects/<p>/storyboard   per scene: rungs, contact sheet, structure, beats, plan shots with their pictures
                                     and job, earlier (history) shots
 GET  /api/projects/<p>/timeline?scene=  one scene's cut: shots, structure, guide, animatic, ladder jobs with takes,
@@ -80,7 +80,7 @@ GET  /api/routines                  {routines: [{name, title, asks}]} from pipel
                                     (every run POST needs Sec-Fetch-Site: same-origin and is refused when encoded;
                                     each is runs.py's: checks, quotes, refusals, slots)
 POST /api/projects/<p>/run/prepare  {job}                                            cap check + the runner's dry run, a quote
-POST /api/projects/<p>/run/start    {quote, confirm_usd, label, changed?}  (202)     the one place a paid job begins
+POST /api/projects/<p>/run/start    {quote, confirm_usd, label?, changed?} (202)     the one place a paid job begins
 POST /api/projects/<p>/run/resume   {job, request_id}  (202)                         fetch an unfinished request, no new charge
                                     (the three POSTs also need `Sec-Fetch-Site: same-origin`; a refusal is
                                     {error, lines?} with the manager's own status)
@@ -104,7 +104,7 @@ GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_erro
                                     it could not be run)}
 GET  /api/projects/<p>/affected     {film, affected (fp affected [--film]), flags (the world's), by_item: {key: {affected, flags}}}
 GET  /api/projects/<p>/out-of-date?film=  {films: [{id, title, entries (fp affected's), steps, held, settle (desk/redraft.py), press: {message, n, of,
-                                    limit_s, idea_waits: the version of an idea with no verdict} | null}], world: fp affected's entries of no film}: press.message as a do turn in the
+                                    limit_s} | null}], world: fp affected's entries of no film}: press.message as a do turn in the
                                     world's conversation redrafts the first n of the of steps that can be
 GET  /api/projects/<p>/activity?item=KEY[&before=N]  {item, changes: [{n, at, by, events, fields: [{field, before,
                                     after}], elsewhere, reverted_by, stays}], older, next}: fp.history, newest first;
@@ -297,8 +297,8 @@ PANEL_PROMPT = (
     "ledger tool, args as its command line), learnings and beats_check, plus reading files and editing the project's "
     "text files. Your working folder is the project's folder; you can read it and the documentation folders only "
     "(pipelines/film/<stage>/, references/, routines/, pipelines/film-platform/, _shared/models/, "
-    "_shared/house-rules/), and a workspace path named here is under {ws}/ (_shared/models/ is under {models}/). When state matters, start from the fp tool with args status {name}. Verdicts, changing a job's grade, "
-    "rulings and every render, upload, review, voice run and spend are the director's on the desk: hand a run over "
+    "_shared/house-rules/), and a workspace path named here is under {ws}/ (_shared/models/ is under {models}/). When state matters, start from the fp tool with args status {name}. Picking takes, keeping a version or going back to one, "
+    "changing a job's grade, rulings and every render, upload, review, voice run and spend are the director's on the desk: hand a run over "
     "with READY lines and the desk turns each into the button the director presses. " + HOUSE_RULES)
 # discussions: one conversation per item, kept in projects/<p>/discussions/ (append-only JSON lines)
 THREAD_DIR = "discussions"
@@ -310,8 +310,7 @@ MODE_LINES = {  # every character is one the panel prompt keeps (see safe_words)
                "no ranking of takes or pictures. Change nothing."),
     "revise": ("Mode revise: the director wants a change to this item. If it is a versioned kind (beats, plan, stills, "
                "previs, blockout, refs, a shot's board, a job's prompt), make the change as a NEW version, register it "
-               "through the fp tool as pending, say what changed in at most five lines, and stop: the director gives the "
-               "verdict on the desk. For anything else (sound placement, shot facts, notes, cast, locations), change "
+               "through the fp tool, which makes it the one in use, say what changed in at most five lines, and stop. For anything else (sound placement, shot facts, notes, cast, locations), change "
                "nothing: answer with a line that is exactly PROPOSED CHANGE followed by the exact change as a short "
                "list, and stop. Never start a render or a paid job."),
     "apply": ("Mode apply: the director accepts the proposed change above. Make exactly that change through the fp "
@@ -377,7 +376,7 @@ TURN_RUNNING = "Claude is still working in a conversation. Wait until it ends, o
 # own request to one. run/prepare is here too: the paid runner's dry run uploads to the provider (fal's CDN, a WaveSpeed
 # quote). The other prepare routes only read and stay open.
 NO_TURN_ROUTES = ("run/prepare", "run/start", "run/resume", "local/start", "review/start", "voice/start")
-# the director's acts, refused the same way: a verdict, a take's judgment, a spend cap (and, in POST set, job.grade in
+# the director's acts, refused the same way: keeping a version or going back to one, picking a take, a take's judgment, a spend cap (and, in POST set, job.grade in
 # either direction and a new job added final; the ruling and learning-answer routes check it themselves)
 NO_TURN_WRITES = ("review", "takes/verdict", "takes/judge", "takes/cap", "archive")
 ARCHIVE_TIMEOUT = 4 * 3600  # seconds: a world can hold many gigabytes, on a slow disk
@@ -817,15 +816,16 @@ def film_words(text: str, data: dict, named: bool) -> str:
     return FILM_PART_RE.sub(words, text)
 
 
-def parse_next(raw: str, waiting: bool, data: dict) -> dict:
+def parse_next(raw: str, data: dict) -> dict:
     m = NEXT_RE.fullmatch(raw.strip())
     if not m:
         return {"raw": raw, "step": None, "where": None,
                 "rung": None, "what": film_words(raw.removeprefix("NEXT: ").strip(), data, False),
-                "waiting_on_director": waiting}
+                "waiting_on_director": False}
     rung = re.sub(r"\s*\([^()]*\)$", "", m["where"].strip()).rsplit(" ", 1)[-1]  # "s01 previs (track full)" -> previs
     return {"raw": raw, "step": m["step"].strip(), "rung": rung, "where": film_words(m["where"].strip(), data, True),
-            "what": film_words(m["what"].split(" -> ", 1)[0].strip(), data, False), "waiting_on_director": waiting}
+            "what": film_words(m["what"].split(" -> ", 1)[0].strip(), data, False),
+            "waiting_on_director": m["what"].startswith("the director picks ")}
 
 
 def price_route(route: str | None) -> str | None:
@@ -1314,8 +1314,9 @@ def _going(kind: str, key: str):
         for k, name, e in fp.real_designs.entries(d))
 
 
-def text_verdict(data, v) -> str | None:
-    """The verdict of the idea, script or song version a text op names (None when it names none: the op says why)."""
+def text_kept(data, v) -> bool:
+    """Whether the director kept the idea, script or song version a text op names (False when it names none: the op
+    says why)."""
     try:
         if v["kind"] in fp.FILM_KINDS:
             scope = v["scope"]
@@ -1324,24 +1325,24 @@ def text_verdict(data, v) -> str | None:
             sl = fp.slot("film", film, v["kind"])
         else:
             sl = fp.slot(fp.PROJECT, data, v["kind"])
-        return fp.get_version(sl, v["v"]).get("verdict")
+        return fp.get_version(sl, v["v"]).get("verdict") in fp.KEEP_MARKS
     except fp.UserError:
-        return None
+        return False
 
 
 # the field ops fp treats as the director's under the panel mark (fp.panel_refusal, fp.check_real_kept), and the
 # removal of a locked thing: refused while any turn runs. Each reads the values and the ledger as it is before the op.
 DIRECTOR_OPS = {
-    "job.grade": lambda v, d: True,  # either direction: a draft runs on the paid route and loses the final's waiver
+    "job.grade": lambda v, d: True,  # either direction: it is the quality and the price of a run
     "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
     **{op: lambda v, d: v.get("budget") is not None for op in ("film.add", "film.set")},  # money, like a job's cap
     "continuity.set": lambda v, d: any(k.endswith("_why") for k in v)  # that a change between scenes is meant
     or ("wardrobe" in v and fp.real_designs.held(d, "cast", v.get("cast"), {"about": v["wardrobe"]})),
-    "film.fork": lambda v, d: True,  # the parent's verdicts go along; and a turn may be writing the files it copies
+    "film.fork": lambda v, d: True,  # the parent's marks go along; and a turn may be writing the files it copies
     "film.remove": lambda v, d: any(f["id"] == v.get("fid") and fp.forks.parent(d, f)  # a variant goes with its scenes
                                     for f in d.get("films") or []),
     "text.remove": lambda v, d: True,  # removing versions deletes their files
-    "text.amend": lambda v, d: text_verdict(d, v) not in (None, "pending"),  # a turn edits only a pending version
+    "text.amend": lambda v, d: text_kept(d, v),  # a turn never writes over a kept version
     "gate.finish": lambda v, d: True,  # every gate write is the director's (fp's panel refusal says the same)
     "change.revert": lambda v, d: True,  # it can put back a verdict, a lock or a grade
     "learn.set": lambda v, d: v.get("state") is not None,
@@ -1439,7 +1440,7 @@ FIELD_OPS = {
         Arg("ref", "id", required=True), Arg("role", "choice", "--role", choices=fp.REF_ROLES))),
     "job.ref.clear": _job_op("ref", "{id}", "clear"),
     "job.grade": _job_op("grade", "{id}", "{grade}", args=(
-        Arg("grade", "choice", required=True, choices=fp.GRADES), Arg("as_is", "words", "--as-is"))),
+        Arg("grade", "choice", required=True, choices=fp.GRADES),)),
     "job.segment.add": _job_op("segment", "{id}", "add", args=(*SEG_FIELDS, Arg("pos", "int", "--pos", lo=1,
                                                                                   hi=fp.CHAIN_MAX))),
     "job.segment.set": _job_op("segment", "{id}", "set", "{k}", args=(SEG_K, *SEG_FIELDS)),
@@ -1865,8 +1866,8 @@ class App:
         return {"projects": out, "others": others, "queued": sum(1 for x in self.queue.read()[0] if not x["run"] or x["ended"])}
 
     def waiting(self) -> dict:
-        """Every verdict waiting on the director, world by world: each world's waiting_view, so the rows are the ones
-        its own pages show and summary counts. By title, so a verdict in one world does not move the list."""
+        """What needs the director, world by world: each world's waiting_view, so the rows are the ones its own pages
+        show and summary counts. By title, so an act in one world does not move the list."""
         out = []
         for name in self.world_names()[0]:
             row = {"name": name, "title": name, "films": [], "items": [], "error": None}
@@ -1924,8 +1925,7 @@ class App:
     def summary(self, name: str) -> dict:
         L, base = self.load(name)
         data = L.data
-        waiting = (sum(1 for _ in fp.project_open(L))
-                   + sum(1 for sc in fp.scenes_in_order(data) for _ in fp.open_items(L, sc)))
+        waiting = len(self.waiting_view(L, name, base))
         counts = {"total": 0, "pending": 0, "approved": 0, "rejected": 0}
         for sc in data["scenes"]:
             for jb in sc["jobs"]:
@@ -1935,17 +1935,16 @@ class App:
                         counts[t["verdict"]] += 1
         return {"name": name, "title": data.get("title"), "updated": data.get("updated"),
                 "format_line": fp.format_line(data), "scenes": len(data["scenes"]),
-                "next": parse_next(fp.next_step(L), waiting > 0, L.data), "waiting": waiting,
+                "next": parse_next(fp.next_step(L), L.data), "waiting": waiting,
                 "spend_usd": fp.world_spend(L)["total"], "takes": counts, "thumb": self.thumb(L, name, base)}
 
     def thumb(self, L: fp.Ledger, name: str, base: Path) -> str | None:
-        """The first image (by name) in the newest approved stills version of the first scene that has one."""
+        """The first image (by name) in the stills in use of the first scene that has some."""
         for sc in fp.scenes_in_order(L.data):
-            versions = [v for v in fp.slot("scene", sc, "stills")["versions"] if v.get("verdict") == "approved"]
-            if not versions:
+            stills = fp.current(fp.slot("scene", sc, "stills"))
+            if not stills:
                 continue
-            newest = max(versions, key=lambda v: fp.vnum(v["v"]))
-            folder = resolve_inside(base, str(newest.get("path", "")))
+            folder = resolve_inside(base, str(stills.get("path", "")))
             if folder is None or not folder.is_dir():
                 continue
             images = sorted((f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXT),
@@ -1957,8 +1956,14 @@ class App:
 
     # ---- one project
     def version_view(self, name: str, base: Path, entry: dict) -> dict:
-        return {"v": entry.get("v"), "verdict": entry.get("verdict"), "date": entry.get("date"),
+        return {"v": entry.get("v"), "mark": fp.mark_of(entry), "date": entry.get("date"),
                 "note": entry.get("note"), "file": self.file_obj(name, base, entry.get("path"))}
+
+    def menu_view(self, name: str, base: Path, sl: dict) -> dict | None:
+        """The version in use, and every version for its version menu, the newest first (None: there is none in use)."""
+        cur = fp.current(sl)
+        return {**self.version_view(name, base, cur),
+                "versions": [self.version_view(name, base, x) for x in reversed(sl["versions"])]} if cur else None
 
     def rung_view(self, L: fp.Ledger, name: str, base: Path, sc: dict, rung: str) -> dict:
         met = fp.rung_met(sc, rung)
@@ -1970,62 +1975,57 @@ class App:
                     "versions": len(sl["versions"])}
         jobs = fp.ladder_jobs(sc)
         if not jobs:
-            return {**base_row, "detail": "no jobs cut from the approved blockout yet", "versions": 0}
+            return {**base_row, "detail": "no jobs yet", "versions": 0}
         if rung == "prompt":
-            n = sum(1 for jb in jobs if fp.approved_current(fp.slot("job", jb, "prompt")))
-            return {**base_row, "detail": f"{n} of {len(jobs)} jobs have an approved prompt",
+            n = sum(1 for jb in jobs if fp.in_use(fp.slot("job", jb, "prompt")))
+            return {**base_row, "detail": f"{n} of {len(jobs)} jobs have a prompt",
                     "versions": sum(len(fp.slot("job", jb, "prompt")["versions"]) for jb in jobs)}
-        if rung == "draft":  # counted as fp.rung_met counts them: only takes whose own grade is final
-            n = sum(1 for jb in jobs if any(fp.take_counts(t) for t in jb["takes"]))
-        else:
-            n = sum(1 for jb in jobs if any(fp.take_counts(t) and t.get("verdict") == "approved" for t in jb["takes"]))
+        n = sum(1 for jb in jobs if (jb["takes"] if rung == "draft" else fp.picked(jb)))
         what = "have a take" if rung == "draft" else "have an approved take"
         return {**base_row, "detail": f"{n} of {len(jobs)} jobs {what}",
                 "versions": sum(len(jb["takes"]) for jb in jobs)}
 
     def waiting_view(self, L: fp.Ledger, name: str, base: Path, film: dict | None = None) -> list[dict]:
-        """The verdicts waiting on the director: the films' idea and script (and the world's song) first, as fp's
-        project_open lists them, then each scene's in ladder order."""
+        """What needs the director and nothing else: takes to pick, runs that failed, and takes paid for that are not
+        here. Scene after scene: {kind: take | failed | unfetched, scene, film, step, what, job, take: {job, n} | None,
+        file, queue: the queue row of a failed run | None}. A failed run leaves when the director clears it or the job
+        runs again."""
         out = []
-        films = fp.films_in_order(L.data)
-        for kind, scope, what, _cmd in fp.project_open(L, [film] if film else None):
-            fid = (scope[len(fp.FILM_SCOPE):] if scope.startswith(fp.FILM_SCOPE)
-                   else films[0]["id"] if kind in fp.FILM_KINDS else None)  # `project story`: the only film's
-            kind_type, obj, _ = fp.resolve_scope(L.data, scope)
-            entry = fp.current(fp.slot(kind_type, obj, kind))
-            out.append({"scene": None, "film": fid, "rung": kind, "step": fp.step(kind),
-                        "what": film_words(what, L.data, False),
-                        "review": {"scope": scope, "kind": kind, "v": entry["v"]}, "take": None,
-                        "file": self.file_obj(name, base, entry.get("path"))})
+        failed = {x["job"]: x for x in self.queue.failed(name)}
+        try:
+            unfetched = {u["job"]: u for u in self.paid._unfinished(base.resolve(), L)}
+        except film_runs.RunError:  # logged there; the run panels say it
+            unfetched = {}
         for sc in self.scenes_of(L, film):
+            at = {"scene": sc["id"], "film": sc.get("film")}
             for rung, what, _cmd in fp.open_items(L, sc):
-                row = {"scene": sc["id"], "film": sc.get("film"), "rung": rung, "step": fp.step(rung), "what": what,
-                       "review": None, "take": None, "file": None}
-                if rung == "take":
-                    jid, n = what.split(" take ")
-                    row["take"] = {"job": jid, "n": int(n)}
-                    _, job, _ = fp.resolve_scope(L.data, jid)
-                    row["file"] = self.file_obj(name, base, fp.find_take(job, n).get("path"))
-                else:
-                    scope, kind, v = what.split(" ")
-                    row["review"] = {"scope": scope, "kind": kind, "v": v}
-                    kind_type, obj, _ = fp.resolve_scope(L.data, scope)
-                    entry = fp.get_version(fp.slot(kind_type, obj, kind), v)
-                    row["file"] = self.file_obj(name, base, entry.get("path"))
-                out.append(row)
+                jid, n = what.split(" take ")
+                _, job, _ = fp.resolve_scope(L.data, jid)
+                out.append({"kind": "take", **at, "step": fp.step(rung), "what": what, "job": jid,
+                            "take": {"job": jid, "n": int(n)}, "queue": None,
+                            "file": self.file_obj(name, base, fp.find_take(job, n).get("path"))})
+            for jb in sc["jobs"]:
+                row = {**at, "step": fp.step("draft"), "job": jb["id"], "take": None, "file": None, "queue": None}
+                gone, last = failed.get(jb["id"]), jb["takes"][-1] if jb["takes"] else {}
+                record = last if last.get("verdict") == "pending" and fp.no_video(last) else None
+                if jb["id"] in unfetched:
+                    out.append({**row, "kind": "unfetched", "what": f"{jb['id']}: a take is paid for and not here yet"})
+                elif gone or record:
+                    out.append({**row, "kind": "failed", "queue": gone["id"] if gone else None,
+                                "take": {"job": jb["id"], "n": record["n"]} if record else None,
+                                "what": f"{jb['id']}: {gone['ended']['said'] if gone else PROVIDER_REFUSED}"})
         return out
 
     def job_brief(self, sc: dict, jb: dict, on_ladder: bool) -> dict:
         return {"id": jb["id"], "shots": jb.get("shots", []), "route": jb.get("route"),
                 "duration_s": jb.get("duration_s"), "on_ladder": on_ladder,
-                "history": None if on_ladder else re.sub(r"^history: ", "", fp.clip_cell(sc, jb))}
+                "history": None if on_ladder else "Another job carries its shots now."}
 
     @staticmethod
-    def steps_view(L: fp.Ledger) -> list[dict]:
+    def steps_view(L: fp.Ledger, waiting: list[dict]) -> list[dict]:
         """The seven steps, each with every film's state there (current: the film's step, fp.film_step; done: every
-        scene is past it, or the idea or script has a version and none waits; skipped: idea or script passed with no
-        version; else ahead) and the verdicts waiting on the director at that step (a film's story and script, its
-        scenes' versions and takes)."""
+        scene is past it, or the idea or script has a version; skipped: idea or script passed with no version; else
+        ahead) and how much of `waiting` (waiting_view's rows) is at that step."""
         data = L.data
         films = fp.films_in_order(data)
         per: dict = {}
@@ -2035,36 +2035,30 @@ class App:
             past = min((fp.STEP_NAMES.index(fp.step_key(fp.scene_step(sc))) for sc in fp.film_scenes(data, film)),
                        default=0)
             texts = {fp.step_key(fp.step(kind)): bool(fp.slot("film", film, kind)["versions"]) for kind in fp.FILM_KINDS}
-            waits = Counter()
-            for kind in fp.FILM_KINDS:
-                if (fp.current(fp.slot("film", film, kind)) or {}).get("verdict") == "pending":
-                    waits[fp.step_key(fp.step(kind))] += 1
-            for sc in fp.film_scenes(data, film):
-                for rung, _what, _cmd in fp.open_items(None, sc):
-                    waits[fp.step_key(fp.step(rung))] += 1
+            waits = Counter(fp.step_key(w["step"]) for w in waiting if w["film"] == film["id"])
             per[film["id"]] = (fp.STEP_NAMES.index(here), past, waits, texts)
 
-        def state(i, key, at, past, waits, texts):
+        def state(i, key, at, past, texts):
             if i == at:
                 return "current"
             if key in texts:
-                if waits[key]:
-                    return "ahead"
                 return "done" if texts[key] else "skipped" if i < max(at, past) else "ahead"
             return "done" if i < past else "ahead"
 
         out = []
         for i, key in enumerate(fp.STEP_NAMES):
             out.append({"key": key, "n": i + 1, "label": key.capitalize(),
-                        "films": {fid: {"state": state(i, key, at, past, waits, texts), "waiting": waits[key]}
+                        "films": {fid: {"state": state(i, key, at, past, texts), "waiting": waits[key]}
                                   for fid, (at, past, waits, texts) in per.items()}})
         return out
 
-    def films_view(self, L: fp.Ledger, name: str, base: Path) -> list[dict]:
-        """fp.film_facts per film, plus `finish_file`: the finish gate's evidence as a file (None: no evidence)."""
+    def films_view(self, L: fp.Ledger, name: str, base: Path, waiting: list[dict]) -> list[dict]:
+        """fp.film_facts per film, its count of what waits taken from waiting_view's rows, plus `finish_file`: the
+        finish gate's evidence as a file (None: no evidence)."""
         out = []
         for f in fp.films_in_order(L.data):
             facts = fp.film_facts(L, f["id"])
+            facts["waiting"] = sum(1 for w in waiting if w["film"] == f["id"])
             facts["finish_file"] = self.file_obj(name, base, (facts.get("finish") or {}).get("evidence"))
             facts["background"] = fp.background_of(f)  # the whole text, for the film's page and its form
             for kind in fp.FILM_KINDS:  # whether there is something to draft the next step from
@@ -2077,15 +2071,16 @@ class App:
         data = L.data
         film = self.film_of(L, name, fid)
         spent = fp.world_spend(L)
-        waiting = self.waiting_view(L, name, base, film)
+        every = self.waiting_view(L, name, base)
+        waiting = [w for w in every if film is None or w["film"] == film["id"]]
         scenes = []
         for sc in self.scenes_of(L, film):
-            ladder_ids = {jb["id"] for jb in fp.ladder_jobs(sc)}
+            ladder_ids = {jb["id"] for jb in fp.standing_jobs(sc)}
             jobs = []
             for jb in sc["jobs"]:
                 cur = fp.current(fp.slot("job", jb, "prompt"))
                 jobs.append({**self.job_brief(sc, jb, jb["id"] in ladder_ids),
-                             "prompt": {"v": cur["v"], "verdict": cur.get("verdict")} if cur else None,
+                             "prompt": {"v": cur["v"], "mark": fp.mark_of(cur)} if cur else None,
                              "takes": [{"n": t.get("n"), "verdict": t.get("verdict"), "usd": t.get("usd")}
                                        for t in jb["takes"]]})
             scenes.append({"id": sc["id"], "film": sc.get("film"), "name": sc.get("name"),
@@ -2102,12 +2097,11 @@ class App:
                 "background": fp.background_of(data),
                 "spend": {"takes_usd": spent["takes"], "costs_usd": spent["costs"], "outside_usd": spent["outside"],
                           "total_usd": spent["total"], "unpriced": spent["unpriced"]},
-                # a film's next line leaves out the world's song (its waiting row names no film)
-                "next": parse_next(fp.next_step(L, film), any(w["film"] for w in waiting) if film else bool(waiting),
-                                   L.data),
+                "next": parse_next(fp.next_step(L, film), L.data),
                 "gates": [{"name": k, "state": g.get("state"), "date": g.get("date"), "evidence": g.get("evidence")}
                           for k, g in data["gates"].items() if isinstance(g, dict)],
-                "film": film["id"] if film else None, "films": self.films_view(L, name, base), "steps": self.steps_view(L),
+                "film": film["id"] if film else None, "films": self.films_view(L, name, base, every),
+                "steps": self.steps_view(L, every),
                 "assets": fp.asset_counts(data),
                 "notices": fp.same_failure_notices(data, film),
                 "waiting": waiting, "scenes": scenes,
@@ -2397,8 +2391,7 @@ class App:
         ladder_ids = {jb["id"] for jb in fp.ladder_jobs(sc)}
 
         def ver(kind):
-            cur = fp.current(fp.slot("scene", sc, kind))
-            return {**self.version_view(name, base, cur), "pending": cur.get("verdict") == "pending"} if cur else None
+            return self.menu_view(name, base, fp.slot("scene", sc, kind))
 
         stills_dir = self.version_folder(base, fp.current(fp.slot("scene", sc, "stills")))
         previs_dir = self.version_folder(base, fp.current(fp.slot("scene", sc, "previs")))
@@ -2471,7 +2464,7 @@ class App:
             cur = fp.current(fp.slot("job", jb, "prompt"))
             f["job"] = {"id": jb["id"], "on_ladder": jb["id"] in ladder_ids,
                         "takes": [{"n": t.get("n"), "verdict": t.get("verdict")} for t in jb["takes"]],
-                        "prompt": {"v": cur["v"], "verdict": cur.get("verdict")} if cur else None}
+                        "prompt": {"v": cur["v"], "mark": fp.mark_of(cur)} if cur else None}
         came = fp.forks.line(sc)  # a variant's scene shares the pictures made for its parents', the nearest first
         still = next((p for starts in ((short + "_", full + "_"), *(f"{x}_{short}_".lower() for x in came))
                       for p in stills if p.name.lower().startswith(starts)), None)
@@ -2498,9 +2491,7 @@ class App:
         previs = sorted(by_name.values(), key=lambda p: (frame_rank(p), p.name.lower()))[:3]
         board = None
         if led is not None:
-            cur = fp.current(fp.slot("shot", led, "board"))
-            if cur:
-                board = {**self.version_view(name, base, cur), "pending": cur.get("verdict") == "pending"}
+            board = self.menu_view(name, base, fp.slot("shot", led, "board"))
 
         def obj(p):
             return self.file_obj(name, base, str(p))
@@ -2602,7 +2593,7 @@ class App:
         if cur:
             f = self.file_obj(name, base, cur.get("path"))
             if f and f["exists"] and f["kind"] == "video":
-                guide = {"v": cur.get("v"), "verdict": cur.get("verdict"), "file": f}
+                guide = {"v": cur.get("v"), "file": f}
         animatic = None
         cur = fp.current(fp.slot("scene", sc, "previs"))
         folder = self.version_folder(base, cur)
@@ -2610,8 +2601,7 @@ class App:
             found = [p for p in self.walk(folder, base) if re.fullmatch(r"animatic_v.*\.mp4", p.name, re.I)
                      and not re.search(r"_(burnin|env)_", p.name, re.I)]
             if found:
-                animatic = {"v": cur.get("v"), "verdict": cur.get("verdict"),
-                            "file": self.file_obj(name, base, str(max(found, key=lambda p: p.name.lower())))}
+                animatic = {"v": cur.get("v"), "file": self.file_obj(name, base, str(max(found, key=lambda p: p.name.lower())))}
         audio = [{"id": x.get("id"), "kind": x.get("kind"), "label": x.get("label"), "at_s": x.get("at_s") or 0,
                   "in_s": x.get("in_s") or 0, "gain_db": x.get("gain_db") or 0, "mute": bool(x.get("mute")),
                   "made_from": self.made_from_view(L.data, sc, x),
@@ -2657,10 +2647,9 @@ class App:
         jobs, ledger_jobs = [], {jb["id"] for sc in L.data["scenes"] for jb in sc["jobs"]}
         total_takes, total_usd = 0, 0.0
         for sc in self.scenes_of(L, film):
-            ladder_ids = {jb["id"] for jb in fp.ladder_jobs(sc)}
+            ladder_ids = {jb["id"] for jb in fp.standing_jobs(sc)}
             continuity = self.continuity_view(L, sc)["lines"] if sc["jobs"] else []
             for jb in sc["jobs"]:
-                cur = fp.current(fp.slot("job", jb, "prompt"))
                 clip = (jb.get("clip") or {}).get("path") or (jb.get("inputs") or {}).get("video")
                 cap = takes.cap_record(raw, jb["id"])
                 usd = sum(float(t["usd"]) for t in jb["takes"] if t.get("usd") is not None)
@@ -2674,8 +2663,7 @@ class App:
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "real_notices": fp.real_notices(L.data, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
                     "guide": self.file_obj(name, base, clip), "continuity": continuity, "carries_on": self.carries_on(L, jb),
-                    "prompt": ({"v": cur["v"], "verdict": cur.get("verdict"),
-                                "file": self.file_obj(name, base, cur.get("path"))} if cur else None),
+                    "prompt": self.menu_view(name, base, fp.slot("job", jb, "prompt")),
                     "cap": {"usd": float(cap["usd"]), "date": cap.get("date")} if cap else None,
                     "spend": {"usd": round(usd, 2), "unpriced": sum(1 for t in jb["takes"] if t.get("usd") is None)},
                     "takes": [{"n": t.get("n"), "verdict": t.get("verdict"), "usd": t.get("usd"), "date": t.get("date"),
@@ -2869,10 +2857,8 @@ class App:
                     why = "its file is not there"
                 elif f["kind"] != "video":
                     why = "its file is not a video"
-                elif fp.job_grade(jb) != "final":
-                    why = "its job is a draft, and only final jobs are on the cut"
                 elif jb["id"] not in ladder:
-                    why = "its job was not cut from the blockout that is approved now"
+                    why = "a newer job carries its shots" if jb.get("shots") else "its job names no shots"
                 elif jb["id"] not in on:
                     why = "the shots of its job have no times"
                 else:
@@ -2925,15 +2911,17 @@ class App:
             v = str(v)
         if not isinstance(v, str) or not VERSION_RE.fullmatch(v):
             raise bad("v must be a version like v2")
-        if body.get("verdict") not in ("approve", "reject"):
-            raise bad("verdict must be approve or reject")
-        args = ["review", str(d.resolve()), scope, kind, v, body["verdict"]]
+        if body.get("act") not in ("keep", "unkeep", "use"):
+            raise bad("act must be keep, unkeep or use")
+        args = ["review", str(d.resolve()), scope, kind, v, body["act"]]
         note = need_text(body, "note", MAX_FREE_TEXT, required=False)
         if note:
             args.append(f"--note={note}")
         if opt_t(body):
             args.append(opt_t(body))
-        return {"ok": True, "line": self.write(name, "fp.py", args)}
+        with self.project_lock(name):
+            out, _ = self.run_checked(name, "fp.py", args)
+        return {"ok": True, "line": last_line(out), "notices": [self.scrub(x, name) for x in asides(out, "notice:")]}
 
     def media_arg(self, base: Path, value, what: str, exts: dict) -> str:
         if not isinstance(value, str) or not value.strip():
@@ -3229,7 +3217,7 @@ class App:
 
     def text_new(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """Write the next version of a text kind where folder-layout.md puts it (never over a file: a temp file beside
-        it, hard-linked into place), then register it pending; a refusal by fp removes the file just written."""
+        it, hard-linked into place), then register it, which puts it in use; a refusal by fp removes the file just written."""
         kind, scope = v["kind"], v["scope"]
         kind_type, owner, sl = self.text_slot(name, L, kind, scope)
         if kind == "plan" and v.get("parent"):
@@ -3498,7 +3486,7 @@ class App:
             jobs = []
             for jb in sc["jobs"]:
                 jobs.append({"id": jb["id"], "target": jb.get("target"), "grade": fp.job_grade(jb),
-                             "waiver": jb.get("waiver"), "duration": jb.get("duration_s"), "shots": jb.get("shots") or [],
+                             "duration": jb.get("duration_s"), "shots": jb.get("shots") or [],
                              "route": jb.get("route"), "refs": jb.get("refs") or [], "h3": jb.get("h3"),
                              "inputs": jb.get("inputs") or {}, "takes": len(jb["takes"])})
             shots = [{"id": sh["id"], **{k: sh.get(k) for k in ("range_s", "beats", "beat", "size", "lens", "height",
@@ -3534,7 +3522,8 @@ class App:
                  "h3_modes": h3_modes, "continuity": list(fp.MOTIONS), "flag_states": list(fp.FLAG_STATES),
                  "learning_states": list(LEARN_STATES), "text_kinds": list(TEXT_KINDS), "audio_kinds": list(fp.AUDIO_KINDS),
                  **ASSET_VOCAB}
-        return {"film": film["id"] if film else None, "films": self.films_view(L, name, base), "scenes": scenes, "cast": cast,
+        return {"film": film["id"] if film else None, "films": self.films_view(L, name, base, self.waiting_view(L, name, base)),
+                "scenes": scenes, "cast": cast,
                 "locations": places, "library": library, "locks": data.get("locks") or [],
                 "learnings": data.get("learnings") or [], "flags": data.get("flags") or [],
                 "reports": data.get("reports") or [], "vocab": vocab}
@@ -3613,7 +3602,7 @@ class App:
         for kind in PROJECT_TEXT:
             sl = fp.slot("film", film, kind) if kind in fp.FILM_KINDS else fp.slot(fp.PROJECT, L.data, kind)
             cur = fp.current(sl)
-            out[kind] = {"versions": [{**{k: x.get(k) for k in ("v", "path", "date", "verdict", "note", "sha1")},
+            out[kind] = {"versions": [{**{k: x.get(k) for k in ("v", "path", "date", "note", "sha1")}, "mark": fp.mark_of(x),
                                        **{k: x[k] for k in ("edited", "edited_by") if x.get(k)},
                                        **({"notes": [{"date": n.get("date"), "text": n.get("text")} for n in x["notes"]]}
                                           if x.get("notes") else {})}
@@ -3744,7 +3733,7 @@ class App:
     def run_start(self, name: str, body: dict) -> dict:
         changed = need_text(body, "changed", 300, required=False)
         return self.paid.start(name, need_text(body, "quote", 200), body.get("confirm_usd"),
-                               need_text(body, "label", 20), changed)
+                               need_text(body, "label", 20, required=False), changed)
 
     def run_resume(self, name: str, body: dict) -> dict:
         return self.paid.resume(name, need_id(body, "job"), need_text(body, "request_id", 120))
@@ -3829,12 +3818,10 @@ class App:
                 focus = {"film": f["id"], "label": "x" * 120}
                 extra = self.turn_words(name, self.thread_item(name, "project"), "do", redraft.message(f), focus)
                 n = max(1, len(self.redraft_take(L, f, p["steps"], self.redraft_line(name, "sonnet", focus, extra))[1]))
-            idea = fp.current(fp.slot("film", f, "story")) or {}
             mine = [x for x in found if self.in_film(L, x, f)]
             films.append({"id": f["id"], "title": f.get("title"), "entries": mine, **p, "press": {
                 "message": redraft.message(f), "n": n, "of": sum(1 for s in p["steps"] if s["can"]),
-                "limit_s": self.claude_timeout * turn_limits(n),
-                "idea_waits": idea.get("v") if idea.get("verdict") == "pending" else None} if n else None})
+                "limit_s": self.claude_timeout * turn_limits(n)} if n else None})
         world = [] if only else [x for x in found if not any(self.in_film(L, x, f) for f in fp.films_in_order(L.data))]
         return {"films": films, "world": world}
 
@@ -4347,7 +4334,7 @@ class App:
         for r in fp.ladder(sc):
             rv = self.rung_view(L, name, base, sc, r)
             cur = rv["current"]
-            rungs.append(f"{r} {q(cur['v'])} {q(cur['verdict'])}" if cur else f"{r} {rv['detail'] or 'none'}")
+            rungs.append(f"{r} {q(' '.join((cur['v'], cur['mark'])).strip())}" if cur else f"{r} {rv['detail'] or 'none'}")
         return (f"Scene {sc['id']}" + (f" {sc['name']}" if sc.get("name") else ""),
                 [f"scene {q(sc['id'])} named {q(sc.get('name') or '')}", f"purpose {q(sc.get('purpose') or '')}",
                  f"track {q(fp.track(sc))}, {fp.scene_step(sc)}", "rungs: " + ", ".join(rungs),
@@ -4373,9 +4360,9 @@ class App:
         lines = [f"scene {q(sid)} {kind}: {plural(rv['versions'], 'version')}"]
         if cur:
             path = (q(cur["file"]["path"]) + ("" if cur["file"]["exists"] else " (missing)")) if cur["file"] else "none"
-            lines.append(f"current {q(cur['v'])}, verdict {q(cur['verdict'])}, dated {q(cur['date'])}, path {path}")
+            lines.append(f"in use {q(' '.join((cur['v'], cur['mark'])).strip())}, dated {q(cur['date'])}, path {path}")
         else:
-            lines.append("no current version")
+            lines.append("no version in use")
         return f"{sid} {kind}", lines
 
     def item_shot(self, L, name, base, ident):
@@ -4402,13 +4389,13 @@ class App:
             if jb:
                 pr = jb["prompt"]
                 lines.append(f"job {q(jb['id'])}" + ("" if jb["on_ladder"] else " (history)")
-                             + (f", prompt {q(pr['v'])} {q(pr['verdict'])}" if pr else ", no prompt")
+                             + (f", prompt {q(pr['v'] + ' ' + pr['mark'])}" if pr else ", no prompt")
                              + (", takes " + ", ".join(f"{q(t['n'])} {q(t['verdict'])}" for t in jb["takes"])
                                 if jb["takes"] else ", no takes"))
             pics = f["pictures"]
             board = pics["board"]
             if board:
-                lines.append(f"board {q(board['v'])} {q(board['verdict'])}"
+                lines.append(f"board {q(board['v'])}"
                              + (f" {q(board['file']['path'])}" if board["file"] else ""))
             for label, obj in (("still", pics["still"]), ("plate", pics["plate"])):
                 if obj:
@@ -4423,14 +4410,14 @@ class App:
         if found is None:
             return None
         sc, jb = found
-        on = jb["id"] in {j["id"] for j in fp.ladder_jobs(sc)}
+        on = jb["id"] in {j["id"] for j in fp.standing_jobs(sc)}
         sl = fp.slot("job", jb, "prompt")
         cur = fp.current(sl)
         inputs = jb.get("inputs") or {}
-        lines = [f"job {q(jb['id'])} in scene {q(sc['id'])}, " + ("on the ladder" if on else "history, off the ladder"),
+        lines = [f"job {q(jb['id'])} in scene {q(sc['id'])}, " + ("it carries its shots" if on else "another job carries its shots"),
                  "shots " + ", ".join(q(s) for s in jb.get("shots") or []),
                  f"route {q(jb.get('route'))}, duration {q(jb.get('duration_s'))} s",
-                 (f"prompt {q(cur['v'])} {q(cur.get('verdict'))}, {self.path_of(name, base, cur.get('path'))}, "
+                 (f"prompt {q(fp.version_words(cur))}, {self.path_of(name, base, cur.get('path'))}, "
                   f"{plural(len(sl['versions']), 'version')}") if cur else "no prompt yet",
                  f"guide {self.path_of(name, base, inputs.get('video'))}" if inputs.get("video") else "",
                  f"input images {q(inputs.get('images'))}, audio {q(inputs.get('audio'))}" if inputs else ""]
@@ -4454,7 +4441,7 @@ class App:
         sc, jb = found
         cur = fp.current(fp.slot("job", jb, "prompt"))
         lines = [f"take {q(n)} of job {q(jid)} in scene {q(sc['id'])}",
-                 f"prompt {q(cur['v'])} {q(cur.get('verdict'))}" if cur else "no prompt",
+                 f"prompt {q(fp.version_words(cur))}" if cur else "no prompt",
                  f"file {self.path_of(name, base, t.get('path'))}",
                  f"price {float(t['usd']):.2f} USD" if positive_number(t.get("usd")) else "unpriced",
                  f"dated {q(t.get('date'))}, verdict {q(t.get('verdict'))}"]
@@ -4473,7 +4460,7 @@ class App:
             return None
         t = self.timeline(name, ident)
         lines = [f"scene {q(ident)} cut, length {q(t['length_s'])} s, {plural(len(t['shots']), 'shot')} on the clock",
-                 (f"guide {q(t['guide']['v'])} {q(t['guide']['verdict'])} {q(t['guide']['file']['path'])}"
+                 (f"guide {q(t['guide']['v'])} {q(t['guide']['file']['path'])}"
                   if t["guide"] else "no guide"),
                  f"animatic {q(t['animatic']['file']['path'])}" if t["animatic"] and t["animatic"]["file"] else "",
                  "jobs " + ", ".join(f"{q(j['id'])} {q(j['start_s'])} to {q(j['end_s'])} s, "
@@ -4566,8 +4553,8 @@ class App:
             sl = fp.slot(kind_type, obj, kind)
             cur = fp.current(sl)
             lines.append(f"{who} {kind}: {plural(len(sl['versions']), 'version')}")
-            lines.append(f"current {q(cur['v'])}, verdict {q(cur.get('verdict'))}, dated {q(cur.get('date'))}, "
-                         f"path {self.path_of(name, base, cur.get('path'))}" if cur else "no current version")
+            lines.append(f"in use {q(fp.version_words(cur))}, dated {q(cur.get('date'))}, "
+                         f"path {self.path_of(name, base, cur.get('path'))}" if cur else "no version in use")
         return kind.capitalize(), lines
 
     def item_film(self, L, name, base, ident):
@@ -4586,8 +4573,8 @@ class App:
             sl = fp.slot("film", film, k)
             cur = fp.current(sl)
             lines.append(f"{k}: {plural(len(sl['versions']), 'version')}")
-            lines.append(f"current {q(cur['v'])}, verdict {q(cur.get('verdict'))}, dated {q(cur.get('date'))}, "
-                         f"path {self.path_of(name, base, cur.get('path'))}" if cur else "no current version")
+            lines.append(f"in use {q(fp.version_words(cur))}, dated {q(cur.get('date'))}, "
+                         f"path {self.path_of(name, base, cur.get('path'))}" if cur else "no version in use")
         return self.key_label(f"film:{ident}"), lines
 
     def item_ref(self, L, name, base, ident):
@@ -4664,12 +4651,12 @@ class App:
                      f"tool (args as the fp command line, e.g. status {name}) and by editing the project's text files "
                      "(story/, md files under scenes/, prompt files under jobs/, song briefs under audio/, notes). "
                      f"To note a learning: fp learn {name} add --text T --by claude. To file a flag: fp flag {name} add "
-                     "--item KEY --text T --cause C --by claude. Verdicts, changing a job's grade, the director's words and "
+                     "--item KEY --text T --cause C --by claude. Picking takes, keeping a version or going back to one, changing a job's grade and "
                      "every render, upload, review, voice run and spend are the director's on the desk's buttons; the "
-                     "tools refuse them. A text version is changed by writing a new version, unless the director asks "
-                     "for an edit in place, which is fp art with amend on the current version while it waits on a "
-                     "verdict; editing an approved or rejected version and removing versions are the director's on "
-                     "the desk.")
+                     "tools refuse them. A text is changed by writing a new version, which is then the one in use; "
+                     "the next text follows from it without waiting for anything. When the director asks for an edit in "
+                     "place, that is fp art with amend on the version in use; writing over a version they kept and "
+                     "removing versions are the director's on the desk.")
         if mode != "ramify":
             rules += (" To propose a learning, end the reply with a line that is exactly PROPOSED LEARNING and one "
                       "sentence on the next line.")

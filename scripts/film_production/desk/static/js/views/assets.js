@@ -4,7 +4,7 @@
 // with a form control; tested asks for the evidence, locking and unlocking are the director's own acts.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog, versionSelect } from "../ui.js";
+import { h, add, clear, fmt, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog, versionSelect } from "../ui.js";
 import { activityButton } from "../activity.js";
 import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, ROUTE_WORDS, LOCK_WORDS } from "../forms.js";
 import { runOp } from "../form.js";
@@ -305,29 +305,12 @@ function needView(n, shot) {
     arr(n.notices).length ? h("div", { class: "small amber" }, arr(n.notices).join(" ")) : null);
 }
 
-/**
- * A shot's draft or final line. Final lists each unmet step with fp's why; steps the director waived read as waived
- * (never missing), with the steps the waiver covers.
- */
-/** An unmet step in words: the rung, then fp's why without the commands it suggests ("... -> fp ...", "(fp ...)", ": fp ..."). */
-function unmetWords(u) {
-  const why = String(u.why || "").split(" -> ")[0].replace(/\s*\(fp [^)]*\)/g, "").replace(/:\s*fp \S.*$/, "").trim();
-  const rung = u.rung === "prompt" ? "the prompt" : u.rung;
-  if (!why) return `${rung} is not met`;
-  return /^step \d+\/\d+ /.test(why) ? `${rung} is not met (${why.replace(/^step (\d+)\/(\d+) (\w+)/, "step $1 of $2, $3")})` : `${rung}: ${why}`;
-}
-
+/** A shot's draft or final line: whether it can run, what stops it, and for a final what is missing or changed (it runs all the same). */
 function readyWord(r, what) {
-  const waived = what === "final" && r.waived
-    ? h("div", { class: "small muted" }, `waived by your words${arr(r.waived_unmet).length ? `: ${arr(r.waived_unmet).join(", ")}` : ""}`)
-    : null;
-  if (r.ready) return h("div", {}, h("div", {}, `${what}: ready`), waived);
-  if (what === "draft") return h("div", { class: "faint" }, h("div", {}, "draft: not yet"), r.why ? h("div", { class: "small" }, r.why) : null);
-  const unmet = arr(r.unmet);
-  return h("div", {},
-    h("div", { class: "faint" }, "final: not yet"),
-    unmet.length ? h("ul", { class: "as-unmet" }, unmet.map((u) => h("li", { class: "small" }, unmetWords(u)))) : null,
-    waived);
+  if (what === "draft") return r.ready ? h("div", {}, "draft: ready") : h("div", { class: "faint" }, h("div", {}, "draft: not yet"), r.why ? h("div", { class: "small" }, r.why) : null);
+  const list = (lines) => (arr(lines).length ? h("ul", { class: "as-unmet" }, lines.map((x) => h("li", { class: "small" }, x))) : null);
+  return h("div", {}, h("div", { class: r.ready ? "" : "faint" }, r.ready ? "final: can run" : "final: not yet"),
+    list(r.unmet), arr(r.notices).length ? h("div", { class: "small muted" }, "Missing or changed:") : null, list(r.notices));
 }
 
 function shotRow(shot) {
@@ -549,7 +532,7 @@ function rungCell(g, rung) {
   return h("div", { class: "as-rung", dataset: { item: `rung:${g.scene}/${rung}` } },
     h("div", { class: "row wrap" },
       h("span", { class: "card-title" }, r.own_job || name),
-      c ? pill(c.verdict || "none", `${c.v} ${c.verdict === "pending" ? "waiting on you" : c.verdict || "no verdict"}`) : h("span", { class: "red small" }, "no version yet"),
+      c ? h("span", { class: "small mono" }, [c.v, c.mark].filter(Boolean).join(", ")) : h("span", { class: "red small" }, "no version yet"),
       h("span", { class: "small faint" }, `${r.versions} ${r.versions === 1 ? "version" : "versions"}`)),
     c && c.date ? h("div", { class: "small faint" }, fmt.date(c.date)) : null,
     file && file.exists ? button(`Watch ${c.v}`, { small: true, onClick: () => openFile(file, live.project) }) : null);
@@ -559,7 +542,7 @@ function guidesSection(d) {
   const guides = arr(d.assets.guides);
   return h("div", { class: "section", dataset: { item: "section:guides" } },
     sectionHead("Guides", guides.length),
-    h("p", { class: "small muted as-lede" }, "Each scene's pre-vis and blockout, by its track: each is its own job with its own versions. A guide is moving blocks and a moving camera. A draft can run with no guide."),
+    h("p", { class: "small muted as-lede" }, "Each scene's pre-vis and blockout, by its track: each is its own job with its own versions. A guide is moving blocks and a moving camera. A run can go without one."),
     guides.length
       ? h("div", { class: "as-list" }, guides.map((g) => h("div", { class: "as-item as-guide" },
           h("div", {}, h("div", { class: "card-title" }, g.name || g.scene), h("div", { class: "small faint" }, `${g.scene} · ${g.track} track`)),

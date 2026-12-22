@@ -230,8 +230,9 @@ def test_a_job_is_not_queued_while_its_take_is_being_fetched(q, monkeypatch):
     (u,) = q.app.paid.status("alpha")["unfinished"]
     q.app.paid.resume("alpha", "j_a", u["request_id"])
     assert [g["kind"] for g in q.app.paid.going()] == ["fetch"]
-    assert "is going now" in refused(409, q.add, "alpha", "j_a").message and q.view()["rows"] == []
-    assert order(q.add("beta", "j_a")) == [("beta", "j_a")]
+    assert "is going now" in refused(409, q.add, "alpha", "j_a").message
+    assert [x["state"] for x in q.view()["rows"]] == ["ended"]                          # the failed run, no job in line
+    assert order(q.add("beta", "j_a")) == [("alpha", "j_a"), ("beta", "j_a")]
     until(lambda: not q.app.paid.busy())
     assert order(q.add("alpha", "j_a")) == [("beta", "j_a"), ("alpha", "j_a")]
 

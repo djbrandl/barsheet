@@ -14,8 +14,7 @@ const arr = (x) => (Array.isArray(x) ? x : []);
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const known = new Map(); // world|film -> the last answer, shown at once while it is read again
 
-const STANDS = { approved: "approved", pending: "waiting on you", rejected: "rejected" };
-const versionWords = (v) => [v.v, fmt.date(v.date), STANDS[v.verdict]].filter(Boolean).join(", ");
+const versionWords = (v) => [v.v, fmt.date(v.date), v.kept ? "kept" : ""].filter(Boolean).join(", ");
 const HELD = {
   take: "A take is made on Shots, on your press.",
   package: "Write it again on Shots; it is free.",
@@ -64,8 +63,7 @@ function filmBody(L, f, again) {
   return [
     f.steps.length ? h("div", { class: "od-part" }, h("h3", {}, "Texts, in the order they are redrafted"),
       h("ol", { class: "od-steps" }, f.steps.map((s) => stepRow(L, f, s))),
-      go ? h("div", { class: "row wrap" }, go, h("span", { class: "small muted" }, `Claude writes each as its next version, waiting on you. The versions that stand stay as they are. It may work up to ${Math.max(1, Math.round(p.limit_s / 60))} minutes; checks and runs wait until it ends.`)) : null,
-      p && p.idea_waits ? h("p", { class: "small amber" }, `The idea itself (${p.idea_waits}) still waits for your verdict. These are written from it as it stands.`) : null) : null,
+      go ? h("div", { class: "row wrap" }, go, h("span", { class: "small muted" }, `Claude writes each as its next version, which is then the one in use. The earlier ones stay. It may work up to ${Math.max(1, Math.round(p.limit_s / 60))} minutes; checks and runs wait until it ends.`)) : null) : null,
     f.held.length ? h("div", { class: "od-part" }, h("h3", {}, "Held for your press"), f.held.map((x) => heldRow(L, f, x, again))) : null,
     f.settle.length ? h("div", { class: "od-part" }, h("h3", {}, "Yours to settle"), entries(L, f.settle)) : null,
   ];

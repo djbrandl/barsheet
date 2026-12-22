@@ -10,8 +10,7 @@ import sys
 
 import pytest
 
-from test_film_production import (QUICK_PLAN, approve, init, ledger, ok, proj, run, scene, touch,  # noqa: F401
-                                  shotlist, unordered)
+from test_film_production import QUICK_PLAN, init, ledger, ok, proj, run, scene, shotlist, touch  # noqa: F401
 
 from film_production import changes, fp  # noqa: E402  (test_film_production puts scripts/ on the path)
 
@@ -42,9 +41,9 @@ def refused(capsys, proj, n=None) -> str:
 
 
 @pytest.fixture
-def world(capsys, proj, unordered):
+def world(capsys, proj):
     """A world with one of everything: cast, a place, a library picture, a lock, a scene with shots, a line, a sound, a
-    job that sends the picture, an approved idea."""
+    job that sends the picture, an idea they kept."""
     init(capsys, proj)
     for f in ("refs/ann.png", "refs/hall.png", "refs/lamp.png", "audio/rain.wav"):
         touch(proj / f, f)
@@ -59,7 +58,7 @@ def world(capsys, proj, unordered):
     ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "sh010", "--duration", "5")
     ok(capsys, "job", proj, "s01", "ref", "j1", "add", "r001", "--role", "prop")
     ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story/story_v001.md", "one"))
-    approve(capsys, proj, "project", "story")
+    ok(capsys, "review", proj, "project", "story", "v1", "keep")
     return proj
 
 
@@ -152,7 +151,7 @@ COMMANDS = [
     ("job", "s01", "ref", "j1", "set", "r001", "--new-role", "look"),
     ("job", "s01", "ref", "j1", "clear"),
     ("note", "j1", "--text", "slower"),
-    ("review", "project", "story", "v1", "reject", "--note", "too long"),
+    ("review", "project", "story", "v1", "unkeep", "--note", "too long"),
     ("art", "project", "story", "retire", "v1", "--note", "old"),
     ("flag", "add", "--item", "scene:s01", "--text", "too long"),
     ("learn", "add", "--text", "doors open inward"),
@@ -219,16 +218,16 @@ def test_a_version_that_goes_back_keeps_its_file_and_its_number(capsys, world):
     assert ledger(world)["films"][0]["artifacts"]["story"]["current"] == "v2"
 
 
-def test_an_approval_goes_back_and_never_leaves_two(capsys, world):
-    ok(capsys, "review", world, "project", "story", "v1", "reject")
-    rejected = last(world)["n"]
+def test_a_mark_and_the_version_in_use_go_back(capsys, world):
+    ok(capsys, "review", world, "project", "story", "v1", "unkeep")
+    unkept = last(world)["n"]
     ok(capsys, "art", world, "project", "story", "add", touch(world / "story/story_v002.md", "two"))
-    approve(capsys, world, "project", "story", "v2")
-    assert "has two approved, v1 and v2" in refused(capsys, world, rejected)
+    ok(capsys, "review", world, "project", "story", "v2", "keep")
+    ok(capsys, "review", world, "project", "story", "v1", "use")
     undo(capsys, world)
-    undo(capsys, world, rejected)
+    undo(capsys, world, unkept)  # two may be kept
     sl = ledger(world)["films"][0]["artifacts"]["story"]
-    assert [(x["v"], x["verdict"]) for x in sl["versions"]] == [("v1", "approved"), ("v2", "pending")]
+    assert sl["current"] == "v2" and [(x["v"], x["verdict"]) for x in sl["versions"]] == [("v1", "approved"), ("v2", "approved")]
 
 
 def test_a_verdict_given_again_since_names_the_later_change(capsys, world):
@@ -312,26 +311,25 @@ def test_a_job_that_was_run_stays(capsys, world):
     assert [j["id"] for j in scene(world)["jobs"]] == ["j1"]
 
 
-def test_a_revert_after_the_prompt_was_approved_is_flagged(capsys, world):
-    """What a job sends may not move under an approved prompt by way of a revert either."""
+def test_a_revert_after_the_prompt_was_written_is_said(capsys, world):
+    """What a job sends may not move unsaid by way of a revert either."""
     ok(capsys, "job", world, "s01", "set", "j1", "--duration", "8")
     length = last(world)["n"]
     ok(capsys, "job", world, "s01", "ref", "j1", "remove", "r001")
     refs = last(world)["n"]
     ok(capsys, "art", world, "j1", "prompt", "add", touch(world / "jobs/j1/prompt.txt", "A lamp."))
-    approve(capsys, world, "j1", "prompt")
 
-    def problems():
+    def notices():
         L = fp.Ledger(str(world)).load()
         sc = L.data["scenes"][0]
-        return [p for p in fp.send_facts(L, sc, sc["jobs"][0])["problems"] if "went back to an earlier state" in p]
+        return [p for p in fp.send_facts(L, sc, sc["jobs"][0])["notices"] if "went back to an earlier state" in p]
 
-    assert problems() == []
+    assert notices() == []
     undo(capsys, world, length)
     undo(capsys, world, refs)
-    assert len(problems()) == 1 and "job j1's length and references went back" in problems()[0]
-    approve(capsys, world, "j1", "prompt")
-    assert problems() == []
+    assert notices() == ["the length and references went back to an earlier state since prompt v1 was written"]
+    ok(capsys, "take", world, "j1", "add", touch(world / "jobs/j1/take_1.mp4", "a take"))
+    assert notices() == []  # a take was made with it so
 
 
 def test_refusals(capsys, world, monkeypatch):
@@ -451,54 +449,28 @@ def test_a_filled_picture_a_take_used_is_not_emptied(capsys, world):
     assert "Library r002 was used by a run" in refused(capsys, world, n)
 
 
-def test_a_track_never_goes_back_to_quick_past_its_limits(capsys, world):
-    """MUST 2."""
+def test_a_plan_taken_back_takes_its_track_back(capsys, world):
+    """The track follows the plan in use, a revert included; the quick limits are said, and hold nothing."""
     ok(capsys, "plan", world, "s01", "add", touch(world / "plan1.md", QUICK_PLAN))
     ok(capsys, "scene", world, "track", "s01", "full")
     n = last(world)["n"]
     ok(capsys, "plan", world, "s01", "add", touch(world / "plan2.md", LONG_PLAN))
-    code, _, err = run(capsys, "scene", world, "track", "s01", "quick")
-    assert code == 1 and "cannot go quick on plan v2: it runs 18 s" in err
-    assert "cannot go quick on plan v2: it runs 18 s" in refused(capsys, world, n)  # the command's own sentence
-    undo(capsys, world)  # the long plan goes: quick fits again
-    undo(capsys, world, n)
-    assert scene(world)["track"] == "quick"
+    plan2 = last(world)["n"]
+    out = ok(capsys, "scene", world, "track", "s01", "quick")
+    assert "notice: plan v2 is past the quick track's limits: it runs 18 s" in out
+    for x in (last(world)["n"], plan2, n):  # the long plan goes, then the track set by hand
+        undo(capsys, world, x)
+    assert scene(world)["track"] == "quick" and scene(world)["plan"]["current"] == "v1"
 
 
-def test_an_approval_that_comes_back_passes_the_plan_gate(capsys, world):
-    plan = touch(world / "plan1.md", FULL_PLAN)
-    ok(capsys, "plan", world, "s01", "add", plan)
-    approve(capsys, world, "s01", "plan")
-    ok(capsys, "review", world, "s01", "plan", "v1", "reject")
-    plan.write_text("no plan any more", encoding="utf-8")
-    assert "s01 plan v1 fails beats_check" in refused(capsys, world)
-
-
-def test_a_final_job_keeps_the_shots_it_covers(capsys, world):
-    """MUST 3."""
+def test_a_grade_goes_back_with_no_gate(capsys, world):
     ok(capsys, "job", world, "s01", "add", "j2", "--duration", "4")
     ok(capsys, "job", world, "s01", "set", "j2", "--shots", "sh020")
     n = last(world)["n"]
-    ok(capsys, "job", world, "s01", "grade", "j2", "final", "--as-is", "a test")
-    assert "Job j2 names no shots; a final job must name the shots it covers." in refused(capsys, world, n)
-
-
-def test_a_job_goes_back_to_final_only_past_the_gate(capsys, world):
-    ok(capsys, "scene", world, "track", "s01", "direct")
-    ok(capsys, "art", world, "s01", "beats", "add", touch(world / "beats.md", "beats"))
-    approve(capsys, world, "s01", "beats")
-    ok(capsys, "plan", world, "s01", "add", touch(world / "plan1.md", FULL_PLAN.replace("Track: full", "Track: direct")))
-    approve(capsys, world, "s01", "plan")
-    ok(capsys, "art", world, "s01", "refs", "add", touch(world / "refs.md", "refs"))
-    approve(capsys, world, "s01", "refs")
-    ok(capsys, "job", world, "s01", "grade", "j1", "final")
-    ok(capsys, "job", world, "s01", "grade", "j1", "draft")
-    n = last(world)["n"]
-    ok(capsys, "review", world, "s01", "refs", "v1", "reject")
-    assert "Job j1 cannot be final: earlier steps are unmet (refs)" in refused(capsys, world, n)
-    undo(capsys, world)
-    undo(capsys, world, n)
-    assert scene(world)["jobs"][0]["grade"] == "final"
+    ok(capsys, "job", world, "s01", "grade", "j2", "final")
+    undo(capsys, world, n)  # a final may name no shots: it is said beside its button
+    undo(capsys, world, last(world)["n"] - 1)
+    assert [(j["grade"], j["shots"]) for j in scene(world)["jobs"][1:]] == [("draft", [])]
 
 
 def test_removed_numbers_outlive_the_job_and_the_scene(capsys, world):
@@ -673,7 +645,7 @@ def a_command(rng, proj):
         lambda: ("scene", "set", sid, "--film", pick(("f01", "f02"))),
         lambda: ("scene", "track", sid, pick(("quick", "full", "direct"))),
         lambda: ("plan", sid, "add", new("plan_{n}.md", pick((QUICK_PLAN, FULL_PLAN, LONG_PLAN)))),
-        lambda: ("review", sid, "plan", v, pick(("approve", "reject"))),
+        lambda: ("review", sid, "plan", v, pick(("keep", "unkeep", "use"))),
         lambda: ("art", sid, pick(("plan", "blockout")), "retire", v, "--note", "old"),
         lambda: ("art", sid, "blockout", "add", new("guide_{n}.mp4")),
         lambda: ("shot", sid, "add", pick((sh, "j2")), "--range", "0", "3", "--cast", name, "--location", place),
@@ -684,13 +656,13 @@ def a_command(rng, proj):
         lambda: ("job", sid, "set", jid, "--duration", pick(("3", "9"))),
         lambda: ("job", sid, "set", jid, "--target", pick(("h3", "seedance"))),
         lambda: ("job", sid, "set", jid, "--h3-mode", pick(("i2v", "t2v")), "--context-from", pick(("j1/1", "j2/1"))),
-        lambda: ("job", sid, "grade", jid, "draft"), lambda: ("job", sid, "grade", jid, "final", "--as-is", "a test"),
+        lambda: ("job", sid, "grade", jid, "draft"), lambda: ("job", sid, "grade", jid, "final"),
         lambda: ("job", sid, "ref", jid, "add", rid, "--role", pick(("prop", "look"))),
         lambda: ("job", sid, "ref", jid, "add", rid, "--role", "anchor", "--at", pick(("2", "8"))),
         lambda: ("job", sid, "ref", jid, pick(("remove",)), rid),
         lambda: ("job", sid, "segment", jid, "add", "--panel", rid), lambda: ("job", sid, "segment", jid, "remove", "1"),
         lambda: ("art", jid, "prompt", "add", new("jobs/prompt_{n}.txt")),
-        lambda: ("review", jid, "prompt", v, pick(("approve", "reject"))),
+        lambda: ("review", jid, "prompt", v, pick(("keep", "unkeep", "use"))),
         lambda: ("take", jid, "add", new("out/{n}.mp4")), lambda: ("take", jid, "1", "approve"),
         lambda: ("take", jid, pick(("1", "2")), "reject", *pick(((), ("--symptom", "camera")))),
         lambda: ("line", sid, "add", "--who", pick((name, "narrator")), "--text", "Go."),
@@ -740,9 +712,6 @@ def objections(capsys, proj) -> dict:
         give("scene", "set", sid, "--film", sc["film"])
         for ln in sc.get("lines") or []:
             give("line", sid, "set", ln["id"], "--who", ln["who"])
-        for x in sc["plan"]["versions"]:
-            if x["verdict"] == "approved":
-                give("review", sid, "plan", x["v"], "approve")
         for jb in sc["jobs"]:
             jid, h3 = jb["id"], jb.get("h3") or {}
             give("job", sid, "set", jid, "--shots", ",".join(jb["shots"]))
@@ -758,9 +727,8 @@ def objections(capsys, proj) -> dict:
             for t in jb["takes"]:
                 if t.get("symptoms") and t["verdict"] != "rejected":
                     out[jid, "symptoms", t["n"]] = "symptoms without a rejection"
-        for who, sl in [(sid, sc["plan"]), *((jb["id"], jb["prompt"]) for jb in sc["jobs"])]:
-            if sum(x["verdict"] == "approved" for x in sl["versions"]) > 1:
-                out[who, "approved"] = "two approved"
+            if sum(t["verdict"] == "approved" for t in jb["takes"]) > 1:
+                out[jid, "picked"] = "two picked"
         if sc.get("track") == "quick" and sc.get("track_by") == "director":
             give("scene", "track", sid, "quick")
     path.write_bytes(was)
@@ -826,21 +794,21 @@ def test_no_revert_leaves_what_a_command_would_refuse(capsys, world, seed):
 # --------------------------------------------------------------------------- an edit in place, and a removal
 def test_an_edit_in_place_and_a_removal_are_in_the_history_and_are_not_put_back_yet(capsys, world, monkeypatch):
     story = lambda: ledger(world)["films"][0]["artifacts"]["story"]
-    approved = last(world)["n"]
+    kept = last(world)["n"]
     monkeypatch.setenv("CLAUDECODE", "1")  # a session at the terminal: the entry, its note and the history agree on who
     ok(capsys, "art", world, "project", "story", "amend", "v1", touch(world / "new.md", "other words"), "--note", "shorter")
     monkeypatch.delenv("CLAUDECODE")
     amended = last(world)
-    assert amended["by"] == "claude" and "story v1 amended by claude (was approved" in amended["event"]
+    assert amended["by"] == "claude" and "story v1 amended by claude (sha1 " in amended["event"]
     assert story()["versions"][0]["edited_by"] == story()["versions"][0]["notes"][-1]["by"] == "claude"
     assert "edit in place cannot be undone here yet" in refused(capsys, world, amended["n"])
     ok(capsys, "art", world, "project", "story", "add", touch(world / "story/story_v002.md", "two"))
     ok(capsys, "art", world, "project", "story", "remove", "v1")
     removed = last(world)
-    assert removed["by"] == "director" and "story v1 removed by director (was approved)" in removed["event"]
+    assert removed["by"] == "director" and "story v1 removed by director (was kept)" in removed["event"]
     err = refused(capsys, world, removed["n"])
     assert "removed version cannot be put back here yet" in err and "Backup" in err
-    err = refused(capsys, world, approved)  # what stands in the way cannot be reverted either: that is said, not advised
+    err = refused(capsys, world, kept)  # what stands in the way cannot be reverted either: that is said, not advised
     assert f"by change {removed['n']}" in err and "cannot be put back here yet" in err and "Revert that one first" not in err
     ok(capsys, "art", world, "project", "story", "remove", "all")
     assert "cannot be put back here yet" in refused(capsys, world)

@@ -131,8 +131,9 @@ def load_fp():
 
 
 def ledger_gate(job_dir, videos):
-    """(ok, line): fp.run_gate, the stage gate for --go (the scene's blockout approved, this job's clip cut from it and
-    sent). A ledger tool that does not load refuses --go: nothing has been spent yet."""
+    """(ok, line): fp.run_gate, whether a final can be what it says (its files are there, its prompt has words, job.json
+    is the job's); what is missing before it is in the line. A ledger tool that does not load refuses --go: nothing has
+    been spent yet."""
     try:
         return load_fp().run_gate(job_dir, videos)
     except Exception as e:  # report, do not crash the dry run; --go waits
@@ -237,7 +238,7 @@ def preflight(route, job, inp, prompt, media, job_dir):
               f"{codec} {size / MB:.1f} MB {w}x{h} aspect {w / max(h, 1):.2f}")
 
     video_durs, video_has_audio = [], []
-    lo_v = getattr(route, "video_min", 1)  # Seedance takes a job with no guide video (the ledger's gate holds finals)
+    lo_v = getattr(route, "video_min", 1)  # Seedance takes a job with no guide video (the ledger says so beside a final)
     check(f"{lo_v}-{route.video_max} reference videos", lo_v <= len(videos) <= route.video_max, f"{len(videos)} videos")
     for i, p in enumerate(videos, 1):
         t = route.tag("video", i)
@@ -370,12 +371,12 @@ def run(route, job_dir, args, job, inp, prompt, media):
         problems, ctx = preflight(route, job, inp, prompt, media, job_dir)
         gate_ok, gate_line = ledger_gate(job_dir, ctx["videos"])
         print("  " + gate_line)
-        if not gate_ok:  # the ladder's gate: no take before the approved blockout's clip; nothing uploaded or billed
+        if not gate_ok:  # the run cannot be what it says; nothing uploaded or billed
             problems.append(gate_line)
         if problems:
             sys.exit("NOT READY:\n  " + "\n  ".join(problems))
         lint_override = (args.lint_override or "").strip() or None
-        if not ctx["lint_ok"] and not lint_override:  # the lint is the stage gate; refuse before any upload or charge
+        if not ctx["lint_ok"] and not lint_override:  # refuse before any upload or charge
             sys.exit("LINT FAILED: the prompt does not pass the seedance-prompt-writing lint (failure lines above). "
                      "--go is refused; nothing was uploaded or billed. Fix the prompt, or pass "
                      "--lint-override \"<reason>\" (a non-empty reason, written into take_N.json).")

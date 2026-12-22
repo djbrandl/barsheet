@@ -377,7 +377,7 @@ def cmd_plan(a) -> int:
         problems.append("the plan has no generations")
     cap = plan.get("cap_usd")
     if not isinstance(cap, (int, float)) or cap <= 0:
-        problems.append("cap_usd is missing: the director approves a dollar cap with the plan")
+        problems.append("cap_usd is missing: the director sets a dollar cap with the plan")
     seen, total, rows = set(), 0.0, []
     for i, g in enumerate(gens, 1):
         gid = str(g.get("id") or f"#{i}")
@@ -579,7 +579,7 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("check", help="refuse a take past the dollar cap, the take cap or an untested asset")
     p.add_argument("project")
     p.add_argument("--job", required=True)
-    p.add_argument("--cap-usd", type=positive, help="the dollar cap the director approved (default: the recorded cap)")
+    p.add_argument("--cap-usd", type=positive, help="the director's dollar cap (default: the recorded cap)")
     p.add_argument("--price-usd", type=positive, help="the runner's dry-run price of the next take (default: the rates here)")
     p.add_argument("--cap-and-spend-only", action="store_true",
                    help="check the cap, the spend and the take count only; the take is not priced (the desk's "

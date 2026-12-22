@@ -55,9 +55,6 @@
 /* ---------------------------------------------------------------- takes: a new take (the paid path) */
 .rev-new { display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
 .rev-new-title { font-size: 16px; font-weight: 600; }
-.rev-new-form { display: flex; flex-direction: column; gap: 12px; }
-.rev-radios { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-.rev-radio { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text); font-size: 13px; }
 .rev-testline { padding: 8px 12px; border: 1px dashed var(--grey); border-radius: var(--radius-s); font-weight: 600; }
 .rev-out { max-height: 240px; overflow: auto; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-s); }
 .rev-out-line { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }

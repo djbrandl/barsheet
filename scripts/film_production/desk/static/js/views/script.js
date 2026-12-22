@@ -1,5 +1,5 @@
 // barsheet: the Script step (#/p/<world>/f/<film>/script). The film's script (its `script` slot: versions, text,
-// verdicts, a new version, Discuss), then the spoken lines of each of the film's scenes, in scene order.
+// going back, a new version, Discuss), then the spoken lines of each of the film's scenes, in scene order.
 
 import { h, add, clear, emptyState } from "../ui.js";
 import { textPage } from "./idea.js";

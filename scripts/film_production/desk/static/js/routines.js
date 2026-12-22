@@ -23,7 +23,7 @@ export function routineButton(ctx, name, words) {
  */
 export function draftButton(ctx, name, id, words, small = true) {
   return button(words, {
-    kind: "primary", small, title: "Claude writes a first draft without asking first; what it writes waits on you",
+    kind: "primary", small, title: "Claude writes a first draft without asking first; what it writes is then the version in use",
     onClick: () => {
       if (ctx && ctx.discuss) ctx.discuss("project", "The world's conversation", { mode: "do", text: `Draft the routine ${name} for ${id}.`, send: true });
     },
