@@ -263,7 +263,7 @@ export function runPanel(ctx, it) {
       add(body,
         S.earlier ? h("div", { class: "small muted" }, `The last ${RUN_WORDS[it.kind]} here${r.ended ? `, ended ${fmt.datetime(r.ended)}` : ""}:`) : null,
         h("div", { class: `rn-end ${r.state === "done" ? "" : "amber"}`, attrs: { role: "status" } }, r.outcome || r.state),
-        href ? h("div", {}, h("a", { class: "btn small", href }, words)) : null,
+        href && (it.kind !== "still" || r.state === "done") ? h("div", {}, h("a", { class: "btn small", href }, words)) : null, // no picture, nothing to open
         toolLines(own));
     }
     const filled = it.kind === "still" && S.phase === "ended" && S.run && S.run.state === "done"; // one entry, one picture

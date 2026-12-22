@@ -233,3 +233,17 @@ def test_the_run_queue_names_a_picture_that_is_being_made(page):
       out(text(el));
     """)
     assert "A picture on this PC: library r002" in got
+
+
+@pytest.mark.parametrize("state, opens", [("done", True), ("stopped", False), ("failed", False)])
+def test_a_run_that_made_no_picture_offers_none_to_open(page, state, opens):
+    got = page("""
+      const { runPanel } = await import('./js/runs.js');
+      let asked = 0;
+      serve([['/model', {}], ['/run', () => ({ still: { run: { key: 'library:r001', state: asked++ ? DATA.state : 'running', outcome: 'It ended.' }, busy: null } })]]);
+      const p = runPanel({ project: 'beta', refreshAll: async () => {}, refreshProject: async () => {} }, { kind: 'still', item: 'r001' });
+      document.body.appendChild(p.el);
+      await new Promise((r) => setTimeout(r, 4500));
+      out(text(p.el));
+    """, {"state": state})
+    assert "It ended." in got and ("Open the picture" in got) is opens
