@@ -308,6 +308,8 @@ export function itemFilm(key, d, model) {
     return sc ? sc.film || null : null;
   };
   switch (kind) {
+    case "film":
+      return id.split("/")[0];
     case "scene":
     case "timeline":
       return filmOfScene(id);

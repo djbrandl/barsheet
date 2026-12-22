@@ -18,12 +18,13 @@ ANSWERS = ("flags", "none", "text")  # facts filed; it said there were none; kep
 MAX_FLAGS, TEXT_MAX = 60, 600
 END_TOL_S = 0.5
 LINE = re.compile(r"^[\s>*•`|-]*(?:\d+[.)]\s*)?[*`]*FLAG[*`]*\s*[|:]\s*(.*)$", re.I)
+SHOT = re.compile(r"^[\s>*•`|-]*(?:\d+[.)]\s*)?[*`]*SHOT[*`]*\s*\|([^|]+)\|([^|]+)\|?\s*$", re.I)  # a whole cut's: when it is seen
 TIME = r"(?:(\d{1,3}):([0-5]?\d(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*s)"
 SPAN = re.compile(TIME + r"(?:\s*(?:-|–|—|to)\s*" + TIME + ")?", re.I)
 # what is quoted (a sign, a line of speech) and a name of several capitalised words ("Best Western") hold no judgement
 QUOTED = re.compile(r"""\"[^\"]*\"|“[^”]*”|‘.+?’(?!\w)|(?<!\w)'.+?'(?!\w)""")
 NAME = re.compile(r"\b[A-Z][\w'’-]*(?: (?:(?:of|the|and|&) )?[A-Z][\w'’-]*)+")
-MARKED = re.compile(r"[-*•>#|`]|\d+[.)]\s|FILE CHECK\b", re.I)  # a line that starts something of its own
+MARKED = re.compile(r"[-*•>#|`]|SHOT\s*\||\d+[.)]\s|FILE CHECK\b", re.I)  # a line that starts something of its own
 UNFINISHED = re.compile(r"(?:[,;:–—-]|\b(?:an?|the|of|to|from|in|on|at|by|with|and|or|is|are|has|than|as|for|its|her|his))$", re.I)
 LEANS_ON = {"cast": "cast", "place": "locations"}  # a fact's kind -> the references it is judged against
 # praise and ranking only: a word that says what is wrong ("unnatural", "poorly formed") is a defect report and stays
@@ -42,6 +43,32 @@ def request(shots: list[str], timed: bool) -> list[str]:
             f"The shot ids are: {', '.join(shots) or 'none'}. Write {WHOLE} in place of the id where no one shot fits. "
             + ("The time is the file's own clock. " if timed else "")
             + "Leave out what matches. When there is nothing to list, write this one line: FLAG | none"]
+
+
+def request_times(shots: list[str]) -> list[str]:
+    """The lines of a whole cut's brief that ask when each shot was seen."""
+    return ["Right after the FILE CHECK lines, write one line for each of these shots, in this order, with the time it is on "
+            "screen from cut to cut as you see it in the file, not as the plan has it, exactly in this form:",
+            "SHOT | <shot id> | <mm:ss.s-mm:ss.s>",
+            f"The shots are: {', '.join(shots)}. For one you do not find, write: SHOT | <shot id> | not seen"]
+
+
+def times(answer: str, shots: list[str], end: float | None, verified: bool) -> dict:
+    """{shot id: [start, end] or None} from a reply's SHOT lines, None for one it says it did not see. A line that does not
+    fit is left out, and so is a shot's second line; a reply not verified as having read the file gives none."""
+    ids, out = {s.lower(): s for s in shots}, {}
+    for raw in answer.splitlines() if verified else []:
+        m = SHOT.match(raw)
+        sid = m and ids.get(m.group(1).strip(" *`").lower())
+        if not sid or sid in out:
+            continue
+        said = m.group(2).strip(" *`.")
+        at = span(said, end)
+        if re.fullmatch(r"not seen", said, re.I):
+            out[sid] = None
+        elif at and at[1] is not None:
+            out[sid] = [at[0], at[1]]
+    return out
 
 
 def seconds(m: re.Match, first: int) -> float | None:

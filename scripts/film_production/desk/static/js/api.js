@@ -72,6 +72,8 @@ export const api = {
   archive: (p) => request("POST", pUrl(p, "/archive"), {}),
   /** The film's cut as an edit list: {name, text, takes, sounds, length_s, gaps, left_out}. */
   editList: (p, film) => request("GET", pUrl(p, "/edit-list" + filmQuery(film))),
+  /** Each shot's planned time against the time Gemini's newest watch of the whole cut saw it. */
+  cutTimes: (p, film) => request("GET", pUrl(p, "/cut-times" + filmQuery(film))),
   /** The world, or with `film` that film's scenes, waiting and next step. */
   project: (p, film) => request("GET", pUrl(p, filmQuery(film))),
   rev: (p) => request("GET", pUrl(p, "/rev")),

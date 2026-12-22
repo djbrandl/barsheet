@@ -121,9 +121,10 @@ export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = 
     clear(host);
     if (here.length) {
       add(host,
-        h("div", { class: "fm-sub" }, `What Gemini lists in reviews of its takes and guides (${here.length})`),
+        h("div", { class: "fm-sub" }, `What Gemini lists in reviews of its takes, guides and cut (${here.length})`),
         factRows(here, { lead: (f) => {
           const m = /^take:([^/]+)\/(\d+)$/.exec(f.of || "");
+          if (/^film:/.test(f.of || "")) return h("a", { class: "small", href: stepHref(ctx.project, f.of.slice(5), "cut") }, "the whole cut");
           return m ? h("a", { class: "small", href: `${stepHref(ctx.project, ctx.film, "pick", m[1])}/${m[2]}` }, `take ${m[2]} of ${m[1]}`) : h("span", { class: "small muted" }, String(f.of || "").replace(/^rung:/, ""));
         } }));
     }

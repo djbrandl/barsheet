@@ -4807,6 +4807,8 @@ def item_in_film(data, item: str, text: str, film: dict) -> bool:
         return len(data.get("films") or []) == 1 or f"(film {film['id']})" in text
     if item == PROJECT:
         return len(data.get("films") or []) == 1 or f"film {film['id']}'s" in text
+    if item == FILM_SCOPE + film["id"]:
+        return True
     m = re.fullmatch(r"(?:scene|timeline|shot|job):(.+)|(?:rung|take|audio|line):([^/]+)/.+", item)
     return bool(m) and (m.group(1) or m.group(2)) in ids
 
@@ -4824,7 +4826,8 @@ def cmd_affected(a):
 
 
 ITEM_RE = re.compile(r"(project|story|script|song)|(scene|timeline):(.+)|rung:([^/]+)/(.+)|(shot|job):(.+)|"
-                     r"take:([^/]+)/(\d+)|audio:([^/]+)/(.+)|(cast|location|ref|library):(.+)|line:([^/]+)/(.+)")
+                     r"take:([^/]+)/(\d+)|audio:([^/]+)/(.+)|(cast|location|ref|library):(.+)|line:([^/]+)/(.+)|"
+                     r"film:([^/]+)")
 
 
 def item_scene(key) -> str | None:
@@ -4839,10 +4842,10 @@ def check_item(L: Ledger, key: str) -> str:
     m = ITEM_RE.fullmatch((key or "").strip())
     if not m:
         raise refusal(f"'{key}' does not name a part of the project (the project, story, script, song, a scene, "
-                      f"step, shot, job, take, timeline, sound, cast member, location, reference, library entry or "
-                      f"line).", "project, story, script, scene:<sid>, rung:<sid>/<kind>, shot:<id>, job:<jid>, "
+                      f"step, shot, job, take, timeline, sound, cast member, location, reference, library entry, "
+                      f"line or film).", "project, story, script, scene:<sid>, rung:<sid>/<kind>, shot:<id>, job:<jid>, "
                       "take:<jid>/<n>, timeline:<sid>, audio:<sid>/<aNN>, cast:<name>, location:<name>, ref:<path>, "
-                      "library:<rNNN>, line:<sid>/<lNN>, song")
+                      "library:<rNNN>, line:<sid>/<lNN>, song, film:<fid>")
     key = m.group(0)
     if m.group(2):
         find_scene(data, m.group(3))
@@ -4874,6 +4877,8 @@ def check_item(L: Ledger, key: str) -> str:
             raise UserError(f"no {cat} {name}")
     elif m.group(14):
         find_line(find_scene(data, m.group(14)), m.group(15))
+    elif m.group(16):
+        find_film(data, m.group(16))
     return key
 
 
@@ -5001,7 +5006,9 @@ def file_facts(L: Ledger, entry: dict, given: str) -> str:
         entry["unread"] = facts_["unread"]
     if facts_["answer"] == "text":
         return "; kept as text"
-    closed = review_flags.close(L.data, entry["item"], f"replaced by a newer review ({entry['id']})", [entry["of"]])
+    # a whole cut is one item whatever it holds: its newest reading takes the place of every earlier one
+    of = [r["of"] for r in L.data["reports"] if r["item"] == entry["item"]] if entry["item"].startswith(FILM_SCOPE) else [entry["of"]]
+    closed = review_flags.close(L.data, entry["item"], f"replaced by a newer review ({entry['id']})", of)
     verdict = ruled(L, entry["item"], entry["of"])
     state, note = ("addressed", f"it was already {verdict}") if verdict else ("open", "")
     flags = L.data.setdefault("flags", [])
@@ -5517,6 +5524,11 @@ def cmd_film(a):
             raise refusal(f"Film {film['id']} still has {' and '.join(words.get(k, k) for k in kept)} with versions; "
                           f"removing the film would drop them. Retire them first.",
                           " | ".join(f"fp art {L.cli} film:{film['id']} {k} retire vN --note \"...\"" for k in kept))
+        flagged = [x["id"] for x in data.get("flags") or [] if x.get("item") == FILM_SCOPE + film["id"]
+                   and x.get("state") not in ("addressed", "ignored")]
+        if flagged:
+            raise refusal(f"Film {film['id']} still has open flag(s) {', '.join(flagged)}. Close them first.",
+                          f"fp flag {L.cli} set {flagged[0]} --state addressed|ignored")
         data["films"] = [f for f in films if f is not film]
         L.save(f"film {film['id']} removed: {film.get('title')}")
         print(f"film {film['id']} removed")
@@ -5690,6 +5702,8 @@ def item_path(data, key) -> list[str] | None:
         cat, ident = m.group(6) or "job", m.group(7) or m.group(8)
         sid = next((sc["id"] for c, _, sc in id_owners(data, ident) if c == cat), None)
         return sid and ["scenes", sid, f"{cat}s", ident, *(["takes", m.group(9)] if m.group(8) else [])]
+    if m.group(16):
+        return ["films", m.group(16)]
     sid = item_scene(key)
     if m.group(2):
         return ["scenes", sid, *(["audio"] if m.group(2) == "timeline" else [])]

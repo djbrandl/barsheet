@@ -32,6 +32,10 @@ GET  /api/projects/<p>/backups      {folder, bytes, saving, archives: [this worl
 POST /api/projects/<p>/archive      {} -> {ok, lines}: fp archive; refused while a turn or a run of the world is going
 GET  /api/projects/<p>/edit-list?film=  {name, text, takes, sounds, length_s, gaps, left_out}: the film's cut as an edit
                                     list (edit_list.py), from what the Cut page shows; nothing is written
+GET  /api/projects/<p>/cut-times?film=  {film, length_s, takes, shots: [{id, scene, plan, takes, covered_s, watched, seen,
+                                    starts_s, runs_s}], scenes: [{id, name, at_s, length_s}], left_out, report: {id, date,
+                                    changed, verified}|null}: each shot's planned time against the time Gemini's newest watch
+                                    of the whole cut saw it (cut_reel.table), all on the film's clock
 GET  /api/projects/<p>              the project: next step, waiting items, scenes with ladders and jobs, cast, log, its
                                     films (fp.film_facts), the seven steps per film, asset counts by state
 GET  /api/projects/<p>/rev          {rev, run}: rev changes whenever production.json or takes/log.jsonl changes; run is
@@ -197,6 +201,7 @@ if str(HERE) not in sys.path:
 import runs as film_runs  # noqa: E402  (the only code that may start a paid run)
 import tool_health  # noqa: E402  (looks only: starts nothing, opens no key)
 import edit_list  # noqa: E402  (pure)
+from film_production import cut_reel  # noqa: E402  (reads a loaded ledger)
 import finder  # noqa: E402  (reads a loaded ledger)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
 
@@ -2822,6 +2827,34 @@ class App:
             out["left_out"].insert(0, "The lengths and the takes' own sound could not be read: ffprobe is not on this PC.")
         return {"name": f"{name}_{film['id']}.edl", **out}
 
+    def cut_times(self, name: str, fid) -> dict:
+        """Each shot's planned time against what Gemini's newest watch of the whole cut saw (the list kept beside its report)."""
+        L, base = self.load(name)
+        film = self.film_of(L, name, fid)
+        if film is None:
+            raise bad("film is required")
+        cut = cut_reel.layout(L, film)
+        report, kept = None, None
+        for r in reversed(self.reviews(name, fp.FILM_SCOPE + film["id"])["reports"]):
+            of = next(x.get("of") for x in L.data["reports"] if x.get("id") == r["id"])
+            try:
+                got = json.loads(self.read_project_text(base, of)[0] or "") if str(of).endswith(cut_reel.LIST_SUFFIX) else None
+            except (ValueError, RecursionError):
+                got = None
+            if r["by"] == "gemini" and not r["stale"] and isinstance(got, dict) and isinstance(got.get("shots"), list):
+                kept = got
+                report = {"id": r["id"], "date": r["date"], "verified": r["verified"], "changed": got.get("mark") != cut_reel.mark(cut)}
+                break
+        scenes, at = [], 0.0
+        off = []
+        for sc in fp.film_scenes(L.data, film):
+            length = cut["scene_s"][sc["id"]]
+            scenes.append({"id": sc["id"], "name": sc.get("name"), "at_s": round(at, 3), "length_s": length})
+            at += length
+            off += self.takes_off_the_cut(name, base, sc, self.timeline(name, sc["id"], film["id"])["jobs"])
+        return {"film": film["id"], "length_s": cut["length_s"], "takes": len(cut["takes"]), "scenes": scenes,
+                "shots": cut_reel.table(cut, kept), "left_out": off + cut["left_out"], "report": report}
+
     def review(self, name: str, body: dict) -> dict:
         d = self.proj_dir(name)
         scope, kind, v = self.need_scope(name, body), body.get("kind"), body.get("v")
@@ -5323,6 +5356,7 @@ def make_handler(app: App):
                      "affected": lambda: app.affected_view(name, film),
                      "spend": lambda: app.spend_view(name),
                      "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
+                     "cut-times": lambda: app.cut_times(name, film),
                      "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
                      "activity": lambda: app.activity(name, (q.get("item") or [""])[0], (q.get("before") or [None])[0]),
                      "activity/preview": lambda: app.revert_preview(name, (q.get("n") or [""])[0])}

@@ -106,3 +106,5 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .tl-inbox-item { display: grid; grid-template-columns: minmax(0, 1fr) 70px minmax(160px, 260px) max-content; gap: 12px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line-soft); }
 .tl-finish-form { gap: 10px; margin-top: 12px; max-width: 640px; }
 .tl-finish-form .select { max-width: 100%; }
+.tl-times { margin-bottom: 10px; }
+.tl-times th, .tl-times td { vertical-align: middle; }

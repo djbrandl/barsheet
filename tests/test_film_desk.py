@@ -4310,6 +4310,30 @@ def test_every_approved_take_is_in_the_edit_list_or_named_with_the_reason(desk, 
     assert out["lines"] == ["s01: take 1 of j_draft: its job is a draft, and only final jobs are on the cut."]
 
 
+def test_the_whole_cuts_times_hold_the_same_takes_as_the_edit_list(desk, beta, monkeypatch, tmp_path):
+    from test_review_run import FFPROBE
+    monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "ffprobe_stub.py", FFPROBE)))
+    edl = desk.get("/api/projects/beta/edit-list?film=f01")[1]
+    status, out, _ = desk.get("/api/projects/beta/cut-times?film=f01")
+    assert status == 200 and out["report"] is None and out["length_s"] == edl["length_s"] == sum(s["length_s"] for s in out["scenes"])
+    listed = set(re.findall(r"^\* COMMENT: \w+, take (\d+) of (\w+)$", edl["text"], re.M))
+    assert {(str(t["n"]), t["job"]) for s in out["shots"] for t in s["takes"]} == listed and out["takes"] == edl["takes"] == len(listed)
+    assert all(s["watched"] is None for s in out["shots"])
+    # a report on the cut: its list gives the times; one changed by hand is not read
+    shot = next(s for s in out["shots"] if s["takes"])
+    seen = [shot["plan"][0] + 0.5, shot["plan"][1]]
+    touch(beta / "reviews/r1.md", "- read check: matches ffprobe for every file\n")
+    f = touch(beta / "reviews/r1.cut.json", json.dumps({"mark": "0", "shots": [{"id": shot["id"], "plan": shot["plan"], "seen": seen}]}))
+    assert fp.main(["report", str(beta), "add", "--item", "film:f01", "--by", "gemini", "--file", "reviews/r1.md", "--of", "reviews/r1.cut.json"]) == 0
+    out = desk.get("/api/projects/beta/cut-times?film=f01")[1]
+    assert (out["report"]["id"], out["report"]["changed"], out["report"]["verified"]) == ("R001", True, True)
+    row = next(s for s in out["shots"] if s["id"] == shot["id"])
+    assert row["seen"] == seen and (row["starts_s"], row["runs_s"]) == (0.5, -0.5)
+    touch(f, "[" * 100000)
+    assert desk.get("/api/projects/beta/cut-times?film=f01")[1]["report"] is None
+    assert desk.get("/api/projects/beta/cut-times?film=f09")[0] == 404
+
+
 def test_a_removal_from_the_page_is_kept_first(desk):
     assert desk.post("/api/projects/alpha/set", {"op": "cast.remove", "name": "Zed"})[0] == 200
     (row,) = desk.get("/api/projects/alpha/backups")[1]["removed"]

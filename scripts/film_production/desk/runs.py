@@ -89,15 +89,16 @@ REVIEW_QUOTE_S = 600
 # A pid-less marker (the pid write failed after the start) stays busy while its log was written this recently: a chain
 # on the long-take runner can go for hours; a review is the tool's 600 s plus a proxy's 900 s and the registration.
 LOCAL_MAX_S, REVIEW_MAX_S = 6 * 3600, 3600
-KEY_RE = re.compile(r"(take|rung|shot|library|cast|location):[^\x00-\x1f\x7f]{1,150}")  # review_run resolves it
+KEY_RE = re.compile(r"(take|rung|shot|library|cast|location|film):[^\x00-\x1f\x7f]{1,150}")  # review_run resolves it
 FILE_LINE = re.compile(r"^  (.+) \((\d+(?:\.\d+)?) MB\) as (.+?), (.+)$")  # review_run's "would send:" lines
 UNDER_TENTH = "under 0.1 MB"  # what "0.0 MB" says of a file that is there
+ONE_FILE = re.compile(r"  one file: (\S+), at most (\S+ MB)")  # a whole cut's parts are joined into this
 NOT_SENT = "  not sent: "  # ... and what it leaves out, under them
 REVIEW_BUSY = "a review is going for this project"
 BRIEF_KINDS = ("review", "arc")  # review_run.py --brief
 NO_ITEM = "there is no such item in this project: "
 # review_run.py's bad-input lines for an item the ledger does not hold (its resolve() and fp's find_* sentences)
-UNKNOWN_ITEM = re.compile(r"(no (job|shot|cast|location|library entry) |unknown scene |job \S+ has no take |"
+UNKNOWN_ITEM = re.compile(r"(no (job|shot|cast|location|library entry) |There is no film |unknown scene |job \S+ has no take |"
                           r"bad take number |bad item key |Gemini reviews .* is not one of those)")
 FILE_ARG_MAX = 300
 LOCAL_IN_PANEL = "a local render cannot be started from the Claude panel: the director starts it on the desk"
@@ -2031,18 +2032,24 @@ class RunManager:
                 size = size_text(n) if n else UNDER_TENTH
             how, _, shows = hit.group(4).partition("; ")
             files.append({"name": hit.group(1), "bytes": n, "size": size, "mb": n / 1e6,
-                          "proxy": "proxy" in how, "shows": shows or None})
+                          "proxy": "proxy" in how, "shows": shows or None}
+                         | ({"says": how[len("joined: "):]} if how.startswith("joined: ") else {}))
+        cut = ONE_FILE.fullmatch("".join(tail[len(files):][:1]))
+        if cut:
+            del tail[len(files)]
         if not "".join(tail[len(files):][:1]).startswith((NOT_SENT, "command ")):  # never a list with a file missing
             raise ValueError("review_run.py's dry run listed a file the desk could not read")
         not_sent = [x[len(NOT_SENT):] for x in tail[len(files):] if x.startswith(NOT_SENT)]
         total = size_text(sum(f["bytes"] for f in files) or None) or (files[0]["size"] if files else None)
-        size = ("read as a story, " if brief == "arc" else "") + (total if files else "no file sent")
+        if cut:
+            total = f"at most {cut.group(2)}"
+        size = f"a whole cut of {cut.group(1)}" if cut else ("read as a story, " if brief == "arc" else "") + (total if files else "no file sent")
         q = {"id": secrets.token_urlsafe(24), "key": key, "args": [*args, f"--expect={expect}"], "size": size,
              "expires": time.monotonic() + REVIEW_QUOTE_S}
         with self._guard:
             quotes[pdir.name] = q
         return {"quote": q["id"], "expires_s": REVIEW_QUOTE_S, "key": key, "brief": brief_text, "brief_kind": brief,
-                "files": files, "not_sent": not_sent, "total_bytes": sum(f["bytes"] for f in files),
+                "files": files, "cut": cut and {"length": cut.group(1), "most": cut.group(2)}, "not_sent": not_sent, "total_bytes": sum(f["bytes"] for f in files),
                 "total_size": total, "time": self.time_said("review", size, self.reviewer_kind()),
                 **writes_fields(pdir, told, "report")}
 

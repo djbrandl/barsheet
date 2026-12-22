@@ -120,7 +120,7 @@ fp handoff <p> [--note "..."] [--film F]   # writes HANDOFF_<YYYY-MM-DD>.md (sta
 Item keys (flags, reports, `affected`): `project`, `story`, `script` (the only film's; with several films an
 `affected` text names the film), `scene:<sid>`, `rung:<sid>/<kind>`, `shot:<id>`,
 `job:<jid>`, `take:<jid>/<n>`, `timeline:<sid>`, `audio:<sid>/<aNN>`, `cast:<name>`, `location:<name>`, `ref:<path>`,
-`library:<rNNN>`, `line:<sid>/<lNN>`, `song`; a flag's or report's key must name something that exists.
+`library:<rNNN>`, `line:<sid>/<lNN>`, `song`, `film:<fid>` (a report on it is of its whole cut); a flag's or report's key must name something that exists.
 
 `--json`: `flag list`, `report list`, `line list`, `lock list` print entries as stored (ledger-schema.md,
 ledger-sound.md); `film list` prints `fp.film_facts`; `ready` prints `fp.readiness`; `symptoms` prints `fp.SYMPTOMS`.

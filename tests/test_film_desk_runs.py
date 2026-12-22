@@ -1165,6 +1165,22 @@ def test_review_prepare_shows_the_brief_and_the_files_and_sends_nothing(rw):
     assert rw.sent() == [] and not (rw.p / "reviews").exists()
 
 
+def test_a_whole_cut_is_quoted_as_one_file_with_its_parts_and_sent_once(rw):
+    from test_cut_reel import film_of
+    film_of(rw.p)
+    r = rw.mgr.review_prepare("proj", "film:f01")
+    assert r["cut"]["length"] == "00:13.0" and r["total_size"] == f"at most {r['cut']['most']}"
+    assert [(f["name"], f["says"]) for f in r["files"]][:2] == [("jobs/j_a/take_1.mp4", "take 1 of j_a, 00:00.0-00:08.0"),
+                                                                ("jobs/j_b/take_1.mp4", "take 1 of j_b, 00:09.0-00:11.0")]
+    assert r["not_sent"][0] == "00:08.0-00:09.0 (s02) is black: no approved take" and r["time"] == "no run yet"
+    rw.mgr.review_start("proj", r["quote"])
+    run = tool_done(rw.mgr, "proj", "review")
+    assert (run["state"], run["key"]) == ("done", "film:f01") and len(rw.sent()) == 1
+    assert json.loads(rw.sent()[0])["files"][0][0] == "cut.mp4" and not list(rw.p.rglob("cut.mp4"))
+    assert rw.mgr.review_prepare("proj", "film:f01")["time"].startswith("the last run like this took ")
+    assert "no such item" in refused(409, rw.mgr.review_prepare, "proj", "film:f09").message
+
+
 def test_a_review_is_refused_when_what_was_shown_is_no_longer_what_would_go(rw):
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     touch(rw.p / "cast/ana_sheet.png", b"another sheet")
