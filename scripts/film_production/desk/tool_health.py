@@ -193,7 +193,7 @@ def comfyui(app) -> dict:
 def gemini(app) -> dict:
     wired = app.paid.reviewer_kind()
     ok = wired != "none"
-    return row("gemini", "Gemini reviewer", "Reviews of pictures and video", wired,
+    return row("gemini", "Gemini reviewer", "Reviews of pictures and video; answers in a conversation", wired,
                here(ok, "Google is not asked; whether it is signed in shows only when a review runs"
                     if wired == "live" else ""),
                said("none", "none needed", "it uses the plan's login"),

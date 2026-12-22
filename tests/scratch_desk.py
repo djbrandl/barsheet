@@ -131,7 +131,8 @@ def main() -> int:
         os.environ.pop(k, None)
     tfd, tfr, tt = load_tests()
     from test_h3_run import STUB as H3_STUB, STUB_LT, Comfy
-    from test_review_run import AGY, FFMPEG, FFPROBE
+    from test_gemini_turn import FAKE_GEMINI, NAMED_CLAUDE
+    from test_review_run import FFMPEG, FFPROBE
     from test_voice_run import KEY as VOICE_KEY, Stub as VoiceStub
 
     root = Path(tempfile.mkdtemp(prefix="scratch_desk_"))
@@ -150,13 +151,14 @@ def main() -> int:
 
     # the stand-ins: nothing renders, nothing is sent, nothing is spent
     tools = root / "tools"
-    fake_claude = tfd.touch(tools / "fake_claude.py", tfd.FAKE_CLAUDE)
+    fake_claude = tfd.touch(tools / "fake_claude.py", NAMED_CLAUDE)
     stub = tfd.touch(tools / "stub_h3_studio.py", SLOW + H3_STUB)
     lt = tfd.touch(tools / "stub_run_longtake.py", STUB_LT)
-    agy = tfd.touch(tools / "agy_stub.py", SLOW + AGY)
+    agy = tfd.touch(tools / "agy_stub.py", SLOW + FAKE_GEMINI)
     os.environ["FILM_FFPROBE"] = str(tfd.touch(tools / "ffprobe_stub.py", FFPROBE))
     os.environ["FILM_FFMPEG"] = str(tfd.touch(tools / "ffmpeg_stub.py", FFMPEG))
     os.environ["STUB_MARKER"] = str(root / "stub_marker.txt")
+    os.environ["STUB_TURNS"] = str(root / "gemini_turns.txt")
     os.environ["STUB_FFMPEG_MARKER"] = str(root / "ffmpeg_marker.txt")
     os.environ["LT_OUT"] = str(root / "lt_out")
     os.environ["STUB_SLEEP"] = "4"

@@ -82,6 +82,8 @@ def refused(cfg, tool, args) -> str:
     ["gate", "alpha", "previs", "pass"],
     ["film", "alpha", "set", "f01", "--budget", "50"],
     ["film", "alpha", "add", "--title", "More", "--budget="],
+    ["project", "alpha", "set", "--model", "idea=gemini"],
+    ["project", "alpha", "set", "--title", "T", "--model=idea="],
     ["gate", "alpha", "previs", "fail", "--evidence", "x"],
     ["gate", "alpha", "previs", "pending"],
     ["gate", "alpha", "finish", "pass", "--film", "f01", "--evidence", "notes.md"],

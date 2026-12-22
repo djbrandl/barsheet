@@ -5,7 +5,7 @@ import { api } from "./api.js";
 import { h, add, clear, fmt, button, modal, spinner, emptyState, errorText, toast } from "./ui.js";
 import { refusalView } from "./form.js";
 
-const WHO = { director: "You", claude: "Claude" };
+const WHO = { director: "You", claude: "Claude", gemini: "Gemini" };
 const val = (v) => (v === "" || v === null || v === undefined ? "(empty)" : String(v));
 
 /** Fields as before (struck) and after, the way a change reads in a conversation. */

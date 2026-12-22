@@ -5,6 +5,8 @@
 fp init <p> --title T [--aspect 16:9] [--fps 24] [--length S] [--bpm N] [--meter 3/4] [--video seedance-2.5] [--platform fal] [--stills krea2|nano-banana-3] [--previs blender-clay]
     # also writes film f01 titled as the project
 fp project <p> set [init's flags but --title optional; --length ""/--bpm "" clear] [--json]   # bar_s follows; logs who
+    # --model STEP=fable|opus|sonnet|haiku|gemini, repeatable ("STEP=" clears): who answers a conversation about the step
+    #   first; the director's: a desk turn may not set it
     # --stills is krea2 or nano-banana-3; --length also moves the only film's target when it equalled the old one
 fp project <p> set --background T | --background-file F               # the world's background: backstory, context; "" clears
 fp film <p> add --title T [--about T] [--length S] [--order k]   # a new film fNN (never reused)

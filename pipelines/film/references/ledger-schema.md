@@ -38,7 +38,7 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
   ],
   "costs": [{"date": "...", "usd": 5.65, "what": "...", "route": "fal-seedance", "job": "s00_throw_v006"}],
   "gates": {"method_proof": {"state": "passed", "evidence": "...", "date": "..."}},
-  "log": [{"date": "...", "event": "...", "n": 41, "by": "claude|director", "changes": [...], "reverts": 38}]
+  "log": [{"date": "...", "event": "...", "n": 41, "by": "claude|director|gemini", "changes": [...], "reverts": 38}]
 }
 ```
 `log`: the events of one save share `n` (its number) and `by` (a desk turn or a Claude Code session's command: claude;
@@ -105,6 +105,8 @@ world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq
 film `f01` titled as the project, target null.
 
 The world (top level) and each film may hold `background`: free text, at most 12000 characters; absent reads as empty (added with no schema bump).
+
+The world may hold `models`: `{"<step>": "fable|opus|sonnet|haiku|gemini"}`, who answers a conversation about that step first; a step not named has Claude with the account's default. The desk skips an entry the command would refuse (added with no schema bump).
 
 Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
 

@@ -74,6 +74,7 @@ DIR_KINDS = ("stills",)  # one folder per version: the approved shot stills, sti
 # The seven steps (2026-12-21) over the ladder's rungs: a recommended path, never a wall. Idea and script are the
 # film's story and script (not rungs); a shot board is storyboard work, a shot paint asset work, a take a pick.
 STEP_NAMES = ("idea", "script", "storyboard", "assets", "shots", "pick", "cut")
+TURN_MODELS = ("fable", "opus", "sonnet", "haiku", "gemini")  # who can answer a conversation turn; none named: Claude
 STEPS = {"story": "1/7 idea", "song": "1/7 idea", "script": "2/7 script",
          "beats": "3/7 storyboard", "plan": "3/7 storyboard", "stills": "3/7 storyboard", "board": "3/7 storyboard",
          "previs": "4/7 assets", "blockout": "4/7 assets", "refs": "4/7 assets", "paint": "4/7 assets",
@@ -217,15 +218,15 @@ def facts(path: Path) -> tuple[str, int, int | None]:
     return h.hexdigest(), total, len(files)
 
 
-PANEL_MARK = "FILM_DESK_PANEL"  # set by the desk on its Claude turns; the desk's own routes call fp without it
+PANEL_MARK = "FILM_DESK_PANEL"  # set by the desk on its turns ("gemini" on Gemini's); the desk's own routes call fp without it
 PRESS_MARK = "FILM_DESK_PRESS"  # set by the desk on what the director presses, his runs included
 
 
 def actor() -> str:
-    """Who this command is for, claude or director: a desk turn is Claude's, a press on the desk the director's. At a
-    terminal, a command a Claude Code session types is Claude's (it marks its shells with CLAUDECODE)."""
+    """Who this command is for, claude, gemini or director: a desk turn is its model's, a press on the desk the
+    director's. At a terminal, a command a Claude Code session types is Claude's (it marks its shells with CLAUDECODE)."""
     if PANEL_MARK in os.environ:
-        return "claude"
+        return "gemini" if os.environ[PANEL_MARK] == "gemini" else "claude"
     return "claude" if "CLAUDECODE" in os.environ and PRESS_MARK not in os.environ else "director"
 
 
@@ -2118,6 +2119,20 @@ def background_of(owner: dict) -> str:
     return v if isinstance(v, str) else ""
 
 
+def check_step_model(step: str, model: str) -> None:
+    if step not in STEP_NAMES:
+        raise refusal(f"There is no step {step!r} (steps: {', '.join(STEP_NAMES)}).")
+    if model not in TURN_MODELS:
+        raise refusal(f"There is no model {model!r} to answer the {step} step (models: {', '.join(TURN_MODELS)}).")
+
+
+def step_models(data: dict) -> dict[str, str]:
+    """Who answers a conversation about each step first, {step: model}: the entries the command would take. A step that
+    is not named has Claude's account default."""
+    m = data.get("models")
+    return {s: m[s] for s in STEP_NAMES if m.get(s) in TURN_MODELS} if isinstance(m, dict) else {}
+
+
 def project_view(data: dict) -> dict:
     f, r = data.get("format") or {}, data.get("route") or {}
     return {"title": data.get("title"), "format": {k: f.get(k) for k in (*PROJECT_FORMAT, "bar_s")},
@@ -2129,6 +2144,17 @@ def cmd_project(a):
     L = Ledger(a.project).load()
     before = project_view(L.data)
     f, r = before["format"], before["route"]
+    models = step_models(L.data)
+    for pair in a.model or []:
+        step, sep, model = pair.partition("=")
+        if not sep:
+            raise refusal(f"'{pair}' does not name a step and a model.", "fp project <p> set --model STEP=MODEL")
+        if model:
+            check_step_model(step, model)
+            models[step] = model
+        else:
+            check_step_model(step, TURN_MODELS[0])  # the step still has to be one
+            models.pop(step, None)
 
     def opt(text, key, cur):
         if text is None:
@@ -2163,12 +2189,16 @@ def cmd_project(a):
         for k in keys if after[g][k] != before[g][k]]
     if bg1 != bg0:
         changed.append(("background", bg0, bg1))
-    given = [k for k in ("title", "aspect", "fps", "length", "bpm", "meter", *PROJECT_ROUTE, "background", "background_file")
+    models0 = step_models(L.data)
+    changed += [(f"model of {s}", models0.get(s), models.get(s)) for s in STEP_NAMES if models0.get(s) != models.get(s)]
+    given = [k for k in ("title", "aspect", "fps", "length", "bpm", "meter", *PROJECT_ROUTE, "background", "background_file",
+                         "model")
              if getattr(a, k) is not None]
     if not given:
         raise UserError("Nothing to change: name at least one field of the project.\n"
                         "fp project <p> set [--title T] [--aspect W:H] [--fps N] [--length S] [--bpm N] [--meter B/U] "
-                        "[--video V] [--platform P] [--stills S] [--previs P] [--background T | --background-file F]")
+                        "[--video V] [--platform P] [--stills S] [--previs P] [--background T | --background-file F] "
+                        "[--model STEP=MODEL]")
     by = actor()
     # the background is counted, never quoted, in the log and the printed line
     said = ", ".join(f"background ({len(v1)} characters)" if k == "background" else f"{k} {v0} -> {v1}" for k, v0, v1 in changed)
@@ -2178,6 +2208,8 @@ def cmd_project(a):
         L.data.setdefault("route", {}).update(after["route"])
         if bg1 != bg0:
             L.data["background"] = bg1
+        if models != models0:
+            L.data["models"] = models
         films = L.data.get("films") or []
         if len(films) == 1 and films[0].get("target_length_s") == f.get("target_length_s"):
             films[0]["target_length_s"] = after["format"]["target_length_s"]  # one film keeps the project's length
@@ -5527,6 +5559,8 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         if x.get("path"):
             rule((who, "path", x["path"]), who, check_one_entry, lib, x["path"], x)
         rule((who, "state"), "", check_filled, x, state_of(x))
+    for step, model in (data["models"].items() if isinstance(data.get("models"), dict) else ()):
+        rule(("model", step, str(model)), "", check_step_model, step, model)
     for k in data.get("locks") or []:
         rule(("lock", k["id"], k.get("owner")), f"lock {k['id']}", lock_owner, data, k.get("kind"), k.get("owner"))
     scenes = {sc["id"] for sc in data["scenes"]}
@@ -6082,6 +6116,8 @@ def build_parser() -> Parser:
         s.add_argument(f"--{k}")
     s.add_argument("--background", help="the world's backstory and context, in the director's words; \"\" clears")
     s.add_argument("--background-file", help="a text file holding the background")
+    s.add_argument("--model", action="append", metavar="STEP=MODEL",
+                   help=f"who answers a conversation about a step first ({', '.join(TURN_MODELS)}); \"STEP=\" clears")
     s.add_argument("--json", action="store_true")
 
     s = sub("bible", cmd_bible)
@@ -6405,6 +6441,8 @@ def panel_refusal(a) -> str | None:
         return "opening an archive as a world"
     if a.cmd == "film" and a.budget is not None:
         return "setting a film's budget"
+    if a.cmd == "project" and a.model is not None:  # a Gemini default sends the world's text to Google
+        return "choosing who answers a step"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
         return f"recording gate {a.name} as {a.state}"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:

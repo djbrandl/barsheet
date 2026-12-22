@@ -1,5 +1,5 @@
 // barsheet: the world page (#/p/<world>). The world's films as rows, each with its small strip, its step, its seconds,
-// its spend and what waits; New film; the spend, dollar by dollar (#/p/<world>/spend); the world's settings; its cast, places, locks and library counted by state;
+// its spend and what waits; New film; the spend, dollar by dollar (#/p/<world>/spend); who answers each step (#/p/<world>/models); the world's settings; its cast, places, locks and library counted by state;
 // what is out of date or flagged on the world's own things; its learnings. Also the film forms (new film, a film's
 // settings and its removal), opened from here, from the film menu and from a film's strip.
 
@@ -11,6 +11,7 @@ import { openProjectFacts } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
+import { whoAnswersSec } from "./models.js";
 import { sec, flagRow, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -259,6 +260,7 @@ function draw(L) {
   const films = [...arr(d.films)].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const top = L.el.scrollTop;
   const spend = L.spendEl = spendSec(L);
+  const models = whoAnswersSec(L);
   clear(L.el).appendChild(h("div", { class: "fl-work wd" },
     h("div", { class: "wd-head" },
       h("h1", { class: "wd-title" }, d.title || d.name),
@@ -270,11 +272,14 @@ function draw(L) {
     backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
     assetCounts(L),
     worldAttention(L),
+    models,
     worldFacts(L),
     sec("Backup", null, null, L.backup.el)));
   L.el.scrollTop = top;
-  if (L.at !== "spend" && arr(L.ctx.params)[0] === "spend") spend.scrollIntoView({ block: "start" }); // #/p/<world>/spend
-  L.at = arr(L.ctx.params)[0] || "";
+  const at = arr(L.ctx.params)[0] || ""; // #/p/<world>/spend, #/p/<world>/models
+  const there = { spend, models }[at];
+  if (there && L.at !== at) there.scrollIntoView({ block: "start" });
+  L.at = at;
 }
 
 async function load(L) {
