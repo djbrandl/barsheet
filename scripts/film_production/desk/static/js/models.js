@@ -28,12 +28,24 @@ export function stepOf(key, page) {
 }
 
 /**
- * The model that answers. `choice`: the director's own for this conversation, null for the step's default; `models`: the
+ * The model that answers. `choice`: the director's own for this world, null for the step's default; `models`: the
  * world's defaults by step; `gemini`: its tool is on this PC. A mode that can change something is always Claude's.
  */
 export function answering({ choice, models, step, mode, gemini }) {
   const wanted = choice !== null && choice !== undefined ? choice : (models && step && models[step]) || "";
   return wanted === GEMINI && (!READS.includes(mode) || !gemini) ? "" : wanted;
+}
+
+/** Said wherever Gemini can be chosen. */
+export const ALLOWANCE = "It uses the same Pro plan allowance as picture and video reviews: no charge per turn.";
+export const UNPROVEN = "Read only is not yet proven on this PC: the check with the real tool has not passed here.";
+
+/** Said beside Send when what answers typed words is no longer what it was as they were typed; "" when it is. `asked`: Send was
+ *  pressed once. */
+export function switched(was, now, step, asked) {
+  if (was === null || was === undefined || was === now) return "";
+  const why = step ? `${step}'s default answers on this page: ` : "";
+  return now === GEMINI ? `${why}${modelName(now)}, not ${modelName(was)}. This message would go to Google. ${asked ? "Press Send again to send it there." : "Send asks once before it goes."}` : `${why}${modelName(now)}, not ${modelName(was)}.`;
 }
 
 export const whoOf = (model) => (model === GEMINI ? "Gemini" : "Claude");

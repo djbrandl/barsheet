@@ -191,11 +191,13 @@ def comfyui(app) -> dict:
 
 
 def gemini(app) -> dict:
+    turns = importlib.import_module("gemini_turn")
     wired = app.paid.reviewer_kind()
     ok = wired != "none"
     return row("gemini", "Gemini reviewer", "Reviews of pictures and video; answers in a conversation", wired,
-               here(ok, "Google is not asked; whether it is signed in shows only when a review runs"
-                    if wired == "live" else ""),
+               here(ok, "Google is not asked; whether it is signed in shows only when a review runs. "
+                        + ("A read-only turn passed its check on this PC" if turns.proven(app.paid) else
+                           "That a conversation turn is read only is not yet proven on this PC") if wired == "live" else ""),
                said("none", "none needed", "it uses the plan's login"),
                stops("a review with Gemini", None if ok else "The agy program was not found on this PC."))
 

@@ -128,6 +128,10 @@
 .rev-cl-by { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .rev-cl-by-field { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .rev-cl-model { flex: 1; min-width: 0; width: auto; padding: 3px 6px; font-size: 13px; }
+.rev-cl-sends { font-size: 12px; color: var(--muted); }
+.rev-cl-sends ul { max-height: 160px; margin: 4px 0 0; padding-left: 18px; overflow-y: auto; overflow-wrap: anywhere; }
+.rev-cl-switched { padding: 6px 14px 0; font-size: 13px; }
+.rev-cl-opinion-foot .btn[hidden] + .rev-cl-sends { display: none; }
 /* a second opinion, under the reply it is about */
 .rev-cl-msg.opinion { margin-top: 10px; padding-left: 10px; border-left: 2px solid var(--line); }
 .rev-cl-opinion-foot { margin-top: 2px; }
@@ -193,6 +197,7 @@ a.rev-cl-change-label:hover { text-decoration: underline; }
 .rev-cl-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .rev-cl-chip[aria-pressed="true"] { background: var(--hover); border-color: var(--text); font-weight: 600; }
 .rev-cl-modeline { font-size: 12px; color: var(--muted); }
+.rev-cl-modeline.amber { color: var(--amber); }
 /* what Claude is doing: one line per running turn, under the messages */
 .rev-cl-statuses { display: flex; flex-direction: column; gap: 6px; padding: 8px 14px; border-top: 1px solid var(--line-soft); }
 .rev-cl-status { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }

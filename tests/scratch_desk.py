@@ -158,7 +158,7 @@ def main() -> int:
     os.environ["FILM_FFPROBE"] = str(tfd.touch(tools / "ffprobe_stub.py", FFPROBE))
     os.environ["FILM_FFMPEG"] = str(tfd.touch(tools / "ffmpeg_stub.py", FFMPEG))
     os.environ["STUB_MARKER"] = str(root / "stub_marker.txt")
-    os.environ["STUB_TURNS"] = str(root / "gemini_turns.txt")
+    os.environ["BARSHEET_STATE"] = str(root / "state")
     os.environ["STUB_FFMPEG_MARKER"] = str(root / "ffmpeg_marker.txt")
     os.environ["LT_OUT"] = str(root / "lt_out")
     os.environ["STUB_SLEEP"] = "4"

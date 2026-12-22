@@ -657,7 +657,7 @@ function renderTop() {
   const unpriced = ff && ff.spend ? ff.spend.unpriced : d && d.spend ? d.spend.unpriced : 0;
   const space = state.project || state.tab === "platform";
   const open = narrow.matches ? document.body.classList.contains("sheet-open") : !document.body.classList.contains("dock-closed");
-  dockToggle = space ? button(narrow.matches ? "Claude" : open ? "Hide Claude" : "Claude", { kind: "ghost small", onClick: () => setDock(!open) }) : null;
+  dockToggle = space ? button(narrow.matches || !open ? "Chat" : "Hide chat", { kind: "ghost small", onClick: () => setDock(!open) }) : null;
   if (dockToggle) {
     dockToggle.setAttribute("aria-expanded", open ? "true" : "false");
     dockToggle.setAttribute("aria-controls", "dock");
