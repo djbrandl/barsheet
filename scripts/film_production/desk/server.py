@@ -6252,9 +6252,13 @@ class _CountingReader:
         return self.handler._read(min(size, self.n))
 
 
+class DeskServer(ThreadingHTTPServer):
+    request_queue_size = 128  # the standard 5 turns files of one page load away when the PC is busy
+
+
 def make_server(app: App) -> ThreadingHTTPServer:
     """Bind 127.0.0.1:<app.port> (0 picks a free port, written back to the app)."""
-    httpd = ThreadingHTTPServer(("127.0.0.1", app.port), make_handler(app))
+    httpd = DeskServer(("127.0.0.1", app.port), make_handler(app))
     httpd.daemon_threads = True
     app.set_port(httpd.server_address[1])
     return httpd
