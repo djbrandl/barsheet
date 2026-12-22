@@ -51,6 +51,9 @@
 .as-pages a:hover { color: var(--text); }
 .as-pages a.on { color: var(--text); border-bottom-color: var(--text); }
 .as-made { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.as-recipes { display: flex; flex-direction: column; max-height: 55vh; overflow: auto; margin-top: 10px; }
+.as-recipe { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.as-recipe .btn { flex: none; }
 .as-madewords { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 80ch; }
 .as-marked { outline: 2px solid var(--you); outline-offset: 3px; }
 

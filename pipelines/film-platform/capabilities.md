@@ -26,6 +26,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | A draft priced and run from the desk | built, unproven | 2026-12-21. Same check, price and cap as a final. |
 | A still through Nano Banana 3 | by hand | The platform writes the prompt and the reference list; the director runs it in Google's app and drops the file in. Calling it from code would bill an API key per picture: not built. |
 | A wanted picture made on this PC with Krea 2, from the desk | built, unproven | 2026-12-22. The workspace's own client and graph, run against a stand-in ComfyUI. Words only: no reference is sent. Needs one real render. |
+| A ComfyUI recipe opened as a look; a desk picture opened in ComfyUI with its graph | built, unproven | 2026-12-22. All 3251 Krea recipes on this PC read as looks. The graph is in the file; no file has been dropped on a real canvas yet. |
 | One local H3 job, up to 15 s | built, unproven | Needs one real render. |
 | A chained H3 run, 2 to 6 segments (16 to 44 s), through the long-take runner | built, unproven | The long-take runner itself has not completed a real GPU run (`pipelines/long-take/procedure.md`). |
 | Re-rolling one segment of a finished chain | not built | A changed seed is a new run. |

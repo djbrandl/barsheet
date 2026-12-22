@@ -11,7 +11,7 @@ import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLo
 import { runOp } from "../form.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
-import { isPictures, assetPages, madeBlock, makeBlock } from "./pictures.js";
+import { isPictures, assetPages, madeBlock, makeBlock, looksSection } from "./pictures.js";
 import { routineButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 
@@ -957,7 +957,8 @@ function inboxSection(refs) {
 
 // ----------------------------------------------------------------------------- page
 function picturesPage(d) {
-  return h("div", { class: "as-page" }, assetPages(href, wantedCount(d.assets), "pictures"), wantedSection(d), librarySection(d));
+  return h("div", { class: "as-page" }, assetPages(href, wantedCount(d.assets), "pictures"), wantedSection(d),
+    looksSection(formCtx(), arr(d.assets.looks), { href, model: d.model }), librarySection(d));
 }
 
 function buildPage(d) {

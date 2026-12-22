@@ -13,7 +13,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 from film_production import fp, looks  # noqa: E402
-from standin_comfy import INK, recipe  # noqa: E402
+from standin_comfy import BUILD, INK, recipe, workspace  # noqa: E402
 from test_film_desk import ok, pdesk, refused, touch  # noqa: E402,F401  (pdesk is a fixture)
 
 
@@ -75,3 +75,88 @@ def test_a_wanted_picture_shows_the_guides_settings_until_a_look_is_chosen(pdesk
     assert e["look_now"]["source"] == "guide" and e["look_now"]["settings"]["size"] == "1344x768" and "made" not in e
     out = ok(d, {"op": "ref.want", "kind": "audio", "about": "rain"})
     assert "look_now" not in row(d, out["change"]["item"].split(":")[1])
+
+
+# --------------------------------------------------------------------------- E28: the workspace's recipes as looks
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    h = workspace(tmp_path / "comfy")
+    monkeypatch.setenv("BARSHEET_COMFY_HOME", str(h))
+    monkeypatch.setattr(fp, "COMFY_HOME", h)
+    return h
+
+
+def look(d, lid) -> dict:
+    return next(k for k in d.get("/api/projects/beta/assets")[1]["looks"] if k["id"] == lid)
+
+
+def test_the_workspaces_krea_recipes_are_found_by_name(pdesk, home):  # noqa: F811
+    got = pdesk.get("/api/recipes?q=")[1]
+    assert [r["name"] for r in got["recipes"]] == ["krea/bare", "krea/lighthouse"] and got["there"] and not got["more"]
+    assert [r["name"] for r in pdesk.get("/api/recipes?q=light%20KREA")[1]["recipes"]] == ["krea/lighthouse"]
+    assert pdesk.get("/api/recipes?q=other")[1]["recipes"] == []  # another family's recipe
+    (home / "user").rename(home / "gone")
+    assert pdesk.get("/api/recipes?q=")[1] == {"recipes": [], "more": False, "there": False}
+
+
+def test_a_search_stops_at_its_limit_and_sees_a_changed_file(home):
+    root = home / looks.RECIPES / "many"
+    root.mkdir()
+    for i in range(looks.FOUND_MAX + 1):
+        (root / f"r{i:03}.json").write_text(json.dumps(recipe()), encoding="utf-8")
+    got = looks.find_recipes(home, "many")
+    assert len(got["recipes"]) == looks.FOUND_MAX and got["more"] is True
+    (root / "r000.json").write_text(json.dumps(recipe(size={"width": 512, "height": 512}, notes="changed")), encoding="utf-8")
+    assert looks.find_recipes(home, "r000")["recipes"][0]["settings"]["size"] == "512x512"
+
+
+def test_a_recipe_opens_as_a_look_with_everything_but_its_prompt_and_seed(pdesk, home):  # noqa: F811
+    d, f = pdesk, home / looks.RECIPES / "krea/lighthouse.json"
+    before = f.read_bytes()
+    out = ok(d, {"op": "look.add", "recipe": "krea/lighthouse"})
+    assert out["change"]["item"] == "project"
+    k, r = look(d, "LK001"), recipe()
+    assert (k["title"], k["source"], k["problems"]) == ("lighthouse", "recipe krea/lighthouse", [])
+    assert k["recipe"]["model"] == r["model"] and k["recipe"]["loras"] == r["loras"] and k["recipe"]["size"] == r["size"]
+    assert k["recipe"]["prompts"] == {"positive": "", "negative": "text"} and "seed" not in k["recipe"]["sampler"]
+    assert f.read_bytes() == before
+    (c,) = d.get("/api/projects/beta/activity?item=look:LK001")[1]["changes"]
+    assert c["events"][0].startswith("look LK001 added")
+    for left in (0, 1):  # taken back, then the taking back taken back
+        n = d.get("/api/projects/beta/activity?item=look:LK001")[1]["changes"][0]["n"]
+        seen = d.get(f"/api/projects/beta/activity/preview?n={n}")[1]["seen"]
+        ok(d, {"op": "change.revert", "n": n, "seen": seen})
+        assert len(d.get("/api/projects/beta/assets")[1]["looks"]) == left
+    ok(d, {"op": "look.remove", "id": "LK001"})
+    assert ok(d, {"op": "look.add", "recipe": "krea\\lighthouse.json", "title": "fog"}) and look(d, "LK002")["title"] == "fog"
+
+
+def test_a_recipe_that_lacks_things_says_what_was_filled_in(pdesk, home):  # noqa: F811
+    out = ok(pdesk, {"op": "look.add", "recipe": "krea/bare"})
+    assert any("taken from the guide" in x for x in out["lines"])
+    assert look(pdesk, "LK001")["settings"]["build"] == looks.file_name(BUILD)
+    r, notes = looks.from_recipe(recipe(size={"width": 1000, "height": 768}, loras=[
+        {"path": INK, "strength": 1, "on": True, "curve": [[0, 1]], "smooth": True}, "odd", {"strength": 1}]))
+    assert r["size"] == {"width": 992, "height": 768} and r["loras"] == [{"path": INK, "strength": 1, "on": True}]
+    assert len(notes) == 2 and not looks.problems(r)
+
+
+@pytest.mark.parametrize("name", ["krea/none", "../../../secret", "flux/other", "krea/broken", "/etc/passwd", "."])
+def test_what_is_no_krea_recipe_is_refused(pdesk, home, name):  # noqa: F811
+    refused(pdesk, {"op": "look.add", "recipe": name})
+    assert pdesk.ledger("beta").get("looks", []) == []
+
+
+def test_a_look_naming_a_file_that_is_gone_says_so(pdesk, home):  # noqa: F811
+    ok(pdesk, {"op": "look.add", "recipe": "krea/lighthouse"})
+    (home / "models/loras" / INK.replace("\\", "/")).unlink()
+    assert look(pdesk, "LK001")["problems"] == [f"The LoRA {INK} is not on this PC."]
+
+
+@pytest.mark.parametrize("odd", [{"id": "LK001"}, {"id": "LK001", "recipe": "x", "title": 3},
+                                 {"id": "LK001", "recipe": {"loras": "x", "size": [], "model": None}}])
+def test_a_hand_edited_look_shows_its_problems_and_can_be_removed(pdesk, home, odd):  # noqa: F811
+    path = pdesk.projects / "beta" / fp.LEDGER
+    path.write_text(json.dumps({**pdesk.ledger("beta"), "looks": [odd]}), encoding="utf-8")
+    assert look(pdesk, "LK001")["problems"]
+    ok(pdesk, {"op": "look.remove", "id": "LK001"})

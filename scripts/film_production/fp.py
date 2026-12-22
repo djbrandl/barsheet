@@ -422,10 +422,10 @@ def check_shape(data, path: Path) -> None:
         if not isinstance(data[key], typ):
             bad(f"'{key}' is not a {typ.__name__}")
     for key, typ in (("artifacts", dict), ("library", list), ("learnings", list), ("flags", list), ("reports", list),
-                     ("films", list), ("locks", list)):  # v4 and v5; absent on older schemas
+                     ("films", list), ("locks", list), ("looks", list)):  # v4 and v5; absent on older schemas
         if key in data and not isinstance(data[key], typ):
             bad(f"'{key}' is not a {typ.__name__}")
-    for key in ("library", "learnings", "flags", "reports", "films", "locks"):
+    for key in ("library", "learnings", "flags", "reports", "films", "locks", "looks"):
         if not all(isinstance(x, dict) and isinstance(x.get("id"), str) for x in data.get(key) or []):
             bad(f"'{key}' entries need an id")
     film_ids = {f["id"] for f in data.get("films") or []}
@@ -5178,6 +5178,87 @@ def cmd_lock(a):
     return 0
 
 
+LOOK_ID = "LK"
+
+
+def find_look(data, lid: str) -> dict:
+    hit = next((k for k in data.get("looks") or [] if k["id"] == lid), None)
+    if hit is None:
+        raise UserError(f"no look {lid} (have: {', '.join(k['id'] for k in data.get('looks') or []) or 'none'})")
+    return hit
+
+
+def check_look(k: dict) -> None:
+    """A look is a recipe that can be rendered as it stands; whether its files are on this PC is asked by the run."""
+    wrong = looks.problems(k.get("recipe"))
+    if wrong:
+        raise refusal(wrong[0], "\n".join(wrong[1:]))
+
+
+def look_cell(k: dict) -> str:
+    f = looks.facts(looks.as_dict(k.get("recipe")))
+    return (f"{k['id']} \"{k.get('title')}\" {f['build']}, {f['size']}, {f['steps']} steps, CFG {f['cfg']}, {f['sampler']} "
+            f"{f['scheduler']}, {len(f['loras'])} LoRA on - from {k.get('source')}")
+
+
+def cmd_look(a):
+    """Looks: saved recipes (model build, LoRA stack, sampler, size, negative prompt) in the format of ComfyUI's recipe
+    loader. A look starts from the Krea guide's settings, a recipe of the ComfyUI workspace or a picture made here."""
+    L = Ledger(a.project).load()
+    data = L.data
+    held = data.setdefault("looks", [])
+    if a.op == "list":
+        if a.target:
+            raise UserError(f"unexpected argument '{a.target}'")
+        if a.json:
+            print(json.dumps(held, indent=2, ensure_ascii=False))
+            return 0
+        print("\n".join(look_cell(k) for k in held) or "no looks")
+        return 0
+    if a.json:
+        raise refusal("The JSON form is for the list only.")
+    if a.op == "add":
+        if a.target:
+            raise UserError(f"unexpected argument '{a.target}': add numbers the look itself")
+        if a.recipe and a.of:
+            raise refusal("A look starts from one thing: a recipe or a picture, not both.")
+        title, source, notes = "", looks.GUIDE_TITLE, []
+        recipe = looks.look_of(looks.GUIDE)
+        if a.recipe:
+            try:
+                recipe, notes = looks.from_recipe(looks.read_recipe(COMFY_HOME, a.recipe))
+            except ValueError as e:
+                raise refusal(str(e))
+            name = a.recipe.strip().replace("\\", "/").removesuffix(".json")
+            title, source = name.rsplit("/", 1)[-1], f"recipe {name}"
+        elif a.of:
+            src = find_ref(data, a.of)
+            made = looks.made_with(src)
+            if not made:
+                raise refusal(f"The look of library {src['id']} was not recorded, so no look can be saved from it.")
+            recipe, title, source = looks.look_of(made["recipe"]), f"as {src['id']}", f"picture {src['id']}"
+        title = free_text(a.title or title, "the title", 120)
+        if not title:
+            raise refusal("A new look needs a name.", "--title T")
+        lid, n = next_id(held, LOOK_ID, data, "looks_seq")
+        k = {"id": lid, "title": title, "recipe": recipe, "source": source, "by": actor(), "date": now()}
+        check_look(k)
+        held.append(k)
+        data["looks_seq"] = n
+        L.save(f"look {lid} added: {title}, from {source}")
+        print(f"look {lid} added: {look_cell(k)}")
+        for x in notes:
+            print(f"  {x}")
+        return 0
+    if not a.target:
+        raise refusal("Name the look.", f"fp look {L.cli} {a.op} LK001")
+    k = find_look(data, a.target)
+    data["looks"] = [x for x in held if x is not k]
+    L.save(f"look {k['id']} removed: {k.get('title')}")
+    print(f"look {k['id']} removed; pictures made with it keep their own copy")
+    return 0
+
+
 def cmd_film(a):
     """The world's films: each one script with its own idea, scenes, shots, takes and cut. An id is never reused."""
     L = Ledger(a.project).load()
@@ -5581,6 +5662,8 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         rule((who, "state"), "", check_filled, x, state_of(x))
     for k in data.get("locks") or []:
         rule(("lock", k["id"], k.get("owner")), f"lock {k['id']}", lock_owner, data, k.get("kind"), k.get("owner"))
+    for k in data.get("looks") or []:
+        rule(("look", k["id"]), f"look {k['id']}", check_look, k)
     scenes = {sc["id"] for sc in data["scenes"]}
     for x in [*(data.get("flags") or []), *(data.get("reports") or [])]:
         sid = item_scene(x.get("item"))
@@ -6187,6 +6270,14 @@ def build_parser() -> Parser:
     s.add_argument("--note")
     s.add_argument("--json", action="store_true")
 
+    s = sub("look", cmd_look)
+    s.add_argument("op", choices=["add", "remove", "list"])
+    s.add_argument("target", nargs="?", help="remove: the look id LKNNN")
+    s.add_argument("--title")
+    s.add_argument("--recipe", help="add: a recipe by its name in the ComfyUI workspace's recipe folder")
+    s.add_argument("--of", help="add: the look a library picture was made with, rNNN")
+    s.add_argument("--json", action="store_true")
+
     s = sub("ready", cmd_ready)
     s.add_argument("--film")
     s.add_argument("--scene")
@@ -6416,7 +6507,7 @@ def build_parser() -> Parser:
 
 READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
          "archive")  # commands that only read the ledger (archive writes outside the project folder)
-LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock")  # `list`
+LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock", "look")  # `list`
 # is a read
 
 

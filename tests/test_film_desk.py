@@ -3600,7 +3600,7 @@ def test_the_assets_read_locks_states_and_a_wanted_picture_filled_through_the_up
                  "prompt": "a subway car at night, two passengers"})
     assert out["change"]["item"] == "library:r001"
     a = d.get("/api/projects/beta/assets")[1]
-    assert set(a) == {"film", "counts", "cast", "places", "locks", "library", "voices", "readiness", "guides", "vocab"}
+    assert set(a) == {"film", "counts", "cast", "places", "locks", "library", "looks", "voices", "readiness", "guides", "vocab"}
     (bron,) = a["cast"]
     assert (bron["name"], bron["state"], bron["locks"]) == ("Bronson", "tested", ["K001"])
     assert bron["state_log"][-1]["evidence"] == "j_b/2"

@@ -52,15 +52,9 @@ def blockers(L, entry: dict, recipe: dict) -> list[str]:
     if not (entry.get("prompt") or "").strip():
         out.append(f"Library {rid} has no prompt yet. Write one first.")
     out += looks.problems(recipe)
-    models = fp.COMFY_HOME / "models"
-    if not models.is_dir():
+    if not (fp.COMFY_HOME / "models").is_dir():
         return [*out, f"The ComfyUI workspace was not found (comfy_home in {fp.LOCAL_CONFIG} names it)."]
-    files = [("model build", "diffusion_models", looks.as_dict(recipe.get("model")).get("unet"))]
-    files += [("LoRA", "loras", x.get("path")) for x in looks.loras_on(recipe)]
-    for word, folder, name in files:
-        if isinstance(name, str) and name.strip() and not (models / folder / name.replace("\\", "/")).is_file():
-            out.append(f"The {word} {name} is not on this PC.")
-    return out
+    return out + looks.missing_files(recipe, fp.COMFY_HOME)
 
 
 def picture_path(L, rid: str, seed: int) -> Path:

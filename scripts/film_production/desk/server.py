@@ -72,6 +72,8 @@ POST /api/projects/<p>/still/prepare {id} | still/start {quote, confirm: id} (20
 POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc} | review/start {quote} (202)   a Gemini review
 POST /api/projects/<p>/voice/prepare {scene, lines?} | voice/start {quote, confirm_chars} (202)   a voice run
 POST /api/voices/refresh            the voices list from the provider (the director's click); GET /api/voices
+GET  /api/recipes?q=                the ComfyUI workspace's Krea recipes whose name holds the words: {recipes: [{name,
+                                    settings}], more, there}; read only
 GET  /api/routines                  {routines: [{name, title, asks}]} from pipelines/film/routines/*.md
                                     (every run POST needs Sec-Fetch-Site: same-origin and is refused when encoded;
                                     each is runs.py's: checks, quotes, refusals, slots)
@@ -402,6 +404,7 @@ THREAD_KINDS = {
     "location": ("item_location", lambda i: stage("05-location-sheets")),
     "ref": ("item_ref", lambda i: stage("02-inspiration-images")),
     "library": ("item_library", lambda i: stage("02-inspiration-images")),
+    "look": ("item_look", lambda i: stage("02-inspiration-images")),
     "line": ("item_line", lambda i: ["pipelines/film/references/ledger-sound.md"]),
     "film": ("item_film", lambda i: [*stage("01-premise"), PREMISE_STORY]),  # film:<fid>, film:<fid>/story|script
 }
@@ -1012,7 +1015,7 @@ def flatten(value, prefix: str, out: dict, skip=()) -> None:
 
 
 CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "take", "films": "film", "lines": "line",
-                "locks": "lock", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
+                "locks": "lock", "looks": "look", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
                 "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
                 "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
                 "(order)": "order"}
@@ -1022,7 +1025,7 @@ def change_label(path: list, depth: int = 0) -> str:
     """A change's place in words, without the part the page already names: 'job j1 length', 'v2 verdict'."""
     words = []
     for i, k in enumerate(path):
-        named = i > 0 and (path[i - 1] in ("scenes", "shots", "jobs", "takes", "films", "lines", "audio", "locks", "library",
+        named = i > 0 and (path[i - 1] in ("scenes", "shots", "jobs", "takes", "films", "lines", "audio", "locks", "looks", "library",
                                            "learnings", "flags", "reports", "versions", "cast", "locations"))
         words.append(k if named and k != "(order)" else CHANGE_WORDS.get(k, k.replace("_", " ")))
     return " ".join(w for w in words[depth:] if w) or "the whole entry"
@@ -1238,7 +1241,7 @@ def _changed_item(v, b, a):
     """The innermost item a change touched (its first field's), for the snapshot a revert is shown by."""
     s = next((s for s in fp.history(b.data) if s["n"] == int(v["n"]) and s["changes"]), None)
     keys = [k for k, _ in fp.changes.items_of(s["changes"][0]["path"])] if s else []
-    return next((k for k in reversed(keys) if not k.startswith(("timeline:", "lock:"))), "project")
+    return next((k for k in reversed(keys) if not k.startswith(("timeline:", "lock:", "look:"))), "project")
 
 
 def _world(v, b, a):
@@ -1347,6 +1350,9 @@ FIELD_OPS = {
                                                 *LOCK_FIELDS, _text("text", "--text", fp.LOCK_TEXT_MAX)), _world),
     "lock.state": Op(("lock", P, "state", "{id}", "{state}"), (JOB_ID, *STATE_ARGS), _world),
     "lock.remove": Op(("lock", P, "remove", "{id}"), (JOB_ID,), _world),
+    "look.add": Op(("look", P, "add"), (_text("title", "--title", 200), _text("recipe", "--recipe", 400), Arg("of", "id", "--of")),
+                   _world),
+    "look.remove": Op(("look", P, "remove", "{id}"), (JOB_ID,), _world),
     "job.add": _job_op("add", "{id}", args=(*JOB_FIELDS, Arg("grade", "choice", "--grade", choices=fp.GRADES))),
     "job.set": _job_op("set", "{id}", args=(*JOB_FIELDS, *H3_FIELDS)),
     "job.ref.add": _job_op("ref", "{id}", "add", "{ref}", args=(
@@ -3245,6 +3251,8 @@ class App:
                 out[f"film {f['id']}.background"] = background_value(f)
             for k in data.get("locks") or []:
                 flatten({x: k.get(x) for x in ("kind", "owner", "title", "text", "state")}, f"lock {k.get('id')}", out)
+            for k in data.get("looks") or []:
+                flatten({"title": k.get("title"), **fp.looks.facts(fp.looks.as_dict(k.get("recipe")))}, f"look {k.get('id')}", out)
             for x in data.get("learnings") or []:
                 lid = x.get("id")
                 out[f"learning {lid}"] = short_value(x.get("text"))
@@ -3374,6 +3382,16 @@ class App:
                 "state_log": x.get("state_log") or [], **self.picture_facts(data, x)}
 
     @staticmethod
+    def look_row(k: dict) -> dict:
+        """A look for its page: its recipe, its settings in short, and what stops a picture from being made with it."""
+        recipe = fp.looks.as_dict(k.get("recipe"))
+        home = fp.comfy_home()
+        gone = fp.looks.missing_files(recipe, home) if (home / "models").is_dir() else []
+        return {**{x: k.get(x) for x in ("id", "title", "source", "by", "date")}, "recipe": recipe,
+                "settings": fp.looks.facts(recipe), "negative": fp.looks.as_dict(recipe.get("prompts")).get("negative") or "",
+                "problems": [*fp.looks.problems(recipe), *gone]}
+
+    @staticmethod
     def picture_facts(data: dict, x: dict) -> dict:
         """What made a library picture (made: a fact never recorded is null), or for a wanted one the look it would be
         made with and where that comes from."""
@@ -3436,6 +3454,7 @@ class App:
                            "rungs": rungs})
         return {"film": film["id"] if film else None, "counts": fp.asset_counts(data), "cast": cast,
                 "places": places, "locks": locks, "library": library, "voices": voices,
+                "looks": [self.look_row(k) for k in data.get("looks") or []],
                 "readiness": fp.readiness(L, film=film["id"] if film else None), "guides": guides,
                 "vocab": ASSET_VOCAB}
 
@@ -4442,6 +4461,16 @@ class App:
                          f"seed {q(made['recipe']['sampler'].get('seed'))}, prompt {q(made.get('prompt'))}")
         return f"Library {ident}", lines
 
+    def item_look(self, L, name, base, ident):
+        k = next((x for x in L.data.get("looks") or [] if x.get("id") == ident), None)
+        if k is None:
+            return None
+        f = fp.looks.facts(fp.looks.as_dict(k.get("recipe")))
+        return f"Look {ident}", [
+            f"look {q(ident)}, {q(k.get('title'))}: a saved Krea recipe, started from {q(k.get('source'))}",
+            f"model build {q(f['build'])}, {q(f['size'])}, {q(f['steps'])} steps, CFG {q(f['cfg'])}, {q(f['sampler'])} "
+            f"{q(f['scheduler'])}", "LoRAs on: " + (", ".join(f"{q(x['name'])} at {q(x['strength'])}" for x in f["loras"]) or "none")]
+
     def item_line(self, L, name, base, ident):
         sid, sep, lid = ident.partition("/")
         sc = self.scene_of(L, sid) if sep else None
@@ -4885,7 +4914,7 @@ def summary_of(inp) -> str:
 THINKING = "Thinking"
 # by command: what one that only reads does, and one that writes (fp.is_read tells them apart); the rest is "Using the ledger"
 FP_THINGS = {"project": "the world's settings", "bible": "the world's notes", "cast": "the cast",
-             "location": "the places", "film": "the films", "lock": "the locks", "scene": "the scenes",
+             "location": "the places", "film": "the films", "lock": "the locks", "look": "the looks", "scene": "the scenes",
              "ref": "the reference library", "learn": "the learnings", "flag": "the flags", "report": "the reports",
              "art": "the versions", "plan": "the plan", "shots": "the shots", "shot": "the shots", "audio": "the sound",
              "line": "the spoken lines", "job": "the jobs", "take": "the takes", "cost": "the costs"}
@@ -5188,6 +5217,8 @@ def make_handler(app: App):
                 return self._json(200, app.paid.voices())
             if path == "/api/symptoms":
                 return self._json(200, app.symptoms())
+            if path == "/api/recipes":
+                return self._json(200, fp.looks.find_recipes(fp.comfy_home(), (q.get("q") or [""])[0][:200]))
             m = re.fullmatch(r"/api/projects/([^/]+)(?:/(.*))?", path)
             if not m:
                 raise HttpError(404, "no such endpoint")

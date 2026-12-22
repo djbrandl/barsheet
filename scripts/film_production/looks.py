@@ -8,6 +8,8 @@ Stdlib only."""
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 
 SCHEMA = "comfyui_recipe/v1"
 ROUTE = "krea2"  # the library route these recipes render on: this PC's ComfyUI
@@ -19,6 +21,11 @@ GUIDE = {"$schema": SCHEMA, "model_family": "krea",
          "sampler": {"steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "beta"},
          "size": {"width": 1344, "height": 768}, "loras": []}
 GUIDE_TITLE = "the Krea guide's settings"
+RECIPES = "user/default/workflows/recipes"  # under comfy_home; read only
+FOUND_MAX = 60  # rows a search gives back
+WORDS = {"unet": "model build", "clip": "text encoder", "vae": "VAE", "steps": "steps", "cfg": "CFG", "sampler_name": "sampler",
+         "scheduler": "scheduler", "width": "width", "height": "height"}
+LORA_KEYS = ("path", "strength", "strength_clip", "on", "sha256", "autov2")  # what a LoRA row keeps of a recipe's
 
 
 def as_dict(x) -> dict:
@@ -32,6 +39,98 @@ def look_of(recipe: dict) -> dict:
     out["prompts"] = {"positive": "", "negative": as_dict(out.get("prompts")).get("negative") or ""}
     out["sampler"] = {k: v for k, v in as_dict(out.get("sampler")).items() if k != "seed"}
     return out
+
+
+# ----------------------------------------------------------------------------- the workspace's recipes
+_read: dict[str, tuple] = {}  # {recipe file: (its time and size, the recipe)}, so a search reads a file once
+
+
+def _recipe(f: Path):
+    """A recipe file's content when it is a Krea recipe; None for anything else."""
+    try:
+        st = f.stat()
+        mark = (st.st_mtime_ns, st.st_size)
+        if _read.get(str(f), (None,))[0] != mark:
+            data = json.loads(f.read_text(encoding="utf-8-sig"))
+            krea = isinstance(data, dict) and data.get("model_family") == GUIDE["model_family"]
+            _read[str(f)] = (mark, data if krea else None)
+        return _read[str(f)][1]
+    except (OSError, ValueError):
+        return None
+
+
+def find_recipes(home: Path, words: str, limit: int = FOUND_MAX) -> dict:
+    """The workspace's Krea recipes whose folder and name hold every word: {recipes: [{name, settings}], more}. A file
+    that is no Krea recipe, or does not read, is left out."""
+    root, want, rows = Path(home) / RECIPES, words.lower().split(), []
+    for f in sorted(root.rglob("*.json"), key=lambda f: str(f).lower()) if root.is_dir() else []:
+        name = f.relative_to(root).as_posix().removesuffix(".json")
+        if not all(w in name.lower() for w in want):
+            continue
+        r = _recipe(f)
+        if r is None:
+            continue
+        if len(rows) == limit:
+            return {"recipes": rows, "more": True, "there": True}
+        rows.append({"name": name, "settings": facts(from_recipe(r)[0])})
+    return {"recipes": rows, "more": False, "there": root.is_dir()}
+
+
+def read_recipe(home: Path, name: str) -> dict:
+    """One recipe by its name in the workspace's recipe folder. ValueError: a sentence for the director."""
+    root = (Path(home) / RECIPES).resolve()
+    f = (root / (name.strip().replace("\\", "/").removesuffix(".json") + ".json")).resolve()
+    if not f.is_relative_to(root) or not f.is_file():
+        raise ValueError(f"There is no recipe '{name}' in the ComfyUI workspace.")
+    r = _recipe(f)
+    if r is None:
+        raise ValueError(f"The recipe '{name}' is not a Krea recipe.")
+    return r
+
+
+def from_recipe(recipe: dict) -> tuple[dict, list[str]]:
+    """A recipe file as a look, and what was filled in or left out. Its values stay as they are; what it does not say is
+    the guide's, a side that is no multiple of 32 goes to the nearest one."""
+    out, notes = look_of(recipe), []
+    for part, keys in (("model", ("unet", "clip", "vae")), ("sampler", ("steps", "cfg", "sampler_name", "scheduler")),
+                       ("size", ("width", "height"))):
+        has = out[part] = dict(as_dict(out.get(part)))
+        numbers = ("steps", "cfg", "width", "height")
+        filled = [k for k in keys if has.get(k) in (None, "") or (k in numbers and not isinstance(has[k], (int, float)))]
+        if part == "size" and filled:
+            filled = list(keys)  # one side alone is no size
+        has.update({k: GUIDE[part][k] for k in filled})
+        if filled:
+            notes.append(f"Not in the recipe, taken from the guide: {', '.join(WORDS[k] for k in filled)}.")
+    for k, v in out["size"].items():
+        if isinstance(v, int) and v % 32:
+            out["size"][k] = max(256, round(v / 32) * 32)
+            notes.append(f"The {k} {v} became {out['size'][k]}, a multiple of 32.")
+    rows = []
+    for x in out.get("loras") or [] if isinstance(out.get("loras"), list) else []:
+        if not isinstance(x, dict) or not isinstance(x.get("path"), str):
+            continue
+        if x.get("curve"):
+            notes.append(f"The strength curve of the LoRA {file_name(x['path'])} is left out; its one strength is used.")
+        rows.append({k: x[k] for k in LORA_KEYS if k in x})
+    out["loras"] = rows
+    out.setdefault("$schema", SCHEMA)
+    out["model_family"] = GUIDE["model_family"]
+    return out, notes
+
+
+def file_name(path) -> str:
+    """A model file by its name, without the folder and the ending."""
+    return str(path or "").replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".safetensors")
+
+
+def missing_files(recipe: dict, home: Path) -> list[str]:
+    """The model files a recipe names that are not on this PC, one sentence each."""
+    models = Path(home) / "models"
+    files = [("model build", "diffusion_models", as_dict(recipe.get("model")).get("unet"))]
+    files += [("LoRA", "loras", x.get("path")) for x in loras_on(recipe)]
+    return [f"The {word} {name} is not on this PC." for word, folder, name in files
+            if isinstance(name, str) and name.strip() and not (models / folder / name.replace("\\", "/")).is_file()]
 
 
 def made_with(entry) -> dict:
@@ -58,12 +157,6 @@ def sent(recipe: dict, prompt: str, seed: int) -> dict:
     return out
 
 
-def build_name(recipe: dict) -> str:
-    """The model build by its file's name, without the folder and the ending."""
-    name = str(as_dict(recipe.get("model")).get("unet") or "").replace("\\", "/").rsplit("/", 1)[-1]
-    return name.removesuffix(".safetensors")
-
-
 def loras_on(recipe: dict) -> list[dict]:
     return [x for x in recipe.get("loras") or [] if isinstance(x, dict) and x.get("on")]
 
@@ -71,11 +164,10 @@ def loras_on(recipe: dict) -> list[dict]:
 def facts(recipe: dict) -> dict:
     """A recipe's settings for a page: build, size, sampler and the LoRAs that are on."""
     s, size = as_dict(recipe.get("sampler")), as_dict(recipe.get("size"))
-    return {"build": build_name(recipe), "size": f"{size.get('width')}x{size.get('height')}",
+    return {"build": file_name(as_dict(recipe.get("model")).get("unet")), "size": f"{size.get('width')}x{size.get('height')}",
             "steps": s.get("steps"), "cfg": s.get("cfg"), "sampler": s.get("sampler_name"),
             "scheduler": s.get("scheduler"),
-            "loras": [{"name": str(x.get("path") or "").replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".safetensors"),
-                       "strength": x.get("strength")} for x in loras_on(recipe)]}
+            "loras": [{"name": file_name(x.get("path")), "strength": x.get("strength")} for x in loras_on(recipe)]}
 
 
 def made_view(entry: dict) -> dict:
@@ -124,6 +216,6 @@ def problems(recipe) -> list[str]:
         out.append("The shift is a number from 0 to 100.")
     rows = r.get("loras") or []
     if not isinstance(rows, list) or not all(isinstance(x, dict) and isinstance(x.get("path"), str) and x["path"].strip()
-                                             and number(x.get("strength"), -10, 10) for x in rows):
-        out.append("Each LoRA needs its file and a strength from -10 to 10.")
+                                             and number(x.get("strength"), -100, 100) for x in rows):
+        out.append("Each LoRA needs its file and a strength from -100 to 100.")
     return out
