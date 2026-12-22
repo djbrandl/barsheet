@@ -10,6 +10,7 @@ import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, di
 import { activityButton } from "../activity.js";
 import { affectedList, itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
 import { factTime, factKind, withoutWords } from "../facts.js";
+import { arrivalsLine } from "../arrivals.js";
 import { runRoutine } from "../routines.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd } from "../forms.js";
@@ -364,6 +365,7 @@ function filmFactsSec(L) {
       row("Target length", f.target_length_s ? `${f.target_length_s} s` : null),
       row("Planned", L.lay && L.lay.planned !== null ? `${L.lay.planned} s` : "no length yet"),
       row("Budget", f.budget_usd ? fmt.money(f.budget_usd) : null),
+      h("dt", {}, "Review on arrival"), h("dd", {}, arrivalsLine(L.ctx, L.fid, f.review_arrivals, L.film.model)),
       row("Order among the films", f.order),
       row("Scenes", arr(f.scenes).length),
       row("Spent", `${spentWords(f)}${sp.unpriced ? `, ${sp.unpriced} ${sp.unpriced === 1 ? "take" : "takes"} not priced` : ""}`),

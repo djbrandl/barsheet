@@ -111,6 +111,8 @@ film `f01` titled as the project, target null.
 
 The world (top level) and each film may hold `background`: free text, at most 12000 characters; absent reads as empty (added with no schema bump).
 
+Each film may hold `review_arrivals`: `{"on_since", "world"}` while its review on arrival is on, absent when off (added with no schema bump). It counts only when `world` is this folder's name and the save that wrote it is the director's in `log` (`arrivals.py`). What the desk tried is in `takes/runs/arrivals.json`.
+
 Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
 
 Spoken lines, cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.

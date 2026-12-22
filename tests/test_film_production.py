@@ -2543,6 +2543,7 @@ def test_affected_dates_notes_runtime_and_target(capsys, proj):
     (["learn", "{p}", "set", "L001", "--state", "kept"], "marking learning L001 kept"),
     (["flag", "{p}", "set", "F001", "--state", "ignored"], "marking flag F001 ignored"),
     (["film", "{p}", "set", "f01", "--budget", "50"], "setting a film's budget"),
+    (["film", "{p}", "set", "f01", "--review-arrivals", "on"], "turning a film's review on arrival on or off"),
     (["flag", "{p}", "set", "F001", "--state", "addressed"], "marking flag F001 addressed"),
 ])
 def test_the_desk_panel_mark_refuses_the_directors_acts(capsys, proj, monkeypatch, args, what):

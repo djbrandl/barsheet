@@ -242,6 +242,8 @@ export const api = {
   localStart: (p, body) => request("POST", pUrl(p, "/local/start"), body),
   reviewPrepare: (p, body) => request("POST", pUrl(p, "/review/prepare"), body),
   reviewStart: (p, body) => request("POST", pUrl(p, "/review/start"), body),
+  /** The reviews on arrival go on after a stop (GET run: review.arrivals). */
+  reviewGoOn: (p) => request("POST", pUrl(p, "/review/go-on"), {}),
   voicePrepare: (p, body) => request("POST", pUrl(p, "/voice/prepare"), body),
   voiceStart: (p, body) => request("POST", pUrl(p, "/voice/start"), body),
   /** {voices: [{id, name}], left, fetched, time: what past fetches took}. */

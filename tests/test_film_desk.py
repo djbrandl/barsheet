@@ -1818,7 +1818,7 @@ def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
     assert status == 503 and body == {"error": "no runner is set up on this desk"}
     assert desk.get("/api/projects/alpha/run")[1] == {"runner": "none", "run": None, "busy": None, "unfinished": [],
                                                        "local": {"run": None, "busy": None},
-                                                       "review": {"run": None, "busy": None},
+                                                       "review": {"run": None, "busy": None, "arrivals": None},
                                                        "voice": {"run": None, "busy": None}}
     assert desk.get("/api/projects/nope/run")[0] == 404
 
@@ -1826,7 +1826,7 @@ def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
 def test_run_status_shape_and_rev_run(run_desk):
     status, body, _ = run_desk.get("/api/projects/alpha/run")
     assert status == 200 and body == {"runner": "test", "run": None, "busy": None, "unfinished": [],
-                                    "local": {"run": None, "busy": None}, "review": {"run": None, "busy": None},
+                                    "local": {"run": None, "busy": None}, "review": {"run": None, "busy": None, "arrivals": None},
                                     "voice": {"run": None, "busy": None}}
     assert run_desk.get("/api/projects/alpha/rev")[1]["run"] is False
 
@@ -2105,6 +2105,8 @@ def test_the_directors_acts_are_refused_while_a_turn_runs(claude_desk):
                            ("/api/projects/alpha/set", {"op": "change.revert", "n": 1, "seen": 1}),
                            ("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "budget": 50}),
                            ("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "budget": ""}),
+                           ("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "review_arrivals": True}),
+                           ("/api/projects/alpha/review/go-on", {}),
                            ("/api/voices/refresh", {}),
                            *((f"/api/projects/alpha/{r}", {}) for r in server.NO_TURN_ROUTES)):
             assert d.post(path, body, headers=SAME)[:2] == (409, {"error": server.TURN_RUNNING}), (path, body)
@@ -2949,6 +2951,9 @@ def test_reviews_say_whether_the_file_changed_since_and_whether_the_read_was_ver
 def test_a_reviews_facts_are_on_the_report_and_on_the_shot(pdesk):
     d = pdesk
     beta = d.projects / "beta"
+    led = json.loads((beta / "production.json").read_text(encoding="utf-8"))  # the take still waits for its verdict
+    next(t for jb in led["scenes"][0]["jobs"] if jb["id"] == "j_b" for t in jb["takes"] if t["n"] == 2)["verdict"] = "pending"
+    (beta / "production.json").write_text(json.dumps(led), encoding="utf-8")
     touch(beta / "reviews/a.md", "# Gemini review\n\n- read check: matches ffprobe for every file\n")
     touch(beta / "reviews/a.flags.json", json.dumps({"answer": "flags", "left": 1, "flags": [
         {"item": "shot:s01_sh010", "kind": "cast", "t": 1.5, "t_end": None, "text": "the coat is blue"}]}))

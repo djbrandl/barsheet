@@ -1549,9 +1549,15 @@ def film_facts(L: Ledger, fid: str) -> dict:
             "background_characters": len(background_of(film)),
             "target_length_s": film_target(data, film), "budget_usd": film.get("budget_usd"),
             "over": over_by(spent["total"], film.get("budget_usd")), "scenes": [sc["id"] for sc in scenes],
+            "review_arrivals": reviews_arrivals(L, film),
             "planned_s": num(round(sum(scene_planned_s(L, sc) or 0 for sc in scenes), 3)),
             "spend": spent,
             "waiting": waiting, "step": st, "step_key": step_key(st), "finish": film.get("finish")}
+
+
+def reviews_arrivals(L: Ledger, film: dict) -> str | None:
+    """Since when what the director adds to the film goes to Gemini by itself, or None: the switch is off."""
+    return film[arrivals.FIELD].get("on_since") if arrivals.since(L.data, film, L.dir.resolve().name) is not None else None
 
 
 def film_budget(L: Ledger, jid: str, adding: float | None) -> dict | None:
@@ -1958,6 +1964,7 @@ def sibling(name: str):
 changes = sibling("changes")
 backups = sibling("backups")
 review_flags = sibling("review_flags")
+arrivals = sibling("arrivals")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -5470,6 +5477,9 @@ def cmd_film(a):
             raise refusal("The budget is a dollar amount from 0.01 to 100000.")
         return num(round(x, 2))
 
+    if a.review_arrivals is not None and (a.op != "set" or actor() == "claude"):
+        raise refusal("Review on arrival uploads what is added to a film to Google without asking again: only the director "
+                      "turns it on or off, in the film's settings. A new film starts with it off.")
     if a.op == "add":
         if a.fid:
             raise UserError(f"unexpected argument '{a.fid}': add numbers the film itself")
@@ -5533,9 +5543,17 @@ def cmd_film(a):
     if a.order is not None:
         film["order"] = a.order
         changed.append(f"order {a.order}")
+    if a.review_arrivals == "off":
+        film.pop(arrivals.FIELD, None)
+        changed.append("review on arrival off")
+    elif a.review_arrivals == "on":
+        if reviews_arrivals(L, film) is None:  # on already: what waits since then still counts
+            film[arrivals.FIELD] = {"on_since": now(), "world": L.dir.resolve().name}
+        changed.append("review on arrival on: what the director adds from now on is uploaded to Google for Gemini's facts")
     if not changed:
         raise refusal(f"Nothing to change: give film {film['id']} at least one new value.",
-                      "fields: --title, --about, --length, --budget, --order, --background, --background-file")
+                      "fields: --title, --about, --length, --budget, --order, --background, --background-file, "
+                      "--review-arrivals")
     L.save(f"film {film['id']} set: {', '.join(changed)}")
     print(f"film {film['id']} set: {', '.join(changed)}")
     return 0
@@ -6425,6 +6443,8 @@ def build_parser() -> Parser:
     s.add_argument("--length", help="the film's target length in seconds; \"\" clears")
     s.add_argument("--budget", help="the film's budget in dollars (the director's; it warns, a job's cap refuses); \"\" clears")
     s.add_argument("--order", type=int)
+    s.add_argument("--review-arrivals", choices=["on", "off"], help="set: each take and picture the director adds from now "
+                   "on is uploaded to Google for Gemini's facts (the director's alone)")
     s.add_argument("--background", help="the film's backstory and context; \"\" clears")
     s.add_argument("--background-file", help="a text file holding the background")
     s.add_argument("--json", action="store_true")
@@ -6724,6 +6744,8 @@ def panel_refusal(a) -> str | None:
         return "opening an archive as a world"
     if a.cmd == "film" and a.budget is not None:
         return "setting a film's budget"
+    if a.cmd == "film" and a.review_arrivals is not None:
+        return "turning a film's review on arrival on or off"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
         return f"recording gate {a.name} as {a.state}"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:

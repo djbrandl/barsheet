@@ -69,6 +69,7 @@ GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, revie
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, runner_check?} | local/start {quote, confirm} (202)   the local H3 render
 POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc} | review/start {quote} (202)   a Gemini review
+POST /api/projects/<p>/review/go-on  the reviews on arrival go on after a stop (GET run: review.arrivals)
 POST /api/projects/<p>/voice/prepare {scene, lines?} | voice/start {quote, confirm_chars} (202)   a voice run
 POST /api/voices/refresh            the voices list from the provider (the director's click); GET /api/voices
 GET  /api/routines                  {routines: [{name, title, asks}]} from pipelines/film/routines/*.md
@@ -357,7 +358,7 @@ TURN_RUNNING = "Claude is still working in a conversation. Wait until it ends, o
 # routes that spend, upload or start a run: refused while any Claude turn runs on this desk, so a turn cannot script its
 # own request to one. run/prepare is here too: the paid runner's dry run uploads to the provider (fal's CDN, a WaveSpeed
 # quote). The other prepare routes only read and stay open.
-NO_TURN_ROUTES = ("run/prepare", "run/start", "run/resume", "local/start", "review/start", "voice/start")
+NO_TURN_ROUTES = ("run/prepare", "run/start", "run/resume", "local/start", "review/start", "review/go-on", "voice/start")
 # the director's acts, refused the same way: a verdict, a take's judgment, a spend cap (and, in POST set, job.grade in
 # either direction and a new job added final; the ruling and learning-answer routes check it themselves)
 NO_TURN_WRITES = ("review", "takes/verdict", "takes/judge", "takes/cap", "archive")
@@ -1020,6 +1021,7 @@ CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "tak
                 "locks": "lock", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
                 "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
                 "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
+                "review_arrivals": "review on arrival",
                 "(order)": "order"}
 
 
@@ -1293,7 +1295,8 @@ def text_verdict(data, v) -> str | None:
 DIRECTOR_OPS = {
     "job.grade": lambda v, d: True,  # either direction: a draft runs on the paid route and loses the final's waiver
     "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
-    **{op: lambda v, d: v.get("budget") is not None for op in ("film.add", "film.set")},  # money, like a job's cap
+    "film.add": lambda v, d: v.get("budget") is not None,  # money, like a job's cap
+    "film.set": lambda v, d: v.get("budget") is not None or v.get("review_arrivals") is not None,  # and a standing upload
     "text.remove": lambda v, d: True,  # removing versions deletes their files
     "text.amend": lambda v, d: text_verdict(d, v) not in (None, "pending"),  # a turn edits only a pending version
     "gate.finish": lambda v, d: True,  # every gate write is the director's (fp's panel refusal says the same)
@@ -1316,7 +1319,8 @@ FIELD_OPS = {
         *(_text(k, f"--{k}", 80) for k in fp.PROJECT_ROUTE), _text("background", "--background", fp.BACKGROUND_MAX)),
         lambda v, b, a: "project"),
     "film.add": Op(("film", P, "add"), (_text("title", "--title", 200, required=True), *FILM_FIELDS), _world),
-    "film.set": Op(("film", P, "set", "{fid}"), (FILM_ARG, _text("title", "--title", 200), *FILM_FIELDS), _world),
+    "film.set": Op(("film", P, "set", "{fid}"), (FILM_ARG, _text("title", "--title", 200), *FILM_FIELDS,
+                                                    Arg("review_arrivals", "bool", "--review-arrivals")), _world),
     "film.remove": Op(("film", P, "remove", "{fid}"), (FILM_ARG,), _world),
     "scene.add": Op(("scene", P, "add", "{sid}"), (SCENE_ARG, _text("name", "--name", required=True),
                                                   _text("purpose", "--purpose"), SCENE_FIELDS[0],
@@ -3270,7 +3274,8 @@ class App:
             film = next((f for f in data.get("films") or [] if f.get("id") == fid), None)
             if film is not None and (not sep or k in fp.FILM_KINDS):
                 if not sep:
-                    flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s", "budget_usd")}, "", out)
+                    flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s", "budget_usd")}
+                            | {"review_arrivals": film.get("review_arrivals") and "on"}, "", out)
                     flatten({x: (film.get("finish") or {}).get(x) for x in ("state", "evidence")}, "finish", out)
                     out["background"] = background_value(film)
                 for x in ([k] if sep else fp.FILM_KINDS):
@@ -3319,7 +3324,8 @@ class App:
             flatten({k: data.get(k) for k in ("title", "format", "route")}, "", out)
             out["background"] = background_value(data)
             for f in data.get("films") or []:
-                flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd")}, f"film {f['id']}", out)
+                flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd")}
+                        | {"review_arrivals": f.get("review_arrivals") and "on"}, f"film {f['id']}", out)
                 out[f"film {f['id']}.background"] = background_value(f)
             for k in data.get("locks") or []:
                 flatten({x: k.get(x) for x in ("kind", "owner", "title", "text", "state")}, f"lock {k.get('id')}", out)
@@ -3672,6 +3678,10 @@ class App:
 
     def review_start(self, name: str, body: dict) -> dict:
         return self.paid.review_start(name, body.get("quote"))
+
+    def review_go_on(self, name: str, body: dict) -> dict:
+        """The reviews on arrival go on after a stop (arrival_runs.py)."""
+        return self.paid.arrivals.go_on(name)
 
     def voice_prepare(self, name: str, body: dict) -> dict:
         return self.paid.voice_prepare(name, body.get("scene"), body.get("lines"))
@@ -5358,7 +5368,7 @@ def make_handler(app: App):
             paid = {"run/prepare": (app.run_prepare, 200), "run/start": (app.run_start, 202),
                     "run/resume": (app.run_resume, 202), "local/prepare": (app.local_prepare, 200),
                     "local/start": (app.local_start, 202), "review/prepare": (app.review_prepare, 200),
-                    "review/start": (app.review_start, 202), "voice/prepare": (app.voice_prepare, 200),
+                    "review/start": (app.review_start, 202), "review/go-on": (app.review_go_on, 200), "voice/prepare": (app.voice_prepare, 200),
                     "voice/start": (app.voice_start, 202)}
             if sub in paid:  # every run: this page's own request only, on top of the Origin rule
                 if "%" in self._raw_path:  # an encoded path (run/%73tart) would slip past the panel's deny patterns
@@ -5666,6 +5676,7 @@ def main(argv=None) -> int:
     except OSError as exc:
         print(f"server: cannot listen on 127.0.0.1:{a.port} ({exc.strerror or exc}); pass --port with a free port")
         return 2
+    app.paid.arrivals.watch()  # once this desk has its port: reviews on arrival, for the films the director switched on
     url = f"http://127.0.0.1:{app.port}/"
     print(f"BARSHEET DESK: {url}")
     print(f"  projects: {app.root}")

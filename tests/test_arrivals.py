@@ -1,0 +1,266 @@
+"""Review on arrival (arrivals.py, desk/arrival_runs.py): what the director adds to a film whose switch is on goes to Gemini
+by itself, once: E36. Stand-ins only: nothing is sent anywhere."""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from test_film_desk import desk  # noqa: F401  (a fixture)
+from test_film_desk_runs import TOOLS, until, runs, rw, touch  # noqa: F401
+from film_production import fp
+from test_find import NODE, page_code
+
+ANA = "FILE CHECK: ana_sheet.png: 1280x720\nFILE CHECK: hall.png: 1280x720\n"
+
+
+@pytest.fixture
+def w(rw, monkeypatch):  # noqa: F811
+    """The review desk with the real fp behind it; film f01 holds s01."""
+    monkeypatch.setenv("FILM_FP", str(Path(fp.__file__).resolve()))
+    for k in ("CLAUDECODE", "FILM_DESK_PRESS", "FILM_DESK_PANEL"):
+        monkeypatch.delenv(k, raising=False)
+
+    def do(*argv, by="director", code=0):
+        with monkeypatch.context() as m:
+            if by == "claude":
+                m.setenv("CLAUDECODE", "1")
+            assert (fp.main([argv[0], str(rw.p), *map(str, argv[1:])]) or 0) == code, argv
+
+    n = iter(range(2, 99))
+
+    def take(**k):
+        f = touch(rw.p / f"jobs/j_a/take_{(i := next(n))}.mp4", bytes([i]) * 200)
+        do("take", "j_a", "add", f, **k)
+        return f"take:j_a/{i}"
+
+    def look(rounds=1):
+        for _ in range(rounds):
+            rw.mgr.arrivals.look()
+            until(lambda: not (rw.p / "takes/runs/review.json").exists(), timeout=30)
+        rw.mgr.arrivals.look()
+        return rw.mgr.status("proj")["review"]["arrivals"]
+
+    rw.do, rw.take, rw.look = do, take, look
+    rw.on = lambda: do("film", "set", "f01", "--review-arrivals", "on")
+    rw.data = lambda: json.loads((rw.p / "production.json").read_text(encoding="utf-8"))
+    rw.items = lambda: [r["item"] for r in rw.data().get("reports") or []]
+    return rw
+
+
+def test_off_by_default_and_only_the_director_turns_it_on(w, capsys):
+    w.take()
+    assert w.look() is None and w.sent() == [] and "review_arrivals" not in w.data()["films"][0]
+    w.do("film", "set", "f01", "--review-arrivals", "on", by="claude", code=1)
+    w.do("film", "add", "--title", "B", "--review-arrivals", "on", code=1)
+    assert "only the director turns it on or off" in capsys.readouterr().err
+    assert len(w.data()["films"]) == 1 and w.look() is None
+
+
+def test_what_the_director_adds_goes_once_and_what_was_there_or_claude_adds_does_not(w):
+    old = w.take()
+    w.on()
+    assert w.look()["films"] == {"f01": {"waiting": [], "going": None, "left": []}}
+    new, _ = w.take(), w.take(by="claude")
+    st = w.look(3)
+    assert w.items() == [new] and len(w.sent()) == 1 and old not in w.items()
+    assert st == {"films": {"f01": {"waiting": [], "going": None, "left": []}}, "stopped": None, "tool": True}
+    w.on()  # pressed again: nothing starts over
+    w.look(2)
+    assert len(w.sent()) == 1
+    w.do("film", "set", "f01", "--review-arrivals", "off")
+    w.take()
+    assert w.look() is None and len(w.sent()) == 1
+    w.on()  # what came while it was off was not asked for
+    assert w.look()["films"]["f01"]["waiting"] == [] and len(w.sent()) == 1
+
+
+def test_pictures_of_a_scene_a_shot_and_the_library_arrive_and_a_guide_and_a_sheet_do_not(w):
+    w.on()
+    w.do("art", "s01", "stills", "add", touch(w.p / "stills/s01/v002/s01_01_a.png", b"n" * 50).parent)
+    w.do("art", "s01_01", "board", "add", touch(w.p / "boards/new.png", b"b" * 50))
+    w.do("ref", "add", touch(w.p / "refs/lamp.png", b"l" * 50), "--about", "a lamp", "--scene", "s01")
+    w.do("ref", "add", touch(w.p / "refs/other.png", b"o" * 50), "--about", "no film's")
+    w.do("art", "s01", "blockout", "add", touch(w.p / "blockout/s01/guide_v002.mp4", b"g" * 50))
+    w.do("cast", "set", "Ana", "--sheet", touch(w.p / "cast/ana2.png", b"a" * 50))
+    w.look(5)
+    assert sorted(w.items()) == ["library:r004", "rung:s01/stills", "shot:s01_01"]
+
+
+def test_what_is_ruled_replaced_or_put_back_before_its_turn_is_not_sent(w):
+    w.do("ref", "add", touch(w.p / "refs/lamp.png", b"l" * 50), "--about", "a lamp", "--scene", "s01")
+    n = w.data()["log"][-1]["n"]
+    w.on()
+    ruled = w.take()
+    w.do("take", "j_a", ruled.rpartition("/")[2], "reject")
+    w.do("art", "s01", "stills", "add", touch(w.p / "stills/s01/v002/s01_01_a.png", b"1" * 50).parent)
+    w.do("art", "s01", "stills", "add", touch(w.p / "stills/s01/v003/s01_01_a.png", b"2" * 50).parent)
+    w.do("revert", n)
+    w.do("revert", w.data()["log"][-1]["n"])  # the picture is back, by a revert: not an arrival
+    w.look(3)
+    [r] = w.data()["reports"]
+    assert (r["item"], r["of"]) == ("rung:s01/stills", "stills/s01/v003/s01_01_a.png")
+    assert w.data()["library"][-1]["path"] == "refs/lamp.png"
+
+
+def test_a_scene_moved_into_the_film_brings_nothing_that_was_in_it(w):
+    w.do("film", "add", "--title", "B")
+    w.do("film", "set", "f02", "--review-arrivals", "on")
+    w.take()
+    w.do("scene", "set", "s01", "--film", "f02")
+    assert w.look()["films"] == {"f02": {"waiting": [], "going": None, "left": []}}
+    new = w.take()
+    w.look(2)
+    assert w.items() == [new]
+
+
+@pytest.mark.parametrize("change", [
+    lambda f, log: f["review_arrivals"].update(world="elsewhere"),  # an opened archive, a copied folder
+    lambda f, log: log[-1].update(by="claude"), lambda f, log: log[-1].pop("changes"), lambda f, log: log[-1].update(n="x"),
+    lambda f, log: f.update(review_arrivals=True), lambda f, log: f.update(review_arrivals={"world": 3})])
+def test_a_switch_the_director_did_not_turn_on_here_is_off(w, change):
+    w.on()
+    d = w.data()
+    change(d["films"][0], d["log"])
+    (w.p / "production.json").write_text(json.dumps(d), encoding="utf-8")
+    w.take()
+    assert w.look() is None and w.sent() == []
+    L = fp.Ledger(str(w.p)).load()
+    assert fp.film_facts(L, "f01")["review_arrivals"] is None
+    time.sleep(1.1)  # a later press: its stamp is in whole seconds
+    w.on()  # the director's press makes it theirs, from now on
+    new = w.take()
+    w.look(2)
+    assert w.items() == [new]
+
+
+def test_reverting_off_does_not_turn_it_on(w):
+    w.on()
+    w.do("film", "set", "f01", "--review-arrivals", "off")
+    w.do("revert", w.data()["log"][-1]["n"])  # its words never said that anything would be uploaded
+    w.take()
+    assert w.look() is None and w.sent() == [] and fp.film_facts(fp.Ledger(str(w.p)).load(), "f01")["review_arrivals"] is None
+
+
+@pytest.mark.parametrize("mode, words", [("quota", "quota is used up"), ("signin", "sign"), ("credits-spent", "AI credits")])
+def test_a_stop_waits_for_go_on_and_then_sends_what_was_not_read(w, monkeypatch, mode, words):
+    w.on()
+    one, two = w.take(), w.take()
+    monkeypatch.setenv("STUB_MODE", mode)
+    st = w.look(3)
+    assert len(w.sent()) == 1 and words in st["stopped"] and st["films"]["f01"]["waiting"] == [one, two]
+    monkeypatch.setenv("STUB_MODE", "ok")
+    assert w.look() == st and len(w.sent()) == 1
+    assert w.mgr.arrivals.go_on("proj") == {"ok": True} and w.mgr.status("proj")["review"]["arrivals"]["stopped"] is None
+    w.look(3)
+    assert w.items() == [one, two] and len(w.sent()) == 3
+
+
+def test_a_failure_is_named_and_not_sent_again_and_two_in_a_row_stop_the_rest(w, monkeypatch):
+    w.on()
+    keys = [w.take() for _ in range(3)]
+    monkeypatch.setenv("STUB_MODE", "error")
+    st = w.look(4)
+    assert len(w.sent()) == 2 and st["stopped"] == runs.REVIEW_END["failed"]
+    assert [x["key"] for x in st["films"]["f01"]["left"]] == keys[:2] and st["films"]["f01"]["waiting"] == keys[2:]
+    monkeypatch.setenv("STUB_MODE", "ok")
+    w.mgr.arrivals.go_on("proj")
+    w.look(3)
+    assert w.items() == keys[2:] and len(w.sent()) == 3
+
+
+def test_it_stands_back_while_the_director_reviews_and_when_the_tool_is_not_here(w, monkeypatch, tmp_path):
+    w.on()
+    new = w.take()
+    q = w.mgr.review_prepare("proj", "take:j_a/1")  # the director reads what would go
+    st = w.look(2)
+    assert w.sent() == [] and st["films"]["f01"]["waiting"] == [new]
+    assert w.mgr.review_start("proj", q["quote"])["ok"]  # and their quote still holds
+    w.look(3)
+    assert w.items() == ["take:j_a/1", new]
+    w.mgr.reviewer_tool = str(tmp_path / "none.exe")
+    w.take()
+    st = w.look(2)
+    assert len(w.sent()) == 2 and st["tool"] is False and len(st["films"]["f01"]["waiting"]) == 1
+
+
+def test_a_desk_that_closed_on_a_review_neither_loses_nor_repeats_it(w, monkeypatch):
+    w.on()
+    key = w.take()
+    monkeypatch.setenv("STUB_SLEEP", "2")
+    w.mgr.arrivals.look()
+    until(lambda: w.sent() or w.mgr.status("proj")["review"]["busy"], timeout=20)
+    w.mgr._stop.set()  # this desk ends; the tool goes on
+    other = runs.RunManager(w.projects, None, TOOLS, reviewer_tool=str(w.agy))
+    other.arrivals.look()
+    assert other.status("proj")["review"]["arrivals"]["films"]["f01"]["going"] == key
+    until(lambda: w.items() and not (w.p / "takes/runs/review.json").exists(), timeout=40)
+    for _ in range(3):
+        other.arrivals.look()
+    st = other.status("proj")["review"]["arrivals"]
+    assert w.items() == [key] and len(w.sent()) == 1 and st["films"]["f01"] == {"waiting": [], "going": None, "left": []}
+    # one whose end nobody saw is named, never sent again
+    late = w.take()
+    rec = json.loads((w.p / "takes/runs/arrivals.json").read_text(encoding="utf-8"))
+    n = w.data()["log"][-1]["n"]
+    rec["going"] = {"id": f"{n}:{late}", "key": late, "path": w.data()["scenes"][0]["jobs"][0]["takes"][-1]["path"],
+                    "date": "2026-12-22T00:00:00Z", "run": "gone"}
+    (w.p / "takes/runs/arrivals.json").write_text(json.dumps(rec), encoding="utf-8")
+    for _ in range(3):
+        other.arrivals.look()
+    [left] = other.status("proj")["review"]["arrivals"]["films"]["f01"]["left"]
+    assert left["key"] == late and "not sent again" in left["said"] and len(w.sent()) == 1
+    other.shutdown()
+
+
+@pytest.mark.parametrize("text", ["", "[]", '{"tried": []}', '{"tried": {"a": 1}, "going": null, "stopped": null, "failures": 0}'])
+def test_a_record_that_cannot_be_read_sends_nothing(w, text):
+    w.on()
+    w.take()
+    touch(w.p / "takes/runs/arrivals.json", text)
+    w.look(2)
+    assert w.sent() == []
+
+
+def test_a_picture_the_review_does_not_read_is_named_not_mistaken_for_another(w):
+    w.on()
+    w.do("art", "s01_01", "paint", "add", touch(w.p / "boards/paint.png", b"p" * 50))  # its board stands before it
+    st = w.look(2)
+    assert w.sent() == [] and st["films"]["f01"]["left"] == [
+        {"key": "shot:s01_01", "said": "A review of this shot reads its board, not this picture."}]
+
+
+def test_the_desk_turns_it_on_and_goes_on_but_not_during_a_turn(desk, monkeypatch):  # noqa: F811
+    same = {"Sec-Fetch-Site": "same-origin"}
+    on = {"op": "film.set", "fid": "f01", "review_arrivals": True}
+    status, out, _ = desk.post("/api/projects/alpha/set", on, headers=same)
+    assert status == 200, out
+    film = lambda: desk.get("/api/projects/alpha")[1]["films"][0]  # noqa: E731
+    assert film()["review_arrivals"] and desk.get("/api/projects/alpha/run")[1]["review"]["arrivals"] is None  # no watch here
+    assert desk.post("/api/projects/alpha/review/go-on", {}, headers=same)[0] == 200
+    assert desk.post("/api/projects/alpha/review/go-on", {}, headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
+    monkeypatch.setattr(type(desk.app), "refuse_during_turn", lambda self: (_ for _ in ()).throw(server_error(desk)))
+    assert desk.post("/api/projects/alpha/set", {**on, "review_arrivals": False}, headers=same)[0] == 409
+    assert desk.post("/api/projects/alpha/review/go-on", {}, headers=same)[0] == 409
+    assert film()["review_arrivals"]
+
+
+def server_error(desk):  # noqa: F811
+    import test_film_desk as t
+    return t.server.HttpError(409, t.server.TURN_RUNNING)
+
+
+@NODE
+def test_the_films_page_says_what_waits_goes_and_was_not_read(tmp_path):
+    film = {"waiting": ["take:j/1"], "going": None, "left": []}
+    given = [None, {"films": {}}, {"films": {"f01": film}, "stopped": None, "tool": True},
+             {"films": {"f01": {**film, "waiting": []}}, "stopped": None, "tool": True},
+             {"films": {"f01": {**film, "going": "take:j/2"}}, "stopped": None, "tool": True},
+             {"films": {"f01": film}, "stopped": "The quota.", "tool": True}, {"films": {"f01": film}, "stopped": None, "tool": False}]
+    code = "const { arrivalWords } = await import('./js/arrivals.js'); out(DATA.map((x) => arrivalWords(x, 'f01').state));"
+    assert page_code(tmp_path, code, given) == [
+        *["The desk looks for new ones every few seconds."] * 2, "1 waits for a review.", "Nothing waits for a review.",
+        {"key": "take:j/2", "waits": "1 waits"}, "Stopped; 1 waits. The quota.",
+        "The Gemini tool is not on this PC, so nothing is sent; 1 waits."]

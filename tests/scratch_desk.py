@@ -177,6 +177,8 @@ def main() -> int:
     app = server.App(projects, a.port, claude_cmd=[sys.executable, str(fake_claude)], media_root=root,
                      runner_cmd=[sys.executable, str(tfd.FAKE_RUNNER)], platform_dir=plat, run_options=run_options)
     assert app.paid.runner == "test", app.paid.runner
+    assert app.paid.reviewer_kind() == "test", app.paid.reviewer_kind()
+    app.paid.arrivals.watch()
     httpd = server.make_server(app)
     print(f"scratch desk on http://127.0.0.1:{app.port}/ (pid {os.getpid()}), files in {root}", flush=True)
     print(f"projects: {alpha.name}, {h3demo.name}; runner {app.paid.runner}", flush=True)

@@ -81,6 +81,7 @@ def refused(cfg, tool, args) -> str:
     ["flag", "alpha", "set", "F001", "--state=ignored"],
     ["gate", "alpha", "previs", "pass"],
     ["film", "alpha", "set", "f01", "--budget", "50"],
+    ["film", "alpha", "set", "f01", "--review-arrivals", "on"], ["film", "alpha", "set", "f01", "--review-arrivals=off"],
     ["film", "alpha", "add", "--title", "More", "--budget="],
     ["gate", "alpha", "previs", "fail", "--evidence", "x"],
     ["gate", "alpha", "previs", "pending"],

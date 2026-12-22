@@ -48,6 +48,7 @@ import takes  # noqa: E402  (read only)
 import targets  # noqa: E402  (read only: a target's kind, paid or local)
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import arrival_runs  # noqa: E402
 import run_times  # noqa: E402
 
 log = logging.getLogger("film-desk.runs")
@@ -649,6 +650,7 @@ class RunManager:
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
         self.runner = self._runner_kind()
+        self.arrivals = arrival_runs.Arrivals(self, sys.modules[__name__])  # looks and sends nothing until its watch() is started
 
     def _runner_kind(self) -> str:
         if not self.runner_cmd:
@@ -714,7 +716,8 @@ class RunManager:
             voice = self._snapshot(self._tool_runs["voice"].get(pdir.name))
         fetch = {"fetch_time": self.time_said("fetch", FETCHED)} if unfinished else {}
         return {"runner": self.runner, "run": run, "busy": busy, "unfinished": unfinished, **fetch,
-                "local": {"run": local, "busy": slot}, "review": {"run": review, "busy": review_busy},
+                "local": {"run": local, "busy": slot}, "review": {"run": review, "busy": review_busy,
+                                                                              "arrivals": self.arrivals.said(pdir.name)},
                 "voice": {"run": voice, "busy": voice_busy}}
 
     def health(self) -> dict:
@@ -1972,7 +1975,9 @@ class RunManager:
                 run = self._launch_tool(pdir, m, "h3_run.py", [str(q["dir"]), *self._local_args(), "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
-    def _review_prepare(self, project: str, key, file, brief) -> dict:
+    def _review_prepare(self, project: str, key, file, brief, quotes: dict | None = None) -> dict:
+        """quotes: where the quote is kept, the director's by default; a review on arrival has its own."""
+        quotes = self._review_quotes if quotes is None else quotes
         pdir = self._gate_tool(project, REVIEW_IN_PANEL)
         if not isinstance(key, str) or len(key) > 160 or re.search(r"[\x00-\x1f\x7f]", key):
             raise RunError(409, "that is not an item the desk can send for review")
@@ -1985,7 +1990,7 @@ class RunManager:
             raise RunError(400, f"the brief is one of {', '.join(BRIEF_KINDS)}")
         with self._op:
             with self._guard:
-                self._review_quotes.pop(pdir.name, None)
+                quotes.pop(pdir.name, None)
             self._reconcile()
             if read_marker(review_marker_path(pdir)) is not None:
                 raise RunError(409, REVIEW_BUSY)
@@ -2035,21 +2040,22 @@ class RunManager:
         q = {"id": secrets.token_urlsafe(24), "key": key, "args": [*args, f"--expect={expect}"], "size": size,
              "expires": time.monotonic() + REVIEW_QUOTE_S}
         with self._guard:
-            self._review_quotes[pdir.name] = q
+            quotes[pdir.name] = q
         return {"quote": q["id"], "expires_s": REVIEW_QUOTE_S, "key": key, "brief": brief_text, "brief_kind": brief,
                 "files": files, "not_sent": not_sent, "total_bytes": sum(f["bytes"] for f in files),
                 "total_size": total, "time": self.time_said("review", size, self.reviewer_kind()),
                 **writes_fields(pdir, told, "report")}
 
-    def _review_start(self, project: str, quote) -> dict:
+    def _review_start(self, project: str, quote, quotes: dict | None = None) -> dict:
+        quotes = self._review_quotes if quotes is None else quotes
         pdir = self._gate_tool(project, REVIEW_IN_PANEL)
         key, gone = pdir.name, "that is not a live review quote: prepare the review again"
         with self._op:
-            q = self._tool_quote(self._review_quotes, key, quote, gone)
+            q = self._tool_quote(quotes, key, quote, gone)
             self._reconcile()
             if read_marker(review_marker_path(pdir)) is not None:
                 raise RunError(409, REVIEW_BUSY)
-            self._use_quote(self._review_quotes, key, q, gone)
+            self._use_quote(quotes, key, q, gone)
             m = self._tool_marker(pdir, "review", key=q["key"], size=q["size"])
             self._reserve_slot(pdir, m, REVIEW_BUSY)
             run = self._launch_tool(pdir, m, "review_run.py", [*q["args"], "--go"])

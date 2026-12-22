@@ -201,6 +201,8 @@ def director_act(a) -> str | None:
         return "marking a flag addressed or ignored"
     if a.cmd == "report" and a.op == "add" and a.flags:
         return "filing a review's facts as flags"
+    if a.cmd == "film" and a.review_arrivals is not None:
+        return "turning a film's review on arrival on or off"
     if a.cmd == "revert":
         return f"reverting change {a.n}"  # fp's panel refusal words
     if a.cmd == "archive":
