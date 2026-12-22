@@ -2,8 +2,8 @@
 // tools), the head (the slim strip of the film on every step but Film, which draws its own), the Claude dock and the
 // refresh poll. Views live in ./views/ and follow one shape: export default { mount(el, ctx), update?(ctx), unmount?() }.
 //
-// Addresses: #/ the worlds; #/platform; #/p/<world> the world page; #/p/<world>/f enters the world (its only film's
-// strip, else the world page); #/p/<world>/f/<film>[/<step>[/<item>...]] a film's step (no step: its strip; a strip
+// Addresses: #/ the worlds; #/platform; #/health; #/p/<world> the world page; #/p/<world>/f enters the world (its only
+// film's strip, else the world page); #/p/<world>/f/<film>[/<step>[/<item>...]] a film's step (no step: its strip; a strip
 // selection is film/<job:jid | scene:sid>). The older addresses (text, refs, story, takes, timeline, editor, film)
 // are sent on to their new homes.
 
@@ -15,6 +15,7 @@ import board, { newProject } from "./views/board.js";
 import film from "./views/film.js";
 import world, { openFilmAdd } from "./views/world.js";
 import platform from "./views/platform.js";
+import health from "./views/health.js";
 import idea from "./views/idea.js";
 import script from "./views/script.js";
 import storyboard from "./views/storyboard.js";
@@ -54,7 +55,7 @@ const state = {
   project: null, // the open world's folder name
   film: null, // the open film's id; null on the world page
   data: null, // the last GET /api/projects/<p>[?film=] answer
-  tab: "", // a key of PAGES, "world", "platform" or "board"
+  tab: "", // a key of PAGES, "world", "platform", "health" or "board"
   params: [],
   view: null, // the mounted view module
   focus: null,
@@ -79,6 +80,7 @@ function hashParts() {
 function parseHash() {
   const parts = hashParts();
   if (parts[0] === "platform") return { project: null, film: null, tab: "platform", params: [] };
+  if (parts[0] === "health") return { project: null, film: null, tab: "health", params: [] };
   if (parts[0] !== "p" || !parts[1]) return { project: null, film: null, tab: "board", params: [] };
   const project = parts[1];
   if (parts.length === 2) return { project, film: null, tab: "world", params: [] };
@@ -164,6 +166,7 @@ function ctx() {
     refreshProject,
     refreshAll,
     refreshProjects,
+    refreshHealth,
     setFocus,
     askClaude,
     discuss,
@@ -210,6 +213,7 @@ async function refreshThreads() {
 
 function moduleOf(r) {
   if (r.tab === "platform") return platform;
+  if (r.tab === "health") return health;
   if (r.tab === "board") return board;
   if (r.tab === "world") return world;
   return PAGES[r.tab].view;
@@ -355,6 +359,12 @@ async function refreshProjects() {
   state.projects = await api.projects();
   renderTop();
   return state.projects;
+}
+
+/** Read again what each tool is wired to, so the top bar says what the Health page says. */
+async function refreshHealth() {
+  state.health = await api.health();
+  renderTop();
 }
 
 /** Refetch the open world (or film) and redraw the shell around the view. Views call this after any write. */
@@ -516,7 +526,7 @@ function topMenu(label, ariaLabel, items, { title = "" } = {}) {
 function worldMenu() {
   const list = (state.projects && state.projects.projects) || [];
   const d = state.project ? state.data : null;
-  const label = state.project ? worldTitle() : state.tab === "platform" ? "Platform" : "All worlds";
+  const label = state.project ? worldTitle() : state.tab === "platform" ? "Platform" : state.tab === "health" ? "Health" : "All worlds";
   return topMenu(label, `${label}: choose a world`, (close) => [
     ...list.map((p) => h("a", { class: `top-menu-item${p.name === state.project ? " on" : ""}`, href: `#/p/${encodeURIComponent(p.name)}/f`, title: p.format_line || p.name, on: { click: close } },
       h("span", {}, p.title || p.name, p.waiting ? h("span", { class: "wait" }, `  ${p.waiting} ${p.waiting === 1 ? "waits" : "wait"}`) : null),
@@ -602,6 +612,7 @@ function renderTop() {
       d ? h("span", { class: "top-spend", title: unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced` : "" },
         h("b", {}, fmt.money(spent)), ff ? " spent on this film" : " spent in this world") : null,
       toolLines(),
+      h("a", { class: "top-platform", href: "#/health", title: "What each tool is wired to, what answers, what a key is missing for", attrs: state.tab === "health" ? { "aria-current": "page" } : {} }, "Health"),
       h("a", { class: "top-platform", href: "#/platform", attrs: state.tab === "platform" ? { "aria-current": "page" } : {} }, "Platform"),
       dockToggle));
 }

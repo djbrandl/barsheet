@@ -5,13 +5,13 @@ A local browser app over the film pipeline. An agent fills in the world's data m
 ## Start
 
 - The director: `start.bat` in the platform's folder (any Python 3.11 or later; local rendering needs `comfy_home` set in `barsheet.local.json`). It opens `http://127.0.0.1:8770/`; closing its window stops the desk, never a run that is going.
-- A Claude session: the preview named `barsheet` in `.claude/launch.json`. It runs with the live tools: never press a check or a start there.
+- A Claude session: the preview named `barsheet` in `.claude/launch.json`. It runs with the live tools: never press a check or a start there. Opening Health is safe there: it makes one bare connection per internet service, with no key, no request and no charge.
 - To exercise runs: `python tests/scratch_desk.py --port <n>`. It serves these page files over a throwaway world with two films, wired to stand-in tools; nothing real can be started from it, and it never touches `projects/` or the platform inbox.
-- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
+- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
 
 ## Pages
 
-A **world** is one project folder and one ledger: cast, places, look, locks, library, song, learnings, money. A **film** is one script inside it: idea, script, scenes, shots, takes, cut. The top bar holds the world menu, the film menu ("All films", "New film"), the steps, the spend and what each tool is wired to. A slim strip of the film stays under it on every step.
+A **world** is one project folder and one ledger: cast, places, look, locks, library, song, learnings, money. A **film** is one script inside it: idea, script, scenes, shots, takes, cut. The top bar holds the world menu, the film menu ("All films", "New film"), the steps, the spend, what each tool is wired to, and the links to Health and Platform. A slim strip of the film stays under it on every step.
 
 The steps are the navigation, in the order a film is usually made. The order is a recommendation, never a wall: any step opens at any time, and a draft runs on whatever exists. Each step shows its state for this film (done, current, none yet, or how many things wait on the director). The current step is the step of the film's next work, the same one with the same number in the film menu, on the world page and in the sentence above the strip; an open verdict is always the next work, so a take to judge puts the film at Pick while an earlier step is still open. When scenes stand at different steps the film is at the step of the first scene, in order, with work left, and an earlier step where another scene still has work carries no mark. The world's song sets no film's step: while it waits it is listed under the world's title and in each film's "Waiting on you".
 
@@ -27,8 +27,9 @@ The steps are the navigation, in the order a film is usually made. The order is 
 | Pick | the takes of the film's jobs: watch, the Gemini review, approve or reject | verdicts; on a rejection, what was wrong |
 | Cut | one scene's cut on a time axis with sound; the film's finish gate | sounds, notes, a voice run, the finish gate |
 | Platform | the platform inbox, the capability list, the rules | a ruling on each learning |
+| Health | one row per tool (Claude Code, the paid routes, ComfyUI, the Gemini reviewer, ElevenLabs, ffmpeg, Blender): live, stand-in or not set up; whether it answers; whether its key is in place; what cannot run now and why | none; "Check again" looks again |
 
-Addresses are `#/p/<world>/f/<film>/<step>[/<item>]`; `#/p/<world>` is the world page. Addresses from before the reshape land on their new page.
+Addresses are `#/p/<world>/f/<film>/<step>[/<item>]`; `#/p/<world>` is the world page; `#/platform` and `#/health` belong to no world. Addresses from before the reshape land on their new page.
 
 Colour means one thing each: filled amber waits on the director; a hollow amber ring is worth a look (out of date, an open flag); cyan is the machine running; red is refused, failed or over a limit. Approved work carries no colour. The ground is neutral grey because takes are judged on it.
 
@@ -83,13 +84,15 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 - **The director's click is the director's word.** Verdicts, caps, labels and what changed are never prefilled or written as a side effect.
 - **It never judges.** No quality words: facts, and the verdicts the director gave. Review of pictures and video is Gemini's report, shown as facts.
 - **This machine only.** It binds 127.0.0.1, checks the Host header, takes writes only from its own page, serves media only from inside the workspace, never `_archive/`.
+- **Health looks, it never runs.** A key is looked for by name, never opened. A service on the internet gets one connection opened and closed: no key, no request, no charge. ComfyUI is asked for its queue. Claude Code, the reviewer, ffmpeg and Blender are looked for on this PC and not started, so whether a login or a key is accepted shows only when it is used.
 - **Never raw error text.** A failure is one plain sentence; the log has the rest.
 
 ## Changing it
 
 - Server: `scripts/film_production/desk/server.py`, stdlib only. Reads import `fp`, `takes`, `beats_check`; every write is a subprocess call. A read for one film takes `?film=<id>`. How a turn is launched and what it may touch is `claude_command`; the turn's tools are `scripts/film_production/desk/fp_mcp.py`. Change either only with its tests, the probe and an adversarial review.
 - Runs: `scripts/film_production/desk/runs.py`, the only code that starts a tool with `--go`. Same rule.
-- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`); `forms.js` holds every form; `runs.js` the run section; `claude.js` the conversation. The page never decides whether a job can run or by which route: the server says.
+- Health: `scripts/film_production/desk/tool_health.py`. A new tool gets a row there; the paid routes' key names and addresses are copied from the runner and a test holds them together.
+- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`); `forms.js` holds every form; `runs.js` the run section; `claude.js` the conversation. The page never decides whether a job can run or by which route: the server says.
 - A new ledger field: the command in `fp.py`, the field operation in the server, the form, then the forms audit.
 - After a change: run the tests, then use the page that changed on the scratch desk.
 

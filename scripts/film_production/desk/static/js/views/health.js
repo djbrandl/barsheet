@@ -1,0 +1,82 @@
+// barsheet: the Health page (#/health), outside any world. One row per tool: what it is for, what it is wired to,
+// whether it answers, whether its key is there, and what cannot run now. The server looks (desk/tool_health.py); this
+// page only shows it. It looks once when opened and again on "Check again", never by itself.
+
+import { api } from "../api.js";
+import { h, clear, fmt, button, errorText, spinner } from "../ui.js";
+
+const WIRED = { live: "live", test: "stand-in", none: "not set up" }; // the top bar's words
+const COLUMNS = ["Tool", "Wired to", "Reachable", "Key"];
+
+let live = null; // {el, ctx, seq}
+
+function fact(label, x) {
+  return h("td", { attrs: { "data-label": label } },
+    h("div", { class: x && x.state === "no" ? "hp-no" : "" }, x ? x.label : "not known"),
+    x && x.note ? h("div", { class: "small faint" }, x.note) : null);
+}
+
+function toolRows(t) {
+  const blocked = Array.isArray(t.blocked) ? t.blocked : [];
+  return h("tbody", {},
+    h("tr", {},
+      h("th", { attrs: { scope: "row" } }, t.name, t.use ? h("div", { class: "small faint" }, t.use) : null),
+      h("td", { attrs: { "data-label": COLUMNS[1] } }, WIRED[t.wired] || "not known"),
+      fact(COLUMNS[2], t.reach),
+      fact(COLUMNS[3], t.key)),
+    blocked.map((b) => h("tr", { class: "hp-blocked" }, h("td", { attrs: { colspan: "4" } }, h("b", {}, `Cannot run now: ${b.work}. `), b.why.join(" ")))));
+}
+
+/** All clear only when every tool was looked at: what was not tried or not checked is counted beside it. */
+function headline(tools) {
+  const n = tools.filter((t) => t.blocked && t.blocked.length).length;
+  const unknown = tools.filter((t) => !t.wired).length;
+  const untried = tools.filter((t) => t.wired && t.reach && t.reach.state === "untried").length;
+  const looked = tools.length - unknown - untried;
+  const parts = [n ? `${n} of ${tools.length} tools have something that cannot run now.`
+    : looked === tools.length ? "Nothing found that stops a tool from running."
+      : `Nothing found in the way of ${looked} of ${tools.length} tools.`];
+  if (untried) parts.push(`${untried} not tried.`);
+  if (unknown) parts.push(`${unknown} could not be checked.`);
+  return parts.join(" ");
+}
+
+async function look(L) {
+  const mine = ++L.seq;
+  clear(L.el).appendChild(h("div", { class: "muted" }, spinner(), " Looking at each tool..."));
+  let d;
+  try {
+    [d] = await Promise.all([api.healthTools(), L.ctx.refreshHealth()]);
+  } catch (e) {
+    if (live !== L || mine !== L.seq) return;
+    clear(L.el).appendChild(h("div", { class: "col" },
+      h("div", { class: "banner red" }, errorText(e)),
+      h("div", {}, button("Check again", { kind: "small", onClick: () => look(L) }))));
+    return;
+  }
+  if (live !== L || mine !== L.seq) return;
+  const tools = Array.isArray(d.tools) ? d.tools : [];
+  clear(L.el).appendChild(h("div", { class: "pf" },
+    h("div", { class: "row wrap pf-top" },
+      h("h1", { class: "section-title" }, headline(tools)),
+      h("span", { class: "spacer" }),
+      h("span", { class: "small faint" }, `checked ${fmt.datetime(new Date().toISOString())}`),
+      button("Check again", { kind: "small", onClick: () => look(L) })),
+    h("table", { class: "hp" },
+      h("thead", {}, h("tr", {}, COLUMNS.map((c) => h("th", { attrs: { scope: "col" } }, c)))),
+      tools.map(toolRows)),
+    h("p", { class: "small muted" }, "A service on the internet is tried by opening a connection and closing it: no key, no request, no charge. A key is looked for by name and never opened, so a key in place can still be refused.")));
+}
+
+export default {
+  async mount(el, ctx) {
+    live = { el, ctx, seq: 0 };
+    await look(live);
+  },
+  update(ctx) {
+    if (live) live.ctx = ctx;
+  },
+  unmount() {
+    live = null;
+  },
+};

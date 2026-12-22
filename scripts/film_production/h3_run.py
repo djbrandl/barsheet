@@ -29,6 +29,7 @@ package); 2 ledger missing or corrupt; 3 refused (nothing was started); 4 the re
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -62,7 +63,7 @@ def comfy_state(url: str) -> dict:
             q = json.loads(r.read().decode("utf-8"))
         return {"reachable": True, "running": len(q.get("queue_running") or []),
                 "pending": len(q.get("queue_pending") or [])}
-    except (urllib.error.URLError, OSError, ValueError, AttributeError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, AttributeError):  # or not HTTP at all
         return {"reachable": False, "running": 0, "pending": 0}
 
 

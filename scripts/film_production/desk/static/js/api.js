@@ -54,6 +54,8 @@ export const api = {
   post: (path, body) => request("POST", path, body ?? {}),
 
   health: () => request("GET", "/api/health"),
+  /** Every tool looked at now: {tools: [{id, name, use, wired, reach, key, blocked: [{work, why}]}]}. */
+  healthTools: () => request("GET", "/api/health/tools"),
   projects: () => request("GET", "/api/projects"),
   createProject: (body) => request("POST", "/api/projects", body),
   /** The world, or with `film` that film's scenes, waiting and next step. */

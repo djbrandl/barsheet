@@ -1,0 +1,276 @@
+"""The desk's health page (GET /api/health/tools): each tool, what it is wired to, whether it answers, whether its key is
+there, and what cannot run now.
+
+Nothing here starts a tool, opens a key file or sends a request that could cost anything. A key is
+looked for by name only. A service on the internet gets one bare connection, opened and closed: no key, no request. ComfyUI is asked for
+its queue (GET /queue, h3_run's own read). Claude Code, the Gemini reviewer, ffmpeg and Blender are looked for on this PC
+and never run, so a sign-in is not something this can tell. What each tool is wired to is RunManager's own answer, the
+one the top bar shows.
+"""
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import logging
+import os
+import shutil
+import socket
+import sys
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FP_DIR = HERE.parent
+ROOT = FP_DIR.parents[1]
+if str(FP_DIR) not in sys.path:
+    sys.path.insert(0, str(FP_DIR))
+
+log = logging.getLogger("film-desk.health")
+
+TOOLS_DIR = ROOT / "pipelines" / "film" / "tools"
+STAGE_OPEN = ROOT / "scripts" / "blender" / "stage_open.py"
+CONNECT_S = 5  # one bare connection, its name lookup and every address of the host together
+COMFY_S = 6  # ComfyUI's queue, the same way
+WAIT_S = 9  # every check together: longer than either, so a slow network never costs a row its other facts
+# The paid routes as pipelines/film/tools/seedance_http.py has them (its ROUTES and addresses; a test holds the two
+# together). The runner is never imported here.
+PAID = (
+    {"id": "fal", "route": "fal-seedance", "name": "fal", "use": "Paid Seedance takes", "work": "a paid Seedance take",
+     "env": "FAL_KEY", "key": TOOLS_DIR / "fal_token.txt", "host": "queue.fal.run"},
+    {"id": "replicate", "route": "replicate", "name": "Replicate", "use": "Only a job that names this paid route",
+     "work": "a job that names the Replicate route", "env": "REPLICATE_API_TOKEN",
+     "key": ROOT / "custom_nodes" / "comfyui_replicate_video" / "replicate_token.txt", "host": "api.replicate.com"},
+    {"id": "wavespeed", "route": "wavespeed", "name": "WaveSpeed", "use": "Only a job that names this paid route",
+     "work": "a job that names the WaveSpeed route", "env": "WAVESPEED_API_KEY",
+     "key": TOOLS_DIR / "wavespeed_token.txt", "host": "api.wavespeed.ai"},
+)
+
+
+# --------------------------------------------------------------------------- small facts
+def within(seconds: float, fn, default):
+    """fn's answer, or default when it fails or takes longer: a name lookup has no limit of its own, and a socket's
+    limit counts anew for each address of a host."""
+    out = []
+
+    def run():
+        try:
+            out.append(fn())
+        except Exception:
+            log.exception("a reachability check failed")
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    return out[0] if out else default
+
+
+def touch_address(host: str, port: int) -> bool:
+    """One connection, opened and closed; nothing is sent."""
+    try:
+        with socket.create_connection((host, port), timeout=CONNECT_S):
+            return True
+    except (OSError, UnicodeError):
+        return False
+
+
+def connects(host: str, port: int = 443) -> bool:
+    return within(CONNECT_S, lambda: touch_address(host, port), False)
+
+
+def short(path) -> str:
+    """A file as the page may name it: inside this folder its path from here, elsewhere its name alone."""
+    p = Path(path)
+    return p.relative_to(ROOT).as_posix() if p.is_relative_to(ROOT) else p.name
+
+
+def found(program) -> bool:
+    return bool(program) and (Path(program).is_file() or shutil.which(str(program)) is not None)
+
+
+def is_script(program) -> bool:
+    """A .py where a program is expected is a tests' stand-in (reviewer_kind's rule)."""
+    return str(program).lower().endswith(".py")
+
+
+def said(state: str, label: str, note: str = "") -> dict:
+    return {"state": state, "label": label, "note": note}
+
+
+def answer(ok: bool, where: str) -> dict:
+    return said("yes", "yes", where) if ok else said("no", "no", where)
+
+
+def here(ok: bool, note: str = "") -> dict:
+    """A program on this PC: installed or not. Never "yes": the service behind it was not asked."""
+    return said("yes", "installed on this PC", note) if ok else said("no", "not installed on this PC", note)
+
+
+NO_KEY = said("none", "none needed")
+STAND_IN_KEY = said("none", "not checked", "a stand-in")
+
+
+def key_fact(there: bool, note: str) -> dict:
+    return said("yes", "in place", "looked for, not opened") if there else said("no", "missing", note)
+
+
+def key_reason(there: bool) -> str | None:
+    """Why a key stops the work; the key's own column says which key."""
+    return None if there else "Its key is missing."
+
+
+def stops(work: str, *why) -> list[dict]:
+    """[{work, why}] when there is a reason this work cannot run now, else []."""
+    why = [w for w in why if w]
+    return [{"work": work, "why": why}] if why else []
+
+
+def row(id, name, use, wired, reach, key=NO_KEY, blocked=()) -> dict:
+    """blocked: what cannot run now, from stops(). A stand-in's key is never looked at, whatever the tool."""
+    return {"id": id, "name": name, "use": use, "wired": wired, "reach": reach,
+            "key": STAND_IN_KEY if wired == "test" else key, "blocked": list(blocked)}
+
+
+# --------------------------------------------------------------------------- the tools
+def claude_code(app) -> dict:
+    cmd = app.claude_cmd
+    ok = bool(cmd) and found(cmd[0])
+    wired = "none" if not cmd else "test" if any(is_script(c) for c in cmd) else "live"
+    reach = here(ok, "whether it is signed in shows at the next message" if ok and wired == "live" else "")
+    why = None if ok else "The Claude Code program was not found on this PC."
+    if app.claude_batch:
+        reach = said("no", "installed, but not usable", app.claude_batch)
+        why = (f"It is installed as {app.claude_batch}, a batch file, and the desk cannot pass a message through one "
+               f"safely. Install the claude executable.")
+    return row("claude", "Claude Code", "The conversation on every page", wired, reach,
+               blocked=stops("any message to Claude", why))
+
+
+def paid_route(app, r: dict) -> dict:
+    wired = app.paid.runner
+    if wired == "test":
+        return row(r["id"], r["name"], r["use"], wired, said("untried", "not tried", "the stand-in sends nothing"))
+    # the runner reads the variable first, then the file
+    there = bool(os.environ.get(r["env"], "").strip()) or r["key"].is_file()
+    runner = ("The paid runner is not set up on this desk." if wired == "none"
+              # the runner is started with this same Python
+              else "The Python that runs the desk has no requests package."
+              if importlib.util.find_spec("requests") is None else None)
+    ok = connects(r["host"])
+    return row(r["id"], r["name"], r["use"], wired, answer(ok, r["host"]),
+               key_fact(there, f"{short(r['key'])}, or the variable {r['env']}"),
+               stops(r["work"], runner, key_reason(there), None if ok else f"{r['host']} does not answer."))
+
+
+def comfyui(app) -> dict:
+    h3 = importlib.import_module("h3_run")
+    paid = app.paid
+    home = h3.fp.comfy_home()  # read again now, as the render's own process will
+    url = paid.comfy or os.environ.get("COMFY_URL") or h3.DEFAULT_COMFY
+    studio = paid.h3_studio or os.environ.get("FILM_H3_STUDIO") or home / h3.targets.H3_STUDIO
+    chain = paid.longtake or os.environ.get("FILM_LONGTAKE") or home / h3.targets.LT_RUNNER
+
+    def gone(p):
+        return None if found(p) else (f"{Path(p).name} was not found (comfy_home in {h3.fp.LOCAL_CONFIG} names the "
+                                      f"ComfyUI workspace).")
+
+    st = within(COMFY_S, lambda: h3.comfy_state(url), {"reachable": False})
+    ok = st["reachable"]
+    away = None if ok else f"ComfyUI does not answer at {url}. Start ComfyUI."
+    if gone(studio) or gone(chain):  # a single take renders through h3_studio, a chain through the long-take runner
+        blocked = stops("a single H3 render", gone(studio), away) + stops("a chained H3 render", gone(chain), away)
+    else:
+        blocked = stops("a local H3 render", away)
+    return row("comfyui", "ComfyUI", "Local H3 renders on this PC's GPU", paid.local_kind(),
+               answer(ok, f"{url}, {st['running']} running, {st['pending']} waiting" if ok else url), blocked=blocked)
+
+
+def gemini(app) -> dict:
+    wired = app.paid.reviewer_kind()
+    ok = wired != "none"
+    return row("gemini", "Gemini reviewer", "Reviews of pictures and video", wired,
+               here(ok, "Google is not asked; whether it is signed in shows only when a review runs"
+                    if wired == "live" else ""),
+               said("none", "none needed", "it uses the plan's login"),
+               stops("a review with Gemini", None if ok else "The agy program was not found on this PC."))
+
+
+def elevenlabs(app) -> dict:
+    vr = importlib.import_module("voice_run")
+    wired = app.paid.voice_kind()
+    path = app.paid._voice_key_path()
+    there = path.is_file()
+    try:
+        u = urllib.parse.urlsplit(vr.check_api(app.paid.voice_api or os.environ.get("FILM_ELEVENLABS_URL")
+                                               or vr.DEFAULT_API))
+    except vr.Refused:
+        reach = answer(False, "the address set for it is not ElevenLabs' own")
+        away = "The address set for it is not ElevenLabs' own, and the voice run refuses it."
+    else:
+        ok = connects(u.hostname, u.port or (443 if u.scheme == "https" else 80))
+        reach = answer(ok, u.hostname)
+        away = None if ok else f"{u.hostname} does not answer."
+    return row("elevenlabs", "ElevenLabs", "Spoken lines", wired, reach, key_fact(there, short(path)),
+               stops("speaking a scene's lines", key_reason(there), away))
+
+
+def ffmpeg(app) -> dict:
+    """Each use by the program it calls: a paid take and the blockout scripts call plain ffmpeg and ffprobe from the
+    PATH; only a review takes the ones FILM_FFMPEG and FILM_FFPROBE name (review_run.py)."""
+    names = ("ffmpeg", "ffprobe")
+    lost = {n: None if shutil.which(n) else f"{n} is not on this PC's PATH." for n in names}
+    given = {n: os.environ.get(f"FILM_{n.upper()}") for n in names}
+    review = {n: lost[n] if not p else None if found(p) else f"The {n} set for reviews was not found."
+              for n, p in given.items()}
+    ok = not any(lost.values())
+    own = [n for n, p in given.items() if p]
+    note = "" if not own else "reviews use a stand-in" if any(is_script(given[n]) for n in own) else \
+        f"reviews use their own {' and '.join(own)}"
+    return row("ffmpeg", "ffmpeg and ffprobe", "Measuring clips, smaller copies for review, guide clips",
+               "live" if ok else "none", here(ok, note), blocked=[
+                   *(stops("a paid take", lost["ffprobe"]) if app.paid.runner == "live" else ()),
+                   *stops("a review of a file too large to send as it is", review["ffmpeg"]),
+                   *stops("the check that a review read its file", review["ffprobe"]),
+                   *stops("a pre-vis or a blockout", *lost.values())])
+
+
+def blender(app) -> dict:
+    spec = importlib.util.spec_from_file_location("stage_open", STAGE_OPEN)
+    stage = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stage)  # plain constants and functions: outside Blender nothing runs on import
+    ok = Path(stage.BLENDER).is_file()
+    return row("blender", "Blender", "Pre-vis and blockouts, started from a Claude session, not from the desk",
+               "live" if ok else "none", here(ok), blocked=stops(
+                   "a pre-vis or a blockout", None if ok else "Blender 5.2 was not found in its usual folder on this PC."))
+
+
+def checks(app) -> list[tuple[str, str, object]]:
+    return [("claude", "Claude Code", lambda: claude_code(app)),
+            *((r["id"], r["name"], lambda r=r: paid_route(app, r)) for r in PAID),
+            ("comfyui", "ComfyUI", lambda: comfyui(app)), ("gemini", "Gemini reviewer", lambda: gemini(app)),
+            ("elevenlabs", "ElevenLabs", lambda: elevenlabs(app)),
+            ("ffmpeg", "ffmpeg and ffprobe", lambda: ffmpeg(app)), ("blender", "Blender", lambda: blender(app))]
+
+
+def tools(app) -> dict:
+    """{tools: [row, ...]} in a fixed order, every check at once. A check that fails or never answers is a row that says
+    so (wired and key null: not known); the reason is in the desk's log."""
+    todo = checks(app)
+    done: dict[str, dict] = {}
+
+    def run(id, fn):
+        try:
+            done[id] = fn()
+        except Exception:
+            log.exception("the health check of %s failed", id)
+
+    threads = [threading.Thread(target=run, args=(id, fn), daemon=True) for id, _, fn in todo]
+    for t in threads:
+        t.start()
+    end = time.monotonic() + WAIT_S
+    for t in threads:
+        t.join(max(0.0, end - time.monotonic()))
+    return {"tools": [done.get(id) or row(id, name, "", None, said("untried", "not known",
+                                                                   "the check did not finish"), None)
+                      for id, name, _ in todo]}

@@ -14,6 +14,8 @@ GET  /                              the page            GET /static/<path>      
 GET  /media/<p>/<rel>               a media file in the project (image, video, audio; byte ranges)
 GET  /media-root/<rel>              a media file under the workspace root (never _archive or a dot folder)
 GET  /api/health                    {ok, app, claude: {found}, rates_date, caps, models, runner: live|test|none}
+GET  /api/health/tools              {tools: [{id, name, use, wired: live|test|none, reach, key, blocked: [{work, why}]}]}:
+                                    looked at now (desk/tool_health.py)
 GET  /api/projects                  {projects: [...], others: [...]}
 POST /api/projects                  {name, title, aspect?, fps?, length?}            -> fp init
 GET  /api/projects/<p>              the project: next step, waiting items, scenes with ladders and jobs, cast, log, its
@@ -160,6 +162,7 @@ import learnings as platform_learnings  # noqa: E402  (constants and the inbox's
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import runs as film_runs  # noqa: E402  (the only code that may start a paid run)
+import tool_health  # noqa: E402  (looks only: starts nothing, opens no key)
 
 log = logging.getLogger("film-desk")
 
@@ -1421,11 +1424,13 @@ class App:
         if claude_cmd is None:
             found = shutil.which("claude")
             claude_cmd = [found] if found else []
+        self.claude_batch = None  # the batch file Claude Code is installed as, when that is why the panel is off
         if claude_cmd and Path(claude_cmd[0]).suffix.lower() in (".cmd", ".bat"):
             # a batch file runs under cmd.exe, which re-reads the command line (& | % ") and so cannot carry the
             # prompt, the documents in it or the JSON options safely; an .exe gets its argv back exactly as sent
             log.warning("the Claude panel is off: %s is a batch file; install the claude executable",
                         Path(claude_cmd[0]).name)
+            self.claude_batch = Path(claude_cmd[0]).name
             claude_cmd = []
         self.claude_cmd = list(claude_cmd)
         self.runs: dict[str, ClaudeRun] = {}
@@ -4655,6 +4660,8 @@ def make_handler(app: App):
                                         "rates_date": takes.RATES_DATE,
                                         "caps": {"takes": takes.CAP_TAKES, "note_at": takes.NOTE_AT_TAKES},
                                         "models": MODELS, "runner": app.paid.runner, **app.paid.health()})
+            if path == "/api/health/tools":
+                return self._json(200, tool_health.tools(app))
             if path == "/api/projects":
                 return self._json(200, app.projects())
             if path == "/api/price":

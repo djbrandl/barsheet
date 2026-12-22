@@ -48,6 +48,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | A form for every field; flags, learnings, lines, the package, the platform inbox | built, unproven | 2026-12-21. |
 | The conversation leading: change cards, the screen following, routines by name, a button handed over for each run | built, unproven | 2026-12-21. Routine files: `pipelines/film/routines/CONTEXT.md`. |
 | Review of ramifications on save | built, unproven | 2026-12-21. |
+| Health page: each tool live, stand-in or not set up; whether it answers; whether its key is in place; what cannot run now | built, unproven | 2026-12-21. Read on stand-ins only; no provider's address has been tried yet. It cannot tell whether a key or a login is accepted. |
 | A conversation turn kept to project edits: no commands, no run, no verdict, no ruling, no grade change, no locking | built, unproven | 2026-12-21: a turn has no way to run a command, only project file edits and three fixed tools. A probe with the real Claude tool saw six attempts refused. Rebuilt after an adversarial review got past the first guard (a list of blocked commands). |
 | Speaking to the agent, or hearing it | not built | |
 

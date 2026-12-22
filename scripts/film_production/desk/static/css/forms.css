@@ -78,6 +78,24 @@
 .ln-text { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ln-why { margin: 4px 0 0; padding-left: 16px; }
 .pf-top { align-items: center; gap: 10px; margin-bottom: 10px; }
+
+/* the Health page: a row per tool, and under it what cannot run */
+.hp { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+.hp th, .hp td { text-align: left; vertical-align: top; padding: 10px 16px 10px 0; font-weight: 400; overflow-wrap: anywhere; }
+.hp thead th { font-size: 12px; color: var(--muted); padding: 4px 16px 6px 0; }
+.hp tbody { border-top: 1px solid var(--line-soft); }
+.hp tbody th { width: 34%; font-weight: 600; }
+.hp tbody th .small { font-weight: 400; }
+.hp .hp-no { font-weight: 600; }
+.hp .hp-blocked td { padding-top: 0; color: var(--muted); }
+.hp .hp-blocked b { color: var(--text); font-weight: 600; }
+@media (max-width: 700px) {
+  .hp thead { display: none; }
+  .hp tr, .hp tbody th, .hp td { display: block; width: auto; padding: 2px 0; }
+  .hp tbody { display: block; padding: 10px 0; }
+  .hp td[data-label]::before { content: attr(data-label) ": "; font-size: 12px; color: var(--faint); }
+  .hp td[data-label] > div:first-child { display: inline; }
+}
 .btn[aria-disabled="true"] { opacity: .55; cursor: progress; }
 
 /* the run panel: prepare, confirm, running, end (runs.js) */
