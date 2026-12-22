@@ -1890,6 +1890,16 @@ def test_the_check_facts_read_says_what_the_paid_check_would_send_and_runs_nothi
     assert run_desk.get("/api/projects/alpha/takes/check-facts")[0] in (400, 409)
 
 
+def test_a_damaged_line_of_the_take_log_closes_no_page_and_is_named(desk):
+    log_add(desk.alpha, "--job", "j_a", "--label", "action", "--seconds", 5, "--usd", 1)
+    with open(desk.alpha / "takes/log.jsonl", "a", encoding="utf-8") as fh:
+        fh.write("{broken\n")
+    for sub in ("", "/model", "/takes", "/timeline", "/assets", "/job?id=j_a", "/spend"):
+        assert desk.get(f"/api/projects/alpha{sub}")[0] == 200, sub
+    rows = desk.get("/api/projects/alpha/spend")[1]["outside"]
+    assert [(r["job"], r["usd"]) for r in rows if r["state"] == "unread"] == [("the take log", None)]
+
+
 def test_a_providers_reply_kept_on_a_take_never_reaches_the_page(desk):
     marker = "PROVIDER-REPLY-MARKER-7f3a"
     led = desk.ledger()

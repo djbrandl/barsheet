@@ -1654,11 +1654,10 @@ class App:
         """The scenes a read lists: the film's in order, or the world's."""
         return fp.film_scenes(L.data, film) if film else fp.scenes_in_order(L.data)
 
-    def read_log(self, base: Path) -> list[dict]:
-        try:
-            return [hide_provider_reply(e) for e in takes.read_log(base)]
-        except takes.UserError as exc:
-            raise HttpError(409, self.scrub(str(exc), base.name))
+    @staticmethod
+    def read_log(base: Path) -> list[dict]:
+        """The lines of the take log that read. A page is shown without the others; the Spend page names them (money.outside)."""
+        return [hide_provider_reply(e) for e in money_.read_log(base).entries]
 
     def rev(self, name: str) -> str:
         base = self.proj_dir(name)
@@ -4394,11 +4393,9 @@ class App:
                   f"{plural(len(sl['versions']), 'version')}") if cur else "no prompt yet",
                  f"guide {self.path_of(name, base, inputs.get('video'))}" if inputs.get("video") else "",
                  f"input images {q(inputs.get('images'))}, audio {q(inputs.get('audio'))}" if inputs else ""]
-        try:
-            cap = takes.cap_record(self.read_log(base), jb["id"])
-            lines.append(f"cap {float(cap['usd']):.2f} USD" if cap else "no cap recorded")
-        except HttpError:
-            lines.append("the take log could not be read")
+        cap = takes.cap_record(self.read_log(base), jb["id"])
+        lines.append("the take log could not be read" if money_.read_log(base).bad else
+                     f"cap {float(cap['usd']):.2f} USD" if cap else "no cap recorded")
         lines.append("takes " + ", ".join(f"{q(t.get('n'))} {q(t.get('verdict'))}"
                                           + (f" {float(t['usd']):.2f} USD" if positive_number(t.get("usd")) else "")
                                           for t in jb["takes"]) if jb["takes"] else "no takes")
