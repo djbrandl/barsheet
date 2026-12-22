@@ -51,7 +51,8 @@ FAL_GUIDE_FACTOR = 0.6
 DEFAULT_MODEL = "seedance-2.5"
 NOTE_AT_TAKES = 5
 CAP_TAKES = 7
-LOG_ROUTE = {"fal-seedance": "fal", "replicate": "replicate"}  # job.json's route -> the log's; no other has rates on file
+# job.json's route -> the log's. No other has rates on file: the runner's "replicate" makes Kling, not the Seedance above
+LOG_ROUTE = {"fal-seedance": "fal"}
 DRAFT_RES = "480p"  # what a job.json that names no resolution asks for
 TEXT_FIELDS = ("changed", "win", "fail", "verdict")
 LIST_FIELDS = ("facts", "flags", "assets")

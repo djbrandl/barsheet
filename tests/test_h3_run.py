@@ -5,6 +5,7 @@ The real h3_studio is never run, port 8000 is never touched, nothing is sent any
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import threading
@@ -254,6 +255,16 @@ def test_go_renders_registers_and_logs(env, capsys):
     assert "start:" in text and "seed 7" in text and "registered (pending)" in text
     assert t[0]["request_id"] in text
     assert env.comfy.other == []  # h3_run itself only reads /queue
+
+
+def test_a_take_remembers_the_package_its_run_was_started_with(env, capsys):
+    pkg = env.jdir / "package.json"
+    started, other = pkg.read_bytes(), {**json.loads(pkg.read_text(encoding="utf-8")), "duration_s": 6}
+    touch(env.stub, STUB + f"open({str(pkg)!r}, 'w').write({json.dumps(other)!r})\n")  # written again while it renders
+    code, out = run(env, "--go", capsys=capsys)
+    assert code == 0 and json.loads(pkg.read_text(encoding="utf-8"))["duration_s"] == 6, out
+    made = takes(env)[0]["made_with"]
+    assert (made["package_sha1"], made["duration_s"]) == (hashlib.sha1(started).hexdigest(), 5)
 
 
 def test_two_runs_never_share_a_log_or_a_take(env, capsys):

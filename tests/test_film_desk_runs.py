@@ -1545,6 +1545,57 @@ def test_a_paid_take_the_desk_registers_is_the_model_it_was_sent_to(desk, monkey
     assert [t["target"] for t in job_takes(desk.alpha)] == ["seedance"]
 
 
+@pytest.mark.parametrize("how", ["runner", "desk", "disk", "another desk"])
+def test_a_take_fetched_after_the_job_changed_is_made_with_what_was_sent(desk, monkeypatch, how):
+    first = fp.file_sha1(desk.alpha / "jobs/j_a/prompt.txt")
+    rid = fail_a_take(desk, monkeypatch)
+    touch(desk.alpha / "jobs/j_a/prompt.txt", "A window opens.\n")
+    job_json(desk.alpha / "jobs/j_a", duration=6, route="replicate")
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "ok" if how == "runner" else "noledger")
+    if how == "disk":
+        touch(desk.alpha / "jobs/j_a/take_1.mp4", b"video")
+    mgr = runs.RunManager(desk.projects, [sys.executable, str(FAKE)], TOOLS) if how == "another desk" else desk.mgr
+    mgr.resume("alpha", "j_a", rid)
+    assert wait_done(mgr)["state"] == "done"
+    mgr.shutdown()
+    [take] = job_takes(desk.alpha)
+    made = take["made_with"]
+    assert take["target"] == "seedance"
+    assert (made["prompt"], made["duration_s"], made["sent"]) == ({"v": "v1", "sha1": first}, 5, "hand")
+    assert made["guide_sha1"] == fp.file_sha1(desk.alpha / "jobs/j_a/clip.mp4") and made["refs"] == []
+
+
+@pytest.mark.parametrize("change", ["price", "clip", "prompt"])
+def test_a_job_written_again_just_after_the_press_is_not_sent_at_the_old_price(desk, monkeypatch, change):
+    q, jd, real = ready(desk.mgr), desk.alpha / "jobs/j_a", desk.mgr._popen
+    write = {"price": lambda: job_json(jd, price=4.54, duration=8), "clip": lambda: touch(jd / "clip.mp4", b"other"),
+             "prompt": lambda: touch(jd / "prompt.txt", "A window opens.\n")}[change]
+    monkeypatch.setattr(desk.mgr, "_popen", lambda *a: (write(), real(*a))[1])  # before the runner has read a file
+    assert desk.mgr.start("alpha", q["id"], q["usd"], "test", None)["ok"]
+    run = wait_done(desk.mgr)
+    assert run["state"] == "failed" and any("NOT SENT: the job changed after its price was confirmed" in x for x in run["lines"])
+    assert not list(jd.glob("take_*")) and job_takes(desk.alpha) == [] and not desk.mgr.status("alpha")["unfinished"]
+
+
+def test_a_job_changed_while_it_is_checked_gets_no_quote(desk, monkeypatch):
+    real = runs.run_times.add
+    monkeypatch.setattr(runs.run_times, "add", lambda *a: (touch(desk.alpha / "jobs/j_a/clip.mp4", b"other"), real(*a))[1])
+    assert "changed while it was checked" in refused(409, desk.mgr.prepare, "alpha", "j_a").message
+
+
+def test_a_take_sent_over_a_route_of_klings_is_never_called_seedance(desk, monkeypatch):
+    job_json(desk.alpha / "jobs/j_a", route="replicate")
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "noledger")
+    q = ready(desk.mgr)
+    assert desk.mgr.start("alpha", q["id"], q["usd"], "test", None)["ok"] and wait_done(desk.mgr)["state"] == "done"
+    assert [t["target"] for t in job_takes(desk.alpha)] == ["kling"] and log_entries(desk.alpha) == []
+    said = [x["text"] for x in fp.affected(fp.Ledger(str(desk.alpha)).load()) if x["kind"] == "stale-take"]
+    assert said == ["take 1 of j_a was made with Kling 4.0; the job is aimed at Seedance 2.5 (fal, paid) now"]
+    job_json(desk.alpha / "jobs/j_a", route="replicate", price=None)
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "nobill")
+    assert desk.mgr.prepare("alpha", "j_a")["stage"] == "price"  # Seedance's rates are not its price
+
+
 def test_a_local_draft_shows_its_notices_and_a_failing_final_is_refused(lw):
     q = lw.mgr.local_prepare("alpha", "j1")
     assert q["sends"]["job"] == "j1" and q["sends"]["grade"] == "draft" and "draft" in q["gate_line"]

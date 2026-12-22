@@ -1264,6 +1264,7 @@ class RunManager:
 
         cmd = [*self.runner_cmd, str(j["dir"])]
         ups = self._uploads(j)
+        hashes = self._hashes(j)
         began = time.monotonic()
         try:
             r = subprocess.run(cmd, capture_output=True, timeout=DRY_TIMEOUT_S, cwd=str(ROOT),
@@ -1296,10 +1297,13 @@ class RunManager:
         if code != 0:
             return {"ok": False, "stage": "cap", "lines": check_lines}
 
+        now = self._job(pdir, job)
+        if now["spec"] != j["spec"] or self._hashes(now) != hashes:  # else the price is of one job and the run of another
+            raise RunError(409, "the job changed while it was checked: prepare again")
         first = not self._has_take(j)
         q = {"id": secrets.token_urlsafe(24), "project": pdir.name, "job": j["jb"]["id"], "usd": usd,
              "usd_source": source, "take": max(j["ledger_max"], j["file_max"]) + 1, "seconds": j["seconds"],
-             "res": j["res"], "guide": j["guide"], "first_take": first, "hashes": self._hashes(j),
+             "res": j["res"], "guide": j["guide"], "first_take": first, "hashes": hashes,
              "ledger_max": j["ledger_max"], "file_max": j["file_max"],
              "expires": time.monotonic() + self.quote_ttl_s}
         with self._op:
@@ -1374,7 +1378,8 @@ class RunManager:
                 if code != 0:
                     raise RunError(409, "the cap check refuses this take now", lines)
                 m = self._new_marker(j, "paid", j["runner_max"] + 1, q["take"], q["usd"], label, changed)
-                run = self._launch(pdir, m, ["--go"])
+                # the runner reads the files itself, a moment from now: it sends these, at this price, or nothing
+                run = self._launch(pdir, m, ["--go", "--confirmed=" + json.dumps({"usd": q["usd"], "files": q["hashes"]})])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
     # ------------------------------------------------------------------ resume
@@ -1747,8 +1752,9 @@ class RunManager:
                     args.append(f"--usd={est:g}")
                 if pid:
                     args.append(f"--request-id={pid}")
-                if m.get("route") in LOG_ROUTE:  # what the run was started with, whatever the job is aimed at by now
-                    args.append("--target=seedance")
+                made = fp.route_model(rec.get("route") or m.get("route"))
+                if made:  # by the route it was sent over, whatever the job names or is aimed at by now
+                    args.append(f"--target={made}")
                 c, text = self._tool("fp.py", args)
                 said = Cleaner(pdir).text(text)
                 take = self._new_take(pdir, jid, set(m.get("before") or []), mp4, pid)

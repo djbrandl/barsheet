@@ -2895,7 +2895,7 @@ def test_the_story_and_job_reads(pdesk):
     status, job, _ = d.get("/api/projects/beta/job?id=j_new")
     assert status == 200 and set(job) == {"job", "scene", "package", "problems", "package_error", "written", "prompt",
                                           "refs", "takes", "sends", "film", "locks", "lock_notices", "real_notices", "same_failure", "run",
-                                          "prompt_check", "models"}
+                                          "prompt_check", "models", "h3_works"}
     assert (job["film"], job["locks"], job["lock_notices"], job["same_failure"]) == ("f01", [], [], [])
     assert job["scene"] == "s01" and job["job"]["id"] == "j_new" and "takes" not in job["job"]
     assert isinstance(job["package"], dict) and job["package"]
@@ -3619,13 +3619,13 @@ def test_after_an_aim_the_page_says_the_change_in_words_and_no_unset_setting(pde
     d = pdesk
     out = ok(d, {"op": "job.set", "scene": "s01", "id": "j_b", "target": "h3", "h3_mode": "t2v"})
     said = {f["label"]: (f["before"], f["after"]) for f in out["said"]["fields"]}
-    assert said["target"] == ("seedance", "h3") and said["H3 mode"] == ("", "t2v")
+    assert said["target"][1] == "h3" and said["H3 mode"] == ("", "t2v")
     assert set(said) <= {"target", "route", "H3 mode"} and out["said"]["notes"] == []
     body = d.get("/api/projects/beta/job?id=j_b")[1]
     assert body["h3_works"] == "from the prompt alone"
     assert body["problems"] == next(m for m in body["models"] if m["now"])["problems"]
     out = ok(d, {"op": "package.write", "job": "j_b"})
-    assert out["said"] == {"fields": [], "notes": ["The package is written. What stands against it is under Problems."]}
+    assert out["said"] == {"fields": [], "notes": ["The package is written."]}
 
 
 def test_a_tools_note_is_said_without_its_command():

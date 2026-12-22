@@ -5,6 +5,7 @@
     python pipelines/film/tools/seedance_http.py <job folder> --resume <id>      # no new charge: poll and download an existing request
     add --route fal-seedance|fal-kling|wavespeed|replicate   # override the job's route; a job with no route is refused
     add --lint-override "<reason>"                           # --go on a Seedance route whose prompt fails the lint
+    add --confirmed '{"usd": 2.84, "files": {...}}'          # --go sends only these files (sha1) at this price: the desk's
 
 Every route has the same shape: pre-flight -> upload -> submit once -> save the id to take_N.json -> poll ->
 download -> ffprobe -> register the take in the project ledger (production.json above the job folder; the job id is
@@ -27,8 +28,10 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -67,11 +70,40 @@ def fps(rate):
 
 
 def load(job_dir):
-    job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
+    """(job.json, its inputs, the prompt, the media, the sha1 of the job.json and the prompt as read): each file is read
+    once, so what is checked is what is sent."""
+    raw = (job_dir / "job.json").read_bytes()
+    job = json.loads(raw.decode("utf-8"))
     inp = job["inputs"]
-    prompt = (job_dir / inp["prompt_file"]).read_text(encoding="utf-8").strip()
+    words = (job_dir / inp["prompt_file"]).read_bytes()
+    prompt = words.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
     media = {k: [(job_dir / p).resolve() for p in inp.get(f"reference_{k}s", [])] for k in KINDS}
-    return job, inp, prompt, media
+    return job, inp, prompt, media, {"job.json": hashlib.sha1(raw).hexdigest(), "prompt": hashlib.sha1(words).hexdigest()}
+
+
+def private_copy(media, folder, read):
+    """The media copied into `folder`: (the same lists of the copies, copy -> original, `read` with each copy's sha1).
+    What is checked, priced and uploaded is the copy, whatever is written to the job meanwhile."""
+    copies, origin, read = {k: [] for k in KINDS}, {}, dict(read)
+    for k in KINDS:
+        for i, p in enumerate(media[k], 1):
+            dst = Path(folder) / f"{k}_{i}" / p.name
+            if p.is_file():
+                dst.parent.mkdir()
+                shutil.copyfile(p, dst)
+                read[f"{k} {i}"] = hashlib.sha1(dst.read_bytes()).hexdigest()
+            copies[k].append(dst)
+            origin[dst] = p
+    return copies, origin, read
+
+
+def confirmed_text(text):
+    """--confirmed: {"usd": the price that was confirmed, "files": {name as in `read`: sha1}}."""
+    try:
+        c = json.loads(text)
+        return {"cents": round(float(c["usd"]) * 100), "files": dict(c["files"])}
+    except (ValueError, TypeError, KeyError, OverflowError):
+        raise argparse.ArgumentTypeError("not a confirmed price and its files")
 
 
 def read_key(env, path):
@@ -93,8 +125,24 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def cached_upload(route, path, job_dir, do_upload):
-    """Reuse an upload of the same bytes on the same route while the host still keeps it."""
+def check_files(said, read):
+    """Ends the run, before anything is uploaded, when the files read are not the confirmed ones. said None: a run from
+    the terminal, with nothing confirmed beside it."""
+    other = said and sorted(k for k in {*read, *said["files"]} if read.get(k) != said["files"].get(k))
+    if other:
+        sys.exit(f"NOT SENT: the job changed after its price was confirmed ({', '.join(other)}). Nothing was uploaded or "
+                 f"billed. Prepare the take again.")
+
+
+def check_price(said, usd):
+    if said and (usd is None or round(usd * 100) != said["cents"]):
+        sys.exit(f"NOT SENT: this take costs {'an unknown price' if usd is None else f'${usd:.2f}'} and "
+                 f"${said['cents'] / 100:.2f} was confirmed. Nothing was uploaded or billed. Prepare the take again.")
+
+
+def cached_upload(route, path, job_dir, do_upload, original=None):
+    """Reuse an upload of the same bytes on the same route while the host still keeps it. original: where `path`, a copy,
+    came from."""
     if route.cache_days <= 0:
         url = do_upload()
         print(f"  uploaded {path.name} -> {url}")
@@ -106,7 +154,7 @@ def cached_upload(route, path, job_dir, do_upload):
     if hit and time.time() - hit["uploaded_epoch"] < route.cache_days * 86400:
         return hit["url"]
     url = do_upload()
-    cache[digest] = {"file": os.path.relpath(path, job_dir).replace("\\", "/"), "size": path.stat().st_size,
+    cache[digest] = {"file": os.path.relpath(original or path, job_dir).replace("\\", "/"), "size": path.stat().st_size,
                      "url": url, "uploaded_epoch": time.time(),
                      "uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     cache_file.write_text(json.dumps(cache, indent=2), encoding="utf-8")
@@ -185,14 +233,14 @@ def write_record(path, rec):
 
 # ---------------------------------------------------------------- pre-flight (shared, route-parameterised)
 
-def preflight(route, job, inp, prompt, media, job_dir):
-    """Print the job and every check for this route; return (problems, ctx)."""
+def preflight(route, job, inp, prompt, media, job_dir, origin=None):
+    """Print the job and every check for this route; return (problems, ctx). origin: copy -> the job's own file."""
     checks, warns = [], []
 
     def check(label, ok, detail=""):
         checks.append((label, ok, detail))
 
-    rel = lambda p: os.path.relpath(p, job_dir).replace("\\", "/")
+    rel = lambda p: os.path.relpath((origin or {}).get(p, p), job_dir).replace("\\", "/")
     images, videos = media["image"], media["video"]
     audios = media["audio"] if route.audio else []
     keep = bool(inp.get("keep_original_sound", False)) if route.keep_sound else None
@@ -357,7 +405,67 @@ def preflight(route, job, inp, prompt, media, job_dir):
 
 # ---------------------------------------------------------------- run (shared)
 
-def run(route, job_dir, args, job, inp, prompt, media):
+def send(route, job_dir, args, job, inp, prompt, media, read, rq, s, key):
+    """Everything up to the one paid submission: (N, the record take_N.json holds). Refuses before any upload when the
+    files or the price are not the ones that were confirmed."""
+    package = job_dir / "package.json"
+    package = package.read_bytes() if package.is_file() else None  # it only names what is sent (fp.sent_facts)
+    with tempfile.TemporaryDirectory(prefix="barsheet_send_") as folder:
+        own, (media, origin, read) = media, private_copy(media, folder, read)
+        check_files(args.confirmed, read)
+        problems, ctx = preflight(route, job, inp, prompt, media, job_dir, origin)
+        gate_ok, gate_line = ledger_gate(job_dir, own["video"])
+        print("  " + gate_line)
+        if not gate_ok:  # the ladder's gate: no take before the approved blockout's clip; nothing uploaded or billed
+            problems.append(gate_line)
+        if problems:
+            sys.exit("NOT READY:\n  " + "\n  ".join(problems))
+        check_price(args.confirmed, ctx["usd"])
+        lint_override = (args.lint_override or "").strip() or None
+        if not ctx["lint_ok"] and not lint_override:  # the lint is the stage gate; refuse before any upload or charge
+            sys.exit("LINT FAILED: the prompt does not pass the seedance-prompt-writing lint (failure lines above). "
+                     "--go is refused; nothing was uploaded or billed. Fix the prompt, or pass "
+                     "--lint-override \"<reason>\" (a non-empty reason, written into take_N.json).")
+        prompt_lint = None if ctx["lint"] is None else {
+            "ok": ctx["lint"]["ok"], "override": None if ctx["lint"]["ok"] else lint_override,
+            "failures": ctx["lint"]["failures"]}
+        kept = sent_record(job_dir, job, inp, own, read, package)
+        urls = {str(p): cached_upload(route, p, job_dir, lambda p=p: route.upload(rq, s, key, p), origin[p])
+                for k in route.body_kinds for p in ctx[f"{k}s"]}
+        prep = route.prepare(rq, s, key, ctx, job_dir) if route.prepare else {}  # e.g. fal's voice id
+        body = route.build(ctx, inp, urls, job, prep)
+        q = route.quote(rq, s, key, body, ctx)
+        if q:
+            print("  " + q)
+        n = next_take(job_dir)
+        extra = route.submit(rq, s, key, body, job)  # exactly once; exits on any doubt, never retries
+        pid = extra["prediction_id"]
+        write_record(job_dir / f"take_{n}.json", {"route": route.name, **extra, "sent": kept,  # the id first, before anything else
+                                                   **({"prompt_lint": prompt_lint} if prompt_lint else {})})
+        print(f"  request {pid} submitted -> take_{n}.json (resume with --resume {pid})")
+        rec = {"route": route.name, **extra, "sent": kept, "inputs": {k: v for k, v in body.items() if k != "prompt"},
+               "local_files": {os.path.relpath(origin[Path(k)], job_dir).replace("\\", "/"): v for k, v in urls.items()},
+               "prompt_file": inp["prompt_file"], "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+               "sent_prompt_sha256": hashlib.sha256(ctx["text"].encode("utf-8")).hexdigest(),
+               "prompt_words": len(ctx["text"].split()), "prompt_chars": len(ctx["text"]),
+               "price_estimate_usd": ctx["usd"], "quote": q, **({"prepared": prep} if prep else {}),
+               **({"prompt_lint": prompt_lint} if prompt_lint else {})}
+        write_record(job_dir / f"take_{n}.json", rec)
+        return n, rec
+
+
+def sent_record(job_dir, job, inp, own, read, package):
+    """What take_N.json keeps of what is sent (fp.sent_record), for whoever registers the take; None: no ledger tool."""
+    try:
+        files = {"prompt": [((job_dir / inp["prompt_file"]).resolve(), read["prompt"])],
+                 **{k: [(p, read.get(f"{k} {i}")) for i, p in enumerate(own[k], 1)] for k in KINDS}}
+        return load_fp().sent_record(job_dir, job, files, package)
+    except Exception as e:
+        print(f"  ledger: {type(e).__name__}: what is sent could not be kept for the take's record")
+        return None
+
+
+def run(route, job_dir, args, job, inp, prompt, media, read):
     import requests
     key, _ = read_key(route.key_env, route.key_file)
     if not key:
@@ -367,42 +475,7 @@ def run(route, job_dir, args, job, inp, prompt, media):
         n, rec = take_for(job_dir, args.resume)
         rec = rec if rec and route.can_poll(rec) else {**(rec or {}), **route.rec_for_id(args.resume, job)}
     else:
-        problems, ctx = preflight(route, job, inp, prompt, media, job_dir)
-        gate_ok, gate_line = ledger_gate(job_dir, ctx["videos"])
-        print("  " + gate_line)
-        if not gate_ok:  # the ladder's gate: no take before the approved blockout's clip; nothing uploaded or billed
-            problems.append(gate_line)
-        if problems:
-            sys.exit("NOT READY:\n  " + "\n  ".join(problems))
-        lint_override = (args.lint_override or "").strip() or None
-        if not ctx["lint_ok"] and not lint_override:  # the lint is the stage gate; refuse before any upload or charge
-            sys.exit("LINT FAILED: the prompt does not pass the seedance-prompt-writing lint (failure lines above). "
-                     "--go is refused; nothing was uploaded or billed. Fix the prompt, or pass "
-                     "--lint-override \"<reason>\" (a non-empty reason, written into take_N.json).")
-        prompt_lint = None if ctx["lint"] is None else {
-            "ok": ctx["lint"]["ok"], "override": None if ctx["lint"]["ok"] else lint_override,
-            "failures": ctx["lint"]["failures"]}
-        urls = {str(p): cached_upload(route, p, job_dir, lambda p=p: route.upload(requests, s, key, p))
-                for k in route.body_kinds for p in ctx[f"{k}s"]}
-        prep = route.prepare(requests, s, key, ctx, job_dir) if route.prepare else {}  # e.g. fal's voice id
-        body = route.build(ctx, inp, urls, job, prep)
-        q = route.quote(requests, s, key, body, ctx)
-        if q:
-            print("  " + q)
-        n = next_take(job_dir)
-        extra = route.submit(requests, s, key, body, job)  # exactly once; exits on any doubt, never retries
-        pid = extra["prediction_id"]
-        write_record(job_dir / f"take_{n}.json", {"route": route.name, **extra,  # the id first, before anything else
-                                                   **({"prompt_lint": prompt_lint} if prompt_lint else {})})
-        print(f"  request {pid} submitted -> take_{n}.json (resume with --resume {pid})")
-        rec = {"route": route.name, **extra, "inputs": {k: v for k, v in body.items() if k != "prompt"},
-               "local_files": {os.path.relpath(k, job_dir).replace("\\", "/"): v for k, v in urls.items()},
-               "prompt_file": inp["prompt_file"], "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
-               "sent_prompt_sha256": hashlib.sha256(ctx["text"].encode("utf-8")).hexdigest(),
-               "prompt_words": len(ctx["text"].split()), "prompt_chars": len(ctx["text"]),
-               "price_estimate_usd": ctx["usd"], "quote": q, **({"prepared": prep} if prep else {}),
-               **({"prompt_lint": prompt_lint} if prompt_lint else {})}
-        write_record(job_dir / f"take_{n}.json", rec)
+        n, rec = send(route, job_dir, args, job, inp, prompt, media, read, requests, s, key)
 
     pid = rec["prediction_id"]
     t0, last, backoff = time.time(), 0.0, 2
@@ -945,20 +1018,22 @@ def main():
     ap.add_argument("--route", choices=sorted(ROUTES), help="override the job's route")
     ap.add_argument("--lint-override", metavar="REASON",
                     help="with --go: run although the prompt lint failed; the reason is written into take_N.json")
+    ap.add_argument("--confirmed", metavar="JSON", type=confirmed_text,
+                    help="with --go: the price that was confirmed and the sha1 of each file; anything else is not sent")
     args = ap.parse_args()
     if args.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing
         sys.exit("refused: a paid run cannot be started from the desk's Claude panel. The director starts it.")
     job_dir = Path(args.job).resolve() if Path(args.job).is_absolute() else (Path.cwd() / args.job).resolve()
     if not (job_dir / "job.json").exists():
         job_dir = (ROOT / args.job).resolve()
-    job, inp, prompt, media = load(job_dir)
+    job, inp, prompt, media, read = load(job_dir)
     name = args.route or job.get("route")
     if name not in ROUTES:
         sys.exit(f'NOT READY: job.json names {"no route" if not name else "an unknown route " + repr(name)}; set "route" '
                  f'("fal-seedance" for Seedance 2.5) or pass --route. Known: {", ".join(sorted(ROUTES))}')
     route = ROUTES[name]
     if args.go or args.resume:
-        run(route, job_dir, args, job, inp, prompt, media)
+        run(route, job_dir, args, job, inp, prompt, media, read)
         return
     problems, ctx = preflight(route, job, inp, prompt, media, job_dir)
     gate_ok, gate_line = ledger_gate(job_dir, ctx["videos"])

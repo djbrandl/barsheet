@@ -181,7 +181,12 @@ each kind means is in `ledger-commands.md`. Neither blocks anything.
 
 ## Runner writes
 The runners (`pipelines/film/tools/seedance_http.py` fal, `seedance_comfy.py` Replicate) call `fp.record_take` after
-a `--go` or `--resume`; the take gets the job's grade and target and its `made_with` snapshot:
+a `--go` or `--resume`; the take gets the job's grade, the model of the route it was sent over and its `made_with` snapshot:
+- `seedance_http.py` writes what it sends into `take_N.json` (`sent`), beside the request id. Whoever registers the take
+  (the runner, the desk, `fp take add`), whenever, reads that; the job may have changed since. Without that record (a
+  run of `seedance_comfy.py`, a video added by hand) a paid take's `made_with` is `null`, and as a draft it stays one;
+- `--go --confirmed '{"usd", "files"}'` (the desk always passes it) sends those files at that price or nothing. What is
+  checked, priced and uploaded is a private copy taken at the start;
 - the project is the folder above the job folder that holds `production.json`; the job id is the job folder's name;
 - a downloaded take is registered as `take_N.mp4`, pending, `usd` = the run's price estimate, `request_id` = the
   provider's request id (fal) or the ComfyUI prompt id (the node holds the Replicate prediction), a `claude` note with

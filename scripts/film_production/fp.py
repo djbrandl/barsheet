@@ -550,6 +550,16 @@ def route_target(route) -> str | None:
     return next((t for t in ("h3", "seedance") if t in r), None)
 
 
+# what each route of the paid runner makes (pipelines/film/tools/seedance_http.py ROUTES; a test holds the two together)
+ROUTE_MODELS = {"fal-seedance": "seedance", "fal-kling": "kling", "fal": "kling", "wavespeed": "kling", "replicate": "kling"}
+OTHER_MODELS = {"kling": "Kling 4.0"}  # made takes, and is no target: a job is never aimed at it
+
+
+def route_model(route) -> str | None:
+    """The model that makes a take sent over `route`: the runner's own routes first, else the model the route names."""
+    return ROUTE_MODELS.get(str(route or "").lower()) or route_target(route)
+
+
 def job_model(job: dict) -> str | None:
     """The video model a job is aimed at: its target, else the one its route names."""
     return job.get("target") or route_target(job.get("route"))
@@ -4101,13 +4111,13 @@ def _grade_job(L: Ledger, a, sc: dict, job: dict):
     # promoted with the job (a later draft grade keeps them), but only a take made with what the job sends now as a
     # final: its made_with snapshot against the compile, the comparison fp affected makes
     try:
-        now_ = package_facts(load_targets().compile(L, sc, job)[0])
+        now_ = sends_now(L, job, load_targets().compile(L, sc, job)[0])
     except Exception:  # targets.py missing or its compile failed: nothing to compare with, so nothing is promoted
         now_ = None
     drafts, kept = [], []
     for t in (t for t in job["takes"] if not take_counts(t)):
         mw = t.get("made_with")
-        why = ("it has no record of what it was made with" if not mw else
+        why = ("it has no record of what it was made with" if not mw or (now_ and not comparable(mw, now_)) else
                "the job's package could not be compiled to compare it with" if now_ is None else
                next((text for text, _ in take_drift(t, now_, job, "it")), None))
         (kept if why else drafts).append((t, why))
@@ -4130,14 +4140,21 @@ def _grade_job(L: Ledger, a, sc: dict, job: dict):
 def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None, verdict="pending",
              note=None, t=None, target=None, package: bytes | None = None) -> tuple[dict, list[dict]]:
     """Append take N+1 with its file facts; a decided verdict supersedes as in decide(). target: the model that made it
-    (None: the job's now); package: the package.json its run was started with (None: the one there now).
-    Returns (take, superseded)."""
+    (None: its run's record says it, else the job's now); package: the package.json a run on this PC was started with
+    (None: the one there now). A paid take is made with what its run's record says was sent, and with nothing known when
+    there is none: the job may have changed since. Returns (take, superseded)."""
     sha, size, _ = facts(f)
     n = max((x.get("n", 0) for x in job["takes"]), default=0) + 1
-    target = target or job.get("target")
+    rec = run_record(L, job, f, request_id)
+    target = target or (route_model(rec.get("route")) if rec.get("prediction_id") else None) or job.get("target")
+    local = package is not None or target == "h3"
+    then, mw = (None, made_with(L, job, target, package)) if local else sent_of(rec)
+    grade = job_grade(job)
+    if then == "draft" and grade == "final" and sent_drift(L, job, target, mw):
+        grade = "draft"  # sent as a draft, and the job was changed and made final while it was away
     take = {"n": n, "path": store_path(L, f), "usd": usd, "date": date or now(), "request_id": request_id,
-            "verdict": "pending", "notes": [], "sha1": sha, "bytes": size, "grade": job_grade(job),
-            "target": target, "made_with": made_with(L, job, target, package)}
+            "verdict": "pending", "notes": [], "sha1": sha, "bytes": size, "grade": grade,
+            "target": target, "made_with": mw}
     job["takes"].append(take)
     sup = decide(job["takes"], take, verdict) if verdict != "pending" else []
     if note:  # a decided take's note is the director's verdict note; a pending take's is the registrar's
@@ -4474,7 +4491,7 @@ def _record_take(job_dir: Path, f: Path, usd, request_id, route, lint, error, pa
     dup = next((x for x in job["takes"] if request_id and x.get("request_id") == request_id), None)
     if dup:
         return f"ledger: request {request_id} is already take {dup['n']} of {job['id']}; nothing added"
-    take, _ = add_take(job, f, L, usd=usd, request_id=request_id, target=route_target(route), package=package)
+    take, _ = add_take(job, f, L, usd=usd, request_id=request_id, target=route_model(route), package=package)
     note = f"runner {route}, request {request_id}"
     if usd is not None:
         note += f"; usd {money(usd)} is the runner's price estimate"
@@ -4720,6 +4737,113 @@ def package_facts(pkg: dict) -> dict:
                          for x in segs if isinstance(x, dict)]}
 
 
+def job_json_files(jdir: Path, spec: dict) -> dict[str, list[Path]]:
+    """The files a job.json sends: {"prompt": [one], "image", "video", "audio"}."""
+    inp = spec["inputs"]
+    lists = {k: inp.get(f"reference_{k}s") for k in ("image", "video", "audio")}
+    return {"prompt": [(jdir / (inp.get("prompt_file") or "prompt.txt")).resolve()],
+            **{k: [(jdir / x).resolve() for x in (v if isinstance(v, list) else []) if isinstance(x, str) and x.strip()]
+               for k, v in lists.items()}}
+
+
+def sent_facts(L: Ledger, job: dict, spec: dict, files: dict[str, list[tuple[Path, str | None]]],
+               package: bytes | None = None) -> dict:
+    """What a run of job.json `spec` sends, as a take remembers it (package_facts); files: job_json_files, each with the
+    sha1 of the bytes sent. The package.json next to it names the references only where it holds this same job.json."""
+    prompt, sent = files["prompt"][0], [x for k in ("image", "video", "audio") for x in files[k]]
+    sha, base = dict(sent), {"package_sha1": None, "compiled": None}
+    hand = load_targets().by_hand(spec)
+    try:
+        pkg = json.loads(package.decode("utf-8")) if package and not hand else {}
+        pkg = pkg if pkg.get("job_json", {}).get("spec") == spec else {}
+    except (ValueError, TypeError, AttributeError):
+        pkg = {}
+    part = pkg.get("prompt") or {}
+    v = next((x.get("v") for x in reversed((job.get("prompt") or {}).get("versions") or [])
+              if abs_path(L, x["path"]).resolve() == prompt[0] and x.get("sha1") in (None, prompt[1])), None)
+    if v is None:
+        v = part.get("v") if part.get("sha1") == prompt[1] else store_path(L, prompt[0])
+    if pkg:
+        base = {"package_sha1": hashlib.sha1(package).hexdigest(), "compiled": pkg.get("compiled")}
+        refs = [{"id": r.get("id"), "sha1": sha.get(abs_path(L, r["path"]).resolve(), r.get("sha1")), "role": r.get("role")}
+                for r in pkg.get("refs") or []]
+        guide = abs_path(L, pkg["guide"]["path"]).resolve() if pkg.get("guide") else None
+    else:
+        library = {abs_path(L, e["path"]).resolve(): e["id"] for e in library_of(L.data) if e.get("path")}
+        roles = {r.get("ref"): r.get("role") for r in job.get("refs") or []}
+        clip = (job.get("clip") or {}).get("path") or (job.get("inputs") or {}).get("video")
+        clip = abs_path(L, clip).resolve() if clip else None
+        guide = clip if clip in sha else next((f for f, _ in files["video"]), None)
+        ids = [(library.get(f) or store_path(L, f), h) for f, h in sent if f != clip]
+        refs = [{"id": i, "sha1": h, "role": roles.get(i)} for i, h in ids]
+    return {**base, "prompt": {"v": v, "sha1": prompt[1]}, "refs": refs, "guide_sha1": sha.get(guide),
+            "duration_s": spec["inputs"].get("duration"), "segments": [], "sent": "hand" if hand else "job"}
+
+
+def sent_record(job_dir, spec: dict, files: dict, package: bytes | None) -> dict | None:
+    """Runner hook, before anything is sent: what take_N.json keeps of it, beside the request's id, for whoever registers
+    the take, whenever that is. None: it could not be told. Never raises."""
+    try:
+        L, job, _ = job_ledger(Path(job_dir).resolve())
+        return {"grade": job_grade(job), "made_with": sent_facts(L, job, spec, files, package)} if job else None
+    except Exception:  # a record is no reason to stop a run
+        return None
+
+
+def run_record(L: Ledger, job: dict, f: Path, request_id: str | None) -> dict:
+    """The take_N.json a paid run wrote for this request (else the one that goes with the file); {} without one."""
+    jdir, out = L.dir / "jobs" / job["id"], {}
+    for x in sorted(jdir.glob("take_*.json")) if jdir.is_dir() else []:
+        try:
+            rec = json.loads(x.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict):
+            if request_id and rec.get("prediction_id") == request_id:
+                return rec
+            if not request_id and f.resolve() == x.with_suffix(f.suffix).resolve():
+                out = rec
+    return out
+
+
+def sent_of(rec: dict) -> tuple[str | None, dict | None]:
+    """(the job's grade when it was sent, what the take was made with) as a run's record holds them; (None, None): none."""
+    s = rec.get("sent")
+    mw = s.get("made_with") if isinstance(s, dict) else None
+    if not (isinstance(mw, dict) and isinstance(mw.get("prompt"), dict) and mw.get("sent") in ("hand", "job")
+            and all(isinstance(mw.get(k), list) and all(isinstance(x, dict) for x in mw[k]) for k in ("refs", "segments"))):
+        return None, None
+    return s.get("grade"), mw
+
+
+def sends_now(L: Ledger, job: dict, pkg: dict) -> dict | None:
+    """What a run of the job would send now, to hold a take against: its compile's facts, or a hand-written job.json's
+    own, which is what is sent then. None: that file does not read."""
+    if (pkg.get("job_json") or {}).get("by") != "hand":
+        return package_facts(pkg)
+    spec = load_targets().read_job_json(L, job)
+    try:
+        files = job_json_files(L.dir / "jobs" / job["id"], spec)
+        return sent_facts(L, job, spec, {k: [(f, file_sha1(f) if f.is_file() else None) for f in v] for k, v in files.items()})
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def comparable(mw: dict, now_: dict) -> bool:
+    """A take whose record is of the job's own fields says nothing of what a hand-written job.json sent."""
+    return now_.get("sent") != "hand" or bool(mw.get("sent"))
+
+
+def sent_drift(L: Ledger, job: dict, target: str | None, mw: dict | None) -> bool:
+    """Whether the job sends something else now than its take was made with, or that cannot be told."""
+    sc = next((s for s in L.data["scenes"] if job in s["jobs"]), None)
+    try:
+        now_ = sends_now(L, job, load_targets().compile(L, sc, job)[0])
+    except Exception:  # the executor's failure: it cannot be told
+        now_ = None
+    return not (mw and now_) or bool(take_drift({"target": target, "made_with": mw}, now_, job, "it"))
+
+
 def made_with(L: Ledger, job: dict, target: str | None = None, package: bytes | None = None) -> dict | None:
     """A take's snapshot of the package its run was started with (None: jobs/<jid>/package.json as it is now); None when
     there is none, it does not parse, or it is another model's than `target`, the take's: written since, it says nothing
@@ -4784,9 +4908,10 @@ def take_drift(t: dict, now_: dict | None, job: dict, what: str) -> list[tuple[s
     made, aimed, out = t.get("target"), job_model(job), []
     if made and aimed and made != aimed:
         rows = load_targets().TARGETS
-        was, is_ = ((rows.get(m) or {}).get("label") or m for m in (made, aimed))
+        was, is_ = ((rows.get(m) or {}).get("label") or OTHER_MODELS.get(m, m) for m in (made, aimed))
         out.append((f"{what} was made with {was}; the job is aimed at {is_} now", "model"))
-    return out + (facts_drift(t["made_with"], now_, what) if t.get("made_with") and now_ else [])
+    mw = t.get("made_with")
+    return out + (facts_drift(mw, now_, what) if mw and now_ and comparable(mw, now_) else [])
 
 
 def scene_length(sc: dict) -> float | None:
@@ -4898,7 +5023,7 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
             break
         try:
             pkg, _ = targets.compile(L, sc, jb)
-            now_ = package_facts(pkg)
+            now_ = sends_now(L, jb, pkg)
         except Exception:  # the executor's own failure: the job is not compared, never a traceback
             continue
         for t in jb["takes"]:
@@ -7111,7 +7236,8 @@ def build_parser() -> Parser:
     s.add_argument("--date")
     s.add_argument("--verdict", choices=["approved", "rejected", "pending"])
     s.add_argument("--symptom", action="append", help="with a rejection, repeatable: " + " | ".join(SYMPTOMS))
-    s.add_argument("--target", choices=TARGETS, help="add: the model that made it (default: the job's now)")
+    s.add_argument("--target", choices=(*TARGETS, *OTHER_MODELS), metavar="{%s}" % ",".join(TARGETS),
+                   help="add: the model that made it (default: its run's own, else the job's now)")
 
     s = sub("cost", cmd_cost)
     s.add_argument("op", choices=["add"])

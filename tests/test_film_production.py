@@ -2381,7 +2381,10 @@ def test_a_waived_final_job_is_promoted_with_the_words_and_its_upsert_is_not_rej
     ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "3")
     ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "3")
     ok(capsys, "package", proj, "j1", "--write")
-    ok(capsys, "take", proj, "j1", "add", touch(proj / "t1.mp4"))
+    pkg = json.loads((proj / "jobs/j1/package.json").read_text(encoding="utf-8"))  # the run's record: what it was sent
+    touch(proj / "jobs/j1/take_1.json", json.dumps({"route": "fal-seedance", "prediction_id": "r", "sent": {
+        "grade": "draft", "made_with": {**fp.package_facts(pkg), "prompt": {"v": None, "sha1": None}, "sent": "job"}}}))
+    ok(capsys, "take", proj, "j1", "add", touch(proj / "jobs/j1/take_1.mp4"))
     out = ok(capsys, "job", proj, "s01", "grade", "j1", "final", "--as-is", "ship the sketch")
     assert "1 draft take(s) promoted to final: 1" in out
     assert scene(proj)["jobs"][0]["takes"][0]["promoted"]["waiver"] == "ship the sketch"
@@ -2419,7 +2422,7 @@ def test_stale_package_compares_the_whole_compile(capsys, proj):
     drift = fp.package_drift(L, sc, sc["jobs"][0])
     assert {"h3.final", "h3.steps", "h3.width", "h3.height"} <= set(drift)  # none of these is a take fact
     stale = [x for x in affected(capsys, proj) if x["kind"] == "stale-package"]
-    assert len(stale) == 1 and "h3.final" in stale[0]["text"] and stale[0]["item"] == "job:d1"
+    assert len(stale) == 1 and stale[0]["text"].endswith("written: H3 settings") and stale[0]["item"] == "job:d1"
     ok(capsys, "package", proj, "d1", "--write")
     assert not [x for x in affected(capsys, proj) if x["kind"] == "stale-package"]
     sc = fp.Ledger(str(proj)).load().data["scenes"][0]

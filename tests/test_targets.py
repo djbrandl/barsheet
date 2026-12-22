@@ -737,6 +737,16 @@ def hand_job(p: Path, jid: str = "j", *, route="fal-seedance", price=None, files
     return spec
 
 
+def send(p: Path, n: int, rid: str, jid: str = "j", route="fal-seedance") -> Path:
+    """What the paid runner leaves when it has sent the job as it is now: take_N.json with its record. The video's path."""
+    jd = p / "jobs" / jid
+    spec, pkg = json.loads((jd / "job.json").read_text(encoding="utf-8")), jd / "package.json"
+    files = {k: [(f, fp.file_sha1(f)) for f in v] for k, v in fp.job_json_files(jd, spec).items()}
+    kept = fp.sent_record(jd, spec, files, pkg.read_bytes() if pkg.is_file() else None)
+    touch(jd / f"take_{n}.json", json.dumps({"route": route, "prediction_id": rid, "sent": kept}))
+    return jd / f"take_{n}.mp4"
+
+
 def going(p: Path, jid: str) -> Path:
     return touch(p / "takes/runs" / fp.RUN_MARK, json.dumps({"job": jid}))
 
@@ -816,7 +826,9 @@ def test_a_hand_written_job_json_is_what_the_paid_card_describes(tmp_path):
 
 
 @pytest.mark.parametrize("change, says", [
-    (dict(route="wavespeed"), "jobs/j/job.json names the route wavespeed: Seedance runs over fal-seedance or replicate"),
+    (dict(route="wavespeed"), "jobs/j/job.json names the route wavespeed, which makes the take with Kling 4.0, not Seedance"),
+    (dict(route="replicate"), "names the route replicate, which makes the take with Kling 4.0, not Seedance"),
+    (dict(route="nowhere"), "jobs/j/job.json names the route nowhere: Seedance runs over fal-seedance"),
     (dict(route=None), "names no route"), (dict(route=["fal-seedance"]), "names the route"),
     (dict(files=()), "jobs/j/job.json names no picture: Seedance needs at least one"),
     (dict(files=[f"p{i}.png" for i in range(31)]), "at most 30 pictures: jobs/j/job.json names 31"),
@@ -928,18 +940,84 @@ def test_a_take_is_the_model_that_made_it_whatever_the_job_is_aimed_at_by_then(t
     started = (jd / "package.json").read_bytes()
     assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0 and do(p, "package", "j", "--write") == 0
     assert "registered" in fp.record_take(jd, touch(jd / "take_1.mp4", b"1"), usd=0, request_id="a", route="h3-local", package=started)
-    assert "registered" in fp.record_take(jd, touch(jd / "take_2.mp4", b"2"), usd=1.0, request_id="b", route="fal-seedance")
+    assert "registered" in fp.record_take(jd, touch(send(p, 2, "b"), b"2"), usd=1.0, request_id="b", route="fal-seedance")
     assert do(p, "job", "s01", "set", "j", "--target", "h3") == 0
     fp.record_take(jd, touch(jd / "take_3.mp4", b"3"), usd=1.0, request_id="c", route="replicate-seedance")
     assert do(p, "package", "j", "--write") == 0
     fp.record_take(jd, touch(jd / "take_4.mp4", b"4"), usd=1.0, request_id="d", route="fal-seedance")
     assert do(p, "take", "j", "add", touch(jd / "take_5.mp4", b"5"), "--target", "seedance") == 0
     assert do(p, "take", "j", "add", touch(jd / "take_6.mp4", b"6")) == 0
-    takes = job_of(p)["takes"]
+    touch(jd / "take_7.json", json.dumps({"route": "replicate", "prediction_id": "k"}))
+    assert do(p, "take", "j", "add", touch(jd / "take_7.mp4", b"7"), "--request-id", "k") == 0  # that route's is Kling
+    fp.record_take(jd, touch(jd / "take_8.mp4", b"8"), usd=1.0, request_id="w", route="wavespeed")
+    assert [t["target"] for t in job_of(p)["takes"][6:]] == ["kling", "kling"]
+    takes = job_of(p)["takes"][:6]
     assert [t["target"] for t in takes] == ["h3", "seedance", "seedance", "seedance", "seedance", "h3"]
     assert takes[0]["made_with"]["package_sha1"] == hashlib.sha1(started).hexdigest()
-    # written for H3 since, the package says nothing of a Seedance run
-    assert [bool(t["made_with"]) for t in takes] == [True, True, True, False, False, True]
+    # a paid take is made with what its run kept, or with nothing known: never with the package that is there by then
+    assert [bool(t["made_with"]) for t in takes] == [True, True, False, False, False, True]
+
+
+@pytest.mark.parametrize("by", ["model", "hand"])
+def test_a_paid_take_remembers_what_was_sent_and_a_changed_job_does_not_make_it_final(tmp_path, capsys, by):
+    p = build(tmp_path)
+    add_job(p, "j", clip=False, shots=["s01_sh010"], refs=[("r002", "character")] if by == "model" else [], **SD)
+    jd = p / "jobs/j"
+    if by == "hand":
+        hand_job(p, duration=5)
+    assert do(p, "package", "j", "--write") == 0
+    first = fp.file_sha1(jd / "prompt.txt")
+    one = send(p, 1, "a")
+    touch(jd / "prompt2.txt", "A door closes.\n")  # while it runs: another prompt and length, and the package again
+    assert do(p, "art", "j", "prompt", "add", jd / "prompt2.txt") == 0
+    assert do(p, "job", "s01", "set", "j", "--duration", "6") == 0
+    if by == "hand":
+        hand_job(p, duration=6, prompt_file="prompt2.txt")
+    assert do(p, "package", "j", "--write") == 0
+    assert do(p, "take", "j", "add", touch(one, b"1"), "--request-id", "a") == 0
+    assert do(p, "take", "j", "add", touch(send(p, 2, "b"), b"2")) == 0  # by its file's own name, with no request given
+    assert do(p, "take", "j", "add", touch(jd / "take_3.mp4", b"3"), "--request-id", "c") == 0  # its record is lost
+    made = [t["made_with"] for t in job_of(p)["takes"]]
+    assert (made[0]["prompt"], made[0]["duration_s"]) == ({"v": "v1", "sha1": first}, 5)
+    assert (made[1]["prompt"]["v"], made[1]["duration_s"], made[2]) == ("v2", 6, None)
+    ref = {"id": "r002", "role": "character"} if by == "model" else {"id": "jobs/j/hero.png", "role": None}
+    assert [{k: r[k] for k in ("id", "role")} for r in made[1]["refs"]] == [ref]
+    stale = [x["text"] for x in fp.affected(fp.Ledger(str(p)).load()) if x["kind"] == "stale-take"]
+    assert stale == ["take 1 of j was made with prompt v1; the current prompt is v2", "take 1 of j was made at 5 s; the job is 6 s now"]
+    capsys.readouterr()
+    assert do(p, "job", "s01", "grade", "j", "final", "--as-is", "go") == 0
+    out = capsys.readouterr().out
+    assert "take 1 stays a draft: it was made with prompt v1" in out and "take 3 stays a draft: it has no record" in out
+    assert [t["grade"] for t in job_of(p)["takes"]] == ["draft", "final", "draft"]
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_a_draft_that_arrives_after_its_job_was_made_final_is_final_only_when_nothing_changed(tmp_path, changed):
+    p = build(tmp_path)
+    add_job(p, "j", clip=False, shots=["s01_sh010"], refs=[("r002", "character")], **SD)
+    assert do(p, "package", "j", "--write") == 0
+    one = send(p, 1, "a")
+    if changed:
+        assert do(p, "job", "s01", "set", "j", "--duration", "6") == 0
+    assert do(p, "job", "s01", "grade", "j", "final", "--as-is", "go") == 0
+    assert do(p, "take", "j", "add", touch(one, b"1"), "--request-id", "a") == 0
+    assert job_of(p)["takes"][0]["grade"] == ("draft" if changed else "final")
+
+
+def test_the_record_of_a_run_holds_the_bytes_sent_whatever_the_package_beside_it_says(tmp_path):
+    p = build(tmp_path)
+    add_job(p, "j", clip=False, refs=[("r002", "character")], **SD)
+    jd = p / "jobs/j"
+    assert do(p, "package", "j", "--write") == 0
+    spec, pkg = json.loads((jd / "job.json").read_text(encoding="utf-8")), (jd / "package.json").read_bytes()
+    files = {k: [(f, "f" * 40) for f in v] for k, v in fp.job_json_files(jd, spec).items()}
+    got = fp.sent_record(jd, spec, files, pkg)["made_with"]
+    assert got["prompt"] == {"v": "jobs/j/prompt.txt", "sha1": "f" * 40}  # no version the ledger holds has these bytes
+    assert got["refs"] == [{"id": "r002", "sha1": "f" * 40, "role": "character"}]
+    assert fp.sent_record(jd, {**spec, "name": "other"}, files, pkg)["made_with"]["package_sha1"] is None  # another job.json's
+    assert fp.sent_record(jd, {}, files, pkg) is None and fp.sent_record(tmp_path, spec, files, pkg) is None
+    for bad in ({}, {"sent": 1}, {"sent": {"made_with": {"prompt": {}, "refs": [1], "segments": [], "sent": "job"}}}):
+        assert fp.sent_of(bad) == (None, None)
 
 
 def test_a_draft_take_of_another_model_is_never_made_final_and_is_said_to_be_the_others(tmp_path, capsys):
@@ -949,7 +1027,7 @@ def test_a_draft_take_of_another_model_is_never_made_final_and_is_said_to_be_the
     assert do(p, "package", "j", "--write") == 0
     assert do(p, "take", "j", "add", touch(jd / "take_1.mp4", b"1")) == 0
     assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0 and do(p, "package", "j", "--write") == 0
-    assert do(p, "take", "j", "add", touch(jd / "take_2.mp4", b"2")) == 0
+    assert do(p, "take", "j", "add", touch(send(p, 2, "b"), b"2")) == 0
     why = "was made with MiniMax H3 (local ComfyUI); the job is aimed at Seedance 2.5 (fal, paid) now"
     texts = [x["text"] for x in fp.affected(fp.Ledger(str(p)).load()) if x["kind"] == "stale-take"]
     assert texts == [f"take 1 of j {why}"]

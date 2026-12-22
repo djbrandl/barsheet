@@ -5877,7 +5877,7 @@ def make_handler(app: App):
             start, end, code = 0, size - 1, 200
             rng = self.headers.get("Range")
             if rng:
-                m = re.fullmatch(r"\s*bytes=(\d*)-(\d*)\s*", rng)
+                m = re.fullmatch(r"\s*bytes=(\d{0,99})-(\d{0,99})\s*", rng)  # no file is that long, and int() refuses 5,000 digits
                 if not m or (not m.group(1) and not m.group(2)):
                     return self._send(416, b"", "text/plain", {"Content-Range": f"bytes */{size}"})
                 if m.group(1):

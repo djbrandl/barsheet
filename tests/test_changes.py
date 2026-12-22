@@ -400,10 +400,11 @@ LONG_PLAN = FULL_PLAN.replace("| HOLD | 3 |", "| HOLD | 9 |").replace("Total: 6 
 
 
 def package(proj, jid="j1", v="v1", refs=("r001",)):
-    """The job's package as a run leaves it, so that a take says what it was made with."""
+    """What the job's next paid run leaves, so that its take says what it was made with."""
     lib = {x["id"]: x for x in ledger(proj).get("library") or []}
-    touch(proj / "jobs" / jid / "package.json", json.dumps({
-        "prompt": {"v": v, "sha1": "p"}, "refs": [{"id": r, "sha1": lib[r]["sha1"], "role": "prop"} for r in refs]}))
+    made = {"prompt": {"v": v, "sha1": "p"}, "refs": [{"id": r, "sha1": lib[r]["sha1"], "role": "prop"} for r in refs]}
+    touch(proj / "jobs" / jid / "take_1.json", json.dumps({"route": "fal-seedance", "prediction_id": "q", "sent": {
+        "grade": "final", "made_with": {**made, "segments": [], "sent": "job"}}}))
 
 
 def prompt(capsys, proj, jid="j1", v=1) -> int:
@@ -661,6 +662,13 @@ def a_command(rng, proj):
     def new(path, text=None):
         return touch(proj / path.format(n=n), text or str(n))
 
+    def fetched():
+        """A take beside its run's record, for the job that has one."""
+        f, record = new(f"jobs/{jid}/take_{n}.mp4"), proj / "jobs" / jid / "take_1.json"
+        if record.is_file():
+            touch(f.with_suffix(".json"), json.dumps({**json.loads(record.read_text(encoding="utf-8")), "prediction_id": str(n)}))
+        return f
+
     return pick([
         lambda: ("cast", pick(("add", "remove")), name), lambda: ("cast", "set", name, "--sheet", img),
         lambda: ("cast", "state", name, pick(("draft", "locked"))),
@@ -691,7 +699,7 @@ def a_command(rng, proj):
         lambda: ("job", sid, "segment", jid, "add", "--panel", rid), lambda: ("job", sid, "segment", jid, "remove", "1"),
         lambda: ("art", jid, "prompt", "add", new("jobs/prompt_{n}.txt")),
         lambda: ("review", jid, "prompt", v, pick(("approve", "reject"))),
-        lambda: ("take", jid, "add", new("out/{n}.mp4")), lambda: ("take", jid, "1", "approve"),
+        lambda: ("take", jid, "add", fetched()), lambda: ("take", jid, "1", "approve"),
         lambda: ("take", jid, pick(("1", "2")), "reject", *pick(((), ("--symptom", "camera")))),
         lambda: ("line", sid, "add", "--who", pick((name, "narrator")), "--text", "Go."),
         lambda: ("line", sid, "remove", "l01", *pick(((), ("--keep-audio",)))),

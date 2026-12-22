@@ -691,7 +691,10 @@ def hand_problems(L, job: dict, hand: dict) -> list[str]:
     if not hand["reads"]:
         return [f"{where} was written by hand and does not read, so what a take would send cannot be told"]
     out, count, routes = [], {k: sum(kind == k for kind, _ in hand["files"]) for k in SEEDANCE_MAX}, list(fp.take_log().LOG_ROUTE)
-    if hand["route"] not in routes:
+    made = fp.OTHER_MODELS.get(fp.route_model(hand["route"]))
+    if made:
+        out.append(f"{where} names the route {hand['route']}, which makes the take with {made}, not Seedance")
+    elif hand["route"] not in routes:
         out.append(f"{where} names {'the route ' + str(hand['route']) if hand['route'] else 'no route'}: Seedance runs over "
                    f"{' or '.join(routes)}")
     if not count["image"]:
