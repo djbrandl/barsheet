@@ -1738,11 +1738,25 @@ def job_cast_places(data, job: dict) -> tuple[list[str], list[str]]:
             list(dict.fromkeys(sh["location"] for sh in shots if sh.get("location"))))
 
 
+def in_world(L: Ledger, stored: str) -> bool:
+    return abs_path(L, stored).resolve().is_relative_to(L.dir.resolve())
+
+
+def outside_prompt(L: Ledger, job: dict) -> str | None:
+    """Why the job's current prompt is not read, shown or sent: a world that came as an archive can name any file of this
+    PC. None: it lies in the world, or there is none."""
+    cur = current(slot("job", job, "prompt"))
+    return None if cur is None or in_world(L, cur["path"]) else \
+        f"The prompt of {job['id']} lies outside this world. Write a new version."
+
+
 def prompt_text(L: Ledger, job: dict) -> tuple[str | None, str | None]:
     """(the job's current prompt text, its version); (None, v or None) when there is none or it cannot be read."""
     cur = current(slot("job", job, "prompt"))
     if cur is None:
         return None, None
+    if outside_prompt(L, job):
+        return None, cur["v"]
     try:
         return abs_path(L, cur["path"]).read_text(encoding="utf-8", errors="replace"), cur["v"]
     except OSError:
@@ -2869,6 +2883,37 @@ def not_over_kept(L: Ledger, f: Path) -> None:
                               "words into a new file and register that one.")
 
 
+def prompt_brought_in(L: Ledger, obj: dict, kind: str, entry: dict) -> Path | None:
+    """A prompt registered from a file outside the world: its copy in the job's folder, which the entry then names (never
+    over a file that is there). None: nothing to copy. The file it came from stays as it is."""
+    if kind != "prompt" or in_world(L, entry["path"]):
+        return None
+    words = abs_path(L, entry["path"]).read_bytes()
+    folder, n, k = L.dir / "jobs" / obj["id"], vnum(entry["v"]), 1
+    folder.mkdir(parents=True, exist_ok=True)
+    name = "prompt" if n == 1 else f"prompt_v{n}"
+    while True:
+        copy = folder / (f"{name}.txt" if k == 1 else f"{name}_{k}.txt")
+        try:
+            with copy.open("xb") as out:
+                out.write(words)
+            break
+        except FileExistsError:
+            k += 1
+    entry.update(path=store_path(L, copy), sha1=hashlib.sha1(words).hexdigest(), bytes=len(words))
+    return copy
+
+
+def save_or_drop(L: Ledger, copy: Path | None, *events: str) -> None:
+    """L.save; a prompt's copy does not stay when the ledger could not be saved."""
+    try:
+        L.save(*events)
+    except BaseException:
+        if copy:
+            copy.unlink(missing_ok=True)
+        raise
+
+
 def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     sl = slot(kind_type, obj, kind)
     f = need_version(L, kind, a.path)
@@ -2877,6 +2922,7 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         raise UserError(f"a {kind} version is one markdown file (.md): {f.name}")
     inputs = previs_inputs(L, kind, f)
     entry = new_version(L, sl, f, note=a.note, parent=getattr(a, "parent", None))
+    copy = prompt_brought_in(L, obj, kind, entry)
     if a.note and PANEL_MARK in os.environ:  # a desk turn wrote this note: never shown as the director's
         entry["note_by"] = "claude"
     if inputs:
@@ -2888,7 +2934,7 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         entry["track"] = tr
     if kind == "plan":
         events += use_plan(L, obj, entry)
-    L.save(*events)
+    save_or_drop(L, copy, *events)
     print(f"{oid(obj)} {kind} {entry['v']} registered, now in use: {entry['path']}" + (f"; track {tr}" if tr else "")
           + (f"; {ref_line(entry)}" if inputs else ""))
 
@@ -4175,22 +4221,25 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
             since = {"date": log[at].get("date"),
                      "what": f"take {event.split('/', 1)[1].split()[0]}" if event.startswith("take ") else
                      f"prompt {cur['v']} was written"}
-        f_, x, path = abs_path(L, cur["path"]).resolve(), cur, cur["path"]
+        f_, x, path, root = abs_path(L, cur["path"]).resolve(), cur, cur["path"], L.dir.resolve()
         named = (ji or {}).get("prompt_file") if job.get("target") != "h3" else None
         if isinstance(named, str) and named and (jf.parent / named).resolve() != f_:
             f_ = (jf.parent / named).resolve()  # the run sends the file job.json names, whichever version is in use
-            root = L.dir.resolve()
             path = posix(f_.relative_to(root)) if f_.is_relative_to(root) else f_.name
             x = next((x for x in job["prompt"]["versions"] if isinstance(x, dict) and isinstance(x.get("path"), str)
                       and abs_path(L, x["path"]).resolve() == f_), {})
             notices.append(f"the job's inputs name {'prompt ' + str(x.get('v')) if x else path}: the run sends that, not "
                            f"{cur.get('v')}, the one in use")
-        sha, size, exists = _sha_now(f_)
+        outside = outside_prompt(L, job) or (None if f_.is_relative_to(root) else
+                                             f"jobs/{jid}/job.json names a prompt outside this world: name one inside it")
+        sha, size, exists = (None, None, f_.is_file()) if outside else _sha_now(f_)
         said = x.get("v") or path
         prompt = {"path": path, "v": x.get("v"), "kept": x.get("verdict") in KEEP_MARKS,
                   "registered_sha1": x.get("sha1"), "sha1_now": sha, "bytes": size, "exists": exists,
-                  "matches_registered": (sha == x.get("sha1")) if exists and x.get("sha1") else None}
-        if not exists:
+                  "matches_registered": (sha == x.get("sha1")) if sha and x.get("sha1") else None}
+        if outside:
+            problems.append(outside)
+        elif not exists:
             problems.append(f"prompt {said} of job {jid} is missing on disk: {path}. Write a new version")
         elif not f_.read_bytes().strip():
             problems.append(f"prompt {said} of job {jid} is empty")
@@ -4718,6 +4767,7 @@ def cmd_adopt(a):
     not_over_kept(L, f)
     inputs = previs_inputs(L, a.kind, f)
     entry = new_version(L, sl, f, note=a.note, v=norm_v(a.v) if a.v else None, date=a.date)
+    copy = prompt_brought_in(L, obj, a.kind, entry)
     if inputs:
         entry["inputs"] = inputs
     events = []
@@ -4728,7 +4778,7 @@ def cmd_adopt(a):
     if a.kind == "plan" and sl["current"] == entry["v"]:
         entry["track"] = plan_track(f)
         events = use_plan(L, obj, entry)
-    L.save(f"adopt {oid(obj)} {a.kind} {entry['v']} ({a.verdict}): {entry['path']}", *events)
+    save_or_drop(L, copy, f"adopt {oid(obj)} {a.kind} {entry['v']} ({a.verdict}): {entry['path']}", *events)
     print(f"{oid(obj)} {a.kind} {entry['v']} adopted ({a.verdict}); current {sl['current']}: {entry['path']}")
 
 
@@ -5825,11 +5875,12 @@ def _copy_job_json(L: Ledger, old: str, new: str, copied: dict[Path, Path], made
 
 
 def _copy_text(L: Ledger, entry: dict, folder: str, copied: dict[Path, Path], made: list[Path]) -> None:
-    """The variant's own copy of a text version's file; the entry then names it. A file that is gone, or whose name reads
-    as a key, is not copied and the entry keeps naming the parent's. copied: what this folder has already; made: every
+    """The variant's own copy of a text version's file; the entry then names it. A file that is gone, whose name reads
+    as a key, or a prompt outside the world (outside_prompt), is not copied and the entry keeps naming the parent's. copied: what this folder has already; made: every
     file written."""
     f = abs_path(L, entry.get("path") or "").resolve()
-    if not entry.get("path") or not f.is_file() or reads_as_key(f.name):
+    if not entry.get("path") or not f.is_file() or reads_as_key(f.name) or (
+            folder.startswith("jobs/") and not in_world(L, entry["path"])):
         return
     if f not in copied:
         target = L.dir / folder / f.name

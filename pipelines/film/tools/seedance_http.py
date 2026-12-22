@@ -77,7 +77,11 @@ def load(job_dir):
     so what is checked is what is sent."""
     job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
     inp = job["inputs"]
-    words = (job_dir / inp["prompt_file"]).read_bytes()
+    prompt_file = (job_dir / inp["prompt_file"]).resolve()
+    world = next((d for d in (job_dir, *job_dir.parents) if (d / "production.json").is_file()), job_dir)
+    if not prompt_file.is_relative_to(world):  # a job.json from an archive can name any file of this PC
+        sys.exit("NOT READY: the prompt that job.json names lies outside this world. Nothing was read or sent.")
+    words = prompt_file.read_bytes()
     prompt = words.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
     media = {k: [(job_dir / p).resolve() for p in inp.get(f"reference_{k}s", [])] for k in KINDS}
     return job, inp, prompt, media, {"prompt": hashlib.sha1(words).hexdigest()}

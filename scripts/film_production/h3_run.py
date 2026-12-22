@@ -85,6 +85,9 @@ def changed_files(L, pkg: dict) -> list[str]:
     for name, it in items:
         if not it.get("path"):
             continue
+        if name == "prompt" and not fp.in_world(L, it["path"]):
+            out.append("the prompt it names lies outside this world")
+            continue
         f = fp.abs_path(L, it["path"])
         now = fp.facts(f)[0] if f.is_file() else None
         if now != it.get("sha1"):

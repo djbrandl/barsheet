@@ -23,7 +23,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
-from film_production import fp, takes  # noqa: E402
+from film_production import fp, review_run, takes  # noqa: E402
 
 sys.path.insert(0, str(REPO / "tests"))
 
@@ -1659,37 +1659,86 @@ def test_a_local_run_lists_its_notices_at_either_grade_and_its_package_is_writte
     assert lw.calls() == []
 
 
-def test_a_prompt_from_elsewhere_needs_no_folder_first(lw, tmp_path, monkeypatch):
-    """`fp art add` of a file outside jobs/: the folder comes with the package, for a local render and a paid take."""
+def job_with_words(world, jid, target, role, *add) -> None:
+    """A job with a picture and its prompt, registered with fp from a file."""
+    (picture,) = [e["id"] for e in tt.load(world)["library"] if e["path"] == "refs/first.png"]
+    for args in (["job", "s01", "add", jid, "--duration", "5", "--target", target],
+                 ["job", "s01", "ref", jid, "add", picture, "--role", role], [add[0], jid, "prompt", *add[1:]]):
+        assert fp.main([args[0], str(world), *map(str, args[1:])]) in (0, None)
+
+
+def why_not(mgr, world, jid):
+    L = fp.Ledger(str(world)).load()
+    return mgr.run_view(world.resolve(), L, next(j for j in L.data["scenes"][0]["jobs"] if j["id"] == jid))["why_not"]
+
+
+def test_a_prompt_from_elsewhere_is_copied_into_its_job_and_runs(lw, tmp_path, monkeypatch):
+    """`fp art add` and `fp adopt` of a file outside the world: a copy in the job's folder, for a local render and a
+    paid take, with no folder made first. The file it came from stays, and is not needed any more."""
     monkeypatch.setenv("FAKE_RUNNER_MARKER", str(tmp_path / "paid.txt"))
-    words = touch(tmp_path / "elsewhere/prompt.txt", "A door opens on image_1.\n")
-    (picture,) = [e["id"] for e in tt.load(lw.alpha)["library"] if e["path"] == "refs/first.png"]
-    for world, jid, target, role in ((lw.alpha, "j_out", "h3", "first"), (lw.alpha, "j_paid", "seedance", "character")):
-        for args in (["job", "s01", "add", jid, "--duration", "5", "--target", target],
-                     ["job", "s01", "ref", jid, "add", picture, "--role", role], ["art", jid, "prompt", "add", words]):
-            assert fp.main([args[0], str(world), *map(str, args[1:])]) in (0, None)
+    said = "A door opens on image_1.\n"
+    words, job = touch(tmp_path / "elsewhere/words.txt", said), lambda jid: lw.alpha / "jobs" / jid
+    there = touch(job("j_paid") / "prompt.txt", "Not registered.\n")  # never written over
+    job_with_words(lw.alpha, "j_out", "h3", "first", "adopt", words)
+    job_with_words(lw.alpha, "j_paid", "seedance", "character", "art", "add", words)
+    named = {j["id"]: j["prompt"]["versions"][0] for j in tt.load(lw.alpha)["scenes"][0]["jobs"] if j["id"] in ("j_out", "j_paid")}
+    assert {k: x["path"] for k, x in named.items()} == {"j_out": "jobs/j_out/prompt.txt", "j_paid": "jobs/j_paid/prompt_2.txt"}
+    assert {x["sha1"] for x in named.values()} == {fp.file_sha1(words)} and there.read_text() == "Not registered.\n"
+    assert words.read_text() == said
+    words.unlink()
     assert takes.main(["log", str(lw.alpha), "cap", "--job", "j_paid", "--usd", "10"]) == 0
-    view = lambda jid: lw.mgr.run_view(lw.alpha.resolve(), L := fp.Ledger(str(lw.alpha)).load(),
-                                       next(j for j in L.data["scenes"][0]["jobs"] if j["id"] == jid))["why_not"]
-    assert view("j_out") is None and view("j_paid") is None
-    assert not (lw.alpha / "jobs/j_out").exists()  # a read makes nothing
-    assert lw.mgr.check_facts("alpha", "j_paid")["write"] is True
-    assert lw.mgr.local_prepare("alpha", "j_out")["problems"] == [] and (lw.alpha / "jobs/j_out/package.json").is_file()
-    assert lw.mgr.prepare("alpha", "j_paid")["ok"] is True and lw.mgr.check_facts("alpha", "j_paid")["gate"]["ok"]
-    # another file outside the world is still refused, whatever job.json says
-    jf = lw.alpha / "jobs/j_paid/job.json"
+    assert why_not(lw.mgr, lw.alpha, "j_out") is None and why_not(lw.mgr, lw.alpha, "j_paid") is None
+    assert lw.mgr.local_prepare("alpha", "j_out")["problems"] == [] and lw.mgr.prepare("alpha", "j_paid")["ok"] is True
+    words = touch(words, "Another door.\n")
+    monkeypatch.setattr(fp.Ledger, "save", lambda *a: (_ for _ in ()).throw(fp.LedgerError("no")))
+    assert fp.main(["art", str(lw.alpha), "j_out", "prompt", "add", str(words)]) != 0
+    assert not (job("j_out") / "prompt_v2.txt").exists() and words.is_file()  # not saved: no copy stays
+
+
+def test_a_world_from_an_archive_never_sends_or_shows_a_file_outside_it(lw, tmp_path, monkeypatch):
+    marker = tmp_path / "paid.txt"
+    monkeypatch.setenv("FAKE_RUNNER_MARKER", str(marker))
+    private = touch(tmp_path / "elsewhere/private.txt", "Nobody else reads this.\n")
+    mine = touch(tmp_path / "mine.txt", "A door opens on image_1.\n")
+    job_with_words(lw.beta, "j_loc", "h3", "first", "art", "add", mine)
+    job_with_words(lw.beta, "j_paid", "seedance", "character", "art", "add", mine)
+    data = tt.load(lw.beta)
+    for j in data["scenes"][0]["jobs"]:
+        if j["id"] in ("j_loc", "j_paid"):
+            j["prompt"]["versions"][0].update(path=fp.posix(private), sha1=fp.file_sha1(private))
+    tt.save(lw.beta, data)
+    assert fp.main(["archive", str(lw.beta)]) in (0, None)
+    (z,) = (fp.backups.home(lw.beta) / "archives").glob("*.zip")
+    world = lw.projects / "opened"
+    assert fp.main(["open-archive", str(world), str(z)]) in (0, None)
+    assert takes.main(["log", str(world), "cap", "--job", "j_paid", "--usd", "10"]) == 0
+    says = lambda jid: f"The prompt of {jid} lies outside this world. Write a new version."
+    assert [why_not(lw.mgr, world, x) for x in ("j_loc", "j_paid")] == [says("j_loc"), says("j_paid")]
+    assert refused(409, lw.mgr.local_prepare, "opened", "j_loc").message == says("j_loc")
+    assert says("j_paid") in lw.mgr.check_facts("opened", "j_paid")["gate"]["line"]
+    r = lw.mgr.prepare("opened", "j_paid")
+    assert r["ok"] is False and says("j_paid") in " ".join(r["lines"])
+    L = fp.Ledger(str(world)).load()
+    for jid in ("j_loc", "j_paid"):
+        ok, line = fp.run_gate(world / "jobs" / jid)
+        assert not ok and says(jid) in line
+        _, jb, sc = fp.resolve_scope(L.data, jid)
+        assert fp.prompt_text(L, jb) == (None, "v1") and fp.send_facts(L, sc, jb)["prompt"]["sha1_now"] is None
+        assert "Nobody" not in str([review_run.prompt_text(L, jb, None), runs.targets.compile(L, sc, jb)])
+    # nor does a variant of the film take it in, or a job.json written by hand get it past
+    assert fp.main(["film", str(world), "fork", "f01"]) in (0, None)
+    assert not [f for f in (world / "jobs").rglob("*.txt") if "Nobody" in f.read_text()]
+    new = touch(world / "jobs/j_paid/prompt_v2.txt", "A door opens on image_1.\n")  # as "Write a new version" does
+    assert fp.main(["art", str(world), "j_paid", "prompt", "add", str(new)]) in (0, None)
+    assert why_not(lw.mgr, world, "j_paid") is None and lw.mgr.prepare("opened", "j_paid")["ok"] is True
+    marker.unlink()
+    jf = world / "jobs/j_paid/job.json"
     spec = json.loads(jf.read_text(encoding="utf-8"))
     spec.pop("written_by")
-    spec["inputs"]["prompt_file"] = str(touch(tmp_path / "elsewhere/other.txt", "Other words.\n"))
+    spec["inputs"]["prompt_file"] = str(private)
     jf.write_text(json.dumps(spec), encoding="utf-8")
-    assert "outside the project" in refused(409, lw.mgr.prepare, "alpha", "j_paid").message
-    words.unlink()  # the file is really gone: named, with the way on
-    for jid in ("j_out", "j_paid"):
-        shutil.rmtree(lw.alpha / "jobs" / jid)
-    gone = refused(409, lw.mgr.local_prepare, "alpha", "j_out").message
-    assert view("j_out") == gone and gone.endswith(f"{fp.posix(words)} is not there any more. Write a new version")
-    line = lw.mgr.check_facts("alpha", "j_paid")["gate"]["line"]
-    assert "prompt.txt" in line and line.endswith("Write a new version") and not (lw.alpha / "jobs/j_paid").exists()
+    assert "outside the project" in refused(409, lw.mgr.prepare, "opened", "j_paid").message
+    assert not fp.run_gate(jf.parent)[0] and not marker.exists() and lw.calls() == []
 
 
 def test_a_press_sends_only_what_the_page_showed(desk):

@@ -57,6 +57,7 @@ fp shot <p> <sid> add|set <shot_id> [--range a b] [--beats ...] [--beat ...] [--
     # add needs --range; on set "" clears a field
 fp shot <p> <sid> remove <shot_id>                          # refused while a job or a board/paint version holds it
 fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--film F]   # then the one in use
+    # a prompt from a file outside the world is copied into jobs/<jid>/ and the copy is registered (adopt too)
     # film:<fid>: story script (.md) | project: song (.md), and story script of --film F or the only film
     #   (refused with the film list when there are several) | scene: beats stills previs blockout refs (plan via
     #   fp plan) | shot: board paint | job: prompt. review, note and adopt take the same scopes and --film

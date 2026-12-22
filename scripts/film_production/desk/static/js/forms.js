@@ -1056,7 +1056,7 @@ export function openTextForm(ctx, scope, kind, { textUrl = null, version = null,
       });
       return {
         el: h("div", { class: "fm" },
-          h("p", { class: "small muted" }, version ? `Starts from ${version}. Saving adds a version, which is then the one in use; the earlier ones stay.` : start ? "Write over the outline, or draft it another way: the headings are what the desk reads. Saving adds the first version." : "Saving adds the first version."),
+          h("p", { class: "small muted" }, version ? `${textUrl ? `Starts from ${version}. ` : ""}Saving adds a version, which is then the one in use; the earlier ones stay.` : start ? "Write over the outline, or draft it another way: the headings are what the desk reads. Saving adds the first version." : "Saving adds the first version."),
           h("div", { class: "field" }, h("label", { htmlFor: area.id }, "Text"), area),
           h("div", { class: "field" }, h("label", { htmlFor: note.id }, "Note on this version"), note),
           h("div", { class: "row wrap fm-foot" }, save, ramify.el),

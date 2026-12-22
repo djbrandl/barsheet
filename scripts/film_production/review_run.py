@@ -447,6 +447,8 @@ def prompt_text(L, job: dict, take: dict | None) -> tuple[str, str]:
     v = v or (fp.current(sl) if versions else None)
     if v is None:
         return "no prompt version", ""
+    if not fp.in_world(L, v["path"]):  # never uploaded: a world from an archive can name any file of this PC
+        return f"prompt {v['v']} (outside this world, not sent)", ""
     f = fp.abs_path(L, v["path"])
     try:
         text = f.read_text(encoding="utf-8", errors="replace")

@@ -240,6 +240,22 @@ def test_the_free_check_uploads_the_bytes_it_hashed_and_the_paid_request_never_c
     assert live.net.uploads[int(url.split("/")[3]) - 1] == shown and len(live.net.uploads) == 1  # the check's upload is reused
 
 
+def test_a_prompt_outside_the_world_is_not_read_or_sent(live, tmp_path):
+    """job.json can come out of an archive: the runner itself refuses, for the check and for the take."""
+    private = touch(tmp_path / "elsewhere/private.txt", "Nobody else reads this.\n")
+    jf, told = live.jd / "job.json", live.confirmed()
+    whole = jf.read_text(encoding="utf-8")
+    for named in (str(private), os.path.relpath(private, live.jd)):
+        spec = json.loads(whole)
+        spec["inputs"]["prompt_file"] = named
+        jf.write_text(json.dumps(spec), encoding="utf-8")
+        for args in ((), ("--go", told), ("--go", live.confirmed())):
+            assert live.go(*args) == "NOT READY: the prompt that job.json names lies outside this world. Nothing was read or sent."
+    assert live.net.uploads == live.net.sent == [] and not list(live.jd.glob("take_*"))
+    jf.write_text(whole, encoding="utf-8")
+    assert live.go("--go", told) == "" and len(live.net.sent) == 1
+
+
 def test_an_upload_remembered_before_that_was_so_is_made_again(live):
     old = {"url": "https://cdn.test/old/x.png", "uploaded_epoch": time.time(), "file": "x.png", "size": 1}
     touch(live.jd / "fal_uploads.json", json.dumps({hashlib.sha256(live.picture.read_bytes()).hexdigest(): old}))

@@ -157,8 +157,7 @@ class RunError(Exception):
 
 
 def job_folder(pdir: Path, L: fp.Ledger, jb: dict) -> Path:
-    """jobs/<id>. It may not be there yet: a prompt can be registered from a file elsewhere, and the folder is made when
-    the job's package is written. RunError(409): no prompt to run on, or a folder that leads out of the world."""
+    """jobs/<id>. It may not be there yet: it is made when the job's package is written. RunError(409): no prompt to run on, or a folder that leads out of the world."""
     jobs_dir = (pdir / "jobs").resolve()
     jdir = (jobs_dir / jb["id"]).resolve()
     if jdir.parent != jobs_dir or (jdir.exists() and not jdir.is_dir()):
@@ -1045,6 +1044,8 @@ class RunManager:
             return {"kind": None, "route": None, "why_not": f"job {jid} names no target the desk runs"}
         try:
             if kind == "paid" and not (pdir / "jobs" / str(jid) / "job.json").exists():
+                if outside := fp.outside_prompt(L, jb):
+                    raise RunError(409, outside)
                 route = jb.get("route")  # the desk writes it when the job is opened (check_facts)
             elif kind == "paid":
                 route = self._job(pdir, jid, L)["route"]
@@ -1079,6 +1080,8 @@ class RunManager:
     def _job(self, pdir: Path, job, L: fp.Ledger | None = None) -> dict:
         """The job's facts, or RunError(409) with the reason. L: the ledger as read."""
         at = self._job_folder(pdir, job, L)
+        if outside := fp.outside_prompt(at["L"], at["jb"]):
+            raise RunError(409, outside)
         jdir = at["dir"]
         jf = jdir / "job.json"
         try:
@@ -1103,8 +1106,7 @@ class RunManager:
         guide = secs if isinstance(refs, list) and refs else 0.0
         pf = inp.get("prompt_file") if isinstance(inp.get("prompt_file"), str) and inp.get("prompt_file") else "prompt.txt"
         prompt = (jdir / pf).resolve()
-        cur = fp.current(fp.slot("job", at["jb"], "prompt"))  # the director's own file may lie elsewhere; no other may
-        if not prompt.is_relative_to(pdir) and not (cur and prompt == fp.abs_path(at["L"], cur["path"]).resolve()):
+        if not prompt.is_relative_to(pdir):
             raise RunError(409, f"job {job}'s prompt file is outside the project")
         files = {"job.json": jf, "prompt": prompt}  # every file the runner sends: the quote covers them all
         for kind in MEDIA_KINDS:
@@ -2120,6 +2122,8 @@ class RunManager:
         jb = next((j for s in L.data.get("scenes", []) for j in s.get("jobs", []) if j.get("id") == job), None)
         if jb is None:
             raise RunError(409, f"there is no job {job} in this project")
+        if outside := fp.outside_prompt(L, jb):
+            raise RunError(409, outside)
         return job_folder(pdir, L, jb)
 
     @staticmethod

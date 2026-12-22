@@ -169,6 +169,9 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
         return None
     f = fp.abs_path(L, cur["path"])
     part = {"path": cur["path"], "v": cur.get("v"), "sha1": None}
+    if outside := fp.outside_prompt(L, job):
+        problems.append(outside)
+        return part
     if not f.is_file():
         problems.append(f"prompt {cur.get('v')} is missing on disk: {cur['path']}. Write a new version")
         return part
