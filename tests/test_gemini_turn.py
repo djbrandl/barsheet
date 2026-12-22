@@ -359,7 +359,7 @@ def test_claudes_opinion_on_gemini_reads_only_in_a_session_of_its_own(desk):
 def test_an_opinion_on_a_reply_that_is_not_there_is_refused(desk, at):
     desk.sse({"project": "alpha", "message": "first"})
     status, events = opinion(desk, at)
-    assert status == 409 and server.OPINION_GONE in events[0]["error"].lower() and desk.calls() == []
+    assert status == 409 and server.OPINION_GONE in events[0]["error"] and desk.calls() == []
 
 
 def test_the_directors_line_and_an_unfinished_reply_take_no_opinion(desk):
