@@ -330,7 +330,7 @@ def test_no_archive_while_a_run_is_going(capsys, world, monkeypatch):
 def test_one_archive_of_a_world_at_a_time_and_a_run_can_see_it(capsys, world, monkeypatch):
     assert fp.archiving(world) is False
     backups.home(world).mkdir(parents=True)
-    monkeypatch.setattr(fp, "LOCK_WAIT_S", 0.1)
+    monkeypatch.setattr(fp.base, "LOCK_WAIT_S", 0.1)
     with fp.archive_lock(world):
         assert fp.archiving(world) is True
         code, _, err = run(capsys, "archive", world)

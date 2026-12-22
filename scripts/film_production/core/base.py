@@ -1,0 +1,107 @@
+"""Refusals, the clock and the cross-process lock."""
+from __future__ import annotations
+
+import os
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+LEDGER = "production.json"
+
+
+class UserError(Exception):
+    """Bad input: exit 1, message only."""
+
+
+class Unreadable(UserError):
+    """Something is there and cannot be read: never to be taken for nothing there."""
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def money(x) -> str:
+    return "$?" if x is None else f"${float(x):.2f}"
+
+
+def world_of(folder: Path) -> Path | None:
+    """The world a job's folder lies in: the first folder at or above it that holds a ledger."""
+    return next((d for d in (folder, *folder.parents) if (d / LEDGER).is_file()), None)
+
+
+# --------------------------------------------------------------------------- the cross-process lock
+LOCK_WAIT_S = 30.0
+LEDGER_BUSY = "the ledger is in use by another command; try again"
+
+
+HELD: set[str] = set()  # the lock files this process holds, normcased absolute paths
+
+
+class FileLock:
+    """An exclusive lock held on a kept lock file (msvcrt.locking on Windows, flock elsewhere): the OS drops it when
+    the holder exits or dies, so a crashed writer never leaves the ledger locked. `with FileLock(p):` waits up to
+    LOCK_WAIT_S and then raises UserError(LEDGER_BUSY)."""
+
+    def __init__(self, path: Path, busy: str = LEDGER_BUSY):
+        self.path = Path(path)
+        self.busy = busy
+        self.fd: int | None = None
+
+    def acquire(self, wait_s: float | None = None) -> bool:
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o666)
+        deadline = time.monotonic() + (LOCK_WAIT_S if wait_s is None else wait_s)
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.fd = fd
+                HELD.add(os.path.normcase(str(self.path.resolve())))
+                return True
+            except OSError:
+                if time.monotonic() >= deadline:
+                    os.close(fd)
+                    return False
+                time.sleep(0.05)
+
+    def release(self) -> None:
+        fd, self.fd = self.fd, None
+        if fd is None:
+            return
+        HELD.discard(os.path.normcase(str(self.path.resolve())))
+        try:
+            if os.name == "nt":
+                import msvcrt
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+    def __enter__(self) -> "FileLock":
+        if not self.acquire():
+            raise UserError(self.busy)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.release()
+
+
+def retry(fn, wait_s: float):
+    """fn(), retried on PermissionError: on Windows a replace fails while a reader has the file open, and an open can
+    fail for the instant a replace takes."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            return fn()
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)

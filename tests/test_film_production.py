@@ -1358,7 +1358,7 @@ def test_a_held_lock_refuses_in_one_line(tmp_path, monkeypatch, capsys):
     p = tmp_path / "proj"
     assert fp.main(["init", str(p), "--title", "Lock"]) == 0
     before = (p / "production.json").read_bytes()
-    monkeypatch.setattr(fp, "LOCK_WAIT_S", 0.3)
+    monkeypatch.setattr(fp.base, "LOCK_WAIT_S", 0.3)
     held = fp.ledger_lock(p)
     assert held.acquire()
     try:

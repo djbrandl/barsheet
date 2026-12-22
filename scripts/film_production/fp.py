@@ -21,15 +21,18 @@ import os
 import re
 import shutil
 import sys
-import time
 import unicodedata
 import uuid
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+from film_production.core import base  # noqa: E402
+
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
 
 
@@ -50,7 +53,7 @@ COMFY_HOME = comfy_home()
 SCHEMA = "film_production/v5"
 OLD_SCHEMAS = ("film_production/v1", "film_production/v2", "film_production/v3", "film_production/v4")  # migrated on
 # load, saved as SCHEMA
-LEDGER = "production.json"
+LEDGER = base.LEDGER
 # The rungs `draft` and `final` (a take exists / a picked take exists) keep their names: the desk reads them. They
 # are not the job grade `draft | final` (what its takes are meant for). No rung waits on an approval (2026-12-22).
 LADDER = ("beats", "plan", "stills", "previs", "blockout", "refs", "prompt", "draft", "final", "finish")
@@ -147,8 +150,7 @@ def reads_as_key(name: str) -> bool:
     return any(fnmatch.fnmatchcase(name.lower(), n) for n in KEY_NAMES) and Path(name).suffix.lower() not in NO_KEY_EXT
 
 
-class UserError(Exception):
-    """Bad input: exit 1, message only."""
+UserError = base.UserError
 
 
 def refusal(sentence: str, hint: str | None = None) -> UserError:
@@ -161,8 +163,8 @@ class LedgerError(Exception):
     """Ledger missing or corrupt: exit 2."""
 
 
-def now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+now = base.now
+money = base.money
 
 
 def num(x):
@@ -172,10 +174,6 @@ def num(x):
 
 def posix(p) -> str:
     return str(p).replace("\\", "/")
-
-
-def money(x) -> str:
-    return "$?" if x is None else f"${float(x):.2f}"
 
 
 def finite(text: str) -> float:
@@ -233,86 +231,13 @@ def actor() -> str:
 
 
 # --------------------------------------------------------------------------- the cross-process lock
-LOCK_WAIT_S = 30.0
-LEDGER_BUSY = "the ledger is in use by another command; try again"
-
-
-HELD: set[str] = set()  # the lock files this process holds, normcased absolute paths
-
-
-class FileLock:
-    """An exclusive lock held on a kept lock file (msvcrt.locking on Windows, flock elsewhere): the OS drops it when
-    the holder exits or dies, so a crashed writer never leaves the ledger locked. `with FileLock(p):` waits up to
-    LOCK_WAIT_S and then raises UserError(LEDGER_BUSY)."""
-
-    def __init__(self, path: Path, busy: str = LEDGER_BUSY):
-        self.path = Path(path)
-        self.busy = busy
-        self.fd: int | None = None
-
-    def acquire(self, wait_s: float | None = None) -> bool:
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o666)
-        deadline = time.monotonic() + (LOCK_WAIT_S if wait_s is None else wait_s)
-        while True:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                self.fd = fd
-                HELD.add(os.path.normcase(str(self.path.resolve())))
-                return True
-            except OSError:
-                if time.monotonic() >= deadline:
-                    os.close(fd)
-                    return False
-                time.sleep(0.05)
-
-    def release(self) -> None:
-        fd, self.fd = self.fd, None
-        if fd is None:
-            return
-        HELD.discard(os.path.normcase(str(self.path.resolve())))
-        try:
-            if os.name == "nt":
-                import msvcrt
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(fd, fcntl.LOCK_UN)
-        finally:
-            os.close(fd)
-
-    def __enter__(self) -> "FileLock":
-        if not self.acquire():
-            raise UserError(self.busy)
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.release()
+LEDGER_BUSY, HELD, FileLock, _retry = base.LEDGER_BUSY, base.HELD, base.FileLock, base.retry
 
 
 def ledger_lock(proj: Path) -> FileLock:
     """Held by every write of a ledger, from before it is read until after it is saved (the CLI in main(), the runners
     through record_take)."""
     return FileLock(Path(proj) / (LEDGER + ".lock"))
-
-
-def _retry(fn, wait_s: float):
-    """fn(), retried on PermissionError: on Windows a replace fails while a reader has the file open, and an open can
-    fail for the instant a replace takes."""
-    deadline = time.monotonic() + wait_s
-    while True:
-        try:
-            return fn()
-        except PermissionError:
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(0.05)
 
 
 # --------------------------------------------------------------------------- ledger
