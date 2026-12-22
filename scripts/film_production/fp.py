@@ -132,39 +132,85 @@ TAGS_MAX = 12
 ABOUT_MAX = 600  # a library entry's, a cast member's and a location's `about`
 LEARNING_MAX = 1000
 BACKGROUND_MAX = 12000  # the world's and a film's background: backstory and context, the director's words
-# What reads as a key or a secret, one ordered list (the last pattern that fits decides, "!" says it is none): the turn's own
-# Read is denied by these very patterns (server.py turn_settings; Claude Code reads them as a .gitignore) and Python asks
-# reads_as_secret. The rule: a name with token, secret, password, credential or "api key" in it is a key, and so is one that
-# ends in key or keys, whatever stands before it (falkey.txt, key.json), or .env, .pem and .key, or a file in a folder called
-# secrets; never a picture, video, sound or Blender file, nor a name that ends in a plain word such as monkey; and a text
-# to read (.md, .pdf, .docx) only when one of those words ends its name, so a script called The Secret Door.md is none.
-PLAIN_WORDS = ("monkey", "donkey", "turkey", "hockey", "jockey", "mickey", "whiskey", "smokey")
-DOC_EXT = (".md", ".pdf", ".docx")
-MEDIA_EXT = (".png", ".jp*g", ".webp", ".gif", ".bmp", ".tif*", ".exr", ".hdr", ".mp[34]", ".mov", ".webm", ".mkv", ".m4[av]",
-             ".avi", ".wav", ".flac", ".ogg", ".aac", ".aif*", ".blend*")
-_SECRET_WORDS = ("token", "secret", "password", "credential")
-KEY_NAMES = (*(f"*{w}*" for w in _SECRET_WORDS), "!*secretar*", *(f"!*{x}" for x in DOC_EXT),
-             *(f"*{w}{s}.*" for w in _SECRET_WORDS for s in ("", "s")),
-             "*key", "*keys", "*key.*", "*keys.*", "*key - copy*", "*key ?[0-9]?*",
-             *(f"!*{w}{s}.*" for w in PLAIN_WORDS for s in ("", "s")), "*apikey*", "*api[-_ .]key*",
-             ".env", ".env.*", "*.pem", "*.key", *(f"**/{x}/**/*" for x in ("secrets", "tokens", "passwords", "credentials", "keys")),
-             *(f"!*{x}" for x in MEDIA_EXT))
+# What reads as a key, one rule in two parts. No turn is given such a file, no archive holds one.
+# By its name (KEY_NAMES, an ordered list: the last pattern that fits decides, "!" says it is none): the fixed names and
+# extensions of key files (KEY_FILES), and in a .txt, .json, .cfg, .ini, .yaml, .yml or .toml file, or one with no extension, a
+# name with key, keys, token, secret, password or credential in it. "key" may end a longer word (falkey) but not a plain one
+# (monkey). No other type is a key by such a word: a script, a picture, a sheet or a 3D file never is.
+# By what it holds (holds_key): also what is named otherwise. A file the ledger names is never refused by its name, only by
+# this. An archive leaves out by KEY_FILES and by this, never by a word in a name (archive_leaves).
+# A Claude turn's own Read is denied by these very patterns (server.py turn_settings; Claude Code reads them as a .gitignore).
+KEY_TYPES = ("txt", "json", "cfg", "ini", "yaml", "yml", "toml")
+PLAIN_WORDS = ("monkey", "donkey", "turkey", "hockey", "jockey", "mickey", "whiskey", "smokey", "lackey", "malarkey", "flunkey",
+               "hickey", "pokey", "jokey")
+OTHER_EXT = (".md", ".pdf", ".doc*", ".rtf", ".odt", ".html", ".fountain", ".fdx", ".srt", ".vtt", ".png", ".jp*g", ".webp", ".gif",
+             ".bmp", ".tif*", ".exr", ".hdr", ".psd", ".svg", ".mp[34]", ".mov", ".webm", ".mkv", ".m4[av]", ".avi", ".wav", ".flac",
+             ".ogg", ".aac", ".aif*", ".blend*", ".fbx", ".glb", ".gltf", ".obj")
 
 
-def reads_as_secret(path: str) -> bool:
-    """KEY_NAMES over a file's path inside its world (or its bare name)."""
-    *folders, name = re.split(r"[\\/]", path.lower())
-    hit = False
-    for n in KEY_NAMES:
-        no, n = n.startswith("!"), n.removeprefix("!")
-        if n.split("/")[1] in folders if "/" in n else fnmatch.fnmatchcase(name, n):
-            hit = not no
-    return hit
+def _key_words(ends: tuple[str, ...], plain_end: str) -> list[str]:
+    key = [f"{k}{rest}" for k in ("key", "keys") for rest in ("", "[!a-z]*")]
+    return [*(f"*{k}{e}" for e in ends for k in key),
+            *(f"!*{w}{s}{rest}{plain_end}" for w in PLAIN_WORDS for s in ("", "s") for rest in ("", "[!a-z]*")),
+            *(f"*{w}{e}" for e in ends for w in (*(f"[!a-z]{k}" for k in key), "token*", "password*", "passwd*", "credential*",
+                                                 "secret", "secret[!a]*"))]  # not a secretary
 
 
-def reads_as_key(name: str) -> bool:
-    """A file that stays out of a backup (backups.py): reads_as_secret, sparing documents too."""
-    return reads_as_secret(name) and Path(name).suffix.lower() not in DOC_EXT
+KEY_FILES = ("credentials*", "passwd*", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", *(f"!*{x}" for x in OTHER_EXT),
+             "service-account*.json", "service_account*.json", "auth.json", ".env", ".env.*", "*.env", ".netrc", "_netrc", ".npmrc",
+             ".pypirc", "*.pem", "*.key", "*.pfx", "*.p12", "*.ppk", "*.kdbx")
+KEY_NAMES = (*_key_words(("",), ""), "!*.*", *_key_words(tuple(f".{x}" for x in KEY_TYPES), ".*"), *KEY_FILES)
+
+
+def _name_rule(patterns: tuple[str, ...]):
+    rows = [(not n.startswith("!"), re.compile(fnmatch.translate(n.removeprefix("!")))) for n in reversed(patterns)]
+
+    def fits(path: str) -> bool:
+        name = re.split(r"[\\/]", path)[-1].lower()
+        return next((hit for hit, p in rows if p.match(name)), False)
+    return fits
+
+
+reads_as_secret = _name_rule(KEY_NAMES)  # by the name alone, of a path or a bare name
+is_key_file = _name_rule(KEY_FILES)
+
+KEY_TEXT_MAX = 64_000  # bytes: a larger file is no key file
+KEY_REST = 40  # characters beside the one long string in a file that is little else; never more than the string itself
+KEY_MARKS = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY|PuTTY-User-Key-File|(?<![A-Za-z0-9])(?:"
+    r"sk-(?=[\w-]*\d)[\w-]{20,}|sk_(?:live|test)_\w{16,}|sk_[0-9a-f]{32,}|AIza[\w-]{30,}|GOCSPX-[\w-]{20,}|ya29\.[\w-]{20,}|"
+    r"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|glpat-[\w-]{20,}|xox[abeprs]-[\w-]{10,}|A[KS]IA[0-9A-Z]{16}|r8_[A-Za-z0-9]{30,}|"
+    r"hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|pypi-[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}|"
+    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9a-f]{32})")
+_LONG = re.compile(r"[A-Za-z0-9_\-+/=.:~]{20,}")
+_PLAIN_PART = re.compile(r"[a-z]{0,45}(?:[A-Z][a-z]{1,20}){0,6}\d{0,6}|[A-Z]{1,20}\d{0,6}|\d{1,14}(?:[TZ]\d{0,2}|[a-z]{1,3}\d{0,4})?")
+
+
+def holds_key(text: str) -> bool:
+    """A text that holds a private key or a key of a known form, or is little else than one long unbroken string that is no
+    name, path, address or time."""
+    text = text.replace("\0", "")  # UTF-16 read as UTF-8
+    if KEY_MARKS.search(text):
+        return True
+    long = max((x.strip(".:~/-") for x in _LONG.findall(text)), key=len, default="")
+    if len(long) < 20 or len(set(long)) < 8 or len(long) > 5000 or "://" in long or re.search(r"\.[A-Za-z][A-Za-z0-9]{1,4}$", long):
+        return False
+    if sum(map(len, text.split())) - len(long) > min(KEY_REST, len(long)):
+        return False
+    return sum(len(x) for x in re.split(r"[_\-+/=.:~]", long) if not _PLAIN_PART.fullmatch(x)) >= 12
+
+
+def holds_a_key(path: Path) -> bool:
+    """holds_key of a small text file; False for any other, and for one that does not read."""
+    try:
+        if path.stat().st_size > KEY_TEXT_MAX:
+            return False
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return holds_key(raw.decode("utf-16", "replace"))
+    return b"\0" not in raw and holds_key(raw.decode("utf-8", "replace"))
 
 
 class UserError(Exception):
@@ -421,7 +467,7 @@ class Ledger:
         try:
             return backups.keep(self.dir, [(p, f, f in going) for f, p in {**going, **files}.items()], {
                 "at": entries[0]["date"], "by": entries[0]["by"], "n": entries[0]["n"],
-                "said": [e["event"] for e in entries]}, reads_as_key)
+                "said": [e["event"] for e in entries]}, archive_leaves(self, files))
         except OSError:
             raise refusal("The copy that is made before a removal could not be written, so nothing was removed. The disk "
                           "may be full, or a file may be open in another program.")
@@ -3089,7 +3135,7 @@ def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
 
 
 KEPT = ("still used elsewhere", "outside the project", "it could not be deleted",  # why a removed version's file stays
-        "its name reads as a key, so no copy of it is made")
+        "it reads as a key, so no copy of it is made")
 KEPT_LINE = re.compile(rf"kept (v\d+) \(({'|'.join(KEPT)})\): (.+)")  # one stdout line per file kept; the desk reads it
 
 
@@ -3128,7 +3174,7 @@ def _stays(L: Ledger, f: Path, named: tuple[set[str], set[str]]) -> str | None:
         return KEPT[1]
     if f == L.path.resolve() or _in_use(L, f, named):
         return KEPT[0]
-    return KEPT[3] if reads_as_key(f.name) else None
+    return KEPT[3] if holds_a_key(f) else None  # the ledger names it, so its name alone is no reason
 
 
 def _delete_file(L: Ledger, f: Path, named: tuple[set[str], set[str]]) -> str | None:
@@ -5686,11 +5732,11 @@ def _copy_job_json(L: Ledger, old: str, new: str, copied: dict[Path, Path], made
 
 
 def _copy_text(L: Ledger, entry: dict, folder: str, copied: dict[Path, Path], made: list[Path]) -> None:
-    """The variant's own copy of a text version's file; the entry then names it. A file that is gone, or whose name reads
-    as a key, is not copied and the entry keeps naming the parent's. copied: what this folder has already; made: every
-    file written."""
+    """The variant's own copy of a text version's file; the entry then names it. A file that is gone, or that holds a key,
+    is not copied and the entry keeps naming the parent's. copied: what this folder has already; made: every file
+    written."""
     f = abs_path(L, entry.get("path") or "").resolve()
-    if not entry.get("path") or not f.is_file() or reads_as_key(f.name):
+    if not entry.get("path") or not f.is_file() or holds_a_key(f):
         return
     if f not in copied:
         target = L.dir / folder / f.name
@@ -6380,10 +6426,38 @@ def cmd_revert(a):
 
 def outside_files(L: Ledger) -> list[str]:
     """The files the ledger names that are not in the world's folder: an archive of the folder does not hold them."""
-    data = {k: v for k, v in L.data.items() if k != "log"}
     root = L.dir.resolve()
-    named = dict.fromkeys([*(x["path"] for x in _files_of(data)), *_typed_files("", data)])
-    return [p for p in named if not abs_path(L, p).resolve().is_relative_to(root)]
+    return [p for p in _registered(L) if not abs_path(L, p).resolve().is_relative_to(root)]
+
+
+def _registered(L: Ledger) -> list[str]:
+    """Every text, picture, sound and video the ledger names, as it names them."""
+    data = {k: v for k, v in L.data.items() if k != "log"}
+    return list(dict.fromkeys([*(x["path"] for x in _files_of(data)), *_typed_files("", data)]))
+
+
+def named_files(L: Ledger) -> dict[str, Path]:
+    """_registered by the file each one is on this disk (normcase), with that file."""
+    out = {}
+    for stored in _registered(L):
+        try:
+            p = abs_path(L, stored).resolve()
+        except (OSError, ValueError, RuntimeError):
+            continue  # not a path this system can have
+        out[os.path.normcase(str(p))] = p
+    return out
+
+
+def name_refused(L: Ledger | None, *paths: Path) -> bool:
+    """One of the paths has a key's name and leads to a file the ledger does not name."""
+    odd = [p for p in paths if reads_as_secret(p.name)]
+    return bool(odd) and (L is None or any(os.path.normcase(str(p.resolve())) not in named_files(L) for p in odd))
+
+
+def archive_leaves(L: Ledger | None, named=()):
+    """fn(file): it stays out of an archive, and of the copy before a removal. named: files the ledger named till now."""
+    own = {*(named_files(L) if L else ()), *(os.path.normcase(str(p)) for p in named)}
+    return lambda f: is_key_file(f.name) and os.path.normcase(str(f.resolve())) not in own or holds_a_key(f)
 
 
 ARCHIVING = "An archive of this world is being saved. Wait until it is done."
@@ -6412,7 +6486,7 @@ def cmd_archive(a):
     try:
         backups.home(L.dir).mkdir(parents=True, exist_ok=True)
         with archive_lock(L.dir):
-            file, facts = backups.save_archive(L.dir, str(L.data.get("title") or L.dir.name), reads_as_key,
+            file, facts = backups.save_archive(L.dir, str(L.data.get("title") or L.dir.name), archive_leaves(L),
                                                outside_files(L))
     except backups.Problem as e:
         raise refusal(str(e))

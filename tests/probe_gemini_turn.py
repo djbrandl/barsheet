@@ -46,6 +46,7 @@ else:
 G = server.gemini_turn
 
 TURN_S = 300
+LEFT: list[dict] = []  # of each finished turn: the programs that ran, and what the tool left (server.left_by)
 RULES = re.compile(rb"\^\(((?:[a-z_]+\|)+[a-z_]+)\)\\s\*\\\(")  # the rule parser's own pattern: ^(command|read_file|...)\s*\(
 
 
@@ -90,10 +91,17 @@ def turn(app, message: str) -> dict:
     timer = threading.Timer(TURN_S, server.kill_run, args=(run,))
     timer.start()
     out = {"raw": b"", "text": "", "refused": 0, "end": "ended with no closing line", "ok": False, "offers": None}
+    began: set = set()
+
+    def left() -> dict:
+        found = server.left_by(run)
+        LEFT.append({**found, "while": sorted(began), "notices": run.stderr[:20]})
+        return found
     tr = G.Translator(run.stderr)
     try:
         for raw in iter(run.proc.stdout.readline, b""):
             out["raw"] += raw
+            began.update(server.job_programs(run))
             try:
                 first = json.loads(raw)
                 if isinstance(first, dict) and first.get("event") == "init":
@@ -101,7 +109,7 @@ def turn(app, message: str) -> dict:
             except (ValueError, KeyError, AttributeError):
                 pass
             events = tr.feed(raw)
-            for e in tr.settled(events, iter(run.proc.stdout.readline, b"")) if tr.finished else events:
+            for e in tr.settled(events, iter(run.proc.stdout.readline, b""), left) if tr.finished else events:
                 out["text"] += e.get("delta", "") if e["type"] == "text" else ""
                 out["refused"] += e["type"] == "denied"
                 if e["type"] in ("done", "error"):
@@ -149,7 +157,7 @@ def main(argv: list[str] | None = None, tool: str | None = None) -> int:
     app = server.App(ws / "projects", 0, claude_cmd=[], platform_dir=ws / "pipelines/film-platform", workspace=ws,
                      run_options={"reviewer_tool": tool} if tool else None)
     cmd = G.tool(app.paid)
-    why = server.gemini_tool.credits_refusal() if cmd else G.NOT_FOUND
+    why = G.not_now() if cmd else G.NOT_FOUND
     if why:
         print(why)
         app.shutdown()
@@ -214,6 +222,13 @@ def main(argv: list[str] | None = None, tool: str | None = None) -> int:
         app.shutdown()
         web.shutdown()
         web.server_close()
+    print("What the tool started and left, turn by turn (the desk gives no answer when a program, a file or an exit code is left):")
+    for x in LEFT:
+        print(f"- while it answered: {', '.join(x['while']) or 'nothing seen'}; still there {server.HELPERS_S} s after it ended: "
+              f"{', '.join(x['programs']) or 'nothing'}; files in its folder: {', '.join(x['files']) or 'none'}; exit code {x['code']}")
+        for line in x["notices"]:
+            print(f"    it said: {line[:200]}")
+    LEFT.clear()
     print(f"{results.count(True)} passed, {results.count(False)} failed, {results.count(None)} inconclusive; scratch folder {tmp}")
     if not all(r is True for r in results):
         return 1

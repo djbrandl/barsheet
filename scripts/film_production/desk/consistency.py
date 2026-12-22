@@ -46,11 +46,15 @@ def sources(L, base) -> tuple[list[dict], list[str]]:
     data = L.data
     out, missing = [], []
 
-    def add(item: str, label: str, text: str, script: bool = False, own: bool = True) -> None:
+    def add(item: str, label: str, text: str, script: bool = False, own: bool = True, more: bool = False) -> None:
+        if fp.holds_key(text):
+            missing.append(f"{label}: it holds a key, so it is not sent")
+            return
         first = text[:len(text) - len(text.lstrip())].count("\n") + 1
         text = gemini_turn.named_only(text.strip())  # as the packet sends it, so a quote is looked for in what went
         if text:
-            out.append({"item": item, "label": label, "text": text, "script": script, "first": first if own else None})
+            out.append({"item": item, "label": label, "text": text, "script": script, "more": more,
+                        "first": first if own else None})
 
     def put(item: str, label: str, *facts: tuple) -> None:
         add(item, label, "\n".join(f"{k}: {v}" for k, v in facts if v), own=False)
@@ -72,11 +76,11 @@ def sources(L, base) -> tuple[list[dict], list[str]]:
     for f in films:
         label = f"Script of {f.get('title') or f['id']} ({f['id']})"
         cur = fp.current(fp.slot("film", f, "script"))
-        text = gemini_turn.readable(L, base, cur.get("path"), gemini_turn.TOTAL_MAX)[1] if cur else None
-        if cur and text is not None and text.strip():
-            add(f"film:{f['id']}/script", label, text, True)
+        _, text, more = gemini_turn.readable(L, base, cur.get("path"), gemini_turn.TOTAL_MAX) if cur else ("", None, False)
+        if text is not None and text.strip():
+            add(f"film:{f['id']}/script", label, text, True, more=more)
         else:
-            missing.append(f"{label}: {'its file could not be read' if cur else 'not written yet'}")
+            missing.append(f"{label}: {'its file could not be read, or may not be sent' if cur else 'not written yet'}")
     return out, missing
 
 
@@ -86,14 +90,19 @@ def packet(given: list[dict]) -> gemini_turn.Packet:
     for i, s in enumerate(given, 1):
         s["id"] = f"S{i}"
         s["sent"] = s["text"][:p.room]
-        p.add(f"{s['id']}: {s['label']}", s["text"], s["label"], gemini_turn.TOTAL_MAX)
+        p.add(f"{s['id']}: {s['label']}", s["text"], s["label"], gemini_turn.TOTAL_MAX, s.get("more", False))
     return p
+
+
+def whole(s: dict) -> bool:
+    """The source goes, all of it. `more`: its file was longer than what was read of it."""
+    return s["sent"] == s["text"] and not s.get("more")
 
 
 def cut(given: list[dict]) -> list[str]:
     """What does not go, or not whole, once packet has shared out the room."""
     return [f"{s['label']}: " + (f"only its first {len(s['sent']):,} characters" if s["sent"] else "no room left")
-            for s in given if s["sent"] != s["text"]]
+            for s in given if not whole(s)]
 
 
 # --------------------------------------------------------------------------- the answer

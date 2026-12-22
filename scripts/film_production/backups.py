@@ -34,7 +34,7 @@ OPENING = ".opening-"  # the same for an archive being unpacked beside the world
 TEXT = {".json", ".jsonl", ".md", ".txt", ".log", ".csv", ".html", ".svg"}  # packed smaller; media does not shrink
 CLUTTER = {"thumbs.db", "desktop.ini", ".ds_store"}
 RUN_MARKS = ("going.json", "review.json", "voice.json")  # takes/runs/: a run in progress (desk/runs.py)
-KEY_WHY = "its name reads as a key"
+KEY_WHY = "it reads as a key"
 OUTSIDE_WHY = "the world uses it from outside its own folder"
 JUNCTION = 0xA0000003  # Windows' tag of a folder that stands for another one
 ROOM = 64 * 1024 * 1024  # left free on the disk
@@ -101,10 +101,10 @@ def _tree(folder: Path, is_key, onerror=_raise):
             rel = p.relative_to(folder).as_posix()
             if name.lower() in CLUTTER or name.lower().endswith((".lock", ".tmp")):
                 continue
-            if is_key(name):
-                left.append((rel, KEY_WHY))
-            elif _is_link(p):
+            if _is_link(p):
                 left.append((rel, "it is a link to another file"))
+            elif is_key(p):
+                left.append((rel, KEY_WHY))
             else:
                 files.append((rel, p))
     return files, left
@@ -124,7 +124,7 @@ def keep(world: Path, files: list[tuple[str, Path, bool]], facts: dict, is_key) 
         shutil.copy2(Path(world) / LEDGER, tmp / LEDGER)
         rows = []
         for i, (stored, f, deleted) in enumerate(files, 1):
-            why = "it was not there any more" if not f.exists() else KEY_WHY if deleted and is_key(f.name) else None
+            why = "it was not there any more" if not f.exists() else KEY_WHY if deleted and is_key(f) else None
             if why or not deleted:
                 rows.append({"path": stored, "kept": None, **({"why": why} if why else {"stays": True})})
                 continue

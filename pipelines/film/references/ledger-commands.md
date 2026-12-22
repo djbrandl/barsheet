@@ -75,7 +75,7 @@ fp art <p> <scope> <kind> remove <vN>|older|all [--expect v1,v2] [--film F]
     #   them, the current included (the slot is then empty). The entry goes, and its file with it; the number is never
     #   given again (adopt --v refuses it too). --expect: the versions that go; refused when they are not exactly
     #   these. The ledger and every file that goes are copied to the backups first (no copy, no removal). A file that
-    #   stays prints one line, `kept vN (still used elsewhere|outside the project|it could not be deleted|its name
+    #   stays prints one line, `kept vN (still used elsewhere|outside the project|it could not be deleted|it
     #   reads as a key, so no copy of it is made): <path>`; it is in use when anything in the ledger but the log names
     #   it or a folder that holds it. Neither amend nor remove can be reverted yet
 fp review <p> <scope> <kind> <vN> approve|reject [--note "..."] [--t SEC]   # director verdicts; --t anchors the note

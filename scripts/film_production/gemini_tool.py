@@ -47,7 +47,19 @@ def _said(credits: str) -> re.Pattern:
 
 
 SAID = _said(rf"(?:{KIND} )*(?:credits?|overages?)")  # in a field of its own output
-SAID_LOOSE = _said(rf"{KIND} (?:credits?|overages?)")  # in its notices, which can quote the prompt
+# In its notices (stderr) every line that names credits says so, but for these whole lines: none used, none on, or none left.
+# Most are the program's own words (1.5.28).
+_AI = rf"(?:{KIND} )*credits?"
+HARMLESS = re.compile("|".join((
+    rf"(?:no|0) {_AI}(?: (?:were|was|are|is))?(?: (?:used|spent|charged|needed))?(?: for this (?:turn|run|request))?",
+    rf"(?:use )?{_AI}(?: used| spent| charged)?(?: ?[:=])? ?(?:0|none|off|disabled|false|not used)",
+    rf"{_AI} (?:are|is) (?:off|disabled|not enabled|not used)", rf"{_AI} not enabled(?: \(enable in /settings\))?",
+    rf"{_AI} aren't available for this account", "no credit information is available for this account",
+    rf"(?:your organization is )?out of (?:prepaid )?{_AI}", rf"your {_AI} balance is too low to continue",
+    rf"(?:quota reached\. )?enable {_AI} to keep using the model",
+    rf"(?:you have )?\d+ {_AI} (?:available|remaining|left)", rf"(?:available|remaining) {_AI}: ?\d+")), re.I)
+_STAMP = re.compile(r"(?:[^\]\n]{0,80}\] |(?:notice|info|warn(?:ing)?|error): )+", re.I)  # what a log puts before the words
+_NAMED = re.compile(r"\S{1,200}\.(?:mp4|mov|webm|mkv|m4v|wav|mp3|flac|ogg|m4a|png|jpe?g|webp|gif|md|txt|json)\b", re.I)  # a file's name
 
 
 def _words(x) -> str:
@@ -55,12 +67,20 @@ def _words(x) -> str:
     return " ".join(re.sub(r"[_\W]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(x))).split())
 
 
+def harmless(line: str) -> bool:
+    stamp = _STAMP.match(line)
+    said = line[stamp.end():] if stamp and not CREDIT.search(stamp.group(0)) else line
+    return bool(HARMLESS.fullmatch(re.sub(r"(?<=[a-z0-9])(?=[A-Z])|[_\s]+", " ", said).strip().rstrip(".!")))
+
+
 def says_credits_used(text: str, notices: bool = False) -> bool:
     """Whether a sentence of the tool says that paid credits were used or are on. An offer of them, a refusal for want of them
-    and what is left of them say no such thing. notices: its stderr, where the credits must be named as AI, G1 or paid ones."""
+    and what is left of them say no such thing. notices: its stderr, where any line that names them does, but for HARMLESS."""
+    if notices:
+        return any(CREDIT.search(x) and not harmless(x) for x in (_NAMED.sub("", line) for line in (text or "").splitlines()))
     for line in re.split(r"(?<=[.!?;])\s+|\n", text or ""):
         line = re.sub(r"[_\s]+", " ", _FILE.sub(" ", line))
-        for m in (SAID_LOOSE if notices else SAID).finditer(line):
+        for m in SAID.finditer(line):
             before = re.split(r"[,;:]", line[:m.start()])[-1]
             if (re.search(_NOT, m.group(0), re.I) or re.search(rf"{_NOT}\s+(?:\w+\s+)?$", before, re.I)
                     or _OFFER.search(before + m.group(0)) or _ZERO.match(line, m.end()) or line.rstrip().endswith("?")):

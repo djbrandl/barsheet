@@ -72,7 +72,8 @@ FAKE_CLAUDE = textwrap.dedent('''
                           "    open(os.environ['FAKE_GRAND'], 'a').write('x')\\n    time.sleep(0.1)"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.6)
-    info = {"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": msg, "panel": os.environ.get("FILM_DESK_PANEL"),
+    rules = sys.argv[sys.argv.index("--settings") + 1] if "--settings" in sys.argv else os.devnull  # a file, gone with the turn
+    info = {"argv": sys.argv[1:], "settings": open(rules, encoding="utf-8").read(), "cwd": os.getcwd(), "stdin": msg, "panel": os.environ.get("FILM_DESK_PANEL"),
             "review": os.environ.get("FILM_DESK_REVIEW"), "inbox": os.environ.get("FILM_PLATFORM_LEARNINGS"),
             "env": sorted(k for k in os.environ if k.upper().startswith(("CLAUDE", "ANTHROPIC")))}
     delta = lambda t: {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
@@ -3060,7 +3061,8 @@ def test_a_turn_runs_for_a_projects_folder_outside_the_workspace_with_a_space_in
         info = info_of(events)
         assert Path(info["cwd"]).resolve() == d.alpha.resolve()
         argv = info["argv"]
-        rules = json.loads(argv[argv.index("--settings") + 1])["permissions"]
+        rules = json.loads(info["settings"])["permissions"]
+        assert not Path(argv[argv.index("--settings") + 1]).parent.exists()  # the turn's own temp folder went with it
         assert server.rule_path(d.alpha.resolve(), "story/**/*.md") in " ".join(rules["allow"])
         assert "My Films" in server.rule_path(d.alpha.resolve(), "x")
         mcp = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]["desk"]["args"]
@@ -4228,15 +4230,15 @@ def test_a_world_is_saved_as_one_archive_and_opened_again_from_the_page(desk):
     assert b["now"] is None and b["bytes"] == 0  # the world's folder is walked only when the page asks
     now = desk.get("/api/projects/alpha/backups?measure=1")[1]["now"]
     assert now["files"] > 10 and now["bytes"] > 0 and now["time"] == "no run yet"
-    touch(desk.alpha / "notes/fal_token.txt", "SECRETVALUE")
+    touch(desk.alpha / "notes/fal_token.txt", "r8_SECRETVALUE" + "aB3d" * 8)
     status, out, _ = desk.post("/api/projects/alpha/archive")
     assert status == 200 and str(desk.tmp) not in json.dumps(out) and "SECRETVALUE" not in json.dumps(out)
-    assert "notice: not in it: notes/fal_token.txt (its name reads as a key)" in out["lines"]
+    assert "notice: not in it: notes/fal_token.txt (it reads as a key)" in out["lines"]
     (a,) = desk.get("/api/backups")[1]["archives"]
     assert a == desk.get("/api/projects/alpha/backups")[1]["archives"][0] and a["title"] == "Alpha Film" and not a["error"]
     assert (desk.tmp / "backups" / a["file"]).is_file() and a["time"] == "no run yet"
     assert " took " in desk.get("/api/projects/alpha/backups?measure=1")[1]["now"]["time"]
-    assert a["left_out"] == [{"path": "notes/fal_token.txt", "why": "its name reads as a key"}]
+    assert a["left_out"] == [{"path": "notes/fal_token.txt", "why": "it reads as a key"}]
     assert desk.get("/api/projects/alpha/backups")[1]["bytes"] == a["bytes"] > 0
 
     status, out, _ = desk.post("/api/backups/open", {"file": a["file"], "name": "alpha"})

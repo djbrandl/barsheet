@@ -284,12 +284,12 @@ WORKSPACE_EDIT_DENY = ("scripts/**", ".claude/**", "pipelines/film/tools/**", "p
 CODE_EDIT_DENY = ("**/*.py", "**/*.cmd", "**/*.ps1", "**/*.bat", "**/*.json", "**/*.jsonl", "**/*.lock")
 KEY_READ_DENY = ("pipelines/film/tools/*.txt",)
 # fp.KEY_NAMES as the turn's own Read is denied them, relative to its working folder: only there does a "!" rule take a name
-# out again. The last one lets every folder through, so a picture in a folder called hall_key is read. fp_mcp.check_path and
-# gemini_turn.readable ask fp.reads_as_secret, the same list
-KEY_NAME_RULES = (*(f"Read({n})" for n in fp.KEY_NAMES), "Read(!*/)")
+# out again. After them come the files the ledger names (named_rules), then the last one, which lets every folder through, so a
+# picture in a folder called hall_key is read. fp_mcp.check_path and gemini_turn.readable ask fp.name_refused, the same list
+KEY_NAME_RULES = tuple(f"Read({n})" for n in fp.KEY_NAMES)
 # the documentation folders lie outside it, where no "!" counts: wider patterns that between them hold every refusal
-DOC_KEY_GLOBS = tuple(f"**/{n}" for n in ("*token*", "*secret*", "*password*", "*credential*", "*api*key*", "*key", "*key[s. ]*",
-                                          ".env*", "*.pem"))
+DOC_KEY_GLOBS = tuple(f"**/{n}" for n in ("*token*", "*secret*", "*password*", "*passwd*", "*credential*", "*key", "*keys", "*key[!a-z]*",
+                                          "*keys[!a-z]*", *(n for n in fp.KEY_FILES if not n.startswith("!"))))
 HOME_READ_DENY = ("~/.claude/.credentials.json", "~/.claude.json", "~/.gemini/**")
 TURN_START_FAILED = "The turn could not be started safely, so it did not start."
 TURN_MARKS = film_runs.DESK_FOLDER  # in the projects folder: one file per desk naming its live turn children
@@ -404,6 +404,7 @@ ROUTINES_DIR = ROOT / "pipelines" / "film" / "routines"
 ROUTINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 ROUTINE_ASK = re.compile(r"Run the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63})\.")
 REDRAFT_ASK = re.compile(r"Redraft what is out of date in (\S{1,120})\.")  # redraft.message
+SETTINGS_FOLDER, SETTINGS_FILE = "desk_turn_", "settings.json"  # a Claude turn's rules, in a temp folder of its own
 COMMAND_MAX = 32767  # characters of one Windows command line, its closing zero counted
 REDRAFT_TOO_LONG = ("The house rules, the background and the last run's report leave no room for even one text in what Claude is "
                     "told in one turn. Shorten the background, or redraft the text on its own page.")
@@ -1077,6 +1078,12 @@ def command_chars(argv: list[str]) -> int:
     return len(subprocess.list2cmdline(argv).encode("utf-16-le", "surrogatepass")) // 2 + 1
 
 
+def settings_in_file(argv: list[str], folder: Path) -> tuple[list[str], str]:
+    """(claude_command's line with its settings named as a file in `folder`, what that file holds)."""
+    at = argv.index("--settings") + 1
+    return [*argv[:at], str(folder / SETTINGS_FILE), *argv[at + 1:]], argv[at]
+
+
 def turn_limits(texts: int) -> int:
     """How many times the turn's time limit a turn that redrafts so many texts gets."""
     return max(1, math.ceil(texts / REDRAFTS_A_LIMIT))
@@ -1597,6 +1604,8 @@ if os.name == "nt":
     _k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     _k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     _k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    _k32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID]
+    _k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
 
     class _BasicLimits(ctypes.Structure):
@@ -1648,6 +1657,7 @@ def attach_job(proc: subprocess.Popen) -> int | None:
 
 
 LATE_S = 10  # how long Gemini's tool may take to go once it has given its closing line
+HELPERS_S = 2  # and then, for the programs it started to go too
 
 
 class ClaudeRun:
@@ -1656,7 +1666,7 @@ class ClaudeRun:
     def __init__(self, who: str = "claude"):
         self.who = who
         self.mode = ""  # the turn's, once it started
-        self.folder: Path | None = None  # Gemini's empty working folder, removed with the turn
+        self.folder: Path | None = None  # a temp folder removed with the turn: Gemini's empty one, or Claude's settings
         self.proc: subprocess.Popen | None = None
         self.created: int | None = None  # the child's creation time (the turn marker's check against pid reuse)
         self.job: int | None = None
@@ -1666,6 +1676,50 @@ class ClaudeRun:
         self.timed_out = False
         self.stderr: list[str] = []
         self.stderr_read: threading.Thread | None = None  # fills it, and ends with the child
+
+
+def job_programs(run: ClaudeRun) -> list[str]:
+    """The programs of a turn that still run, by file name."""
+    if os.name != "nt":
+        try:
+            os.killpg(run.proc.pid, 0)  # the turn's own process group
+            return ["a program"]
+        except OSError:
+            return []
+
+    class Pids(ctypes.Structure):
+        _fields_ = [("assigned", wintypes.DWORD), ("listed", wintypes.DWORD), ("pids", ctypes.c_size_t * 256)]
+    found, names = Pids(), []
+    with run.lock:
+        if run.job is None or not _k32.QueryInformationJobObject(run.job, 3, ctypes.byref(found), ctypes.sizeof(found), None):
+            return [] if run.job is None else ["a program that could not be looked up"]
+    for pid in found.pids[:found.listed]:
+        handle = _k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        size, text = wintypes.DWORD(1024), ctypes.create_unicode_buffer(1024)
+        known = handle and _k32.QueryFullProcessImageNameW(handle, 0, text, ctypes.byref(size))
+        if handle:
+            _k32.CloseHandle(handle)
+        names.append(PureWindowsPath(text.value).name if known else "a program")
+    return names
+
+
+def left_by(run: ClaudeRun) -> dict:
+    """What Gemini's tool left once it has nothing more to say (gemini_turn.Translator.settled), then the end of all of it. A
+    tool that does not go by itself has no exit code; its helpers get a moment to go."""
+    try:
+        code = run.proc.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        code = None
+    until = time.monotonic() + HELPERS_S
+    while (programs := job_programs(run)) and code is not None and time.monotonic() < until:
+        time.sleep(0.05)
+    try:
+        files = sorted(os.listdir(run.folder))
+    except OSError:
+        files = ["a folder that does not read"]
+    kill_run(run)
+    run.stderr_read.join(2)
+    return {"code": code, "files": files, "programs": programs if code is not None else []}  # else the tool itself is one
 
 
 def kill_run(run: ClaudeRun) -> None:
@@ -2907,6 +2961,12 @@ class App:
     def timed(self, kind: str, world: Path, bytes_: int, seconds: float) -> None:
         film_runs.run_times.add(world, kind, "desk", uuid.uuid4().hex, film_runs.size_text(bytes_), seconds)
 
+    def archive_leaves(self, name: str):
+        try:
+            return fp.archive_leaves(self.load(name)[0])
+        except HttpError:  # a ledger that does not read names no file
+            return fp.archive_leaves(None)
+
     def world_backups(self, name: str, measure: bool) -> dict:
         """`measure` walks the world's whole folder: the page asks for it once, when it is opened."""
         world = self.proj_dir(name)
@@ -2914,7 +2974,7 @@ class App:
         with self.guard:
             saving = name in self.archiving
         archives, removed = fp.backups.archives(place, name), fp.backups.kept(world)
-        now = fp.backups.measure(world, fp.reads_as_key) if measure else None
+        now = fp.backups.measure(world, self.archive_leaves(name)) if measure else None
         if now:
             now["time"] = self.paid.time_said("archive", film_runs.size_text(now["bytes"]), "desk")
         return {"folder": f"{place.name}/{name}", "saving": saving, "archives": self.with_time(archives),
@@ -2931,7 +2991,7 @@ class App:
             self.archiving.add(name)
         try:
             self.paid.busy(name)  # a run that ended while no desk looked is finished first
-            size, began = fp.backups.measure(world, fp.reads_as_key)["bytes"], time.monotonic()
+            size, began = fp.backups.measure(world, self.archive_leaves(name))["bytes"], time.monotonic()
             out, err = self.run_checked(name, "fp.py", ["archive", str(world)])
             self.timed("archive", world, size, time.monotonic() - began)
         finally:
@@ -3906,7 +3966,8 @@ class App:
 
     def redraft_line(self, name: str, model: str, focus: dict, extra):
         """fn(what the turn is told, the versions it may write) -> its whole command line. extra: turn_words' answer."""
-        return lambda told, only: self.claude_command(name, "x" * 36, model, focus, extra(told), only=only)  # x: a session
+        folder = Path(tempfile.gettempdir()) / f"{SETTINGS_FOLDER}{'x' * 8}"  # what mkdtemp adds
+        return lambda told, only: settings_in_file(self.claude_command(name, "x" * 36, model, focus, extra(told), only=only), folder)[0]
 
     def redraft_take(self, L: fp.Ledger, film: dict, steps: list[dict], line) -> tuple[str, list[tuple[str, str, str]]]:
         """(what the turn is told, the versions it may write) for as many of the steps, in order, as its real command
@@ -4188,6 +4249,21 @@ class App:
         return list(dict.fromkeys(self.workspace / d.relative_to(self.workspace).parts[0] if d.is_relative_to(self.workspace)
                                   else d for d in self.turn_dirs(name)))
 
+    def named_rules(self, name: str) -> list[str]:
+        """The rules that let a turn read a file of the world that has a key's name because the ledger names it (a script
+        called The_Silver_Key.txt), unless it holds a key. A character that means something in a pattern stands as `?`."""
+        if name == PLATFORM:
+            return []
+        try:
+            L, base = self.load(name)
+        except HttpError:
+            return []
+        paths = sorted({p.relative_to(base).as_posix() for p in fp.named_files(L).values() if fp.reads_as_secret(p.name)
+                        and p.is_relative_to(base) and p.is_file() and not fp.holds_a_key(p)}, key=lambda x: ("/" in x, x))
+        rules = [re.sub(r"[^\w ./-]", "?", x) for x in paths]
+        # one with no folder would fit its name anywhere below too: there it is denied again
+        return [f"Read({r})" for x in rules for r in ((f"!{x}",) if "/" in x else (f"!{x}", f"*/**/{x}"))]
+
     def turn_settings(self, name: str, only: list[tuple[str, str, str]] | None = None) -> dict:
         """The turn's only settings (restricted mode ignores the user's, the project's and the local ones). The folder
         confinement is restricted mode's (cwd plus --add-dir); these rules allow reading those folders only, the desk's
@@ -4199,7 +4275,7 @@ class App:
         deny = [f"Edit({rule_path(ws, g)})" for g in (*WORKSPACE_EDIT_DENY, *CODE_EDIT_DENY)]
         deny += [f"Read({rule_path(ws, g)})" for g in KEY_READ_DENY]
         deny += [f"Read({rule_path(d, g)})" for d in self.doc_roots(name) for g in DOC_KEY_GLOBS]
-        deny += KEY_NAME_RULES
+        deny += [*KEY_NAME_RULES, *self.named_rules(name), "Read(!*/)"]
         deny += [f"Read({p})" for p in HOME_READ_DENY]
         if name == PLATFORM:
             allow += [f"Edit({rule_path(home, g)})" for g in PLATFORM_TEXT_GLOBS]
@@ -4273,7 +4349,8 @@ class App:
         handler owns the run from the start and frees the slot itself (after writing the turn's claude line), so a
         stop only kills it and never frees the slot early. `launch`, when given, is called with the session after
         `prepare` and gives (command, working folder, environment, stdin) in place of an ordinary Claude turn's; `who`
-        answers. Whatever it starts goes into the Job Object like any turn."""
+        answers. Whatever it starts goes into the Job Object like any turn. Claude's rules go in a file of a temp folder of
+        the turn, not on the command line, which has little room."""
         if who == "claude" and not self.claude_cmd:
             raise HttpError(503, "Claude Code was not found on this PC")
         try:
@@ -4295,9 +4372,16 @@ class App:
                 session = prepare()
             if launch is not None:
                 cmd, cwd, env, data = launch(session)
-                run.folder = cwd if who == GEMINI else None
             else:
                 cmd, cwd, env = self.claude_command(name, session, model, focus, extra, only=only), self.turn_cwd(name), self.turn_env()
+            if who == GEMINI:
+                run.folder = cwd
+                if why := gemini_turn.not_now():  # its settings are its own: they can have changed while the text was put together
+                    raise HttpError(409, why)
+            else:
+                run.folder = Path(tempfile.mkdtemp(prefix=SETTINGS_FOLDER))
+                cmd, settings = settings_in_file(cmd, run.folder)
+                (run.folder / SETTINGS_FILE).write_text(settings, encoding="utf-8")
             run.proc = subprocess.Popen(cmd, cwd=str(cwd), env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         start_new_session=os.name != "nt")
@@ -4348,14 +4432,14 @@ class App:
         reply = self.find_reply(name, item, of) if of else None
         st = self.read_thread(name, item.key, keep=gemini_turn.TALK_TURNS) or thread_state([])
         p = self.gemini_packet(name, item, {"film": film}, gemini_turn.talk(talk_turns(st)), reply)
-        return {"sent": p.sent, "left_out": p.left_out}
+        return {"sent": [*gemini_turn.own_ways()[1], *p.sent], "left_out": p.left_out}
 
     @staticmethod
     def gemini_launch(tool: list[str], turn: Turn, p: gemini_turn.Packet, ask: str, message: str,
                       intro: str = gemini_turn.INTRO) -> tuple:
         """What start_claude needs for a Gemini turn: the tool's command, a new empty folder, a bare environment, and the
         whole text on its stdin. turn.sent names what went, for the page and the thread."""
-        turn.sent = [f"sent {x}" for x in p.sent] + [f"not sent: {x}" for x in p.left_out]
+        turn.sent = [f"sent {x}" for x in (*gemini_turn.own_ways()[1], *p.sent)] + [f"not sent: {x}" for x in p.left_out]
         data = gemini_turn.stdin(p.text(ask, message, intro))
         return gemini_turn.command(tool), Path(tempfile.mkdtemp(prefix="desk_gemini_")), gemini_turn.environment(os.environ), data
 
@@ -4423,8 +4507,9 @@ class App:
     def _drain_stderr(run: ClaudeRun) -> None:
         try:
             for line in iter(run.proc.stderr.readline, b""):
-                if len(run.stderr) < 200 or b"credit" in line.lower() and len(run.stderr) < 400:
-                    run.stderr.append(line.decode("utf-8", "replace").rstrip())
+                said = line.decode("utf-8", "replace").rstrip()
+                if len(run.stderr) < 200 or len(run.stderr) < 2000 and (gemini_tool.CREDIT.search(said) or gemini_turn.says_a_tool_ran([said])):
+                    run.stderr.append(said)
         except (OSError, ValueError):
             pass
 
@@ -4440,6 +4525,8 @@ class App:
                 raise HttpError(409, fp.ARCHIVING)
 
     def release_claude(self, name: str, run: ClaudeRun) -> None:
+        if run.folder is not None and not review_run.remove_folder(run.folder):
+            log.warning("the temp folder of a turn could not be removed: %s", run.folder)
         with self.guard:
             if self.runs.get(name) is not run:
                 return
@@ -4449,8 +4536,6 @@ class App:
     def finish_run(self, name: str, run: ClaudeRun) -> None:
         """Kill the child and everything it started, and free the project's slot."""
         kill_run(run)
-        if run.folder is not None and not review_run.remove_folder(run.folder):
-            log.warning("the empty folder of a Gemini turn could not be removed: %s", run.folder)
         self.release_claude(name, run)
 
     def stop_claude(self, name: str) -> bool:
@@ -5298,9 +5383,11 @@ class App:
         only, and closes nothing that waits. Gemini has no session: it is given the conversation's last turns."""
         turn = Turn(item, mode, model, reply)
         tool = gemini_turn.tool(self.paid) if turn.who == GEMINI else None
+        if turn.who == GEMINI and fp.holds_key(message):
+            raise bad(gemini_turn.HOLDS_KEY)
         if turn.who == GEMINI and tool is None:  # before the director's line is written
             raise HttpError(503, gemini_turn.NOT_FOUND)
-        why = gemini_tool.credits_refusal() if turn.who == GEMINI else None
+        why = gemini_turn.not_now() if turn.who == GEMINI else None
         if why:
             raise HttpError(409, why)
         if mode == CHECK:
@@ -5400,7 +5487,7 @@ class App:
             return self.key_link(name, L, key)
 
         return {"running": bool(run and run.mode == CHECK), "ready": any(s["script"] for s in given), "missing": missing,
-                "sends": [s["label"] for s in given if s["sent"] == s["text"]], "cut": consistency.cut(given), "ended": ended,
+                "sends": [*gemini_turn.own_ways()[1], *(s["label"] for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
                 "time": film_runs.run_times.last_said(self.paid.times(), "turn", self.paid.reviewer_kind(), f"{CHECK}-{GEMINI}",
                                                       "check"),
                 "last": consistency.shown(reads, given, L.data, link)}
@@ -6035,14 +6122,13 @@ def make_handler(app: App):
                 lines.put(None)
 
             def rest():
-                """What the tool writes after its closing line, until it ends; LATE_S at most, then it is ended."""
+                """What the tool writes after its closing line, until it ends; LATE_S at most."""
                 until = time.monotonic() + LATE_S
                 try:
                     while (line := lines.get(timeout=max(0.01, until - time.monotonic()))) is not None:
                         yield line
                 except queue.Empty:
-                    kill_run(run)
-                run.stderr_read.join(2)
+                    pass  # left_by ends it
 
             threading.Thread(target=read, daemon=True).start()
             try:
@@ -6063,7 +6149,10 @@ def make_handler(app: App):
                         break
                     events = tr.feed(line)
                     if turn.who == GEMINI and tr.finished:
-                        events = tr.settled(events, rest())
+                        events = tr.settled(events, rest(), lambda: left_by(run))
+                        if run.stopped or run.timed_out:  # Stop after the closing line, before it was shown
+                            tr.finished = False
+                            break
                     self._watch(name, turn, events)
                     for event in events:
                         turn.see(event)

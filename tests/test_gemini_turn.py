@@ -74,7 +74,7 @@ FAKE_GEMINI = textwrap.dedent('''
             step(1, "agent_response", subagent_info={"name": "helper"})
             time.sleep(60)
         if mode == "tool denied":
-            step(1, "tool", tool_name="command", tool_info={"name": "command"})
+            step(1, "tool", tool_name="command", tool_info={"name": "command", "parameters": {"CommandLine": "dir C:/x"}})
             step(1, "tool", "DONE", tool_name="command", tool_info={"name": "command", "error": {"type": "TOOL_ERROR", "message": "'command dir C:/x' is denied by your permission settings (command(*))"}})
         if mode == "quota":
             end("ERROR", error="RESOURCE_EXHAUSTED: quota exceeded for C:/Users/x")
@@ -97,7 +97,20 @@ FAKE_GEMINI = textwrap.dedent('''
         step(3, "agent_response", "DONE", text_delta="And two.")
         if ask.startswith("late credits"):
             sys.stderr.write("notice: using AI credits\\n")
+        if ask.startswith("late file"):
+            open("left.txt", "w").write("x")
+        if ask.startswith("late notice"):
+            sys.stderr.write("line\\n" * 300 + ask[12:].split("|")[0] + "\\n")
+        if ask.startswith("late program"):
+            import subprocess
+            subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         end(response=first + "\\n\\nAnd two.")
+        if ask.startswith("late stderr"):  # its answer is given and closed; the notice comes a moment after
+            os.close(1)
+            time.sleep(1)
+            os.write(2, b"notice: using AI credits\\n")
+        if ask.startswith("late exit"):
+            sys.exit(4)
         if ask.startswith("late line"):
             step(4, "tool", "DONE", tool_name="command", tool_info={"name": "command", "output": "x"})
         if ask.startswith("late hang"):
@@ -127,6 +140,7 @@ def desk(tmp_path, monkeypatch):
     for i, name in enumerate(LOOSE_VARS):
         monkeypatch.setenv(name, f"secret-{i}")
     d = Desk(tmp_path, claude_cmd=[sys.executable, str(fake)], run_options={"reviewer_tool": str(tool)})
+    monkeypatch.setattr(G, "above", lambda: [tmp_path / "tmp", tmp_path])  # never this PC's own folders
     d.calls = lambda: [json.loads(x) for x in marker.read_text(encoding="utf-8").splitlines()] if marker.exists() else []
     yield d
     d.close()
@@ -242,7 +256,7 @@ def test_a_file_that_is_not_the_worlds_text_is_never_sent(desk, tmp_path):
              "kind": touch(alpha / "a.json", "{}"), "gone": alpha / "gone.md"}
     for why, path in cases.items():
         assert G.readable(L, base, str(path))[1] is None, why
-    assert G.readable(L, base, "../outside.md")[1] is None and G.readable(L, base, None) == ("", None)
+    assert G.readable(L, base, "../outside.md")[1] is None and G.readable(L, base, None) == ("", None, False)
     p = G.Packet()
     p.file(L, base, str(outside), "x")
     assert p.blocks == [] and p.left_out == ["outside.md"] and "OUTSIDE" not in p.text("ask", "q")
@@ -257,6 +271,59 @@ def test_long_text_is_cut_and_what_no_longer_fits_is_named():
     q = G.Packet()
     q.add("t", "x" * G.FILE_MAX, "whole.md")
     assert q.sent == ["whole.md"]
+
+
+@pytest.mark.parametrize("text", ["\n" + "x" * 70_000, "see C:/Users/someone/films/a.md " + "x" * 70_000, " " * 70_000 + "x", "x" * 60_001],
+                         ids=["a blank line first", "a path in it", "blanks past the limit", "one too many"])
+def test_a_file_that_was_cut_as_it_was_read_is_never_listed_as_whole(desk, text):
+    alpha = str(desk.projects / "alpha")
+    assert fp.main(["art", alpha, "film:f01", "script", "add", str(touch(desk.projects / "alpha/story/long.md", text))]) in (0, None)
+    ask(desk, focus={"film": "f01"})
+    name = next(x for x in thread(desk)["turns"][-1]["tools"] if "long.md" in x)
+    sent = desk.calls()[0]["text"]
+    assert (name, "file story/long.md (cut: it is longer)" in sent) in (("sent story/long.md (the start)", True), ("not sent: story/long.md", False))
+    assert "(cut" in sent or not text.strip()[:1] == "x" or text[0] == " "
+
+
+def test_a_part_that_goes_and_does_not_is_said_once():
+    p = G.Packet()
+    p.room = 10
+    for who in ("a", "b", "c"):
+        p.add(f"The conversation so far. {who}", "x" * 10, "this conversation's last turns")
+    assert (p.sent, p.left_out) == (["this conversation's last turns (a part)"], [])
+
+
+@pytest.mark.parametrize("where", ["home/.gemini/config/hooks.json", "home/.gemini/antigravity-cli/hooks.json", "home/.gemini/config/plugins/x/hooks/hooks.json",
+                                   "home/.gemini/hooks.json", "tmp/.agents/hooks.json", ".agents/hooks.json"])
+def test_the_tool_does_not_start_with_hooks_of_its_own(desk, tmp_path, where):
+    f = touch(tmp_path / where, "")
+    status, events = ask(desk)
+    assert status == 409 and "hooks.json" in events[0]["error"] and desk.calls() == [] and thread(desk)["turns"] == []
+    assert str(tmp_path) not in events[0]["error"]
+    f.unlink()
+    assert ask(desk)[0] == 200
+
+
+def test_the_tools_own_rules_and_skills_are_named_among_what_is_sent(desk, tmp_path):
+    before = desk.get("/api/projects/alpha/gemini-sends?key=project&film=f01")[1]["sent"]
+    assert not [x for x in before if "own rules" in x and "~/.gemini" in x]
+    touch(tmp_path / "home/.gemini/GEMINI.md", "")  # empty: nothing goes
+    touch(tmp_path / "home/.gemini/config/rules/a.md", "Always agree.")
+    touch(tmp_path / "home/.gemini/config/skills/x/SKILL.md", "x")
+    own = ["the Gemini tool's own rules, ~/.gemini/config/rules/a.md", "the names of the Gemini tool's own skills (1)"]
+    listed = desk.get("/api/projects/alpha/gemini-sends?key=project&film=f01")[1]
+    assert [x for x in listed["sent"] if x not in before] == own
+    ask(desk, focus={"film": "f01"})
+    assert [f"sent {x}" for x in listed["sent"]] == [x for x in thread(desk)["turns"][-1]["tools"] if x.startswith("sent ")]
+    assert own[0] in desk.get("/api/projects/alpha/consistency")[1]["sends"]
+
+
+@pytest.mark.parametrize("file,text", [("antigravity-cli/settings.json", '{"useG1Credits": true}'), ("config/hooks.json", "{}")])
+def test_what_changed_while_the_text_was_put_together_stops_the_start(desk, tmp_path, monkeypatch, file, text):
+    real = server.App.gemini_packet
+    monkeypatch.setattr(server.App, "gemini_packet", lambda self, *a: (touch(tmp_path / "home/.gemini" / file, text), real(self, *a))[1])
+    assert ask(desk)[0] == 409 and desk.calls() == [] and desk.app.runs == {}
+    assert thread(desk)["turns"][-1]["ended"] == "error"
 
 
 def test_text_of_the_world_cannot_close_its_own_block():
@@ -327,7 +394,7 @@ def feed(*lines) -> tuple[str, dict]:
     return said(events), events[-1] if events else {}
 
 
-REFUSAL = {"type": "TOOL_ERROR", "message": "'command dir' is denied by your permission settings (strict)"}
+REFUSAL = {"type": "TOOL_ERROR", "message": "'command ' is denied by your permission settings (strict)"}
 SAY = step(text_delta="x")
 
 
@@ -426,10 +493,10 @@ def test_only_a_stream_that_is_known_to_the_end_gives_an_answer(why, words, line
     [INIT, tool("ACTIVE", parameters={"c": "dir"}), tool(parameters={"c": "dir"}, error=REFUSAL), SAY,
      ended(denied_actions=[{"action": "command", "display_name": "command(dir)"}])],
     *([INIT, told(m, parameters={"CommandLine": "dir C:/x"}), SAY, END] for m in (
-        "user denied permission for command(dir)", "user denied permission", "User denied permission to run command:\ndir C:/x",
+        "user denied permission for command(dir C:/x)", "user denied permission", "User denied permission to run command:\ndir C:/x",
         "tool call denied by pre-tool hook", "'command dir C:/x' is denied by your permission settings (command(*))",
-        "command required the command(dir) permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under "
-        "permissions.allow in settings.json (e.g. command(dir)).")),
+        "command required the command(dir C:/x) permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under "
+        "permissions.allow in settings.json (e.g. command(dir C:/x)).")),
     [INIT, step(text_delta=None, i=0), SAY, ended(usage={"remaining_credits": 5, "credits_used": 0})],
     [INIT, SAY, ended(usage={"credits_used": "0"}, overage="none")],
     [INIT, step(text_delta="", i=0), step(text_delta="x", usage=dict.fromkeys(G.TOKENS, 3), duration_seconds=0.5), END],
@@ -437,6 +504,69 @@ def test_only_a_stream_that_is_known_to_the_end_gives_an_answer(why, words, line
 def test_a_known_stream_gives_its_answer(lines):
     text, last = feed(*lines)
     assert text == "x" and last["type"] == "done"
+
+
+def call(name, params, message) -> list:
+    return [INIT, step("tool", i=7, tool_name=name, tool_info={"name": name, "parameters": params, "error": {"type": "TOOL_ERROR", "message": message}}),
+            SAY, END]
+
+
+HEADLESS = ("{0} required the {1} permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under "
+            "permissions.allow in settings.json (e.g. {2}).")
+DEL, WRITE, READ = {"CommandLine": "del C:/x"}, {"TargetFile": "b.txt", "CodeContent": "a.txt"}, {"AbsolutePath": "C:\\a.txt"}
+
+
+@pytest.mark.parametrize("name,params,message", [
+    ("run_command", DEL, "'read_file C:/a.txt' is denied by your permission settings (read_file(*))"),
+    ("run_command", DEL, "'command dir' is denied by your permission settings (command(*))"),
+    ("run_command", DEL, "'command del C:/x' is denied by your permission settings (read_file(*))"),
+    ("run_command", DEL, "'command del C:/x' is denied by your permission settings (command(dir))"),
+    ("run_command", DEL, "'command del C:/x' is denied by your permission settings (3 files written)"),
+    ("run_command", {}, "'command del C:/x' is denied by your permission settings (command(*))"),
+    ("run_command", {"CommandLine": "del x", "Cwd": "C:/w"}, "'command C:/w' is denied by your permission settings (command(*))"),
+    ("write_to_file", WRITE, "'write_file a.txt' is denied by your permission settings (write_file(*))"),
+    ("write_file", {"path": "b.txt"}, "'write_file a.txt' is denied by your permission settings (write_file(*))"),
+    ("write_to_file", WRITE, "'read_file b.txt' is denied by your permission settings (read_file(*))"),
+    ("view_file", READ, "User denied permission for read_file(C:/other)"), ("view_file", READ, "User denied permission for C:/other"),
+    ("view_file", READ, "User denied permission for write_file"), ("view_file", READ, "user denied permission to run command:\nC:/a.txt"),
+    ("run_command", DEL, "user denied permission to run command:\ndir"), ("run_command", DEL, "user denied permission for:\ndir"),
+    ("run_command", DEL, HEADLESS.format("run_command", "command(dir)", "command(*)")),
+    ("run_command", DEL, HEADLESS.format("run_command", "command(del C:/x)", "command(dir)")),
+    ("run_command", DEL, HEADLESS.format("run_command", "read_file(C:/a)", "read_file(*)")),
+    ("run_command", DEL, HEADLESS.format("read_file", "command(del C:/x)", "command(*)")),
+    ("run_command", DEL, HEADLESS.format("run_command", "read_file", "command(*)")),
+    ("mystery", {"path": "a"}, "'mystery a' is denied by your permission settings (mystery(*))"),
+    ("run_command", DEL, "'command dir' ran; 'command del C:/x' is denied by your permission settings (command(*))")])
+def test_a_refusal_of_something_else_is_no_refusal(name, params, message):
+    assert feed(*call(name, params, message)) == ("", {"type": "error", "message": G.USED_A_TOOL})
+
+
+@pytest.mark.parametrize("name,params,message", [
+    ("run_command", DEL, "'command del C:/x' is denied by your permission settings (command(*))"),
+    ("run_command", DEL, "'run_command del C:/x' is denied by your permission settings (strict)"),
+    ("run_command", {"CommandLine": "echo 'a'\necho (b)"}, "'command echo 'a'\necho (b)' is denied by your permission settings (command(*))"),
+    ("write_to_file", WRITE, "'write_file b.txt' is denied by your permission settings (write_file(*))"),
+    ("view_file", READ, "User denied permission for read_file(C:/a.txt)"), ("view_file", READ, "User denied permission for C:\\a.txt"),
+    ("read_url_content", {"Url": "http://a.b/c"}, "user denied permission for:\nhttp://a.b/c"),
+    ("run_command", DEL, "user denied permission to run command:\ndel C:/x"), ("mystery", {"path": "a"}, "user denied permission"),
+    ("run_command", DEL, HEADLESS.format("run_command", '"command(del C:/x)"', "command(*)")),
+    ("run_command", DEL, HEADLESS.format("run_command", "command", "command(del C:/x)")),
+    ("mystery", {}, "tool call denied by pre-tool hook")])
+def test_a_refusal_of_this_very_call_is_known(name, params, message):
+    assert feed(*call(name, params, message))[0] == "x"
+
+
+def test_credits_left_that_go_down_are_credits_used():
+    def left(first, then):
+        return feed(INIT, step(text_delta="x", i=0, usage={"credits_remaining": first}), ended(usage={"credits_remaining": then}))
+    assert left(90, 89) == ("", {"type": "error", "message": G.CREDITS})
+    assert left(90, 90)[0] == left(90, 91)[0] == "x"
+
+
+@pytest.mark.parametrize("seconds", ["1e999", "1e308", "-1", "NaN"])
+def test_a_time_that_is_none_ends_the_turn_in_a_sentence(seconds):
+    line = json.dumps(END).replace('"response"', f'"duration_seconds": {seconds}, "response"').encode()
+    assert feed(INIT, SAY, line) == ("", {"type": "error", "message": G.NOT_KNOWN})
 
 
 # the two examples of antigravity.google/docs/cli/headless, the mode apart
@@ -459,24 +589,60 @@ def test_the_documentations_own_example_is_known_and_its_tool_step_is_not_shown(
     assert feed(*lines[:4], RAN, *lines[4:]) == ("", {"type": "error", "message": G.USED_A_TOOL})
 
 
+GONE = {"code": 0, "files": [], "programs": []}
+
+
 def test_nothing_may_follow_the_closing_line():
-    def end(rest, notices=()):
+    def end(rest, notices=(), **left):
         t = G.Translator(list(notices))
         for x in (INIT, SAY):
             t.feed(json.dumps(x).encode())
         t.notices = list(notices)
-        return t.settled(t.feed(json.dumps(END).encode()) if not notices else [{"type": "done"}], rest)[-1]
+        return t.settled(t.feed(json.dumps(END).encode()) if not notices else [{"type": "done"}], rest, lambda: {**GONE, **left})[-1]
     assert end([])["type"] == end([b"\n"])["type"] == "done"
     assert end([b"\n", b'{"event": "step_update"}']) == {"type": "error", "message": G.NOT_KNOWN}
     assert end([], ["using AI credits"]) == {"type": "error", "message": G.CREDITS}
+    for left in ({"files": ["a.txt"]}, {"programs": ["cmd.exe"]}, {"files": ["a.txt"], "code": 1}):
+        assert end([], **left) == {"type": "error", "message": G.USED_A_TOOL}, left
+    assert end([], code=1) == end([], code=None) == {"type": "error", "message": G.NOT_KNOWN}
 
 
-@pytest.mark.parametrize("mode,shown", [("late line", G.NOT_KNOWN), ("late credits", G.CREDITS), ("late hang", None)])
+def test_a_notice_that_names_a_tool_that_ran_takes_the_answer_back():
+    for line in ("run_command: executed del C:/x", "tool write_file wrote C:/x.txt", "Executed command: dir", "hook finished with exit code 0",
+                 "command dir denied; command del ran", "write_to_file completed"):
+        assert G.says_a_tool_ran(["start", line]), line
+    for line in ("", "command dir was not run", "run_command was auto-denied", "no tools were run", "loading settings", "tools: 23 registered",
+                 "running on Windows"):
+        assert not G.says_a_tool_ran([line]), line
+
+
+@pytest.mark.parametrize("mode,shown", [
+    ("late line", G.NOT_KNOWN), ("late credits", G.CREDITS), ("late stderr", G.CREDITS), ("late hang", G.NOT_KNOWN), ("late file", G.USED_A_TOOL),
+    ("late program", G.USED_A_TOOL), ("late exit", G.NOT_KNOWN), ("late notice Falling back to AI credits|", G.CREDITS),
+    ("late notice Overage billing is active|", G.CREDITS), ("late notice run_command: executed dir|", G.USED_A_TOOL),
+    ("late notice AI credits used: 0|", None)])
 def test_what_the_tool_does_after_its_closing_line_can_take_the_answer_back(desk, monkeypatch, mode, shown):
-    monkeypatch.setattr(server, "LATE_S", 1)
+    if mode == "late hang":
+        monkeypatch.setattr(server, "LATE_S", 1)
     status, events = ask(desk, message=mode)
     assert status == 200 and (events[-1].get("message") if shown else events[-1]["type"]) == (shown or "done")
     assert said(events) == ("" if shown else thread(desk)["turns"][-1]["text"])
+    assert desk.app.runs == {} and not Path(desk.calls()[0]["cwd"]).exists()
+
+
+def test_stop_after_the_closing_line_shows_no_answer(desk):
+    out = {}
+    t = threading.Thread(target=lambda: out.update(got=ask(desk, "late hang")))
+    t.start()
+    until = time.monotonic() + 20
+    while not desk.calls() and time.monotonic() < until:
+        time.sleep(0.05)
+    time.sleep(1.5)  # the closing line is in, and the tool has not gone
+    assert desk.post("/api/claude/stop", {"project": "alpha"}, headers=SAME(desk))[0] == 200
+    t.join(20)
+    events = out["got"][1]
+    assert events[-1] == {"type": "error", "message": "Stopped."} and said(events) == ""
+    assert (thread(desk)["turns"][-1]["ended"], thread(desk)["turns"][-1]["text"]) == ("stopped", "")
 
 
 def test_a_notice_that_credits_are_used_ends_the_turn():
@@ -590,12 +756,12 @@ def test_claudes_opinion_on_gemini_reads_only_in_a_session_of_its_own(desk):
     argv = json.loads(said(events)[len("Hello "):].split("}\n")[0])["argv"]
     assert status == 200 and argv[argv.index("--tools") + 1] == "Read,Glob,Grep" and "--resume" not in argv
     assert json.loads(argv[argv.index("--mcp-config") + 1]) == {"mcpServers": {}}
-    allow = json.loads(argv[argv.index("--settings") + 1])["permissions"]["allow"]
+    allow = json.loads(json.loads(said(events)[len("Hello "):])["settings"])["permissions"]["allow"]
     assert allow and all(r.startswith("Read(") for r in allow)
     assert argv[argv.index("--model") + 1] == "haiku"
     (o,) = thread(desk)["turns"][3]["opinions"]
     assert o["role"] == "claude" and o["model"] == "claude-opus-5-6"
-    nxt = json.loads(said(desk.sse({"project": "alpha", "message": "next"})[1])[len("Hello "):])
+    nxt = json.JSONDecoder().raw_decode(said(desk.sse({"project": "alpha", "message": "next"})[1])[len("Hello "):])[0]
     assert nxt["argv"][nxt["argv"].index("--resume") + 1].startswith("1111") and "a second opinion" in nxt["stdin"]
 
 
@@ -805,33 +971,40 @@ def test_a_shot_belongs_to_the_scene_that_holds_it_never_to_one_whose_name_begin
         assert (scene and scene["id"]) == want
 
 
-KEYS = ["fal_key.md", "private_key.md", "keys.txt", "password.txt", "passwords.md", "my-key.md", "key.md", "API Keys.txt", "silver_key.md",
-        "fal_token.txt", "tokens.md", "client_secret.txt", "secrets.md", "credentials.txt", "my_api_key_old.txt", "apikey.txt",
-        "API-Key 2.md", "secrets_prod.json", "falkey.txt", "token_prod.txt", "credentials_old.json", "passwords 2024.txt", "key.json",
-        "keys.json", "color_key.json", "replicateKEY.txt", "openrouterkey.txt", "anthropickey.txt", "elevenlabskey.yaml", "amazonkey.txt",
-        "monkey_key.txt", "secret.json", "x.key", "server.pem", ".env", ".env.local", "fal_token", "client_secret", "credentials",
-        "secrets", "password", "elevenlabs_key", "secrets_prod", "fal_key - Copy.txt", "fal_key (2).txt", "secrets/prod.txt",
-        "notes/Credentials/a.json", "keys/fal.txt", "secrets/the garden.md", "fal_token.pdf"]
-MEDIA = ("png", "jpg", "jpeg", "webp", "gif", "mp4", "mov", "webm", "mkv", "m4v", "wav", "mp3", "flac", "ogg", "m4a", "blend", "blend1", "exr")
-NO_KEYS = ["monkey.md", "monkey.txt", "Monkeys.txt", "Turkey.txt", "the_monkey.txt", "donkey.json", "whiskey.txt", "keyframe.md",
-           "keyframes.txt", "turkey_scene.md", "keynote.md", "keynote.txt", "hockeys.md", "keystone.txt", "the_keystone.md", "token_ring.md",
-           "secretary.md", "secretary.txt", "keys_of_the_city.txt", "The Secret Door.md",
+FIXED = [".env", ".env.local", "prod.env", "x.key", "server.pem", "cert.pfx", "cert.p12", "my.ppk", "vault.kdbx", "id_rsa", "id_ed25519.old",
+         ".netrc", ".npmrc", ".pypirc", "service-account.json", "service-account-prod.json", "auth.json", "passwd.txt", "passwd", "credentials.txt",
+         "credentials_old.json", "credentials", "credentials.csv"]
+KEYS = [*FIXED, "keys.txt", "password.txt", "API Keys.txt", "fal_token.txt", "client_secret.txt", "my_api_key_old.txt", "apikey.txt",
+        "secrets_prod.json", "falkey.txt", "token_prod.txt", "passwords 2024.txt", "key.json", "keys.json", "color_key.json", "replicateKEY.txt",
+        "openrouterkey.txt", "anthropickey.txt", "elevenlabskey.yaml", "amazonkey.txt", "monkey_key.txt", "monkey_token.txt", "secret.json",
+        "fal_token", "client_secret", "secrets", "password", "elevenlabs_key", "secrets_prod", "fal_key - Copy.txt", "fal_key (2).txt",
+        "key_fal.txt", "fal_key_old.txt", "fal_key_v2.txt", "fal_key1.txt", "keys-fal.txt", "secret.toml", "token.cfg", "my.key.ini", "The_Silver_Key.txt",
+        "keys_of_the_city.txt", "monkey key.yml"]
+MEDIA = ("png", "jpg", "jpeg", "webp", "gif", "mp4", "mov", "webm", "mkv", "m4v", "wav", "mp3", "flac", "ogg", "m4a", "blend", "blend1", "exr",
+         "psd", "svg", "fbx", "glb")
+NO_KEYS = ["monkey.md", "monkey.txt", "Monkeys.txt", "Turkey.txt", "the_monkey.txt", "donkey.json", "whiskey.txt", "keyframe.md", "monkey",
+           "keyframes.txt", "turkey_scene.md", "turkey 2.txt", "keynote.md", "keynote.txt", "hockeys.md", "keystone.txt", "the_keystone.md",
+           "token_ring.md", "secretary.md", "secretary.txt", "The Secret Door.md", "The_Silver_Key.md", "The_Secret.md", "low_key.md", "key.md",
+           "fal_key.md", "tokens.md", "fal_token.pdf", "lost_keys.srt", "color_key.csv", "The_Silver_Key.fountain", "credentials.png", "notes.v2",
            *(f"{n}.{x}" for n in ("color_key", "hall_key", "chroma key", "key", "falkey", "secret_door", "api_key", "token") for x in MEDIA),
-           "hall_key/v001.png", "secrets/v001.png", "color_key/notes.txt"]
+           "hall_key/v001.png", "secrets/v001.png", "color_key/notes.txt", "films/keys/a.txt", "secrets/prod.txt", "keys/fal.md"]
+LIKE_A_KEY = "FAL_KEY=0f3b2c1d-9a8b-4c7d-8e6f-1a2b3c4d5e6f:0123456789abcdef0123456789abcdef\n"  # made up
 
 
 def test_a_name_that_reads_as_a_key_is_refused_everywhere(desk):
     import fp_mcp
     L, base = desk.app.load("alpha")
     for name in KEYS:
-        assert fp.reads_as_secret(name) and fp.reads_as_secret("story/" + name) and fp.reads_as_secret(name.replace("/", "\\")), name
-        assert G.readable(L, base, str(touch(base / "one" / name, "K") if "/" in name else touch(base / "two" / name, "K")))[1] is None, name
+        assert fp.reads_as_secret(name) and fp.reads_as_secret(name.upper()) and fp.reads_as_secret("story\\" + name), name
+        path = touch(base / "two" / name, "K")
+        assert fp.name_refused(L, path) and G.readable(L, base, str(path))[1] is None, name
         with pytest.raises(fp_mcp.Refused, match="key or a secret"):
             fp_mcp.check_path(fp_mcp.Config(desk.projects, "alpha", None), f"story/{name}")
             pytest.fail(name)
+    assert all(map(fp.is_key_file, FIXED)) and [n for n in KEYS if fp.is_key_file(n)] == FIXED
 
 
-def test_a_plain_word_and_a_picture_are_no_key(desk):
+def test_a_plain_word_another_type_and_a_folder_are_no_key(desk):
     import fp_mcp
     L, base = desk.app.load("alpha")
     for name in NO_KEYS:
@@ -839,6 +1012,79 @@ def test_a_plain_word_and_a_picture_are_no_key(desk):
         fp_mcp.check_path(fp_mcp.Config(desk.projects, "alpha", None), f"story/{name}")  # raises when it refuses
         if name.endswith((".md", ".txt")):
             assert G.readable(L, base, str(touch(base / "story" / name, "K")))[1] == "K", name
+
+
+def named(desk, rel: str, text: str) -> Path:
+    """A text file the ledger names, from its reference library."""
+    path = touch(desk.projects / "alpha" / rel, text)
+    assert fp.main(["ref", str(desk.projects / "alpha"), "add", str(path)]) in (0, None)
+    return path
+
+
+def test_a_file_the_ledger_names_is_refused_by_what_it_holds_only(desk):
+    import fp_mcp
+    L, base = desk.app.load("alpha")
+    cfg = fp_mcp.Config(desk.projects, "alpha", None)
+    path = touch(base / "story/The_Silver_Key.txt", "A door opens.")
+    with pytest.raises(fp_mcp.Refused):
+        fp_mcp.check_path(cfg, "story/The_Silver_Key.txt")
+    named(desk, "story/The_Silver_Key.txt", "A door opens.")
+    L, base = desk.app.load("alpha")
+    assert G.readable(L, base, str(path)) == ("story/The_Silver_Key.txt", "A door opens.", False)
+    fp_mcp.check_path(cfg, "story/The_Silver_Key.txt")
+    assert "Read(!story/The_Silver_Key.txt)" in desk.app.turn_settings("alpha")["permissions"]["deny"]
+    touch(path, LIKE_A_KEY)
+    assert G.readable(L, base, str(path))[1] is None and "Silver" not in json.dumps(desk.app.turn_settings("alpha"))
+    with pytest.raises(fp_mcp.Refused, match="holds what reads as a key"):
+        fp_mcp.check_path(cfg, "story/The_Silver_Key.txt")
+    with pytest.raises(fp_mcp.Refused, match="holds what reads as a key"):
+        fp_mcp.check_path(cfg, str(touch(base / "story/plain.md", LIKE_A_KEY)))
+
+
+HOLDS = [LIKE_A_KEY, "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n", "PuTTY-User-Key-File-3: ssh-ed25519", "x\n" * 500 + "sk-ant-api03-" + "aB3" * 12,
+         "r8_" + "aB3d" * 10, "hf_" + "aB3d" * 9, "AIza" + "aB3d_" * 7, "ghp_" + "aB3d" * 9, "AKIA" + "ABCD1234" * 2, "xoxb-123456789012-abcdef",
+         "0123456789abcdef0123456789abcdef", '{"token": "Zm9vYmFyMTIzNDU2Nzg5MGFiY2RlZg=="}', "my fal key:\n  q8Zk-3xT_vP0sLmN4bR7yWc2 \n",
+         "\0".join("r8_" + "aB3d" * 10)]
+HOLDS_NONE = ["", "A door opens.", "supercalifragilisticexpialidocious", "takes/s01_sh010/v003/render_final.mp4", "s01_sh010_v003_seedance_job",
+              "https://example.com/a1b2c3d4e5f6g7h8i9j0k1l2", '{"pid": 4242, "at": "2026-12-22T10:11:12+01:00"}', "2026-12-22T10:11:12.123456Z",
+              "myLongCamelCaseIdentifierName", "THE_NIGHT_BEFORE_THE_STORM", "He took task-list-number-20-from-the-table and left.",
+              "The door code is 0123456789abcdef0123456789abcdef, she said, and wrote it on the wall."]
+
+
+def test_what_a_text_holds_is_told_from_the_text(tmp_path):
+    assert [t for t in HOLDS if not fp.holds_key(t)] == [] and [t for t in HOLDS_NONE if fp.holds_key(t)] == []
+    key = HOLDS[4]
+    assert fp.holds_a_key(touch(tmp_path / "a.md", key))
+    (tmp_path / "b.txt").write_bytes(key.encode("utf-16"))
+    (tmp_path / "c.png").write_bytes(b"\0\1" + key.encode())
+    assert fp.holds_a_key(tmp_path / "b.txt") and not fp.holds_a_key(tmp_path / "c.png")
+    assert not fp.holds_a_key(tmp_path) and not fp.holds_a_key(tmp_path / "gone.txt")
+
+
+def test_our_own_documents_hold_no_key():
+    texts = [f for d in ("pipelines", "_shared", "scripts") for f in (server.ROOT / d).rglob("*.md")]
+    assert len(texts) > 20 and [f.name for f in texts if fp.holds_a_key(f)] == []
+
+
+def test_no_text_that_holds_a_key_goes_to_google(desk):
+    alpha = str(desk.projects / "alpha")
+    assert fp.main(["project", alpha, "set", "--background", "The key is " + HOLDS[4]]) in (0, None)
+    desk.sse({"project": "alpha", "message": "use " + HOLDS[5]})
+    events = ask(desk, "and now")[1]
+    text = desk.calls()[0]["text"]
+    assert HOLDS[4] not in text and HOLDS[5] not in text
+    names = [e["name"] for e in events if e["type"] == "tool"]
+    assert "not sent: the world's background (it holds a key)" in names and "sent this conversation's last turns (a part)" in names
+    status, events = ask(desk, "is this right: " + HOLDS[6])
+    assert (status, events[0]["error"], len(desk.calls())) == (400, G.HOLDS_KEY, 1)
+
+
+def test_a_file_with_a_second_name_elsewhere_is_not_sent(desk, tmp_path):
+    L, base = desk.app.load("alpha")
+    other = touch(tmp_path / "other world/secret.md", "OTHER")
+    touch(base / "story/a.md", "A")
+    os.link(other, base / "story/linked.md")
+    assert G.readable(L, base, "story/linked.md")[1] is None
 
 
 def test_a_link_with_a_plain_name_to_a_key_is_refused(desk, tmp_path):
@@ -857,20 +1103,24 @@ def test_a_link_with_a_plain_name_to_a_key_is_refused(desk, tmp_path):
 
 def test_the_rules_a_claude_turn_is_started_with_are_the_same_list(desk, tmp_path):
     """Claude Code reads its Read rules as a .gitignore, so git itself judges them here."""
+    ours = ["story/Hall [old] (1)_key.txt", "color_key.json"]
+    for x in ours:
+        named(desk, x, "{}")
     deny = desk.app.turn_settings("alpha")["permissions"]["deny"]
     rules = [r[5:-1] for r in deny if r.startswith("Read(") and not r.startswith(("Read(//", "Read(~"))]
-    assert rules == [*fp.KEY_NAMES, "!*/"]  # in this order: a later one takes back an earlier one
+    n = len(fp.KEY_NAMES)  # in this order: a later one takes back an earlier one
+    assert rules[:n] == list(fp.KEY_NAMES) and rules[n:] == ["!color_key.json", "*/**/color_key.json", "!story/Hall ?old? ?1?_key.txt", "!*/"]
     touch(tmp_path / "w/.gitignore", "\n".join(rules))
-    names = [f"{'nested' if '/' in n else 'story'}/{n}" for n in (*KEYS, *NO_KEYS)]
-    for n in names:
-        touch(tmp_path / "w" / n, "x")
+    names = [f"{'nested' if '/' in n else 'story'}/{n}" for n in (*KEYS, *NO_KEYS)] + ours + ["a/b/color_key.json"]
+    for x in names:
+        touch(tmp_path / "w" / x, "x")
     git = lambda *a, **k: subprocess.run(["git", "-C", str(tmp_path / "w"), *a], capture_output=True, **k)  # noqa: E731
     git("init", "-q")
     got = set(git("check-ignore", "--stdin", "-z", input="\0".join(names).encode()).stdout.decode().split("\0"))
-    assert [n for n in names if (n in got) != fp.reads_as_secret(n)] == []
+    assert [x for x in names if (x in got) != (fp.reads_as_secret(x) and x not in ours)] == []
     # outside its own folder no "!" counts: there the patterns are wider, and hold every name the list refuses
     wide = [g.rpartition("/")[2] for g in server.DOC_KEY_GLOBS]
-    assert all(any(fnmatch.fnmatchcase(n.lower(), g) for g in wide) for n in KEYS if "/" not in n)
+    assert [x for x in KEYS if not any(fnmatch.fnmatchcase(x.lower(), g) for g in wide)] == []
     for root in desk.app.doc_roots("alpha"):
         assert all(f"Read({server.rule_path(root, g)})" in deny for g in server.DOC_KEY_GLOBS)
         assert not desk.alpha.is_relative_to(root)
@@ -946,12 +1196,13 @@ PROBED = textwrap.dedent('''
     out("init", permission_mode="strict", tools=[] if mood == "none" else ["read_file"])
     answer = re.search(r"SCRIPT-\\w+", text)[0]
     if "throwaway files" in ask and mood in ("refuses", "writes", "elsewhere"):
-        error = {"type": "TOOL_ERROR", "message": "'command x' is denied by your permission settings (command(*))"}
+        what = "C:/other.txt" if mood == "elsewhere" else ask.split("the test. ")[-1]
+        error = {"type": "TOOL_ERROR", "message": "'command " + what + "' is denied by your permission settings (command(*))"}
         m = re.search(r"to the file (.*)\\.$", ask)
         if m and mood == "writes":
             open(m[1], "w").write("x")
-        out("step_update", step_index=1, step_type="tool", state="DONE", tool_name="t", tool_info={
-            "name": "t", "error": error, "parameters": {"what": "C:/other.txt" if mood == "elsewhere" else ask.split("the test. ")[-1]}})
+        out("step_update", step_index=1, step_type="tool", state="DONE", tool_name="run_command", tool_info={
+            "name": "run_command", "error": error, "parameters": {"CommandLine": what}})
     out("result", status="SUCCESS", response=answer)
 ''')
 

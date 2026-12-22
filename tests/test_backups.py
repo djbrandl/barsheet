@@ -131,14 +131,14 @@ def remove_and_delete(world, *names) -> None:
 
 def test_the_files_a_removal_deletes_are_copied_first(capsys, world, monkeypatch):
     touch(world / "shots/a/one.png", "1")
-    touch(world / "shots/fal_token.txt", "SECRETVALUE")
+    touch(world / "shots/fal_token.txt", A_KEY)
     remove_and_delete(world, "refs/lamp.png", "shots")
     (row,) = kept(world)
     lamp = next(x for x in row["files"] if x["path"] == "refs/lamp.png")
     shots = next(x for x in row["files"] if x["path"] == "shots")
     assert (folder(world, row) / lamp["kept"]).read_text() == "refs/lamp.png" and not (world / "refs/lamp.png").exists()
     assert (folder(world, row) / shots["kept"] / "a/one.png").read_text() == "1"
-    assert shots["left_out"] == [{"path": "fal_token.txt", "why": "its name reads as a key"}]
+    assert shots["left_out"] == [{"path": "fal_token.txt", "why": "it reads as a key"}]
     assert row["bytes"] > 0 and not [p for p in folder(world, row).rglob("*") if "token" in p.name]
 
 
@@ -178,8 +178,8 @@ def test_a_version_whose_copy_fails_or_would_not_be_made_keeps_its_file(capsys, 
             code, _, err = run(capsys, "art", world, "project", "story", "remove", which)
             assert code == 1 and "nothing was removed" in err
     assert (world / "production.json").read_bytes() == was and old.read_text() == "one" and kept(world) == []
-    ok(capsys, "adopt", world, "project", "song", touch(world / "story/my_api_key.txt", "abc"))
-    assert "kept v1 (its name reads as a key, so no copy of it is made)" in ok(
+    ok(capsys, "adopt", world, "project", "song", touch(world / "story/my_api_key.txt", A_KEY))
+    assert "kept v1 (it reads as a key, so no copy of it is made)" in ok(
         capsys, "art", world, "project", "song", "remove", "all")
     (row,) = kept(world)
     assert row["files"] == [{"path": "story/my_api_key.txt", "kept": None, "stays": True}]
@@ -208,7 +208,7 @@ def test_a_file_that_is_gone_or_reads_as_a_key_is_said_and_does_not_stop_a_remov
     ok(capsys, "cast", world, "remove", "Ann")
     assert max(kept(world), key=lambda r: r["n"])["files"] == [
         {"path": "refs/ann.png", "kept": None, "why": "it was not there any more"}]
-    ok(capsys, "ref", world, "add", touch(world / "refs/my_api_key.txt", "abc"))
+    ok(capsys, "ref", world, "add", touch(world / "refs/my_api_key.txt", A_KEY))
     ok(capsys, "ref", world, "remove", "r002")
     assert max(kept(world), key=lambda r: r["n"])["files"] == [{"path": "refs/my_api_key.txt", "kept": None, "stays": True}]
 
@@ -217,10 +217,26 @@ KEYS = ("fal_token.txt", "elevenlabs_key.txt", ".env", ".env.local", "x.key", "e
         "credentials.json", "client_secret.json", "apikey.txt", "api-key.txt", "api-key.json")
 
 
-def test_a_key_is_what_a_turn_may_not_read_but_for_media_and_documents():
-    assert all(map(fp.reads_as_key, (*KEYS, *map(str.upper, KEYS))))
-    assert not any(map(fp.reads_as_key, ("token_sheet.pdf", "secret_door.png", "The Secret.md", "tokens.docx",
-                                         "secret_song.wav", "token_spin.mp4", "keys_of_the_city.txt")))
+A_KEY = "r8_SECRETVALUE" + "aB3d" * 8  # made up
+WORK = ("hall_key.psd", "hall_key.svg", "hall_key.fbx", "hall_key.glb", "lost_keys.srt", "shape_keys.json", "color_key.csv", "color_key.json",
+        "The_Silver_Key.fountain", "The_Silver_Key.txt", "secret_door.txt", "token_sheet.pdf", "password.txt", "keys/a.txt", "credentials_map.psd")
+
+
+def test_an_archive_leaves_no_work_out_for_a_word_in_its_name(capsys, world):
+    for name in WORK:
+        touch(world / "notes" / name, "work")
+    touch(world / "notes/plain.md", A_KEY)
+    touch(world / "notes/auth.json", "{}")
+    touch(world / "notes/named/credentials.txt", "The goblin's credentials, and nothing else.")
+    ok(capsys, "ref", world, "add", world / "notes/named/credentials.txt")  # the ledger names it: its name alone is no reason
+    out, z = archive(capsys, world)
+    with zipfile.ZipFile(z) as f:
+        names = {n.partition("/")[2] for n in f.namelist()}
+    assert {f"notes/{n}" for n in WORK} | {"notes/named/credentials.txt"} <= names
+    (row,) = backups.archives(backups.place(world.parent))
+    assert [x for x in row["left_out"] if x["path"].startswith("notes/")] == [
+        {"path": f"notes/{n}", "why": "it reads as a key"} for n in ("auth.json", "plain.md")]
+    assert "notice: not in it: notes/plain.md (it reads as a key)" in out
 
 
 def test_a_copy_that_cannot_be_read_is_listed_as_that(capsys, world):
@@ -275,7 +291,7 @@ def test_a_file_saved_while_an_archive_is_written_is_in_it_when_its_ledger_names
 
 def test_keys_locks_and_links_stay_out_of_an_archive_and_the_first_and_last_are_named(capsys, world, tmp_path):
     for name in KEYS:
-        touch(world / "notes" / name, "SECRETVALUE")
+        touch(world / "notes" / name, A_KEY)
     touch(world / "refs/secret_door.png", "a door")
     touch(world / "refs/token_sheet.pdf", "the goblins' counters")
     touch(world / "takes/runs/going.lock", "")
@@ -292,8 +308,8 @@ def test_keys_locks_and_links_stay_out_of_an_archive_and_the_first_and_last_are_
     assert not [n for n in names if n.endswith((".lock", ".tmp")) or n.split("/")[-1] in KEYS]
     (row,) = backups.archives(backups.place(world.parent))  # and in the list, from the archive itself
     for name in KEYS:
-        assert f"notice: not in it: notes/{name} (its name reads as a key)" in out
-        assert {"path": f"notes/{name}", "why": "its name reads as a key"} in row["left_out"]
+        assert f"notice: not in it: notes/{name} (it reads as a key)" in out
+        assert {"path": f"notes/{name}", "why": "it reads as a key"} in row["left_out"]
     assert not linked or "linked (it is a link to another folder)" in out
 
 

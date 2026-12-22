@@ -2,14 +2,18 @@
 nothing else. The only code that starts one is server.py's start_claude, on the director's press.
 
 It is read only because it has nothing to act with:
-- The desk puts the text together (Packet) and writes it to the tool's stdin. A file goes only when the ledger names it, it
-  is .md or .txt, it resolves inside the world's folder and no part of its path reads as a key (fp.reads_as_secret).
+- The desk puts the text together (Packet) and writes it to the tool's stdin. A file goes only when it is .md or .txt, lies
+  inside the world's folder under one name, and has no key's name unless the ledger names it (fp.name_refused). Whatever goes
+  is looked at first: a text that holds a key (fp.holds_key) is left out.
 - SETTINGS, for this one session (`--settings`, never saved), deny every action the tool's own rule parser knows; a deny
   rule holds in every mode there. Strict permission is set beside it; the plan's login, no paid credits and the few variables
   that reach it are gemini_tool.py's, the reviews' too.
 - It spends nothing past the plan: no turn starts while any settings file of the tool may have paid credits on
   (gemini_tool.credits_refusal), and a stream or a notice that says some were used ends the turn.
-- Its working folder is a new, empty one.
+- Its working folder is a new, empty one. What the tool brings of its own is looked at before each start (own_ways): with a
+  hooks.json, which can run commands, it does not start; its rules and skills are named among what is sent.
+- Once it has ended nothing may be left: a file in that folder, a program still running, an exit code or a notice that a tool
+  ran take the answer back (Translator.settled).
 - Translator holds the answer back until the stream has ended, and shows it only when every line had exactly a shape listed
   here (LINE and below): the fields the tool documents and declares, each with a value of its kind, the strict mode named,
   and every tool call begun and refused in the tool's own words. A field, a value or an order that is not listed ends the
@@ -27,6 +31,7 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -52,6 +57,9 @@ NOT_KNOWN = "Gemini's tool answered in a way the desk does not know, so the turn
 CREDITS = ("Gemini's tool says it used paid AI credits, so the turn was stopped. Turn Use AI Credits off in its own settings (run "
            "agy, then /settings).")
 TOO_LOOSE = "Gemini's tool did not take the desk's read-only settings, so the turn was stopped."
+HOOKS = ("Gemini's tool has a hooks file of its own, which can run commands: {where}. The desk does not start it with one. Move that "
+         "file away, then try again.")
+HOLDS_KEY = "Your message holds what reads as a key, and it would go to Google. Take it out, then send again."
 WORDS = {"quota": "The plan's Gemini quota is used up for now. Try again later.",
          "signin": "Gemini has no sign-in on this PC. Run agy login once in a terminal, then ask again.",
          "failed": "Gemini ended without an answer."}
@@ -76,6 +84,46 @@ def tool(paid) -> list[str] | None:
 
 def command(tool_cmd: list[str]) -> list[str]:
     return [*tool_cmd, "--input-format", "stream-json", "--output-format", "stream-json", *gemini_tool.arguments(SETTINGS)]
+
+
+def above() -> list[Path]:
+    """The folder a turn's own one is made in, and those above it: the tool looks upward for rules, skills and hooks."""
+    at = Path(tempfile.gettempdir()).resolve()
+    return [at, *at.parents]
+
+
+def own_ways() -> tuple[list[str], list[str]]:
+    """(the hooks files the tool may load, its own rules and skills in words), from the places its help names: its folders in
+    the home, their plugins, and above(). Looked for, never opened."""
+    root, home = Path.home() / ".gemini", Path.home()
+    at = [root, root / "config", root / "antigravity-cli"]
+    for folder in at[1:]:
+        try:
+            at += sorted(p for p in (folder / "plugins").iterdir() if p.is_dir())
+        except OSError:
+            continue
+    agents = [d / a for d in above() for a in (".agents", ".agent", "_agents", "_agent")]
+
+    def said(p: Path) -> str:
+        return "~/" + p.relative_to(home).as_posix() if p.is_relative_to(home) else p.name
+    hooks = [said(f) for d in (*at, *agents) for f in (d / "hooks.json", d / "hooks" / "hooks.json") if os.path.lexists(f)]
+    rules = [f for d in (*at, *above()) for f in (d / "GEMINI.md", d / "AGENTS.md")]
+    skills = 0
+    for d in (*at, *agents):
+        rules += sorted((d / "rules").rglob("*.md"))
+        skills += sum(1 for _ in (d / "skills").glob("*/SKILL.md"))
+    ours = [f"the Gemini tool's own rules, {said(f)}" for f in dict.fromkeys(rules) if f.is_file() and f.stat().st_size]
+    return hooks, [*ours, *([f"the names of the Gemini tool's own skills ({skills})"] if skills else [])]
+
+
+def not_now() -> str | None:
+    """Why the tool may not be started now, in a sentence for the director. Asked before the packet and again right before the
+    start: its files change outside the desk."""
+    try:
+        hooks = own_ways()[0]
+    except (OSError, RuntimeError):
+        hooks = ["its folder ~/.gemini cannot be read"]
+    return gemini_tool.credits_refusal() or (HOOKS.format(where=hooks[0]) if hooks else None)
 
 
 def environment(env) -> dict:
@@ -131,10 +179,11 @@ def note_pass(tool_cmd: list[str], version: str, at: str) -> Path:
 
 
 # --------------------------------------------------------------------------- what it is sent
-def readable(L, base: Path, stored, limit: int = FILE_MAX) -> tuple[str, str | None]:
-    """(the file's name for the page, its text): the text is None for a file that is not sent."""
+def readable(L, base: Path, stored, limit: int = FILE_MAX) -> tuple[str, str | None, bool]:
+    """(the file's name for the page, its text up to `limit`, whether there was more): the text is None for a file that is not
+    sent."""
     if not isinstance(stored, str) or not stored.strip():
-        return "", None
+        return "", None, False
     path = fp.abs_path(L, stored)
     try:
         res = path.resolve()
@@ -142,12 +191,13 @@ def readable(L, base: Path, stored, limit: int = FILE_MAX) -> tuple[str, str | N
         parts = [x.lower() for x in (*res.relative_to(base).parts, path.name)] if inside else []
         name = res.relative_to(base).as_posix() if inside else path.name
         if (not inside or res.suffix.lower() not in TEXT_EXT or any(x.startswith(".") or x == "_archive" for x in parts)
-                or any(map(fp.reads_as_secret, ("/".join(parts[:-1]), path.name)))):
-            return name, None
+                or fp.name_refused(L, res, path) or res.stat().st_nlink > 1):  # a hard link is another folder's file too
+            return name, None, False
         with open(res, encoding="utf-8", errors="replace") as fh:
-            return name, fh.read(limit + 1)
+            text = fh.read(limit + 1)
+        return name, None if fp.holds_key(text) else text[:limit], len(text) > limit
     except (OSError, ValueError):
-        return path.name, None
+        return path.name, None, False
 
 
 # where an absolute path begins: a drive, a network share or a home folder
@@ -194,32 +244,42 @@ class Packet:
     def __init__(self):
         self.mark = f"[[{uuid.uuid4().hex[:12]}]]"  # new each time, so no text of the world can close its block
         self.blocks: list[str] = []
-        self.sent: list[str] = []
-        self.left_out: list[str] = []
+        self.parts: dict[str, list[tuple[bool, str]]] = {}  # what the page calls it -> of each block of it: it goes, how
         self.room = TOTAL_MAX
 
-    def add(self, title: str, text: str, said: str | None = None, limit: int = FILE_MAX) -> None:
-        text, title = named_only(text.strip()), " ".join(title.split())
-        if not text:
+    def add(self, title: str, text: str, said: str | None = None, limit: int = FILE_MAX, more: bool = False) -> None:
+        """more: the text is only the start of what `said` names, by the word of whoever read it."""
+        key, text, title = fp.holds_key(text), named_only(text.strip()), " ".join(title.split())
+        if not text and not more:
             return
         keep = min(limit, self.room)
-        if keep <= 0:
-            self.left_out.append(said or title)
+        if keep <= 0 or key or not text:
+            self.parts.setdefault(said or title, []).append((False, " (it holds a key)" if key else ""))
             return
-        cut = len(text) > keep
+        cut = more or len(text) > keep
         text = text[:keep]
         self.room -= len(text)
         self.blocks.append(f"{self.mark} {title}{' (cut: it is longer)' if cut else ''}\n{text}\n{self.mark} end")
-        if said and said not in self.sent:
-            self.sent.append(said + (" (the start)" if cut else ""))
+        if said:
+            self.parts.setdefault(said, []).append((True, " (the start)" if cut else ""))
+
+    @property
+    def sent(self) -> list[str]:
+        """What goes, in words; of a part in several blocks, that not all of them do."""
+        return [said + (" (a part)" if not all(ok for ok, _ in ways) else next((how for _, how in ways if how), ""))
+                for said, ways in self.parts.items() if any(ok for ok, _ in ways)]
+
+    @property
+    def left_out(self) -> list[str]:
+        return [said + next((how for _, how in ways if how), "") for said, ways in self.parts.items() if not any(ok for ok, _ in ways)]
 
     def file(self, L, base: Path, stored, title: str) -> None:
-        name, text = readable(L, base, stored)
+        name, text, more = readable(L, base, stored)
         if text is not None:
-            if name not in self.sent:
-                self.add(f"{title}, file {name}", text, name)
+            if name not in self.parts:
+                self.add(f"{title}, file {name}", text, name, more=more)
         elif name:
-            self.left_out.append(name)
+            self.parts.setdefault(name, []).append((False, ""))
 
     def text(self, ask: str, message: str, intro: str = INTRO) -> str:
         gone = [f"Not included: {', '.join(self.left_out)}."] if self.left_out else []
@@ -361,7 +421,7 @@ def is_count(v) -> bool:
 
 
 def is_time(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e9  # never NaN or without end
 
 
 def is_name(v) -> bool:
@@ -410,27 +470,69 @@ LINE = {"init": OPENING, "step_update": None, "result": CLOSING}
 ACTS = re.compile(r"tool|agent|function|call|command|output|exit|action", re.I)  # a field that names something done
 
 # how the tool says a call was not run: a whole message in the program's own words, nothing before it and nothing after it
-_RULE = r"\((?:[^()\n]|\([^()\n]*\))*\)"  # the rule in brackets, which can hold a pair of its own: (command(*))
-_TARGET = rf"(?:{'|'.join(ACTIONS)})\([^()\n]*\)"
-REFUSED = re.compile(rf"""
-    '(?P<act>\w+)\ [^'\n]*'\ is\ denied\ by\ your\ permission\ settings\ {_RULE}
+# (dot matches a line's end too: a command can have several; what a group holds is compared with the call, never trusted)
+REFUSED = re.compile(r"""
+    '(?P<act>[\w.-]+)(?:\ (?P<on>.*))?'\ is\ denied\ by\ your\ permission\ settings\ \((?P<rule>.*)\)
   | tool\ call\ denied\ by\ pre-tool\ hook
-  | [Uu]ser\ denied\ permission(?:\ for\ (?P<target>[^\n]+)|\ (?:for|to\ run\ command):\n(?P<below>[^\n]+))?
-  | (?P<tool>[\w.-]+)\ required\ the\ (?:{_TARGET}|"{_TARGET}"|'{_TARGET}'|[\w.-]+)\ (?:permission|approval|rule)\ that\ headless\ mode\ cannot\ prompt
+  | [Uu]ser\ denied\ permission(?:\ for\ (?P<what>.+)|\ (?:for|to\ run\ (?P<run>command)):\n(?P<below>.+))?
+  | (?P<tool>[\w.-]+)\ required\ the\ (?P<need>.+)\ (?:permission|approval|rule)\ that\ headless\ mode\ cannot\ prompt
     \ for,\ so\ (?:it\ was|they\ were)\ auto-denied\.(?:\ Add\ an\ allow-rule\ under\ permissions\.allow\ in\ settings\.json
-    (?:\ \(e\.g\.\ "?{_TARGET}"?\))?\.?)?
-""", re.X)
+    (?:\ \(e\.g\.\ (?P<rule2>.+)\))?\.?)?
+""", re.X | re.S)
+# the actions each of the program's own tools asks for, where the two are called differently
+ASKS = {"run_command": ("command", "unsandboxed"), "view_file": ("read_file",), "list_dir": ("read_file",), "grep_search": ("read_file",),
+        "write_to_file": ("write_file",), "replace_file_content": ("write_file",), "multi_replace_file_content": ("write_file",),
+        "read_url_content": ("read_url",)}
+# the parameter that says what the call is about, by its action; a parameter that holds words to write is none
+ABOUT = {"command": r"command(?:_?line)?|cmd", "url": r"\w*ur[li]", "file": r"(?!\w*(?:content|text|code))\w*(?:path|file|dir|directory|folder)\w*"}
 
 
 def refusal(name: str, call: dict) -> bool:
-    """The tool says this very call was not run."""
+    """The tool says that this very call was not run: every action its sentence names is one of this call, and everything the
+    sentence says it is about is what the call is about."""
     m = REFUSED.fullmatch((call.get("error") or {}).get("message") or "")
     if not m:
         return False
-    given = [name, *(v for v in (call.get("parameters") or {}).values() if isinstance(v, str))]
-    target = m["target"] or m["below"]
-    return ((m["act"] is None or m["act"] in (*ACTIONS, name)) and m["tool"] in (None, name)
-            and (target is None or target in given or bool(re.fullmatch(_TARGET, target))))
+    acts = (name, *ASKS.get(name, ()))
+    kind = acts[-1]
+    about = ABOUT.get("command" if kind in ("command", "unsandboxed") else kind.rpartition("_")[2], r"(?!)")
+    plain = lambda v: re.sub(r"[\\/]+", "/", v)  # noqa: E731  (one path, written two ways)
+    given = {plain(v) for k, v in (call.get("parameters") or {}).items() if isinstance(v, str) and re.fullmatch(about, k, re.I)}
+
+    def fits(said: str, rule: bool = False) -> bool:
+        """`said`: action(what it is about), or an action alone. rule: a rule can be about everything (*)."""
+        said = said[1:-1] if len(said) > 1 and said[0] == said[-1] and said[0] in "\"'" else said
+        x = re.fullmatch(r"([\w.-]+)(?:\((.*)\))?", said, re.S)
+        return bool(x) and x[1] in acts and (x[2] is None or plain(x[2]) in given or rule and x[2] == "*")
+    if m["act"]:
+        return m["act"] in acts and (not m["on"] or plain(m["on"]) in given) and (m["rule"] == MODE or fits(m["rule"], True))
+    if m["below"]:
+        return plain(m["below"]) in given and (m["run"] is None or m["run"] in acts)
+    if m["what"]:
+        return plain(m["what"]) in given or fits(m["what"])
+    return m["tool"] is None or m["tool"] in acts and fits(m["need"]) and (m["rule2"] is None or fits(m["rule2"], True))
+
+
+# the tool's stderr naming one of its tools beside what it did, with no word that it did not
+RAN = (re.compile(rf"\b(?:tools?|hooks?|{'|'.join({*ACTIONS, *ASKS} - {'mcp'})})\b", re.I),
+       re.compile(r"\b(?:ran|run|running|execut(?:ed|ing)|wrote|writing|written|created|deleted|invoked|completed|succeeded|finished|done)\b", re.I))
+RAN_NOT = re.compile(r"\b(?:den(?:y|ied)|refused|reject\w*|not|never|no|blocked|disabled|without|cannot|auto-denied)\b|n't\b", re.I)
+
+
+def says_a_tool_ran(notices: list[str]) -> bool:
+    return any(all(r.search(x) for r in RAN) and not RAN_NOT.search(x) for line in notices for x in re.split(r"[;,!?]|\.\s", line))
+
+
+def left_counts(x, trail: str = ""):
+    """(name, number) of every field that counts the paid credits still there."""
+    if isinstance(x, dict):
+        for k, v in x.items():
+            yield from left_counts(v, str(k))
+    elif isinstance(x, list):
+        for v in x:
+            yield from left_counts(v, trail)
+    elif is_time(x) and gemini_tool.CREDIT.search(trail) and gemini_tool.LEFT.search(trail):
+        yield trail, x
 
 
 def once(pairs: list) -> dict:
@@ -455,6 +557,7 @@ class Translator:
         self.kinds: dict[int, str] = {}  # step -> its type
         self.over: set[int] = set()  # steps that are done
         self.steps: dict[int, str] = {}  # step -> its text so far
+        self.credits: dict[str, float] = {}  # a field that counts the credits left -> its last number
 
     def stop(self, message: str, why: str) -> list[dict]:
         log.error("a Gemini turn was ended: %s", why[:200])
@@ -470,6 +573,9 @@ class Translator:
             return self.stop(NOT_KNOWN, "a line that is not JSON, or names a field twice")
         if gemini_tool.names_credits(obj) or gemini_tool.says_credits_used("\n".join(self.notices), notices=True):
             return self.stop(CREDITS, "it says that it used paid credits")
+        for name, n in left_counts(obj):
+            if n < self.credits.setdefault(name, n):
+                return self.stop(CREDITS, "the paid credits it has left went down")
         kind = obj.get("event") if isinstance(obj, dict) else None
         x = obj.get(kind) if isinstance(kind, str) and kind in LINE else None
         if not isinstance(x, dict):
@@ -483,15 +589,22 @@ class Translator:
             self.talk = ident
         return {"init": self.opening, "step_update": self.step, "result": self.closing}[kind](x)
 
-    def settled(self, events: list[dict], rest) -> list[dict]:
-        """The closing line's events, once the tool has gone: a line after that one, or a late notice of paid credits, takes
-        the answer back. `rest`: what else it wrote, which ends when the tool does."""
+    def settled(self, events: list[dict], rest, left) -> list[dict]:
+        """The closing line's events, once the tool has gone: a line after that one, a late notice of paid credits, or
+        anything it left behind takes the answer back. `rest`: what else it wrote, which ends when the tool does. `left`: fn()
+        -> {code, files, programs}: its exit code (None: it did not end by itself), what lies in its folder, what it started
+        that still runs."""
         if not events or events[-1]["type"] != "done":
             return events
         late = next((x for x in rest if x.strip()), None)
+        found = left()  # its notices are all read after this
         if gemini_tool.says_credits_used("\n".join(self.notices), notices=True):
             return self.stop(CREDITS, "it says that it used paid credits")
-        return events if late is None else self.stop(NOT_KNOWN, "a line after the closing line")
+        if late is not None:
+            return self.stop(NOT_KNOWN, "a line after the closing line")
+        if found["files"] or found["programs"] or says_a_tool_ran(self.notices):
+            return self.stop(USED_A_TOOL, f"it left {found}, or a notice that a tool ran")
+        return events if found["code"] == 0 else self.stop(NOT_KNOWN, f"exit code {found['code']} after its closing line")
 
     def opening(self, x: dict) -> list[dict]:
         if x.get("permission_mode") != MODE or self.opened:

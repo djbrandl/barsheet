@@ -143,9 +143,9 @@ def looks_like_path(value: str) -> bool:
 
 
 def check_path(cfg: Config, value: str) -> None:
-    """Refuse a path that resolves (from the turn's base, where the program runs) outside that base, and a file whose
-    name reads as a key or a secret (fp.KEY_NAMES, what the turn's own Read is denied): an fp option that takes a
-    text file would otherwise carry its words into the ledger and back out."""
+    """Refuse a path that resolves (from the turn's base, where the program runs) outside that base, a file whose name
+    reads as a key or a secret unless the ledger names it (fp.name_refused, what the turn's own Read is denied), and one
+    that holds a key: an fp option that takes a text file would otherwise carry its words into the ledger and back out."""
     p = Path(value.strip())
     full = p if p.is_absolute() else cfg.base / p
     try:
@@ -153,12 +153,18 @@ def check_path(cfg: Config, value: str) -> None:
     except (OSError, ValueError, RuntimeError):
         raise Refused("that path cannot be read.")
     base = cfg.base.resolve()
-    inside = [x.relative_to(b).as_posix() for x, b in ((full, cfg.base), (res, base)) if x.is_relative_to(b)]
-    if any(map(fp.reads_as_secret, (p.name, *inside))):  # as it is named, and what it leads to
-        raise Refused("that file's name reads as a key or a secret; a turn does not read those.")
+    if any(fp.reads_as_secret(x.name) for x in (full, res)):  # as it is named, and what it leads to
+        try:
+            L = fp.Ledger(str(cfg.base)).load() if cfg.project else None
+        except (fp.LedgerError, fp.UserError):
+            L = None
+        if fp.name_refused(L, full, res):
+            raise Refused("that file's name reads as a key or a secret; a turn does not read those.")
     if not (res == base or res.is_relative_to(base)):
         where = "the project" if cfg.project else "the projects folder"
         raise Refused(f"the path {value.strip()[:120]} is outside {where}.")
+    if fp.holds_a_key(res):
+        raise Refused("that file holds what reads as a key or a secret; a turn does not read those.")
 
 
 def option_values(args: list[str]) -> list[str]:

@@ -97,7 +97,7 @@ def test_no_script_is_refused_before_anything_is_written(desk):
 def test_a_script_whose_file_is_gone_is_named(desk):
     add_script(desk).unlink()
     (said_,) = view(desk)["missing"]
-    assert said_.startswith("Script of ") and said_.endswith("(f01): its file could not be read") and check(desk)[0] == 409
+    assert said_.startswith("Script of ") and said_.endswith("(f01): its file could not be read, or may not be sent") and check(desk)[0] == 409
 
 
 @pytest.mark.parametrize("body,status", [({"thread": "film:f01"}, 400), ({"model": "opus"}, 200), ({"message": "delete it"}, 200)])
@@ -147,6 +147,24 @@ def test_what_will_not_fit_is_named_before_the_press_and_is_no_change_after_it(d
     check(desk)
     last = view(desk)["last"]
     assert last["missing"] == before["cut"] and not last["changed"] and "Script of Film f03 (f03)" not in last["read"]
+
+
+def test_a_script_longer_than_a_read_takes_is_never_said_to_go_whole(desk):
+    add_script(desk, "\n" + "She waits. " * 31_820)  # 350,021 characters, and the read takes 300,000 with the blank line
+    before = view(desk)
+    (half,) = before["cut"]
+    assert half.startswith("Script of ") and "only its first " in half and not [x for x in before["sends"] if x.startswith("Script")]
+    check(desk)
+    assert view(desk)["last"]["missing"] == before["cut"] and "(cut: it is longer)" in desk.calls()[0]["text"]
+
+
+def test_a_text_that_holds_a_key_is_named_and_not_sent(desk):
+    add_script(desk)
+    key = "r8_" + "aB3d" * 10
+    assert fp.main(["project", str(desk.projects / "alpha"), "set", "--background", f"Our key: {key}"]) in (0, None)
+    assert "World background: it holds a key, so it is not sent" in view(desk)["missing"]
+    check(desk)
+    assert key not in desk.calls()[0]["text"]
 
 
 def test_the_locks_are_sent_and_a_flag_goes_to_a_locks_owner(desk):

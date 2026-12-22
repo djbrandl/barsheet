@@ -185,11 +185,12 @@ def test_a_long_film_goes_in_as_many_presses_as_a_command_line_carries(d, monkey
     code, out, _ = d.get(f"/api/projects/{big.name}/out-of-date")
     press = out["films"][0]["press"]
     assert press["of"] == 91 and 1 < press["n"] < 91
-    lines, was = [], d.app.claude_command
-    monkeypatch.setattr(d.app, "claude_command", lambda *a, **k: lines.append(was(*a, **k)) or lines[-1])
+    lines, was = [], server.settings_in_file  # the line as it is started, its rules in a file
+    monkeypatch.setattr(server, "settings_in_file", lambda *a: (x := was(*a), lines.append(x[0]))[0])
     code, events = d.sse({"project": big.name, "message": press["message"], "focus": {"film": "f01", "label": "y" * 120}})
     assert code == 200 and events[-1]["type"] == "done"
     assert f"{press['n']}. " in " ".join(lines[-1]) and len(subprocess.list2cmdline(lines[-1])) < 32767
+    assert not [x for x in lines[-1] if "Read(" in x] and lines[-1][lines[-1].index("--settings") + 1].endswith("settings.json")
 
 
 def test_a_press_measures_what_the_turn_is_really_told_and_says_so_when_nothing_fits(d, monkeypatch):
@@ -197,8 +198,8 @@ def test_a_press_measures_what_the_turn_is_really_told_and_says_so_when_nothing_
     monkeypatch.delenv("FAKE_FP")
     long = film(d.projects / "long", scenes=[f"s{n:02d}_{'the_corridor_behind_the_hall_' * 2}" for n in range(1, 31)])
     new(long, "film:f01", "story", "story/story_v002.md")
-    lines, was = [], d.app.claude_command
-    monkeypatch.setattr(d.app, "claude_command", lambda *a, **k: lines.append(was(*a, **k)) or lines[-1])
+    lines, was = [], server.settings_in_file  # the line as it is started, its rules in a file
+    monkeypatch.setattr(server, "settings_in_file", lambda *a: (x := was(*a), lines.append(x[0]))[0])
     press = lambda: d.get("/api/projects/long/out-of-date")[1]["films"][0]["press"]  # noqa: E731
     send = lambda model="": d.sse({"project": "long", "message": redraft.message({"id": "f01"}), "model": model,  # noqa: E731
                                    "focus": {"film": "f01", "label": "y" * 120}})

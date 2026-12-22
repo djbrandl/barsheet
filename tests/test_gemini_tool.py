@@ -111,11 +111,21 @@ def test_what_says_no_credit_was_used_stops_nothing(x):
     assert not G.names_credits(x)
 
 
-def test_the_notices_must_name_paid_credits():
-    def said(text):
-        return G.says_credits_used(text, notices=True)
-    assert said("notice: using AI credits, the plan's quota is used up\n") and said("warn\nAI credits are on")
-    assert not said("used the end credits of the film\nread used AI_credits.mp4\nAI credits used: 0") and not said("") and not said(None)
+@pytest.mark.parametrize("line", [
+    "notice: using AI credits, the plan's quota is used up", "AI credits are on", "Falling back to AI credits", "Using credits to continue",
+    "AI Credits: enabled", "useG1Credits=true", "Overage billing is active", "INFO AI credits used: 3", "using AI credits: AI credits used: 0",
+    "[using AI credits] AI credits used: 0", "AI credits used: 0.5", "AI credits used: 05", "No AI credits left, buying more",
+    "AI credits off. Overage on", "enable AI credits", "a word on credits"])
+def test_any_notice_that_names_credits_counts(line):
+    assert G.says_credits_used(line, notices=True) and G.says_credits_used(f"start\n{line}\nAI credits used: 0\n", notices=True)
+
+
+def test_a_notice_that_none_were_used_or_are_left_does_not_count():
+    lines = ["", "read used AI_credits.mp4", "AI credits used: 0", "No AI credits were used for this turn.", "useG1Credits=false", "AI credits: off",
+             "I1222 10:11:12.123456 4242 quota.go:17] AI credits are off", "Error: Your AI credits balance is too low to continue.",
+             "Out of AI credits", "AI Credits not enabled (enable in /settings)", "Quota reached. Enable AI credits to keep using the model.",
+             "You have 0 AI credits available", "Available AI Credits: 90"]
+    assert [x for x in lines if G.says_credits_used(x, notices=True)] == [] and not G.says_credits_used(None, notices=True)
 
 
 def test_what_every_session_is_held_to():
