@@ -224,3 +224,156 @@ def test_one_row_and_one_count_for_a_sheet_that_is_wanted_twice_over(pdesk, page
     a, b = page(code, was), page(code, answers(d))
     assert a["tab"] == b["tab"] and a["rows"] == b["rows"] == 1
     assert "Make it" in a["row"] and "Make 4 to choose from" in b["row"] and "It becomes Mara's sheet." in b["row"]
+
+
+# --------------------------------------------------------------------------- pictures to choose from
+@pytest.fixture
+def four(env):
+    assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
+    code, out = env.run("r001", "--seed", "10", "--n", "4", "--go")
+    assert code == 0, out
+    env.out = out
+    return env
+
+
+def test_four_are_made_to_choose_from_and_none_fills_the_entry(four):
+    e = entry(four.p)
+    assert [c["id"] for c in e["candidates"]] == ["c01", "c02", "c03", "c04"] and e["wanted"]
+    assert [c["made_with"]["recipe"]["sampler"]["seed"] for c in e["candidates"]] == [10, 11, 12, 13]
+    assert all((four.p / c["path"]).is_file() and c["path"].startswith("refs/candidates/") for c in e["candidates"])
+    assert not ledger(four.p)["bible"]["cast"]["Ada"].get("sheet") and len(ledger(four.p)["library"]) == 1
+    assert "end: 4 of 4 pictures to choose from are made for library r001" in four.out and four.out.count("took: ") == 4
+    app = server.App(four.projects)
+    assert app.refs("alpha")["loose"] == []  # kept with the entry, not in the way elsewhere
+    assert len(app.assets("alpha")["library"][0]["candidates"]) == 4
+
+
+def test_the_one_kept_fills_the_entry_and_the_sheet_and_another_can_take_its_place(four, capsys):
+    assert fp_run(four.p, "picture", "keep", "r001", "c02") == 0
+    led = ledger(four.p)
+    e, ada = led["library"][0], led["bible"]["cast"]["Ada"]
+    assert e["path"] == e["candidates"][1]["path"] == ada["sheet"] and not e.get("wanted") and e["kept"] == "c02"
+    assert e["made_with"]["recipe"]["sampler"]["seed"] == 11
+    assert "is c02 already" in no(capsys, four.p, "picture", "keep", "r001", "c02")
+    assert "Use another one instead first" in no(capsys, four.p, "picture", "reject", "r001", "c02")
+    assert fp_run(four.p, "picture", "keep", "r001", "c03") == 0
+    led = ledger(four.p)
+    assert led["library"][0]["path"] == led["bible"]["cast"]["Ada"]["sheet"] == led["library"][0]["candidates"][2]["path"]
+    for _ in range(2):  # both keeps go back
+        assert fp_run(four.p, "revert", str(next(x["n"] for x in reversed(ledger(four.p)["log"]) if " is c0" in x["event"]
+                                                  and not x.get("reverts") and not any(y.get("reverts") == x["n"] for y in ledger(four.p)["log"])))) == 0
+    led = ledger(four.p)
+    assert led["library"][0]["wanted"] and not led["bible"]["cast"]["Ada"].get("sheet") and len(led["library"][0]["candidates"]) == 4
+
+
+def test_a_sheet_chosen_elsewhere_stays_when_another_is_used(four):
+    assert fp_run(four.p, "picture", "keep", "r001", "c02") == 0
+    png(four.p / "refs" / "a.png")
+    assert fp_run(four.p, "cast", "set", "Ada", "--sheet", "refs/a.png") == 0
+    assert fp_run(four.p, "picture", "keep", "r001", "c03") == 0
+    assert ledger(four.p)["bible"]["cast"]["Ada"]["sheet"] == "refs/a.png"
+
+
+def test_a_rejected_one_is_put_back_and_its_file_never_goes(four):
+    assert fp_run(four.p, "picture", "reject", "r001", "c01") == 0
+    e = entry(four.p)
+    assert e["candidates"][0]["rejected"] and (four.p / e["candidates"][0]["path"]).is_file()
+    assert fp_run(four.p, "picture", "restore", "r001", "c01") == 0
+    assert "rejected" not in entry(four.p)["candidates"][0]
+
+
+def test_a_picture_that_was_no_candidate_is_kept_when_one_takes_its_place(four):
+    png(four.p / "refs" / "mine.png")
+    assert fp_run(four.p, "ref", "fill", "r001", "refs/mine.png") == 0
+    assert fp_run(four.p, "picture", "keep", "r001", "c01") == 0
+    e = entry(four.p)
+    assert e["candidates"][-1]["path"] == "refs/mine.png" and e["candidates"][-1]["id"] == "c05" and e["kept"] == "c01"
+
+
+def test_more_like_one_starts_from_its_picture(four):
+    code, out = four.run("r001", "--like", "c02", "--n", "2", "--go")
+    assert code == 0, out
+    new = entry(four.p)["candidates"][-1]
+    m = new["made_with"]
+    assert m["start"] == {"of": "c02", "path": entry(four.p)["candidates"][1]["path"], "denoise": 0.6, "steps": 8}
+    assert m["recipe"]["sampler"]["steps"] == 13 and m["prompt"] == entry(four.p)["prompt"]
+    graph = four.comfy.graphs[-1]
+    by = {n["class_type"]: n["inputs"] for n in graph.values()}
+    assert by["KSampler"]["denoise"] == 0.6 and graph[by["KSampler"]["latent_image"][0]]["class_type"] == "VAEEncode"
+    assert Path(by["VHS_LoadImagePath"]["image"]) == (four.p / m["start"]["path"]).resolve()
+    # its look, taken over, has the steps of a whole picture again
+    assert fp_run(four.p, "picture", "keep", "r001", new["id"]) == 0 and fp_run(four.p, "ref", "another", "r001") == 0
+    assert entry(four.p, "r002")["like"]["recipe"]["sampler"]["steps"] == 8
+
+
+def test_more_like_one_that_cannot_be(four, capsys):
+    code, out = four.run("r001", "--like", "c09", "--go")
+    assert code != 0 and "has no picture c09" in out
+    four.comfy.picture_nodes = ()
+    code, out = four.run("r001", "--like", "c01", "--go")
+    assert code == 3 and "Make more from the words instead" in out and len(four.comfy.graphs) == 4
+    (four.p / entry(four.p)["candidates"][0]["path"]).unlink()
+    assert "is not there any more" in four.run("r001", "--like", "c01")[1]
+    assert "no" in no(capsys, four.p, "picture", "keep", "r001", "c01") and entry(four.p)["wanted"]
+    server.App(four.projects).assets("alpha")
+
+
+def test_the_canvas_goes_first(env):
+    """A job the director ran on the canvas between two pictures ends the run: its results are left alone."""
+    assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
+    asked = env.comfy.newest
+    env.comfy.newest = lambda: env.comfy.canvas_ran() or asked() if env.comfy.graphs and not env.comfy.others else asked()
+    code, out = env.run("r001", "--n", "4", "--go")
+    assert code == 0 and len(env.comfy.graphs) == 1 and len(entry(env.p)["candidates"]) == 1
+    assert "end: 1 of 4 pictures" in out and "canvas" in out
+
+
+def test_a_failure_part_way_keeps_what_is_made(env):
+    assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
+    env.comfy.on_specs = lambda: setattr(env.comfy, "mode", "error") if len(env.comfy.graphs) == 2 else None
+    code, out = env.run("r001", "--n", "4", "--go")
+    assert code == 0 and len(entry(env.p)["candidates"]) == 2 and "end: 2 of 4" in out and "failed" in out
+
+
+def test_a_turn_does_not_choose(four, monkeypatch, capsys):
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    for op in ("keep", "reject", "restore"):
+        assert "choosing between the pictures" in no(capsys, four.p, "picture", op, "r001", "c01")
+
+
+@pytest.mark.parametrize("odd", ["text", [1, None, {"id": 3}, {"id": "c01"}], {"id": "c01"}, [{"id": "c01", "path": "", "made_with": 4}]])
+def test_hand_edited_records_read_without_a_crash(env, odd):
+    assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
+    edit(env.p, lambda d: d["library"][0].update(candidates=odd, candidates_seq="x", fills=7, parent="p"))
+    server.App(env.projects).assets("alpha")
+    code, out = env.run("r001", "--n", "1", "--go")
+    assert code == 0 and pictures.listed(entry(env.p))[-1]["id"].startswith("c"), out
+
+
+def test_the_desk_makes_several_and_says_how_many(desk):
+    assert fp_run(desk.p, "picture", "want", "cast:Ada") == 0
+    for bad in (0, 13, "4", True):
+        refused(400, desk.mgr.still_prepare, "alpha", "r001", bad)
+    refused(400, desk.mgr.still_prepare, "alpha", "r001", 2, "../c01")
+    q = desk.mgr.still_prepare("alpha", "r001", 3)
+    assert (q["n"], q["choose"], q["one_press"]) == (3, True, False)
+    desk.comfy.seconds = 1
+    desk.mgr.still_start("alpha", q["quote"], "r001")
+    until(lambda: (desk.mgr.status("alpha")["still"]["run"] or {}).get("made") in (1, 2), timeout=30)
+    assert desk.mgr.status("alpha")["still"]["run"]["n"] == 3
+    r = tool_done(desk.mgr, "alpha", "still")
+    assert r["state"] == "done" and r["outcome"] == "3 of 3 pictures to choose from are made for library r001."
+    q = desk.mgr.still_prepare("alpha", "r001", 3)  # three times are kept, so the next press is enough
+    assert q["one_press"] and "3 past runs like this" in q["time"] and "3 of them at most" in q["time"]
+
+
+def test_the_desk_stops_between_two_and_keeps_the_first(desk):
+    assert fp_run(desk.p, "picture", "want", "cast:Ada") == 0
+    desk.comfy.seconds = 1.5
+    q = desk.mgr.still_prepare("alpha", "r001", 4)
+    desk.mgr.still_start("alpha", q["quote"], "r001")
+    until(lambda: (desk.mgr.status("alpha")["still"]["run"] or {}).get("made"), timeout=30)
+    desk.mgr.still_stop("alpha", "r001")
+    r = tool_done(desk.mgr, "alpha", "still")
+    n = len(entry(desk.p)["candidates"])
+    assert r["state"] == "stopped" and 1 <= n < 4 and r["outcome"].startswith(f"{n} of 4 pictures")
