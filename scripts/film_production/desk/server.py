@@ -74,6 +74,7 @@ POST /api/projects/<p>/voice/prepare {scene, lines?} | voice/start {quote, confi
 POST /api/voices/refresh            the voices list from the provider (the director's click); GET /api/voices
 GET  /api/recipes?q=                the ComfyUI workspace's Krea recipes whose name holds the words: {recipes: [{name,
                                     settings}], more, there}; read only
+GET  /api/builds                    the Krea builds on this PC: {builds: [{path, name, gb}], there}
 GET  /api/routines                  {routines: [{name, title, asks}]} from pipelines/film/routines/*.md
                                     (every run POST needs Sec-Fetch-Site: same-origin and is refused when encoded;
                                     each is runs.py's: checks, quotes, refusals, slots)
@@ -1177,7 +1178,7 @@ FILM_FIELDS = (_text("about", "--about"), _text("background", "--background", fp
                Arg("budget", "num", "--budget", hi=1e5, above=True, clear=True),
                Arg("order", "int", "--order", lo=-100000, hi=100000))
 LOCK_FIELDS = (Arg("owner", "name", "--owner"), _text("title", "--title", 200))
-LOOK_FIELDS = (Arg("size", "size", "--size"), Arg("steps", "int", "--steps", lo=1, hi=100),
+LOOK_FIELDS = (_text("build", "--build", 300), Arg("size", "size", "--size"), Arg("steps", "int", "--steps", lo=1, hi=100),
                Arg("cfg", "num", "--cfg", hi=30), _text("sampler", "--sampler", 80), _text("scheduler", "--scheduler", 80),
                Arg("shift", "num", "--shift", hi=100, clear=True), _text("clip", "--clip", 300), _text("vae", "--vae", 300),
                _text("negative", "--negative", fp.PROMPT_MAX))
@@ -5237,6 +5238,8 @@ def make_handler(app: App):
                 return self._json(200, app.paid.voices())
             if path == "/api/symptoms":
                 return self._json(200, app.symptoms())
+            if path == "/api/builds":
+                return self._json(200, fp.looks.builds(fp.comfy_home()))
             if path == "/api/recipes":
                 return self._json(200, fp.looks.find_recipes(fp.comfy_home(), (q.get("q") or [""])[0][:200]))
             m = re.fullmatch(r"/api/projects/([^/]+)(?:/(.*))?", path)

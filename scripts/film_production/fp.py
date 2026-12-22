@@ -5203,6 +5203,12 @@ def look_changes(a, k: dict) -> list[str]:
     for part in ("model", "size"):
         recipe[part] = dict(looks.as_dict(recipe.get(part)))
     changed = []
+    if a.build is not None and a.build != recipe["model"].get("unet"):
+        if a.build not in [x["path"] for x in looks.builds(COMFY_HOME)["builds"]]:
+            raise refusal(f"The model build '{a.build}' is not among the Krea builds on this PC.",
+                          "fp look <project> list builds")
+        recipe["model"]["unet"] = a.build
+        changed.append("model build")
 
     def put(part, key, value, word):
         if recipe[part].get(key) != value:
@@ -5234,7 +5240,7 @@ def look_changes(a, k: dict) -> list[str]:
     return list(dict.fromkeys(changed))
 
 
-LOOK_SETTINGS = ("clip", "vae", "shift", "steps", "cfg", "sampler", "scheduler", "size", "negative")
+LOOK_SETTINGS = ("build", "clip", "vae", "shift", "steps", "cfg", "sampler", "scheduler", "size", "negative")
 
 
 def check_look(k: dict) -> None:
@@ -5257,9 +5263,17 @@ def cmd_look(a):
     L = Ledger(a.project).load()
     data = L.data
     held = data.setdefault("looks", [])
+    if a.op == "list" and a.target:
+        find = {"builds": looks.builds, "recipes": looks.find_recipes}.get(a.target)
+        if find is None:
+            raise refusal("The list is of the world's looks, or of what is on this PC: builds, recipes.")
+        got = find(COMFY_HOME, a.words or "")
+        print(json.dumps(got, indent=2, ensure_ascii=False) if a.json else
+              "\n".join(x.get("path") or x["name"] for x in got[a.target]) or "none found")
+        return 0
+    if a.words is not None:
+        raise refusal("Words narrow down a list of builds or recipes.", f"fp look {L.cli} list builds --words W")
     if a.op == "list":
-        if a.target:
-            raise UserError(f"unexpected argument '{a.target}'")
         if a.json:
             print(json.dumps(held, indent=2, ensure_ascii=False))
             return 0
@@ -6378,7 +6392,10 @@ def build_parser() -> Parser:
 
     s = sub("look", cmd_look)
     s.add_argument("op", choices=["add", "set", "use", "remove", "list"])
-    s.add_argument("target", nargs="?", help="set, use, remove: the look id LKNNN; use none: no look of its own")
+    s.add_argument("target", nargs="?", help="set, use, remove: the look id LKNNN; use none: no look of its own; "
+                                               "list builds, list recipes: what is on this PC")
+    s.add_argument("--words", help="list builds, list recipes: only those whose folder and name hold these words")
+    s.add_argument("--build", help="the Krea build's file, as list builds names it")
     s.add_argument("--film", help="use: for this film, not the world")
     s.add_argument("--for", dest="picture", help="use: for this wanted picture, rNNN")
     s.add_argument("--title")

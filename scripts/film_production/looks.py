@@ -136,6 +136,25 @@ def missing_files(recipe: dict, home: Path) -> list[str]:
             if isinstance(name, str) and name.strip() and not (models / folder / name.replace("\\", "/")).is_file()]
 
 
+BUILDS = "diffusion_models/krea"  # the Krea family's folder under models
+
+
+def _named(root: Path, f: Path) -> str:
+    """A model file as recipes and ComfyUI on this PC name it: its path under the kind's folder, with backslashes."""
+    return "\\".join(f.relative_to(root).parts)
+
+
+def builds(home: Path, words: str = "") -> dict:
+    """The Krea builds on this PC whose folder and name hold every word: {builds: [{path, name, gb}], there}."""
+    root, want = Path(home) / "models" / BUILDS, words.lower().split()
+    rows = []
+    for f in sorted(root.rglob("*.safetensors"), key=lambda f: str(f).lower()) if root.is_dir() else []:
+        name = f.relative_to(root).as_posix().removesuffix(".safetensors")
+        if all(w in name.lower() for w in want):
+            rows.append({"path": _named(root.parent, f), "name": name, "gb": round(f.stat().st_size / 1e9, 1)})
+    return {"builds": rows, "there": root.is_dir()}
+
+
 def made_with(entry) -> dict:
     """What a run recorded about a picture; {} when nothing was."""
     made = as_dict(as_dict(entry).get("made_with"))

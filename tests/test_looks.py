@@ -13,7 +13,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 from film_production import fp, looks  # noqa: E402
-from standin_comfy import BUILD, INK, recipe, workspace  # noqa: E402
+from standin_comfy import BUILD, BUILDS, INK, recipe, workspace  # noqa: E402
 from test_film_desk import fields, ok, pdesk, refused, touch  # noqa: E402,F401  (pdesk is a fixture)
 
 
@@ -244,3 +244,29 @@ def test_a_picture_made_here_gives_its_look(pdesk, home):  # noqa: F811
     k = look(d, "LK001")
     assert k["source"] == "picture r001" and k["settings"]["size"] == "512x512"
     assert "seed" not in k["recipe"]["sampler"] and k["recipe"]["prompts"]["positive"] == ""
+
+
+# --------------------------------------------------------------------------- E29: the builds on this PC
+def test_only_the_krea_builds_on_this_pc_are_offered_and_taken(pdesk, home):  # noqa: F811
+    d = pdesk
+    got = d.get("/api/builds")[1]
+    assert got["there"] and [b["path"] for b in got["builds"]] == sorted(BUILDS, key=str.lower)  # no other family's
+    ok(d, {"op": "look.add", "title": "L"})
+    out = ok(d, {"op": "look.set", "id": "LK001", "build": BUILDS[2]})
+    assert fields(out)["look LK001.build"] == ("krea2_turbo_fp8_scaled", "krea2_other")
+    for bad in ("flux\\flux_dev.safetensors", "krea\\none.safetensors", "..\\krea\\krea2_raw_fp8.safetensors", "krea/merges/krea2_other.safetensors", ""):
+        assert "not among the Krea builds" in refused(d, {"op": "look.set", "id": "LK001", "build": bad})
+    # its file goes: the look says so, and its other settings can still be changed
+    (home / "models/diffusion_models" / BUILDS[2].replace("\\", "/")).unlink()
+    ok(d, {"op": "look.set", "id": "LK001", "build": BUILDS[2], "steps": 9})
+    assert look(d, "LK001")["problems"] == [f"The model build {BUILDS[2]} is not on this PC."]
+    (home / "models").rename(home / "gone")
+    assert d.get("/api/builds")[1] == {"builds": [], "there": False} and look(d, "LK001")["problems"] == []
+
+
+def test_the_lists_of_this_pc_by_command(pdesk, home, capsys):  # noqa: F811
+    p = str(pdesk.projects / "beta")
+    assert fp.main(["look", p, "list", "builds", "--words", "krea2 other"]) == 0
+    assert capsys.readouterr().out.strip() == BUILDS[2]
+    assert fp.main(["look", p, "list", "recipes"]) == 0 and "krea/lighthouse" in capsys.readouterr().out
+    assert fp.main(["look", p, "list", "keys"]) != 0

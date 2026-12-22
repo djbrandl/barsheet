@@ -242,6 +242,8 @@ export const api = {
   localStart: (p, body) => request("POST", pUrl(p, "/local/start"), body),
   /** The ComfyUI workspace's Krea recipes whose name holds the words: {recipes: [{name, settings}], more, there}. */
   recipes: (words) => request("GET", `/api/recipes?q=${encodeURIComponent(words)}`),
+  /** The Krea builds on this PC: {builds: [{path, name, gb}], there}. */
+  builds: () => request("GET", "/api/builds"),
   /** One wanted picture on this PC (Krea 2): prepare {id}, start {quote, confirm: id}. */
   stillPrepare: (p, body) => request("POST", pUrl(p, "/still/prepare"), body),
   stillStart: (p, body) => request("POST", pUrl(p, "/still/start"), body),
