@@ -1,7 +1,7 @@
 # Worked example — directing the tavern clip
 
 Illustrative only (format, not campaign canon). This is a stage 2 plan file (`plan_v001.md`). The header, `## Structure`
-and `## Beats` below are copied verbatim from the approved stage 1 file (`beats_v001.md`, which is the same text minus the
+and `## Beats` below are copied verbatim from the stage 1 file (`beats_v001.md`, which is the same text minus the
 `Track:` line); the `Track:` line, `## Shots` table, floor plan, runtime and shot notes are what stage 2 adds.
 `python scripts/film_production/beats_check.py` passes on this file; the exact table contract is `plan-format.md`.
 

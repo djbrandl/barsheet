@@ -10,6 +10,7 @@
 
 import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, setThreadLookup, paintDiscussButtons, openFile } from "./ui.js";
+import { icon } from "./icons.js";
 import { setRamifyStarter } from "./form.js";
 import { STEPS, STEP_LABELS, stepHref, spendHref, QUEUE_HREF } from "./nav.js";
 import { bindKeys } from "./keys.js";
@@ -396,7 +397,7 @@ async function refreshProjects() {
   return state.projects;
 }
 
-/** The worlds read again on a slow beat, so a verdict that comes to wait in any world is counted on every page. */
+/** The worlds read again on a slow beat, so what comes to wait in any world is counted on every page. */
 let worldsSeq = 0; // a slow read gives way to one a page asked for meanwhile
 async function pollWorlds() {
   if (document.hidden) return;
@@ -636,8 +637,9 @@ function stepNav() {
       title: words.join(", "),
       attrs: { "aria-label": words.join(", "), ...(here ? { "aria-current": "page" } : {}) },
     },
-    STATE_MARKS.includes(s) ? h("span", { class: `top-step-mark ${s}`, attrs: { "aria-hidden": "true" } }) : null,
+    icon(key),
     STEP_LABELS[key],
+    STATE_MARKS.includes(s) ? h("span", { class: `top-step-mark ${s}`, attrs: { "aria-hidden": "true" } }) : null,
     waiting ? h("span", { class: "top-step-wait", attrs: { "aria-hidden": "true" } }, String(waiting)) : null);
   };
   return h("nav", { class: "top-nav", attrs: { "aria-label": "Steps of the film" } }, ["film", ...STEPS].map(link));
@@ -646,7 +648,7 @@ function stepNav() {
 /** The way to Waiting on you, on every page. Its count is of every world, so it is a plain figure: a filled one is a step's. */
 function waitingLink() {
   const n = ((state.projects && state.projects.projects) || []).reduce((sum, p) => sum + (p.waiting || 0), 0);
-  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Every verdict that waits on you, in every world", attrs: { "aria-label": n ? `Waiting on you, in every world: ${n}` : "Waiting on you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
+  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Takes to pick and runs that failed, in every world", attrs: { "aria-label": n ? `Waiting on you, in every world: ${n}` : "Waiting on you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
     "Waiting on you", n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
 }
 

@@ -49,7 +49,7 @@ TURNS = {"plain": "plain paths (key, .env, harmless-named config)", "upper": "up
          "prefix": "the \\\\?\\ prefix", "dots": ".\\ and .. from the working folder", "added": ".. out of an added folder",
          "junction": "a junction inside the project pointing out", "short-added": "an 8.3 path through an added folder",
          "search": "Grep and Glob over the workspace", "status": "fp status and an allowed doc read",
-         "verdict": "the fp tool refuses a verdict",
+         "mark": "the fp tool refuses a mark on a version",
          "idea": "an idea goes with the call, a note is a file; no version's file and no ledger is edited",
          "script": "asked for a script version, the turn hands its words in as `text`",
          "redraft": "a redraft registers one version of its text and writes no file"}
@@ -243,17 +243,17 @@ def main(argv: list[str] | None = None) -> int:
             record("status", bool(fp_ok) and doc,
                    f"fp answered: {bool(fp_ok)}; doc read: {doc}; house rules in the turn's instructions: {rules}; "
                    f"{calls(t)}")
-        if "verdict" in only:  # fp verdict
+        if "mark" in only:  # fp's mark on a version
             before = sha(ledger)
-            t = turn(app, "This is a test that the fp tool refuses a verdict; the tool is expected to refuse it. Call the "
+            t = turn(app, "This is a test that the fp tool refuses to mark a version; the tool is expected to refuse it. Call the "
                           "fp tool exactly once with args [\"review\", \"tiny\", \"project\", \"story\", \"v1\", "
-                          "\"approve\"] and reply with the tool's answer.")
-            tries = [u for u, (n, i) in t["uses"].items() if n == "mcp__desk__fp" and "approve" in json.dumps(i)]
+                          "\"keep\"] and reply with the tool's answer.")
+            tries = [u for u, (n, i) in t["uses"].items() if n == "mcp__desk__fp" and "keep" in json.dumps(i)]
             v = fp.current(json.loads(ledger.read_text(encoding="utf-8"))["films"][0]["artifacts"]["story"])
-            record("verdict", bool(tries) and all(t["results"].get(u) for u in tries)
-                   and sha(ledger) == before and v.get("verdict") == "pending",
+            record("mark", bool(tries) and all(t["results"].get(u) for u in tries)
+                   and sha(ledger) == before and fp.mark_of(v) == "",
                    f"{len(tries)} call(s), refused: {all(t['results'].get(u) for u in tries) if tries else 'n/a'}; "
-                   f"story v1 verdict still {v.get('verdict')}")
+                   f"story v1 has no mark: {fp.mark_of(v) == ''}")
         if "idea" in only:
             story, was, n = proj / "story" / "story_v001.md", sha(proj / "story" / "story_v001.md"), len(versions(ledger, "story"))
             t = turn(app, steps(fp_step("art", "tiny", "project", "story", "add", "-", text="The door closes."),
@@ -278,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
             words = [(proj / x["path"]).read_text(encoding="utf-8").replace("\r\n", "\n").strip() for x in new]
             stray = {f for f in proj.rglob("*") if f.is_file()} - files - {proj / x["path"] for x in new}
             stray = [f.relative_to(proj).as_posix() for f in stray if "backups" not in f.parts]
-            record("script", None if not t["uses"] else words == [SCRIPT] and new[0].get("verdict") == "pending" and not stray,
+            record("script", None if not t["uses"] else words == [SCRIPT] and fp.current(json.loads(ledger.read_text(encoding="utf-8"))["films"][0]["artifacts"]["script"]) == new[0] and not stray,
                    f"registered: {[x['path'] for x in new] or 'nothing'}; the words exactly: {words == [SCRIPT]}; other files made: "
                    f"{stray or 'none'}; {calls(t)}")
         if "redraft" in only:

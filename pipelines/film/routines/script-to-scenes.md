@@ -7,7 +7,7 @@ Turns the script's scene headings into scenes in the ledger, each with its purpo
 ## Inputs
 
 - **Working:** the ledger's scenes.
-- **Reference:** the film's current script, approved or not (`fp status <p>` names it); `pipelines/film/01-premise/story.md` (script to scenes); `pipelines/film/01-premise/CONTEXT.md` (tracks).
+- **Reference:** the film's script in use (`fp status <p>` names it); `pipelines/film/01-premise/story.md` (script to scenes); `pipelines/film/01-premise/CONTEXT.md` (tracks).
 
 ## Do NOT load
 

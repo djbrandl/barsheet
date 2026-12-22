@@ -1,7 +1,8 @@
-// What a first draft assumed: the lines it marked [added] and the questions it left open, each with Accept and Strike. No
-// verdict: the version still waits. It stands on the Idea, the Script and a scene's beats while the current version waits.
+// What a first draft assumed: the lines it marked [added] and the questions it left open, each with Accept and Strike.
+// It stands on the Idea, the Script and a scene's beats, under the version in use, until nothing marked is left in it.
 
 import { h, add, clear, button, toast } from "./ui.js";
+import { titled } from "./icons.js";
 import { runOp } from "./form.js";
 
 const picks = new Map(); // "<project>/<scope>/<kind>/<seen>" -> Map(line -> "accept" | "strike"), kept while the page is open
@@ -64,7 +65,7 @@ export function assumedCard(ctx, { scope, kind, v, seen, items, what, onDone }) 
     tell();
     if (!res) return;
     picks.delete(key);
-    toast(kind === "beats" ? `A new version of ${what} is registered, waiting on your verdict.` : `${v} of ${what} is saved.`, "ok");
+    toast(kind === "beats" ? `The new version of ${what} is the one in use.` : `${v} of ${what} is saved.`, "ok");
     await onDone();
   }
 
@@ -73,7 +74,7 @@ export function assumedCard(ctx, { scope, kind, v, seen, items, what, onDone }) 
     h("ul", { class: "asm-list" }, list.map(row))] : null);
   tell();
   const card = h("details", { class: "asm" },
-    h("summary", {}, "What the draft assumed: ", [added.length ? count(added.length, "added line", "added lines") : "", asked.length ? count(asked.length, "open question", "open questions") : ""].filter(Boolean).join(", ")),
+    h("summary", {}, titled("What the draft assumed"), h("span", { class: "small muted" }, [added.length ? count(added.length, "added line", "added lines") : "", asked.length ? count(asked.length, "open question", "open questions") : ""].filter(Boolean).join(", "))),
     group("Added lines", "Accept keeps the line, Strike removes it and nothing else.", added),
     group("Open questions", "Accept leaves the question open in the text, Strike removes it.", asked),
     h("div", { class: "row wrap" }, save, said), out);

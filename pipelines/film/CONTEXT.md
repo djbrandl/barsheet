@@ -1,6 +1,6 @@
 # Film pipeline
 
-An AI film or music video around one ledger (`projects/<name>/production.json`). I fill the ledger's fields; the platform compiles a job into a package and runs it on the director's go. The steps are the recommended path: work may run ahead, a draft runs on what exists, only a final run is held to the gates.
+An AI film or music video around one ledger (`projects/<name>/production.json`). I fill the ledger's fields; the platform compiles a job into a package and runs it on the director's go. The steps are the recommended path: work may run ahead, the newest version is the one in use, and nothing waits for an approval.
 
 **Start:** `python scripts/film_production/fp.py status <project>`, then `next <project>`. Load `pipelines/film/overview.md` and `pipelines/film/rules.md`, then only the folder of the step in hand.
 
@@ -20,5 +20,5 @@ When the step needs it, in `pipelines/film/references/`: `ledger.md`, `ledger-co
 - **Routines** I can be asked to run by name: `pipelines/film/routines/CONTEXT.md`.
 - **Tools:** `scripts/film_production/`, `scripts/blender/`, `pipelines/film/tools/` (paid runners, dry run by default).
 - **A learning:** `fp learn <project> add --text "..."`; one that holds for every film adds `--platform` (`pipelines/film-platform/CONTEXT.md`).
-- **Done when:** the version is registered and my verdict is recorded in my words (`fp review`); a session ends with `fp board` and `fp handoff`.
+- **Done when:** the version is registered, and what I said of it is a note in my words (`fp note`); a session ends with `fp board` and `fp handoff`.
 - **Do NOT load:** another step's folder; `production.json` itself; older `HANDOFF_*.md` files; anything about body motion (house rules).

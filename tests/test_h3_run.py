@@ -191,6 +191,25 @@ def test_go_refused_when_a_file_changed_since_compile(env, capsys):
     assert env.calls() == []
 
 
+def test_go_refused_when_the_package_or_the_ledger_names_a_prompt_outside_the_world(env, capsys, tmp_path):
+    """Both can come out of an archive; the file is not read."""
+    private = touch(tmp_path / "elsewhere/private.txt", "Nobody else reads this.\n")
+    pf = env.jdir / "package.json"
+    pkg = json.loads(pf.read_text(encoding="utf-8"))
+    pkg["prompt"] = {**pkg["prompt"], "path": str(private), "sha1": fp.file_sha1(private)}
+    pf.write_text(json.dumps(pkg), encoding="utf-8")
+    code, out = run(env, "--go", capsys=capsys)
+    assert code == 3 and "the prompt it names lies outside this world" in out
+    led = load(env.p)
+    jb = next(j for sc in led["scenes"] for j in sc["jobs"] if j["id"] == env.jdir.name)
+    jb["prompt"]["versions"][-1].update(path=str(private), sha1=fp.file_sha1(private))
+    save(env.p, led)
+    fp.main(["package", str(env.p), env.jdir.name, "--write"])
+    code, out = run(env, "--go", capsys=capsys)
+    assert code == 3 and f"The prompt of {env.jdir.name} lies outside this world. Write a new version." in out
+    assert "Nobody" not in out and env.calls() == []
+
+
 def test_go_refused_when_the_ledger_changed_since_compile(env, capsys):
     led = load(env.p)
     led["scenes"][0]["jobs"][0]["duration_s"] = 6
