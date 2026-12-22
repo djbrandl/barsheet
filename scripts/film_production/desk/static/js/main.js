@@ -1,6 +1,7 @@
 // barsheet: the shell. Routes, the top bar (the world menu, the film menu, the steps of the film, the spend and the
 // tools), the head (the slim strip of the film on every step but Film, which draws its own), the Claude dock and the
-// refresh poll. Views live in ./views/ and follow one shape: export default { mount(el, ctx), update?(ctx), unmount?() }.
+// refresh poll. Views live in ./views/ and follow one shape: export default { mount(el, ctx), update?(ctx), unmount?(),
+// step?(dir), byClick?: for the keys (keys.js) }.
 //
 // Addresses: #/ the worlds; #/waiting; #/platform; #/health; #/p/<world> the world page; #/p/<world>/f enters the world (its only
 // film's strip, else the world page); #/p/<world>/f/<film>[/<step>[/<item>...]] a film's step (no step: its strip; a strip
@@ -8,9 +9,11 @@
 // are sent on to their new homes.
 
 import { api } from "./api.js";
-import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, setThreadLookup, paintDiscussButtons } from "./ui.js";
+import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, setThreadLookup, paintDiscussButtons, openFile } from "./ui.js";
 import { setRamifyStarter } from "./form.js";
 import { STEPS, STEP_LABELS, stepHref, spendHref } from "./nav.js";
+import { bindKeys } from "./keys.js";
+import { openJump } from "./jump.js";
 import board, { newProject } from "./views/board.js";
 import film from "./views/film.js";
 import world, { openFilmAdd, spentWords, overBudget, showSpend } from "./views/world.js";
@@ -101,6 +104,22 @@ function navigate(hash) {
   else location.hash = hash;
 }
 
+/** Go where the jump box was sent; `file`: a version that page does not show, opened over it once the page is up. */
+let landing = null; // {hash, file, project}
+function jumpTo(hash, file, project) {
+  if (hash === location.hash && overlayOpen()) { // the shot whose dialog is open: going there again would close it
+    if (file) openFile(file, project);
+    return;
+  }
+  landing = file ? { hash, file, project } : null;
+  navigate(hash);
+}
+
+function jump() {
+  for (const m of topMenus) m.open = false;
+  openJump({ project: state.project, film: state.film }, jumpTo);
+}
+
 /** Where an older address lands now, read against the world's films. */
 async function legacyTarget(project, { tab, params, film: named }) {
   const W = await api.project(project);
@@ -160,6 +179,7 @@ function ctx() {
     step: onFilmPage ? state.tab || "film" : null,
     item: onFilmPage && state.tab && p.length ? p.join("/") : null,
     params: p,
+    arrival: routeSeq, // moves on when the director goes somewhere, also to the address already open; not on a refresh
     head: state.tab === "" && onFilmPage ? els.head : null,
     runChanged: state.runChanged,
     data: state.data,
@@ -225,6 +245,7 @@ function moduleOf(r) {
 
 async function route() {
   const seq = ++routeSeq;
+  if (landing && landing.hash !== location.hash) landing = null; // they went elsewhere meanwhile
   closeOverlays(); // an open dialog belongs to the page it was opened on: leaving cancels it
   const r = parseHash();
   if (r.legacy) {
@@ -297,6 +318,11 @@ async function route() {
   } else {
     renderHead();
     await updateView();
+  }
+  if (landing && seq === routeSeq) {
+    const { file, project } = landing;
+    landing = null;
+    openFile(file, project);
   }
 }
 
@@ -557,6 +583,7 @@ function worldMenu() {
       h("span", {}, p.title || p.name, p.waiting ? h("span", { class: "wait" }, `  ${p.waiting} ${p.waiting === 1 ? "waits" : "wait"}`) : null),
       h("span", { class: "sub" }, p.error ? "ledger problem" : `${p.scenes ?? 0} ${p.scenes === 1 ? "scene" : "scenes"}, ${fmt.money(p.spend_usd)} spent`))),
     list.length ? h("div", { class: "top-menu-rule" }) : null,
+    h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: jump } }, "Find and go to (J)"),
     h("a", { class: `top-menu-item${state.tab === "board" ? " on" : ""}`, href: "#/", on: { click: close } }, "All worlds"),
     h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: () => { close(); newProject(ctx()); } } }, "New world"),
     h("div", { class: "top-menu-rule" }),
@@ -831,6 +858,7 @@ async function start() {
   panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, viewCtx: () => ctx() });
   // a save made with "Review ramifications" ticked starts the review in the changed item's discussion, unopened
   setRamifyStarter((change) => (change && change.item ? panel.ramifySaved(change.item, { change: change.id, fields: change.fields }) : "no change"));
+  bindKeys({ root: els.view, dock: els.dock, view: () => state.view, jump });
   // one key to the composer: "/" outside a field, or Ctrl+/ anywhere
   document.addEventListener("keydown", (e) => {
     if (e.key !== "/" || e.altKey || e.metaKey || overlayOpen() || !state.space) return;

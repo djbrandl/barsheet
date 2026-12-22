@@ -254,6 +254,18 @@ audio { width: 100%; height: 32px; }
 .lightbox-nav.prev { left: 12px; }
 .lightbox-nav.next { right: 12px; }
 
+/* the item the keys act on (keys.js) */
+[data-rules]:focus { outline: 2px solid var(--focus); outline-offset: 4px; }
+
+/* the jump box: kind, name, and where the thing is */
+.jump-list { height: min(46vh, 420px); overflow-y: auto; border-top: 1px solid var(--line-soft); }
+.jump-count { min-height: 1.5em; }
+.jump-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 0 12px; padding: 7px 8px; border-bottom: 1px solid var(--line-soft); }
+.jump-row > .muted { grid-column: 2; }
+.jump-row[aria-selected="true"] { background: var(--hover); }
+.jump-kind { color: var(--faint); font-size: 12px; line-height: 1.7; }
+.jump-name { font-weight: 600; overflow-wrap: anywhere; }
+
 #toasts { position: fixed; left: 16px; bottom: 16px; z-index: 70; display: flex; flex-direction: column; gap: 8px; max-width: 460px; }
 .toast { background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 9px 12px; box-shadow: 0 6px 20px rgba(0, 0, 0, .4); overflow-wrap: anywhere; }
 .toast { animation: rise var(--t) var(--ease); }

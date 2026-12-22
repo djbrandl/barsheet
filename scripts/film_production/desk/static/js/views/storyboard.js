@@ -6,6 +6,7 @@ import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, mediaThumb, openFile, spinner, discussButton } from "../ui.js";
 import { activityButton } from "../activity.js";
 import { ruleVersion } from "../verdicts.js";
+import { ruleItem, ruleKey, ruleThere, pageDialog } from "../keys.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
@@ -187,8 +188,8 @@ async function decide(L, target, verdict) {
 
 function verdictButtons(L, target, keyBase) {
   return [
-    keyed(button("Approve", { kind: "approve", small: true, onClick: () => decide(L, target, "approve") }), `approve:${keyBase}`),
-    keyed(button("Reject", { kind: "reject", small: true, onClick: () => decide(L, target, "reject") }), `reject:${keyBase}`),
+    keyed(ruleKey(button("Approve", { kind: "approve", small: true, onClick: () => decide(L, target, "approve") }), "approve"), `approve:${keyBase}`),
+    keyed(ruleKey(button("Reject", { kind: "reject", small: true, onClick: () => decide(L, target, "reject") }), "reject"), `reject:${keyBase}`),
   ];
 }
 
@@ -273,7 +274,7 @@ function rungTile(L, scene, key, label) {
     v.note ? h("span", { class: "small faint sb-clamp2" }, v.note) : null,
     file && !file.exists ? h("span", { class: "small faint" }, "file not on disk") : null,
   ];
-  return h("div", { class: `sb-rung ${state}` },
+  const tile = h("div", { class: `sb-rung ${state}` },
     file && file.exists
       ? keyed(h("button", { class: "sb-rung-main", type: "button", title: `Open ${label.toLowerCase()} ${v.v || ""}`.trim(), on: { click: () => openFile(file, L.project) } }, inner), `rung:${key}`)
       : h("div", { class: "sb-rung-main" }, inner),
@@ -285,6 +286,7 @@ function rungTile(L, scene, key, label) {
       file && file.exists && ["stills", "previs", "blockout"].includes(key)
         ? reviewButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`).map((b) => keyed(b, `review:rung:${key}`))
         : null));
+  return pending ? ruleItem(tile, `${scene.id}:${key}:${v.v}`, `${label} ${v.v}`) : tile;
 }
 
 // ----------------------------------------------------------------------------- structure grouping
@@ -399,13 +401,14 @@ function shotCard(L, scene, shot, withJob) {
   const bars = barsText(shot.bars);
   const beats = beatsText(scene, shot);
   const notes = shot.notes.length;
-  return h("div", {
+  const link = keyed(h("a", { class: "sb-short mono", href, title: shot.id }, shot.short), `shot:${shot.id}`);
+  const card = h("div", {
     class: `card sb-card${waiting ? " sb-wait" : ""}`,
     on: { click: (e) => { if (!e.target.closest("a, button, .thumb, summary")) L.ctx.navigate(href); } },
   },
     pic,
     h("div", { class: "row wrap sb-card-top" },
-      keyed(h("a", { class: "sb-short mono", href, title: shot.id }, shot.short), `shot:${shot.id}`),
+      waiting ? ruleThere(link) : link,
       waiting ? pill("pending", "board waiting") : null,
       h("span", { class: "spacer" }),
       notes ? h("span", { class: "small muted" }, `${notes} ${notes === 1 ? "note" : "notes"}`) : null,
@@ -415,6 +418,7 @@ function shotCard(L, scene, shot, withJob) {
     shot.move ? h("div", { class: "small muted" }, shot.move) : null,
     beats ? h("div", { class: "small faint sb-clamp3", title: beats }, beats) : null,
     withJob ? h("div", { class: "sb-card-foot" }, jobChip(L, shot)) : null);
+  return waiting ? ruleItem(card, `card:${shot.id}`, `The board of ${shot.short}`) : card;
 }
 
 function boardsBody(L, scene) {
@@ -528,6 +532,7 @@ function openDetail(L, scene, shot) {
       syncFocus(L, currentScene(L));
     },
   });
+  pageDialog(d.modal.el);
   // modal() puts the cursor in the first text box, at the foot of a long dialog: start at the top instead
   const body = d.modal.el.querySelector(".modal-body");
   const close = d.modal.el.querySelector(".modal-head .btn");
@@ -660,7 +665,7 @@ function boardBlock(L, d, shot) {
   const attach = keyed(button("Attach a board picture", { small: true, onClick: () => attachDialog(L, d) }), "attach");
   if (!b) return block("Board", h("p", { class: "small faint" }, "No board picture attached yet."), h("div", { class: "row" }, attach));
   const pending = isPending(b);
-  return block("Board",
+  const box = block("Board",
     h("div", { class: "row wrap" },
       h("span", { class: "mono small" }, b.v || ""),
       pill(pending ? "pending" : b.verdict || "none", pending ? "waiting on you" : b.verdict || "no verdict"),
@@ -669,6 +674,7 @@ function boardBlock(L, d, shot) {
     h("div", { class: "row wrap" },
       pending ? verdictButtons(L, { scope: shot.id, kind: "board", v: b.v, what: `the board ${b.v} of ${shot.short}`, keys: ["attach"] }, `board:${shot.id}`) : null,
       attach));
+  return pending ? ruleItem(box, `board:${shot.id}:${b.v}`, `Board ${b.v} of ${shot.short}`) : box;
 }
 
 function notesList(shot) {

@@ -14,6 +14,7 @@ import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstri
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { ruleVersion } from "../verdicts.js";
+import { ruleItem, ruleKey, ruleThere } from "../keys.js";
 import { openFilmSettings, backgroundSec, spentWords } from "./world.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -174,11 +175,14 @@ function waitActions(L, item) {
   return [
     lookButton(item.file, L.project),
     thread ? discussButton(L.ctx, thread, title) : null,
-    item.review ? button("Approve", { kind: "approve", small: true, disabled: L.busy, onClick: () => decide(L, item, "approve") }) : null,
-    item.review ? button("Reject", { small: true, disabled: L.busy, onClick: () => decide(L, item, "reject") }) : null,
-    item.take ? h("a", { class: "btn small approve", href: pickHref(L.project, item.take.job, item.take.n) }, `Watch take ${item.take.n} in Pick`) : null,
+    item.review ? ruleKey(button("Approve", { kind: "approve", small: true, disabled: L.busy, onClick: () => decide(L, item, "approve") }), "approve") : null,
+    item.review ? ruleKey(button("Reject", { small: true, disabled: L.busy, onClick: () => decide(L, item, "reject") }), "reject") : null,
+    item.take ? ruleThere(h("a", { class: "btn small approve", href: pickHref(L.project, item.take.job, item.take.n) }, `Watch take ${item.take.n} in Pick`)) : null,
   ];
 }
+
+/** The element that holds a waiting item's actions, as the keys act on it. */
+const waitItem = (L, el, w) => ruleItem(el, JSON.stringify(w.take || w.review || w.what), textRow(w) ? waitTitle(w) : `${waitTitle(w)}, ${placeWords(L, w)}`);
 
 // ----------------------------------------------------------------------------- the whole film
 export function sec(title, count, actions, ...body) {
@@ -192,11 +196,11 @@ function waitingSection(L) {
   const waiting = arr(L.film.d.waiting);
   return sec("Waiting on you", waiting.length, null,
     waiting.length
-      ? waiting.map((w) => h("div", { class: "fl-row" },
+      ? waiting.map((w) => waitItem(L, h("div", { class: "fl-row" },
           h("div", { class: "fl-row-text" },
             textRow(w) ? h("a", { href: textRowHref(L.project, w, L.fid) }, h("b", {}, placeWords(L, w))) : h("b", {}, placeWords(L, w)),
             h("span", { class: "small muted" }, [w.what, w.step ? fmt.step(w.step) : ""].filter(Boolean).join(" · "))),
-          h("div", { class: "fl-row-acts" }, waitActions(L, w))))
+          h("div", { class: "fl-row-acts" }, waitActions(L, w))), w))
       : h("p", { class: "muted" }, "Nothing is waiting on you."));
 }
 
@@ -553,23 +557,24 @@ function piece(L, st) {
     : [st.at === null ? "" : rangeWords(sc.start, sc.start + (sc.len || 0), L.lay.bar), sc.len === null ? "no length yet" : `${sc.len} s`, st.state];
   const thread = st.kind === "job" ? `job:${st.job.id}` : `scene:${st.sid}`;
   const title = st.kind === "job" ? `${sc.name}, ${st.name}` : sc.name;
+  const head = h("div", { class: "fl-piece-head" },
+    st.kind === "job"
+      ? h("h2", {}, h("a", { href: filmHref(L.project, `scene:${st.sid}`), title: "The whole scene" }, sc.name), `, ${st.name}`)
+      : h("h2", {}, title),
+    h("div", { class: "fl-piece-sub" },
+    h("span", { class: "facts" }, headFacts.filter(Boolean).join(" · ")),
+    st.lamp ? h("span", { class: st.lamp[0] === "you" || st.lamp[0] === "ring" ? "fl-lamp-line" : "" }, st.lamp[1]) : null,
+    h("span", { class: "acts" },
+      button("Edit", { onClick: () => (st.kind === "job" ? openJobForm(ctx, st.job.id) : openSceneForm(ctx, st.sid)) }),
+      activityButton(ctx, thread, title, { kind: "ghost" }),
+      // one waiting item: its actions in the row; several (two takes, say): one labelled group each, so no two
+      // buttons read alike
+      waits.length === 1 ? waitActions(L, waits[0])
+        : waits.length ? waits.map((w) => waitItem(L, h("span", { class: "fl-wait-group" }, h("span", { class: "small muted" }, w.take ? `take ${w.take.n}` : w.what), waitActions(L, w)), w))
+        : discussButton(ctx, thread, title, { kind: "" }),
+      button("Close", { kind: "ghost", title: "Back to the whole film (Escape on the strip)", onClick: () => ctx.navigate(filmHref(L.project)) }))));
   return h("div", { class: "fl-work" },
-    h("div", { class: "fl-piece-head" },
-      st.kind === "job"
-        ? h("h2", {}, h("a", { href: filmHref(L.project, `scene:${st.sid}`), title: "The whole scene" }, sc.name), `, ${st.name}`)
-        : h("h2", {}, title),
-      h("div", { class: "fl-piece-sub" },
-      h("span", { class: "facts" }, headFacts.filter(Boolean).join(" · ")),
-      st.lamp ? h("span", { class: st.lamp[0] === "you" || st.lamp[0] === "ring" ? "fl-lamp-line" : "" }, st.lamp[1]) : null,
-      h("span", { class: "acts" },
-        button("Edit", { onClick: () => (st.kind === "job" ? openJobForm(ctx, st.job.id) : openSceneForm(ctx, st.sid)) }),
-        activityButton(ctx, thread, title, { kind: "ghost" }),
-        // one waiting item: its actions in the row; several (two takes, say): one labelled group each, so no two
-        // buttons read alike
-        waits.length === 1 ? waitActions(L, waits[0])
-          : waits.length ? waits.map((w) => h("span", { class: "fl-wait-group", attrs: { role: "group", "aria-label": w.what } }, h("span", { class: "small muted" }, w.take ? `take ${w.take.n}` : w.what), waitActions(L, w)))
-          : discussButton(ctx, thread, title, { kind: "" }),
-        button("Close", { kind: "ghost", title: "Back to the whole film (Escape on the strip)", onClick: () => ctx.navigate(filmHref(L.project)) })))),
+    waits.length === 1 ? waitItem(L, head, waits[0]) : head,
     h("div", { class: "fl-piece" },
       h("div", {},
         bigPicture(L, st),

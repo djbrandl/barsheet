@@ -139,12 +139,15 @@ function render() {
   markItem();
 }
 
+const refsVersion = (item) => /^(rung:([^/]+)\/refs)@(v\d+)$/.exec(item || ""); // rung:s01/refs@v2
+
 /** The address names an item (cast:Fury, place:Hall, lock:K001, library:r003, rung:s01/blockout): scroll to it, mark it. */
 function markItem() {
   const L = live;
   if (!L) return;
   for (const old of L.el.querySelectorAll(".as-marked")) old.classList.remove("as-marked");
-  const item = L.ctx.item;
+  const named = refsVersion(L.ctx.item);
+  const item = named ? named[1] : L.ctx.item;
   if (!item) return;
   const target = [...L.el.querySelectorAll("[data-item]")].find((x) => x.dataset.item === item);
   if (!target) return;
@@ -153,6 +156,13 @@ function markItem() {
     L.marked = item;
     target.scrollIntoView({ block: "center" });
   }
+}
+
+/** The version of a scene's look references the address names, chosen in its dropdown. True when it names one. */
+function showNamed(L) {
+  const named = refsVersion(L.ctx.item);
+  if (named) L.chosen.set(named[2], named[3]);
+  return !!named;
 }
 
 /** The shell's ctx for a form dialog: the page holds its redraws while the dialog is up. */
@@ -975,6 +985,7 @@ export default {
       report: [], reportHost: null, seq: 0, marked: null,
     };
     live = L;
+    showNamed(L);
     // a file dropped beside a drop zone would make the browser open it and leave the desk
     const carriesFiles = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
     L.dragGuard = (e) => { if (carriesFiles(e)) e.preventDefault(); };
@@ -990,9 +1001,10 @@ export default {
 
   async update(ctx) {
     if (!live) return;
-    if (ctx.item !== live.ctx.item) live.marked = null;
+    const came = ctx.arrival !== live.ctx.arrival;
     live.ctx = ctx;
-    await refresh(false);
+    if (came) live.marked = null;
+    await refresh(came && showNamed(live));
   },
 
   unmount() {

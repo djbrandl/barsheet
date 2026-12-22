@@ -16,6 +16,8 @@ GET  /media-root/<rel>              a media file under the workspace root (never
 GET  /api/health                    {ok, app, claude: {found}, rates_date, caps, models, runner: live|test|none}
 GET  /api/health/tools              {tools: [{id, name, use, wired: live|test|none, reach, key, blocked: [{work, why}]}]}:
                                     looked at now (desk/tool_health.py)
+GET  /api/find                      {worlds: [{name, title, films: [{id, title}], items (desk/finder.py), error}]}: what the
+                                    jump box finds in every world
 GET  /api/projects                  {projects: [...], others: [...]}
 GET  /api/waiting                   {worlds: [{name, title, films: [{id, title}], items: [a project's waiting item + scene_name
                                     + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: every open verdict of every world, worlds by title; only those with one, or
@@ -190,6 +192,7 @@ if str(HERE) not in sys.path:
 import runs as film_runs  # noqa: E402  (the only code that may start a paid run)
 import tool_health  # noqa: E402  (looks only: starts nothing, opens no key)
 import edit_list  # noqa: E402  (pure)
+import finder  # noqa: E402  (reads a loaded ledger)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
 
 log = logging.getLogger("film-desk")
@@ -1777,6 +1780,23 @@ class App:
                 row["error"] = self.unread(name, exc)
             if row["items"] or row["error"]:
                 out.append(row)
+        out.sort(key=lambda w: (w["title"].casefold(), w["name"]))
+        return {"worlds": out}
+
+    def find(self) -> dict:
+        """Every world and what the jump box can go to in it, by title; one that cannot be read is named with why."""
+        out = []
+        for name in self.world_names()[0]:
+            row = {"name": name, "title": name, "films": [], "items": [], "error": None}
+            try:
+                L, base = self.load(name)
+                title = L.data.get("title")
+                row.update(title=title if isinstance(title, str) and title else name,
+                           films=[{"id": f["id"], "title": f.get("title")} for f in fp.films_in_order(L.data)],
+                           items=finder.rows(L, lambda stored: self.file_obj(name, base, stored)))
+            except Exception as exc:
+                row["error"] = self.unread(name, exc)
+            out.append(row)
         out.sort(key=lambda w: (w["title"].casefold(), w["name"]))
         return {"worlds": out}
 
@@ -5120,6 +5140,8 @@ def make_handler(app: App):
                 return self._json(200, app.projects())
             if path == "/api/waiting":
                 return self._json(200, app.waiting())
+            if path == "/api/find":
+                return self._json(200, app.find())
             if path == "/api/backups":
                 return self._json(200, app.all_backups())
             if path == "/api/price":

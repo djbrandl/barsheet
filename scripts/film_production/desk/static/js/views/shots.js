@@ -9,6 +9,7 @@ import { openJobForm, openJobAdd, openTextForm, openFlagAdd } from "../forms.js"
 import { packagePanel } from "../panels.js";
 import { opAction, runOp } from "../form.js";
 import { ruleVersion } from "../verdicts.js";
+import { ruleItem, ruleKey } from "../keys.js";
 import { runPanel, quoteFacts, listOr, sendsRows, promptWords, timeRow, budgetRow, budgetOver } from "../runs.js";
 import { stepHref } from "../nav.js";
 
@@ -61,23 +62,26 @@ export function jobHref(ctx, step, job, n) {
   return n !== undefined && n !== null ? `${base}/${enc(n)}` : base;
 }
 
+/** The jobs by scene: those on the ladder and the drafts, then the scene's history. */
+function byScene(jobs) {
+  const scenes = new Map();
+  for (const j of jobs) {
+    if (!scenes.has(j.scene)) scenes.set(j.scene, { id: j.scene, name: j.scene_name || j.scene, ladder: [], history: [] });
+    const s = scenes.get(j.scene);
+    (j.on_ladder || j.grade === "draft" ? s.ladder : s.history).push(j);
+  }
+  return [...scenes.values()];
+}
+
+/** The jobs in the order the list shows them, those of a folded history left out: what N and P go through. */
+export const listedJobs = (jobs, openHist) => byScene(jobs).flatMap((s) => [...s.ladder, ...(openHist.has(s.id) ? s.history : [])]);
+
 /**
  * The jobs of the film as a list, grouped by scene: the jobs on the ladder and the drafts, then the scene's history
  * (finals no longer on the ladder) folded. A draft is current work, never history.
  * opts: {selKey ("job:<id>"), openHist (Set of scene ids), hrefOf(job), rowExtra(job) -> nodes, onNav(hash)}.
  */
 export function jobsList(jobs, { selKey, openHist, hrefOf, rowExtra, onNav }) {
-  const scenes = [];
-  const byId = new Map();
-  for (const j of jobs) {
-    let s = byId.get(j.scene);
-    if (!s) {
-      s = { id: j.scene, name: j.scene_name || j.scene, ladder: [], history: [] };
-      byId.set(j.scene, s);
-      scenes.push(s);
-    }
-    (j.on_ladder || j.grade === "draft" ? s.ladder : s.history).push(j);
-  }
   const row = (j) => {
     const active = selKey === `job:${j.id}`;
     const hash = hrefOf(j);
@@ -91,7 +95,7 @@ export function jobsList(jobs, { selKey, openHist, hrefOf, rowExtra, onNav }) {
       h("span", { class: "rev-job-meta" }, rowExtra(j)),
       j.history && j.grade !== "draft" ? h("span", { class: "rev-job-why" }, j.history) : null);
   };
-  return h("div", {}, scenes.map((s) => {
+  return h("div", {}, byScene(jobs).map((s) => {
     const fold = s.history.length ? h("details", { class: "rev-fold", open: openHist.has(s.id) },
       h("summary", {}, `history (${s.history.length})`),
       s.history.map(row)) : null;
@@ -158,10 +162,23 @@ export default {
 
   async update(ctx) {
     if (!S) return;
+    const moved = ctx.item !== S.ctx.item;
     S.ctx = ctx;
     if (!S.data) return; // the first fetch failed or has not finished: nothing is on screen to patch
+    if (moved) render(); // from what is held; the refetch below brings it up to date
     loadRun();
     await refetch();
+  },
+
+  /** The next or previous job of the list. */
+  step(dir) {
+    if (!S || !S.data) return null;
+    const jobs = listedJobs(S.data.jobs, S.openHist);
+    const { job } = resolveSelection();
+    const to = jobs[jobs.findIndex((j) => job && j.id === job.id) + dir];
+    if (!to) return jobs.length ? `That is the ${dir > 0 ? "last" : "first"} job.` : "No jobs in this film yet.";
+    S.ctx.navigate(jobHref(S.ctx, "shots", to));
+    return null;
   },
 
   unmount() {
@@ -388,7 +405,10 @@ function paidSection(job, P) {
     clearTimeout(S.priceTimer);
     S.priceTimer = setTimeout(runPrice, PRICE_DEBOUNCE_MS);
   };
-  for (const c of [seconds, guideSecs]) c.addEventListener("input", schedulePrice);
+  for (const c of [seconds, guideSecs]) {
+    c.dataset.asks = ""; // it asks for a price: nothing in it is saved or lost (keys.js)
+    c.addEventListener("input", schedulePrice);
+  }
   res.addEventListener("change", schedulePrice);
 
   const checkBtn = button("Check before a take", {
@@ -488,7 +508,9 @@ function factsView(job) {
               h("span", {}, `version ${String(prompt.v).replace(/^v/i, "")}`),
               pill(verdictClass(prompt.verdict), verdictWords(prompt.verdict)),
               prompt.file ? button("Read the prompt", { kind: "small", onClick: () => openFile(prompt.file, S.project) }) : null,
-              verdictClass(prompt.verdict) === "pending" ? approvePromptButton(job, prompt.v) : null,
+              verdictClass(prompt.verdict) === "pending"
+                ? ruleItem(h("span", { class: "row wrap" }, promptButton(job, prompt.v, "approve"), promptButton(job, prompt.v, "reject")), `${job.id}:${prompt.v}`, `Prompt ${prompt.v} of ${job.id}`)
+                : null,
               newPromptButton(job, "Write a new version"))
           : h("span", { class: "row wrap" }, "none yet", newPromptButton(job, "Write the prompt"))),
       h("dt", {}, "Guide"),
@@ -499,17 +521,17 @@ function factsView(job) {
       h("dd", {}, n ? h("a", { href: jobHref(S.ctx, "pick", job) }, `${n === 1 ? "1 take" : `${n} takes`}: watch and judge on Pick`) : "none yet")));
 }
 
-/** Approve the job's waiting prompt version here (the verdict and an optional note). */
-function approvePromptButton(job, v) {
-  return button(`Approve prompt ${v}`, {
-    kind: "approve", small: true,
+/** The verdict on the job's waiting prompt version, given here. */
+function promptButton(job, v, verdict) {
+  return ruleKey(button(`${verdict === "approve" ? "Approve" : "Reject"} prompt ${v}`, {
+    kind: verdict, small: true,
     onClick: async () => {
-      if (!(await ruleVersion(S.project, { scope: job.id, kind: "prompt", v }, "approve", `prompt ${v} of ${job.id}`))) return;
+      if (!(await ruleVersion(S.project, { scope: job.id, kind: "prompt", v }, verdict, `prompt ${v} of ${job.id}`))) return;
       if (!S) return; // the director left Shots while the answer was on its way
       if (S.tk) { S.tk.refused = null; S.tk.facts = null; }
       await afterWrite(S.project);
     },
-  });
+  }), verdict);
 }
 
 /** A new version of the job's prompt by form (text.new), starting from the current one. */
@@ -812,7 +834,7 @@ function renderTake() {
 
   const factsSig = tk.facts && (tk.facts.loading ? "l" : tk.facts.error ? "e" : JSON.stringify(tk.facts.data));
   patch(tk.factsBox, phase === "idle" ? `idle:${factsSig || "-"}` : "off", () => (phase === "idle" ? sendFactsView(job) : null));
-  const belowSig = JSON.stringify([phase, tk.quote && tk.quote.id, tk.refused, rs.elsewhere, rs.other, factsSig]);
+  const belowSig = JSON.stringify([phase, tk.quote && tk.quote.id, tk.refused, rs.elsewhere, rs.other, factsSig, job.prompt && job.prompt.verdict]);
   patch(tk.below, belowSig, () => belowView(phase, job, rs));
 
   ensureClock(tk, phase === "ready" || phase === "running");
@@ -1066,15 +1088,10 @@ function gateFixes(job, sends) {
   if (p && !p.approved && p.matches_registered !== false) {
     // the new version waits for the director: read it, approve it here (the verdict and an optional note)
     if (job.prompt && job.prompt.file) out.push(button(`Read prompt ${p.v}`, { small: true, onClick: () => openFile(job.prompt.file, S.project) }));
-    out.push(button(`Approve prompt ${p.v}`, {
-      kind: "approve", small: true,
-      onClick: async () => {
-        if (!(await ruleVersion(S.project, { scope: job.id, kind: "prompt", v: p.v }, "approve", `prompt ${p.v} of ${job.id}`))) return;
-        if (!S) return;
-        if (S.tk) { S.tk.refused = null; S.tk.facts = null; }
-        await afterWrite(S.project);
-      },
-    }));
+    const approve = promptButton(job, p.v, "approve");
+    // a waiting prompt is already the keys' item, in the job's facts above; a rejected one is offered only here
+    out.push(job.prompt && verdictClass(job.prompt.verdict) === "pending" ? approve
+      : ruleItem(h("span", { class: "row wrap" }, approve), `${job.id}:${p.v}:again`, `Prompt ${p.v} of ${job.id}`));
   }
   if (p && p.matches_registered === false) out.push(newPromptButton(job, "Save the file as a new prompt version"));
   if (sends && Array.isArray(sends.package_drift) && sends.package_drift.length) {

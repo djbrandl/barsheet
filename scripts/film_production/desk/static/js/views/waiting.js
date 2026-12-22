@@ -7,13 +7,15 @@ import { api } from "../api.js";
 import { h, add, clear, fmt, button, errorText, emptyState, spinner, toast, attempt } from "../ui.js";
 import { stepHref } from "../nav.js";
 import { ruleVersion, approveTake, rejectTake, verdictNotices, routeView } from "../verdicts.js";
+import { ruleItem, ruleKey } from "../keys.js";
 import { sec, waitTitle, lookButton, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, worlds, sig, seq, busy, symptoms, said, list, head}
 
-/** The page the item is ruled on in its own film. */
-function pageOf(world, w) {
+/** The page the item is ruled on in its own film (a scene in no film: the world's page). */
+export function pageOf(world, w) {
+  if (w.scene && !w.film) return stepHref(world.name);
   const at = (step, ...items) => stepHref(world.name, w.film, step, items[0]) + items.slice(1).map((x) => `/${encodeURIComponent(x)}`).join("");
   if (w.take) return at("pick", w.take.job, w.take.n);
   if (!w.scene) return textRowHref(world.name, w, arr(world.films)[0] && world.films[0].id);
@@ -83,11 +85,11 @@ function row(L, world, w) {
   const keyed = (el, what) => { if (el) el.dataset.fk = `${key} ${what}`; return el; };
   const name = waitTitle(w);
   const act = (verdict, label, kind) => {
-    const b = keyed(button(label, { small: true, kind, onClick: () => rule(L, world, w, verdict) }), verdict);
+    const b = keyed(ruleKey(button(label, { small: true, kind, onClick: () => rule(L, world, w, verdict) }), verdict), verdict);
     b.setAttribute("aria-label", `${label} ${name}, ${placeOf(world, w)}, ${world.title}`); // two scenes can each have a "Plan v1"
     return b;
   };
-  return h("div", { class: "fl-row" },
+  return ruleItem(h("div", { class: "fl-row" },
     h("div", { class: "fl-row-text" },
       keyed(h("a", { href: pageOf(world, w), title: "Open it on its own page" }, h("b", {}, name)), "open"),
       h("span", { class: "small muted" }, placeOf(world, w)),
@@ -95,7 +97,7 @@ function row(L, world, w) {
     h("div", { class: "fl-row-acts" },
       keyed(lookButton(w.file, world.name), "look"),
       act("approve", "Approve", "approve"),
-      act("reject", "Reject", "")));
+      act("reject", "Reject", ""))), key, `${name}, ${placeOf(world, w)}`);
 }
 
 function draw(L) {
@@ -132,7 +134,8 @@ export default {
     L.head = h("h1", { class: "section-title", tabindex: "-1" });
     L.said = h("div", { attrs: { role: "status" } });
     L.list = h("div", {}, spinner());
-    add(el, h("div", { class: "fl-work wq" }, L.head, L.said, L.list));
+    add(el, h("div", { class: "fl-work wq" }, L.head, L.said,
+      h("p", { class: "small faint" }, "Keys: N and P choose a row, A approves it, R rejects it. Both ask first."), L.list));
     ctx.refreshProjects().catch(() => {}); // the count in the top bar and the rows from the same moment
     try {
       await look(L);

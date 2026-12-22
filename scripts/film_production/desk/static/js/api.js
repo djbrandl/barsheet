@@ -59,6 +59,8 @@ export const api = {
   projects: () => request("GET", "/api/projects"),
   /** Every verdict waiting on the director: {worlds: [{name, title, films, items, error}]}. */
   waiting: () => request("GET", "/api/waiting"),
+  /** What every world holds, for the jump box: {worlds: [{name, title, films, items, error}]}. */
+  find: () => request("GET", "/api/find"),
   createProject: (body) => request("POST", "/api/projects", body),
   /** Every archive: {folder, archives: [{file, world, title, saved, files, bytes, left_out, error}]}. */
   allBackups: () => request("GET", "/api/backups"),

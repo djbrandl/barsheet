@@ -11,7 +11,8 @@ import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
 import { stepHref } from "../nav.js";
 import { approveTake, rejectTake, verdictNotices, routeView } from "../verdicts.js";
-import { verdictClass, verdictWords, patch, parseItem, jobHref, jobsList, noticesView, countLine } from "./shots.js";
+import { ruleItem, ruleKey } from "../keys.js";
+import { verdictClass, verdictWords, patch, parseItem, jobHref, jobsList, listedJobs, noticesView, countLine } from "./shots.js";
 
 const SPEEDS = [0.25, 0.5, 1];
 const DRIFT_S = 0.25; // while playing, the guide is re-seeked only past this; play, pause, seek and rate change resync exactly
@@ -102,10 +103,26 @@ export default {
 
   async update(ctx) {
     if (!S) return;
+    const moved = ctx.item !== S.ctx.item;
     S.ctx = ctx;
     S.fps = fpsOf(ctx);
     if (!S.data) return;
+    if (moved) render(); // from what is held; the refetch brings it up to date
     await refetch();
+  },
+
+  /** The next or previous take, in the order of the list, on into the next job. */
+  step(dir) {
+    if (!S || !S.data) return null;
+    const takes = listedJobs(S.data.jobs, S.openHist).flatMap((job) => job.takes.map((t) => ({ job, n: t.n })));
+    if (!takes.length) return "No takes in this film yet.";
+    const sel = resolveSelection();
+    const at = sel.kind === "test" ? takes.length // the tests are listed after the takes, and hold no verdict
+      : takes.findIndex((t) => sel.take && t.job.id === sel.job.id && t.n === sel.take.n);
+    const to = takes[at + dir];
+    if (!to) return `That is the ${dir > 0 ? "last" : "first"} take.`;
+    S.ctx.navigate(takeHash(to.job, to.n));
+    return null;
   },
 
   unmount() {
@@ -420,9 +437,9 @@ function buildReview(job, take) {
         h("div", { class: "row wrap" }, R.saveBtn, R.noteBtn),
         h("div", { class: "rev-sub" }, "Notes on this take"),
         R.notes,
-        h("div", { class: "row wrap rev-verdict" },
-          button("Approve", { kind: "approve", onClick: () => approve(job, take) }),
-          button("Reject", { kind: "reject", onClick: () => reject(job, take) })))),
+        ruleItem(h("div", { class: "row wrap rev-verdict" },
+          ruleKey(button("Approve", { kind: "approve", onClick: () => approve(job, take) }), "approve"),
+          ruleKey(button("Reject", { kind: "reject", onClick: () => reject(job, take) }), "reject")), `${jobId}/${n}`, `Take ${n} of ${jobId}`))),
     h("div", { class: "row wrap rev-ask" },
       button("Ask Claude for notes on the next take", { disabled: !claudeFound, title: claudeFound ? undefined : CLAUDE_MISSING, onClick: () => S.ctx.discuss(takeThread(jobId, n), takeLabel(jobId, n), { mode: "do", text: `Write the notes for the next take of ${jobId} from my WIN and FAIL on take ${n}: one or two fixes, the one variable to change.` }) })));
 }
@@ -814,7 +831,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
         h("div", { class: "rev-opt" }, h("span", { class: "faint small" }, "Speed"), h("div", { class: "rev-seg", attrs: { role: "group", "aria-label": "Speed" } }, speedBtns)),
         h("div", { class: "rev-opt" }, loopBtn),
         h("div", { class: "rev-opt" }, h("span", { class: "faint small" }, "Sound"), h("div", { class: "rev-seg", attrs: { role: "group", "aria-label": "Sound" } }, soundBtns)),
-        h("span", { class: "faint small" }, "Space plays, left and right step a frame, comma and full stop change speed"))));
+        h("span", { class: "faint small" }, "Space plays, left and right step a frame, comma and full stop change speed. A approves, R rejects, N and P go to the next and previous take"))));
 
   return {
     el,

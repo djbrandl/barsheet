@@ -1,4 +1,4 @@
-// barsheet: the Idea step (#/p/<world>/f/<film>/idea). The film's idea (its `story` slot) beside the world's song
+// barsheet: the Idea step (#/p/<world>/f/<film>/idea[/<kind>:<version>]). The film's idea (its `story` slot) beside the world's song
 // brief: their versions as a dropdown beside the name, the chosen version's text as text, "Edit as a new version" (text.new), the verdict buttons
 // on a version waiting on the director, and Discuss. The columns are shared with the Script step (textPage).
 
@@ -6,6 +6,7 @@ import { api } from "../api.js";
 import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, spinner, discussButton, versionSelect } from "../ui.js";
 import { activityButton } from "../activity.js";
 import { ruleVersion } from "../verdicts.js";
+import { ruleItem, ruleKey } from "../keys.js";
 import { ramifyToggle, runOp } from "../form.js";
 import { routineButton } from "../routines.js";
 
@@ -26,6 +27,15 @@ async function refresh(L) {
   L.data = d;
   L.texts = new Map();
   for (const kind of L.kinds) paintColumn(L, kind);
+}
+
+/** The address can name a version (story:v2): shown when the director goes there; the dropdown moves on from it. */
+function arrive(L) {
+  const [kind, v] = String(L.ctx.item || "").split(":");
+  if (L.arrival === L.ctx.arrival || !v || !L.kinds.includes(kind)) return;
+  L.arrival = L.ctx.arrival;
+  L.chosen[kind] = v;
+  if (L.data) paintColumn(L, kind);
 }
 
 function chosenOf(L, kind) {
@@ -64,6 +74,8 @@ function paintColumn(L, kind) {
   const active = document.activeElement;
   const hadFocus = !!(active && col.contains(active) && active.classList.contains("ver-select"));
   const textBox = h("div", { class: "st-text" });
+  const waits = !!version && version.v === block.current && version.verdict === "pending";
+  const asItem = (el) => (waits ? ruleItem(el, `${kind}:${version.v}`, `${label} ${version.v}`) : el);
   clear(col);
   add(col,
     h("div", { class: "row wrap st-head" },
@@ -90,16 +102,16 @@ function paintColumn(L, kind) {
       ? h("div", { class: "row wrap st-routines" }, routineButton(L.ctx, "script-to-scenes", "Run the routine: script to scenes"))
       : null,
     version
-      ? h("div", { class: "row wrap st-meta" },
+      ? asItem(h("div", { class: "row wrap st-meta" },
           h("span", { class: "small muted" }, [version.date ? fmt.date(version.date) : "", version.v === block.current ? "" : "not the current version"].filter(Boolean).join(" · ")),
           version.path ? h("span", { class: "mono faint small truncate", title: version.path }, version.path) : null,
           h("span", { class: "spacer" }),
-          version.v === block.current && version.verdict === "pending"
+          waits
             ? [
-                button("Approve", { kind: "approve", small: true, onClick: () => decide(L, kind, version, "approve") }),
-                button("Reject", { kind: "reject", small: true, onClick: () => decide(L, kind, version, "reject") }),
+                ruleKey(button("Approve", { kind: "approve", small: true, onClick: () => decide(L, kind, version, "approve") }), "approve"),
+                ruleKey(button("Reject", { kind: "reject", small: true, onClick: () => decide(L, kind, version, "reject") }), "reject"),
               ]
-            : null)
+            : null))
       : null,
     version && version.note ? h("div", { class: "small muted" }, version.note) : null,
     version ? textBox : null);
@@ -267,8 +279,9 @@ async function dropTrack(L) {
 export function textPage(kinds, focus, extra = null) {
   return {
     async mount(el, ctx) {
-      const L = { el, ctx, project: ctx.project, film: ctx.film, kinds, data: null, sig: "", chosen: {}, texts: new Map(), cols: {}, busy: false, seq: 0, extra: null };
+      const L = { el, ctx, project: ctx.project, film: ctx.film, kinds, data: null, sig: "", chosen: {}, texts: new Map(), cols: {}, busy: false, seq: 0, extra: null, arrival: null };
       live = L;
+      arrive(L);
       for (const kind of kinds) L.cols[kind] = h("section", { class: "st-col", attrs: { "aria-label": WORDS[kind][0] } });
       L.extra = extra ? extra(L) : null;
       el.appendChild(h("div", { class: "st-page" }, h("div", { class: "st" }, kinds.map((k) => L.cols[k])), L.extra ? L.extra.el : null));
@@ -285,6 +298,7 @@ export function textPage(kinds, focus, extra = null) {
       const L = live;
       if (!L || ctx.project !== L.project) return;
       L.ctx = ctx;
+      arrive(L);
       try {
         await refresh(L);
       } catch {

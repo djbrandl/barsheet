@@ -1515,6 +1515,7 @@ function renderInspector(mine) {
     const I = mine.insp;
     for (const k of ["label", "at", "in", "gain"]) {
       if (I.inputs[k].value === String(I.server[k])) I.inputs[k].value = String(values[k]);
+      I.inputs[k].defaultValue = String(values[k]);
     }
     if (I.inputs.mute.checked === I.server.mute) I.inputs.mute.checked = values.mute;
     I.server = values;
@@ -1531,7 +1532,8 @@ function renderInspector(mine) {
     gain: h("input", { class: "input narrow", type: "number", step: "0.5", min: "-60", max: "12", attrs: { "aria-label": "Gain, dB" } }),
     mute: h("input", { type: "checkbox", attrs: { "aria-label": "Muted in the cut" } }),
   };
-  for (const k of ["label", "at", "in", "gain"]) inputs[k].value = String(values[k]);
+  // defaultValue is what is saved: a box that differs from it holds something unsaved (keys.js)
+  for (const k of ["label", "at", "in", "gain"]) inputs[k].value = inputs[k].defaultValue = String(values[k]);
   inputs.mute.checked = values.mute;
 
   const save = async (key, btn) => {
@@ -1551,9 +1553,15 @@ function renderInspector(mine) {
       if (key === "gain" && (value < -60 || value > 12)) return toast("Gain must be between -60 and 12 dB.", "error");
       value = round(value, 3);
     }
+    const sent = inputs[key].value;
     btn.disabled = true;
     const ok = await attempt(() => api.audioSet(project, { scene, id, [key]: value }), "Saved.");
     btn.disabled = false;
+    if (ok && key !== "mute") { // as the page shows it saved ("2.50" is 2.5), unless it was typed over meanwhile
+      const saved = String(key === "gain" ? round(value, 2) : value);
+      inputs[key].defaultValue = saved;
+      if (inputs[key].value === sent) inputs[key].value = saved;
+    }
     if (ok) await afterWrite(mine, project);
   };
   const saveBtn = (key) => {

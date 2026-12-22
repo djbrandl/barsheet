@@ -90,6 +90,8 @@ function paint(L) {
 }
 
 export default {
+  byClick: "A learning is ruled by click, in your own words: its Accept or Decline button on this page.",
+
   async mount(el, ctx) {
     const L = { el, ctx, sig: "", data: null, busy: false, seq: 0 };
     live = L;
