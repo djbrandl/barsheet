@@ -1058,7 +1058,41 @@ CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "tak
                 "locks": "lock", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
                 "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
                 "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
-                "(order)": "order"}
+                "(order)": "order", "h3": "H3", "bar_s": "bar length"}
+
+
+# the same for a field of one item (App.snapshot's keys), whose parts are the model's own names
+FIELD_WORDS = {**CHANGE_WORDS, "format": "", "bpm": "BPM", "inputs": "", "images": "pictures counted",
+               "audio": "sounds counted", "keyframe_candidate": "key frame", "path": "file", "clip": "guide clip"}
+UNSET = {"", "no", "none", "0"}  # a setting that was not there and is now one of these: nothing the director set
+
+
+def field_label(field: str) -> str:
+    """A snapshot key in words: 'h3.frames_per_segment' -> 'H3 frames per segment'."""
+    return " ".join(w for w in (FIELD_WORDS.get(k, k.replace("_", " ")) for k in field.split(".")) if w) or field
+
+
+def without_commands(text: str) -> str:
+    """A tool's sentence without the fp commands that stand apart in it, in brackets or after an arrow."""
+    return re.sub(r"\s*\(fp [^()]*\)|\s*->\s*fp [^;]*", "", text).strip()
+
+
+def page_note(row: str) -> str:
+    """A tool's note or warning as the page says it: without its mark and without the fp commands in it."""
+    row = without_commands(re.sub(r"^(?:note|warning): ", "", row))
+    return row[:1].upper() + row[1:] if re.match(r"[a-z]+ ", row) else row
+
+
+def said_after(op_name: str, fields: list[dict], out: list[str], notes: list[str]) -> dict:
+    """What the page says after a press: {fields: [{label, before, after}], notes: [sentence]}. The first line a command
+    prints repeats what was saved, so it is said only when no field of the item differs."""
+    if op_name == "package.write":
+        stands = any(r.startswith("problem: ") for r in out)
+        return {"fields": [], "notes": ["The package is written." + (" What stands against it is under Problems." if stands
+                                                                      else "")]}
+    said = [{"label": field_label(f["field"]), "before": f["before"], "after": f["after"]} for f in fields
+            if f["before"] or f["after"] not in UNSET]
+    return {"fields": said, "notes": [page_note(r) for r in (out[1:] if said else out) + notes]}
 
 
 def change_label(path: list, depth: int = 0) -> str:
@@ -1832,9 +1866,12 @@ class App:
 
     def tool_lines(self, name: str | None, out: str, err: str) -> list[str]:
         """What a tool printed, for the page: its output lines and its note and warning lines, scrubbed."""
+        return [r for rows in self.tool_rows(name, out, err) for r in rows]
+
+    def tool_rows(self, name: str | None, out: str, err: str) -> tuple[list[str], list[str]]:
         rows = [r.rstrip() for r in out.splitlines() if r.strip()]
-        rows += [r.rstrip() for r in err.splitlines() if r.startswith(("note:", "warning:"))]
-        return [self.scrub(r, name) for r in rows]
+        notes = [r.rstrip() for r in err.splitlines() if r.startswith(("note:", "warning:"))]
+        return [self.scrub(r, name) for r in rows], [self.scrub(r, name) for r in notes]
 
     # ---- the board
     def world_names(self) -> tuple[list[str], list[dict]]:
@@ -3129,7 +3166,9 @@ class App:
             self.changes.setdefault(name, deque(maxlen=MAX_CHANGES)).append({**change, "op": op_name, "at": stamp()})
         kept = [{"v": m[1], "path": self.scrub(m[3], name), "reason": m[2]}
                 for m in map(fp.KEPT_LINE.fullmatch, out.splitlines()) if m] if op_name == "text.remove" else []
-        return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "change": change,
+        rows, notes = self.tool_rows(name, out, err)
+        return {"ok": True, "lines": rows + notes, "said": said_after(op_name, fields, rows, notes), "rev": self.rev(name),
+                "change": change,
                 "affected": affected, **({"kept": kept} if kept else {})}
 
     def find_change(self, name: str, change_id) -> dict | None:
@@ -3469,7 +3508,8 @@ class App:
             log.exception("fp affected for %s printed something that is not its list", name)
             raise HttpError(500, GENERIC)
         found = [{"item": x.get("item"), "kind": x.get("kind"),
-                  **{k: self.scrub(x[k], name) if isinstance(x.get(k), str) else x.get(k) for k in ("text", "cause")}}
+                  **{k: without_commands(self.scrub(x[k], name)) if isinstance(x.get(k), str) else x.get(k)
+                     for k in ("text", "cause")}}
                  for x in found if isinstance(x, dict)]
         with self.change_lock:
             self.affected_cache[key] = (rev, time.monotonic(), found)
@@ -3541,12 +3581,12 @@ class App:
             reg = fp.load_targets()
             labels = {k: t.get("label") for k, t in reg.TARGETS.items()}
             roles = {k: list(t.get("roles") or []) for k, t in reg.TARGETS.items()}
-            h3_modes = list(reg.H3_MODES)
+            h3_modes = dict(reg.H3_MODES)
         except fp.UserError:
-            labels, roles, h3_modes = {}, {}, list(fp.H3_MODES)
+            labels, roles, h3_modes = {}, {}, {m: m for m in fp.H3_MODES}
         vocab = {"tracks": list(fp.TRACKS), "motion_modes": list(fp.MOTIONS), "targets": list(fp.TARGETS),
                  "target_labels": labels, "target_roles": roles, "grades": list(fp.GRADES), "roles": list(fp.REF_ROLES),
-                 "h3_modes": h3_modes, "continuity": list(fp.MOTIONS), "flag_states": list(fp.FLAG_STATES),
+                 "h3_modes": list(h3_modes), "h3_says": h3_modes, "continuity": list(fp.MOTIONS), "flag_states": list(fp.FLAG_STATES),
                  "learning_states": list(LEARN_STATES), "text_kinds": list(TEXT_KINDS), "audio_kinds": list(fp.AUDIO_KINDS),
                  **ASSET_VOCAB}
         return {"film": film["id"] if film else None, "films": self.films_view(L, name, base), "scenes": scenes, "cast": cast,
@@ -3654,7 +3694,7 @@ class App:
             except ValueError:
                 log.error("fp package %s printed no package: %s", jid, out[-400:])
                 raise HttpError(500, GENERIC)
-            problems = [self.scrub(r[len("problem: "):].strip(), name) for r in text[end:].splitlines()
+            problems = [r[len("problem: "):].strip() for r in text[end:].splitlines()
                         if r.startswith("problem: ")]
         else:
             message = refusal(err, out) if code == 1 else None
@@ -3676,11 +3716,14 @@ class App:
         except Exception:
             log.exception("could not check the prompt of job %s", jid)
             check = None
+        targets = fp.load_targets()
+        problems = [self.scrub(targets.plain(L, p), name) for p in problems]
         try:  # the same job against every model (None when it could not be compared; logged)
-            models = fp.load_targets().fits(L, sc, jb, package)
+            models = targets.fits(L, sc, jb, package)
             for m in models:
-                m.update({k: [self.scrub(x, name) for x in m[k]] for k in ("cannot", "shared", "leaves", "money")})
+                m.update({k: [self.scrub(x, name) for x in m[k]] for k in ("problems", "cannot", "shared", "leaves", "money")})
                 m.update({k: m[k] and self.scrub(m[k], name) for k in ("note", "wait")})
+            problems = next((m["problems"] for m in models if m["now"]), problems)  # one list and one count on the page
         except Exception:
             log.exception("could not hold job %s against each model", jid)
             models = None
@@ -3700,6 +3743,7 @@ class App:
                 "problems": problems, "package_error": package_error,
                 "written": {"exists": (base / "jobs" / jid / targets_package_name()).is_file(), "stale": stale},
                 "prompt": {"v": cur.get("v"), "text": self.read_project_text(base, cur.get("path"))[0]} if cur else None,
+                "h3_works": targets.H3_MODES.get(str((jb.get("h3") or {}).get("mode"))),
                 "prompt_check": check, "models": models, "refs": refs, "takes": takes_out, "sends": sends, "film": sc.get("film"),
                 "run": self.paid.run_view(base.resolve(), L, jb),
                 "locks": fp.locks_for_job(L, jb), "lock_notices": fp.lock_notices(L, jb),
@@ -4019,11 +4063,13 @@ class App:
             if still:
                 still()
             out, _ = self.run_checked(name, "fp.py", args, by_phone)
+            L, _ = self.load(name)  # where each symptom sends the work, and the job's same-failure notice, as fp reads them
         line, notices = last_line(out), [self.scrub(x, name) for x in asides(out, "notice:")]
-        L, _ = self.load(name)  # where each symptom sends the work, and the job's same-failure notice, as fp reads them
+        change = next((s["n"] for s in fp.history(L.data) if any(
+            c["path"][3:] == [jid, "takes", str(n), "verdict"] for c in s["changes"] or [])), None)
         found = self.find_job(L, jid)
         t = next((x for x in found[1]["takes"] if x.get("n") == n), None) if found else None
-        return {"ok": True, "line": line, "notices": notices, "symptoms": list((t or {}).get("symptoms") or []),
+        return {"ok": True, "line": line, "notices": notices, "change": change, "symptoms": list((t or {}).get("symptoms") or []),
                 "route": fp.take_route(L.data, found[1], t) if t else [],
                 "same_failure": fp.same_failure_notices_job(found[1]) if found else []}
 

@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
 import { opAction, runOp } from "./form.js";
-import { modelCards } from "./jobmodels.js";
+import { modelCards, shortName, h3Works } from "./jobmodels.js";
 import { promptCheck } from "./promptcheck.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -21,7 +21,7 @@ const refreshAll = (ctx) => (ctx.refreshAll ? ctx.refreshAll() : ctx.refreshProj
  */
 export function packagePanel(ctx, jid, out) {
   // the facts are repainted; the Write package action stays put, so its result and the keyboard focus survive a reread
-  const body = h("div", {}, h("div", { class: "muted small" }, spinner(), " Compiling the package..."));
+  const body = h("div", {}, h("div", { class: "muted small" }, spinner(), " Reading the job..."));
   const write = opAction({
     project: ctx.project, label: "Write package", kind: "small primary", body: { op: "package.write", job: jid },
     onDone: async () => { await refreshAll(ctx).catch(() => {}); await reload(); },
@@ -40,7 +40,9 @@ export function packagePanel(ctx, jid, out) {
   const aim = async (scene, m) => {
     if (aiming) return;
     aiming = true;
-    const res = await runOp(ctx.project, { op: "job.set", scene, id: jid, ...m.set }, { host: out });
+    const res = await runOp(ctx.project, { op: "job.set", scene, id: jid, ...m.set }, {
+      host: out, says: () => [h("div", {}, `Aimed at ${shortName(m)}.`), m.uses ? h("div", { class: "small muted" }, h3Works(m)) : null],
+    });
     aiming = false;
     out.scrollIntoView({ block: "nearest" });
     if (res) await refreshAll(ctx).catch(() => {});
@@ -56,8 +58,8 @@ export function packagePanel(ctx, jid, out) {
     const problems = arr(d.problems);
     const written = d.written || {};
     const writtenText = !written.exists ? "not written yet"
-      : written.stale === true ? "written; out of date with the model"
-        : written.stale === false ? "written; agrees with the model" : "written; could not be compared";
+      : written.stale === true ? "out of date: the job changed since it was written"
+        : written.stale === false ? "up to date" : "written; could not be compared with the job";
     const promptBox = d.prompt
       ? h("details", { class: "pk-prompt", open: promptOpen.v, on: { toggle: (e) => { promptOpen.v = e.currentTarget.open; } } },
           h("summary", { class: "small" }, `Prompt ${d.prompt.v}${d.prompt.text ? ` (${d.prompt.text.length} characters)` : ""}`),
@@ -73,7 +75,7 @@ export function packagePanel(ctx, jid, out) {
         ["Grade", h("span", {}, gradePill(job.grade),
           job.waiver ? h("span", { class: "small muted" }, ` made final as it stands, ${fmt.date(job.waiver.date)}`) : null)],
         ["Length", pkg && pkg.duration_s !== undefined && pkg.duration_s !== null ? `${pkg.duration_s} s` : job.duration_s ? `${job.duration_s} s` : "not set"],
-        ["H3", job.h3 ? [job.h3.mode, job.h3.width && job.h3.height ? `${job.h3.width}x${job.h3.height}` : "", job.h3.final ? "final" : "", job.h3.continuity ? `continuity ${job.h3.continuity}` : ""].filter(Boolean).join(" · ") : null],
+        ["H3", job.h3 ? [d.h3_works ? `works ${d.h3_works}` : "", job.h3.width && job.h3.height ? `${job.h3.width}x${job.h3.height}` : "", job.h3.final ? "final quality" : "", job.h3.continuity && job.h3.continuity !== "none" ? `continuity ${job.h3.continuity}` : ""].filter(Boolean).join(" · ") : null],
         ["Written package", writtenText],
       ]),
       modelCards(d.models, modelOpen, (m) => aim(d.scene, m)),
@@ -87,7 +89,7 @@ export function packagePanel(ctx, jid, out) {
               r.about ? h("div", { class: "small muted" }, r.about) : null)))
         : h("p", { class: "small faint" }, "This job sends no library entries."),
       h("div", { class: "fm-sub" }, `Problems (${problems.length})`),
-      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, (arr(d.models).find((m) => m.now) || {}).problems ? "The compile found none. Models, above, counts what else stands against it." : "The compile found none."),
+      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, "No problem found."),
       arr(d.real_notices).map((x) => h("p", { class: "small amber" }, `Notice: ${x}`)),
       promptCheck(d.prompt_check, checkOpen));
   }

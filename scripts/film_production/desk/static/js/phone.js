@@ -1,17 +1,18 @@
 // barsheet: the phone's page, served by the phone's own listener (desk/phone.py) and by nothing else. It pairs with the
-// code the desk shows, then lists the takes that wait: watch, approve or reject through the desk's own dialogs, a note.
+// code the desk shows, then lists the takes that wait: watch, approve in one tap, reject in the desk's own dialog, a note.
+// A verdict leaves a line at the foot of the page with Undo, for as long as the PC takes one back.
 // A card stays as it is while the list is read again, so a clip that plays and words half typed are never taken away.
 
 import { api, ApiError, patience } from "./api.js";
 import { h, add, clear, fmt, button, field, emptyState, errorText, refusalWords, toast, overlayOpen } from "./ui.js";
-import { approveTake, rejectTake, verdictNotices } from "./verdicts.js";
+import { rejectTake, verdictNotices } from "./verdicts.js";
 import { STEP_LABELS } from "./nav.js";
 
 const BEAT_MS = 15000;
 const ANSWER_MS = 12000; // under a beat: a PC that sleeps gives no answer at all
 patience.ms = 20000; // then the buttons are free again; the PC may still have saved it
 patience.words = "The PC gave no answer in 20 seconds, so this page does not know whether it was saved. Check at the desk. A take that was ruled leaves this list.";
-patience.late = () => add(clear(said), h("div", { class: "banner amber" }, patience.words)); // it stays; a toast goes
+patience.late = () => add(clear(unsure), h("div", { class: "banner amber" }, patience.words)); // it stays; a toast goes
 const arr = (x) => (Array.isArray(x) ? x : []);
 const root = document.getElementById("phone");
 const cards = new Map(); // key -> {el, take, seen, notes, text}
@@ -21,9 +22,10 @@ let ruling = false;
 
 const head = h("h1", { class: "section-title", tabindex: "-1" }, "Takes");
 const trouble = h("div", { class: "ph-trouble", attrs: { role: "status" } });
-const said = h("div", { attrs: { role: "status" } });
+const unsure = h("div", { attrs: { role: "status" } });
 const list = h("div", {});
-const page = h("div", { hidden: true }, head, trouble, said, list);
+const said = h("div", { class: "ph-said", attrs: { role: "status" } }); // after the list: it holds to the foot of the screen
+const page = h("div", { hidden: true }, head, trouble, unsure, list, said);
 const door = h("div", { hidden: true });
 add(root, page, door);
 
@@ -61,6 +63,33 @@ function showPair() {
   h("button", { class: "btn primary", type: "submit" }, "Pair"));
   add(clear(door), form);
   code.focus();
+}
+
+// ----------------------------------------------------------------------------- what was ruled, and Undo
+function saidLine(title, verdict, res) {
+  const route = arr(res.route);
+  const words = h("div", { tabindex: "-1" }, h("b", {}, title), verdict === "approve" ? " is approved." : " is rejected.");
+  const line = h("div", { class: "banner col" }, words,
+    route.length ? h("ul", {}, route.map((r) => h("li", {}, [`${r.label}: back to ${STEP_LABELS[r.step] || r.step}`, r.where || r.first].filter(Boolean).join(", ")))) : null,
+    verdictNotices(res));
+  if (res.undo) {
+    const undo = button("Undo", { onClick: async () => {
+      undo.disabled = true;
+      try {
+        await api.phoneUndo(res.undo.id);
+        line.remove();
+        toast(`${title} waits on you again.`, "ok");
+        look();
+      } catch (e) {
+        undo.disabled = false;
+        failed(e);
+      }
+    } });
+    words.after(undo);
+  }
+  setTimeout(() => line.remove(), (res.undo ? res.undo.seconds : 60) * 1000);
+  said.prepend(line);
+  words.focus({ preventScroll: true });
 }
 
 // ----------------------------------------------------------------------------- a take
@@ -137,17 +166,14 @@ function makeCard(world, t) {
     if (video) video.pause();
     try {
       const extra = { seen: c.seen };
-      const res = verdict === "approve" ? await approveTake(world.name, t.job, t.take, where, extra)
+      const res = verdict === "approve" ? await api.takeVerdict(world.name, { ...extra, job: t.job, take: t.take, verdict })
         : await rejectTake(world.name, t.job, t.take, symptoms, where, extra);
       if (res) {
         c.ruled = true;
-        const route = arr(res.route);
-        add(clear(said), h("div", { class: "banner" },
-          h("div", {}, h("b", {}, c.title), verdict === "approve" ? " is approved." : " is rejected."),
-          route.length ? h("ul", {}, route.map((r) => h("li", {}, [`${r.label}: back to ${STEP_LABELS[r.step] || r.step}`, r.where || r.first].filter(Boolean).join(", ")))) : null),
-        verdictNotices(res));
-        head.focus();
+        saidLine(c.title, verdict, res);
       }
+    } catch (e) {
+      failed(e);
     } finally {
       ruling = false;
       look();

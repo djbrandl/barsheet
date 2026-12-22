@@ -2649,11 +2649,20 @@ def put(d, body, proj="beta"):
     return d.post(f"/api/projects/{proj}/set", body)[:2]
 
 
+def assert_said(said: dict) -> None:
+    """What the page says after a press is words: no unset value, no field path, no command."""
+    for f in said["fields"]:
+        assert f["label"] and not re.search(r"[_.]", re.sub(r"\S+/\S+", "", f["label"])) and "None" not in f["before"] + f["after"], f
+    for x in said["notes"]:
+        assert "None" not in x and not re.search(r"\bfp \w|--\w|^note:|^warning:", x), x
+
+
 def ok(d, body, proj="beta") -> dict:
     status, out = put(d, body, proj)
     assert status == 200, (body, out)
-    assert set(out) == {"ok", "lines", "rev", "change", "affected"} and out["ok"] is True
+    assert set(out) == {"ok", "lines", "said", "rev", "change", "affected"} and out["ok"] is True
     assert set(out["change"]) == {"id", "item", "fields", "ramify"} and out["rev"] == d.app.rev(proj)
+    assert_said(out["said"])
     return out
 
 
@@ -3587,9 +3596,34 @@ def test_the_models_of_a_hand_written_final_are_told_from_its_file_without_a_pat
     body = desk.get("/api/projects/alpha/job?id=j_a")[1]
     assert given and given[0]["job"] == "j_a" and given[0]["prompt"]["sha1"]  # its files are not read again
     sd = next(m for m in body["models"] if m["target"] == "seedance")
-    assert "(7 s, 480p, route " in sd["note"] and any("none.png, which is missing" in x for x in sd["cannot"])
+    assert "(7 s, 480p)" in sd["note"] and any("none.png is missing on disk" in x for x in sd["cannot"])
+    assert body["problems"] == sd["problems"] == sd["shared"] + sd["cannot"]  # one list and one count on the page
     for form in (str(alpha), fp.posix(alpha), json.dumps(str(alpha))[1:-1]):
         assert form.lower() not in json.dumps(body["models"]).lower()
+
+
+def test_after_an_aim_the_page_says_the_change_in_words_and_no_unset_setting(pdesk):
+    d = pdesk
+    out = ok(d, {"op": "job.set", "scene": "s01", "id": "j_b", "target": "h3", "h3_mode": "t2v"})
+    said = {f["label"]: (f["before"], f["after"]) for f in out["said"]["fields"]}
+    assert said["target"] == ("seedance", "h3") and said["H3 mode"] == ("", "t2v")
+    assert set(said) <= {"target", "route", "H3 mode"} and out["said"]["notes"] == []
+    body = d.get("/api/projects/beta/job?id=j_b")[1]
+    assert body["h3_works"] == "from the prompt alone"
+    assert body["problems"] == next(m for m in body["models"] if m["now"])["problems"]
+    out = ok(d, {"op": "package.write", "job": "j_b"})
+    assert out["said"] == {"fields": [], "notes": ["The package is written. What stands against it is under Problems."]}
+
+
+def test_a_tools_note_is_said_without_its_command():
+    said = server.page_note('note: j_b prompt is ahead of the recommended path: beats (step 3/7 storyboard) -> fp review beta s01 beats v2 '
+                            'approve --note "..."; plan (step 3/7 storyboard) -> fp plan beta s01 add <plan.md>')
+    assert said == "j_b prompt is ahead of the recommended path: beats (step 3/7 storyboard); plan (step 3/7 storyboard)"
+    assert server.page_note("note: job j is a draft: it stays off the ladder until it is made final (fp job b s01 grade j final)") == \
+        "Job j is a draft: it stays off the ladder until it is made final"
+    fields = [{"field": k, "before": b, "after": a} for k, b, a in (("h3.final", "", "no"), ("h3.steps", "10", ""), ("format.bar_s", "1", "2"))]
+    assert [f["label"] for f in server.said_after("job.set", fields, ["job j set: x"], [])["fields"]] == ["H3 steps", "bar length"]
+    assert server.said_after("job.ref.clear", [], ["job j refs cleared (0)"], [])["notes"] == ["Job j refs cleared (0)"]
 
 
 # --------------------------------------------------------------------------- the reshape: films, steps, assets, symptoms

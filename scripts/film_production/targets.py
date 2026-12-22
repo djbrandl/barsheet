@@ -9,7 +9,9 @@
 
 A model is a row of TARGETS (its facts and its capability table), an adapter in ADAPTERS, and its key in fp.TARGETS.
 
-A problem is a sentence the director can act on. Every H3 limit below names the file it comes from. Stages:
+A problem is a sentence in the director's words: what it means for the take, and what to change. What only the terminal
+needs, the fp command that fixes it or the file a limit is from, stands apart in brackets, and the page leaves it out
+(`plain`). Every H3 limit below names the file it comes from. Stages:
 pipelines/film/06-seedance/stage.md (paid), pipelines/film/07-h3-local/CONTEXT.md (local). Stdlib only.
 """
 from __future__ import annotations
@@ -34,6 +36,7 @@ VIDEO_ROLES = ("guide",)
 AUDIO_ROLES = ("voice", "music", "sound")
 H3_ONLY_ROLES = ("first", "last", "anchor", "panel")
 PICTURE_ROLES = ("character", "location", "look", "prop")
+FILE_WORDS = {"image": "picture", "video": "video", "audio": "sound"}
 EXT_KIND = {".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image", ".mp4": "video", ".mov": "video",
             ".wav": "audio", ".mp3": "audio", ".flac": "audio", ".ogg": "audio", ".m4a": "audio",
             ".md": "text", ".txt": "text"}
@@ -44,7 +47,8 @@ H3_FPS = 24  # scripts/h3_studio.py: length from round(duration * 24); scripts/d
 H3_SIZE = (1344, 768)  # scripts/h3_studio.py video: --width 1344 --height 768 defaults
 H3_SNAP = 32  # scripts/h3_studio.py: width and height snapped down to /32, at least 32
 H3_STEPS = {False: 10, True: 20}  # scripts/h3_studio.py: 10 steps with the turbo LoRA, --final = 20 steps
-H3_MODES = ("t2v", "i2v", "fl2v", "ref2v")  # scripts/h3_studio.py: no image / --first / --first --last / --ref
+H3_MODES = {"t2v": "from the prompt alone", "i2v": "from a first picture", "fl2v": "from a first and a last picture",
+            "ref2v": "from reference pictures"}  # scripts/h3_studio.py: no image / --first / --first --last / --ref
 ASPECT_TOL = 0.01  # the long-take runner's panel tolerance (pipelines/long-take/procedure.md: "more than 1 % off")
 H3_STUDIO = "scripts/h3_studio.py"
 # --- the long-take runner (a chained job), from scripts/workflows/run_longtake.py load_spec and procedure.md
@@ -55,7 +59,7 @@ LT_SIZE = (512, 1024)  # load_spec defaults; the proven pilot size
 LT_MIN_SIDE = 256  # load_spec: multiples of 32 and at least 256
 LT_FRAMES, LT_STEPS = 209, 20  # load_spec defaults; procedure.md: 209 standard, 20 steps
 LT_CARRY = 39  # CARRY: the fixed 39-frame carried window; frames_per_scene must exceed twice it
-GEIRU = "the Geiru chain canvases (map/h3/geiru.md; started with the suite's Chain button)"
+GEIRU = "the Geiru chain canvases, map/h3/geiru.md, started with the suite's Chain button"
 
 # --- the fal Seedance route, read from pipelines/film/tools/seedance_http.py FAL_SEEDANCE (never imported or run)
 SEEDANCE_ROUTE = "fal-seedance"
@@ -246,7 +250,7 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
     cur = fp.current(sl) if isinstance(sl.get("versions"), list) else None
     jid = job["id"]
     if cur is None:
-        problems.append(f"no prompt version yet: write jobs/{jid}/prompt.txt and register it "
+        problems.append(f"no prompt version yet: there is nothing to send "
                         f"(fp art {L.cli} {jid} prompt add jobs/{jid}/prompt.txt)")
         return None
     f = fp.abs_path(L, cur["path"])
@@ -310,7 +314,7 @@ def clip_video(L, job: dict, problems: list[str]) -> dict | None:
         return g
     g["sha1"] = sha_of(L, f)
     if clip.get("path") and clip.get("sha1") and clip["sha1"] != g["sha1"]:
-        problems.append(f"the job clip {stored} changed since fp job add: cut a new job from the blockout")
+        problems.append(f"the job clip {stored} changed since the job was made: cut a new job from the blockout")
     return g
 
 
@@ -334,8 +338,9 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
     jid, jdir = job["id"], job_dir(L, job)
     for e in refs:
         if e["role"] in H3_ONLY_ROLES:
-            problems.append(f"role {e['role']} is an H3 role; seedance does not take it: change the role of {e['id']} "
-                            f"or remove it (fp job {L.cli} {sc['id']} ref {jid} remove {e['id']})")
+            held = "a picture held at a set time" if e["role"] == "anchor" else f"a {e['role']} picture"
+            problems.append(f"Seedance does not take {held}: use {e['id']} as a character, location, look or prop "
+                            f"picture, or remove it (fp job {L.cli} {sc['id']} ref {jid} remove {e['id']})")
     images = [e for e in refs if e["role"] in PICTURE_ROLES]
     guide_refs = [e for e in refs if e["role"] in VIDEO_ROLES]
     audios = [e for e in refs if e["role"] in AUDIO_ROLES]
@@ -351,8 +356,9 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
     pkg["audio"] = [public(e) for e in audios]
     d = job.get("duration_s")
     if not (isinstance(d, (int, float)) and float(d).is_integer() and int(d) in SEEDANCE_DURATIONS):
-        problems.append(f"seedance takes a whole number of seconds from 4 to 30 (seedance_http.py): this job has "
-                        f"{d if d is not None else 'no duration'} (fp job {L.cli} {sc['id']} set {jid} --duration S)")
+        problems.append(f"a Seedance take is 4 to 30 seconds long, in whole seconds: this job "
+                        f"{f'is {d} s' if d is not None else 'has no length yet'} "
+                        f"(fp job {L.cli} {sc['id']} set {jid} --duration S)")
 
     jj, written = jdir / "job.json", read_job_json(L, job)
     if written is not None and by_hand(written):
@@ -360,23 +366,21 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
                            "note": "job.json is hand-written: the runner sends its lists, and the package leaves it "
                                    "as it is"}
         if job.get("refs"):
-            problems.append(f"jobs/{jid}/job.json is hand-written and the job has refs: the runner sends job.json's "
-                            f"lists, not the refs; move job.json out of the job folder or clear the refs "
+            problems.append(f"the job's references would not be sent: a paid take sends the files that jobs/{jid}/job.json, "
+                            f"written by hand, names. Move that file out of the folder, or clear the job's references "
                             f"(fp job {L.cli} {sc['id']} ref {jid} clear)")
         return
     if job.get("route") != SEEDANCE_ROUTE:
-        problems.append(f"job.json is written for route {SEEDANCE_ROUTE} (pipelines/film/tools/seedance_http.py): "
-                        f"this job's route is {job.get('route') or 'not set'} "
+        problems.append(f"Seedance runs over the route {SEEDANCE_ROUTE}: this job's route is {job.get('route') or 'not set'} "
                         f"(fp job {L.cli} {sc['id']} set {jid} --route {SEEDANCE_ROUTE})")
     counts = {"image": len(images), "video": len(videos), "audio": len(audios)}
     if counts["image"] < 1:
-        problems.append("the seedance runner needs at least one reference picture: add a library image with role "
-                        "character, location, look or prop")
+        problems.append("Seedance needs at least one reference picture: a character, a location, a look or a prop")
     for k, mx in SEEDANCE_MAX.items():
         if counts[k] > mx:
-            problems.append(f"seedance takes at most {mx} {k} references (seedance_http.py): this job has {counts[k]}")
+            problems.append(f"Seedance takes at most {mx} {FILE_WORDS[k]}s: this job has {counts[k]} (seedance_http.py)")
     if sum(counts.values()) > SEEDANCE_MAX_FILES:
-        problems.append(f"seedance takes at most {SEEDANCE_MAX_FILES} files in total: this job has "
+        problems.append(f"Seedance takes at most {SEEDANCE_MAX_FILES} files in all: this job has "
                         f"{sum(counts.values())}")
     prompt = pkg.get("prompt")
     inputs = {"prompt_file": rel_to(jdir, fp.abs_path(L, prompt["path"])) if prompt else "prompt.txt",
@@ -439,10 +443,10 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
     h3 = job.get("h3")
     cont = pkg["continuity"]
     if h3 is None:
-        problems.append(f"this job has no H3 settings: {setp} --continuity chain")
+        problems.append(f"this job is not set up as a chain yet ({setp} --continuity chain)")
         return
     for e in refs:
-        problems.append(f"a chained job sends only its segments' panels: {e['id']} ({e['role']}) is not sent; remove it "
+        problems.append(f"a chained take sends only its segments' panels: {e['id']} would not be sent, remove it "
                         f"(fp job {L.cli} {sid} ref {jid} remove {e['id']})")
     def given(key, default):
         return default if h3.get(key) is None else h3[key]
@@ -459,10 +463,10 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
         problems.append(f"a chain's width and height are multiples of 32, at least {LT_MIN_SIDE}: this job has {w}x{h} "
                         f"({setp} --h3-size WxH)")
     if not (isinstance(frames, int) and not isinstance(frames, bool) and frames % 17 == 5 and frames > 2 * LT_CARRY):
-        problems.append(f"frames per segment are 17k+5 and more than {2 * LT_CARRY} (209 is the proven length): this "
-                        f"job has {frames} ({setp} --frames-per-segment 209)")
+        problems.append(f"a segment is 209 frames, the proven length, or another count of 17k+5 above {2 * LT_CARRY}: "
+                        f"this job has {frames} ({setp} --frames-per-segment 209)")
     if not (isinstance(steps, int) and not isinstance(steps, bool) and steps >= 1):
-        problems.append(f"steps must be a whole number of 1 or more: this job has {steps} ({setp} --steps 20)")
+        problems.append(f"the steps are a whole number of 1 or more: this job has {steps} ({setp} --steps 20)")
 
     library = {e.get("id"): e for e in (L.data.get("library") or []) if isinstance(e, dict)}
     seg_out, panels = [], []
@@ -495,9 +499,9 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
         if kind == "image" and size is None:
             problems.append(f"segment {k}'s panel {rid} is not a PNG or JPEG whose size can be read: save it as PNG")
         elif size and ok_size and abs((size[0] / size[1]) / (w / h) - 1) > ASPECT_TOL:
-            problems.append(f"segment {k}'s panel {rid} is {size[0]}x{size[1]} and the canvas {w}x{h}: more than 1 % "
-                            f"apart, so the panel would be cropped; crop the panel to the canvas aspect or "
-                            f"{setp} --h3-size WxH")
+            problems.append(f"segment {k}'s panel {rid} is {size[0]}x{size[1]} and the take {w}x{h}: the "
+                            f"panel would be cropped. Crop it to the take's shape yourself, or change "
+                            f"the take's size ({setp} --h3-size WxH)")
 
     text, blocks = "", {}
     if pkg.get("prompt") and pkg["prompt"].get("sha1"):
@@ -552,6 +556,7 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
 def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
     jid, sid = job["id"], sc["id"]
     setp = f"fp job {L.cli} {sid} set {jid}"
+    ways = "it works " + ", ".join(list(H3_MODES.values())[:-1]) + " or " + list(H3_MODES.values())[-1]
     h3 = job.get("h3")
     motion = (sc.get("motion") or {}).get("mode") or "none"
     cont = ((h3 or {}).get("continuity") or motion)
@@ -559,31 +564,29 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     pkg["continuity"] = {"mode": cont, "context_from": ctx_from, "segments": (h3 or {}).get("segments"),
                          "built": cont == "none"}
     if ctx_from and not find_take_ref(L.data, ctx_from):
-        problems.append(f"context_from names a take that does not exist: {ctx_from} ({setp} --context-from JID/N)")
+        problems.append(f"the take this job carries on from does not exist: {ctx_from} ({setp} --context-from JID/N)")
     if cont == "context":
-        problems.append("continuity context is not built: scripts/h3_studio.py video takes stills only (--first, "
-                        "--last, --anchor), not the frames of a previous take. To hold continuity across more than one "
-                        f"job, make it one chained job ({setp} --continuity chain); for a still carry, add the previous "
-                        "take's last frame to the library and give it role first")
+        problems.append(f"carrying on from an earlier take's frames is not built: H3 takes stills only ({H3_STUDIO}). For "
+                        f"one long take, make it one chained job ({setp} --continuity chain); to carry on from a still, "
+                        "add the earlier take's last frame to the library and use it as the first picture")
     elif cont == "chain":
         compile_chain(L, sc, job, pkg, refs, problems)
         return
     elif cont != "none":
-        problems.append(f"continuity {cont!r} is not one of none, context, chain ({setp} --continuity none)")
+        problems.append(f"the continuity {cont!r} is not known: it is none, context or chain ({setp} --continuity none)")
 
     for e in refs:
         if e["role"] == "guide":
-            problems.append(f"{H3_STUDIO} has no guide video input: {e['id']} (guide) is not sent; a guided local run "
-                            f"is {GEIRU}")
+            problems.append(f"H3 takes no guide video: {e['id']} would not be sent (a guided local run is {GEIRU})")
         elif e["role"] == "voice":
-            problems.append(f"{H3_STUDIO} takes no voice reference: {e['id']} (voice) is not sent; pin one soundtrack "
-                            f"with role music or sound (modes t2v, i2v, fl2v)")
+            problems.append(f"H3 takes no voice reference: {e['id']} would not be sent. It takes one soundtrack, as music "
+                            f"or sound")
         elif e["role"] == "panel":
-            problems.append(f"role panel is for a chained job, where each segment names its panel "
-                            f"(fp job {L.cli} {sid} segment {jid} add --panel {e['id']}); a single job does not "
-                            f"take it: change the role of {e['id']} or remove it")
+            problems.append(f"{e['id']} is a panel, which only a chained take uses, one for each segment "
+                            f"(fp job {L.cli} {sid} segment {jid} add --panel {e['id']}): change what it is used as, or "
+                            f"remove it")
     if h3 is None:
-        problems.append(f"this job has no H3 settings: {setp} --h3-mode t2v|i2v|fl2v|ref2v")
+        problems.append(f"H3 has not been told how to use this job's pictures: {ways} ({setp} --h3-mode {'|'.join(H3_MODES)})")
         return
     mode = h3.get("mode")
     w = h3.get("width") or H3_SIZE[0]
@@ -593,23 +596,23 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     info = {"mode": mode, "width": None, "height": None, "final": final, "steps": H3_STEPS[final], "frames": None,
             "duration_s": d, "args": []}
     pkg["h3"] = info
-    if mode not in H3_MODES:
-        problems.append(f"h3 mode is {mode or 'not set'}: {setp} --h3-mode t2v|i2v|fl2v|ref2v")
+    if mode not in tuple(H3_MODES):
+        problems.append(f"H3 has not been told how to use this job's pictures: {ways}"
+                        f"{f'; {mode} is none of them' if mode else ''} ({setp} --h3-mode {'|'.join(H3_MODES)})")
         return
     try:
         sw, sh = (int(w) // H3_SNAP) * H3_SNAP, (int(h) // H3_SNAP) * H3_SNAP
     except (TypeError, ValueError):
         sw = sh = 0
     if sw < H3_SNAP or sh < H3_SNAP:
-        problems.append(f"h3 size {w}x{h} is under {H3_SNAP} px a side after the /{H3_SNAP} snap ({H3_STUDIO}): "
-                        f"{setp} --h3-size WxH")
+        problems.append(f"the H3 size {w}x{h} is too small: at least {H3_SNAP} px a side ({setp} --h3-size WxH)")
     info["width"], info["height"] = sw, sh
     frames = None
     if not isinstance(d, (int, float)) or d <= 0:
-        problems.append(f"duration is not set: {setp} --duration S")
+        problems.append(f"this job has no length yet ({setp} --duration S)")
     elif d > H3_MAX_SINGLE_S:
-        problems.append(f"duration {num_text(d)} s is over one H3 job ({H3_MAX_SINGLE_S} s, {H3_STUDIO}): shorten it, "
-                        f"split it into jobs, or make it one long take (continuity chain)")
+        problems.append(f"{num_text(d)} s is too long for one H3 take, which is {H3_MAX_SINGLE_S} s at most: shorten it, "
+                        f"split it into jobs, or make it one long take, a chain ({H3_STUDIO})")
     else:
         frames = h3_frames(d)
         info["frames"] = frames
@@ -621,25 +624,27 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     pictures = [e for e in refs if e["role"] in PICTURE_ROLES]
     anchors = by_role.get("anchor", [])
     sound = [e for e in refs if e["role"] in ("music", "sound")]
+    works = f"H3 is set to work {H3_MODES[mode]}"
     if len(firsts) > 1 or len(lasts) > 1:
-        problems.append("an H3 job takes one first and one last picture at most")
+        problems.append("H3 takes one first and one last picture at most")
     if mode == "i2v" and (len(firsts) != 1 or lasts):
-        problems.append("h3 mode i2v needs one first picture and no last picture")
+        problems.append(f"{works}: it needs one first picture and no last picture")
     if mode == "fl2v" and (len(firsts) != 1 or len(lasts) != 1):
-        problems.append("h3 mode fl2v needs a first and a last picture")
+        problems.append(f"{works}: it needs one of each")
     if mode == "t2v" and (firsts or lasts):
-        problems.append("h3 mode t2v takes no first or last picture: use i2v or fl2v, or remove them")
+        problems.append(f"{works}, so the first and last pictures would not be sent: set H3 to work from them, or remove "
+                        f"them")
     if mode == "ref2v":
         if not pictures:
-            problems.append("h3 mode ref2v needs at least one picture with role character, location, look or prop")
+            problems.append(f"{works}: it needs at least one, of a character, a location, a look or a prop")
         if firsts or lasts or anchors or sound:
-            problems.append(f"h3 mode ref2v takes no first, last or anchor picture and no soundtrack ({H3_STUDIO})")
+            problems.append(f"{works}: it then takes no first or last picture, none held at a set time, and no soundtrack "
+                            f"({H3_STUDIO})")
     elif pictures:
-        problems.append(f"h3 mode {mode} does not send pictures with role character, location, look or prop "
-                        f"({', '.join(e['id'] for e in pictures)}): use ref2v, or remove them")
+        problems.append(f"{works}, so its reference pictures would not be sent ({', '.join(e['id'] for e in pictures)}): "
+                        f"set H3 to work from reference pictures, or remove them")
     if len(sound) > 1:
-        problems.append(f"{H3_STUDIO} pins one soundtrack (--audio): {', '.join(e['id'] for e in sound)} are all "
-                        f"sound; keep one")
+        problems.append(f"H3 takes one soundtrack: {' and '.join(e['id'] for e in sound)} are all sound, keep one")
 
     args = ["--prompt-file", str(fp.abs_path(L, pkg["prompt"]["path"])) if pkg.get("prompt") else "",
             "--duration", num_text(d) if isinstance(d, (int, float)) else "", "--width", str(sw), "--height", str(sh)]
@@ -653,22 +658,22 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             args += ["--first", str(firsts[0]["file"])]
             size = png_size(firsts[0]["file"])
             if size and sw and sh and abs(size[0] / size[1] - sw / sh) > ASPECT_TOL * (sw / sh):
-                problems.append(f"the first picture {firsts[0]['id']} is {size[0]}x{size[1]} and the canvas {sw}x{sh}: "
-                                f"H3 stretches the first frame to the canvas (_shared/models/h3/modes-anchors.md); "
-                                f"{setp} --h3-size to the picture's aspect, or crop the picture")
+                problems.append(f"the first picture {firsts[0]['id']} is {size[0]}x{size[1]} and the take {sw}x{sh}: "
+                                f"H3 would stretch the picture (_shared/models/h3/modes-anchors.md). Give the take the "
+                                f"picture's shape, or crop the picture ({setp} --h3-size WxH)")
         if lasts and mode == "fl2v":
             lasts[0]["label"] = "last"
             args += ["--last", str(lasts[0]["file"])]
         for e in anchors:
             if e.get("at_s") is None:
-                problems.append(f"anchor {e['id']} needs a time: fp job {L.cli} {sid} ref {jid} add {e['id']} "
-                                f"--role anchor --at SEC")
+                problems.append(f"{e['id']} is held at a set time, and no time is set "
+                                f"(fp job {L.cli} {sid} ref {jid} add {e['id']} --role anchor --at SEC)")
                 continue
             frame = round(float(e["at_s"]) * H3_FPS)
             e["label"] = f"anchor@f{frame}"
             if frames is not None and not 0 <= frame < frames:
-                problems.append(f"anchor {e['id']} at {num_text(e['at_s'])} s is frame {frame}, outside the clip's "
-                                f"0..{frames - 1} ({H3_STUDIO})")
+                problems.append(f"{e['id']} is held at {num_text(e['at_s'])} s, past the end of the take "
+                                f"(frame {frame} of 0..{frames - 1}, {H3_STUDIO})")
             args += ["--anchor", f"{e['file']}@{frame}"]
         if sound:
             sound[0]["label"] = "soundtrack"
@@ -680,28 +685,26 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
 
 
 # --------------------------------------------------------------------------- the adapters
-def hand_problems(L, hand: dict) -> list[str]:
+def hand_problems(L, job: dict, hand: dict) -> list[str]:
     """What a paid run refuses in a hand-written job.json; its length is compile_seedance's to say."""
+    where = f"jobs/{job['id']}/job.json"
     if not hand["reads"]:
-        return ["job.json is hand-written and does not read: what it would send cannot be told"]
+        return [f"{where} was written by hand and does not read, so what a take would send cannot be told"]
     out, count, routes = [], {k: sum(kind == k for kind, _ in hand["files"]) for k in SEEDANCE_MAX}, list(fp.take_log().LOG_ROUTE)
     if hand["route"] not in routes:
-        out.append(f"the hand-written job.json names {'the route ' + str(hand['route']) if hand['route'] else 'no route'}: "
-                   f"the desk runs Seedance over {' or '.join(routes)}")
+        out.append(f"{where} names {'the route ' + str(hand['route']) if hand['route'] else 'no route'}: Seedance runs over "
+                   f"{' or '.join(routes)}")
     if not count["image"]:
-        out.append("the hand-written job.json sends no picture: the runner needs at least one")
-    out += [f"seedance takes at most {mx} {k} references: the hand-written job.json has {count[k]}"
+        out.append(f"{where} names no picture: Seedance needs at least one")
+    out += [f"Seedance takes at most {mx} {FILE_WORDS[k]}s: {where} names {count[k]}"
             for k, mx in SEEDANCE_MAX.items() if count[k] > mx]
     if len(hand["files"]) > SEEDANCE_MAX_FILES:
-        out.append(f"seedance takes at most {SEEDANCE_MAX_FILES} files in total: the hand-written job.json has "
-                   f"{len(hand['files'])}")
-    return out + [f"the hand-written job.json sends {fp.store_path(L, f)}, which is missing on disk"
-                  for _, f in hand["files"] if not f.is_file()]
+        out.append(f"Seedance takes at most {SEEDANCE_MAX_FILES} files in all: {where} names {len(hand['files'])}")
+    return out + [f"{fp.store_path(L, f)} is missing on disk, and {where} sends it" for _, f in hand["files"] if not f.is_file()]
 
 
 def hand_asks(hand: dict) -> str:
-    return ", ".join(x for x in (f"{num_text(hand['seconds'])} s" if hand["seconds"] is not None else "no length",
-                                 str(hand["res"]), f"route {hand['route']}" if hand["route"] else "") if x)
+    return ", ".join((f"{num_text(hand['seconds'])} s" if hand["seconds"] is not None else "no length", str(hand["res"])))
 
 
 def guide_of(job: dict) -> str | None:
@@ -714,9 +717,9 @@ def seedance_leaves(L, job: dict, hand: dict | None) -> list[str]:
         out.append(f"the chain: its {len(h3['segments'])} segments with their panels")
     if h3.get("width") and h3.get("height"):
         makes = str(hand["res"]) if hand else f"{SEEDANCE_RESOLUTION}, {SEEDANCE_ASPECT}"
-        out.append(f"the size {h3['width']}x{h3['height']}: it makes {makes}")
+        out.append(f"the size {h3['width']}x{h3['height']}: Seedance makes {makes}")
     if guide and hand and hand["reads"] and fp.abs_path(L, guide).resolve() not in [f for _, f in hand["files"]]:
-        out.append(f"the guide video {guide}: the hand-written job.json does not list it")
+        out.append(f"the guide video {guide}: jobs/{job['id']}/job.json, written by hand, does not name it")
     return out
 
 
@@ -728,10 +731,9 @@ def h3_leaves(L, job: dict, hand: dict | None) -> list[str]:
     library = {e.get("id"): e for e in L.data.get("library") or []}
     own = [guide, *((library.get(r.get("ref")) or {}).get("path") for r in job.get("refs") or [])]
     said = {fp.abs_path(L, x).resolve() for x in own if x}
-    words = {"image": "picture", "video": "video", "audio": "sound"}
-    return out + [f"the hand-written job.json ({hand_asks(hand)}): H3 is sent the job's own length and references, and that "
-                  f"file's stay behind"] + [f"the {words[k]} {fp.store_path(L, f)}, from job.json"
-                                            for k, f in dict.fromkeys(hand["files"]) if f not in said]
+    return out + [f"what the job.json written by hand asks for ({hand_asks(hand)}): H3 works from the job's own length "
+                  f"and references"] + [f"the {FILE_WORDS[k]} {fp.store_path(L, f)}, which only that file names"
+                                        for k, f in dict.fromkeys(hand["files"]) if f not in said]
 
 
 # target -> (compile: the job into this model's package, with what the model refuses as problems;
@@ -823,8 +825,8 @@ def compile(L, sc: dict, job: dict) -> tuple[dict, list[str]]:  # noqa: A001 (th
            "target": target, "grade": job.get("grade") or "final", "duration_s": d, "prompt": None, "refs": [],
            "guide": None, "audio": [], "h3": None, "continuity": None, "compiled": fp.now(), "problems": problems}
     if target not in TARGETS:
-        problems.append(f"this job has no target{'' if target is None else f' it can run on ({target})'}: "
-                        f"fp job {L.cli} {sc['id']} set {job['id']} --target {'|'.join(TARGETS)}")
+        problems.append(f"this job is aimed at {'no model' if target is None else f'{target}, which is not a model here'} "
+                        f"(fp job {L.cli} {sc['id']} set {job['id']} --target {'|'.join(TARGETS)})")
         return pkg, problems
     pkg["prompt"] = prompt_part(L, sc, job, problems)
     refs = ref_entries(L, job, problems)
@@ -847,12 +849,9 @@ def aim(sc: dict, job: dict, target: str) -> tuple[dict, dict]:
 
 
 def plain(L, sentence: str) -> str:
-    """A problem in the director's words: without the fp command that fixes it (the job's form has the fields) and the
-    file a limit is from (the capability table names it)."""
-    names = r" ?\([\w/-]+\.(?:py|md)\)|, [\w/-]+\.py(?=\))|(?<=\()[\w/-]+\.md; "
-    s = re.sub(names, "", sentence.replace(f" {L.cli} ", " @ ")).replace(H3_STUDIO, "H3")
-    cmd = r"fp (?:job|art|ref|package) @[^()]*"
-    return re.sub(rf"(?:[:;,]| or)?\s*{cmd}.*$", "", re.sub(rf"\s*\({cmd}\)", "", s), flags=re.S).strip()
+    """A problem without what only the terminal needs: the brackets that hold the fp command or a tool's file."""
+    s = re.sub(r"\s*\((?:fp |[^()]*\.(?:py|md)\b)[^()]*\)", "", sentence.replace(f" {L.cli} ", " @ ")).strip()
+    return s[:1].upper() + s[1:] if re.match(r"[a-z]+ ", s) else s  # an id or a path that begins it stays as it is
 
 
 def money_said(L, job: dict, label: str, usd: float | None) -> list[str]:
@@ -879,32 +878,33 @@ def money_said(L, job: dict, label: str, usd: float | None) -> list[str]:
     return out
 
 
-def count_said(own: int, shared: int, prompt: int) -> str:
-    """Every problem of a job on one model, counted in one sentence."""
-    n = own + shared + prompt
+def count_said(n: int, shared: int) -> str:
+    """How many problems the job has on one model, in a sentence."""
     if not n:
         return "No problem found in this job for it."
-    parts = [f"{own} of its own" if own else "", f"{shared} on {'both models' if len(TARGETS) == 2 else 'every model'}" if shared
-             else "", f"{prompt} prompt rule{'s' if prompt > 1 else ''} that refuse{'' if prompt > 1 else 's'} a paid take"
-             if prompt else ""]
-    return f"{n} problem{'s' if n > 1 else ''}: {', '.join(x for x in parts if x)}."
+    both = "both models" if len(TARGETS) == 2 else "every model"
+    alike = "" if not shared else f", on {both}" if shared == n else f", {shared} of them on {both}"
+    return f"{n} problem{'s' if n > 1 else ''}{alike}."
+
+
+def prompt_refusals(check: dict | None) -> list[str]:
+    """The prompt's broken rules a paid take is refused for, one sentence each."""
+    return [f"prompt {check['v']} would be refused for a paid take: {r['hits'][0]['says']}, line {r['hits'][0]['line']}"
+            for r in (check or {}).get("rows") or [] if r["gate"] and r["state"] == "broken"]
 
 
 def fits(L, sc: dict, job: dict, package: dict | None = None) -> list[dict]:
     """The one job against every model of TARGETS, nothing written: {target, label, kind, now: the job is aimed at it,
-    set: the fields that aim it there (None when now), cannot: what this model refuses, shared: what every model refuses
-    alike (the same list on each), leaves: what it is not sent, usd: a paid take's price (None: no price from here),
-    prompt: {v, broken, refused: broken rules a paid take is refused for} or None, problems: how many in all, said: that
-    count in a sentence, note: a hand-written job.json is what runs, money: what is over its cap or budget, asks_again: a
-    final's prompt approval is asked for again, lifts_waiver: the director's "as it stands" waiver ends, wait: why the job
-    cannot be aimed now, can: the model's capabilities}. package: the job's compile, when the caller has it: the files it
-    read are not read again."""
+    set: the fields that aim it there (None when now), cannot: what stands against a take on this model alone, shared: what
+    stands against one on every model alike (the same list on each), problems: both, in the order the page lists them, said:
+    their count in a sentence, leaves: what it is not sent, usd: a paid take's price (None: no price from here), prompt:
+    {v, broken} or None, note: a hand-written job.json is what runs, money: what is over its cap or budget, wait: why the
+    job cannot be aimed now, uses: how H3 will use the job's pictures, when the aim is what sets it, can: the model's
+    capabilities}. package: the job's compile, when the caller has it: the files it read are not read again."""
     L = copy.copy(L)
     L.hashed = {fp.abs_path(L, x["path"]): x["sha1"] for x in package_files(package or {}) if x.get("path") and x.get("sha1")}
-    cur, out, slot, hand = job_target(job), [], job.get("prompt") or {}, hand_file(L, job)
-    prompt = fp.current(slot) if isinstance(slot.get("versions"), list) else None
-    asks = fp.job_grade(job) == "final" and (prompt or {}).get("verdict") == "approved"
-    try:  # both are said only of an aim that changes the model fp knows the job by, as the command counts it
+    cur, out, hand = job_target(job), [], hand_file(L, job)
+    try:  # said only of an aim that changes the model fp knows the job by, as the command counts it
         fp.check_aim(L, job["id"])
         wait = None
     except fp.UserError as e:
@@ -920,20 +920,19 @@ def fits(L, sc: dict, job: dict, package: dict | None = None) -> list[dict]:
         spec = (pkg.get("job_json") or {}).get("spec") or {}
         usd = file["usd"] if file else spec["price"]["usd"] if spec.get("price") and d in SEEDANCE_DURATIONS else None
         out.append({"target": t, "label": row["label"], "kind": row["kind"], "now": t == cur, "set": change,
-                    "cannot": problems + (hand_problems(L, file) if file else []), "leaves": ADAPTERS[t][1](L, job, hand),
-                    "usd": usd, "prompt": check and {"v": check["v"], "broken": check["broken"], "refused": sum(
-                        r["gate"] and r["state"] == "broken" for r in check["rows"])},
-                    "note": f"job.json is hand-written: what is sent and its price are that file's ({hand_asks(file)})."
+                    "cannot": problems + (hand_problems(L, job, file) if file else []) + prompt_refusals(check),
+                    "leaves": ADAPTERS[t][1](L, job, hand), "usd": usd,
+                    "prompt": check and {"v": check["v"], "broken": check["broken"]},
+                    "note": f"This job's job.json was written by hand: a take sends what that file says ({hand_asks(file)})."
                     if file and file["reads"] else None,
                     "money": money_said(L, job, row["label"].split(" (")[0], usd) if row["kind"] == "paid" else [],
-                    "asks_again": bool(change) and asks, "lifts_waiver": moves and bool(job.get("waiver")),
-                    "wait": wait if moves else None, "can": row["can"]})
+                    "wait": wait if moves else None, "uses": H3_MODES.get((change or {}).get("h3_mode")), "can": row["can"]})
     alike = [p for p in out[0]["cannot"] if all(p in m["cannot"] for m in out)]
     for m in out:
         m["cannot"] = [plain(L, p) for p in m["cannot"] if p not in alike]
         m["shared"] = [plain(L, p) for p in alike]
-        counts = len(m["cannot"]), len(alike), (m["prompt"] or {}).get("refused") or 0
-        m["problems"], m["said"] = sum(counts), count_said(*counts)
+        m["problems"] = m["shared"] + m["cannot"]
+        m["said"] = count_said(len(m["problems"]), len(alike))
     return out
 
 
@@ -954,10 +953,7 @@ def fits_lines(models: list[dict]) -> list[str]:
         out += [f"  {m['said']}"] + [f"  {x}" for x in (m["note"], *m["money"], m["wait"]) if x]
         out += [f"  cannot: {p}" for p in m["cannot"]] + [f"  not sent: {x}" for x in m["leaves"]]
         if m["prompt"] and m["prompt"]["broken"]:
-            out.append(f"  prompt {m['prompt']['v']}: {m['prompt']['broken']} rules broken for this model"
-                       + (f", {m['prompt']['refused']} of them refuse a paid take" if m["prompt"]["refused"] else ""))
-        out += ["  aiming it there asks for the prompt's approval again"] if m["asks_again"] else []
-        out += ["  aiming it there lifts the director's \"as it stands\" waiver"] if m["lifts_waiver"] else []
+            out.append(f"  prompt {m['prompt']['v']}: {m['prompt']['broken']} rules broken for this model")
         out += [f"  {c['what'].lower()}: {c['says']}" for c in m["can"]]
     return out
 

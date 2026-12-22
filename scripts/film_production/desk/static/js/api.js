@@ -86,6 +86,7 @@ export const api = {
   // the phone's own page (phone.js), answered by its own listener only
   phonePair: (code) => request("POST", "/api/phone/pair", { code }),
   phoneTakes: () => request("GET", "/api/phone/takes"),
+  phoneUndo: (id) => request("POST", "/api/phone/undo", { id }),
   createProject: (body) => request("POST", "/api/projects", body),
   /** Every archive: {folder, archives: [{file, world, title, saved, files, bytes, left_out, error}]}. */
   allBackups: () => request("GET", "/api/backups"),

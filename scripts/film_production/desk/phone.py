@@ -11,10 +11,12 @@ gives a phone nothing before it is paired with the code the desk shows.
   GET  /take/<world>/<job>/<n>?seen=       the clip of a take that waits; no path ever comes from the phone
   POST /api/projects/<p>/takes/verdict     {job, take, verdict, note?, symptoms?, seen}
   POST /api/projects/<p>/takes/note        {job, take, text, t?, seen}
+  POST /api/phone/undo                     {id}: takes back a verdict this same phone gave, for UNDO_S after it
 
 Anything else is 404: no run, spend, form, conversation or other file is named here, so none can be reached. `seen` is
 the mark of the file the phone was shown: a take ruled or replaced meanwhile refuses the verdict. Verdicts and notes go
-through the desk's own take_verdict and take_note, and the world's history names the phone. A phone's key works from the
+through the desk's own take_verdict and take_note, and the world's history names the phone. A verdict answers a random id
+to undo it with; which change that is stays here, so no other change can be named from a phone. A phone's key works from the
 address it paired from only. Codes and phones live in memory only: turning it off, or closing the
 desk, forgets them. What passes is plain http, under the Wi-Fi's own encryption.
 """
@@ -46,6 +48,7 @@ CODE_S = 600  # a code is open this long, for one phone
 CODE_TRIES = 5  # wrong tries, from any phone, before it closes
 MAX_BODY = 64 * 1024
 READ_OFF = 4 * MAX_BODY  # of a refused body, read and thrown away: closed on unread bytes, Windows may drop the answer
+UNDO_S = 300  # a verdict can be undone from its phone this long
 MAX_EACH = 12  # connections from one device: a browser opens six
 MAX_STRANGERS = 20  # and from all devices that are not paired: a paired phone's own are always free for it
 GONE_S = 30  # the address, or its gateway, missing this long: the PC left the network
@@ -58,6 +61,7 @@ PAGE_FILES = ("/static/css/base.css", "/static/css/review.css", "/static/css/pho
 WRONG = "That code is not right, or it is no longer open. The PC can show a new one."
 UNPAIRED = "This phone is not paired. Enter the code the PC shows."
 TURN_ON_DESK = "Claude is working in a conversation on the desk, so a verdict has to wait. Try again when it has ended."
+TOO_LATE = "This verdict can no longer be undone from here. Change it at the desk."
 NOT_WAITING = "This take no longer waits as it was shown here: it was ruled, removed or replaced. Nothing was saved."
 
 
@@ -158,6 +162,7 @@ class Door:
         self.code: dict | None = None  # {code, until, wrong}
         # id -> {key: the cookie's hash, name, ip: where it paired from, paired, last, other: {address, at} that tried its key}
         self.phones: dict[str, dict] = {}
+        self.undos: dict[str, dict] = {}  # id -> {phone: its name, world, change, until}
         self.said = ""  # why it, or its code, closed by itself
         self.beat = self.look_at = 0.0
         self.missing: float | None = None
@@ -241,6 +246,7 @@ class Door:
                 return
             self.server, self.code, self.said = None, None, why
             self.phones.clear()
+            self.undos.clear()
         now.shutdown()
         now.server_close()
         now.cut()
@@ -255,6 +261,7 @@ class Door:
     def remove(self, phone_id) -> None:
         with self.lock:
             gone = self.phones.pop(phone_id, None) if isinstance(phone_id, str) else None
+            self.undos = {k: u for k, u in self.undos.items() if not gone or u["phone"] != gone["name"]}
             server = self.server
         if gone and server:
             server.cut(phone_id)
@@ -411,16 +418,56 @@ class Door:
         everything else."""
         def still():
             paired()
-            try:
-                self.app.refuse_during_turn()
-            except Exception as exc:  # the desk's sentence offers its Stop, which a phone does not have
-                raise RunError(409, TURN_ON_DESK) from exc
+            self.no_turn()
             self.shown(world, body.get("job"), body.get("take"), body.get("seen"))
 
         still()
-        res = self.app.take_verdict(world, {k: body.get(k) for k in ("job", "take", "verdict", "note", "symptoms")}, still,
-                                    paired())
-        return {k: res[k] for k in ("ok", "notices", "route", "same_failure")}
+        name = paired()
+        res = self.app.take_verdict(world, {k: body.get(k) for k in ("job", "take", "verdict", "note", "symptoms")}, still, name)
+        return {**{k: res[k] for k in ("ok", "notices", "route", "same_failure")}, "undo": self.can_undo(name, world, res["change"])}
+
+    def no_turn(self) -> None:
+        try:
+            self.app.refuse_during_turn()
+        except Exception as exc:  # the desk's sentence offers its Stop, which a phone does not have
+            raise RunError(409, TURN_ON_DESK) from exc
+
+    def can_undo(self, name: str, world: str, change: int | None) -> dict | None:
+        now, key = time.monotonic(), secrets.token_urlsafe(16)
+        with self.lock:
+            self.undos = {k: u for k, u in self.undos.items() if u["until"] > now}
+            if change is None or name not in {p["name"] for p in self.phones.values()}:  # removed while it was saved
+                return None
+            self.undos[key] = {"phone": name, "world": world, "change": change, "until": now + UNDO_S}
+        return {"id": key, "seconds": UNDO_S}
+
+    def undo(self, body: dict, paired) -> dict:
+        """Put back what one verdict of this phone changed: the take waits again. The history keeps both."""
+        key = body.get("id")
+
+        def mine() -> dict:
+            name = paired()
+            with self.lock:
+                u = self.undos.get(key) if isinstance(key, str) else None
+            if u is None or u["phone"] != name or u["until"] <= time.monotonic():
+                raise RunError(409, TOO_LATE)
+            return u
+
+        def still():
+            mine()
+            self.no_turn()
+
+        u = mine()
+        base = self.app.proj_dir(u["world"]).resolve()
+        try:
+            self.app.write(u["world"], "fp.py", ["revert", str(base), str(u["change"])], still, u["phone"])
+        except Exception as exc:
+            if getattr(exc, "code", None) == 400:  # fp's own: the take was changed again since
+                raise RunError(409, TOO_LATE) from exc
+            raise
+        with self.lock:
+            self.undos.pop(key, None)
+        return {"ok": True}
 
     def note(self, world: str, body: dict, paired) -> dict:
         def still():
@@ -504,6 +551,9 @@ def make_handler(door: Door, desk_handler: type) -> type:
                 key = door.pair(self._body().get("code"), self.headers.get("User-Agent", ""), self.client_address[0])
                 return self._send(200, b'{"ok": true}', "application/json; charset=utf-8",
                                   {"Set-Cookie": f"{COOKIE}={key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800"})
+            if url.path == "/api/phone/undo":
+                self._paired()
+                return self._json(200, door.undo(self._body(), self._paired))
             m = re.fullmatch(r"/api/projects/([A-Za-z0-9_.-]+)/takes/(verdict|note)", url.path)
             if not m:
                 raise RunError(404, "not found")

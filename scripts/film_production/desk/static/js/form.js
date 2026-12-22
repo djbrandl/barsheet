@@ -158,21 +158,22 @@ export function threadOf(key) {
 }
 
 // ----------------------------------------------------------------------------- after a save
-/** The tool's lines and "What no longer agrees" (item, text, cause), each row linking to its item. */
+/** What was saved, as the server words it (`said`), and "What no longer agrees", each row linking to its item. */
 export function resultView(project, res, model) {
-  const lines = Array.isArray(res && res.lines) ? res.lines.filter((x) => typeof x === "string" && x.trim()) : [];
+  const said = (res && res.said) || {};
+  const notes = Array.isArray(said.notes) ? said.notes : [];
   const affected = Array.isArray(res && res.affected) ? res.affected.filter((x) => x && typeof x === "object") : null;
-  const fields = Array.isArray(res && res.change && res.change.fields) ? res.change.fields.filter((f) => f && f.field) : [];
+  const fields = Array.isArray(said.fields) ? said.fields : [];
   return h("div", { class: "fm-result", attrs: { role: "status" } },
     // what was saved, and its new value: the before struck, the after in full ink
     fields.length
       ? h("div", { class: "fm-saved" }, h("div", { class: "fm-sub" }, "Saved"),
           h("ul", { class: "fm-savedlist" }, fields.map((f) => h("li", {},
-            h("span", { class: "mono small muted" }, f.field), " ",
+            h("span", { class: "small muted" }, f.label), " ",
             f.before ? [h("del", { class: "faint" }, f.before), h("span", { class: "faint", attrs: { "aria-label": "becomes" } }, " \u2192 ")] : null,
-            h("span", {}, f.after === "" || f.after === null || f.after === undefined ? "(empty)" : f.after)))))
+            h("span", {}, f.after || "cleared")))))
       : res && res.ok ? h("div", { class: "fm-sub" }, "Saved") : null,
-    lines.length ? h("div", { class: "fm-lines" }, lines.map((l) => h("div", { class: "fm-line mono small" }, l))) : null,
+    notes.length ? h("div", { class: "fm-lines" }, notes.map((l) => h("div", { class: "fm-line small" }, l))) : null,
     affected === null
       ? h("div", { class: "small faint" }, "The list of what no longer agrees could not be read after this save.")
       : affectedList(project, affected, model, "What no longer agrees"));
@@ -213,15 +214,16 @@ export function affectedList(project, affected, model, title, onRamify, { rowLab
 
 /**
  * Run one op: the ramify wish goes with it, the result is shown in `host`. Resolves the answer, or null on a
- * refusal (its sentence shown in `host`, or beside the field `place(message)` returns).
+ * refusal (its sentence shown in `host`, or beside the field `place(message)` returns). says(res): what `host` shows in
+ * place of the fields that changed, for a press that says it better itself.
  */
-export async function runOp(project, body, { host, ramify, model, place } = {}) {
+export async function runOp(project, body, { host, ramify, model, place, says } = {}) {
   const send = { ...body };
   if (ramify && ramify.checked()) send.ramify = true;
   if (host) clear(host);
   try {
     const res = await api.set(project, send);
-    if (host) add(host, resultView(project, res, model));
+    if (host) add(host, says ? h("div", { class: "fm-result", attrs: { role: "status" } }, says(res)) : resultView(project, res, model));
     if (res && res.change && res.change.ramify) {
       // the box was ticked: Claude reviews the change in the changed item's discussion
       const said = ramifyStarter ? ramifyStarter(res.change) : "The review could not be started from here.";

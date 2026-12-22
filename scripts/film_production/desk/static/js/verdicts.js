@@ -50,7 +50,7 @@ export async function ruleVersion(project, { scope, kind, v }, verdict, what) {
 export async function approveTake(project, jobId, n, where = "", extra = {}) {
   const yes = await confirmDialog({
     title: `Approve take ${n}`,
-    text: `Approve take ${n} of ${jobId}${where}? The ledger keeps the verdict.`,
+    text: `Approve take ${n} of ${jobId}${where}?`,
     confirmLabel: "Approve",
     kind: "approve",
   });
@@ -59,8 +59,8 @@ export async function approveTake(project, jobId, n, where = "", extra = {}) {
 }
 
 /**
- * Reject a take: the note (needed) and its symptoms, one or more, from fp's table. The server keeps both with the
- * verdict; afterwards the take shows where each symptom sends the work. Resolves the server's answer, or null.
+ * Reject a take: a note and its symptoms from fp's table, both only when given. The server keeps them with the verdict;
+ * afterwards the take shows where each symptom sends the work. Resolves the server's answer, or null.
  */
 export function rejectTake(project, jobId, n, symptomTable, where = "", extra = {}) {
   const note = h("textarea", { class: "textarea", rows: 3 });
@@ -76,16 +76,12 @@ export function rejectTake(project, jobId, n, symptomTable, where = "", extra = 
     if (busy) return;
     clear(problem);
     const text = note.value.trim();
-    if (!text) {
-      problem.textContent = "Say why the take is rejected.";
-      note.focus();
-      return;
-    }
     const symptoms = boxes.filter((b) => b.checked).map((b) => b.value);
     busy = true;
     let res;
     try {
-      const body = { ...extra, job: jobId, take: n, verdict: "reject", note: text };
+      const body = { ...extra, job: jobId, take: n, verdict: "reject" };
+      if (text) body.note = text;
       if (symptoms.length) body.symptoms = symptoms;
       res = await api.takeVerdict(project, body);
     } catch (e) {
@@ -110,9 +106,8 @@ export function rejectTake(project, jobId, n, symptomTable, where = "", extra = 
       if (!busy) done(null);
     },
     body: [
-      h("p", { class: "muted" }, "The ledger keeps the verdict, your note and the symptoms. Each symptom names where the work goes back to."),
-      field(`Why is take ${n} rejected? (needed)`, note),
-      h("div", { class: "field" }, h("span", { class: "label" }, "What went wrong: one or more"), list),
+      field(`What is wrong with take ${n}? (optional)`, note),
+      h("div", { class: "field" }, h("span", { class: "label" }, "Tick what went wrong, if it is one of these. Each says where the work goes back to."), list),
       problem,
     ],
     actions: [{ label: "Cancel", kind: "ghost" }, { label: "Reject", kind: "reject", onClick: send }],

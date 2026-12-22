@@ -181,7 +181,7 @@ def test_go_refused_when_the_package_has_problems(env, capsys):
     sc = fp.find_scene(L.data, "s01")
     targets.write_package(L, sc, sc["jobs"][0])
     code, out = run(env, "--go", capsys=capsys)
-    assert code == 3 and "refused: package problem: duration 22 s is over one H3 job" in out and env.calls() == []
+    assert code == 3 and "refused: package problem: 22 s is too long for one H3 take" in out and env.calls() == []
 
 
 def test_go_refused_when_a_file_changed_since_compile(env, capsys):

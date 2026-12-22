@@ -21,7 +21,7 @@ import server
 SAME = {"Sec-Fetch-Site": "same-origin"}
 STATIC = REPO / "scripts/film_production/desk/static"
 NET = ("192.168.1.1", "aa-aa-aa-aa-aa-aa")
-HERE = {"address": "127.0.0.1", "adapter": "This PC only", "offer": True, "home": True, "network": NET}
+HERE = {"address": "127.0.0.1", "adapter": "Wi-Fi", "offer": True, "home": True, "network": NET}
 
 
 class Phone:
@@ -102,7 +102,7 @@ def closed(port) -> bool:
 def test_it_is_off_until_the_directors_press_on_the_desks_own_page(desk):
     status, st, _ = desk.get("/api/phone", headers=SAME)
     assert status == 200 and st == {"on": False, "url": None, "code": None, "phones": [], "said": "",
-                                    "addresses": [{"address": "127.0.0.1", "adapter": "This PC only", "home": True}]}
+                                    "addresses": [{"address": "127.0.0.1", "adapter": "Wi-Fi", "home": True}]}
     assert desk.get("/api/health")[1]["phone"] is False
     for h in ({}, {"Sec-Fetch-Site": "same-site"}, {"Sec-Fetch-Site": "cross-site"}):
         assert desk.get("/api/phone", headers=h)[0] == 403
@@ -526,13 +526,76 @@ def test_a_verdict_from_the_phone_is_the_directors_and_the_take_leaves(paired):
     key = p.get("/api/phone/takes")[1]["symptoms"][0]["key"]
     assert rule(p, t, "reject", symptoms=["nonsense"], note="x")[0] == 400
     status, out, _ = rule(p, t, "reject", note="the hand is wrong", symptoms=[key])
-    assert status == 200 and set(out) == {"ok", "notices", "route", "same_failure"} and out["route"][0]["label"]
+    assert status == 200 and set(out) == {"ok", "notices", "route", "same_failure", "undo"} and out["route"][0]["label"]
     take = desk.ledger()["scenes"][0]["jobs"][0]["takes"][0]
     assert take["verdict"] == "rejected" and take["symptoms"] == [key]
     assert (take["notes"][-1]["text"], take["notes"][-1]["by"]) == ("the hand is wrong", "director")
     assert p.get("/api/phone/takes")[1]["worlds"] == []
     assert p.get(t["url"])[0] == 409
     assert rule(p, t)[:2] == (409, {"error": phone.NOT_WAITING})  # it cannot turn a verdict around
+
+
+def undo(p, key):
+    return p.post("/api/phone/undo", {"id": key})[:2]
+
+
+@pytest.mark.parametrize("verdict, more", [("approve", {}), ("reject", {}), ("reject", {"note": "the hand"})])
+def test_a_verdict_is_undone_from_the_phone_that_gave_it_and_the_take_waits_again(paired, verdict, more):
+    desk, p = paired
+    said = lambda: [desk.ledger()["scenes"][0]["jobs"][0]["takes"][0].get(k) or None for k in ("verdict", "notes", "symptoms")]
+    t, was = p.take(), said()
+    status, out, _ = rule(p, t, verdict, **more)  # a rejection needs no reason
+    assert status == 200 and out["undo"]["seconds"] == phone.UNDO_S
+    assert p.get("/api/phone/takes")[1]["worlds"] == []
+    assert undo(p, out["undo"]["id"]) == (200, {"ok": True})
+    assert said() == was and p.take() == t
+    assert [e.get("phone") for e in desk.ledger()["log"][-2:]] == ["iPhone", "iPhone"]
+    assert undo(p, out["undo"]["id"]) == (409, {"error": phone.TOO_LATE})  # once
+    assert rule(p, t, verdict)[0] == 200
+
+
+def test_only_the_phones_own_verdict_can_be_undone_and_only_for_a_while(paired):
+    desk, p = paired
+    q = Phone(desk)
+    assert q.pair(press(desk, "code")[1]["code"]["code"])[0] == 200
+    key = rule(p, p.take())[1]["undo"]["id"]
+    late = (409, {"error": phone.TOO_LATE})
+    log = len(desk.ledger()["log"])
+    for given in (None, "", 1, [key], str(log), "x" * 5000):  # never a change by its number
+        assert undo(p, given) == late
+    assert undo(q, key) == late and undo(Phone(desk), key)[0] == 401
+    assert p.post("/api/phone/undo", {"id": key}, headers={"Origin": "http://192.168.1.7:8807"})[0] == 403
+    desk.app.runs["alpha"] = object()
+    try:
+        assert undo(p, key) == (409, {"error": phone.TURN_ON_DESK})
+    finally:
+        desk.app.runs.clear()
+    desk.app.phone.undos[key]["until"] = time.monotonic()
+    assert undo(p, key) == late and len(desk.ledger()["log"]) == log
+
+
+def test_a_take_ruled_at_the_desk_since_is_not_undone_from_the_phone(paired):
+    desk, p = paired
+    key = rule(p, p.take())[1]["undo"]["id"]
+    assert desk.post("/api/projects/alpha/takes/verdict", {"job": "j_a", "take": 1, "verdict": "reject"})[0] == 200
+    assert undo(p, key) == (409, {"error": phone.TOO_LATE})
+    assert desk.ledger()["scenes"][0]["jobs"][0]["takes"][0]["verdict"] == "rejected"
+
+
+def test_a_removed_phones_undo_goes_with_it(paired):
+    desk, p = paired
+    door = desk.app.phone
+    rule(p, p.take())
+    assert len(door.undos) == 1
+    door.remove("nobody")
+    assert len(door.undos) == 1
+    door.remove(next(iter(door.phones)))
+    assert door.undos == {}
+    q = Phone(desk)
+    assert q.pair(press(desk, "code")[1]["code"]["code"])[0] == 200  # it takes the same name
+    door.can_undo("iPhone", "alpha", 1)
+    door.off()
+    assert door.undos == {}
 
 
 def test_a_take_ruled_or_replaced_meanwhile_is_not_ruled_again(paired):
@@ -662,6 +725,25 @@ def held(desk, act, call):
         act()
     t.join(30)
     return got
+
+
+@pytest.mark.parametrize("what", ["remove", "off", "turn"])
+def test_what_changes_while_an_undo_waits_its_turn_still_refuses_it(paired, what):
+    desk, p = paired
+    key = rule(p, p.take())[1]["undo"]["id"]
+    before, door = desk.ledger(), desk.app.phone
+    act = {"remove": lambda: door.remove(next(iter(door.phones))), "off": door.off, "turn": lambda: desk.app.runs.update(alpha=object())}[what]
+
+    def call():
+        try:
+            return undo(p, key)[0]
+        except (OSError, http.client.HTTPException):  # its connection was cut
+            return 0
+    try:
+        assert held(desk, act, call)[0] in (0, 401, 409)
+    finally:
+        desk.app.runs.clear()
+    assert desk.ledger() == before
 
 
 @pytest.mark.parametrize("what", ["remove", "off", "turn", "replaced"])

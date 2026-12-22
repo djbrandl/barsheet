@@ -14,6 +14,8 @@
 .phone input[type="checkbox"] { width: 20px; height: 20px; }
 #phone > div > [role="status"]:not(:empty) { margin: 12px 0; }
 #phone .ph-trouble { position: sticky; top: 8px; z-index: 5; }
+/* what was just ruled, with Undo: in reach wherever the list stands */
+#phone .ph-said { position: sticky; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 5; display: flex; flex-direction: column; gap: 8px; max-height: 40vh; overflow: auto; }
 #phone .banner ul { margin: 6px 0 0; padding-left: 18px; }
 .phone #toasts { right: 16px; max-width: none; }
 /* the desk's dialogs, from the bottom edge and as wide as the phone */

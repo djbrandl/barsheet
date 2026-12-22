@@ -2082,6 +2082,7 @@ def parse_shotlist(text: str) -> tuple[list[dict], list[str]]:
 # --------------------------------------------------------------------------- commands
 PROJECT_FORMAT = ("aspect", "fps", "target_length_s", "bpm", "meter")
 PROJECT_ROUTE = ("video", "platform", "stills", "previs")
+PROJECT_WORDS = {"target_length_s": "length", "bar_s": "bar length"}  # as the log says them
 
 
 def project_fields(title, aspect, fps, length, bpm, meter, video, platform, stills, previs) -> dict:
@@ -2203,7 +2204,9 @@ def cmd_project(a):
                         "[--video V] [--platform P] [--stills S] [--previs P] [--background T | --background-file F]")
     by = actor()
     # the background is counted, never quoted, in the log and the printed line
-    said = ", ".join(f"background ({len(v1)} characters)" if k == "background" else f"{k} {v0} -> {v1}" for k, v0, v1 in changed)
+    said = ", ".join(f"background ({len(v1)} characters)" if k == "background" else
+                     f"{PROJECT_WORDS.get(k, k)} {'not set' if v0 is None else v0} -> {'not set' if v1 is None else v1}"
+                     for k, v0, v1 in changed)
     if changed:
         L.data["title"] = after["title"]
         L.data.setdefault("format", {}).update(after["format"])
@@ -3627,6 +3630,15 @@ def h3_block(sc: dict, mode: str) -> dict:
             "context_from": None, "segments": None, "frames_per_segment": None, "steps": None}
 
 
+def h3_said(h3: dict, given: list[str]) -> str:
+    """The H3 settings a `fp job set` gave (`given`: its flags), as the log words them."""
+    says = {"h3_mode": f"mode {h3.get('mode')}", "h3_size": f"size {h3.get('width')}x{h3.get('height')}",
+            "h3_final": f"final quality {'on' if h3.get('final') else 'off'}", "continuity": f"continuity {h3.get('continuity')}",
+            "context_from": f"context from {h3.get('context_from') or 'no take'}",
+            "frames_per_segment": f"{h3.get('frames_per_segment')} frames per segment", "steps": f"{h3.get('steps')} steps"}
+    return ", ".join(says[k] for k in given)
+
+
 def cmd_job(a):
     L = Ledger(a.project).load()
     sc = find_scene(L.data, a.sid)
@@ -3655,18 +3667,6 @@ def check_aim(L: Ledger, jid: str) -> None:
     """A job keeps its model while a run of it is going (the desk's run marker): the run was started for that model."""
     if _run_mark(L.dir / "takes" / "runs" / RUN_MARK).get("job") == jid:
         raise refusal(f"A run of job {jid} is going. Aim it at another model when the run has ended.")
-
-
-def lift_waiver(L: Ledger, job: dict, was: str | None) -> list[str]:
-    """After a change of a job's model from `was`: refused while a run of it is going, and the director's "as it stands"
-    waiver, given for the other model, is lifted (a revert of the change brings it back). What to log."""
-    if job_model(job) == was:
-        return []
-    check_aim(L, job["id"])
-    if not job.get("waiver"):
-        return []
-    job["waiver"] = None
-    return [f"waiver lifted (it was given for {was or 'no model'})"]
 
 
 def _add_job(L: Ledger, a, sc: dict):
@@ -3722,7 +3722,8 @@ def _add_job(L: Ledger, a, sc: dict):
         ([f"duration {num(duration)} s"] if duration != job.get("duration_s") else [])
     was = job_model(job)
     job.update({"shots": shots, "route": route, "duration_s": duration, "target": target})
-    moved += [] if created else lift_waiver(L, job, was)
+    if job_model(job) != was:
+        check_aim(L, job["id"])
     inputs = job.setdefault("inputs", {})
     if clip:
         job["clip"] = clip
@@ -3752,8 +3753,8 @@ def _add_job(L: Ledger, a, sc: dict):
            f"{route} {num(duration)} s{tail}" + (f"; set: {'; '.join(moved)}" if moved else ""))
     print(f"job {a.jid} " + ("added" if created else "updated") + f" ({grade}, {target})" + tail)
     if grade == "draft":
-        print(f"note: job {a.jid} is a draft: it stays off the ladder until fp job {L.cli} {sc['id']} grade {a.jid} "
-              f"final", file=sys.stderr)
+        print(f"note: job {a.jid} is a draft: it stays off the ladder until it is made final "
+              f"(fp job {L.cli} {sc['id']} grade {a.jid} final)", file=sys.stderr)
     return 0
 
 
@@ -3790,7 +3791,8 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
             raise refusal("The route is empty.")
         job["route"] = a.route.strip()
         changed.append(f"route {job['route']}")
-    changed += lift_waiver(L, job, was)
+    if job_model(job) != was:
+        check_aim(L, job["id"])
     inputs = job.setdefault("inputs", {})
     if a.video is not None:
         inputs["video"] = path_or_ref(L, a.video) if a.video else None
@@ -3829,8 +3831,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
                     raise refusal(f"The {key.replace('_', ' ')} must be 1 or more.")
                 h3[key] = value
         job["h3"] = h3
-        changed.append("h3 " + ", ".join(f"{k} {h3.get(k)}" for k in ("mode", "width", "height", "final", "continuity",
-                                                                        "context_from", "frames_per_segment", "steps")))
+        changed.append("h3 " + h3_said(h3, h3_flags))
     L.save(f"job {job['id']} set: " + "; ".join(changed))
     print(f"job {job['id']} set: " + "; ".join(changed))
     return 0
@@ -4185,14 +4186,6 @@ def _sha_now(f: Path) -> tuple[str | None, int | None, bool]:
     return None, None, False
 
 
-def approved_at(log: list[dict], jid: str, cur: dict) -> int | None:
-    """Where in the log the director approved this prompt version: what a later change is held against. None when it is
-    not approved, or the log does not say when."""
-    marks = (f"{jid} prompt {cur['v']} approved", f"adopt {jid} prompt {cur['v']} (approved)")
-    return next((i for i in range(len(log) - 1, -1, -1) if str(log[i].get("event", "")).startswith(marks)),
-                None) if cur.get("verdict") == "approved" else None
-
-
 def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
     """What a start of this job would send and whether it is what the director approved, as facts; read-only.
     The shape: ledger-commands.md (`fp sends`). problems: plain sentences, each one a
@@ -4211,10 +4204,13 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
     else:
         sha, size, exists = _sha_now(abs_path(L, cur["path"]))
         approved = cur.get("verdict") == "approved"
-        at = approved_at(log, jid, cur)
-        if at is not None:
+        marks = (f"{jid} prompt {cur['v']} approved", f"adopt {jid} prompt {cur['v']} (approved)")
+        at = next((i for i in range(len(log) - 1, -1, -1) if str(log[i].get("event", "")).startswith(marks)), None)
+        if not approved:
+            at = None
+        elif at is not None:
             approval = {"date": log[at].get("date"), "basis": f"the approval of prompt {cur['v']} (log)"}
-        elif approved:
+        else:
             approval = {"date": cur.get("date"), "basis": f"prompt {cur['v']} is approved but no approval is in "
                                                           f"the log; later changes cannot be dated"}
         prompt = {"path": cur["path"], "v": cur["v"], "verdict": cur.get("verdict"), "approved": approved,
@@ -4335,13 +4331,6 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         names = list(dict.fromkeys(n for what, _ in moved for n in what))
         problems.append(f"job {jid}'s {' and '.join(names)} changed on {moved[-1][1]}, after the director approved "
                         f"prompt {cur['v']} on {since}: approve the prompt again on the desk after looking at it")
-    if at is None and cur and cur.get("verdict") == "approved":  # no date to hold a change against: a new model asks
-        aims = [e.get("date") for e in log if str(e.get("date") or "") >= str(cur.get("date") or "")
-                and (any(c["path"] == ["scenes", sid, "jobs", jid, "target"] for c in e["changes"]) if e.get("changes")
-                     else re.match(rf"job {re.escape(jid)} (set|updated)\b.*\btarget ", str(e.get("event"))))]
-        if aims:
-            problems.append(f"job {jid} was aimed at another model on {aims[-1]}, and the history does not say when "
-                            f"prompt {cur['v']} was approved: approve the prompt again on the desk after looking at it")
     sent_by = {"refs": "references", "target": "target", "duration_s": "length", "route": "route", "h3": "H3 settings",
                "shots": "shots", "clip": "clip", "inputs": "inputs"}  # a revert is known by what it changed, not its words
     back = [(sent_by[c["path"][4]], e.get("date")) for e in ([] if at is None else log[at + 1:]) if e.get("reverts")
@@ -4684,6 +4673,8 @@ def package_drift(L: Ledger, sc: dict, job: dict, compiled: dict | None = None) 
     return _diff_paths(written, now_)
 
 
+PACKAGE_WORDS = {"target": "model", "duration_s": "length", "refs": "references", "guide": "guide video", "audio": "sound",
+                 "h3": "H3 settings", "job_json": "what Seedance is sent"}
 JOB_JSON_WORDS = {"duration": "length", "reference_images": "pictures", "reference_videos": "guide video",
                   "reference_audios": "sounds", "prompt_file": "prompt", "usd": "price", "rate_per_s": "price",
                   "billed_seconds": "price", "basis": "price"}
@@ -4917,8 +4908,8 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
         if drift == [PACKAGE_UNREADABLE]:
             add(f"job:{jid}", "stale-package", f"jobs/{jid}/package.json does not parse", "package")
         elif drift:
-            add(f"job:{jid}", "stale-package", f"jobs/{jid}/package.json differs from what job {jid} compiles to "
-                f"now: {', '.join(drift[:8])}" + (f" and {len(drift) - 8} more" if len(drift) > 8 else ""), "package")
+            add(f"job:{jid}", "stale-package", f"job {jid} changed since its package was written: "
+                + ", ".join(dict.fromkeys(PACKAGE_WORDS.get(x.split(".")[0], x.split(".")[0]) for x in drift)), "package")
         elif drift is None and any("made_with" in t for t in jb["takes"]):  # takes registered since v4; a v3 take predates packages
             add(f"job:{jid}", "stale-package", f"job {jid} has takes and no jobs/{jid}/package.json", "package")
         if job_model(jb) == "seedance" and (stale := stale_job_json(L, sc, jb, pkg)):
@@ -6327,10 +6318,7 @@ def _job_problems(L: Ledger, sc: dict, jb: dict, was: dict | None, rule, one_app
     for t in jb["takes"]:
         rule((jid, "symptoms", t.get("n")), f"take {jid}/{t.get('n')}", check_symptoms, t.get("symptoms"), t.get("verdict"))
     if grade == "final" and (was is None or job_grade(was) != "final" or was.get("waiver") != jb.get("waiver")):
-        unmet, held = final_unmet(L, sc, jb), (was or {}).get("waiver") or {}
-        if was and job_grade(was) == "final":  # a final already: only a step its waiver stops covering is news
-            unmet = [x for x in unmet if x[0] in (held.get("unmet") or [])]
-        rule((jid, "final"), "", check_final, jid, unmet, (jb.get("waiver") or {}).get("unmet") or [])
+        rule((jid, "final"), "", check_final, jid, final_unmet(L, sc, jb), (jb.get("waiver") or {}).get("unmet") or [])
     if was and job_model(was) != job_model(jb):
         rule((jid, "aim"), "", check_aim, L, jid)
     if was and (was.get("clip") or {}).get("sha1") != (jb.get("clip") or {}).get("sha1"):
@@ -7207,9 +7195,6 @@ def panel_refusal(a) -> str | None:
         return f"making job {a.jid} final" + (" with the director's words (--as-is)" if a.as_is is not None else "")
     if a.cmd == "job" and a.op == "grade" and a.rest == ["draft"] and stored_job_grade(a) == "final":
         return f"making final job {a.jid} a draft"  # it loosens the gate and drops the director's waiver
-    if a.cmd == "job" and a.op in ("set", "add") and a.target and (jb := stored_job(a)) and jb.get("waiver") \
-            and job_model(jb) != a.target:
-        return f"aiming final job {a.jid} at another model, which lifts the director's waiver"
     if a.cmd == "revert":  # it can put back a verdict, a lock or a grade as easily as a title
         return f"reverting change {a.n}"
     if a.cmd == "archive":
@@ -7239,19 +7224,15 @@ def panel_refusal(a) -> str | None:
     return None
 
 
-def stored_job(a) -> dict | None:
-    """The job a `fp job` command names, as the ledger holds it now (None when it cannot be read: the command itself then
-    says why)."""
+def stored_job_grade(a) -> str | None:
+    """The grade the ledger holds now for the job a `fp job` command names (None when it cannot be read: the command
+    itself then says why)."""
     try:
         sc = find_scene(Ledger(a.project).load().data, a.sid)
-        return next((x for x in sc["jobs"] if x["id"] == a.jid), None)
+        jb = next((x for x in sc["jobs"] if x["id"] == a.jid), None)
+        return job_grade(jb) if jb else None
     except (UserError, LedgerError, OSError):
         return None
-
-
-def stored_job_grade(a) -> str | None:
-    jb = stored_job(a)
-    return job_grade(jb) if jb else None
 
 
 def stored_verdict(a) -> str | None:

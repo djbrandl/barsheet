@@ -2723,7 +2723,7 @@ def test_project_set_edits_every_field_init_sets(capsys, proj, monkeypatch):
     assert (ledger(proj)["format"]["meter"], ledger(proj)["format"]["bar_s"]) == ("4/4", 2)
     ok(capsys, "project", proj, "set", "--length", "")
     assert ledger(proj)["format"]["target_length_s"] is None
-    assert ledger(proj)["log"][-1]["event"].startswith("project set by director: target_length_s 48.5 -> None")
+    assert ledger(proj)["log"][-1]["event"].startswith("project set by director: length 48.5 -> not set")
     for args, msg in ((["--meter", "3"], "The metre '3' is not beats over a note value, such as 3/4."),
                       (["--aspect", "wide"], "The aspect 'wide' is not width:height, such as 16:9."),
                       (["--fps", "0"], "The frame rate must be a whole number above 0."),

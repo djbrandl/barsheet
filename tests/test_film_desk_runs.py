@@ -980,7 +980,7 @@ def test_a_package_with_problems_is_refused_with_them(lw):
     tt.save(lw.alpha, led)
     tt.wp(lw.alpha, "j1")
     e = refused(409, lw.mgr.local_prepare, "alpha", "j1")
-    assert any("duration 22 s is over one H3 job" in ln for ln in e.lines)
+    assert any("22 s is too long for one H3 take" in ln for ln in e.lines)
     refused(409, lw.mgr.local_prepare, "alpha", "nope")
     e = refused(409, lw.mgr.local_prepare, "alpha", "../x")
     assert e.message == "that is not a job of this project"

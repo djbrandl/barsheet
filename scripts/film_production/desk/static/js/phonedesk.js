@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, modal, spinner, errorText, refusalWords } from "./ui.js";
 
-const WHAT = "A phone you pair can watch the takes that wait on you, approve or reject them, and leave notes. It reaches nothing else: no run, no spending, no form, no conversation, no other file.";
+const WHAT = "A phone you pair can watch the takes that wait on you, approve or reject them, undo that for a few minutes, and leave notes. It reaches nothing else: no run, no spending, no form, no conversation, no other file.";
 const li = (t) => h("li", {}, t);
 const firewallHelp = () => h("details", { class: "small" }, h("summary", {}, "Windows' question, and a phone that cannot connect"),
   h("p", { class: "muted" }, "The first time, Windows may ask whether Python may use the network. Allow it for private networks only. That leaves a rule of Windows' own: it stays after Turn off, and it is for every program that runs with this Python and every port, not only for this one."),
@@ -54,9 +54,9 @@ function openPhone(ctx) {
       st.addresses.map((a) => h("option", { value: a.address }, `${a.adapter || "Adapter not known"}: ${a.address}`)));
     which.value = picked;
     return [
-      home ? h("p", {}, `On your home network (${home.adapter}).`)
+      home ? h("p", {}, `This PC is on your home network through its ${home.adapter} connection.`)
         : h("label", { class: "field" }, h("span", { class: "label" }, "Which of these is your home network cannot be told from here. Choose the one your phone's Wi-Fi is on, or leave it off."), which),
-      h("p", { class: "small muted" }, "Only for your home Wi-Fi: turn it on at home. What passes is not encrypted beyond the Wi-Fi's own password, so a verdict or a note from a phone says so in Activity, with the phone's name."),
+      h("p", { class: "small muted" }, "Turn it on only at home, on your own Wi-Fi. Anyone who has that Wi-Fi's password could read what the phone and this PC send each other. Activity says which verdicts and notes came from a phone, and from which one."),
       firewall,
       h("div", {}, button("Turn on", { kind: "primary", onClick: () => {
         if (picked) press("on", { address: picked });
