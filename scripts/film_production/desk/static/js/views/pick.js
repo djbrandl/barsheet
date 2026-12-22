@@ -109,6 +109,7 @@ export default {
     if (!S.data) return;
     if (moved) render(); // from what is held; the refetch brings it up to date
     await refetch();
+    if (S && S.rev) S.rev.reports.reload(); // a review that came in
   },
 
   /** The next or previous take, in the order of the list, on into the next job. */
@@ -392,6 +393,10 @@ function buildReview(job, take) {
   };
   S.rev = R;
 
+  // the times go to that place in the player, when there is one
+  const seek = !take.failed && playableVideo(take.file) ? (t) => S && S.player && S.player.seek(t) : null;
+  R.reports = reportsBlock(S.ctx, takeThread(jobId, n), { seek });
+
   let playerNode;
   if (take.failed) {
     // a failed request: the desk's one sentence, nothing of the provider's reply
@@ -424,7 +429,7 @@ function buildReview(job, take) {
     R.head,
     R.said,
     R.route,
-    reportsBlock(S.ctx, takeThread(jobId, n)).el,
+    R.reports.el,
     take.file && take.file.exists ? h("div", { class: "row wrap" }, reviewButton(S.ctx, takeThread(jobId, n), `take ${n} of ${jobId}`)) : null,
     playerNode,
     h("div", { class: "two-col rev-under" },

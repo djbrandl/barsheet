@@ -474,7 +474,10 @@ function routeShot() {
 function syncDetail(L, scene, want, missing) {
   const d = L.detail;
   // an open dialog for this shot stays, even when a refresh no longer lists the shot: the typed note is not lost
-  if (d && scene && d.shotId === want && d.sceneId === scene.id) return paintDetail(L, d);
+  if (d && scene && d.shotId === want && d.sceneId === scene.id) {
+    d.reports.reload();
+    return paintDetail(L, d);
+  }
   if (!scene || !want || missing) {
     if (d) {
       d.quiet = true;
@@ -512,12 +515,13 @@ function openDetail(L, scene, shot) {
     button("Ask Claude what this shot needs", {
       onClick: () => L.ctx.discuss(thread, shotLabel(), { mode: "review", text: `List what shot ${d.shot.short} of ${d.sceneId} still needs before its take: facts only.` }),
     }));
+  d.reports = reportsBlock(L.ctx, thread);
   L.detail = d;
   paintDetail(L, d);
   d.modal = modal({
     title: `${shot.short} · ${scene.name || scene.id}`,
     wide: true,
-    body: [d.top, reportsBlock(L.ctx, `shot:${shot.id}`).el, block("Notes", d.notes, composer), claude],
+    body: [d.top, d.reports.el, block("Notes", d.notes, composer), claude],
     onClose: () => {
       if (L.detail === d) L.detail = null;
       // an unsent note is kept, and the director is told where it is

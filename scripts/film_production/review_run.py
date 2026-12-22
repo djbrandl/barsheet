@@ -15,7 +15,8 @@ report "not verified as having read the file" when it does not match, without di
 
 A take goes with what it is compared with: the shot list, in the brief, and the picture of each cast member and place of
 its shots (the sheet, the plate, else one the job sends of them). A picture never blocks a review: what has none, and what
-does not fit the cap or MAX_PICTURES, is named as not sent. The dry run ends with `expect: <mark>`, a mark of the brief and
+does not fit the cap or MAX_PICTURES, is named as not sent. A take, a guide, an animatic, stills and a board are asked
+for their facts as fields too (review_flags.py): they are filed as flags on the shots with the report. The dry run ends with `expect: <mark>`, a mark of the brief and
 the files' contents; with --expect MARK, --go refuses when they are no longer those.
 
 Items (the desk's thread keys): take:<jid>/<n>; rung:<sid>/blockout (the guide), rung:<sid>/previs (the animatic),
@@ -51,7 +52,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import fp, targets  # noqa: E402
+from film_production import fp, review_flags, targets  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED = range(8)
 DEFAULT_MAX_MB = 20.0
@@ -712,6 +713,16 @@ def brief_arc(L, item: Item, sends) -> list[str]:
             "6. Total length in seconds."]
 
 
+def fields_of(item: Item, brief: str) -> tuple[list[str], bool] | None:
+    """(the shot ids a review's facts are filed on, whether they have a time); None where the answer stays text."""
+    if brief != "review" or item.kind not in ("take", "guide", "animatic", "stills", "board"):
+        return None
+    have = [sh["id"] for sh in item.ctx["sc"]["shots"]]
+    ids = ([s for s in item.ctx["job"].get("shots") or [] if s in have] if item.kind == "take"
+           else [item.ctx["shot"]["id"]] if item.kind == "board" else have)
+    return ids, item.kind in ("take", "guide", "animatic") and media_kind(item.files[0]) != "image"
+
+
 BRIEFS = ("review", "arc")
 
 
@@ -721,7 +732,9 @@ def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> st
         "refs": brief_pictures, "board": brief_pictures, "library": brief_library, "cast": brief_bible,
         "location": brief_bible}[item.kind]
     head = ["This is a review request from a film production ledger. Report facts only, in the sections asked for.", ""]
-    body = [*head, *build(L, item, sends), "", RULES, "", check_request(sends), "",
+    fields = fields_of(item, brief)
+    body = [*head, *build(L, item, sends), "", RULES, "", check_request(sends),
+            *(review_flags.request(*fields) if fields else []), "",
             file_line([s["name"] for s in sends if not s.get("shows")], [s["name"] for s in sends if s.get("shows")])]
     return "\n".join(body) + "\n"
 
@@ -877,6 +890,9 @@ def run(argv=None) -> int:
     fp_cmd = [*tool_cmd(a.fp), "report", a.project, "add", "--item", item.key, "--by", "gemini", "--file",
               f"{REVIEWS}/<item slug>_<stamp>.md", "--of", fp.store_path(L, of)] + (["--model", a.model] if a.model
                                                                                    else [])
+    fields = fields_of(item, a.brief)
+    if fields:
+        fp_cmd += ["--flags", f"{REVIEWS}/<item slug>_<stamp>.flags.json"]
 
     print(f"item: {item.key}: {item.label}")
     print(f"brief ({a.brief}):")
@@ -891,7 +907,8 @@ def run(argv=None) -> int:
         print(f"  not sent: {x}")
     print("command (run in a fresh temp folder holding only those files; -p is the brief above):")
     print("  " + subprocess.list2cmdline([*cmd[:cmd.index("-p") + 1], "<brief>", *cmd[cmd.index("-p") + 2:]]))
-    print(f"writes: {REVIEWS}/{slug(item.key)}_<stamp>.md and its .log in {fp.posix(L.dir)}; registers it with")
+    print(f"writes: {REVIEWS}/{slug(item.key)}_<stamp>.md" + (" (each fact it lists becomes a flag on its shot)" if fields else "")
+          + f" and its .log in {fp.posix(L.dir)}; registers it with")
     print("  " + subprocess.list2cmdline(fp_cmd))
     for b in blockers:
         print(f"  blocked: {b}")
@@ -986,6 +1003,12 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         log.add(f"{fp.now()} report {fp.posix(log.report)}")
         reg = [*tool_cmd(a.fp), "report", a.project, "add", "--item", item.key, "--by", "gemini", "--file",
                str(log.report), "--of", str(of)] + (["--model", model] if model else [])
+        fields = fields_of(item, a.brief)
+        if fields:
+            facts = review_flags.read(text, item.key, *fields, (sends[0]["probe"] or {}).get("duration"), verified)
+            listed = log.report.with_suffix(".flags.json")
+            write_beside(listed, json.dumps(facts, indent=1, ensure_ascii=False) + "\n")
+            reg += ["--flags", str(listed)]
         log.add(f"register: {subprocess.list2cmdline(reg)}")
         try:
             r = subprocess.run(reg, cwd=str(fp.ROOT), capture_output=True, text=True, encoding="utf-8",

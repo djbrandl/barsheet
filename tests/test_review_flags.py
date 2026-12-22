@@ -1,0 +1,203 @@
+"""Gemini's answer as fields (review_flags.py), and the flags fp files from it: E38."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(0, str(REPO / "tests"))
+
+from film_production import fp, review_flags as rf  # noqa: E402
+from test_review_run import env, ledger, reports, run, touch  # noqa: E402,F401
+
+SHOTS = ["s01_01", "s01_02"]
+
+
+def read(text, timed=True, end=8.0, verified=True):
+    return rf.read(text, "take:j_a/1", SHOTS, timed, end, verified)
+
+
+def test_a_line_becomes_a_flag_on_its_shot_with_its_time():
+    got = read("FILE CHECK: take_1.mp4: duration 8 s, sound yes\n"
+               "FLAG | s01_01 | 00:02.1-00:03.0 | place | the door is on the left; the plate has it on the right\n"
+               "FLAG | s01_02 | 00:05 | sound | a bell rings; the prompt names none\n"
+               "FLAG | whole | 0:00.0 | Defect | the frame rate drops\n1. On screen: ...")
+    assert got == {"answer": "flags", "left": 0, "flags": [
+        {"item": "shot:s01_01", "t": 2.1, "t_end": 3.0, "kind": "place",
+         "text": "the door is on the left; the plate has it on the right"},
+        {"item": "shot:s01_02", "t": 5.0, "t_end": None, "kind": "sound", "text": "a bell rings; the prompt names none"},
+        {"item": "take:j_a/1", "t": 0.0, "t_end": None, "kind": "defect", "text": "the frame rate drops"}]}
+
+
+@pytest.mark.parametrize("line", [
+    "- FLAG | s01_01 | 00:02.1 | cast | the coat is blue", "**FLAG** | s01_01 | 2.1 s | cast | the coat is blue",
+    "| FLAG | s01_01 | 00:02.1 | cast | the coat is blue |", "3. FLAG | shot S01_01 | 00:02.1 | CAST | the  coat is blue",
+    "`FLAG | s01_01 | 00:02.1 | cast | the coat is blue`", "FLAG: s01_01 | 00:02.1 - 00:02.1 | cast | the coat is blue"])
+def test_the_form_is_read_through_bullets_tables_and_marks(line):
+    [f] = read(line)["flags"]
+    assert (f["item"], f["t"], f["t_end"], f["kind"], f["text"]) == ("shot:s01_01", 2.1, None, "cast", "the coat is blue")
+
+
+@pytest.mark.parametrize("line", [
+    "FLAG | s01_09 | 00:02.1 | cast | x", "FLAG | s01_01 | | cast | x", "FLAG | s01_01 | early | cast | x",
+    "FLAG | s01_01 | 00:08.6 | cast | past the end", "FLAG | s01_01 | 00:03.0-00:02.0 | cast | x",
+    "FLAG | s01_01 | 00:71 | cast | x", "FLAG | s01_01 | 00:02.1 | mood | x", "FLAG | s01_01 | 00:02.1 | cast |",
+    "FLAG | s01_01 | 00:02.1 | cast", "FLAG | s01_01 | 00:02.1 | cast | " + "x" * 601,
+    "FLAG | s01_01 | 00:02.1 | cast | the walk is unconvincing", "FLAG | s01_01 | 00:02.1 | defect | poor quality hands",
+    "FLAG |", "FLAG | s01_01, s01_02 | 00:02.1 | cast | x"])
+def test_a_line_that_does_not_fit_is_left_as_text_and_counted(line):
+    assert read(line) == {"answer": "text", "left": 1, "flags": []}
+    got = read("FLAG | s01_01 | 00:01 | cast | the coat is blue\n" + line)
+    assert (got["answer"], got["left"], len(got["flags"])) == ("flags", 1, 1)
+
+
+def test_the_end_of_the_file_words_in_speech_and_a_bar_in_the_words():
+    assert read("FLAG | s01_02 | 00:08.5 | defect | the last frame repeats")["flags"][0]["t"] == 8.5  # exactly the tolerance
+    assert read('FLAG | s01_02 | 00:03 | sound | she says "good, better, best"; the prompt has no speech')["left"] == 0
+    assert read("FLAG | s01_02 | 00:03 | defect | the sign reads A | B")["flags"][0]["text"] == "the sign reads A | B"
+    assert read("FLAG | s01_01 | 12:59.9 | cast | x", end=None)["flags"][0]["t"] == 779.9
+    assert read("FLAG | s01_01 | 00:01 | cast | x" + "x" * 599)["flags"][0]["text"].endswith("x")  # 600 characters
+
+
+def test_none_prose_the_form_repeated_twice_the_same_and_too_many():
+    assert read("FLAG | none") == {"answer": "none", "left": 0, "flags": []}
+    assert read("FLAG | none.\nFLAG | s01_01 | 00:01 | cast | the coat is blue")["answer"] == "flags"
+    assert read("FLAG | none\nFLAG | s09 | 00:01 | cast | x")["answer"] == "text"
+    assert read("At 00:01 a flag waves over the hall.") == {"answer": "text", "left": 0, "flags": []}
+    assert read("FLAG | <shot id> | <mm:ss.s> | <departure> | <what>\nFLAG | none") == {"answer": "none", "left": 0, "flags": []}
+    twice = "FLAG | s01_01 | 00:01 | cast | the coat is blue\n"
+    assert len(read(twice * 2)["flags"]) == 1
+    many = read("\n".join(f"FLAG | s01_01 | 00:01 | cast | fact {i}" for i in range(rf.MAX_FLAGS + 3)))
+    assert (len(many["flags"]), many["left"]) == (rf.MAX_FLAGS, 3)
+
+
+def test_an_answer_that_did_not_read_the_file_files_nothing():
+    assert read("FLAG | s01_01 | 00:01 | cast | the coat is blue", verified=False)["answer"] == "text"
+    assert read("FLAG | none", verified=False)["answer"] == "text"
+
+
+def test_a_picture_has_no_time():
+    [f] = read("FLAG | s01_01 | - | place | a second door", timed=False, end=None)["flags"]
+    assert (f["t"], f["t_end"]) == (None, None) and rf.stamp(f) == ""
+    assert rf.stamp({"t": 59.96, "t_end": 61}) == "01:00.0-01:01.0"
+
+
+# --------------------------------------------------------------------------- the run and the ledger
+CHECKS = "FILE CHECK: take_1.mp4: duration 8.0 s, sound yes\nFILE CHECK: ana_sheet.png: 1280x720\nFILE CHECK: hall.png: 1280x720\n"
+FACT = "FLAG | s01_01 | 00:02.1-00:03.0 | cast | the coat is blue; the sheet has it green\n"
+
+
+@pytest.fixture
+def real(env, monkeypatch):  # noqa: F811
+    """The run with the real fp behind it."""
+    monkeypatch.setenv("FILM_FP", str(Path(fp.__file__).resolve()))
+    env.say = lambda text: monkeypatch.setenv("STUB_CHECK", CHECKS + text)
+    env.data = lambda: json.loads((env.p / "production.json").read_text(encoding="utf-8"))
+    return env
+
+
+def go(e, key, capsys):
+    code, out = run(e, key, "--go", capsys=capsys)
+    assert code == 0, out
+    return out
+
+
+def test_a_review_lands_as_flags_on_the_shot_with_the_report(real, capsys):
+    real.say(FACT + "FLAG | s01_02 | 00:06 | sound | a bell rings\nFLAG | s01_02 | soon | sound | x\n")
+    out = go(real, "take:j_a/1", capsys)
+    assert "2 facts filed as flags" in out.splitlines()[-1]
+    d = real.data()
+    [r], flags = d["reports"], d["flags"]
+    assert (r["answer"], r["left"]) == ("flags", 1)
+    assert [(f["item"], f["t"], f["t_end"], f["kind"], f["by"], f["state"], f["report"]) for f in flags] == [
+        ("shot:s01_01", 2.1, 3.0, "cast", "gemini", "open", "R001"), ("shot:s01_02", 6.0, None, "sound", "gemini", "open", "R001")]
+    assert len([x for x in d["log"] if "report R001" in x["event"]]) == 1 and not [x for x in d["log"] if x["event"].startswith("flag")]
+    assert "FLAG | s01_02 | soon | sound | x" in reports(real)[0].read_text(encoding="utf-8")  # the report keeps every word
+    assert fp.main(["flag", str(real.p), "list"]) in (0, None)
+    assert "F001 [open] shot:s01_01 by gemini: 00:02.1-00:03.0 cast: the coat is blue" in capsys.readouterr().out
+
+
+def test_an_answer_that_does_not_fit_is_kept_as_text_and_says_so(real, capsys):
+    real.say("The coat is blue at two seconds.\n")
+    assert "kept as text" in go(real, "take:j_a/1", capsys).splitlines()[-1]
+    d = real.data()
+    assert (d["reports"][0]["answer"], d["reports"][0]["left"], d.get("flags")) == ("text", 0, None) or d["flags"] == []
+
+
+def test_a_newer_review_takes_the_place_of_the_older_ones_open_flags(real, capsys):
+    real.say(FACT)
+    go(real, "take:j_a/1", capsys)
+    real.say(FACT.replace("blue", "red"))
+    go(real, "take:j_a/1", capsys)
+    assert fp.main(["flag", str(real.p), "set", "F002", "--state", "task"]) in (0, None)
+    real.say("no separate facts this time\n")  # an answer kept as text closes nothing
+    go(real, "take:j_a/1", capsys)
+    assert [(f["id"], f["state"]) for f in real.data()["flags"]] == [("F001", "addressed"), ("F002", "task")]
+    real.say("FLAG | none\n")
+    go(real, "take:j_a/1", capsys)
+    d = real.data()
+    assert [(f["id"], f["state"]) for f in d["flags"]] == [("F001", "addressed"), ("F002", "task")]  # a task is the director's
+    assert d["flags"][0]["note"] == "a newer review (R002) lists the facts again" and d["reports"][-1]["answer"] == "none"
+
+
+@pytest.mark.parametrize("verdict", ["approve", "reject"])
+def test_the_verdict_closes_the_takes_flags_and_no_others(real, capsys, verdict):
+    real.say(FACT)
+    go(real, "take:j_a/1", capsys)
+    fp.main(["flag", str(real.p), "add", "--item", "shot:s01_01", "--text", "mine", "--by", "director"])
+    assert fp.main(["take", str(real.p), "j_a", "1", verdict]) in (0, None)
+    flags = real.data()["flags"]
+    assert [f["state"] for f in flags] == ["addressed", "open"] and flags[0]["note"].startswith("the take was ")
+    n = real.data()["log"][-1]["n"]  # the revert of the verdict opens them again
+    assert fp.main(["revert", str(real.p), str(n)]) in (0, None)
+    assert [f["state"] for f in real.data()["flags"]] == ["open", "open"]
+
+
+def test_a_guides_facts_go_on_the_scenes_shots_and_its_verdict_closes_them(real, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: guide_v001.mp4: duration 8.0 s, sound yes\n"
+                       "FLAG | s01_02 | 00:05 | departure | the camera moves; the plan holds\nFLAG | whole | 00:07 | defect | black frames\n")
+    go(real, "rung:s01/blockout", capsys)
+    assert [f["item"] for f in real.data()["flags"]] == ["shot:s01_02", "rung:s01/blockout"]
+    assert fp.main(["review", str(real.p), "s01", "blockout", "v1", "approve"]) in (0, None)
+    assert {f["state"] for f in real.data()["flags"]} == {"addressed"}
+
+
+def test_a_shot_that_went_while_the_review_ran_leaves_the_fact_on_the_take(real, capsys):
+    listed = touch(real.p / "f.json", json.dumps({"answer": "flags", "left": 0, "flags": [
+        {"item": "shot:gone", "kind": "cast", "t": 1, "t_end": None, "text": "the coat is blue"}]}))
+    rep = touch(real.p / "reviews/x.md", "# x")
+    base = ["report", str(real.p), "add", "--item", "take:j_a/1", "--by", "gemini", "--file", str(rep), "--of",
+            str(real.p / "jobs/j_a/take_1.mp4"), "--flags", str(listed)]
+    assert fp.main(base) in (0, None)
+    assert real.data()["flags"][0]["item"] == "take:j_a/1"
+
+
+@pytest.mark.parametrize("given", ["not json", "[]", '{"answer": "maybe", "flags": []}', '{"answer": "flags", "flags": []}',
+                                   '{"answer": "none", "flags": [{"item": "x", "text": "y", "kind": "cast"}]}',
+                                   '{"answer": "flags", "flags": [{"item": "take:j_a/1", "text": "y", "kind": "mood"}]}',
+                                   '{"answer": "flags", "flags": [{"item": "take:j_a/1", "text": "y", "kind": "cast", "t": 3, "t_end": 1}]}'])
+def test_a_flags_file_that_is_not_one_is_refused_and_writes_nothing(real, capsys, given):
+    listed, rep = touch(real.p / "f.json", given), touch(real.p / "reviews/x.md", "# x")
+    before = (real.p / "production.json").read_bytes()
+    assert fp.main(["report", str(real.p), "add", "--item", "take:j_a/1", "--by", "gemini", "--file", str(rep), "--of",
+                    str(real.p / "jobs/j_a/take_1.mp4"), "--flags", str(listed)]) == 1
+    err = capsys.readouterr().err
+    assert "is not a list of a review's facts" in err and "Traceback" not in err
+    assert (real.p / "production.json").read_bytes() == before
+
+
+def test_a_conversation_turn_never_files_a_reviews_facts(real, capsys, monkeypatch):
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    assert fp.main(["report", str(real.p), "add", "--item", "take:j_a/1", "--flags", "x.json"]) == 3
+    assert "the director's to do" in capsys.readouterr().err
+
+
+def test_what_is_kept_as_text_asks_for_no_fields(env, capsys):  # noqa: F811
+    for key, asked in (("take:j_a/1", True), ("rung:s01/stills", True), ("shot:s01_01", True), ("library:r001", False),
+                       ("cast:Ana", False), ("location:Hall", False)):
+        code, out = run(env, key, capsys=capsys)
+        assert code == 0 and ("FLAG | none" in out, "--flags" in out) == (asked, asked), key

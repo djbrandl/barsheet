@@ -76,7 +76,9 @@ fp symptoms [--json]              # the symptom table (no project)
 fp sends <p> <jid> [--json]       # read-only: what a run of the job would send, against what the director approved
 fp flag <p> add --item KEY --text T [--cause C] [--by claude|director|gemini|platform]
 fp flag <p> set <FNNN> --state open|addressed|task|ignored [--note T] | list [--state S] [--item KEY] [--json]
-fp report <p> add --item KEY --by gemini|claude --file <report.md> --of <reviewed file> [--model M]
+fp report <p> add --item KEY --by gemini|claude --file <report.md> --of <reviewed file> [--model M] [--flags <flags.json>]
+    # --flags (review_run.py writes it): each fact becomes an open flag on its shot, in the same save; open flags of earlier
+    # reviews of that file are closed. A verdict on the take, or on the scene's or shot's version, closes them too; a task stays
 fp report <p> list [--item KEY] [--json]
 fp take <p> <jid> add <path> [--usd X] [--request-id ID] [--note "..." [--t SEC]] [--date ISO] [--verdict approved|rejected|pending] [--symptom K ...]
 fp take <p> <jid> <N> approve|reject [--note "..."] [--t SEC] [--symptom K ...]
@@ -181,7 +183,7 @@ unfetched paid requests that stay with the world that sent them.
 **The desk's Claude panel** (`FILM_DESK_PANEL` set, any value): exit 3, "that is the director's to do on the desk:
 ...", for `review`, a take `approve|reject` or `--verdict approved|rejected`, `adopt --verdict approved|rejected`,
 `job grade final`, `job add --grade final`, `job grade draft` of a final job ("making final job <jid> a draft"), any
-`--as-is`, every `gate` write, every `revert`, `archive`, `open-archive`, `learn set --state`, `flag set --state addressed|ignored`,
+`--as-is`, every `gate` write, every `revert`, `archive`, `open-archive`, `learn set --state`, `flag set --state addressed|ignored`, `report add --flags`,
 a `cast|location|ref|lock state` to `locked` or of a thing that is locked; takes.py: `log judge`, `log cap`, `log add` with a verdict, `check --cap-usd` or a raised `--cap-takes`. Under it `--out-of-order` words are Claude's
 ("Claude worked ahead: ...", job note `by: claude`, version `note_by: claude`).
 

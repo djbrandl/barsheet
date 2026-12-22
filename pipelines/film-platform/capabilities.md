@@ -39,6 +39,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | Gemini reads a video file with its sound (Antigravity tool `agy`, the owner's plan login) | proven | 2026-12-20: a 6 s take (2.4 MB, 41 s) and an 8:45 clip (40 MB, 8 min). The tool is at `%LOCALAPPDATA%\agy\bin\agy.exe`. |
 | The desk's Review with Gemini (brief compiled from the plan, report kept on the item) | built, unproven | The command line it uses matched the real tool once, by hand. |
 | A take's review against its references: the sheets, the plates and the shot list go with it, listed before the press | built, unproven | 2026-12-22. On the stand-in only; the real tool has not yet been given pictures beside a video. |
+| A review's facts as flags on the shots, each with its time, its kind and what was seen; what does not fit stays text | built, unproven | 2026-12-22. On the stand-in only: how often the real tool keeps to the form is not known. |
 | A reference clip's arc as the start of a story | built, unproven | |
 | Claude reviewing pictures or video itself | not offered | The director's ruling: Gemini reviews pictures and video. |
 

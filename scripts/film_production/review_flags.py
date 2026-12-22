@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Gemini's answer as fields: the one-line facts of a review, and the flags they become on the shots.
+
+review_run.py asks for them (`request`) and reads them (`read`); fp report add --flags files them (`check`, `close`).
+A line is `FLAG | <shot id or whole> | <mm:ss.s or mm:ss.s-mm:ss.s> | <kind> | <what is seen or heard>`, or `FLAG | none`.
+Facts, never quality words: a line that does not fit (an unknown shot, no time or one past the end, a kind not in KINDS,
+no words or too many, a judgement) is not filed and is counted; it stays in the report's text. An answer with no line that
+fits is kept as text and says so. Pure: no ledger, no files.
+"""
+from __future__ import annotations
+
+import re
+
+KINDS = ("departure", "cast", "place", "sound", "defect")
+WHOLE = "whole"  # in place of a shot id: what is of the whole file, filed on the reviewed item itself
+ANSWERS = ("flags", "none", "text")  # facts filed; it said there were none; kept as text
+MAX_FLAGS, TEXT_MAX = 60, 600
+END_TOL_S = 0.5
+LINE = re.compile(r"^[\s>*•`|-]*(?:\d+[.)]\s*)?[*`]*FLAG[*`]*\s*[|:]\s*(.*)$", re.I)
+TIME = r"(?:(\d{1,3}):([0-5]?\d(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*s)"
+SPAN = re.compile(TIME + r"(?:\s*(?:-|–|—|to)\s*" + TIME + ")?", re.I)
+QUOTED = re.compile(r'"[^"]*"|“[^”]*”')
+JUDGED = re.compile(r"\b(good|bad|great|excellent|poor|poorly|beautiful|beautifully|perfect|flawless|impressive|stunning|"
+                    r"ugly|nice|nicely|amateurish|(?:un)?convincing(?:ly)?|(?:un)?realistic(?:ally)?|unnatural(?:ly)?|"
+                    r"better|worse|best|worst|(?:in)?effective(?:ly)?|successful(?:ly)?|well[- ](?:done|made|executed|lit)|"
+                    r"(?:high|low)[- ]quality|quality)\b", re.I)
+
+
+def request(shots: list[str], timed: bool) -> list[str]:
+    """The lines of a brief that ask for the facts as fields."""
+    at = "<mm:ss.s or mm:ss.s-mm:ss.s>" if timed else "-"
+    return ["Right after the FILE CHECK lines, before the sections, list what departs, differs or is defective as separate "
+            "lines, one fact a line, exactly in this form:",
+            f"FLAG | <shot id> | {at} | <{', '.join(KINDS[:-1])} or {KINDS[-1]}> | <what is seen or heard, and what it "
+            f"departs from>",
+            f"The shot ids are: {', '.join(shots) or 'none'}. Write {WHOLE} in place of the id where no one shot fits. "
+            + ("The time is the file's own clock. " if timed else "")
+            + "Leave out what matches. When there is nothing to list, write this one line: FLAG | none"]
+
+
+def seconds(m: re.Match, first: int) -> float | None:
+    mins, secs, plain = m.group(first), m.group(first + 1), m.group(first + 2)
+    if plain is not None:
+        return float(plain)
+    return None if secs is None else int(mins) * 60 + float(secs)
+
+
+def span(text: str, end: float | None) -> tuple[float, float | None] | None:
+    """(start, end or None) in seconds; None for what is not a time of this file."""
+    m = SPAN.fullmatch(text.strip())
+    if not m:
+        return None
+    a, b = seconds(m, 1), seconds(m, 4)
+    if (b is not None and b < a) or (end is not None and max(a, b or 0) > end + END_TOL_S):
+        return None
+    return round(a, 2), None if b is None or b == a else round(b, 2)
+
+
+def row(fields: list[str], item: str, shots: dict[str, str], timed: bool, end: float | None) -> dict | None:
+    """One line's fields as a flag, or None when they do not fit."""
+    if len(fields) != 4:
+        return None
+    where, at, kind, text = fields
+    where = re.sub(r"^shot\s+", "", where, flags=re.I).lower()
+    kind, text = kind.lower(), " ".join(text.split())
+    times = span(at, end) if timed else (None, None)
+    if (where != WHOLE and where not in shots) or times is None or kind not in KINDS or not 0 < len(text) <= TEXT_MAX \
+            or JUDGED.search(QUOTED.sub(" ", text)):
+        return None
+    return {"item": item if where == WHOLE else f"shot:{shots[where]}", "t": times[0], "t_end": times[1], "kind": kind,
+            "text": text}
+
+
+def read(answer: str, item: str, shots: list[str], timed: bool, end: float | None, verified: bool) -> dict:
+    """{answer, left, flags}: what a reply's FLAG lines hold. left: the lines that did not fit. A reply that is not
+    verified as having read the file files nothing."""
+    ids, flags, left, none = {s.lower(): s for s in shots}, [], 0, False
+    for raw in answer.splitlines():
+        m = LINE.match(raw)
+        if not m or "<shot id>" in raw:  # the form itself, repeated
+            continue
+        fields = [x.strip(" *`\t") for x in m.group(1).strip().rstrip("|").split("|", 3)]
+        if len(fields) == 1 and re.fullmatch(r"none\W*", fields[0], re.I):
+            none = True
+            continue
+        flag = row(fields, item, ids, timed, end) if len(flags) < MAX_FLAGS else None
+        if flag is None:
+            left += 1
+        elif flag not in flags:
+            flags.append(flag)
+    if not verified or not (flags or (none and not left)):
+        return {"answer": "text", "left": left, "flags": []}
+    return {"answer": "flags" if flags else "none", "left": left, "flags": flags}
+
+
+def stamp(flag: dict) -> str:
+    """A flag's time as it is read out: 00:02.1 or 00:02.1-00:03.0; empty for a picture's."""
+    def clock(s):
+        tenths = round(s * 10)
+        return f"{tenths // 600:02d}:{tenths % 600 // 10:02d}.{tenths % 10}"
+    at = [flag[k] for k in ("t", "t_end") if isinstance(flag.get(k), (int, float))]
+    return "-".join(clock(x) for x in at)
+
+
+def check(given) -> dict:
+    """A flags file's content as fp files it; ValueError with one sentence for anything else."""
+    def number(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x < 1e6
+
+    if not isinstance(given, dict) or given.get("answer") not in ANSWERS or not isinstance(given.get("flags"), list):
+        raise ValueError(f"it needs answer ({', '.join(ANSWERS)}) and flags (a list)")
+    left, flags = given.get("left", 0), given["flags"]
+    if not isinstance(left, int) or isinstance(left, bool) or left < 0:
+        raise ValueError("left is a count")
+    if bool(flags) != (given["answer"] == "flags") or len(flags) > MAX_FLAGS:
+        raise ValueError(f"flags go with the answer flags, at most {MAX_FLAGS}")
+    for f in flags:
+        if not isinstance(f, dict) or f.get("kind") not in KINDS or not isinstance(f.get("item"), str) \
+                or not isinstance(f.get("text"), str) or not f["text"].strip():
+            raise ValueError(f"each flag needs item, text and kind ({', '.join(KINDS)})")
+        t, t_end = f.get("t"), f.get("t_end")
+        if not (t is None or number(t)) or not (t_end is None or (number(t_end) and number(t) and t_end >= t)):
+            raise ValueError("t and t_end are seconds, t_end not before t")
+    return {"answer": given["answer"], "left": left, "flags": flags}
+
+
+def close(data: dict, item: str, note: str, of: list[str]) -> list[str]:
+    """Mark the open flags of the item's reviews addressed, with why; a flag made a task stays. of: only those of
+    reviews of these files, or of a file inside one that is a folder. Returns their ids."""
+    ids = {r["id"] for r in data.get("reports") or [] if r.get("item") == item
+           and any(r.get("of") == x or str(r.get("of")).startswith(f"{x}/") for x in of)}
+    out = []
+    for f in data.get("flags") or []:
+        if f.get("report") in ids and f.get("state") == "open":
+            f.update(state="addressed", note=note)
+            out.append(f["id"])
+    return out

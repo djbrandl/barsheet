@@ -2940,8 +2940,28 @@ def test_reviews_say_whether_the_file_changed_since_and_whether_the_read_was_ver
     assert reps[0]["path"] == "reviews/take_a.md" and reps[0]["file"]["text_url"].endswith("reviews/take_a.md")
     touch(beta / "jobs/j_b/take_2.mp4", b"changed")
     assert [r["stale"] for r in d.get(url)[1]["reports"]] == [True, True]
-    assert d.get("/api/projects/beta/reviews?key=" + quote("take:j_b/1", safe=""))[1] == {"reports": []}
+    assert [(r["answer"], r["left"], r["flags"]) for r in reps] == [(None, 0, [])] * 2  # reports with no fields
+    assert d.get("/api/projects/beta/reviews?key=" + quote("take:j_b/1", safe=""))[1] == {"reports": [], "flags": []}
     assert d.get("/api/projects/beta/reviews?key=")[0] == 400
+
+
+def test_a_reviews_facts_are_on_the_report_and_on_the_shot(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+    touch(beta / "reviews/a.md", "# Gemini review\n\n- read check: matches ffprobe for every file\n")
+    touch(beta / "reviews/a.flags.json", json.dumps({"answer": "flags", "left": 1, "flags": [
+        {"item": "shot:s01_sh010", "kind": "cast", "t": 1.5, "t_end": None, "text": "the coat is blue"}]}))
+    assert fp.main(["report", str(beta), "add", "--item", "take:j_b/2", "--by", "gemini", "--file",
+                    str(beta / "reviews/a.md"), "--of", str(beta / "jobs/j_b/take_2.mp4"), "--flags",
+                    str(beta / "reviews/a.flags.json")]) in (0, None)
+    fact = {"id": "F001", "item": "shot:s01_sh010", "state": "open", "text": "the coat is blue", "note": "", "kind": "cast",
+            "t": 1.5, "t_end": None, "report": "R001"}
+    of_take = d.get("/api/projects/beta/reviews?key=" + quote("take:j_b/2", safe=""))[1]
+    assert (of_take["reports"][0]["answer"], of_take["reports"][0]["left"], of_take["reports"][0]["flags"]) == ("flags", 1, [fact])
+    assert of_take["flags"] == []
+    assert d.get("/api/projects/beta/reviews?key=" + quote("shot:s01_sh010", safe=""))[1] == {
+        "reports": [], "flags": [{**fact, "of": "take:j_b/2"}]}
+    assert d.get("/api/projects/beta/affected")[1]["by_item"]["shot:s01_sh010"]["flags"] == 1
 
 
 def test_the_platform_read_and_the_directors_ruling(pdesk):

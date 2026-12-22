@@ -1951,6 +1951,7 @@ def sibling(name: str):
 
 changes = sibling("changes")
 backups = sibling("backups")
+review_flags = sibling("review_flags")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -2823,6 +2824,8 @@ def cmd_review(a):
                 print(kept, file=sys.stderr)
     if a.note:
         add_note(entry, a.note, a.t, "director")
+    review_flags.close(L.data, f"shot:{obj['id']}" if kind_type == "shot" else f"rung:{oid(obj)}/{a.kind}",
+                       f"{a.kind} {entry['v']} was {verdict}", [x["path"] for x in sl["versions"]])
     tail = f"; superseded {', '.join(x['v'] for x in sup)}" if sup else ""
     L.save(f"{oid(obj)} {a.kind} {entry['v']} {verdict}" + (f": {a.note}" if a.note else "") + tail)
     print(f"{oid(obj)} {a.kind} {entry['v']} {verdict}{tail}; current {sl['current']}")
@@ -4085,6 +4088,7 @@ def cmd_take(a):
         take.pop("symptoms", None)
     if a.note:
         add_note(take, a.note, a.t, "director")
+    review_flags.close(L.data, f"take:{job['id']}/{take['n']}", f"the take was {verdict}", [take.get("path") or ""])
     tail = f"; superseded take {', '.join(str(x['n']) for x in sup)}" if sup else ""
     tail += f"; symptoms {', '.join(symptoms)}" if symptoms else ""
     L.save(f"take {job['id']}/{take['n']} {verdict}" + (f": {a.note}" if a.note else "") + tail)
@@ -4645,7 +4649,8 @@ def cmd_flag(a):
         elif not hits:
             print("no flags")
         for x in hits if not a.json else ():
-            print(f"{x['id']} [{x['state']}] {x['item']} by {x['by']}: {x['text']}"
+            at = " ".join(y for y in (review_flags.stamp(x), x.get("kind")) if y)
+            print(f"{x['id']} [{x['state']}] {x['item']} by {x['by']}: " + (f"{at}: " if at else "") + x["text"]
                   + (f" (cause: {x['cause']})" if x.get("cause") else "") + (f" | note {x['note']}" if x.get("note") else ""))
         return 0
     if a.op == "add":
@@ -4697,7 +4702,7 @@ def cmd_report(a):
         return 0
     if not a.item or not a.file or not a.of or not a.by:
         raise UserError("fp report <p> add --item KEY --by gemini|claude --file <report.md> --of <reviewed file> "
-                        "[--model M]")
+                        "[--model M] [--flags <flags.json>]")
     item = check_item(L, a.item)
     rep, of = need_file(L, a.file), locate(L, a.of, "any")
     if of is None:
@@ -4706,11 +4711,41 @@ def cmd_report(a):
     entry = {"id": rid, "item": item, "by": a.by, "model": free_text(a.model or "", "--model", 120) or None,
              "path": store_path(L, rep), "sha1": facts(rep)[0], "of": store_path(L, of), "of_sha1": facts(of)[0],
              "date": now()}
+    tail = file_facts(L, entry, a.flags) if a.flags else ""
     reports.append(entry)
     L.data["reports_seq"] = n
-    L.save(f"report {rid} on {item} by {a.by}: {entry['path']} of {entry['of']}")
-    print(f"report {rid} registered on {item}: {entry['path']}")
+    L.save(f"report {rid} on {item} by {a.by}: {entry['path']} of {entry['of']}{tail}")
+    print(f"report {rid} registered on {item}: {entry['path']}{tail}")
     return 0
+
+
+def file_facts(L: Ledger, entry: dict, given: str) -> str:
+    """The facts a review lists (review_run.py's flags file), each filed as an open flag on its shot, in the report's own
+    save. A new reading takes the place of the open flags of earlier reviews of the same file. Returns the tail of the
+    line that says so."""
+    f = need_file(L, given)
+    try:
+        facts_ = review_flags.check(json.loads(f.read_text(encoding="utf-8-sig")))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        why = "it is not JSON" if isinstance(exc, (OSError, UnicodeDecodeError, json.JSONDecodeError)) else exc
+        raise refusal(f"{f.name} is not a list of a review's facts: {why}.")
+    entry.update(answer=facts_["answer"], left=facts_["left"])
+    if facts_["answer"] == "text":
+        return "; kept as text"
+    closed = review_flags.close(L.data, entry["item"], f"a newer review ({entry['id']}) lists the facts again", [entry["of"]])
+    flags = L.data.setdefault("flags", [])
+    for x in facts_["flags"]:
+        try:
+            item = check_item(L, x["item"])
+        except UserError:  # a shot that went while the review ran: the fact stays on what was reviewed
+            item = entry["item"]
+        fid, L.data["flags_seq"] = next_id(flags, "F", L.data, "flags_seq")
+        flags.append({"id": fid, "item": item, "text": free_text(x["text"], "the flag's text", ABOUT_MAX), "cause": "",
+                      "by": entry["by"], "state": "open", "date": entry["date"], "note": "", "report": entry["id"],
+                      "kind": x["kind"], "t": x.get("t"), "t_end": x.get("t_end")})
+    n = len(facts_["flags"])
+    return (f"; {n} fact{'' if n == 1 else 's'} filed as flags" if n else "; it lists nothing to flag") \
+        + (f"; {len(closed)} earlier flag{'' if len(closed) == 1 else 's'} closed" if closed else "")
 
 
 def ref_kind(f: Path) -> str:
@@ -6207,6 +6242,7 @@ def build_parser() -> Parser:
     s.add_argument("--file", help="add: the report file")
     s.add_argument("--of", help="add: the reviewed file")
     s.add_argument("--model")
+    s.add_argument("--flags", help="add: the facts the review lists (review_run.py's flags file), filed as flags")
     s.add_argument("--json", action="store_true")
 
     out_of_order = {"metavar": "WORDS", "help": "the director's words for work ahead of the recommended path; "
@@ -6411,6 +6447,8 @@ def panel_refusal(a) -> str | None:
         return f"marking learning {a.target} {a.state}"
     if a.cmd == "flag" and a.op == "set" and a.state in ("addressed", "ignored"):
         return f"marking flag {a.target} {a.state}"
+    if a.cmd == "report" and a.op == "add" and a.flags:  # it closes the flags of the item's earlier reviews
+        return "filing a review's facts as flags"
     if a.cmd in ("cast", "location", "ref", "lock") and getattr(a, "op", None) == "state":
         name = a.name if a.cmd in ("cast", "location") else a.target
         if a.value == "locked":

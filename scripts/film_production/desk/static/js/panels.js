@@ -5,6 +5,8 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
 import { opAction } from "./form.js";
+import { answerWords, factRows } from "./facts.js";
+import { stepHref } from "./nav.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -91,8 +93,12 @@ export function packagePanel(ctx, jid) {
 }
 
 // ----------------------------------------------------------------------------- reports
-/** The reports registered on an item: by, model, date, file changed since, not verified; the text read as text. */
-export function reportsBlock(ctx, key, { title = "Reports" } = {}) {
+/**
+ * The reports registered on an item: by, model, date, file changed since, not verified; the text read as text. The newest
+ * one that lists facts shows them (seek: their times go to that place in the player), then the open ones that reviews of
+ * other items filed here (a shot's, from its takes).
+ */
+export function reportsBlock(ctx, key, { title = "Reports", seek = null } = {}) {
   const host = h("div", { class: "pk-reports" });
   let seq = 0;
   let lastSig = "";
@@ -107,10 +113,20 @@ export function reportsBlock(ctx, key, { title = "Reports" } = {}) {
     }
     if (mine !== seq) return;
     const reports = arr(d.reports);
-    const sig = JSON.stringify(reports);
+    const here = arr(d.flags).filter((f) => f.state === "open" || f.state === "task");
+    const shown = [...reports].reverse().find((r) => r.by === "gemini" && r.answer);
+    const sig = JSON.stringify([reports, here]);
     if (sig === lastSig) return;
     lastSig = sig;
     clear(host);
+    if (here.length) {
+      add(host,
+        h("div", { class: "fm-sub" }, `What Gemini lists in reviews of its takes and guides (${here.length})`),
+        factRows(here, { lead: (f) => {
+          const m = /^take:([^/]+)\/(\d+)$/.exec(f.of || "");
+          return m ? h("a", { class: "small", href: `${stepHref(ctx.project, ctx.film, "pick", m[1])}/${m[2]}` }, `take ${m[2]} of ${m[1]}`) : h("span", { class: "small muted" }, String(f.of || "").replace(/^rung:/, ""));
+        } }));
+    }
     if (!reports.length) return;
     add(host,
       h("div", { class: "fm-sub" }, `${title} (${reports.length})`),
@@ -123,7 +139,9 @@ export function reportsBlock(ctx, key, { title = "Reports" } = {}) {
           r.verified ? null : pill("none", "not verified as having read the file"),
           r.file && r.file.exists && r.file.text_url
             ? button("Read", { small: true, onClick: () => reader({ title: `${r.id}: ${r.path || ""}`, textUrl: r.file.text_url }) })
-            : h("span", { class: "small faint" }, "the report file is not on disk")))));
+            : h("span", { class: "small faint" }, "the report file is not on disk"),
+          answerWords(r) ? h("span", { class: "small muted" }, answerWords(r)) : null,
+          r === shown && arr(r.flags).length ? factRows(r.flags, { seek }) : null))));
   }
   reload();
   return { el: host, reload };

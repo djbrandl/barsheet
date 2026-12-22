@@ -60,9 +60,12 @@ v4 adds, at project level (v5 moves `story` and `script` into the film; `song` s
 "learnings": [{"id": "L001", "text": "...", "source": "...", "by": "claude|director", "state": "open|kept|dropped",
                "date": "...", "note": "", "platform": "P0001 or null"}],
 "flags": [{"id": "F001", "item": "take:j1/1", "text": "...", "cause": "...", "by": "claude|director|gemini|platform",
-           "state": "open|addressed|task|ignored", "date": "...", "note": ""}],
+           "state": "open|addressed|task|ignored", "date": "...", "note": "",
+           "report": "R001", "kind": "departure|cast|place|sound|defect", "t": 2.1, "t_end": 3.0}],  # these four only on a
+           # fact a review lists: t and t_end are seconds of the reviewed file, null for a picture's
 "reports": [{"id": "R001", "item": "take:j1/1", "by": "gemini|claude", "model": "... or null", "path": "reviews/...md",
-             "sha1": "...", "of": "<the reviewed file>", "of_sha1": "...", "date": "..."}]
+             "sha1": "...", "of": "<the reviewed file>", "of_sha1": "...", "date": "...",
+             "answer": "flags|none|text", "left": 0}]  # only where facts were asked for as fields; left: lines that did not fit
 ```
 per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may be `direct`; per job:
 ```json

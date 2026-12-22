@@ -9,6 +9,7 @@ import { api } from "../api.js";
 import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes, nextTask } from "../ui.js";
 import { activityButton } from "../activity.js";
 import { affectedList, itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
+import { factTime, factKind } from "../facts.js";
 import { runRoutine } from "../routines.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd } from "../forms.js";
@@ -219,9 +220,11 @@ export function flagRow(L, f, asTask) {
   const states = arr(L.film.model && L.film.model.vocab && L.film.model.vocab.flag_states);
   const key = f.item || "project";
   const label = itemLabel(key, L.film.model);
+  const of = f.report ? arr(L.film.model && L.film.model.reports).find((r) => r.id === f.report) : null; // Gemini's own fact
   return h("div", { class: "fl-row" },
     h("div", { class: "fl-row-text" },
       h("span", {}, h("a", { class: "mono small", href: itemHref(L.project, key, L.film.model) }, label), h("span", { class: "small faint" }, `  ${[f.id, f.by ? `by ${f.by}` : "", f.date ? fmt.date(f.date) : ""].filter(Boolean).join(" · ")}`)),
+      f.kind ? h("span", { class: "small muted" }, [factTime(f), factKind(f), of ? `from the review of ${itemLabel(of.item, L.film.model)}` : ""].filter(Boolean).join(" · ")) : null,
       h("span", {}, f.text || ""),
       f.cause ? h("span", { class: "small faint" }, f.cause) : null,
       f.note ? h("span", { class: "small muted" }, `note: ${f.note}`) : null),

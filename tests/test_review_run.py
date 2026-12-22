@@ -294,7 +294,8 @@ def test_go_writes_the_report_registers_it_and_removes_the_temp_folder(env, caps
                          "REPORT BODY: at 00:01.0 a woman in a green coat walks in.\n")  # unedited
     [reg] = env.fp_calls()
     assert reg[:9] == ["report", str(env.p), "add", "--item", "take:j_a/1", "--by", "gemini", "--file", str(rep)]
-    assert reg[9:] == ["--of", str((env.p / "jobs/j_a/take_1.mp4").resolve()), "--model", "gemini-3-pro"]
+    assert reg[9:] == ["--of", str((env.p / "jobs/j_a/take_1.mp4").resolve()), "--model", "gemini-3-pro", "--flags",
+                       str(rep.with_suffix(".flags.json"))]
     assert "report R001 registered on take:j_a/1" in out
 
 

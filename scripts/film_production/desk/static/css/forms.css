@@ -46,7 +46,11 @@
 .pk-problems { margin: 0; padding-left: 20px; }
 .pk-reports:empty { display: none; }
 .pk-replist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.pk-replist li { gap: 8px; align-items: center; }
+.pk-replist > li { gap: 8px; align-items: center; }
+.fc-list { list-style: none; flex: 1 1 100%; margin: 4px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.fc-list .row { gap: 8px; }
+.fc-text { overflow-wrap: anywhere; }
+.fc-closed .fc-text { color: var(--faint); }
 
 /* ---- the Story tab ---- */
 .st { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; align-items: start; }
