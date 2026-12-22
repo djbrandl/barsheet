@@ -24,6 +24,10 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+from film_production.core import requests_store as store  # noqa: E402
+
 PROJECT = None  # set in main() from the job folder
 
 
@@ -175,12 +179,10 @@ def main():
         return
 
     # take_N.json is written before anything is sent, so an override is never lost; a failed run's record counts too
-    taken = [re.fullmatch(r"take_(\d+)\.(mp4|json)", f.name) for f in job_dir.glob("take_*.*")]
-    n = max((int(m.group(1)) for m in taken if m), default=0) + 1
     lint_rec = {"ok": lint_res["ok"], "override": lint_override, "failures": lint_res["failures"]}
     record = {"route": "replicate", "job": job["name"], "prompt_words": words,
               "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(), "prompt_lint": lint_rec}
-    (job_dir / f"take_{n}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    n = store.note(job_dir, record)
 
     graph = {}
     for i, p in enumerate(images, 1):
@@ -200,7 +202,7 @@ def main():
     pid = post_json("/prompt", {"prompt": graph, "client_id": "dragon-waltz-seedance"})["prompt_id"]
     print(f"queued {pid}")
     record["comfy_prompt_id"] = pid  # the request id the ledger cites (the node holds the Replicate prediction)
-    (job_dir / f"take_{n}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    store.note(job_dir, record, n)
     t0 = time.time()
     while True:
         time.sleep(5)
@@ -214,8 +216,8 @@ def main():
             msgs = [m for m in st.get("messages", []) if m[0] == "execution_error"]
             error = msgs[0][1].get("exception_message", "")[:500] if msgs else "unknown"
             record["error"] = error
-            (job_dir / f"take_{n}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
-            ledger_take(job_dir, job_dir / f"take_{n}.json", None, pid, lint_rec, error=f"node error: {error[:300]}")
+            store.note(job_dir, record, n)
+            ledger_take(job_dir, store.one(job_dir, n).file, None, pid, lint_rec, error=f"node error: {error[:300]}")
             sys.exit("job failed: " + error)
         gifs = h[pid]["outputs"].get("100", {}).get("gifs", [])
         if gifs:

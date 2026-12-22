@@ -43,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, targets  # noqa: E402
+from film_production.core import requests_store  # noqa: E402
 
 ROUTE = "h3-local"
 DEFAULT_COMFY = "http://localhost:8000"
@@ -97,8 +98,7 @@ def changed_files(L, pkg: dict) -> list[str]:
 
 def next_take_path(job_dir: Path, job: dict | None) -> Path:
     nums = [t.get("n", 0) for t in (job or {}).get("takes") or []]
-    nums += [int(m.group(1)) for f in job_dir.glob("take_*.*") if (m := re.fullmatch(r"take_(\d+)\.\w+", f.name))]
-    return job_dir / f"take_{max(nums, default=0) + 1}.mp4"
+    return job_dir / f"take_{max([*nums, *requests_store.numbers(job_dir)], default=0) + 1}.mp4"
 
 
 def parse_handover(lines: list[str]) -> dict | None:

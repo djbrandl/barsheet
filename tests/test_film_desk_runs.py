@@ -772,7 +772,11 @@ def test_a_request_of_the_world_an_archive_was_saved_from_is_fetched_there_only(
     assert desk.mgr.prepare("alpha_2", "j_a")["ok"]  # it is not the copy's debt: a take of its own can be made
     assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == runs.UNFETCHED
     touch(desk.projects / "alpha_2/takes/runs/opened_from.json", "{broken")
-    refused(409, desk.mgr.resume, "alpha_2", "j_a", "req-aaaaaa")  # it cannot be told whose it is
+    [u] = desk.mgr.status("alpha_2")["unanswered"]  # it cannot be told whose it is, and every place says so
+    assert (u["job"], u["take"], u["unread"]) == ("j_a", 1, "held") and "opened_from.json does not read" in u["said"]
+    for press in (lambda: desk.mgr.resume("alpha_2", "j_a", "req-aaaaaa"), lambda: desk.mgr.prepare("alpha_2", "j_a"),
+                  lambda: desk.mgr.not_made("alpha_2", "j_a", 1)):
+        assert refused(409, press).message == u["said"]
 
 
 def test_no_run_starts_in_a_world_that_is_archived(desk):

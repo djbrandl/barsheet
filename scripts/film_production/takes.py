@@ -37,7 +37,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fp import FileLock  # noqa: E402  (the ledger's cross-process lock, here on a lock file beside the log)
+from fp import FileLock  # noqa: E402  (the ledger's cross-process lock, here on a lock file beside the log; fp finds core)
+from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
+
 LABELS = ("performance", "action", "test")
 RESOLUTIONS = ("480p", "720p", "1080p")
 # Seedance 2.5, 16:9, dollars per second. fal: pipelines/film/references/research/2026-10-31-fal-seedance25-api.md.
@@ -90,8 +92,7 @@ def price(seconds: float, res: str, guide: float = 0.0, route: str = "fal") -> f
 
 
 # --------------------------------------------------------------------------- the log
-def log_path(proj: Path) -> Path:
-    return proj / "takes" / "log.jsonl"
+log_path = money_.log_path
 
 
 class log_lock:
@@ -112,18 +113,10 @@ class log_lock:
 
 
 def read_log(proj: Path) -> list[dict]:
-    path = log_path(proj)
-    if not path.exists():
-        return []
-    entries = []
-    for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not line.strip():
-            continue
-        try:
-            entries.append(json.loads(line))
-        except json.JSONDecodeError as e:
-            raise UserError(f"{path}: line {i} is not JSON ({e.msg})")
-    return entries
+    log = money_.read_log(proj)
+    if log.bad:
+        raise UserError(log.bad)
+    return list(log.entries)
 
 
 def job_entries(entries: list[dict], job: str) -> list[dict]:
@@ -176,29 +169,22 @@ def cap_for(entries: list[dict], job: str) -> float | None:
 
 
 def spent(entries: list[dict]) -> float:
-    return sum(float(e.get("usd") or 0) for e in entries)
+    return money_.paid(entries)[0]
 
 
-def ledger_takes(proj: Path, job: str) -> dict[int, float | None]:
-    """Take number -> charge for the takes the production ledger holds on a job. A take registered there was paid for
-    whether or not it was ever logged here, so the check before the next take counts it."""
+def ledger_of(proj: Path) -> dict:
+    """The production ledger, for what its takes cost; one without a scene when there is none."""
     path = proj / "production.json"
     if not path.exists():
-        return {}
+        return {"scenes": []}
     try:
-        ledger = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        money_.of_world({"costs": [], **data}, [])  # it has the shape a ledger has
+        return data
     except json.JSONDecodeError as e:
         raise UserError(f"{path} is not JSON ({e.msg})")
-    out: dict[int, float | None] = {}
-    for scene in (ledger.get("scenes") if isinstance(ledger, dict) else None) or []:
-        for j in scene.get("jobs") or []:
-            if j.get("id") != job:
-                continue
-            for tk in j.get("takes") or []:
-                if isinstance(tk.get("n"), int):
-                    usd = tk.get("usd")
-                    out[tk["n"]] = float(usd) if isinstance(usd, (int, float)) else None
-    return out
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise UserError(f"{path} does not read as a ledger")
 
 
 def entry_line(e: dict) -> str:
@@ -414,7 +400,6 @@ def cmd_check(a) -> int:
     proj = project_dir(a.project)
     raw = read_log(proj)
     entries = merged(raw)
-    mine = job_entries(logged(entries), a.job)
     refusals: list[str] = []
     notes: list[str] = []
 
@@ -442,12 +427,15 @@ def cmd_check(a) -> int:
             print(f"REFUSED: the rates on file cannot price this take ({e}); give the runner's price with "
                   "--price-usd X.")
             return 1
-    in_log = {e.get("take") for e in mine}
-    only_ledger = {n: usd for n, usd in ledger_takes(proj, a.job).items() if n not in in_log}
-    count = len(mine) + len(only_ledger)
-    done = spent(mine) + sum(usd or 0 for usd in only_ledger.values())
-    unpriced = sorted(n for n, usd in only_ledger.items() if usd is None)
-    where = f"{len(mine)} logged" + (f", {len(only_ledger)} in the ledger only" if only_ledger else "")
+    ledger = ledger_of(proj)
+    rows = money_.against_cap(ledger, money_.read(ledger, proj), a.job)  # what was asked for and never arrived costs too
+    sent = [r for r in rows if r["where"] not in ("log", "ledger")]
+    count = len(rows) - len([r for r in sent if r["where"] != "here"])  # the takes in hand
+    done = money_.cap_total(rows)
+    unpriced = sorted(r["take"] for r in rows if r["usd"] is None)
+    only_ledger = sum(r["where"] == "ledger" for r in rows)
+    where = (f"{sum(r['where'] == 'log' for r in rows)} logged" + (f", {only_ledger} in the ledger only" if only_ledger else "")
+             + (f", {len(sent)} paid for and not in the ledger" if sent else ""))
     nxt_text = "not priced here" if unrated else money(nxt)
     print(f"{a.job}: {count} take(s) on record ({where}), {money(done)} spent; the next take is {nxt_text} "
           f"({a.seconds:g} s {a.res}" + (f", {a.guide:g} s guide" if a.guide else "")

@@ -15,7 +15,6 @@ import argparse
 import importlib.util
 import json
 import os
-import re
 import secrets
 import shutil
 import subprocess
@@ -35,25 +34,20 @@ def live():
     return mod
 
 
-def next_take(job_dir: Path) -> int:
-    nums = [int(m.group(1)) for f in job_dir.glob("take_*.*") if (m := re.fullmatch(r"take_(\d+)\.(mp4|json)", f.name))]
-    return max(nums, default=0) + 1
-
-
 def price(job: dict) -> float:
     pr = job.get("price")
     usd = pr.get("usd") if isinstance(pr, dict) else None
     return float(usd) if isinstance(usd, (int, float)) else 1.32
 
 
-def finish(job_dir: Path, job: dict, n: int, rec: dict, register: bool) -> None:
-    dst = job_dir / f"take_{n}.mp4"
+def finish(job_dir: Path, job: dict, r, register: bool) -> None:
+    dst = r.video
     refs = (job.get("inputs") or {}).get("reference_videos") or []
     src = job_dir / refs[0] if refs else None
     if src is not None and src.is_file():
         shutil.copyfile(src, dst)
     else:
-        dst.write_bytes(b"fake take " + str(n).encode())
+        dst.write_bytes(b"fake take " + str(r.take).encode())
     print(f"done in {float(os.environ.get('FAKE_RUNNER_SECONDS', '2')):.0f} s -> {dst}", flush=True)
     if not register:
         return
@@ -62,7 +56,7 @@ def finish(job_dir: Path, job: dict, n: int, rec: dict, register: bool) -> None:
         print("  ledger: no production.json above the job; take not registered", flush=True)
         return
     r = subprocess.run([sys.executable, str(FP), "take", str(proj), job_dir.name, "add", str(dst),
-                        f"--usd={rec.get('price_estimate_usd')}", f"--request-id={rec['prediction_id']}"],
+                        f"--usd={r.usd}", f"--request-id={r.id}"],
                        capture_output=True, text=True, encoding="utf-8")
     print("  ledger: " + ((r.stdout or r.stderr).strip().splitlines() or ["?"])[-1], flush=True)
 
@@ -89,17 +83,19 @@ def main() -> None:
     job_dir = Path(args.job).resolve()
     if args.resume:
         real = live()
-        n, rec, opened = real.take_for(job_dir, args.resume, args.take)
-        if rec is None:
+        r, opened = real.take_for(job_dir, args.resume, args.take)
+        if r is None:
             sys.exit(f"no take_N.json holds request {args.resume}")
         print(f"  resuming request {args.resume} (no new charge)", flush=True)
         time.sleep(wait)
         if mode == "unknown":
             sys.exit(f"NOT FETCHED: the provider gave no take for the request {args.resume} (HTTP 404). Look at the id on its "
-                     f"own page. Take {n} stays as it is.")
-        if opened and not real.load_fp().answer_request(job_dir, n, args.resume):
+                     f"own page. Take {r.take} stays as it is.")
+        n = r.take
+        r = real.store.find(job_dir, n, args.resume) if opened else r
+        if r is None:
             sys.exit(f"NOT FETCHED: the request of take {n} is not open any more. Look again.")
-        finish(job_dir, {}, n, {**rec, "prediction_id": args.resume}, register=True)
+        finish(job_dir, {}, r, register=True)
         return
     job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
     usd = price(job)
@@ -123,24 +119,21 @@ def main() -> None:
             print("  the provider answered nothing (fake)", flush=True)
             return
         with real.asking(job_dir):
-            n = next_take(job_dir)
             pid = "fake-" + secrets.token_hex(6)
-            asked = {"route": job.get("route"), **real.ask(f"{inp.get('duration')} s at {inp.get('resolution')}", usd), "sent": kept}
-            real.write_record(job_dir / f"take_{n}.json", asked)
+            r = real.store.ask(job_dir, job.get("route"), f"{inp.get('duration')} s at {inp.get('resolution')}", usd, kept)
             if mode == "noanswer":
                 sys.exit(real.UNSURE.format("the requests list on the fal dashboard") + " HTTP 502 <html>Bad gateway</html>")
             if mode == "refused":
-                (job_dir / f"take_{n}.json").unlink()
+                real.store.refuse(r)
                 raise real.NotMade("submit refused: HTTP 422 a reply of the provider.")
-            print(f"  request {pid} submitted -> take_{n}.json (resume with --resume {pid})", flush=True)
+            print(f"  request {pid} submitted -> take_{r.take}.json (resume with --resume {pid})", flush=True)
             if mode == "unwritten":
                 sys.exit(1)
-            rec = {**asked, "prediction_id": pid}
-            real.write_record(job_dir / f"take_{n}.json", rec)
+            r = real.store.answer(r, pid, {})
         time.sleep(wait)
         if mode == "fail":
             sys.exit(f"poll stopped: fake provider error; the job may still be running; resume with --resume {pid}")
-        finish(job_dir, job, n, rec, register=mode != "noledger")
+        finish(job_dir, job, r, register=mode != "noledger")
         return
 
     # dry run

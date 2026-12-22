@@ -25,6 +25,12 @@ def money(x) -> str:
     return "$?" if x is None else f"${float(x):.2f}"
 
 
+def dollars(x, least: float = 0.0) -> float | None:
+    """A figure of money as a file holds it. None: there is none, or it cannot be one, which is not known and never nothing."""
+    ok = isinstance(x, (int, float)) and not isinstance(x, bool) and least <= x <= 1e6
+    return float(x) if ok else None
+
+
 def world_of(folder: Path) -> Path | None:
     """The world a job's folder lies in: the first folder at or above it that holds a ledger."""
     return next((d for d in (folder, *folder.parents) if (d / LEDGER).is_file()), None)
@@ -105,3 +111,8 @@ def retry(fn, wait_s: float):
             if time.monotonic() >= deadline:
                 raise
             time.sleep(0.05)
+
+
+def is_held(path: Path) -> bool:
+    """Whether this process holds the lock file."""
+    return os.path.normcase(str(Path(path).resolve())) in HELD

@@ -458,9 +458,9 @@ def test_a_record_that_reads_again_is_not_set_aside(live, monkeypatch):
     f = ask_for(live, 1)
     good = f.read_bytes()
     f.write_bytes(b"{")
-    real = fp.send_lock
-    monkeypatch.setattr(fp, "send_lock", lambda jd: f.write_bytes(good) and real(jd))
-    assert fp.clear_unanswered(live.jd, 1) is False and f.read_bytes() == good
+    real = fp.requests_store.send_lock
+    monkeypatch.setattr(fp.requests_store, "send_lock", lambda jd: f.write_bytes(good) and real(jd))
+    assert fp.clear_unanswered(live.jd, 1) is None and f.read_bytes() == good
 
 
 def test_an_id_is_that_of_the_open_request_and_never_of_a_closed_one(live):
@@ -532,8 +532,8 @@ def test_a_request_asked_for_while_this_run_uploaded_stops_it(live):
 def test_closing_never_writes_over_an_answer_that_came_meanwhile(live, monkeypatch):
     f = ask_for(live, 1)
     answered = {**json.loads(f.read_text(encoding="utf-8")), "prediction_id": "r9"}
-    monkeypatch.setattr(fp, "now", lambda: touch(f, json.dumps(answered)) and "2026-12-20T11:00:00Z")
-    assert fp.clear_unanswered(live.jd, 1) is False
+    monkeypatch.setattr(fp.base, "now", lambda: touch(f, json.dumps(answered)) and "2026-12-20T11:00:00Z")
+    assert fp.clear_unanswered(live.jd, 1) is None
     assert json.loads(f.read_text(encoding="utf-8")) == answered and not list(live.jd.glob("*.tmp"))
 
 

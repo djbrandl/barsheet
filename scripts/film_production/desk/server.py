@@ -2679,7 +2679,7 @@ class App:
         for jb in (*(jb for f in out["films"] for jb in f["jobs"]), *out["loose"]):
             cap = takes.cap_record(raw, jb["id"])
             jb["cap_usd"] = float(cap["usd"]) if cap else None
-            jb["cap_over"] = fp.over_by(jb["usd"] + jb["logged_usd"], jb["cap_usd"])  # the takes the cap check counts
+            jb["cap_over"] = fp.over_by(jb.pop("cap_spent"), jb["cap_usd"])  # what the cap check counts
         return {**out, "runs": film_runs.run_times.totals(base)}
 
     def price(self, q: dict) -> dict:

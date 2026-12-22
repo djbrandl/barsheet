@@ -106,17 +106,16 @@ HOME = {
     "takes": {FP + "fp.py", *(f.relative_to(REPO).as_posix() for f in FILES if f.parent.name == "core")},
 }
 CEILING: dict[str, dict[str, int]] = {
-    "request": {RUNNERS + "seedance_comfy.py": 6, RUNNERS + "seedance_http.py": 22, FP + "desk/runs.py": 7,
-                FP + "fp.py": 26, FP + "h3_run.py": 2},
-    "write": {RUNNERS + "seedance_comfy.py": 4, RUNNERS + "seedance_http.py": 8, FP + "backups.py": 8,
+    "request": {},
+    "write": {RUNNERS + "seedance_comfy.py": 1, RUNNERS + "seedance_http.py": 5, FP + "backups.py": 8,
               FP + "desk/run_queue.py": 3, FP + "desk/run_times.py": 1, FP + "desk/runs.py": 6, FP + "desk/server.py": 9,
-              FP + "draft_set.py": 9, FP + "fp.py": 14, FP + "h3_run.py": 4, FP + "learnings.py": 1,
+              FP + "draft_set.py": 9, FP + "fp.py": 10, FP + "h3_run.py": 4, FP + "learnings.py": 1,
               FP + "review_run.py": 5, FP + "review_site/build_site.py": 3, FP + "review_site/serve.py": 2,
               FP + "side_by_side.py": 1, FP + "takes.py": 2, FP + "targets.py": 2, FP + "voice_run.py": 5},
     "network": {RUNNERS + "seedance_comfy.py": 3, RUNNERS + "seedance_http.py": 16, FP + "desk/server.py": 1,
                 FP + "voice_run.py": 1},
-    "takes": {FP + "desk/finder.py": 1, FP + "desk/redraft.py": 1, FP + "desk/run_queue.py": 1, FP + "desk/runs.py": 6,
-              FP + "desk/server.py": 29, FP + "edit_list.py": 1, FP + "h3_run.py": 1, FP + "takes.py": 1,
+    "takes": {FP + "desk/finder.py": 1, FP + "desk/redraft.py": 1, FP + "desk/run_queue.py": 1, FP + "desk/runs.py": 4,
+              FP + "desk/server.py": 29, FP + "edit_list.py": 1, FP + "h3_run.py": 1,
               FP + "targets.py": 1},
 }
 # fp as the desk loads it and as the runners do, and the paid runner by its path: one core between them.

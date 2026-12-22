@@ -10,7 +10,6 @@ Exit codes: 0 ok, 1 user error, 2 ledger missing or corrupt. Stdlib only; no GPU
 from __future__ import annotations
 
 import argparse
-import contextlib
 import copy
 import fnmatch
 import hashlib
@@ -25,13 +24,13 @@ import unicodedata
 import uuid
 from collections import Counter
 from datetime import datetime
-from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base  # noqa: E402
+from film_production.core import base, requests_store  # noqa: E402
+from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
 
@@ -257,7 +256,7 @@ class Ledger:
         self.data: dict = {}
         self.migrated: list[str] = []
         self.text: str | None = None  # the file as it was read: what a save is compared with
-        self.outside: tuple | None = None  # what off_ledger read beside the ledger, once per load
+        self.outside: money_.Beside | None = None  # what is paid for beside the ledger, read once per load
 
     @property
     def cli(self) -> str:
@@ -1324,18 +1323,6 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
 
 
 # --------------------------------------------------------------------------- status text
-def spend(data) -> tuple[float, float, int]:
-    takes_usd, unpriced = 0.0, 0
-    for sc in data["scenes"]:
-        for jb in sc["jobs"]:
-            for t in jb["takes"]:
-                if t.get("usd") is None:
-                    unpriced += 1
-                else:
-                    takes_usd += float(t["usd"])
-    return takes_usd, sum(float(c.get("usd") or 0) for c in data["costs"]), unpriced
-
-
 def over_by(spent: float, limit: float | None) -> float | None:
     """Dollars past a budget or a cap, or None: within it, on it, or none set. The one comparison behind every "over" that
     is shown: both sides to the cent first, so a sum of floats never puts a film a hair past its budget."""
@@ -1343,78 +1330,16 @@ def over_by(spent: float, limit: float | None) -> float | None:
     return past if past > 0 else None
 
 
-@lru_cache(maxsize=1)
-def take_log():
-    """takes.py, loaded at need: it imports this file."""
-    return sibling("takes")
-
-
 def off_ledger(L: "Ledger") -> list[dict]:
-    """Takes paid for that the ledger does not hold: [{job, take, film (None: not known), state, usd (None: no price on
-    record), estimated}]. state: log (an entry of takes/log.jsonl whose job and number no ledger take has, as the cap
-    check counts it), sent (a paid request whose result was not fetched), asked (one that got no answer: it may have been
-    charged), here (its video arrived, not registered). A request another world sent is that world's money. A file that does not read is left out."""
+    """What is paid for and the ledger does not hold (money.outside)."""
     if L.outside is None:
-        takes = take_log()
-        try:
-            entries = takes.logged(takes.merged(takes.read_log(L.dir)))
-        except (takes.UserError, OSError, ValueError, AttributeError, TypeError):
-            entries = []
-        try:
-            away = requests_elsewhere(L.dir)
-        except (OSError, ValueError):
-            away = {}
-        asked = []
-        for f in sorted(L.dir.glob("jobs/*/take_*.json")):
-            n = re.fullmatch(r"take_(\d+)", f.stem)
-            try:
-                rec = json.loads(f.read_text(encoding="utf-8")) if n else None
-            except (OSError, ValueError):
-                continue
-            asking = no_answer(rec)
-            rid = asking.get("id") if asking else rec.get("prediction_id") if isinstance(rec, dict) else None
-            if not isinstance(rid, str) or not rid:
-                continue
-            mp4 = f.with_suffix(".mp4")
-            here = "here" if mp4.is_file() else None
-            if here or rid not in away:
-                asked.append((f.parent.name, int(n[1]), rid, here or ("asked" if asking else "sent"),
-                              rec.get("price_estimate_usd"),
-                              {os.path.normcase(str(p.resolve())) for p in (f, mp4)}))
-        L.outside = (entries, asked)
-    entries, asked = L.outside
-
-    def dollars(x) -> float | None:
-        return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x <= 1e6 else None
-
-    film, held, rids, paths = {}, set(), set(), set()
-    for sc in L.data["scenes"]:
-        for jb in sc["jobs"]:
-            film[jb["id"]] = sc.get("film")
-            for t in jb["takes"]:
-                held.add((jb["id"], t.get("n")))
-                rids.add(t.get("request_id"))
-                if isinstance(t.get("path"), str):
-                    paths.add(os.path.normcase(str(abs_path(L, t["path"]).resolve())))
-    rows = {(job, n): {"state": state, "usd": dollars(usd), "estimated": True}
-            for job, n, rid, state, usd, files in asked if rid not in rids and not files & paths}
-    for e in entries:
-        key = (e.get("job"), e.get("take"))
-        if key not in held and rows.get(key, {}).get("state") not in ("sent", "asked"):  # one take, one line
-            rows[key] = {"state": "log", "usd": dollars(e.get("usd")), "estimated": bool(e.get("usd_est"))}
-    return [{"job": job, "take": n, "film": film.get(job), **r} for (job, n), r in rows.items()]
+        L.outside = money_.read(L.data, L.dir)
+    return money_.outside(L.data, L.outside)
 
 
 def world_spend(L: "Ledger") -> dict:
-    """The world's money to the cent: {takes, costs (spend()), outside (off_ledger), total, unpriced}."""
-    t_usd, c_usd, unpriced = spend(L.data)
-    return money_sum(t_usd, c_usd, unpriced, off_ledger(L))
-
-
-def money_sum(t_usd: float, c_usd: float, unpriced: int, outside: list[dict]) -> dict:
-    o_usd = sum(r["usd"] or 0 for r in outside)
-    return {"takes": round(t_usd, 2), "costs": round(c_usd, 2), "outside": round(o_usd, 2),
-            "total": round(t_usd + c_usd + o_usd, 2), "unpriced": unpriced + sum(1 for r in outside if r["usd"] is None)}
+    """The world's money to the cent: {takes, costs, outside (off_ledger), total, unpriced}."""
+    return money_.of_world(L.data, off_ledger(L))
 
 
 def spend_parts(s: dict) -> str:
@@ -1483,12 +1408,13 @@ def status_lines(L: Ledger, with_next: bool = True, film: dict | None = None) ->
     """The world's status grouped by film (film None), or one film's."""
     data = L.data
     spent = world_spend(L)
-    unpriced = spent["unpriced"]
+    unpriced, unread = spent["unpriced"], money_.unread(off_ledger(L))
     out = [f"{data.get('title')} [{data.get('project')}]  updated {data.get('updated')}",
            format_line(data),
            f"spend {money(spent['total'])} to date = {spend_parts(spent)} "
            f"(take usd is spend; cost entries are extra items, summed once)"
-           + (f"; {unpriced} take(s) unpriced" if unpriced else "")]
+           + (f"; {unpriced} take(s) unpriced" if unpriced else "")
+           + (f"; not known, because it cannot be read: {', '.join(unread)}" if unread else "")]
     bible = data["bible"]
     out.append(f"bible: cast {', '.join(bible.get('cast') or {}) or '-'} | "
                f"locations {', '.join(bible.get('locations') or {}) or '-'}")
@@ -1577,10 +1503,8 @@ def film_facts(L: Ledger, fid: str) -> dict:
     scenes = film_scenes(data, film)
     jids = {jb["id"] for sc in scenes for jb in sc["jobs"]}
     takes = [t for sc in scenes for jb in sc["jobs"] for t in jb["takes"]]
-    t_usd = sum(float(t["usd"]) for t in takes if t.get("usd") is not None)
-    c_usd = sum(float(c.get("usd") or 0) for c in data["costs"] if c.get("job") in jids)
-    spent = money_sum(t_usd, c_usd, sum(1 for t in takes if t.get("usd") is None),
-                      [r for r in off_ledger(L) if r["film"] == film["id"]])
+    spent = money_.add_up(takes, [c for c in data["costs"] if c.get("job") in jids],
+                          [r for r in off_ledger(L) if r["film"] == film["id"]])
     waiting = sum(1 for sc in scenes for _ in open_items(None, sc))
     st = film_step(L, film)
     return {"id": film["id"], "title": film.get("title"), "about": film.get("about") or "", "order": film.get("order"),
@@ -1610,15 +1534,15 @@ def spend_facts(L: Ledger) -> dict:
     """The world's money, every dollar in one place: {total, takes, costs, outside_usd, unpriced, films: [film_facts' id,
     title, budget_usd, over, spend + jobs + outside], loose: [jobs of scenes in no film], other: [cost entries that name no
     film's job], outside: [off_ledger's of no known film]}. A job: {id, scene, takes, unpriced, usd, logged_usd (its takes
-    only the take log holds), costs: [its cost entries]}. total is the films' totals + loose + other + outside."""
+    only the take log holds), cap_spent (what its cap counts), costs: [its cost entries]}. total is the films' totals + loose + other + outside."""
     data = L.data
     whole, off = world_spend(L), off_ledger(L)
 
     def jobs(scenes: list[dict]) -> list[dict]:
         return [{"id": jb["id"], "scene": sc["id"], "takes": len(jb["takes"]),
-                 "unpriced": sum(1 for t in jb["takes"] if t.get("usd") is None),
-                 "usd": round(sum(float(t["usd"]) for t in jb["takes"] if t.get("usd") is not None), 2),
+                 "unpriced": (own := money_.paid(jb["takes"]))[1], "usd": round(own[0], 2),
                  "logged_usd": round(sum(r["usd"] or 0 for r in off if r["job"] == jb["id"] and r["state"] == "log"), 2),
+                 "cap_spent": money_.cap_total(money_.against_cap(data, L.outside, jb["id"])),
                  "costs": [c for c in data["costs"] if c.get("job") == jb["id"]]}
                 for sc in scenes for jb in sc["jobs"]]
 
@@ -4068,12 +3992,15 @@ def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None
     Returns (take, superseded)."""
     sha, size, _ = facts(f)
     n = max((x.get("n", 0) for x in job["takes"]), default=0) + 1
-    rec = run_record(L, job, f, request_id)
-    if isinstance(rec.get("prediction_id"), str) and rec["prediction_id"]:
-        request_id, route = rec["prediction_id"], rec["route"] if isinstance(rec.get("route"), str) else None
+    r = requests_store.of_take(L.dir / "jobs" / job["id"], f, request_id)
+    if r and r.id:
+        request_id, route = r.id, r.route
     dup = next((x for x in job["takes"] if request_id and x.get("request_id") == request_id), None)
     if dup:
         raise UserError(f"request {request_id} is already take {dup['n']} of {job['id']}")
+    if r:
+        requests_store.step(r.state, "register")
+    rec = r.record if r else {}
     was = rec["sent"] if isinstance(rec.get("sent"), dict) else {}
     now_ = None if rec and job.get("target") == "h3" else job.get("target")  # a paid run's take is never a local one
     target = (route_target(route) if route else None) or was.get("target") or now_
@@ -4085,7 +4012,7 @@ def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None
     sup = decide(job["takes"], take, verdict) if verdict != "pending" else []
     if note:  # a decided take's note is the director's verdict note; a pending take's is the registrar's
         add_note(take, note, t, "director" if verdict != "pending" else "claude", date)
-    if rec and target != "h3" and mw is None:
+    if r and target != "h3" and mw is None:
         add_note(take, "what this take was made with is not known: its run could not keep it", None, "claude", date)
     return take, sup
 
@@ -4450,217 +4377,33 @@ def sent_record(job_dir, spec: dict, files: dict, package: bytes | None) -> dict
         return None
 
 
-def no_answer(rec) -> dict | None:
-    """A paid run's record of a request that went out and got no answer: its `asked`, {id, at, what, usd, request_id: the
-    provider's id, when its unclear answer held one}. The runner writes it before it asks and adds `prediction_id` after.
-    None: answered, or cleared (nothing was made)."""
-    a = rec.get("asked") if isinstance(rec, dict) else None
-    pid = rec.get("prediction_id") if isinstance(rec, dict) else None
-    return a if isinstance(a, dict) and not (isinstance(pid, str) and pid) and not a.get("cleared") else None
+# the paid requests of a job's folder: core/requests_store.py
+send_lock, sending = requests_store.send_lock, requests_store.sending
+clear_unanswered, answer_request, which_open = requests_store.clear, requests_store.find, requests_store.which_open
 
 
-def run_file(f: Path) -> dict | None:
-    """A paid run's take_N.json; None: it is not there. OSError: it cannot be opened now; ValueError: it is damaged."""
-    try:
-        rec = json.loads(_retry(f.read_bytes, 0.5).decode("utf-8"))
-    except FileNotFoundError:
-        return None
-    if not isinstance(rec, dict):
-        raise ValueError(f"{f.name} is not a run's record")
-    return rec
+def open_request(r: requests_store.PaidRequest) -> dict:
+    """An open request as a page gets it; request_id: the provider's id, when its run saw one."""
+    return {"take": r.take, "said": r.said, "running": r.state == requests_store.ASKED,
+            "unread": "held" if r.state == requests_store.WHOSE else r.unread, "request_id": r.seen_id}
 
 
-def send_lock(jdir: Path) -> FileLock:
-    """Held by a runner from before a paid request goes out until its answer is written, and by whatever closes a request.
-    The system lets go of it when the runner dies, so a held one is a run that still waits."""
-    return FileLock(Path(jdir) / "send.lock")
-
-
-def sending(jdir: Path) -> bool:
-    lock = send_lock(jdir)
-    if not lock.path.is_file():
-        return False
-    if not lock.acquire(0.2):
-        return True
-    lock.release()
-    return False
-
-
-def _in_ledger(jdir: Path, n: int) -> bool:
-    """Whether the ledger holds the take of take_<n>.json already."""
-    try:
-        L, job, _ = job_ledger(jdir)
-    except (UserError, LedgerError, OSError):
-        return False
-    files = {(jdir / f"take_{n}.{x}").resolve() for x in ("mp4", "json")}
-    return any(isinstance(t.get("path"), str) and abs_path(L, t["path"]).resolve() in files for t in job["takes"]) if job else False
-
-
-def unanswered(jdir: Path, look: bool = True) -> list[dict]:
-    """The paid requests of a job folder that are open here, for the desk and the runner alike: each got no answer, or its
-    record cannot be read. {take, id, said: words for the director, running: its run still waits for the answer, unread:
-    None | "held" (it cannot be opened now) | "damaged", request_id: the provider's id, when the run saw one}. A request
-    that another world sent is not open here. look False: the caller is the run that holds send_lock. Raises OSError or
-    ValueError when it cannot be told."""
-    out = []
-    names = ((re.fullmatch(r"take_(\d+)\.json", f.name), f) for f in jdir.glob("take_*.json")) if jdir.is_dir() else ()
-    for n, f in sorted((int(m[1]), f) for m, f in names if m):
-        try:
-            a, unread = no_answer(rec := run_file(f)), None
-        except (OSError, ValueError) as e:
-            if _in_ledger(jdir, n):
-                continue
-            a, rec, unread = {}, {}, "held" if isinstance(e, OSError) else "damaged"
-        if a is not None:
-            text = lambda k: a[k] if isinstance(a.get(k), str) and a[k] else None  # noqa: B023, E731
-            out.append({"take": n, "id": text("id"), "request_id": text("request_id"), "unread": unread, "running": False,
-                        "rec": rec, "asked": a})
-    if not out:
-        return []
-    world = next((d for d in jdir.parents if (d / LEDGER).is_file()), None)
-    away = requests_elsewhere(world) if world else {}
-    out = [u for u in out if u["id"] not in away]
-    if out and look and sending(jdir):
-        out[-1]["running"] = True  # a run numbers its take after every other
-    return [{**{k: u[k] for k in ("take", "id", "request_id", "unread", "running")}, "said": _open_words(u)} for u in out]
-
-
-def _open_words(u: dict) -> str:
-    n, a, usd, at = u["take"], u["asked"], u["asked"].get("usd"), u["asked"].get("at")
-    if u["unread"] and not u["running"]:
-        return (f"The record of take {n} cannot be " + ("opened at this moment. " if u["unread"] == "held" else "read: it is damaged. ")
-                + "Its request may have been charged: look at the provider's own page.")
-    try:
-        at = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
-    except (ValueError, TypeError, AttributeError):
-        at = None
-    told = ", ".join(x for x in (str(a["what"]) if a.get("what") else "", money(usd) if isinstance(usd, (int, float)) else "",
-                                 f"asked for on {at}" if at else "") if x)
-    told = f"Take {n} ({told})" if told else f"Take {n}"
-    if u["running"]:
-        return f"{told} is still running: its run waits for the provider's answer."
-    where = str(u["rec"].get("route") or "").split("-")[0]
-    where = where if re.fullmatch(r"[a-z]{2,20}", where) else "the provider"
-    return f"{told} got no answer. This may have been charged: look at {where}'s own page."
-
-
-def _put_record(f: Path, rec: dict, was: bytes) -> bool:
-    """`rec` as the record `f`, only while it still holds the bytes it was read as."""
-    tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, indent=2), encoding="utf-8")
-
-    def swap() -> bool:
-        if f.read_bytes() != was:
-            return False
-        os.replace(tmp, f)
-        return True
-    try:
-        return _retry(swap, 10.0)
-    except FileNotFoundError:
-        return False
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
-def _close_request(jdir: Path, n: int, change) -> bool:
-    """change(asked, record) on the open request of take_<n>.json. False: none is open, or its record changed meanwhile."""
-    f = jdir / f"take_{n}.json"
-    was = _retry(f.read_bytes, 0.5)
-    rec = json.loads(was.decode("utf-8"))
-    if not (a := no_answer(rec)):  # its answer came at this moment
-        return False
-    change(a, rec)
-    return _put_record(f, rec, was)
-
-
-def _set_aside(f: Path) -> bool:
-    """A damaged record under another name, which no run and no count reads. False: it reads after all."""
-    try:
-        run_file(f)
-        return False
-    except ValueError:  # a record that is only held raises OSError, and stays
-        to = f.with_name(f.name + ".set-aside")
-        i = 1
-        while to.exists():
-            i += 1
-            to = f.with_name(f"{f.name}.set-aside-{i}")
-        _retry(lambda: f.rename(to), 10.0)
-        return True
-
-
-def clear_unanswered(jdir: Path, n: int) -> bool:
-    """The director looked: the request of take_<n>.json was not made. Its record stays: closed, or, when it is damaged, set
-    aside. False: none is open any more. UserError: its run still waits, or its record cannot be opened now."""
-    u = next((x for x in unanswered(jdir) if x["take"] == n), None)
-    if u is None:
-        return False
-    if u["running"] or u["unread"] == "held":
-        raise UserError(u["said"])
-    lock = send_lock(jdir)
-    if not lock.acquire(1):
-        raise UserError("A run of this job still waits for the provider's answer. Look again when it has ended.")
-    try:
-        if u["unread"]:
-            return _set_aside(jdir / f"take_{n}.json")
-        return _close_request(jdir, n, lambda a, rec: a.update(cleared=now()))
-    finally:
-        lock.release()
+def unanswered(jdir: Path) -> list[dict]:
+    """The paid requests of a job folder that are open here."""
+    return [open_request(r) for r in requests_store.open_of(jdir)]
 
 
 def request_held(jdir: Path, rid: str) -> str | None:
-    """Where the world of this job folder has the provider's request `rid` already, in words: a take, or a run's record."""
+    """Where the world of this job folder has the provider's request `rid` already, in words: a take, or a run's record.
+    Raises when it is in none of them and one cannot be opened now."""
     L = job_ledger(jdir)[0]
     if L is None:
         return None
     for jb in (jb for sc in L.data["scenes"] for jb in sc["jobs"]):
         if t := next((t for t in jb["takes"] if t.get("request_id") == rid), None):
             return f"request {rid} is already take {t['n']} of {jb['id']}"
-    for f in L.dir.glob("jobs/*/take_*.json"):
-        with contextlib.suppress(OSError, ValueError):
-            if (run_file(f) or {}).get("prediction_id") == rid:
-                return f"request {rid} is already the one in {f.name} of {f.parent.name}"
-    return None
-
-
-def answer_request(jdir: Path, n: int, rid: str) -> bool:
-    """The director found the request of take_<n>.json at the provider: its id goes into its own record, which closes it.
-    False: it is not open any more. UserError: its run still waits."""
-    lock = send_lock(jdir)
-    if not lock.acquire(1):
-        raise UserError("A run of this job still waits for the provider's answer. Look again when it has ended.")
-    try:
-        return _close_request(jdir, n, lambda a, rec: rec.update(prediction_id=rid))
-    finally:
-        lock.release()
-
-
-def which_open(jdir: Path, n: int | None = None) -> int | None:
-    """The take whose open request an id from the provider's page belongs to: `n`, else the only one that is open; None:
-    none is. UserError: several are, and which one was not said; `n` is not one; its run still waits."""
-    open_ = [u for u in unanswered(jdir) if not u["unread"] and n in (None, u["take"])]
-    if not open_ and n is not None:
-        raise UserError(f"take {n} has no open request")
-    if len(open_) > 1:
-        raise UserError(f"takes {', '.join(str(u['take']) for u in open_)} got no answer: say which of them this is, --asked N")
-    if open_ and open_[0]["running"]:
-        raise UserError(open_[0]["said"])
-    return open_[0]["take"] if open_ else None
-
-
-def run_record(L: Ledger, job: dict, f: Path, request_id: str | None) -> dict:
-    """The take_N.json a paid run wrote for this request (else the one that goes with the file); {} without one."""
-    jdir, out = L.dir / "jobs" / job["id"], {}
-    for x in sorted(jdir.glob("take_*.json")) if jdir.is_dir() else []:
-        try:
-            rec = json.loads(x.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if isinstance(rec, dict):
-            if request_id and rec.get("prediction_id") == request_id:
-                return rec
-            if not request_id and f.resolve() == x.with_suffix(f.suffix).resolve():
-                out = rec
-    return out
+    r = requests_store.by_id(requests_store.of_world(L.dir, away={}), rid)
+    return f"request {rid} is already the one in {r.file.name} of {r.folder.name}" if r else None
 
 
 def sent_of(rec: dict, L: Ledger | None = None, job: dict | None = None) -> tuple[str | None, dict | None]:
@@ -4713,6 +4456,8 @@ def record_take(job_dir, take_path, *, usd, request_id, route, lint=None, error=
             return _record_take(job_dir, Path(take_path).resolve(), usd, request_id, route, lint, error)
     except (UserError, LedgerError, OSError) as e:
         return f"ledger: {e}; take not registered"
+    except Exception:  # an entry with a shape no command writes
+        return f"ledger: the entry of job {Path(job_dir).name} does not read; take not registered"
 
 
 def _record_take(job_dir: Path, f: Path, usd, request_id, route, lint, error) -> str:
@@ -4750,12 +4495,12 @@ def answered_by(L: Ledger, job: dict, request_id: str | None, n: int | None) -> 
         return None
     try:
         n = which_open(jdir, n)
-        if n is not None and not answer_request(jdir, n, request_id):
-            raise UserError(f"the request of take {n} is not open any more; look again")
-    except (OSError, ValueError):
+        r = answer_request(jdir, n, request_id) if n is not None else None
+    except OSError:
         raise UserError("the paid requests of this job could not be read; the take was not added")
-    usd = run_file(jdir / f"take_{n}.json").get("price_estimate_usd") if n is not None else None
-    return float(usd) if isinstance(usd, (int, float)) and not isinstance(usd, bool) and usd >= 0 else None
+    if n is not None and not r:
+        raise UserError(f"the request of take {n} is not open any more; look again")
+    return r.usd if r else None
 
 
 def cmd_take(a):
@@ -6430,7 +6175,7 @@ def run_used(L: Ledger) -> dict[tuple, str]:
                         (x.get("panel"), x.get("sha1")) for x in mw.get("segments") or []]:
                     used[("library", rid)] = used[("sha1", sha)] = jid
             told = {Path(t["path"]).name.split(".")[0] for t in jb["takes"] if t.get("made_with") and t.get("path")}
-            runs = {f.name.split(".")[0] for f in (L.dir / "jobs" / jid).glob("take_*")} | marks.get(jid, set())
+            runs = {f"take_{n}" for n in requests_store.numbers(L.dir / "jobs" / jid)} | marks.get(jid, set())
             if runs - told or any(not t.get("made_with") for t in jb["takes"]):
                 for x in (jb.get("prompt") or {}).get("versions") or []:
                     used[("prompt", jid, x.get("v"))] = jid
@@ -6452,7 +6197,7 @@ def _run_mark(f: Path) -> dict:
 
 def job_was_run(L: Ledger, jid: str) -> bool:
     """Whether a run of this job left a trace: a take's record or file in its folder, or the desk's run marker."""
-    if any((L.dir / "jobs" / jid).glob("take_*")):
+    if requests_store.numbers(L.dir / "jobs" / jid):
         return True
     return any(_run_mark(f).get("job") == jid for f in (L.dir / "takes" / "runs").glob("*.json"))
 
@@ -6719,17 +6464,7 @@ def cmd_archive(a):
         print(f"notice: not in it: {x['path']} ({x['why']})")
 
 
-OPENED = "opened_from.json"  # takes/runs/: {request id: the world that sent it}, the requests that are fetched there
-
-
-def requests_elsewhere(world: Path) -> dict:
-    """The paid requests this world's folder names that another world sent and fetches. Raises OSError or ValueError when
-    that cannot be told."""
-    f = Path(world) / "takes" / "runs" / OPENED
-    data = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
-    if not isinstance(data, dict) or not all(isinstance(x, str) for x in data.values()):
-        raise ValueError(f"{OPENED} is not a list of requests")
-    return data
+OPENED, requests_elsewhere = requests_store.ELSEWHERE, requests_store.elsewhere
 
 
 def settle_opened(L: Ledger, name: str, came_from: str) -> None:
@@ -6743,21 +6478,7 @@ def settle_opened(L: Ledger, name: str, came_from: str) -> None:
                      + (json.dumps({"type": "opened", "at": now(), "from": came_from}, ensure_ascii=False) + "\n").encode("utf-8"))
     for f in L.dir.glob("jobs/*/*_uploads.json"):  # the addresses of files uploaded there: the next run uploads its own, free
         f.unlink()
-    held = {t.get("request_id") for sc in L.data["scenes"] for jb in sc["jobs"] for t in jb["takes"]}
-    away = {}
-    for f in L.dir.glob("jobs/*/take_*.json"):
-        try:
-            rec = json.loads(f.read_text(encoding="utf-8"))
-        except ValueError:
-            continue
-        rid = (no_answer(rec) or {}).get("id") or rec.get("prediction_id") if isinstance(rec, dict) else None
-        if isinstance(rid, str) and rid not in held and not f.with_suffix(".mp4").exists():
-            away[rid] = came_from
-    away = {rid: w for rid, w in {**away, **requests_elsewhere(L.dir)}.items() if w.casefold() != name.casefold()}
-    out = L.dir / "takes" / "runs" / OPENED
-    if away or out.exists():
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(away, indent=2) + "\n", encoding="utf-8")
+    requests_store.leave_behind(L.dir, name, came_from)
 
 
 def cmd_open_archive(a):
@@ -6921,13 +6642,14 @@ def cmd_board(a):
     data = L.data
     film = find_film(data, a.film) if a.film else None
     spent = world_spend(L)
-    unpriced = spent["unpriced"]
+    unpriced, unread = spent["unpriced"], money_.unread(off_ledger(L))
     out = [f"# {data.get('title')}" + (f" - {film.get('title')}" if film else "") + " - production board", "",
            f"Project `{data.get('project')}`, ledger updated {data.get('updated')}. "
            f"Generated by `fp board` from {LEDGER}; edit the ledger, not this file.", "",
            format_line(data), "",
            f"Spend to date {money(spent['total'])} = {spend_parts(spent)}"
-           + (f" ({unpriced} take(s) unpriced)" if unpriced else "") + ".", "",
+           + (f" ({unpriced} take(s) unpriced)" if unpriced else "")
+           + (f"; not known, because it cannot be read: {', '.join(unread)}" if unread else "") + ".", "",
            project_line(data), "",
            *[x for f in ([film] if film else films_in_order(data)) for x in (film_line(L, f), "")],
            "## Scenes", ""]

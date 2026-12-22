@@ -188,11 +188,17 @@ a `--go` or `--resume`; the take gets its grade, target and `made_with`:
   (the runner, the desk, `fp take add`), whenever, reads that and the request id; the job may have changed since. While the
   ledger does not read, the record keeps the bare facts and they are told at registration. Without that record (a
   run of `seedance_comfy.py`, a video added by hand) a paid take's `made_with` is `null`;
+- `take_N.json` has one reader and writer, `scripts/film_production/core/requests_store.py`, for the runner, `fp` and the desk;
+  its `STEPS` table says which step may follow which, and any other raises. It works while the ledger does not read;
 - `take_N.json` is written before the request goes out (`asked`: what, price, time) and gets the id after. A refusal removes
   it. With no id it is open: it may have been charged, it counts as spent, and `--go` waits for `--not-made N`. A record
   that cannot be read is open too (`--not-made N` sets a damaged one aside as `take_N.json.set-aside`), unless the ledger
-  has its take. What another world sent is not open. `fp.unanswered` answers this for the desk and the runner;
-- `jobs/<jid>/send.lock` is held while a run waits for its answer: nothing closes that request meanwhile;
+  has its take. What another world sent is not open.
+  While `takes/runs/opened_from.json` does not read, whose an unsettled request is cannot be told: it is open, and says why;
+- `jobs/<jid>/send.lock` is held while a run waits for its answer: nothing closes that request meanwhile. `requests.lock` is
+  held for the moment of one write;
+- a record that cannot be opened at this moment is not registered past: the line says so, and the take is registered when
+  it opens. A damaged one is registered, with a note that what it was made with is not known;
 - `--resume <id>` reads the route from that record, not from the job. An id no record holds is that of the open request;
   with several open, `--take N` says which. `fp take <p> <jid> add <file> --request-id ID` (`--asked N`) closes it too;
 - a provider's key goes only to that provider's own host over https, whatever address a record names, and follows no redirect;

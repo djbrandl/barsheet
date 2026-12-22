@@ -31,7 +31,6 @@ import json
 import math
 import os
 import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -44,6 +43,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+from film_production.core import base, files as files_, requests_store as store  # noqa: E402
 HERE = Path(__file__).resolve().parent
 UA = "Mozilla/5.0"  # Replicate's API answered 403 to urllib's default agent (2026-10-31)
 ASPECTS = {"16:9", "9:16", "1:1", "21:9"}
@@ -217,7 +219,7 @@ def cached_upload(route, path, job_dir, do_upload, original=None):
     cache[digest] = {"file": os.path.relpath(original or path, job_dir).replace("\\", "/"), "size": path.stat().st_size,
                      "url": url, "copied": True, "uploaded_epoch": time.time(),
                      "uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-    write_record(cache_file, cache)
+    files_.swap_in(cache_file, files_.as_json(cache))
     print(f"  uploaded {path.name} -> {url}")
     return url
 
@@ -248,13 +250,12 @@ def ledger_gate(job_dir):
         return False, f"ledger: {type(e).__name__}: {e}; --go waits until the ledger reads"
 
 
-def ledger_take(job_dir, path, rec, route, error=None):
+def ledger_take(r, path, route, error=None):
     """Register the take with scripts/film_production/fp.py (record_take): usd = the run's price estimate, unless the
     provider failed the request (usd unknown until the dashboard confirms). Printed, never raised: the take is paid."""
     try:
-        msg = load_fp().record_take(job_dir, path, usd=None if error else rec.get("price_estimate_usd"),
-                             request_id=rec.get("prediction_id"), route=route.name, lint=rec.get("prompt_lint"),
-                             error=error)
+        msg = load_fp().record_take(r.folder, path, usd=None if error else r.usd, request_id=r.id, route=route.name,
+                                    lint=r.record.get("prompt_lint"), error=error)
     except Exception as e:  # a broken ledger module must not lose a paid take; the file is on disk either way
         msg = f"ledger: {type(e).__name__}: {e}; take not registered (fp take ... add {path})"
     print("  " + msg)
@@ -275,46 +276,25 @@ def convert_prompt(prompt, route):
     return text, sample, leftovers
 
 
-def next_take(job_dir):
-    nums = [int(m.group(1)) for f in job_dir.glob("take_*.*") if (m := re.fullmatch(r"take_(\d+)\.(mp4|json)", f.name))]
-    return max(nums, default=0) + 1
-
-
 def take_for(job_dir, pid, take=None):
-    """(N, its record, whether that request is open) of request `pid`; for an id read off the provider's page, of the
-    request here that is open (fp.which_open; take: the one it was said to be); else (the next N, None, False)."""
-    for f in sorted(job_dir.glob("take_*.json")):
-        m = re.fullmatch(r"take_(\d+)\.json", f.name)
-        try:
-            rec = json.loads(f.read_text(encoding="utf-8")) if m else None
-        except (OSError, ValueError):
-            continue
-        if isinstance(rec, dict) and rec.get("prediction_id") == pid:
-            return int(m.group(1)), rec, False
-    fp = load_fp()
+    """(the request `pid` calls for, whether it is open): the one whose record holds that id; for an id read off the provider's
+    page, the one here that is open (store.which_open; take: the one it was said to be); else (None, False)."""
     try:
+        rows = store.of_job(job_dir, away={})
+        if r := store.by_id(rows, pid):
+            return r, False
+        for x in rows:
+            if x.state == store.DAMAGED:
+                print(f"  note: {x.said}")
+        fp = load_fp()
         if held := fp.request_held(job_dir, pid):
             sys.exit(f"NOT FETCHED: {held}")
-        n = fp.which_open(job_dir, take)
-        return (n, fp.run_file(job_dir / f"take_{n}.json"), True) if n is not None else (next_take(job_dir), None, False)
-    except fp.UserError as e:
+        n = store.which_open(job_dir, take)
+        return (None, False) if n is None else (store.one(job_dir, n), True)
+    except base.UserError as e:
         sys.exit(f"NOT FETCHED: {str(e).replace('--asked N', '--take N')}")
-    except (fp.LedgerError, OSError, ValueError) as e:
+    except Exception as e:  # the ledger does not read
         sys.exit(f"NOT FETCHED: the requests of this job could not be read ({type(e).__name__})")
-
-
-def write_record(path, rec):
-    """Beside, then swapped whole: a run that is killed never leaves half a record."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, indent=2), encoding="utf-8")
-    for wait in (0.05, 0.2, 0.5, 1, 2, 4, None):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:  # on Windows: a reader has it open for this moment
-            if wait is None:
-                raise
-            time.sleep(wait)
 
 
 class NotMade(SystemExit):
@@ -534,7 +514,7 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
 # ---------------------------------------------------------------- run (shared)
 
 def send(route, job_dir, args, job, inp, prompt, media, read, rq, s, key):
-    """Everything up to the one paid submission: (N, the record take_N.json holds). Refuses before any upload when the
+    """Everything up to the one paid submission: the request (store.PaidRequest). Refuses before any upload when the
     files or the price are not the ones that were confirmed."""
     no_open_request(job_dir, args.not_made)
     package = job_dir / "package.json"
@@ -568,47 +548,33 @@ def send(route, job_dir, args, job, inp, prompt, media, read, rq, s, key):
         q = route.quote(rq, s, key, body, ctx)
         if q:
             print("  " + q)
-        with asking(job_dir):
-            n = next_take(job_dir)
-            asked = {"route": route.name, **ask(f"{inp['duration']} s at {inp['resolution']}", ctx["usd"]), "sent": kept}
-            write_record(job_dir / f"take_{n}.json", asked)  # before it is asked for: whatever happens now, it is known
+        with asking(job_dir):  # written before it is asked for: whatever happens now, it is known
+            r = store.ask(job_dir, route.name, f"{inp['duration']} s at {inp['resolution']}", ctx["usd"], kept)
             try:
                 extra = route.submit(rq, s, key, body, job)  # exactly once; exits on any doubt, never retries
             except NotMade:
-                (job_dir / f"take_{n}.json").unlink(missing_ok=True)
+                store.refuse(r)
                 raise
             except NoAnswer as e:
-                if e.pid:
-                    asked["asked"]["request_id"] = e.pid
-                    write_record(job_dir / f"take_{n}.json", asked)
+                store.lose(r, e.pid)
                 raise
-            pid = extra["prediction_id"]
-            print(f"  request {pid} submitted -> take_{n}.json (resume with --resume {pid})", flush=True)
-            write_record(job_dir / f"take_{n}.json", {**asked, **extra,  # the id first, before anything else
-                                                       **({"prompt_lint": prompt_lint} if prompt_lint else {})})
-        rec = {**asked, **extra, "inputs": {k: v for k, v in body.items() if k != "prompt"},
-               "local_files": {os.path.relpath(origin[Path(k)], job_dir).replace("\\", "/"): v for k, v in urls.items()},
-               "prompt_file": inp["prompt_file"], "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
-               "sent_prompt_sha256": hashlib.sha256(ctx["text"].encode("utf-8")).hexdigest(),
-               "prompt_words": len(ctx["text"].split()), "prompt_chars": len(ctx["text"]),
-               "price_estimate_usd": ctx["usd"], "quote": q, **({"prepared": prep} if prep else {}),
-               **({"prompt_lint": prompt_lint} if prompt_lint else {})}
-        write_record(job_dir / f"take_{n}.json", rec)
-        return n, rec
-
-
-def ask(what, usd):
-    """The part of take_N.json written before the paid request goes out. Until the request's id is beside it, nobody knows
-    whether it was made (fp.unanswered)."""
-    return {"asked": {"id": secrets.token_hex(8), "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                      "what": what, "usd": usd}, "price_estimate_usd": usd}
+            pid, lint_kept = store.id_of(extra), {"prompt_lint": prompt_lint} if prompt_lint else {}
+            print(f"  request {pid} submitted -> take_{r.take}.json (resume with --resume {pid})", flush=True)
+            r = store.answer(r, pid, {**extra, **lint_kept})  # the id first, before anything else
+        return store.keep(r, {
+            "inputs": {k: v for k, v in body.items() if k != "prompt"},
+            "local_files": {os.path.relpath(origin[Path(k)], job_dir).replace("\\", "/"): v for k, v in urls.items()},
+            "prompt_file": inp["prompt_file"], "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+            "sent_prompt_sha256": hashlib.sha256(ctx["text"].encode("utf-8")).hexdigest(),
+            "prompt_words": len(ctx["text"].split()), "prompt_chars": len(ctx["text"]),
+            "quote": q, **({"prepared": prep} if prep else {})})
 
 
 @contextlib.contextmanager
 def asking(job_dir):
-    """Held (fp.send_lock) from before the paid request goes out until its answer is written: everyone else sees that this
+    """Held (store.send_lock) from before the paid request goes out until its answer is written: everyone else sees that this
     run still waits, two runs never ask at once, and the system lets go of it when the run is killed."""
-    lock = load_fp().send_lock(job_dir)
+    lock = store.send_lock(job_dir)
     if not lock.acquire(2):
         sys.exit("NOT SENT: another run of this job still waits for the provider's answer. Nothing was billed.")
     try:
@@ -622,23 +588,23 @@ def no_open_request(job_dir, not_made=None, mine=False):
     """Ends a new --go while an earlier request of this job is open: it may have been charged. not_made: the take whose
     request the director looked up and found was not made. mine: the caller holds asking()."""
     try:
-        fp = load_fp()
-        try:
-            if not_made is not None:
-                fp.clear_unanswered(job_dir, not_made)
-        except fp.UserError as e:
-            sys.exit(f"NOT SENT: {e} Nothing was uploaded or billed.")
-        still = fp.unanswered(job_dir, look=not mine)
+        if not_made is not None:
+            try:
+                store.clear(job_dir, not_made)
+            except store.StepRefused as e:
+                sys.exit(f"NOT SENT: {e} Nothing was uploaded or billed.")
+        still = store.open_of(job_dir, waits=False if mine else None)
+        if any(r.state == store.WHOSE for r in still):
+            raise base.Unreadable
     except Exception as e:
         sys.exit(f"NOT SENT: the earlier requests of this job could not be read ({type(e).__name__}). Nothing was uploaded "
                  f"or billed.")
     if still:
-        u = still[0]
-        how = "" if u["running"] or u["unread"] == "held" else (
-            f" If it was not made: --go --not-made {u['take']}, which sets the damaged record aside" if u["unread"] else
-            f" If it is there: --resume <its request id> --take {u['take']}, no new charge. If it was not made: --go "
-            f"--not-made {u['take']}")
-        sys.exit(f"NOT SENT: {u['said']}{how}")
+        r = still[0]
+        how = {store.UNCLEAR: f" If it is there: --resume <its request id> --take {r.take}, no new charge. If it was not made: --go "
+                              f"--not-made {r.take}",
+               store.DAMAGED: f" If it was not made: --go --not-made {r.take}, which sets the damaged record aside"}
+        sys.exit(f"NOT SENT: {r.said}{how.get(r.state, '')}")
 
 
 def sent_record(job_dir, job, files, package):
@@ -665,12 +631,15 @@ def run(route, job_dir, args, loaded=(), found=None):
     s = requests.Session()
     opened = False  # an id read off the provider's page, for a request that is open here: not its own until it is answered for
     if args.resume:
-        n, rec, opened = found
-        rec = rec if rec and not opened and route.can_poll(rec) else {**(rec or {}), "route": route.name, **route.rec_for_id(args.resume)}
+        r, opened = found  # r None: no record here has this id
+        rec = r.record if r else {}
+        if not rec or opened or not route.can_poll(rec):
+            rec = {**rec, "route": route.name, **route.rec_for_id(args.resume)}
     else:
-        n, rec = send(route, job_dir, args, *loaded, requests, s, key)
+        r = send(route, job_dir, args, *loaded, requests, s, key)
+        rec = r.record
 
-    pid = rec["prediction_id"]
+    pid = store.id_of(rec)
     t0, last, backoff = time.time(), 0.0, 2
     while True:
         if time.time() - t0 > TIMEOUT_S:
@@ -685,22 +654,23 @@ def run(route, job_dir, args, loaded=(), found=None):
                 re.search(r"HTTP 404\b", str(info[0])) if state == "failed" else None
             if state == "stop" or said:  # not known there, or not given: the take stays open
                 sys.exit(f"NOT FETCHED: the provider gave no take for the request {pid}{f' ({said[0]})' if said else ''}. Look at the id on its "
-                         f"own page. Take {n} stays as it is.")
-            fp = load_fp()
+                         f"own page. Take {r.take} stays as it is.")
             try:
-                if not fp.answer_request(job_dir, n, pid):
-                    sys.exit(f"NOT FETCHED: the request of take {n} is not open any more. Look again.")
-            except fp.UserError as e:
+                n, r = r.take, store.find(job_dir, r.take, pid)
+            except base.UserError as e:
                 sys.exit(f"NOT FETCHED: {e}")
+            if r is None:
+                sys.exit(f"NOT FETCHED: the request of take {n} is not open any more. Look again.")
             opened = False
+        if state in ("done", "failed"):  # with the address it was fetched at
+            r = store.adopt(job_dir, rec) if r is None else r if rec == r.record else store.keep(r, rec)
         if state == "done":
             url, data = info
             break
         if state == "failed":
             status, error, data = info
-            rec.update({"status": status, "error": error, "final": data})
-            write_record(job_dir / f"take_{n}.json", rec)
-            ledger_take(job_dir, job_dir / f"take_{n}.json", rec, route, error=f"{status}: {str(error)[:300]}")
+            r = store.fail(r, status, error, data)
+            ledger_take(r, r.file, route, error=f"{status}: {str(error)[:300]}")
             sys.exit(f"request {pid} {status}: {error}")
         if state == "stop":
             sys.exit(f"poll stopped: {info}; the job may still be running; resume with --resume {pid}")
@@ -715,28 +685,26 @@ def run(route, job_dir, args, loaded=(), found=None):
             print(f"  {info}  {time.time() - t0:.0f} s")
         time.sleep(POLL_S)
 
-    rec.update({"status": "completed", "final": data, "output_url": url})
-    write_record(job_dir / f"take_{n}.json", rec)  # a failed download can be retried with --resume
-    dst = job_dir / f"take_{n}.mp4"
+    r = store.done(r, url, data)  # a failed download can be retried with --resume
+    dst = r.video
     part = dst.with_suffix(".mp4.part")
-    with requests.get(url, headers={"User-Agent": UA}, stream=True, timeout=600) as r:  # no key to the CDN
-        r.raise_for_status()
+    with requests.get(url, headers={"User-Agent": UA}, stream=True, timeout=600) as got:  # no key to the CDN
+        got.raise_for_status()
         with part.open("wb") as fh:
-            for chunk in r.iter_content(1 << 20):
+            for chunk in got.iter_content(1 << 20):
                 fh.write(chunk)
-    part.replace(dst)
+    r = store.fetch(r, part)
     info = probe(dst) or {}
     v = next((st for st in info.get("streams", []) if st.get("codec_type") == "video"), {})
     aus = [st for st in info.get("streams", []) if st.get("codec_type") == "audio"]
     res = {"duration_s": float(info.get("format", {}).get("duration", 0)), "width": v.get("width"),
            "height": v.get("height"), "fps": fps(v.get("r_frame_rate", "0/1")),
            "audio_streams": [f"{a['codec_name']} {a.get('channels', '?')}ch" for a in aus]}
-    rec["result"] = res
-    write_record(job_dir / f"take_{n}.json", rec)
+    r = store.keep(r, {"result": res})
     print(f"done in {time.time() - t0:.0f} s -> {dst}")
     print(f"  {res['duration_s']:.2f} s  {res['width']}x{res['height']}  {res['fps']:g} fps  "
           f"audio: {', '.join(res['audio_streams']) or 'none'}")
-    ledger_take(job_dir, dst, rec, route)
+    ledger_take(r, dst, route)
 
 
 # how every route says that it cannot tell whether the paid request was made; the provider's own words come after it
@@ -924,7 +892,7 @@ def ws_submit(rq, s, key, body, job):
 
 
 def ws_fetch(rq, s, key, rec):
-    r = key_get(s, f"{WS_API}/predictions/{in_path(rec['prediction_id'])}/result", WS_API,
+    r = key_get(s, f"{WS_API}/predictions/{in_path(store.id_of(rec))}/result", WS_API,
                 {"Authorization": f"Bearer {key}", "User-Agent": UA})
     if transient(r):
         return "retry", f"HTTP {r.status_code}"
@@ -1260,12 +1228,12 @@ def main():
     if args.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing
         sys.exit("refused: a paid run cannot be started from the desk's Claude panel. The director starts it.")
     job_dir = Path(args.job).resolve() if Path(args.job).is_absolute() else (Path.cwd() / args.job).resolve()
-    if not (job_dir / "job.json").exists() and not any(job_dir.glob("take_*.json")):
+    if not (job_dir / "job.json").exists() and not store.numbers(job_dir):
         job_dir = (ROOT / args.job).resolve()
     found, loaded = None, ()
     if args.resume:  # the request's own record says where it went; the job may name another route by now, or nothing
         found = take_for(job_dir, args.resume, args.take)
-        name = (found[1] or {}).get("route") or args.route
+        name = (found[0].record.get("route") if found[0] else None) or args.route
         if not name:
             with contextlib.suppress(OSError, ValueError, AttributeError):
                 name = json.loads((job_dir / "job.json").read_text(encoding="utf-8")).get("route")
