@@ -40,10 +40,12 @@ def test_how_an_answer_came_is_said_in_words(tmp_path):
             {"answer": "none", "left": 0, "verified": True}, {"answer": "text", "left": 0, "verified": True},
             {"answer": "text", "left": 2, "verified": True}, {"answer": "text", "left": 0, "verified": False}, {"answer": None}]
     code = """
-      const { answerWords, factTime } = await import('./js/facts.js');
-      out([DATA.map(answerWords), factTime({ t: 2.1, t_end: 3 }), factTime({ t: 0, t_end: null }), factTime({ t: null })]);
+      const { answerWords, factTime, withoutWords } = await import('./js/facts.js');
+      out([DATA.map(answerWords), factTime({ t: 2.1, t_end: 3 }), factTime({ t: 0, t_end: null }), factTime({ t: null }),
+           [["the sheet of Ana", "the plate of Hall"], [], undefined, "odd"].map(withoutWords)]);
     """
-    words, span, start, none = page_code(tmp_path, code, said)
+    words, span, start, none, without = page_code(tmp_path, code, said)
+    assert without == ["judged without the sheet of Ana, the plate of Hall", "", "", ""]
     assert words[:3] == ["2 facts, each a flag. 1 line did not fit and stays in the report.", "1 fact, each a flag.",
                          "It lists nothing that departs, differs or is defective."]
     assert all(w.startswith("Kept as text: ") for w in words[3:6]) and "2 lines did not fit" in words[4]

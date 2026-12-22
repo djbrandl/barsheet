@@ -1983,7 +1983,6 @@ class RunManager:
             self._reconcile()
             if read_marker(review_marker_path(pdir)) is not None:
                 raise RunError(409, REVIEW_BUSY)
-        sends = self._review_sends(pdir, key)
         args = [str(pdir), key, f"--brief={brief}", *([f"--file={file}"] if file else []),
                 *([f"--reviewer-tool={self.reviewer_tool}"] if self.reviewer_tool else [])]
         code, text = self._dry("review_run.py", args)
@@ -2031,21 +2030,7 @@ class RunManager:
         return {"quote": q["id"], "expires_s": REVIEW_QUOTE_S, "key": key, "brief": brief_text, "brief_kind": brief,
                 "files": files, "not_sent": not_sent, "total_bytes": sum(f["bytes"] for f in files),
                 "total_size": total, "time": self.time_said("review", size, self.reviewer_kind()),
-                **writes_fields(pdir, told, "report"),
-                "sends": sends}
-
-    def _review_sends(self, pdir: Path, key: str) -> dict | None:
-        """A take's job's send facts, as plain facts: a review uploads what its own dry run lists, so the job's run gate
-        never applies to it. Any other item names no job: None."""
-        hit = re.fullmatch(r"take:([^/]+)/\d+", key)
-        if not hit or not NAME_RE.fullmatch(hit.group(1)):
-            return None
-        try:
-            L, jb, sc = fp.job_ledger(pdir / "jobs" / hit.group(1))
-            return fp.send_facts(L, sc, jb) if L is not None and jb is not None else None
-        except Exception:
-            log.exception("the send facts of %s/%s could not be read", pdir.name, hit.group(1))
-            return None
+                **writes_fields(pdir, told, "report")}
 
     def _review_start(self, project: str, quote) -> dict:
         pdir = self._gate_tool(project, REVIEW_IN_PANEL)

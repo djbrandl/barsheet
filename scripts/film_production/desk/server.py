@@ -3582,7 +3582,8 @@ class App:
     def reviews(self, name: str, key) -> dict:
         """The reports registered on an item: who, when, whether the reviewed file changed since (stale) and whether
         the reviewer's read check matched the file (verified, from the report's own header). answer, left and flags: the
-        facts it lists, as filed (review_flags.py); answer is null on a report kept as text only. The top-level flags are
+        facts it lists, as filed (review_flags.py); answer is null on a report kept as text only. unread: the sheets and
+        plates it did not confirm opening; a flag that leans on one names it (without). The top-level flags are
         what reviews of other items filed on this one (a shot's, from its takes), each with the item reviewed (of)."""
         L, base = self.load(name)
         if not isinstance(key, str) or not key or len(key) > MAX_KEY:
@@ -3591,7 +3592,8 @@ class App:
         for f in L.data.get("flags") or []:
             if isinstance(f.get("report"), str) and f["report"] in about:
                 filed.setdefault(f["report"], []).append({k: f.get(k) for k in ("id", "item", "state", "text", "note", "kind",
-                                                                                "t", "t_end", "report")})
+                                                                                "t", "t_end", "report")}
+                                                      | ({"without": f["without"]} if f.get("without") else {}))
         for r in L.data.get("reports") or []:
             if r.get("item") != key:
                 continue
@@ -3605,7 +3607,8 @@ class App:
             out.append({"id": r.get("id"), "by": r.get("by"), "model": r.get("model"), "date": r.get("date"),
                         "path": r.get("path"), "stale": bool(stale),
                         "verified": bool(m and m.group(1).startswith("matches")),
-                        "answer": r.get("answer"), "left": r.get("left") or 0, "flags": filed.get(r.get("id")) or [],
+                        "answer": r.get("answer"), "left": r.get("left") or 0, "unread": r.get("unread") or [],
+                        "flags": filed.get(r.get("id")) or [],
                         "file": self.file_obj(name, base, r.get("path"))})
         return {"reports": out, "flags": [{**f, "of": about[rid]} for rid, fs in filed.items() for f in fs
                                           if f["item"] == key and about[rid] != key]}
@@ -4502,7 +4505,8 @@ class App:
         if newest:
             fact = (f"The newest Gemini report on it: {q(newest['id'])} dated {q(newest['date'])}, path "
                     f"{q(newest['path'])}, file changed since: {'yes' if newest['stale'] else 'no'}, read check "
-                    f"verified: {'yes' if newest['verified'] else 'no'}.")
+                    f"verified: {'yes' if newest['verified'] else 'no'}."
+                    + (f" It was {fp.review_flags.without_words(newest['unread'])}." if newest["unread"] else ""))
         else:
             fact = "There is no Gemini report on it."
         return safe_words(fact, 700) + " " + safe_words(REVIEW_VISUAL.format(key=item.key), 900)

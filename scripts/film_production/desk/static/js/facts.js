@@ -15,6 +15,9 @@ export function factTime(f) {
 
 export const factKind = (f) => KIND_WORDS[f.kind] || f.kind || "";
 
+/** "judged without the sheet of Ana": the references the reviewer did not confirm opening; "" when it opened them all. */
+export const withoutWords = (names) => (arr(names).length ? `judged without ${arr(names).join(", ")}` : "");
+
 /** How a report's answer came: words for its line, or "" for a report with no fields asked of it. */
 export function answerWords(r) {
   const left = Number(r.left) || 0;
@@ -45,7 +48,8 @@ export function factRows(flags, { seek = null, lead = null } = {}) {
         h("span", { class: "small muted" }, factKind(f)),
         item.startsWith("shot:") && !lead ? h("span", { class: "mono small muted" }, item.slice(5)) : null,
         lead ? lead(f) : null,
-        f.state && f.state !== "open" ? h("span", { class: "small faint" }, f.state === "task" ? "made a task" : f.note ? `${f.state}: ${f.note}` : f.state) : null),
-      h("div", { class: "fc-text" }, f.text || ""));
+        f.state && f.state !== "open" ? h("span", { class: "small faint" }, f.state === "task" ? "made a task" : f.note ? `${f.state === "addressed" ? "closed" : f.state}: ${f.note}` : f.state) : null),
+      h("div", { class: "fc-text" }, f.text || ""),
+      withoutWords(f.without) ? h("div", { class: "small amber" }, withoutWords(f.without)) : null);
   }));
 }

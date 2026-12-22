@@ -47,12 +47,19 @@ def test_the_form_is_read_through_bullets_tables_and_marks(line):
     "FLAG | s01_01 | 00:08.6 | cast | past the end", "FLAG | s01_01 | 00:03.0-00:02.0 | cast | x",
     "FLAG | s01_01 | 00:71 | cast | x", "FLAG | s01_01 | 00:02.1 | mood | x", "FLAG | s01_01 | 00:02.1 | cast |",
     "FLAG | s01_01 | 00:02.1 | cast", "FLAG | s01_01 | 00:02.1 | cast | " + "x" * 601,
-    "FLAG | s01_01 | 00:02.1 | cast | the walk is unconvincing", "FLAG | s01_01 | 00:02.1 | defect | poor quality hands",
+    "FLAG | s01_01 | 00:02.1 | cast | the walk is convincing", "FLAG | s01_01 | 00:02.1 | place | a better hall than take 1",
     "FLAG |", "FLAG | s01_01, s01_02 | 00:02.1 | cast | x"])
 def test_a_line_that_does_not_fit_is_left_as_text_and_counted(line):
     assert read(line) == {"answer": "text", "left": 1, "flags": []}
     got = read("FLAG | s01_01 | 00:01 | cast | the coat is blue\n" + line)
     assert (got["answer"], got["left"], len(got["flags"])) == ("flags", 1, 1)
+
+
+@pytest.mark.parametrize("words", [
+    "the left knee bends at an unnatural angle", "the sword turns into a realistic rifle", "the hands are poorly formed",
+    "the picture quality drops to blocks", "bad lip-sync: the mouth stays shut", "the fall looks unconvincing: she floats"])
+def test_a_word_that_says_what_is_wrong_is_a_fact_and_is_filed(words):
+    assert [f["text"] for f in read(f"FLAG | s01_01 | 00:02.1 | defect | {words}")["flags"]] == [words]
 
 
 def test_the_end_of_the_file_words_in_speech_and_a_bar_in_the_words():
@@ -141,17 +148,17 @@ def test_a_newer_review_takes_the_place_of_the_older_ones_open_flags(real, capsy
     go(real, "take:j_a/1", capsys)
     d = real.data()
     assert [(f["id"], f["state"]) for f in d["flags"]] == [("F001", "addressed"), ("F002", "task")]  # a task is the director's
-    assert d["flags"][0]["note"] == "a newer review (R002) lists the facts again" and d["reports"][-1]["answer"] == "none"
+    assert d["flags"][0]["note"] == "replaced by a newer review (R002)" and d["reports"][-1]["answer"] == "none"
 
 
-@pytest.mark.parametrize("verdict", ["approve", "reject"])
-def test_the_verdict_closes_the_takes_flags_and_no_others(real, capsys, verdict):
+def test_a_rejection_closes_the_takes_flags_and_no_others_and_an_approval_closes_none(real, capsys):
     real.say(FACT)
     go(real, "take:j_a/1", capsys)
     fp.main(["flag", str(real.p), "add", "--item", "shot:s01_01", "--text", "mine", "--by", "director"])
-    assert fp.main(["take", str(real.p), "j_a", "1", verdict]) in (0, None)
-    flags = real.data()["flags"]
-    assert [f["state"] for f in flags] == ["addressed", "open"] and flags[0]["note"].startswith("the take was ")
+    assert fp.main(["take", str(real.p), "j_a", "1", "approve"]) in (0, None)
+    assert [(f["state"], f["note"]) for f in real.data()["flags"]] == [("open", ""), ("open", "")]  # nothing was addressed
+    assert fp.main(["take", str(real.p), "j_a", "1", "reject"]) in (0, None)
+    assert [(f["state"], f["note"]) for f in real.data()["flags"]] == [("addressed", "the take was rejected"), ("open", "")]
     n = real.data()["log"][-1]["n"]  # the revert of the verdict opens them again
     assert fp.main(["revert", str(real.p), str(n)]) in (0, None)
     assert [f["state"] for f in real.data()["flags"]] == ["open", "open"]
@@ -163,17 +170,54 @@ def test_an_older_or_hand_edited_flag_does_not_stop_a_verdict(real, capsys):
     old = {"id": "F090", "item": "take:j_a/1", "text": "x", "cause": "", "by": "claude", "state": "open", "date": "", "note": ""}
     ledger(real, lambda d: d["flags"].extend([old, {**old, "id": "F091", "report": ["R001"], "t": "soon"}]))
     assert fp.main(["flag", str(real.p), "list"]) in (0, None)
-    assert fp.main(["take", str(real.p), "j_a", "1", "approve"]) in (0, None)
+    assert fp.main(["take", str(real.p), "j_a", "1", "reject"]) in (0, None)
     assert [f["state"] for f in real.data()["flags"]] == ["addressed", "open", "open"]
 
 
-def test_a_guides_facts_go_on_the_scenes_shots_and_its_verdict_closes_them(real, capsys, monkeypatch):
+def test_a_guides_facts_go_on_the_scenes_shots_and_its_rejection_closes_them(real, capsys, monkeypatch):
     monkeypatch.setenv("STUB_CHECK", "FILE CHECK: guide_v001.mp4: duration 8.0 s, sound yes\n"
                        "FLAG | s01_02 | 00:05 | departure | the camera moves; the plan holds\nFLAG | whole | 00:07 | defect | black frames\n")
     go(real, "rung:s01/blockout", capsys)
     assert [f["item"] for f in real.data()["flags"]] == ["shot:s01_02", "rung:s01/blockout"]
     assert fp.main(["review", str(real.p), "s01", "blockout", "v1", "approve"]) in (0, None)
-    assert {f["state"] for f in real.data()["flags"]} == {"addressed"}
+    assert {f["state"] for f in real.data()["flags"]} == {"open"}
+    assert fp.main(["review", str(real.p), "s01", "blockout", "v1", "reject"]) in (0, None)
+    assert {(f["state"], f["note"]) for f in real.data()["flags"]} == {("addressed", "blockout v1 was rejected")}
+
+
+def test_a_sheet_not_confirmed_as_opened_is_named_on_the_report_and_on_the_facts_that_lean_on_it(real, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_CHECK", CHECKS.replace("FILE CHECK: ana_sheet.png: 1280x720\n", "") + FACT
+                       + "FLAG | s01_01 | 00:04 | place | the door is on the left\nFLAG | s01_01 | 00:05 | defect | Ana flickers\n")
+    go(real, "take:j_a/1", capsys)
+    d = real.data()
+    assert d["reports"][0]["unread"] == ["the sheet of Ana"]
+    assert [f.get("without") for f in d["flags"]] == [["the sheet of Ana"], None, None]  # only what is judged against it
+    assert fp.main(["flag", str(real.p), "list"]) in (0, None)
+    assert "the sheet has it green (judged without the sheet of Ana)" in capsys.readouterr().out
+    real.say(FACT)  # every file opened: nothing is said
+    go(real, "take:j_a/1", capsys)
+    d = real.data()
+    assert "unread" not in d["reports"][1] and "without" not in d["flags"][-1]
+
+
+def test_a_fact_leans_on_who_it_names_else_on_everyone_in_its_shot():
+    shots = {"a": {"cast": ["Ana", "Bo"], "locations": ["Hall"]}, "b": {"cast": ["Cy"], "locations": []}}
+    missing = [("cast", "Ana", "the sheet of Ana"), ("cast", "Cy", "part of the sheet of Cy"), ("locations", "Hall", "the plate of Hall")]
+
+    def of(item, kind, text):
+        facts = {"flags": [{"item": item, "kind": kind, "text": text}]}
+        rf.lean(facts, missing, shots)
+        assert facts["unread"] == [w for _, _, w in missing]
+        return facts["flags"][0].get("without")
+    assert of("shot:a", "cast", "the coat is blue") == ["the sheet of Ana"]
+    assert of("shot:a", "cast", "Bo wears a hat") is None  # Bo's sheet was opened
+    assert of("shot:a", "cast", "Anabel wears a hat") == ["the sheet of Ana"]  # no one here: everyone
+    assert of("shot:b", "place", "a second door") is None
+    assert of("take:j/1", "cast", "the faces change") == ["the sheet of Ana", "part of the sheet of Cy"]
+    assert of("take:j/1", "sound", "Ana hums") is None
+    facts = {"flags": []}
+    rf.lean(facts, [], shots)
+    assert facts == {"flags": []}
 
 
 def test_a_shot_that_went_while_the_review_ran_leaves_the_fact_on_the_take(real, capsys):
@@ -189,7 +233,9 @@ def test_a_shot_that_went_while_the_review_ran_leaves_the_fact_on_the_take(real,
 @pytest.mark.parametrize("given", ["not json", "[]", '{"answer": "maybe", "flags": []}', '{"answer": "flags", "flags": []}',
                                    '{"answer": "none", "flags": [{"item": "x", "text": "y", "kind": "cast"}]}',
                                    '{"answer": "flags", "flags": [{"item": "take:j_a/1", "text": "y", "kind": "mood"}]}',
-                                   '{"answer": "flags", "flags": [{"item": "take:j_a/1", "text": "y", "kind": "cast", "t": 3, "t_end": 1}]}'])
+                                   '{"answer": "flags", "flags": [{"item": "take:j_a/1", "text": "y", "kind": "cast", "t": 3, "t_end": 1}]}',
+                                   '{"answer": "text", "flags": [], "unread": "the sheet"}',
+                                   '{"answer": "flags", "flags": [{"item": "take:j_a/1", "text": "y", "kind": "cast", "without": [1]}]}'])
 def test_a_flags_file_that_is_not_one_is_refused_and_writes_nothing(real, capsys, given):
     listed, rep = touch(real.p / "f.json", given), touch(real.p / "reviews/x.md", "# x")
     before = (real.p / "production.json").read_bytes()

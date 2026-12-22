@@ -1539,12 +1539,10 @@ def test_a_local_draft_shows_its_notices_and_a_failing_final_is_refused(lw):
     assert lw.calls() == []
 
 
-def test_a_takes_review_carries_its_jobs_facts_and_never_its_run_gate(rw):
-    r = rw.mgr.review_prepare("proj", "take:j_a/1")
-    assert r["sends"] is not None and r["sends"]["job"] == "j_a" and "gate_line" not in r
+def test_a_takes_review_never_asks_its_jobs_run_gate(rw):
     edit_job(rw.p, "j_a", grade="final", waiver=None)  # a final whose run gate fails: the review still goes
-    assert rw.mgr.review_prepare("proj", "take:j_a/1")["sends"]["grade"] == "final"
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
+    assert "gate_line" not in r and "sends" not in r  # a review sends what its own list names, not the job's files
     rw.mgr.review_start("proj", r["quote"])
     assert tool_done(rw.mgr, "proj", "review")["state"] == "done" and rw.sent()
 

@@ -2941,7 +2941,7 @@ def test_reviews_say_whether_the_file_changed_since_and_whether_the_read_was_ver
     assert reps[0]["path"] == "reviews/take_a.md" and reps[0]["file"]["text_url"].endswith("reviews/take_a.md")
     touch(beta / "jobs/j_b/take_2.mp4", b"changed")
     assert [r["stale"] for r in d.get(url)[1]["reports"]] == [True, True]
-    assert [(r["answer"], r["left"], r["flags"]) for r in reps] == [(None, 0, [])] * 2  # reports with no fields
+    assert [(r["answer"], r["left"], r["unread"], r["flags"]) for r in reps] == [(None, 0, [], [])] * 2  # no fields
     assert d.get("/api/projects/beta/reviews?key=" + quote("take:j_b/1", safe=""))[1] == {"reports": [], "flags": []}
     assert d.get("/api/projects/beta/reviews?key=")[0] == 400
 

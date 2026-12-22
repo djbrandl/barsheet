@@ -20,10 +20,11 @@ LINE = re.compile(r"^[\s>*•`|-]*(?:\d+[.)]\s*)?[*`]*FLAG[*`]*\s*[|:]\s*(.*)$",
 TIME = r"(?:(\d{1,3}):([0-5]?\d(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*s)"
 SPAN = re.compile(TIME + r"(?:\s*(?:-|–|—|to)\s*" + TIME + ")?", re.I)
 QUOTED = re.compile(r'"[^"]*"|“[^”]*”')
-JUDGED = re.compile(r"\b(good|bad|great|excellent|poor|poorly|beautiful|beautifully|perfect|flawless|impressive|stunning|"
-                    r"ugly|nice|nicely|amateurish|(?:un)?convincing(?:ly)?|(?:un)?realistic(?:ally)?|unnatural(?:ly)?|"
-                    r"better|worse|best|worst|(?:in)?effective(?:ly)?|successful(?:ly)?|well[- ](?:done|made|executed|lit)|"
-                    r"(?:high|low)[- ]quality|quality)\b", re.I)
+LEANS_ON = {"cast": "cast", "place": "locations"}  # a fact's kind -> the references it is judged against
+# praise and ranking only: a word that says what is wrong ("unnatural", "poorly formed") is a defect report and stays
+JUDGED = re.compile(r"\b(good|great|excellent|beautiful(?:ly)?|perfect|flawless(?:ly)?|impressive|stunning|nice(?:ly)?|"
+                    r"convincing(?:ly)?|better|worse|best|worst|effective|successful(?:ly)?|"
+                    r"well[- ](?:done|made|executed|lit)|high[- ]quality)\b", re.I)
 
 
 def request(shots: list[str], timed: bool) -> list[str]:
@@ -93,6 +94,32 @@ def read(answer: str, item: str, shots: list[str], timed: bool, end: float | Non
     return {"answer": "flags" if flags else "none", "left": left, "flags": flags}
 
 
+def lean(facts: dict, unopened: list[tuple], shots: dict[str, dict]) -> None:
+    """Say on the answer (unread) and on each fact that leans on it (without) which sheet or plate the reviewer did not
+    confirm opening. unopened: [("cast" or "locations", name, words)]; shots: {id: {"cast": names, "locations": names}}.
+    A fact leans on those of its shot, or only on those it names; one of the whole file on those of every shot."""
+    if not unopened:
+        return
+    facts["unread"] = list(dict.fromkeys(words for _, _, words in unopened))
+    for f in facts["flags"]:
+        book = LEANS_ON.get(f["kind"])
+        there = shots.get(f["item"].removeprefix("shot:"))
+        who = {n for sh in ([there] if there else shots.values()) for n in sh.get(book, ())}
+        who = {n for n in who if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", f["text"], re.I)} or who
+        without = [words for b, n, words in unopened if b == book and n in who]
+        if without:
+            f["without"] = without
+
+
+def without_words(names) -> str:
+    """"judged without the sheet of Ana", or empty."""
+    return f"judged without {', '.join(names)}" if _names(names) and names else ""
+
+
+def _names(x) -> bool:
+    return isinstance(x, list) and all(isinstance(n, str) and n.strip() for n in x)
+
+
 def stamp(flag: dict) -> str:
     """A flag's time as it is read out: 00:02.1 or 00:02.1-00:03.0; empty for a picture's."""
     def clock(s):
@@ -112,6 +139,8 @@ def check(given) -> dict:
     left, flags = given.get("left", 0), given["flags"]
     if not isinstance(left, int) or isinstance(left, bool) or left < 0:
         raise ValueError("left is a count")
+    if not _names(given.get("unread", [])) or not all(_names(f.get("without", [])) for f in flags if isinstance(f, dict)):
+        raise ValueError("unread and without are lists of names")
     if bool(flags) != (given["answer"] == "flags") or len(flags) > MAX_FLAGS:
         raise ValueError(f"flags go with the answer flags, at most {MAX_FLAGS}")
     for f in flags:
@@ -121,11 +150,11 @@ def check(given) -> dict:
         t, t_end = f.get("t"), f.get("t_end")
         if not (t is None or number(t)) or not (t_end is None or (number(t_end) and number(t) and t_end >= t)):
             raise ValueError("t and t_end are seconds, t_end not before t")
-    return {"answer": given["answer"], "left": left, "flags": flags}
+    return {"answer": given["answer"], "left": left, "flags": flags, "unread": given.get("unread", [])}
 
 
 def close(data: dict, item: str, note: str, of: list[str]) -> list[str]:
-    """Mark the open flags of the item's reviews addressed, with why; a flag made a task stays. of: only those of
+    """Mark the open flags of the item's reviews addressed, with why they close; a flag made a task stays. of: only those of
     reviews of these files, or of a file inside one that is a folder. Returns their ids."""
     ids = [r["id"] for r in data.get("reports") or [] if r.get("item") == item
            and any(r.get("of") == x or str(r.get("of")).startswith(f"{x}/") for x in of)]

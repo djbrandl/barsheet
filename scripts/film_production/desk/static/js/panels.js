@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
 import { opAction } from "./form.js";
-import { answerWords, factRows } from "./facts.js";
+import { answerWords, factRows, withoutWords } from "./facts.js";
 import { stepHref } from "./nav.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -140,6 +140,7 @@ export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = 
           r.date ? h("span", { class: "small muted" }, fmt.datetime(r.date) || r.date) : null,
           r.stale ? pill("stale", "file changed since") : null,
           r.verified ? null : pill("none", "not verified as having read the file"),
+          withoutWords(r.unread) ? h("span", { class: "small amber", title: "The reviewer did not confirm opening it" }, withoutWords(r.unread)) : null,
           r.file && r.file.exists && r.file.text_url
             ? button("Read", { small: true, onClick: () => reader({ title: `${r.id}: ${r.path || ""}`, textUrl: r.file.text_url }) })
             : h("span", { class: "small faint" }, "the report file is not on disk"),

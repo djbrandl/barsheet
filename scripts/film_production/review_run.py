@@ -217,11 +217,28 @@ def misread(s: dict, rest: str | None) -> str | None:
     return None
 
 
+def misreads(text: str, sends: list[dict]) -> list[tuple[dict, str]]:
+    """The files whose FILE CHECK line does not agree with ffprobe's facts, each with why."""
+    stated = {m.group("name").strip("`*'\"").lower(): m.group("rest") for m in CHECK.finditer(text)}
+    return [(s, why) for s in sends if (why := misread(s, stated.get(s["name"].lower())))]
+
+
+def unopened(text: str, sends: list[dict]) -> list[tuple]:
+    """The sheets and plates the answer does not confirm as opened, as to_compare names them; where only some of its
+    pictures are missing, the words say part."""
+    wrong, beside = [s["name"] for s, _ in misreads(text, sends)], [s for s in sends if s.get("shows")]
+    out = []
+    for ref in dict.fromkeys(r for s in beside for r in s["refs"]):
+        missed = [s["name"] in wrong for s in beside if ref in s["refs"]]
+        if any(missed):
+            out.append(ref if all(missed) else (*ref[:2], f"part of {ref[2]}"))
+    return out
+
+
 def read_check(text: str, sends: list[dict]) -> tuple[bool, str]:
     """(verified, words for the report header): each file's FILE CHECK line against ffprobe's facts. Verified is about
     the files under review; a picture sent to compare with that was not confirmed as opened is named beside it."""
-    stated = {m.group("name").strip("`*'\"").lower(): m.group("rest") for m in CHECK.finditer(text)}
-    wrong = [(s, why) for s in sends if (why := misread(s, stated.get(s["name"].lower())))]
+    wrong = misreads(text, sends)
     notes = [f"{s['name']}: {why}" for s, why in wrong if not s.get("shows")]
     unread = [s["shows"] for s, _ in wrong if s.get("shows")]
     tail = f"; {UNREAD}{', '.join(unread)}" if unread else ""
@@ -396,9 +413,10 @@ def plan_send(item: Item, cap: int) -> tuple[list[dict], list[str]]:
     return sends, blockers
 
 
-def to_compare(L, item: Item) -> tuple[list[tuple[Path, str]], list[str]]:
-    """What a take is compared with: each picture with what it shows, and one sentence for each cast member or place that
-    has none. The sheet or plate of everyone and every place in the take's shots, else what the job sends of them."""
+def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]]:
+    """What a take is compared with: each picture with what it shows, [("cast" or "locations", name, words)], and one
+    sentence for each cast member or place that has none. The sheet or plate of everyone and every place in the take's
+    shots, else what the job sends of them."""
     if item.kind != "take":
         return [], []
 
@@ -422,14 +440,18 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, str]], list[str]]:
             if not pics:
                 none.append(f"the {field} of {n} is not a picture on this PC" if stored else f"{n} has no {field} yet")
             for p in pics:
-                found.setdefault(p, []).append(what)
-    return [(p, ", ".join(dict.fromkeys(what))) for p, what in found.items()], none
+                found.setdefault(p, {})[(book, n, what)] = None
+    return [(p, list(refs)) for p, refs in found.items()], none
 
 
-def add_pictures(sends: list[dict], pictures: list[tuple[Path, str]], cap: int, can_proxy: bool) -> list[str]:
+def shown(refs: list[tuple]) -> str:
+    return ", ".join(dict.fromkeys(words for _, _, words in refs))
+
+
+def add_pictures(sends: list[dict], pictures: list[tuple[Path, list[tuple]]], cap: int, can_proxy: bool) -> list[str]:
     """Put the pictures to compare with beside the take in `sends`, as proxies when all of it is over the cap. A picture
     never blocks the review: one that does not fit is left out, named in the sentences returned."""
-    out = [f"{what}: one review takes at most {MAX_PICTURES} pictures" for _, what in pictures[MAX_PICTURES:]]
+    out = [f"{shown(refs)}: one review takes at most {MAX_PICTURES} pictures" for _, refs in pictures[MAX_PICTURES:]]
     pictures, take = pictures[:MAX_PICTURES], sends[0]
     used = {s["name"].lower() for s in sends}
     room = cap - (0 if take["proxy"] else take["bytes"])
@@ -437,14 +459,14 @@ def add_pictures(sends: list[dict], pictures: list[tuple[Path, str]], cap: int, 
     if small and take["kind"] == "video" and not take["proxy"] and room < PICTURE_ROOM * len(pictures):
         used.discard(take["name"].lower())
         take.update(proxy=True, name=send_name(take["src"], "video", True, 1, used))
-    for i, (p, what) in enumerate(pictures, 2):
+    for i, (p, refs) in enumerate(pictures, 2):
         size = p.stat().st_size
         if not small and size > room:
-            out.append(f"{what}: it does not fit in the {mb(cap)} cap, and ffmpeg is not here to make it smaller")
+            out.append(f"{shown(refs)}: it does not fit in the {mb(cap)} cap, and ffmpeg is not here to make it smaller")
             continue
         room -= 0 if small else size
         sends.append({"src": p, "name": send_name(p, "image", small, i, used), "bytes": size, "kind": "image",
-                      "proxy": small, "shows": what})
+                      "proxy": small, "shows": shown(refs), "refs": refs})
     return out
 
 
@@ -1006,6 +1028,9 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         fields = fields_of(item, a.brief)
         if fields:
             facts = review_flags.read(text, item.key, *fields, (sends[0]["probe"] or {}).get("duration"), verified)
+            review_flags.lean(facts, unopened(text, sends), {
+                sh["id"]: {"cast": sh.get("cast") or [], "locations": [sh["location"]] if sh.get("location") else []}
+                for sh in item.ctx["sc"]["shots"] if sh["id"] in fields[0]})
             listed = log.report.with_suffix(".flags.json")
             write_beside(listed, json.dumps(facts, indent=1, ensure_ascii=False) + "\n")
             reg += ["--flags", str(listed)]

@@ -3051,8 +3051,9 @@ def cmd_review(a):
                 print(kept, file=sys.stderr)
     if a.note:
         add_note(entry, a.note, a.t, "director")
-    review_flags.close(L.data, f"shot:{obj['id']}" if kind_type == "shot" else f"rung:{oid(obj)}/{a.kind}",
-                       f"{a.kind} {entry['v']} was {verdict}", [x["path"] for x in sl["versions"]])
+    if verdict == "rejected":  # approved, its flags stay open: nothing they name was addressed
+        review_flags.close(L.data, f"shot:{obj['id']}" if kind_type == "shot" else f"rung:{oid(obj)}/{a.kind}",
+                           f"{a.kind} {entry['v']} was rejected", [entry["path"]])
     tail = f"; superseded {', '.join(x['v'] for x in sup)}" if sup else ""
     L.save(f"{oid(obj)} {a.kind} {entry['v']} {verdict}" + (f": {a.note}" if a.note else "") + tail)
     print(f"{oid(obj)} {a.kind} {entry['v']} {verdict}{tail}; current {sl['current']}")
@@ -4315,7 +4316,8 @@ def cmd_take(a):
         take.pop("symptoms", None)
     if a.note:
         add_note(take, a.note, a.t, "director")
-    review_flags.close(L.data, f"take:{job['id']}/{take['n']}", f"the take was {verdict}", [take.get("path") or ""])
+    if verdict == "rejected":  # approved, its flags stay open: nothing they name was addressed
+        review_flags.close(L.data, f"take:{job['id']}/{take['n']}", "the take was rejected", [take.get("path") or ""])
     tail = f"; superseded take {', '.join(str(x['n']) for x in sup)}" if sup else ""
     tail += f"; symptoms {', '.join(symptoms)}" if symptoms else ""
     L.save(f"take {job['id']}/{take['n']} {verdict}" + (f": {a.note}" if a.note else "") + tail)
@@ -4886,7 +4888,9 @@ def cmd_flag(a):
             print("no flags")
         for x in hits if not a.json else ():
             at = " ".join(y for y in (review_flags.stamp(x), x.get("kind")) if y)
+            without = review_flags.without_words(x.get("without"))
             print(f"{x['id']} [{x['state']}] {x['item']} by {x['by']}: " + (f"{at}: " if at else "") + x["text"]
+                  + (f" ({without})" if without else "")
                   + (f" (cause: {x['cause']})" if x.get("cause") else "") + (f" | note {x['note']}" if x.get("note") else ""))
         return 0
     if a.op == "add":
@@ -4966,9 +4970,11 @@ def file_facts(L: Ledger, entry: dict, given: str) -> str:
         why = "it is not JSON" if isinstance(exc, (OSError, UnicodeDecodeError, json.JSONDecodeError)) else exc
         raise refusal(f"{f.name} is not a list of a review's facts: {why}.")
     entry.update(answer=facts_["answer"], left=facts_["left"])
+    if facts_["unread"]:
+        entry["unread"] = facts_["unread"]
     if facts_["answer"] == "text":
         return "; kept as text"
-    closed = review_flags.close(L.data, entry["item"], f"a newer review ({entry['id']}) lists the facts again", [entry["of"]])
+    closed = review_flags.close(L.data, entry["item"], f"replaced by a newer review ({entry['id']})", [entry["of"]])
     flags = L.data.setdefault("flags", [])
     for x in facts_["flags"]:
         try:
@@ -4978,7 +4984,8 @@ def file_facts(L: Ledger, entry: dict, given: str) -> str:
         fid, L.data["flags_seq"] = next_id(flags, "F", L.data, "flags_seq")
         flags.append({"id": fid, "item": item, "text": free_text(x["text"], "the flag's text", ABOUT_MAX), "cause": "",
                       "by": entry["by"], "state": "open", "date": entry["date"], "note": "", "report": entry["id"],
-                      "kind": x["kind"], "t": x.get("t"), "t_end": x.get("t_end")})
+                      "kind": x["kind"], "t": x.get("t"), "t_end": x.get("t_end"),
+                      **({"without": x["without"]} if x.get("without") else {})})
     n = len(facts_["flags"])
     return (f"; {n} fact{'' if n == 1 else 's'} filed as flags" if n else "; it lists nothing to flag") \
         + (f"; {len(closed)} earlier flag{'' if len(closed) == 1 else 's'} closed" if closed else "")
