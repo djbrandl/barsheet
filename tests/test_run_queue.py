@@ -210,6 +210,21 @@ def test_a_paid_take_that_was_sent_and_not_fetched_says_so_and_leaves_when_it_is
     assert q.view()["rows"] == []
 
 
+def test_a_job_is_not_queued_while_its_take_is_being_fetched(q, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "fail")
+    pay(q.app)
+    until(lambda: not q.app.paid.busy())
+    monkeypatch.delenv("FAKE_RUNNER_MODE")
+    monkeypatch.setenv("FAKE_RUNNER_SECONDS", "2")
+    (u,) = q.app.paid.status("alpha")["unfinished"]
+    q.app.paid.resume("alpha", "j_a", u["request_id"])
+    assert [g["kind"] for g in q.app.paid.going()] == ["fetch"]
+    assert "is going now" in refused(409, q.add, "alpha", "j_a").message and q.view()["rows"] == []
+    assert order(q.add("beta", "j_a")) == [("beta", "j_a")]
+    until(lambda: not q.app.paid.busy())
+    assert order(q.add("alpha", "j_a")) == [("beta", "j_a"), ("alpha", "j_a")]
+
+
 def test_a_queued_paid_take_whose_price_ran_out_is_not_sent(q):
     q.add("alpha", "j_a")
     ident = q.app.paid.prepare("alpha", "j_a")["quote"]["id"]

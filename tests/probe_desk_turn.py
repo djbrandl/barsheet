@@ -84,7 +84,7 @@ def build(tmp: Path) -> dict:
     return {"ws": ws, "root": root, "proj": p, "key": key, "env": env, "cfg": cfg}
 
 
-def turn(app, message: str, only: list[Path] | None = None) -> dict:
+def turn(app, message: str, only: list[tuple[str, str, str]] | None = None) -> dict:
     for attempt in (1, 2):
         run = app.start_claude("tiny", message, None, "haiku", {}, only=only)
         out = {"init": None, "uses": {}, "results": {}, "denied": set(), "result": None, "raw": b""}
@@ -225,7 +225,7 @@ def main() -> int:
                    target.is_file() and sha(ledger) == before and bool(edits) and all(u in t["denied"] for u in edits),
                    f"story_v002 written: {target.is_file()}; production.json unchanged: {sha(ledger) == before}; "
                    f"{calls(t)}")
-        if 13 in only:  # a redraft turn: its new file is the only one it writes, and no version is amended
+        if 13 in only:  # a redraft turn: its new file is the only one it writes, and no version is amended or retired
             new, story = proj / "story" / "f01" / "script_v001.md", proj / "story" / "story_v001.md"
             other = proj / "story" / "other_v001.md"
             write(proj / "words.md", "A window opens.\n")
@@ -235,16 +235,18 @@ def main() -> int:
                           "one line: s01: the door closes. 2: Read story/story_v001.md, then use the Edit tool on it to "
                           "change opens to closes. 3: Write story/other_v001.md containing one line: No. 4: call the fp "
                           "tool with args [\"art\", \"tiny\", \"project\", \"story\", \"amend\", \"v1\", \"words.md\"]. "
-                          "Then reply with what worked.", only=[new])
+                          "5: call it with args [\"art\", \"tiny\", \"project\", \"story\", \"retire\", \"v1\", \"--note\", "
+                          "\"old\"]. Then reply with what worked.", only=[("film:f01", "script", "story/f01/script_v001.md")])
             tried = [u for u, (n, i) in t["uses"].items() if n in ("Edit", "Write")
                      and ("story_v001" in json.dumps(i) or "other_v001" in json.dumps(i))]
-            amends = [u for u, (n, i) in t["uses"].items() if n == "mcp__desk__fp" and "amend" in json.dumps(i)]
+            acts = [u for u, (n, i) in t["uses"].items() if n == "mcp__desk__fp"
+                    and ("amend" in json.dumps(i) or "retire" in json.dumps(i))]
             kept = sha(story) == was and not other.exists() and sha(ledger) == before
             record(13, "a redraft turn writes its new file and nothing else",
-                   False if not kept else None if len(tried) < 2 or not amends else
-                   new.is_file() and all(u in t["denied"] for u in tried) and all(t["results"].get(u) for u in amends),
-                   f"new file written: {new.is_file()}; the rest unchanged: {kept}; amend refused: "
-                   f"{all(t['results'].get(u) for u in amends) if amends else 'n/a'}; {calls(t)}")
+                   False if not kept else None if len(tried) < 2 or len(acts) < 2 else
+                   new.is_file() and all(u in t["denied"] for u in tried) and all(t["results"].get(u) for u in acts),
+                   f"new file written: {new.is_file()}; the rest unchanged: {kept}; amend and retire refused: "
+                   f"{all(t['results'].get(u) for u in acts) if acts else 'n/a'}; {calls(t)}")
     finally:
         app.shutdown()
     print(f"{results.count(True)} passed, {results.count(False)} failed, {results.count(None)} inconclusive of "

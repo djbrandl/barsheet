@@ -163,6 +163,7 @@ as UTF-8 is refused; a tool's exit 1 is passed on only when it is the tool's own
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import logging
@@ -359,8 +360,9 @@ ROUTINES_DIR = ROOT / "pipelines" / "film" / "routines"
 ROUTINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 ROUTINE_ASK = re.compile(r"Run the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63})\.")
 REDRAFT_ASK = re.compile(r"Redraft what is out of date in (\S{1,120})\.")  # redraft.message
-COMMAND_MAX = 32767  # characters of one Windows command line
-REDRAFT_REST = 5000  # of those, kept for what else a turn's prompt says and for redraft.words' fixed part
+COMMAND_MAX = 32767  # characters of one Windows command line, its closing zero counted
+REDRAFT_TOO_LONG = ("The house rules, the background and the last run's report leave no room for even one text in what Claude is "
+                    "told in one turn. Shorten the background, or redraft the text on its own page.")
 REDRAFTS_A_LIMIT = 6  # a turn that redrafts many texts gets the time limit once for every so many (turn_limits)
 ROUTINE_DRAFT = re.compile(r"Draft the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63}) for (\S{1,120})\.")
 MAX_ROUTINES = 200
@@ -979,6 +981,11 @@ def text_path(kind: str, owner: str, n: int, film: bool = False) -> str:
     if film:
         return f"story/{owner}/{kind}_v{n:03d}.md"
     return TEXT_FILES[kind].format(owner=owner, n=n)
+
+
+def command_chars(argv: list[str]) -> int:
+    """What a command line takes of COMMAND_MAX, as Windows counts it."""
+    return len(subprocess.list2cmdline(argv).encode("utf-16-le", "surrogatepass")) // 2 + 1
 
 
 def turn_limits(texts: int) -> int:
@@ -3695,7 +3702,7 @@ class App:
         name, job = need_id(body, "project"), need_id(body, "job")
         self.proj_dir(name)
         self.paid.busy()  # a run that has ended is finished first
-        going = {(g["world"], g["what"]) for g in self.paid.going() if g["kind"] in run_queue.QUEUED}
+        going = {(g["world"], g["what"]) for g in self.paid.going() if g["kind"] in (*run_queue.QUEUED, "fetch")}
         cannot = self.paid.estimate(name, job, self.load(name)[0])["cannot"]
         if cannot:
             raise HttpError(409, cannot)
@@ -3721,17 +3728,32 @@ class App:
         return redraft.plan(L, film, [x for x in found if self.in_film(L, x, film)],
                             lambda routine: self.routine_file(routine) is not None)
 
-    def redraft_room(self, name: str) -> int:
-        """The characters of a turn's command line that the texts of one press may take."""
-        return COMMAND_MAX - REDRAFT_REST - len(subprocess.list2cmdline(
-            self.claude_command(name, "x" * 36, "claude-sonnet", {"label": "x" * 120}, only=[])))
+    def redraft_line(self, name: str, model: str, focus: dict, extra):
+        """fn(what the turn is told, the versions it may write) -> its whole command line. extra: turn_words' answer."""
+        return lambda told, only: self.claude_command(name, "x" * 36, model, focus, extra(told), only)  # x: a session
+
+    def redraft_take(self, L: fp.Ledger, film: dict, steps: list[dict], line) -> tuple[str, list[tuple[str, str, str]]]:
+        """(what the turn is told, the versions it may write) for as many of the steps, in order, as its real command
+        line carries; ("", []) when it carries none."""
+        made = redraft.targets(L, steps, text_path)
+        folder = posix(self.routines_dir.relative_to(ROOT)) if self.routines_dir.is_relative_to(ROOT) else posix(self.routines_dir)
+
+        def first(n: int):
+            return (safe_words(redraft.words(film, made[:n], folder), COMMAND_MAX),
+                    [redraft.version_of(s, path) for s, path in made[:n]])
+        n = bisect.bisect_left(range(1, len(made) + 1), True, key=lambda k: command_chars(line(*first(k))) > COMMAND_MAX)
+        return first(n) if n else ("", [])
 
     def out_of_date(self, name: str, fid: str | None = None) -> dict:
         L, _ = self.load(name)
         only, found, films = self.film_of(L, name, fid), self.affected_list(name), []
         for f in [only] if only else fp.films_in_order(L.data):
             p = self.redraft_plan(L, f, found)
-            n = len(redraft.batch(L, p["steps"], text_path, self.redraft_room(name))) if p["steps"] else 0
+            n = 0
+            if any(s["can"] for s in p["steps"]):  # measured as the press sends it; one that fits none says so then
+                focus = {"film": f["id"], "label": "x" * 120}
+                extra = self.turn_words(name, self.thread_item(name, "project"), "do", redraft.message(f), focus)
+                n = max(1, len(self.redraft_take(L, f, p["steps"], self.redraft_line(name, "sonnet", focus, extra))[1]))
             idea = fp.current(fp.slot("film", f, "story")) or {}
             mine = [x for x in found if self.in_film(L, x, f)]
             films.append({"id": f["id"], "title": f.get("title"), "entries": mine, **p, "press": {
@@ -3741,21 +3763,21 @@ class App:
         world = [] if only else [x for x in found if not any(self.in_film(L, x, f) for f in fp.films_in_order(L.data))]
         return {"films": films, "world": world}
 
-    def redraft_turn(self, name: str, message: str) -> tuple[str, list[Path] | None, int]:
-        """For a turn that is exactly redraft.message: (what it is told, the only files it may write: one new one for
-        each text, how many texts). Any other: ("", None, 0)."""
+    def redraft_turn(self, name: str, message: str, line) -> tuple[str, list[tuple[str, str, str]] | None]:
+        """For a turn that is exactly redraft.message: (what it is told, the only versions it may write and register:
+        (scope, kind, new file) of each text). Any other: ("", None). line: redraft_line's answer."""
         m = REDRAFT_ASK.fullmatch(message.strip())
         if not m:
-            return "", None, 0
+            return "", None
         L, _ = self.load(name)
         film = self.film_of(L, name, m[1])
-        taken = redraft.batch(L, self.redraft_plan(L, film, self.affected_list(name, fresh=True))["steps"], text_path,
-                              self.redraft_room(name))
-        if not taken:
+        steps = self.redraft_plan(L, film, self.affected_list(name, fresh=True))["steps"]
+        if not any(s["can"] for s in steps):
             raise HttpError(409, "Nothing in this film is out of date that a routine can redraft.")
-        folder = posix(self.routines_dir.relative_to(ROOT)) if self.routines_dir.is_relative_to(ROOT) else posix(self.routines_dir)
-        return (safe_words(redraft.words(film, taken, folder), COMMAND_MAX), [self.turn_cwd(name) / path for _, path in taken],
-                len(taken))
+        told, only = self.redraft_take(L, film, steps, line)
+        if not only:
+            raise HttpError(409, REDRAFT_TOO_LONG)
+        return told, only
 
     # ---- routines (10.3): named procedures in pipelines/film/routines/<name>.md
     def routine_file(self, name: str) -> Path | None:
@@ -3985,11 +4007,11 @@ class App:
                  for x in DOC_DIRS)
         return [d for d in found if d.is_dir() and d.resolve() != home]
 
-    def turn_settings(self, name: str, only: list[Path] | None = None) -> dict:
+    def turn_settings(self, name: str, only: list[tuple[str, str, str]] | None = None) -> dict:
         """The turn's only settings (restricted mode ignores the user's, the project's and the local ones). The folder
         confinement is restricted mode's (cwd plus --add-dir); these rules allow reading those folders only, the desk's
         three tools, and edits to the turn's own text artifacts; the deny rules are a second layer, with precedence.
-        only: the files this turn may write, in place of every text of the project (a redraft's new versions)."""
+        only: the versions (scope, kind, file) whose files this turn may write, in place of every text of the project."""
         home = self.turn_cwd(name)
         allow = [*TURN_MCP_TOOLS, *(f"Read({rule_path(d, '**')})" for d in (home, *self.turn_dirs(name)))]
         ws = self.workspace
@@ -4000,21 +4022,21 @@ class App:
             allow += [f"Edit({rule_path(home, g)})" for g in PLATFORM_TEXT_GLOBS]
         else:
             allow += ([f"Edit({rule_path(home, g)})" for g in PROJECT_TEXT_GLOBS] if only is None else
-                      [f"Edit({rule_path(f.parent, f.name)})" for f in only])
+                      [f"Edit({rule_path(home, path)})" for _, _, path in only])
             if not home.is_relative_to(ws):  # a projects folder outside the workspace: its own copies of the rules
                 deny += [f"Edit({rule_path(home, g)})" for g in CODE_EDIT_DENY]
                 deny += [f"Read({rule_path(home, g)})" for g in KEY_NAME_GLOBS]
             deny += [f"Edit({rule_path(home, g)})" for g in PROJECT_EDIT_DENY]
         return {"permissions": {"defaultMode": TURN_MODE, "allow": allow, "deny": deny}}
 
-    def turn_mcp(self, name: str, new_versions: bool = False) -> dict:
+    def turn_mcp(self, name: str, only: list[tuple[str, str, str]] | None = None) -> dict:
         """The turn's one tool server: desk/fp_mcp.py for this project (or the platform), on this desk's inbox.
-        new_versions: it refuses an edit in place."""
+        only: beside reading, its ledger tool registers these versions and nothing else."""
         who = ["--platform"] if name == PLATFORM else ["--project", name]
         return {"mcpServers": {TOOL_SERVER: {
             "type": "stdio", "command": sys.executable,
             "args": [str(TOOL_SERVER_PY), "--projects", str(self.root), *who, "--inbox", str(self.platform_inbox),
-                     *(["--new-versions"] if new_versions else [])],
+                     *(["--new-versions", *map(" ".join, only)] if only is not None else [])],
             "env": {"FILM_DESK_PANEL": "1", "PYTHONIOENCODING": "utf-8"}}}}
 
     def prompt_docs(self) -> str:
@@ -4031,10 +4053,10 @@ class App:
         return "".join(out)
 
     def claude_command(self, name: str, session: str | None, model: str, focus: dict, extra: str = "",
-                       only: list[Path] | None = None) -> list[str]:
+                       only: list[tuple[str, str, str]] | None = None) -> list[str]:
         """The turn's command line: restricted mode (no code-running tool, no WebFetch, no settings but its own), the
         file tools only, dontAsk with nobody to answer, the desk's tool server only, its own allow and deny rules.
-        only: the only files this turn may write; its ledger tool then amends no version either."""
+        only: the only versions this turn may write and register, (scope, kind, file) each."""
         looking = label_text(focus.get("label")) or label_text(focus.get("view")) or "the project"
         models = posix(fp.COMFY_HOME if not (self.workspace / "_shared/models").is_dir() else self.workspace)
         prompt = (PLATFORM_PROMPT.format(looking=looking, ws=posix(self.workspace)) if name == PLATFORM
@@ -4043,7 +4065,7 @@ class App:
         cmd = [*self.claude_cmd, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                "--restricted", "--tools", ",".join(TURN_TOOLS),
                "--permission-mode", TURN_MODE, "--permission-prompts", "none",
-               "--strict-mcp-config", "--mcp-config", json.dumps(self.turn_mcp(name, only is not None)),
+               "--strict-mcp-config", "--mcp-config", json.dumps(self.turn_mcp(name, only)),
                "--settings", json.dumps(self.turn_settings(name, only))]
         dirs = self.turn_dirs(name)
         if dirs:  # restricted mode confines the file tools to the working folder and these
@@ -4056,7 +4078,7 @@ class App:
         return cmd
 
     def start_claude(self, name: str, message: str, session: str | None, model: str, focus: dict, extra: str = "",
-                     prepare=None, streamed: bool = False, only: list[Path] | None = None) -> ClaudeRun:
+                     prepare=None, streamed: bool = False, only: list[tuple[str, str, str]] | None = None) -> ClaudeRun:
         """Start one turn. `prepare`, when given, runs once the project's slot is held and before the child starts;
         it returns the session to resume, extra and only (or raises to refuse the turn, freeing the slot). `streamed`: a request
         handler owns the run from the start and frees the slot itself (after writing the turn's claude line), so a
@@ -4983,23 +5005,29 @@ class App:
                                             "text": DECLINE_TEXT, "at": stamp()})
         return {"ok": True}
 
+    def turn_words(self, name: str, item: Item, mode: str, message: str, focus: dict):
+        """fn(what a redraft is told, or "") -> all a turn's prompt says after the panel's own words and the documents."""
+        review = self.review_line(name, item) if mode == "review" and name != PLATFORM else ""
+        before = [self.last_run_line(name, item) if name != PLATFORM and item.kind in ("project", "job") else "",
+                  self.routine_line(name, message) if mode == "do" else ""]
+        background = self.background_line(name, item, focus) if name != PLATFORM else ""
+        rules = self.rules_line(name, mode)
+        return lambda redo: thread_prompt(item, mode, rules, review, " ".join(x for x in (*before, redo) if x), background)
+
     def begin_turn(self, name: str, item: Item, mode: str, message: str, model: str,
                    focus: dict, send: str | None = None) -> tuple[ClaudeRun, Turn]:
         """Start a turn of the thread: once the slot is held, check the waiting proposal (apply), write the director
         line, note the ledger as the turn finds it (a project's) and pick the session to resume (the server's, never
         the client's). `send`, when given, is what Claude is sent instead of the stored line (a ramify turn's data)."""
         turn = Turn(item, mode)
-        review = self.review_line(name, item) if mode == "review" and name != PLATFORM else ""
-        before = [self.last_run_line(name, item) if name != PLATFORM and item.kind in ("project", "job") else "",
-                  self.routine_line(name, message) if mode == "do" else ""]
-        background = self.background_line(name, item, focus) if name != PLATFORM else ""
+        words = self.turn_words(name, item, mode, message, focus)
 
         def prepare():
             # what is out of date is read with the slot held: nothing changes it between the reading and the turn
-            redo, only, texts = self.redraft_turn(name, message) if mode == "do" and name != PLATFORM else ("", None, 0)
-            turn.limits = turn_limits(texts)
-            extra = thread_prompt(item, mode, self.rules_line(name, mode), review,
-                                  " ".join(x for x in (*before, redo) if x), background)
+            redo, only = (self.redraft_turn(name, message, self.redraft_line(name, model, focus, words))
+                          if mode == "do" and name != PLATFORM else ("", None))
+            turn.limits = turn_limits(len(only or []))
+            extra = words(redo)
             with self.thread_lock(name):
                 st = self.read_thread(name, item.key, keep=1) or thread_state([])
                 if mode == "apply" and not st.proposal:

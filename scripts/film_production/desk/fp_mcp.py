@@ -14,11 +14,12 @@ project folder as its folder (the projects folder for the platform turn, so a re
 a time limit and its output capped. Before anything runs, a call is refused, in one sentence, when it is the director's
 act (a verdict, removing a version, changing a job's grade, the director's words, a ruling, keeping or dropping a learning, marking a flag
 addressed or ignored, setting a gate, speaking as the director, locking an asset or a lock, changing the state of one
-that is locked), names another project (a project turn), names a path
+that is locked), writes anything but its own new versions (a redraft turn: --new-versions), names another project (a project turn), names a path
 outside the project (outside the projects folder for the platform turn), or is not one of the program's own commands.
 Nothing here starts a render, an upload, a review, a voice run or a spend, and there is no generic run tool.
 
   python fp_mcp.py --projects <dir> (--project <name> | --platform) [--inbox <learnings.jsonl>]
+                   [--new-versions '<scope> <kind> <file>' ...]
 
 The CLI speaks first: initialize, then notifications/initialized, tools/list, tools/call; ping is answered; any other
 request is an unknown method. A failure inside a call is logged to stderr (the CLI keeps it) and answered with one
@@ -97,14 +98,17 @@ def quiet():
 
 class Config:
     def __init__(self, projects: Path, project: str | None, inbox: Path | None, workspace: Path = ROOT,
-                 timeout: float = TIMEOUT_S, python: str = sys.executable, new_versions: bool = False):
+                 timeout: float = TIMEOUT_S, python: str = sys.executable,
+                 new_versions: list[tuple[str, str, str]] | None = None):
         self.projects = Path(projects).resolve()
         self.project = project  # None: the platform turn
         self.inbox = Path(inbox).resolve() if inbox else None
         self.workspace = Path(workspace).resolve()
         self.timeout = timeout
         self.python = python
-        self.new_versions = new_versions  # a redraft: this turn writes next versions, and amends none
+        # a redraft: (scope, kind, file from the project folder) of each version this turn may register; the ledger tool
+        # then takes nothing else that writes. None: any other turn
+        self.new_versions = new_versions
 
     @property
     def base(self) -> Path:
@@ -232,6 +236,19 @@ def leaving_locked(a, pdir: Path) -> str | None:
     return "unlocking what the director locked" if fp.state_of(entry) == "locked" else None
 
 
+def new_versions_only(cfg: Config, a) -> None:
+    """In a redraft: reading, and registering one of its own new files as the version it was made for. Raises Refused."""
+    if cfg.new_versions is None or fp.is_read(a):
+        return
+    if a.cmd in ("art", "plan") and a.op == "add":
+        scope, kind = (a.scope, a.kind) if a.cmd == "art" else (a.sid, "plan")
+        at = (cfg.base / a.path).resolve()
+        if any((scope, kind) == (s, k) and at == (cfg.base / p).resolve() for s, k, p in cfg.new_versions):
+            return
+    mine = "; ".join(f"art {cfg.project} {s} {k} add {p}" for s, k, p in cfg.new_versions)
+    raise Refused(f"this turn reads the ledger and registers its own new files, nothing else: {mine}.")
+
+
 def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
     """The checked fp argument list (the project as its folder) and the project's name. Raises Refused."""
     args = check_args(args)
@@ -264,8 +281,7 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
     what = director_act(a)
     if what:
         raise Refused(DIRECTOR.format(what=what))
-    if cfg.new_versions and a.cmd == "art" and a.op == "amend":
-        raise Refused("this turn writes each text as its next version: it changes no version in place.")
+    new_versions_only(cfg, a)
     if explicit(args, "--by") and getattr(a, "by", None) not in (None, "claude"):
         raise Refused(DIRECTOR.format(what="speaking as the director") if a.by == "director"
                       else f"a turn writes as claude, never as {a.by}.")
@@ -482,14 +498,16 @@ def main(argv=None) -> int:
     who.add_argument("--project")
     who.add_argument("--platform", action="store_true")
     ap.add_argument("--inbox")
-    ap.add_argument("--new-versions", action="store_true", help="refuse an edit in place (a redraft turn)")
+    ap.add_argument("--new-versions", nargs="*", metavar="'SCOPE KIND FILE'",
+                    help="a redraft turn: reads, and registers these versions only")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="fp-mcp %(levelname)s %(message)s", stream=sys.stderr)
     if a.project is not None and not fp.ID_RE.fullmatch(a.project):
         log.error("not a project name: %r", a.project)
         return 2
     serve(Config(Path(a.projects), a.project, Path(a.inbox) if a.inbox else None,
-                 new_versions=a.new_versions), sys.stdin.buffer, sys.stdout.buffer)
+                 new_versions=None if a.new_versions is None else [tuple(x.split(" ", 2)) for x in a.new_versions]),
+          sys.stdin.buffer, sys.stdout.buffer)
     return 0
 
 

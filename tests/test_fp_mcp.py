@@ -430,20 +430,37 @@ def test_a_turn_reads_and_sets_background_even_when_it_looks_like_a_path(world):
     assert "outside" in refused(cfg, "fp", ["project", "alpha", "set", "--background-file", "C:/Windows/win.ini"])
 
 
-def test_a_redraft_turn_changes_no_version_in_place(world, monkeypatch):
+def test_a_redraft_turn_reads_and_registers_its_own_new_versions_and_nothing_else(world, monkeypatch):
     _, _, alpha, projects, inbox = world
     song = touch(alpha / "story/song_v001.md", "one\n")
     assert fp.main(["art", str(alpha), "project", "song", "add", str(song)]) in (0, None)
     touch(alpha / "new.md", "two\n")
+    touch(alpha / "plan_v9.md", "plan\n")
     made = []
     monkeypatch.setattr(mcp, "serve", lambda cfg, *_: made.append(cfg))
     base = ["--projects", str(projects), "--project", "alpha", "--inbox", str(inbox)]
-    assert mcp.main(base) == mcp.main([*base, "--new-versions"]) == 0
-    plain, redraft = made
-    assert "it changes no version in place" in refused(redraft, "fp", ["art", "alpha", "project", "song", "amend", "v1", "new.md"])
-    assert song.read_text(encoding="utf-8") == "one\n"
-    text, err = call(redraft, "fp", ["art", "alpha", "project", "song", "add", "new.md"])
-    assert not err, text
+    assert mcp.main(base) == mcp.main([*base, "--new-versions", "project song new.md", "s01 plan plan_v9.md"]) == 0
+    assert mcp.main([*base, "--new-versions"]) == 0
+    plain, redraft, none = made
+    assert (plain.new_versions, none.new_versions) == (None, [])
+    before = (alpha / "production.json").read_bytes()
+    for args in (["art", "alpha", "s01", "blockout", "retire", "v1", "--note", "old"],                  # an approved one
+                 ["art", "alpha", "project", "song", "amend", "v1", "new.md"],
+                 ["art", "alpha", "project", "song", "add", "story/song_v001.md"],                      # not its file
+                 ["art", "alpha", "s01", "beats", "add", "plan_v9.md"], ["art", "alpha", "s01", "plan", "add", "new.md"],
+                 ["plan", "alpha", "s01", "add", "new.md"], ["package", "alpha", "j_a", "--write"], ["board", "alpha"],
+                 ["cast", "alpha", "set", "Bronson", "--about", "tall"], ["note", "alpha", "s01", "--text", "x"],
+                 ["flag", "alpha", "add", "--item", "job:j_a", "--text", "x"], ["learn", "alpha", "add", "--text", "x"],
+                 ["scene", "alpha", "add", "s09", "--name", "Nine", "--purpose", "x"],
+                 ["adopt", "alpha", "s01", "stills", "stills/s01/v001"]):
+        said = refused(redraft, "fp", args)
+        assert "registers its own new files, nothing else: art alpha project song add new.md; " in said, (args, said)
+    assert "nothing else" in refused(none, "fp", ["art", "alpha", "project", "song", "add", "new.md"])
+    assert (alpha / "production.json").read_bytes() == before and song.read_text(encoding="utf-8") == "one\n"
+    for args in (["status", "alpha"], ["cast", "alpha", "list"], ["background", "alpha"], ["affected", "alpha"],
+                 ["art", "alpha", "project", "song", "add", "new.md"], ["plan", "alpha", "s01", "add", "./plan_v9.md"]):
+        text, err = call(redraft, "fp", args)
+        assert not err, (args, text)
     touch(alpha / "newer.md", "three\n")
     text, err = call(plain, "fp", ["art", "alpha", "project", "song", "amend", "v2", "newer.md"])
     assert not err, text

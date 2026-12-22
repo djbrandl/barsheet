@@ -3927,6 +3927,36 @@ def test_the_page_has_words_for_every_next_step():
     assert not [x for x in told.values() if re.search(r"(^|\s)/|\bfp\b|<|\.py", x)]
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's own code; it is not on this machine")
+def test_the_films_headline_says_the_next_step_in_words(tmp_path):
+    """The headline itself (film.js statement), run as the page runs it on what the server sends, for every rung."""
+    data = {"films": [{"id": "f01", "title": "The Hall"}]}
+    rungs = ["story", "script", *fp.LADDER]
+    films = [{"next": server.parse_next(f"NEXT: step 1/7 {r.replace('story', 'idea')} | s01 {r}: /blender-previs, then fp art p s01 {r} add <x>", False, data),
+              "waiting": [], "scenes": scenes} for scenes in ([], [{"id": "s01", "jobs": []}]) for r in rungs]
+    js = tmp_path / "js"
+    shutil.copytree(REPO / "scripts/film_production/desk/static/js", js)
+    (js / "package.json").write_text('{"type": "module"}', encoding="utf-8")
+    with open(js / "views/film.js", "a", encoding="utf-8") as fh:
+        fh.write("\nexport { statement };\n")
+    code = """
+      globalThis.location = { hash: '#/p/p/f/f01' };
+      globalThis.Node = class { constructor(text = '') { this.text = text; this.kids = []; }
+        appendChild(x) { this.kids.push(x); return x; } setAttribute() {} addEventListener() {}
+        get words() { return this.text + this.kids.map((x) => x.words).join(''); } };
+      globalThis.document = { createElement: () => new Node(), createTextNode: (t) => new Node(t) };
+      const { statement } = await import(FILM);
+      console.log(JSON.stringify(DATA.map((d) => statement({ project: 'p', fid: 'f01', ctx: {}, routines: [], film: { d, run: {} } })[0].words)));
+    """.replace("FILM", json.dumps((js / "views/film.js").as_uri())).replace("DATA", json.dumps(films))
+    out = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0, out.stderr
+    said = json.loads(out.stdout)
+    assert not [x for x in said if re.search(r"(^|\s)/|\bfp\b|<|\.py|_", x) or not re.fullmatch(r"[A-Z].{10,}\.", x)], said
+    bare, told = said[:len(rungs)], said[len(rungs):]                                # a film with no scene yet, and with one
+    assert bare == ["Start with the idea.", *told[1:]] and len(set(told)) == len(rungs)
+    assert told[rungs.index("previs")] == "Build the pre-vis and its animatic."
+
+
 def test_the_timeline_falls_back_to_the_films_length_and_affected_takes_a_film(pdesk):
     d = pdesk
     ok(d, {"op": "film.add", "title": "Second", "length": 40})

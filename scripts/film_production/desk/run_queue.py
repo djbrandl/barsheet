@@ -88,11 +88,12 @@ class RunQueue:
     # ---- the director's changes
     def add(self, world: str, job: str, going: set[tuple]) -> dict:
         """The job at the end of the queue. One that is there after a run that gave no take waits again, in its place.
-        going: the (world, job) of the runs that are going now; a job is queued before its run or after it."""
+        going: the (world, job) of the runs and fetches that are going now; a job is queued before its run or after it, and
+        a take that is being fetched is not asked for again until it is here."""
         def fn(rows):
             hit = next((x for x in rows if (x["world"], x["job"]) == (world, job)), None)
             if (world, job) in going:
-                raise film_runs.RunError(409, f"a run of job {job} is going now: queue it again when that has ended")
+                raise film_runs.RunError(409, f"a run or a fetch of job {job} is going now: queue it when that has ended")
             if hit is None:
                 if len(rows) >= MAX:
                     raise film_runs.RunError(409, f"the run queue holds {MAX} jobs at most")

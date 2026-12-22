@@ -82,9 +82,7 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
             jid = x["item"].partition(":")[2].partition("/")[0]
             hold(f"job:{jid}", act, f"a new take of {jid}", x["text"], jid)
         elif act == "package":
-            jid = x["item"].partition(":")[2]
-            if not (by.get(("prompt", jid)) or {}).get("can"):  # the prompt's routine writes the package again
-                hold(x["item"], act, f"the package of {jid}", x["text"])
+            hold(x["item"], act, f"the package of {x['item'].partition(':')[2]}", x["text"])
         else:
             ident = x["item"].partition(":")[2]
             hold(x["item"], act, f"the voice of line {ident.partition('/')[2]}" if act == "voice" else f"the review of {ident or 'the world'}",
@@ -100,6 +98,8 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
             if ("prompt", jb["id"]) in by and jb["takes"] and ("take", jb["id"]) not in held:
                 hold(f"job:{jb['id']}", "take", f"a new take of {jb['id']}", "its takes were made with the prompt as it is now",
                      jb["id"])
+            if ("prompt", jb["id"]) in by and (L.dir / "jobs" / jb["id"] / "package.json").is_file():
+                hold(f"job:{jb['id']}", "package", f"the package of {jb['id']}", "it was written from the prompt as it is now")
     return {"steps": steps, "held": list(held.values()), "settle": settle}
 
 
@@ -126,17 +126,14 @@ def new_path(L: fp.Ledger, s: dict, text_path) -> str:
     return path
 
 
-def batch(L: fp.Ledger, steps: list[dict], text_path, room: int) -> list[tuple[dict, str]]:
-    """[(step, the path of its new version)]: the steps one turn takes, in order, as many as fit in room characters of
-    its command line (each stands in the words and, whole, in the turn's settings), and one at least."""
-    out = []
-    for s in (s for s in steps if s["can"]):
-        path = new_path(L, s, text_path)
-        room -= len(f"99. {s['label']} with {s['routine']} into {path}; ") + len(str(L.dir)) + len(path) + 20
-        if room < 0 and out:
-            break
-        out.append((s, path))
-    return out
+def targets(L: fp.Ledger, steps: list[dict], text_path) -> list[tuple[dict, str]]:
+    """[(step, the path of its new version)] of the steps a turn can take, in order."""
+    return [(s, new_path(L, s, text_path)) for s in steps if s["can"]]
+
+
+def version_of(s: dict, path: str) -> tuple[str, str, str]:
+    """(scope, kind, path): the one version a step registers, as `fp art` names it."""
+    return f"film:{s['id']}" if s["kind"] == "script" else s["id"], s["kind"], path
 
 
 def words(film: dict, taken: list[tuple[dict, str]], folder: str) -> str:
@@ -147,8 +144,9 @@ def words(film: dict, taken: list[tuple[dict, str]], folder: str) -> str:
             "Process for the text that exists, from the current version of what comes before it (the one you have just "
             "written, when it is in this list). Do not put a routine's Asks first question: keep what is on file (length, "
             "track, model, references) and say in the report what you kept. Write each into the new file named "
-            "with it, the only files this turn can write, and register it; it stays pending, and the next one follows without waiting for a verdict. Never edit, "
-            "amend, replace or remove a file that is registered. Add no "
-            "scene, shot, job or reference, and change no setting, lock or grade. When one cannot be written, say why and "
+            "with it, the only files this turn can write, and register it; it stays pending, and the next one follows "
+            "without waiting for a verdict. Beside reading, the fp tool takes those registrations and nothing else in this "
+            "turn: leave out a routine's other steps (a cast entry, a job's fields, its package), notes, flags and "
+            "learnings, and name in the report what they would have been. When one cannot be written, say why and "
             "leave out what follows from it. Start no run. End with the new versions, and what only the director can make "
             "again now.")
