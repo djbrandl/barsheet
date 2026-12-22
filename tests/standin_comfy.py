@@ -107,7 +107,6 @@ def workspace(home: Path, client: bool = True) -> Path:
     for lo in LORAS:
         put(f"models/loras/{lo}")
     put("_shared/models/krea/prompting.md", KREA_GUIDE)
-    put(f"models/loras/{EDIT}")
     put("models/loras/h3/motion/other_family.safetensors")
     put("models/loras/" + INK.removesuffix(".safetensors") + ".txt", "inkwash style\n")
     put("models/loras/LORA_INDEX.md", "# LoRAs\n\n| path | family | trigger | weight | notes |\n|------|--------|---------|--------|-------|\n"

@@ -885,6 +885,7 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
               ["scene", "add", "s02", "--name", "Two", "--film", "f02"],
               ["ref", "want", "--kind", "image", "--about", "a hall", "--route", "nano-banana-3", "--prompt", "a hall"],
               ["ref", "set", "r001", "--fields", '{"light": "a lamp on the left"}'], ["ref", "prepare", "r002"],
+              ["picture", "make", "r001", "--route", "nano-banana-3"],
               ["learn", "add", "--text", "doors open inward"], ["flag", "add", "--item", "scene:s01", "--text", "two doors"],
               ["report", "add", "--item", "take:j_a/1", "--by", "gemini", "--file", "report.md", "--of", "beats.md"],
               ["art", "s01", "beats", "add", "beats.md"], ["plan", "s01", "add", "beats.md"], ["shots", "s01", "import", "shots.md"],
@@ -3424,7 +3425,7 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
              ("review/start", {"quote": "q2"}, 202, ("review_start", ("beta", "q2"))),
              ("voice/prepare", {"scene": "s01", "lines": ["l01"]}, 200, ("voice_prepare", ("beta", "s01", ["l01"]))),
              ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))),
-             ("still/prepare", {"id": "r001"}, 200, ("still_prepare", ("beta", "r001"))),
+             ("still/prepare", {"id": "r001", "n": 4, "like": "c02"}, 200, ("still_prepare", ("beta", "r001", 4, "c02"))),
              ("still/start", {"quote": "q4", "confirm": "r001"}, 202, ("still_start", ("beta", "q4", "r001"))),
              ("still/stop", {"id": "r001"}, 202, ("still_stop", ("beta", "r001"))))
     for sub, body, code, call in cases:

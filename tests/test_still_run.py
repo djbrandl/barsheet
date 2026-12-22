@@ -382,6 +382,7 @@ def test_one_press_is_enough_only_when_nothing_is_lost_and_it_is_known_to_be_sho
     q = desk.mgr.still_prepare("alpha", "r001")
     desk.mgr.still_start("alpha", q["quote"], "r001")
     assert tool_done(desk.mgr, "alpha", "still")["state"] == "done"
+    until(lambda: not desk.mgr.busy(), timeout=30)  # its end is told a moment before its place is free
     assert fp_run(desk.p, "ref", "another", "r001") == 0
     assert ask("r002") is True
     times = desk.p / "takes/runs/times.jsonl"

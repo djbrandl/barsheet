@@ -72,6 +72,9 @@ def env(tmp_path, monkeypatch):
     assert fp_run(p, "location", "add", "Hall", "--about", "A long hall of pale stone") == 0
     assert fp_run(p, "lock", "add", "--kind", "light", "--owner", "Hall", "--text", "One warm lamp from the left") == 0
     home, comfy = workspace(tmp_path / "comfy"), StillComfy()
+    lora = home / "models/loras" / EDIT.replace("\\", "/")
+    lora.parent.mkdir(parents=True)
+    lora.touch()
     for k in ("FILM_DESK_PANEL", "COMFY_URL"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("BARSHEET_COMFY_HOME", str(home))
@@ -363,6 +366,7 @@ def test_the_desk_makes_several_and_says_how_many(desk):
     assert desk.mgr.status("alpha")["still"]["run"]["n"] == 3
     r = tool_done(desk.mgr, "alpha", "still")
     assert r["state"] == "done" and r["outcome"] == "3 of 3 pictures to choose from are made for library r001."
+    until(lambda: not desk.mgr.busy(), timeout=30)
     q = desk.mgr.still_prepare("alpha", "r001", 3)  # three times are kept, so the next press is enough
     assert q["one_press"] and "3 past runs like this" in q["time"] and "3 of them at most" in q["time"]
 
