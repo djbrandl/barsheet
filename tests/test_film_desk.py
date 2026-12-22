@@ -3912,6 +3912,21 @@ def test_a_films_next_step_parses_at_idea_script_and_storyboard(pdesk):
     assert (n["step"], n["where"]) == ("step 3/7 storyboard", "(no scenes) beats") and n["what"].startswith("fp scene")
 
 
+def test_the_page_has_words_for_every_next_step():
+    """fp's own next line holds tool commands; the page says the rung's words (ui.js RUNG_TASK), whatever a scene's id is."""
+    data = {"films": [{"id": "f01", "title": "The Final Plan"}]}
+    for where, rung in (("s01 previs (track full)", "previs"), ("draft_plan stills", "stills"), ("film:f01 script", "script"),
+                        ("project story", "story"), ("(no scenes) beats", "beats"),
+                        ("(film f01, all scenes) finish", "finish"), ("s01 prompt (track direct)", "prompt")):
+        n = server.parse_next(f"NEXT: step 1/7 x | {where}: /blender-previs then fp art p s01 add <x>", False, data)
+        assert n["rung"] == rung, where
+    assert server.parse_next("NEXT: done: every scene is final and the finish gate passed", False, data)["rung"] is None
+    ui = (server.STATIC / "js" / "ui.js").read_text(encoding="utf-8")
+    told = dict(re.findall(r'^  (\w+): "(.+)",$', ui.split("const RUNG_TASK = {")[1].split("\n};")[0], re.M))
+    assert set(told) == {"story", "script", *fp.LADDER}
+    assert not [x for x in told.values() if re.search(r"(^|\s)/|\bfp\b|<|\.py", x)]
+
+
 def test_the_timeline_falls_back_to_the_films_length_and_affected_takes_a_film(pdesk):
     d = pdesk
     ok(d, {"op": "film.add", "title": "Second", "length": 40})

@@ -816,8 +816,10 @@ def parse_next(raw: str, waiting: bool, data: dict) -> dict:
     m = NEXT_RE.fullmatch(raw.strip())
     if not m:
         return {"raw": raw, "step": None, "where": None,
-                "what": film_words(raw.removeprefix("NEXT: ").strip(), data, False), "waiting_on_director": waiting}
-    return {"raw": raw, "step": m["step"].strip(), "where": film_words(m["where"].strip(), data, True),
+                "rung": None, "what": film_words(raw.removeprefix("NEXT: ").strip(), data, False),
+                "waiting_on_director": waiting}
+    rung = re.sub(r"\s*\([^()]*\)$", "", m["where"].strip()).rsplit(" ", 1)[-1]  # "s01 previs (track full)" -> previs
+    return {"raw": raw, "step": m["step"].strip(), "rung": rung, "where": film_words(m["where"].strip(), data, True),
             "what": film_words(m["what"].split(" -> ", 1)[0].strip(), data, False), "waiting_on_director": waiting}
 
 

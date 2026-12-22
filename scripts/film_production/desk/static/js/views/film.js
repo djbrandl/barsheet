@@ -125,7 +125,7 @@ function statement(L) {
         arr(L.routines).map((r) => button(r.title || r.name, { title: r.asks ? `Asks first: ${r.asks}` : "Runs the routine in the conversation", onClick: () => runRoutine(ctx, r.name) }))),
     ];
   }
-  const task = n.what ? `${cap(plainStep(n.what))}.` : "Every step is done.";
+  const task = n.what ? `${cap(nextTask(n))}.` : "Every step is done.";
   return [h("h1", { class: "fl-statement" }, task), second(n.where ? `Where: ${n.where}.` : "")];
 }
 
