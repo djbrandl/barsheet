@@ -2,13 +2,16 @@
 // code the desk shows, then lists the takes that wait: watch, approve or reject through the desk's own dialogs, a note.
 // A card stays as it is while the list is read again, so a clip that plays and words half typed are never taken away.
 
-import { api, ApiError } from "./api.js";
+import { api, ApiError, patience } from "./api.js";
 import { h, add, clear, fmt, button, field, emptyState, errorText, refusalWords, toast, overlayOpen } from "./ui.js";
 import { approveTake, rejectTake, verdictNotices } from "./verdicts.js";
 import { STEP_LABELS } from "./nav.js";
 
 const BEAT_MS = 15000;
 const ANSWER_MS = 12000; // under a beat: a PC that sleeps gives no answer at all
+patience.ms = 20000; // then the buttons are free again; the PC may still have saved it
+patience.words = "The PC gave no answer in 20 seconds, so this page does not know whether it was saved. Check at the desk. A take that was ruled leaves this list.";
+patience.late = () => add(clear(said), h("div", { class: "banner amber" }, patience.words)); // it stays; a toast goes
 const arr = (x) => (Array.isArray(x) ? x : []);
 const root = document.getElementById("phone");
 const cards = new Map(); // key -> {el, take, seen, notes, text}

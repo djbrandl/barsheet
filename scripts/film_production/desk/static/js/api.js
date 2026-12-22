@@ -13,23 +13,33 @@ import { filmQuery } from "./nav.js";
 
 const GENERIC = "The desk could not do that. The server log has the reason.";
 
+/** How long an answer is waited for, what is said then, and what a write without one calls: set by the phone's page only. A
+ *  run or a check on the desk can take minutes. */
+export const patience = { ms: 0, words: "", late: () => {} };
+
 async function request(method, path, body) {
   const init = { method, headers: {} };
   if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
+  const stop = patience.ms ? new AbortController() : null;
+  if (stop) init.signal = stop.signal;
+  const timer = stop ? setTimeout(() => stop.abort(), patience.ms) : 0;
   let res;
-  try {
-    res = await fetch(path, init);
-  } catch {
-    throw new ApiError("The desk server is not answering. Is it still running?", 0);
-  }
   let data = null;
   try {
-    data = await res.json();
+    res = await fetch(path, init);
+    try {
+      data = await res.json();
+    } catch (e) {
+      if (stop && stop.signal.aborted) throw e;
+    }
   } catch {
-    data = null;
+    if (stop && stop.signal.aborted && method === "POST") patience.late();
+    throw new ApiError(stop && stop.signal.aborted ? patience.words : "The desk server is not answering. Is it still running?", 0);
+  } finally {
+    clearTimeout(timer);
   }
   if (!res.ok) {
     const lines = data && Array.isArray(data.lines) ? data.lines.filter((x) => typeof x === "string") : [];
@@ -61,7 +71,7 @@ export const api = {
   waiting: () => request("GET", "/api/waiting"),
   /** What every world holds, for the jump box: {worlds: [{name, title, films, items, error}]}. */
   find: () => request("GET", "/api/find"),
-  /** Phone review: {on, url, addresses, code: {code, seconds} | null, phones: [{id, name, paired, last}], said}. */
+  /** Phone review: {on, url, addresses, code: {code, seconds} | null, phones: [{id, name, paired, last, other}], said}. */
   phone: () => request("GET", "/api/phone"),
   /** what: on {address}, off, code, remove {id} -> the same. */
   phoneSet: (what, body) => request("POST", `/api/phone/${what}`, body ?? {}),

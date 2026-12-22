@@ -406,7 +406,7 @@ async function pollWorlds() {
   if (state.tab === "waiting") await updateView(); // it redraws only when its rows changed
   if (state.health && state.health.phone) { // it can turn itself off
     const now = await api.health().catch(() => null);
-    if (now && !now.phone) {
+    if (now && (!now.phone || now.phone_alert !== state.health.phone_alert)) {
       state.health = now;
       renderTop();
     }
@@ -542,7 +542,6 @@ function toolLines() {
   const rows = [["paid takes", H.runner], ["this PC", H.local], ["Gemini", H.reviewer], ["voice", H.voice]];
   const out = rows.filter(([, v]) => typeof v === "string").map(([k, v]) =>
     h("span", { class: `top-tool ${v}` }, k, h("b", {}, RUN_STATE[v] || v)));
-  if (H.phone) out.push(h("span", { class: "top-tool" }, "phone review", h("b", {}, "on")));
   if (H.claude && !H.claude.found) out.unshift(h("span", { class: "top-tool missing" }, "Claude Code", h("b", {}, "not found")));
   return h("div", { class: "top-tools", attrs: { "aria-label": "What each tool is wired to" } }, out);
 }
@@ -682,6 +681,8 @@ function renderTop() {
       d ? h("a", { class: "top-spend", href: spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced. ` : ""}Open the world's spend`,
         attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}` } : {}, on: { click: showSpend } }, // no address changes when it is open already
         h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,
+      // while it is on it takes the place of the tool lines (the world menu and Health hold them)
+      state.health && state.health.phone ? h("a", { class: "top-phone", href: "#/waiting", title: state.health.phone_alert ? "Another device tried a paired phone's key and was refused. Look under Review from your phone." : "Paired phones can watch and rule the takes that wait. Turn it off under Review from your phone." }, state.health.phone_alert ? h("b", { class: "red" }, "phone: look") : "phone review on") : null,
       toolLines(),
       waitingLink(),
       h("a", { class: "top-platform", href: "#/health", title: "What each tool is wired to, what answers, what a key is missing for", attrs: state.tab === "health" ? { "aria-current": "page" } : {} }, "Health"),

@@ -14,16 +14,19 @@ import pytest
 
 from test_film_desk import REPO, Desk, touch
 
+import home_net
 import phone
 import server
 
 SAME = {"Sec-Fetch-Site": "same-origin"}
 STATIC = REPO / "scripts/film_production/desk/static"
+NET = ("192.168.1.1", "aa-aa-aa-aa-aa-aa")
+HERE = {"address": "127.0.0.1", "adapter": "This PC only", "offer": True, "home": True, "network": NET}
 
 
 class Phone:
-    def __init__(self, desk):
-        self.port, self.cookie = desk.app.phone.port, None
+    def __init__(self, desk, ip="127.0.0.1"):
+        self.port, self.cookie, self.ip = desk.app.phone.port, None, ip
 
     def call(self, method, path, body=None, headers=None, raw=None):
         h = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.port}"} if method == "POST" else {}
@@ -31,7 +34,7 @@ class Phone:
             h["Cookie"] = self.cookie
         h.update(headers or {})
         h = {k: v for k, v in h.items() if v is not None}
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30, source_address=(self.ip, 0))
         try:
             conn.request(method, path, body=raw if raw is not None else json.dumps(body).encode() if body is not None else None, headers=h)
             r = conn.getresponse()
@@ -61,7 +64,7 @@ class Phone:
 
 @pytest.fixture
 def desk(tmp_path):
-    d = Desk(tmp_path, phone_options={"addresses": lambda: ["127.0.0.1"], "port": 0})
+    d = Desk(tmp_path, phone_options={"addresses": lambda: [HERE], "port": 0})
     yield d
     d.close()
 
@@ -98,7 +101,8 @@ def closed(port) -> bool:
 # --------------------------------------------------------------------------- the desk's side
 def test_it_is_off_until_the_directors_press_on_the_desks_own_page(desk):
     status, st, _ = desk.get("/api/phone", headers=SAME)
-    assert status == 200 and st == {"on": False, "url": None, "addresses": ["127.0.0.1"], "code": None, "phones": [], "said": ""}
+    assert status == 200 and st == {"on": False, "url": None, "code": None, "phones": [], "said": "",
+                                    "addresses": [{"address": "127.0.0.1", "adapter": "This PC only", "home": True}]}
     assert desk.get("/api/health")[1]["phone"] is False
     for h in ({}, {"Sec-Fetch-Site": "same-site"}, {"Sec-Fetch-Site": "cross-site"}):
         assert desk.get("/api/phone", headers=h)[0] == 403
@@ -118,12 +122,54 @@ def test_only_an_address_this_pc_has_at_home_can_be_opened(desk, address):
     assert press(desk, "on", {"address": address})[0] == 400 and not desk.app.phone.on
 
 
-def test_the_addresses_offered_are_home_ones_and_only_home_devices_are_answered(monkeypatch):
-    monkeypatch.setattr(phone.socket, "gethostbyname_ex",
-                        lambda n: (n, [], ["127.0.0.1", "169.254.3.4", "100.64.0.9", "81.2.3.4", "192.168.7.7", "172.32.0.1"]))
-    got = phone.home_addresses()
-    assert "192.168.7.7" in got and all(phone.is_home(a) for a in got)
-    assert not any(a in got for a in ("127.0.0.1", "169.254.3.4", "100.64.0.9", "81.2.3.4", "172.32.0.1"))
+def adapter(name, ip, gateway=None, kind=home_net.ETHERNET, about="Intel Ethernet"):
+    return {"name": name, "about": about, "kind": kind, "addresses": [ip], "gateways": [gateway] if gateway else [],
+            "hardware": None}
+
+
+LAN = adapter("Ethernet", "192.168.1.5", "192.168.1.1")
+AIR = adapter("Wi-Fi", "192.168.1.9", "192.168.1.1", home_net.WIFI, "Intel Wi-Fi 6E")
+VPNS = [adapter("Local Area Connection", "10.8.0.2", "10.8.0.1", about="TAP-Windows Adapter V9 for OpenVPN Connect"),
+        adapter("Work", "10.9.0.2", kind=23, about="WAN Miniport"),
+        adapter("wg0", "10.7.0.2", "10.7.0.1", kind=53, about="WireGuard Tunnel")]
+MACHINES = [adapter("vEthernet (Default Switch)", "172.20.0.1", about="Hyper-V Virtual Ethernet Adapter"),
+            adapter("VirtualBox Host-Only Network", "192.168.56.1", about="VirtualBox Host-Only Ethernet Adapter")]
+
+
+@pytest.mark.parametrize("rows, offered, home", [
+    ([*VPNS, LAN, *MACHINES], ["192.168.1.5"], "192.168.1.5"),
+    ([adapter("vEthernet (External)", "192.168.1.6", "192.168.1.1", about="Hyper-V Virtual Ethernet Adapter #2"), *MACHINES],
+     ["192.168.1.6"], "192.168.1.6"),  # Hyper-V's outside switch holds the home gateway
+    ([LAN, AIR, *VPNS], ["192.168.1.5", "192.168.1.9"], None),  # two ways home: the director chooses
+    ([adapter("Ethernet", "192.168.1.5"), *VPNS, *MACHINES], ["192.168.1.5"], None),  # no gateway anywhere real
+    ([adapter("Ethernet", "81.2.3.4", "81.2.3.1"), adapter("x", "169.254.3.4"), adapter("y", "172.32.0.1")], [], None),
+    (VPNS + MACHINES, [], None), ([], [], None),
+])
+def test_only_the_home_networks_address_is_offered_and_never_a_vpns(desk, monkeypatch, rows, offered, home):
+    monkeypatch.setattr(home_net, "adapters", lambda: rows)
+    desk.app.phone.addresses = home_net.home_addresses
+    got = desk.get("/api/phone", headers=SAME)[1]["addresses"]
+    assert [a["address"] for a in got] == offered and all(a["adapter"] for a in got)
+    assert [a["address"] for a in got if a["home"]] == ([home] if home else [])
+    for ip in [ip for a in rows for ip in a["addresses"] if ip not in offered]:  # nor opened by a hand-made request
+        assert press(desk, "on", {"address": ip})[0] == 400
+
+
+def test_addresses_whose_adapters_cannot_be_read_are_offered_as_not_known(monkeypatch):
+    monkeypatch.setattr(home_net, "adapters", lambda: None)
+    monkeypatch.setattr(home_net.socket, "gethostbyname_ex", lambda n: (n, [], ["127.0.0.1", "81.2.3.4", "192.168.7.7"]))
+    assert home_net.home_addresses() == [{"address": "192.168.7.7", "adapter": None, "offer": True, "home": False,
+                                          "network": None}]
+
+
+@pytest.mark.skipif(not hasattr(home_net.ctypes, "WinDLL"), reason="Windows only")
+def test_this_pcs_adapters_are_read():
+    rows = home_net.adapters()
+    assert rows is not None and any("127.0.0.1" in a["addresses"] for a in rows)
+    assert all(a["name"] and set(a) == {"name", "about", "kind", "addresses", "gateways", "hardware"} for a in rows)
+
+
+def test_only_home_devices_are_answered():
     lan = phone.Listener.__new__(phone.Listener)
     lan.nets = phone.HOME_NETS
     assert lan.verify_request(None, ("192.168.1.9", 1)) and lan.verify_request(None, ("10.1.2.3", 1))
@@ -168,7 +214,7 @@ def test_a_removed_phone_is_out_and_the_others_stay(paired):
     q = Phone(desk)
     assert q.pair(press(desk, "code")[1]["code"]["code"])[0] == 200
     phones = desk.get("/api/phone", headers=SAME)[1]["phones"]
-    assert [x["name"] for x in phones] == ["iPhone", "iPhone"]  # fixed words, never the phone's own text
+    assert [x["name"] for x in phones] == ["iPhone", "iPhone 2"]  # fixed words, never the phone's own text
     assert press(desk, "remove", {"id": "nobody"})[0] == press(desk, "remove", {"id": 5})[0] == 200
     assert len(press(desk, "remove", {"id": phones[0]["id"]})[1]["phones"]) == 1
     assert (p.get("/api/phone/takes")[0], q.get("/api/phone/takes")[0]) == (401, 200)
@@ -198,12 +244,55 @@ def test_it_turns_itself_off_when_the_pc_left_the_network_but_not_on_a_short_dro
     door.look_at = 0
     door.watch(listener)
     assert door.on and door.missing
-    door.addresses, door.look_at = (lambda: ["127.0.0.1"]), 0
+    door.addresses, door.look_at = (lambda: [{**HERE, "offer": False, "home": False}]), 0  # there, though no longer offered
     door.watch(listener)
     assert door.on and door.missing is None
-    door.addresses, door.look_at, door.missing = (lambda: []), 0, time.time() - phone.GONE_S
+    door.addresses, door.look_at = (lambda: [{**HERE, "network": (None, None)}]), 0  # the router restarts
+    door.watch(listener)
+    assert door.on and door.missing
+    door.addresses, door.look_at, door.missing = (lambda: []), 0, time.monotonic() - phone.GONE_S
     door.watch(listener)
     assert "left that network" in wait_off(desk)
+
+
+@pytest.mark.parametrize("was, now, stays", [
+    (NET, ("192.168.1.254", NET[1]), False), (NET, (NET[0], "bb-bb-bb-bb-bb-bb"), False),  # the same address, elsewhere
+    ((None, None), NET, False), (NET, (NET[0], None), True), ((NET[0], None), NET, True), (None, NET, True), (NET, NET, True),
+])
+def test_another_network_with_the_same_address_is_noticed(desk, was, now, stays):
+    door = desk.app.phone
+    door.addresses = lambda: [{**HERE, "network": was}]
+    turn_on(desk)
+    door.addresses, door.look_at = (lambda: [{**HERE, "network": now}]), 0
+    if stays:
+        time.sleep(1.2)
+        assert door.on and door.network == (now if now[1] else was)
+    else:
+        assert "another network" in wait_off(desk)
+
+
+def broken_look():
+    raise RuntimeError("no adapters today")
+
+
+@pytest.mark.parametrize("fault", ["the look fails", "the adapters cannot be read", "the loop itself ends"])
+def test_whatever_goes_wrong_in_the_watch_closes_the_port_and_the_desk_says_so(paired, monkeypatch, fault):
+    desk, p = paired
+    door = desk.app.phone
+    if fault == "the loop itself ends":
+        door.watch = lambda server: broken_look()
+    else:
+        door.addresses = broken_look if fault == "the look fails" else (lambda: [{**HERE, "network": None}])
+        door.look_at = 0
+    assert "turned itself off" in wait_off(desk)
+    door.addresses = lambda: [HERE]
+    st = desk.get("/api/phone", headers=SAME)[1]
+    assert (st["on"], st["url"], st["phones"]) == (False, None, []) and closed(p.port)
+    assert desk.get("/api/health")[1]["phone"] is False
+
+
+def test_the_sleep_it_claims_to_notice_is_seconds():
+    assert phone.SLEPT_S <= 10 and phone.LOOK_S <= 5
 
 
 # --------------------------------------------------------------------------- pairing
@@ -317,6 +406,7 @@ def test_a_wrong_host_origin_or_site_is_refused(paired):
     for origin in (None, "null", "http://evil.example", f"http://127.0.0.1:{desk.port}"):
         assert p.post("/api/phone/pair", {"code": "1"}, headers={"Origin": origin})[0] == 403
         assert p.post("/api/projects/alpha/takes/note", {}, headers={"Origin": origin})[0] == 403
+    # over plain http a phone's browser sends no Sec-Fetch-Site: every refusal above came without it, from Host and Origin
     for site in ("cross-site", "same-site"):
         assert p.get("/api/phone/takes", headers={"Sec-Fetch-Site": site})[0] == 403
     assert desk.app.phone.code is None  # none of those counted as a try, and the desk does not take the phone's origin
@@ -325,6 +415,60 @@ def test_a_wrong_host_origin_or_site_is_refused(paired):
     assert p.post("/api/phone/pair", raw=b"x" * (phone.MAX_BODY + 1))[0] == 413
     assert p.post("/api/phone/pair", raw=b"[1]")[0] == 400
     assert p.post("/api/phone/pair", {"code": "1"}, headers={"Content-Type": "text/plain"})[0] == 415
+
+
+def test_a_phones_key_works_from_the_address_that_paired_and_a_second_one_is_shown(paired):
+    desk, p = paired
+    thief = Phone(desk, "127.0.0.2")
+    t = p.take()
+    assert desk.get("/api/health")[1]["phone_alert"] is False
+    thief.cookie = p.cookie
+    assert thief.get("/api/phone/takes")[0] == 401 and thief.get(t["url"])[0] == 401 and rule(thief, t)[0] == 401
+    row = desk.get("/api/phone", headers=SAME)[1]["phones"][0]
+    assert row["other"]["address"] == "127.0.0.2" and row["other"]["at"] and "key" not in row
+    assert desk.get("/api/health")[1]["phone_alert"] is True
+    assert p.take() == t  # the phone itself goes on
+    assert press(desk, "remove", {"id": row["id"]})[0] == 200
+    assert desk.get("/api/health")[1]["phone_alert"] is False
+
+
+@pytest.mark.parametrize("target", ["//[x", "//[::1", "/take/%5B/%00/1?seen=%1b[31m", "/api/projects/%0a/takes/note"])
+def test_a_malformed_address_is_not_found_and_reaches_no_log(paired, caplog, target):
+    desk, p = paired
+    with socket.create_connection(("127.0.0.1", p.port)) as s:
+        s.sendall(f"GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{p.port}\r\nConnection: close\r\n\r\n".encode())
+        got = s.makefile("rb").read()
+    assert got.split(b" ")[1] in (b"404", b"401"), got[:80]
+    assert "Traceback" not in caplog.text and "\x1b" not in caplog.text
+
+
+def test_what_a_phone_sent_is_escaped_in_the_log(paired, caplog):
+    desk, p = paired
+    desk.app.unread("a\x1b[31m\nb", ValueError("x"))
+    assert "'a\\x1b[31m\\nb'" in caplog.text and "\x1b" not in caplog.text
+
+
+def test_an_aborted_connection_writes_no_traceback(paired, caplog):
+    caplog.set_level("INFO")
+    desk, p = paired
+    for _ in range(3):
+        s = socket.create_connection(("127.0.0.1", p.port))
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00")  # close with a reset
+        s.sendall(b"GET / HT")
+        s.close()
+    time.sleep(0.5)
+    listener = desk.app.phone.server
+    for exc in (ConnectionResetError(), TimeoutError(), BrokenPipeError()):
+        try:
+            raise exc
+        except OSError:
+            listener.handle_error(None, ("127.0.0.1", 1))
+    assert "Traceback" not in caplog.text and "ended early" in caplog.text
+    try:
+        raise KeyError("a fault of the desk's own")
+    except KeyError:
+        listener.handle_error(None, ("127.0.0.1", 1))
+    assert "Traceback" in caplog.text
 
 
 # --------------------------------------------------------------------------- the takes
@@ -396,6 +540,50 @@ def test_a_verdict_waits_for_a_running_turn(paired):
     finally:
         desk.app.runs.clear()
     assert rule(p, t)[0] == 200
+
+
+def test_the_history_says_which_phone_a_verdict_and_a_note_came_from(paired):
+    desk, p = paired
+    q = Phone(desk)
+    assert q.pair(press(desk, "code")[1]["code"]["code"])[0] == 200
+    assert [x["name"] for x in desk.get("/api/phone", headers=SAME)[1]["phones"]] == ["iPhone", "iPhone 2"]
+    t = p.take()
+    assert q.post("/api/projects/alpha/takes/note", {"job": "j_a", "take": 1, "seen": t["seen"], "text": "there"})[0] == 200
+    assert rule(p, t)[0] == 200
+    assert desk.post("/api/projects/alpha/takes/note", {"job": "j_a", "take": 1, "text": "at the desk"})[0] == 200
+    for item in ("take:j_a/1", "job:j_a", "project"):
+        got = desk.get(f"/api/projects/alpha/activity?item={item}")[1]["changes"][:3]
+        assert [(c["by"], c["phone"]) for c in got] == [("director", None), ("director", "iPhone"), ("director", "iPhone 2")]
+    log = desk.ledger()["log"]
+    assert [e.get("phone") for e in log[-3:]] == ["iPhone 2", "iPhone", None]
+    assert all("phone" not in e for e in log[:-3])
+    code, out, _ = desk.app.run_tool("fp.py", ["history", str(desk.projects / "alpha"), "--item", "job:j_a"])
+    assert code == 0 and "director by phone (iPhone): " in out and "director by phone (iPhone 2): " in out
+
+
+def test_only_a_press_through_the_desk_can_carry_a_phones_name(monkeypatch):
+    fp = phone.fp
+    monkeypatch.setenv(fp.PHONE_MARK, "iPhone")
+    for pressed, turn, want in (("1", None, "iPhone"), (None, None, None), ("1", "1", None)):
+        for mark, value in ((fp.PRESS_MARK, pressed), (fp.PANEL_MARK, turn)):
+            monkeypatch.setenv(mark, value) if value else monkeypatch.delenv(mark, raising=False)
+        assert fp.from_phone() == want
+
+
+def test_the_dialog_and_the_guide_say_what_windows_keeps_and_how_to_take_it_back():
+    dialog = (STATIC / "js/phonedesk.js").read_text(encoding="utf-8")
+    guide = (REPO / "pipelines/film/references/desk.md").read_text(encoding="utf-8").split("## Phone review")[1].split("\n## ")[0]
+    for text in (dialog, guide):
+        for said in ("stays after Turn off", "every program", "every port", "Cancel leaves", "Windows does not ask again",
+                     "Allow an app through firewall", "Remove", "guest network"):
+            assert said in text, said
+
+
+def test_a_phones_page_gives_up_on_an_answer_after_twenty_seconds():
+    page = (STATIC / "js/phone.js").read_text(encoding="utf-8")
+    assert "patience.ms = 20000" in page and "Check at the desk" in page
+    others = [f.name for f in (STATIC / "js").rglob("*.js") if "patience.ms =" in f.read_text(encoding="utf-8")]
+    assert others == ["phone.js"]  # a run or a check on the desk may take minutes
 
 
 def test_a_note_is_kept_at_its_moment(paired):
@@ -526,7 +714,7 @@ def test_a_clip_outside_its_own_world_is_not_played(paired):
 
 def test_one_device_cannot_hold_every_connection(desk):
     turn_on(desk)
-    idle = [socket.create_connection(("127.0.0.1", desk.app.phone.port)) for _ in range(phone.MAX_CONNECTIONS + 5)]
+    idle = [socket.create_connection(("127.0.0.1", desk.app.phone.port)) for _ in range(phone.MAX_EACH + 20)]
     try:
         time.sleep(0.5)
         assert len(desk.app.phone.server.live) == phone.MAX_EACH
@@ -534,10 +722,22 @@ def test_one_device_cannot_hold_every_connection(desk):
         [s.close() for s in idle]
 
 
+def test_a_paired_phone_keeps_its_place_in_a_crowd(paired):
+    desk, p = paired
+    port, crowd = desk.app.phone.port, [f"127.0.0.{n}" for n in range(3, 9)]
+    idle = [socket.create_connection(("127.0.0.1", port), source_address=(ip, 0)) for ip in crowd for _ in range(phone.MAX_EACH)]
+    try:
+        time.sleep(0.5)
+        assert len(desk.app.phone.server.live) == phone.MAX_STRANGERS
+        assert p.take()["job"] == "j_a"
+    finally:
+        [s.close() for s in idle]
+
+
 def test_a_crowd_of_idle_connections_does_not_touch_the_desk(desk):
     turn_on(desk)
     port = desk.app.phone.port
-    idle = [socket.create_connection(("127.0.0.1", port)) for _ in range(phone.MAX_CONNECTIONS + 5)]
+    idle = [socket.create_connection(("127.0.0.1", port)) for _ in range(phone.MAX_STRANGERS + 20)]
     try:
         assert desk.get("/api/health")[0] == 200
         assert press(desk, "off")[0] == 200 and closed(port)

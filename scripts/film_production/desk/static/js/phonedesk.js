@@ -6,6 +6,13 @@ import { api } from "./api.js";
 import { h, add, clear, fmt, button, modal, spinner, errorText, refusalWords } from "./ui.js";
 
 const WHAT = "A phone you pair can watch the takes that wait on you, approve or reject them, and leave notes. It reaches nothing else: no run, no spending, no form, no conversation, no other file.";
+const li = (t) => h("li", {}, t);
+const firewallHelp = () => h("details", { class: "small" }, h("summary", {}, "Windows' question, and a phone that cannot connect"),
+  h("p", { class: "muted" }, "The first time, Windows may ask whether Python may use the network. Allow it for private networks only. That leaves a rule of Windows' own: it stays after Turn off, and it is for every program that runs with this Python and every port, not only for this one."),
+  h("p", { class: "muted" }, "Cancel leaves a rule too, one that blocks. The phone then never connects, and Windows does not ask again."),
+  h("p", { class: "muted" }, "To change or remove either: open Windows Security, Firewall & network protection, Allow an app through firewall, Change settings. Tick Private on each line named Python to allow it, or choose the line and press Remove. After Remove, Windows asks again the next time you turn this on."),
+  h("p", { class: "muted" }, "When a phone cannot connect, look at these:"),
+  h("ul", { class: "muted" }, li("It is on the same Wi-Fi: not the guest network, not mobile data, no VPN on."), li("The address is typed as shown here, with http:// and the number after the colon."), li("Python is ticked under Private in the list above."), li("Windows calls this network private: Settings, Network & internet, the network's properties.")));
 const arr = (x) => (Array.isArray(x) ? x : []);
 
 export function phoneButton(ctx) {
@@ -20,6 +27,7 @@ function openPhone(ctx) {
   let seq = 0;
   let busy = false;
   let picked = "";
+  const firewall = firewallHelp(); // one for the dialog's life, so it stays open while the rest is drawn again
 
   const press = async (what, sent) => {
     if (busy) return;
@@ -39,12 +47,17 @@ function openPhone(ctx) {
 
   const offView = (st) => {
     if (!st.addresses.length) return [h("p", {}, "This PC is on no home network now, so a phone could not reach it.")];
-    if (!st.addresses.includes(picked)) picked = st.addresses.length > 1 ? "" : st.addresses[0];
-    const which = h("select", { class: "select", on: { change: () => { picked = which.value; } } }, st.addresses.length > 1 ? h("option", { value: "" }, "Choose") : null, st.addresses.map((a) => h("option", { value: a }, a)));
+    const home = st.addresses.find((a) => a.home); // the server tells the home network's, or that it cannot be told
+    if (home) picked = home.address;
+    else if (!st.addresses.some((a) => a.address === picked)) picked = "";
+    const which = h("select", { class: "select", on: { change: () => { picked = which.value; } } }, h("option", { value: "" }, "Choose"),
+      st.addresses.map((a) => h("option", { value: a.address }, `${a.adapter || "Adapter not known"}: ${a.address}`)));
     which.value = picked;
     return [
-      st.addresses.length > 1 ? h("label", { class: "field" }, h("span", { class: "label" }, "This PC has several addresses. Choose the home Wi-Fi's: often one that starts 192.168. A VPN's or a virtual machine's address is not it."), which) : null,
-      h("p", { class: "small muted" }, "Only for your home Wi-Fi: turn it on at home. Windows may ask whether Python may use the network: allow private networks. What passes is not encrypted beyond the Wi-Fi's own password."),
+      home ? h("p", {}, `On your home network (${home.adapter}).`)
+        : h("label", { class: "field" }, h("span", { class: "label" }, "Which of these is your home network cannot be told from here. Choose the one your phone's Wi-Fi is on, or leave it off."), which),
+      h("p", { class: "small muted" }, "Only for your home Wi-Fi: turn it on at home. What passes is not encrypted beyond the Wi-Fi's own password, so a verdict or a note from a phone says so in Activity, with the phone's name."),
+      firewall,
       h("div", {}, button("Turn on", { kind: "primary", onClick: () => {
         if (picked) press("on", { address: picked });
         else problem.textContent = "Choose the address first.";
@@ -61,10 +74,12 @@ function openPhone(ctx) {
     h("div", { class: "row wrap" }, button("New code", { small: true, onClick: () => press("code") })),
     h("div", {}, h("div", { class: "small muted" }, st.phones.length ? "Paired" : "No phone is paired yet."),
       st.phones.map((p) => h("div", { class: "ph-row" },
-        h("div", {}, h("b", {}, p.name), h("div", { class: "small faint" }, `paired ${fmt.datetime(p.paired)}, last seen ${fmt.datetime(p.last)}`)),
+        h("div", {}, h("b", {}, p.name), h("div", { class: "small faint" }, `paired ${fmt.datetime(p.paired)}, last seen ${fmt.datetime(p.last)}`),
+          p.other ? h("div", { class: "small red" }, `Another address, ${p.other.address}, tried this phone's key on ${fmt.datetime(p.other.at)} and was refused. If the phone was given a new address by the Wi-Fi, pair it again; either way, Remove this one.`) : null),
         h("span", { class: "spacer" }),
         button("Remove", { small: true, onClick: () => press("remove", { id: p.id }) })))),
-    h("p", { class: "small muted" }, "It stays on until you turn it off, close the desk, or the PC sleeps or leaves this network. Then every phone has to be paired again."),
+    h("p", { class: "small muted" }, "It stays on until you turn it off or close the desk. It turns itself off when the PC sleeps for more than a few seconds, joins another network, or is off this one for half a minute. Then every phone has to be paired again."),
+    firewall,
     h("div", {}, button("Turn off", { onClick: () => press("off") })),
   ];
 
@@ -73,7 +88,7 @@ function openPhone(ctx) {
   function draw(got) {
     const st = { ...got, addresses: arr(got.addresses), phones: arr(got.phones) };
     const now = JSON.stringify([st.on, st.url, st.addresses, st.code && [st.code.code, minutes(st)], st.said,
-      st.phones.map((p) => [p.id, fmt.datetime(p.last)])]);
+      st.phones.map((p) => [p.id, fmt.datetime(p.last), p.other])]);
     if (now === sig) return;
     sig = now;
     const held = body.contains(document.activeElement) ? document.activeElement.textContent : null;

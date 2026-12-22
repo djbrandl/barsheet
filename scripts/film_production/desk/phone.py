@@ -14,7 +14,8 @@ gives a phone nothing before it is paired with the code the desk shows.
 
 Anything else is 404: no run, spend, form, conversation or other file is named here, so none can be reached. `seen` is
 the mark of the file the phone was shown: a take ruled or replaced meanwhile refuses the verdict. Verdicts and notes go
-through the desk's own take_verdict and take_note. Codes and phones live in memory only: turning it off, or closing the
+through the desk's own take_verdict and take_note, and the world's history names the phone. A phone's key works from the
+address it paired from only. Codes and phones live in memory only: turning it off, or closing the
 desk, forgets them. What passes is plain http, under the Wi-Fi's own encryption.
 """
 from __future__ import annotations
@@ -27,6 +28,7 @@ import re
 import secrets
 import socket
 import socketserver
+import sys
 import threading
 import time
 from http.server import ThreadingHTTPServer
@@ -34,20 +36,20 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import fp
+from home_net import HOME_NETS, home_addresses
 from runs import RunError
 
 log = logging.getLogger("film-desk.phone")
 
-HOME_NETS = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 LOOPBACK = ipaddress.ip_network("127.0.0.0/8")
 CODE_S = 600  # a code is open this long, for one phone
 CODE_TRIES = 5  # wrong tries, from any phone, before it closes
 MAX_BODY = 64 * 1024
-MAX_CONNECTIONS = 32
-MAX_EACH = 12  # of them from one device: a browser opens six
-GONE_S = 30  # the address missing this long: the PC left the network
-SLEPT_S = 120  # the listener looks twice a second; a gap this long means the PC slept
-LOOK_S = 10
+MAX_EACH = 12  # connections from one device: a browser opens six
+MAX_STRANGERS = 20  # and from all devices that are not paired: a paired phone's own are always free for it
+GONE_S = 30  # the address, or its gateway, missing this long: the PC left the network
+SLEPT_S = 10  # the listener looks twice a second; a gap this long means the PC slept
+LOOK_S = 2
 COOKIE = "barsheet_phone"
 PAGE_FILES = ("/static/css/base.css", "/static/css/review.css", "/static/css/phone.css", "/static/js/phone.js",
               "/static/js/verdicts.js", "/static/js/ui.js", "/static/js/api.js", "/static/js/form.js",
@@ -56,29 +58,6 @@ WRONG = "That code is not right, or it is no longer open. The PC can show a new 
 UNPAIRED = "This phone is not paired. Enter the code the PC shows."
 TURN_ON_DESK = "Claude is working in a conversation on the desk, so a verdict has to wait. Try again when it has ended."
 NOT_WAITING = "This take no longer waits as it was shown here: it was ruled, removed or replaced. Nothing was saved."
-
-
-def is_home(ip: str) -> bool:
-    try:
-        return any(ipaddress.ip_address(ip) in net for net in HOME_NETS)
-    except ValueError:
-        return False
-
-
-def home_addresses() -> list[str]:
-    """This PC's home-network addresses, the one its traffic leaves by first."""
-    found = []
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        try:
-            s.connect(("192.0.2.1", 9))  # picks the way out; a datagram socket sends nothing on connect
-            found.append(s.getsockname()[0])
-        except OSError:
-            pass
-    try:
-        found += socket.gethostbyname_ex(socket.gethostname())[2]
-    except OSError:
-        pass
-    return [ip for ip in dict.fromkeys(found) if is_home(ip)]
 
 
 def phone_name(agent: str) -> str:
@@ -97,7 +76,6 @@ class Listener(ThreadingHTTPServer):
     def __init__(self, at: tuple[str, int], handler, door: Door):
         self.door = door
         self.nets = HOME_NETS + ([LOOPBACK] if ipaddress.ip_address(at[0]) in LOOPBACK else [])
-        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.live: dict = {}  # open connection -> [its device's address, its phone's id once known]
         self.guard = threading.Lock()
         super().__init__(at, handler)
@@ -113,11 +91,12 @@ class Listener(ThreadingHTTPServer):
         return any(ip in net for net in self.nets)
 
     def process_request(self, request, client_address) -> None:
+        ip, paired = client_address[0], self.door.paired_addresses()
         with self.guard:
-            mine = sum(1 for ip, _ in self.live.values() if ip == client_address[0])
-            room = mine < MAX_EACH and self.slots.acquire(blocking=False)
+            there = [x for x, _ in self.live.values()]
+            room = there.count(ip) < MAX_EACH and (ip in paired or sum(x not in paired for x in there) < MAX_STRANGERS)
             if room:
-                self.live[request] = [client_address[0], None]
+                self.live[request] = [ip, None]
         if not room:
             self.shutdown_request(request)
             return
@@ -136,7 +115,6 @@ class Listener(ThreadingHTTPServer):
     def _done(self, request) -> None:
         with self.guard:
             self.live.pop(request, None)
-        self.slots.release()
 
     def tag(self, request, phone_id: str) -> None:
         with self.guard:
@@ -154,7 +132,11 @@ class Listener(ThreadingHTTPServer):
                 pass
 
     def handle_error(self, request, client_address) -> None:
-        log.info("a phone's connection ended early", exc_info=True)
+        exc = sys.exc_info()[1]
+        if isinstance(exc, OSError):  # a phone that walks away, or a clip that is let go: every day's business
+            log.info("a connection from %s ended early", client_address[0])
+        else:
+            log.error("a connection from %s failed", client_address[0], exc_info=exc)
 
     def service_actions(self) -> None:
         self.door.watch(self)
@@ -164,15 +146,17 @@ class Door:
     """Whether phones can reach the takes, the open code and the paired phones."""
 
     def __init__(self, app, desk_handler, addresses=home_addresses, port: int | None = None):
-        """desk_handler() is the desk's handler class, reused for its sending and reading only. port None: the desk's
-        port plus one (0 picks a free one)."""
+        """desk_handler() is the desk's handler class, reused for its sending and reading only. addresses: as
+        home_net.home_addresses. port None: the desk's port plus one (0 picks a free one)."""
         self.app, self.desk_handler, self.addresses, self.want_port = app, desk_handler, addresses, port
         self.lock = threading.RLock()
         self.server: Listener | None = None
         self.address = ""
+        self.network: tuple | None = None  # as home_net.home_addresses gives it: where it was turned on
         self.port = 0
         self.code: dict | None = None  # {code, until, wrong}
-        self.phones: dict[str, dict] = {}  # id -> {key: the cookie's hash, name, paired, last}
+        # id -> {key: the cookie's hash, name, ip: where it paired from, paired, last, other: {address, at} that tried its key}
+        self.phones: dict[str, dict] = {}
         self.said = ""  # why it, or its code, closed by itself
         self.beat = self.look_at = 0.0
         self.missing: float | None = None
@@ -180,6 +164,16 @@ class Door:
     @property
     def on(self) -> bool:
         return self.server is not None
+
+    @property
+    def alert(self) -> bool:
+        """Another address tried a paired phone's key: shown until that phone is removed."""
+        with self.lock:
+            return any(p["other"] for p in self.phones.values())
+
+    def paired_addresses(self) -> set[str]:
+        with self.lock:
+            return {p["ip"] for p in self.phones.values()}
 
     # ---- the desk's side: the director's presses
     def act(self, what: str, body: dict) -> dict:
@@ -196,17 +190,20 @@ class Door:
         return self.state()
 
     def state(self) -> dict:
-        here = self.addresses()
+        here = self.offered()
         with self.lock:
             left = self.code["until"] - time.monotonic() if self.code else 0
             return {"on": self.on, "url": f"http://{self.address}:{self.port}" if self.on else None, "addresses": here,
                     "code": {"code": self.code["code"], "seconds": round(left)} if left > 0 else None,
-                    "phones": [{"id": k, "name": p["name"], "paired": p["paired"], "last": p["last"]}
+                    "phones": [{"id": k, **{x: p[x] for x in ("name", "paired", "last", "other")}}
                                for k, p in self.phones.items()], "said": self.said}
 
+    def offered(self) -> list[dict]:
+        return [{k: x[k] for k in ("address", "adapter", "home")} for x in self.addresses() if x["offer"]]
+
     def turn_on(self, address) -> None:
-        here = self.addresses()
-        if not isinstance(address, str) or address not in here:
+        at = next((x for x in self.addresses() if x["offer"] and x["address"] == address), None)
+        if at is None:
             raise RunError(400, "This PC does not have that address on a home network now. Close this and open it again.")
         with self.lock:
             if self.on:
@@ -217,11 +214,23 @@ class Door:
             except (OSError, OverflowError) as exc:
                 log.warning("phone review could not listen on %s:%s: %s", address, port, exc)
                 raise RunError(409, f"Phone review could not open port {port} on this PC: another program may be using it.")
-            self.server, self.address, self.port = server, address, server.server_port
-            self.beat = self.look_at = time.time()
-            self.missing = None
-            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.beat, self.look_at, self.missing = time.time(), 0.0, None
+            self.server, self.address, self.port, self.network = server, address, server.server_port, at["network"]
+            try:
+                threading.Thread(target=self._serve, args=(server,), daemon=True).start()
+            except RuntimeError:
+                self.server = None
+                server.server_close()
+                raise
             self.new_code()
+
+    def _serve(self, server: Listener) -> None:
+        """However the listener ends, the port is closed and the desk says off."""
+        try:
+            server.serve_forever()
+        except Exception:
+            log.exception("phone review's listener ended")
+        self.off("Phone review met a problem and turned itself off.", server)
 
     def off(self, why: str = "", server: Listener | None = None) -> None:
         """Close the port and forget every phone. `server`: only when that one is still the one open."""
@@ -250,24 +259,41 @@ class Door:
             server.cut(phone_id)
 
     def watch(self, server: Listener) -> None:
-        """Called by the listener twice a second: off by itself once the PC has slept or left the network."""
-        now, why = time.time(), ""
-        slept, self.beat = now - self.beat > SLEPT_S, now
-        if slept:
-            why = "The PC slept, so phone review turned itself off."
-        elif now >= self.look_at:
-            self.look_at = now + LOOK_S
-            if self.address in self.addresses():
-                self.missing = None
-            else:
-                self.missing = self.missing or now
-                if now - self.missing >= GONE_S:
-                    why = "The PC left that network, so phone review turned itself off."
+        """Called by the listener twice a second: off by itself once the PC has slept, left the network, or cannot tell."""
+        try:
+            why = self._gone()
+        except Exception:
+            log.exception("phone review could not look at the network")
+            why = "The desk could no longer check this PC's network, so phone review turned itself off."
         if why:  # not from here: closing waits for the loop this runs in
             threading.Thread(target=self.off, args=(why, server), daemon=True).start()
 
+    def _gone(self) -> str:
+        """Why it has to close now, or nothing."""
+        now = time.time()
+        slept, self.beat = now - self.beat > SLEPT_S, now
+        if slept:
+            return "The PC slept, so phone review turned itself off."
+        now = time.monotonic()
+        if now < self.look_at:
+            return ""
+        self.look_at = now + LOOK_S
+        at = next((x for x in self.addresses() if x["address"] == self.address), None)
+        was, net = self.network, at and at["network"]
+        if at and net is None and was is not None:
+            raise OSError("this PC's network adapters could not be read")
+        if at is None or (net and was and was[0] and not net[0]):  # a cable out or a router restarting is given a moment
+            self.missing = self.missing or now
+            return "The PC left that network, so phone review turned itself off." if now - self.missing >= GONE_S else ""
+        self.missing = None
+        if net and was and (net[0] != was[0] or (net[1] and was[1] and net[1] != was[1])):
+            return "The PC is on another network now, so phone review turned itself off."
+        if net and (was is None or net[1]):  # the gateway's hardware address can become known a little later
+            self.network = net
+        return ""
+
     # ---- the phone's side
-    def pair(self, given, agent: str) -> str:
+    def pair(self, given, agent: str, ip: str) -> str:
         """The new phone's key for the right code; a code pairs one phone."""
         digits = re.sub(r"[^0-9]", "", given[:40]) if isinstance(given, str) else ""
         with self.lock:
@@ -284,27 +310,37 @@ class Door:
             self.code = None
             key = secrets.token_urlsafe(32)
             now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-            self.phones[secrets.token_hex(4)] = {"key": self._hash(key), "name": phone_name(agent), "paired": now, "last": now}
+            name, taken, n = phone_name(agent), {p["name"] for p in self.phones.values()}, 1
+            while (own := name if n == 1 else f"{name} {n}") in taken:  # two phones of one kind are told apart
+                n += 1
+            self.phones[secrets.token_hex(4)] = {"key": self._hash(key), "name": own, "ip": ip, "paired": now, "last": now,
+                                                 "other": None}
             return key
 
     @staticmethod
     def _hash(key: str) -> str:
         return hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()
 
-    def knows(self, cookie: str, connection=None) -> bool:
-        """Whether the cookie is a paired phone's; its connection is then known as that phone's, for Remove."""
+    def knows(self, cookie: str, ip: str, connection=None) -> str | None:
+        """The paired phone's name when the cookie is its own and comes from the address it paired from, else None; its
+        connection is then known as that phone's, for Remove. The key from another address is refused and shown on the
+        PC: what passes is not encrypted, so it can be read on the Wi-Fi."""
         key = next((v for k, _, v in (c.strip().partition("=") for c in cookie.split(";")) if k == COOKIE and v), None)
         if not key:
-            return False
+            return None
         mine = self._hash(key)
         with self.lock:
             for phone_id, p in self.phones.items():
                 if hmac.compare_digest(p["key"], mine):
-                    p["last"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                    if ip != p["ip"]:
+                        p["other"] = {"address": ip, "at": now}
+                        return None
+                    p["last"] = now
                     if connection is not None and self.server:
                         self.server.tag(connection, phone_id)
-                    return True
-        return False
+                    return p["name"]
+        return None
 
     def waiting(self, L, world: str, base: Path) -> list[dict]:
         return [w for w in self.app.waiting_view(L, world, base) if w["take"]]
@@ -370,7 +406,8 @@ class Door:
                 "seen": clip[1] if clip else None}
 
     def verdict(self, world: str, body: dict, paired) -> dict:
-        """`paired` refuses a phone that is no longer paired: asked again at the last moment, as is everything else."""
+        """`paired` gives the phone's name and refuses one that is no longer paired: asked again at the last moment, as is
+        everything else."""
         def still():
             paired()
             try:
@@ -380,7 +417,8 @@ class Door:
             self.shown(world, body.get("job"), body.get("take"), body.get("seen"))
 
         still()
-        res = self.app.take_verdict(world, {k: body.get(k) for k in ("job", "take", "verdict", "note", "symptoms")}, still)
+        res = self.app.take_verdict(world, {k: body.get(k) for k in ("job", "take", "verdict", "note", "symptoms")}, still,
+                                    paired())
         return {k: res[k] for k in ("ok", "notices", "route", "same_failure")}
 
     def note(self, world: str, body: dict, paired) -> dict:
@@ -389,7 +427,7 @@ class Door:
             self.shown(world, body.get("job"), body.get("take"), body.get("seen"))
 
         still()
-        self.app.take_note(world, {k: body.get(k) for k in ("job", "take", "text", "t")}, still)
+        self.app.take_note(world, {k: body.get(k) for k in ("job", "take", "text", "t")}, still, paired())
         return {"ok": True}
 
 
@@ -414,9 +452,15 @@ def make_handler(door: Door, desk_handler: type) -> type:
             try:
                 if self.headers.get("Host", "") != f"{door.address}:{door.port}":
                     return self._send(403, b"forbidden host", "text/plain")
+                # over plain http a browser leaves Sec-Fetch-Site out, so on a phone Host (above), Origin (every POST) and
+                # the cookie's SameSite are what hold; this only adds to them where it is sent
                 if self.headers.get("Sec-Fetch-Site", "none").lower() not in ("none", "same-origin"):
                     return self._send(403, b"cross-site request refused", "text/plain")
-                act(urlsplit(self.path))
+                try:
+                    url = urlsplit(self.path)
+                except ValueError:  # not an address at all, such as //[
+                    raise RunError(404, "not found")
+                act(url)
             except (ConnectionError, TimeoutError):
                 self._left, self.close_connection = 0, True
             except Exception as exc:
@@ -429,9 +473,11 @@ def make_handler(door: Door, desk_handler: type) -> type:
                     self._left, self.close_connection = 0, True
                 self._drain()
 
-        def _paired(self) -> None:
-            if not door.knows(self.headers.get("Cookie", ""), self.connection):
+        def _paired(self) -> str:
+            name = door.knows(self.headers.get("Cookie", ""), self.client_address[0], self.connection)
+            if not name:
                 raise RunError(401, UNPAIRED)
+            return name
 
         def _get(self, url) -> None:
             if url.path == "/":
@@ -454,7 +500,7 @@ def make_handler(door: Door, desk_handler: type) -> type:
             if self._left > MAX_BODY:
                 raise RunError(413, "the body is too large")
             if url.path == "/api/phone/pair":
-                key = door.pair(self._body().get("code"), self.headers.get("User-Agent", ""))
+                key = door.pair(self._body().get("code"), self.headers.get("User-Agent", ""), self.client_address[0])
                 return self._send(200, b'{"ok": true}', "application/json; charset=utf-8",
                                   {"Set-Cookie": f"{COOKIE}={key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800"})
             m = re.fullmatch(r"/api/projects/([A-Za-z0-9_.-]+)/takes/(verdict|note)", url.path)

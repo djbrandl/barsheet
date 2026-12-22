@@ -109,6 +109,8 @@ body.no-project #dock, body.dock-closed #dock { display: none; }
 .top-spend:hover { color: var(--text); }
 .top-spend b { color: var(--text); font-weight: 600; }
 .top-spend b.red { color: var(--red); }
+.top-phone { color: var(--you); font-weight: 600; white-space: nowrap; }
+.top-phone ~ .top-tools { display: none; }
 .top-running { color: var(--machine); font-weight: 600; white-space: nowrap; }
 /* a turn that runs, or a message that did not go, while the conversation is not on screen */
 .top-turn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }

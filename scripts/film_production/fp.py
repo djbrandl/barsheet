@@ -221,6 +221,14 @@ def facts(path: Path) -> tuple[str, int, int | None]:
 PANEL_MARK = "FILM_DESK_PANEL"  # set by the desk on its Claude turns; the desk's own routes call fp without it
 PRESS_MARK = "FILM_DESK_PRESS"  # set by the desk on what the director presses, his runs included
 
+PHONE_MARK = "FILM_DESK_PHONE"  # set by the desk with PRESS_MARK: the paired phone's name, when he pressed there
+
+
+def from_phone() -> str | None:
+    """The phone the director's press was made on, None for the desk itself and for anyone else's command."""
+    press = PRESS_MARK in os.environ and PANEL_MARK not in os.environ
+    return " ".join(os.environ.get(PHONE_MARK, "").split())[:40] or None if press else None
+
 
 def actor() -> str:
     """Who this command is for, claude or director: a desk turn is Claude's, a press on the desk the director's. At a
@@ -366,7 +374,8 @@ class Ledger:
         log += [{"date": stamp, "event": e} for e in self.migrated]
         self.migrated = []
         derive_status(self.data)
-        entries = [{"date": stamp, "event": e, "n": len(log) + 1, "by": actor()} for e in events]
+        entries = [{"date": stamp, "event": e, "n": len(log) + 1, "by": actor(),
+                    **({"phone": from_phone()} if from_phone() else {})} for e in events]
         was = self._as_read() if self.text is not None else None
         keep_numbers(self.data, was)
         changed = changes.diff(was, self.data) if entries and was is not None else []
@@ -5611,7 +5620,8 @@ def cmd_ready(a):
 # --------------------------------------------------------------------------- the history of changes, and reverting one
 def history(data, item: str | None = None) -> list[dict]:
     """The world's changes, newest first, or those of one item and of what is inside it (item: a thread key):
-    [{"n", "date", "by", "events", "changes", "reverts", "reverted_by", "depth"}]. depth: how much of each change's
+    [{"n", "date", "by", "phone", "events", "changes", "reverts", "reverted_by", "depth"}]. phone: the paired phone it
+    came from, by name. depth: how much of each change's
     path names the item, None for a change of the same save elsewhere. An entry logged before changes were kept has n
     None and is the world's alone."""
     if item in FILM_KINDS:
@@ -5621,12 +5631,13 @@ def history(data, item: str | None = None) -> list[dict]:
     for e in data["log"]:
         n = e.get("n")
         if n is None:
-            old.append({"n": None, "date": e.get("date"), "by": None, "events": [str(e.get("event"))], "changes": [],
+            old.append({"n": None, "date": e.get("date"), "by": None, "phone": None, "events": [str(e.get("event"))], "changes": [],
                         "reverts": None, "reverted_by": None, "depth": []})
         elif n in saves:
             saves[n]["events"].append(str(e.get("event")))
         else:
-            saves[n] = {"n": n, "date": e.get("date"), "by": e.get("by"), "events": [str(e.get("event"))],
+            saves[n] = {"n": n, "date": e.get("date"), "by": e.get("by"),
+                        "phone": e["phone"][:40] if isinstance(e.get("phone"), str) else None, "events": [str(e.get("event"))],
                         "changes": e.get("changes") or [], "reverts": e.get("reverts"), "reverted_by": None, "depth": []}
             if e.get("reverts") in saves:
                 saves[e["reverts"]]["reverted_by"] = n
@@ -5975,7 +5986,7 @@ def cmd_history(a):
         print(json.dumps(rows[:a.limit], indent=2, ensure_ascii=False))
         return 0
     for s in rows[:a.limit]:
-        print(f"{s['n'] or '-'} {s['date']} {s['by'] or '?'}: {'; '.join(s['events'])}"
+        print(f"{s['n'] or '-'} {s['date']} {s['by'] or '?'}{f" by phone ({s['phone']})" if s['phone'] else ''}: {'; '.join(s['events'])}"
               + (f" [reverted by {s['reverted_by']}]" if s["reverted_by"] else ""))
     print(f"changes: {min(len(rows), a.limit)} of {len(rows)}")
     return 0

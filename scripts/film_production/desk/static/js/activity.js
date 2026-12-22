@@ -62,7 +62,7 @@ function openActivity(ctx, key, label) {
     else if (known && c.stays) add(place, h("span", { class: "small faint" }, c.stays));
     return h("div", { class: "act-row", dataset: { n: known ? String(c.n) : "" } },
       h("div", { class: "row wrap" },
-        h("strong", {}, WHO[c.by] || "Not recorded"),
+        h("strong", {}, `${WHO[c.by] || "Not recorded"}${c.phone ? `, by phone (${c.phone})` : ""}`),
         h("span", { class: "small muted" }, fmt.datetime(c.at)),
         c.reverted_by ? h("span", { class: "pill none" }, "reverted") : null),
       c.events.map((e) => h("div", { class: "act-said" }, e)),

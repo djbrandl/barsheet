@@ -22,7 +22,8 @@ GET  /api/projects                  {projects: [...], others: [...]}
 GET  /api/waiting                   {worlds: [{name, title, films: [{id, title}], items: [a project's waiting item + scene_name
                                     + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: every open verdict of every world, worlds by title; only those with one, or
                                     whose ledger cannot be read
-GET  /api/phone                     {on, url, addresses, code: {code, seconds}|null, phones: [{id, name, paired, last}], said}:
+GET  /api/phone                     {on, url, addresses: [{address, adapter, home}], code: {code, seconds}|null, said,
+                                    phones: [{id, name, paired, last, other: {address, at} | null}]}:
                                     phone review (desk/phone.py); this page's own request only, as the next
 POST /api/phone/<on|off|code|remove>  {address} | {} | {} | {id}                     -> the same
 POST /api/projects                  {name, title, aspect?, fps?, length?}            -> fp init
@@ -101,7 +102,7 @@ GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_erro
                                     prompt_check (targets.prompt_check: {v, rows, broken}; {} with no prompt, null when
                                     it could not be run)}
 GET  /api/projects/<p>/affected     {film, affected (fp affected [--film]), flags (the world's), by_item: {key: {affected, flags}}}
-GET  /api/projects/<p>/activity?item=KEY[&before=N]  {item, changes: [{n, at, by, events, fields: [{field, before,
+GET  /api/projects/<p>/activity?item=KEY[&before=N]  {item, changes: [{n, at, by, phone, events, fields: [{field, before,
                                     after}], elsewhere, reverted_by, stays}], older, next}: fp.history, newest first;
                                     stays: why it is never reverted; older: entries logged before changes were kept
 GET  /api/projects/<p>/activity/preview?n=N  {n, refused: [sentences] | null, seen, fields: now -> put back}; the press is
@@ -1738,32 +1739,35 @@ class App:
         return out
 
     # ---- tools (the only writers)
-    def run_tool(self, script: str, args: list[str]) -> tuple[int, str, str]:
+    def run_tool(self, script: str, args: list[str], by_phone: str | None = None) -> tuple[int, str, str]:
+        """by_phone: the paired phone's name, when the press was made there; the ledger's history keeps it."""
         cmd = [sys.executable, str(FP_DIR / script), *args]
         limit = ARCHIVE_TIMEOUT if args[0] in ("archive", "open-archive") else 120
         try:
             r = subprocess.run(cmd, capture_output=True, timeout=limit, cwd=str(ROOT), stdin=subprocess.DEVNULL,
-                               env={**os.environ, "PYTHONIOENCODING": "utf-8", fp.PRESS_MARK: "1",
+                               env={**{k: v for k, v in os.environ.items() if k != fp.PHONE_MARK},
+                                    **({fp.PHONE_MARK: by_phone} if by_phone else {}),
+                                    "PYTHONIOENCODING": "utf-8", fp.PRESS_MARK: "1",
                                     platform_learnings.ENV_FILE: str(self.platform_inbox)})
         except (OSError, subprocess.SubprocessError):
             log.exception("could not run %s", script)
             raise HttpError(500, GENERIC)
         return (r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace"))
 
-    def write(self, name: str, script: str, args: list[str], still=None) -> str:
+    def write(self, name: str, script: str, args: list[str], still=None, by_phone: str | None = None) -> str:
         """Run fp.py or takes.py for a change to project `name`; returns the tool's last output line. A refusal
         (exit 1) is the tool's own message; any other failure is logged and answered generically. `still` as in
         take_verdict."""
         with self.project_lock(name):
             if still:
                 still()
-            out, _ = self.run_checked(name, script, args)
+            out, _ = self.run_checked(name, script, args, by_phone)
         return last_line(out)
 
-    def run_checked(self, name: str | None, script: str, args: list[str]) -> tuple[str, str]:
+    def run_checked(self, name: str | None, script: str, args: list[str], by_phone: str | None = None) -> tuple[str, str]:
         """(stdout, stderr) of a tool that exited 0; a refusal (exit 1) is the tool's own message; anything else is
         logged and answered generically. The caller holds whatever lock the write needs."""
-        code, out, err = self.run_tool(script, args)
+        code, out, err = self.run_tool(script, args, by_phone) if by_phone else self.run_tool(script, args)
         if code == 0:
             return out, err
         message = refusal(err, out) if code == 1 else None
@@ -1806,7 +1810,7 @@ class App:
         """Why a world is not shown, in a sentence: one broken ledger must not hide the others."""
         if isinstance(exc, HttpError):
             return exc.message
-        log.error("could not read the world %s", name, exc_info=exc)
+        log.error("could not read the world %r", name, exc_info=exc)
         return "this ledger could not be read"
 
     def projects(self) -> dict:
@@ -3239,12 +3243,12 @@ class App:
         used = fp.run_used(L)
         for s in kept[:MAX_ACTIVITY]:
             why = fp.on_record(L, s, used)
-            out.append({"n": s["n"], "at": s["date"], "by": s["by"], "events": [self.scrub(e, name) for e in s["events"]],
+            out.append({"n": s["n"], "at": s["date"], "by": s["by"], "phone": s["phone"], "events": [self.scrub(e, name) for e in s["events"]],
                         "fields": self.change_rows(name, s["changes"], s["depth"]),
                         "elsewhere": sum(1 for d in s["depth"] if d is None),
                         "reverted_by": s["reverted_by"], "stays": why})
         if len(kept) <= MAX_ACTIVITY:  # the end of the list: what was logged before changes were kept
-            out += [{"n": None, "at": s["date"], "by": None, "events": [self.scrub(e, name) for e in s["events"]],
+            out += [{"n": None, "at": s["date"], "by": None, "phone": None, "events": [self.scrub(e, name) for e in s["events"]],
                      "fields": [], "elsewhere": 0, "reverted_by": None, "stays": None}
                     for s in found if s["n"] is None][:MAX_ACTIVITY]
         return {"item": item, "changes": out, "older": older,
@@ -3815,7 +3819,7 @@ class App:
                     break
         return out
 
-    def take_verdict(self, name: str, body: dict, still=None) -> dict:
+    def take_verdict(self, name: str, body: dict, still=None, by_phone: str | None = None) -> dict:
         """`still` refuses, by raising, once nothing else can write: a phone's take may have been ruled meanwhile."""
         d = self.proj_dir(name).resolve()
         if body.get("verdict") not in ("approve", "reject"):
@@ -3836,7 +3840,7 @@ class App:
         with self.project_lock(name):
             if still:
                 still()
-            out, _ = self.run_checked(name, "fp.py", args)
+            out, _ = self.run_checked(name, "fp.py", args, by_phone)
         line, notices = last_line(out), [self.scrub(x, name) for x in asides(out, "notice:")]
         L, _ = self.load(name)  # where each symptom sends the work, and the job's same-failure notice, as fp reads them
         found = self.find_job(L, jid)
@@ -3849,13 +3853,13 @@ class App:
     def symptoms() -> dict:
         return {"symptoms": [{"key": k, **v} for k, v in fp.SYMPTOMS.items()]}
 
-    def take_note(self, name: str, body: dict, still=None) -> dict:
+    def take_note(self, name: str, body: dict, still=None, by_phone: str | None = None) -> dict:
         d = self.proj_dir(name).resolve()
         args = ["note", str(d), need_id(body, "job"), "take", str(need_take(body)),
                 f"--text={need_text(body, 'text', MAX_FREE_TEXT)}", "--by=director"]
         if opt_t(body):
             args.append(opt_t(body))
-        return {"ok": True, "line": self.write(name, "fp.py", args, still)}
+        return {"ok": True, "line": self.write(name, "fp.py", args, still, by_phone)}
 
     def take_judge(self, name: str, body: dict) -> dict:
         d = self.proj_dir(name).resolve()
@@ -5171,7 +5175,7 @@ def make_handler(app: App):
                 return self._json(exc.code, {"error": exc.message, **({"lines": exc.lines} if exc.lines else {})})
             if isinstance(exc, film_runs.RunError):
                 return self._json(exc.code, {"error": exc.message, **({"lines": exc.lines} if exc.lines else {})})
-            log.exception("request failed: %s %s", self.command, self.path.split("?")[0])
+            log.exception("request failed: %s %r", self.command, self.path.split("?")[0])  # %r: a sender's text, escaped
             self._json(500, {"error": GENERIC})
 
         # ---- entry points
@@ -5276,7 +5280,7 @@ def make_handler(app: App):
                 return self._json(200, {"ok": True, "app": "film-desk", "claude": {"found": bool(app.claude_cmd)},
                                         "rates_date": takes.RATES_DATE,
                                         "caps": {"takes": takes.CAP_TAKES, "note_at": takes.NOTE_AT_TAKES},
-                                        "models": MODELS, "runner": app.paid.runner, "phone": app.phone.on,
+                                        "models": MODELS, "runner": app.paid.runner, "phone": app.phone.on, "phone_alert": app.phone.alert,
                                         **app.paid.health()})
             if path == "/api/health/tools":
                 return self._json(200, tool_health.tools(app))
