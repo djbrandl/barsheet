@@ -122,9 +122,10 @@ def test_only_an_address_this_pc_has_at_home_can_be_opened(desk, address):
     assert press(desk, "on", {"address": address})[0] == 400 and not desk.app.phone.on
 
 
-def adapter(name, ip, gateway=None, kind=home_net.ETHERNET, about="Intel Ethernet"):
+def adapter(name, ip, gateway=None, kind=home_net.ETHERNET, about="Intel Ethernet", physical=None):
+    """physical: what Windows says of the adapter (None: nothing, so its names decide)."""
     return {"name": name, "about": about, "kind": kind, "addresses": [ip], "gateways": [gateway] if gateway else [],
-            "hardware": None}
+            "hardware": None, "physical": physical}
 
 
 LAN = adapter("Ethernet", "192.168.1.5", "192.168.1.1")
@@ -144,6 +145,15 @@ MACHINES = [adapter("vEthernet (Default Switch)", "172.20.0.1", about="Hyper-V V
     ([adapter("Ethernet", "192.168.1.5"), *VPNS, *MACHINES], ["192.168.1.5"], None),  # no gateway anywhere real
     ([adapter("Ethernet", "81.2.3.4", "81.2.3.1"), adapter("x", "169.254.3.4"), adapter("y", "172.32.0.1")], [], None),
     (VPNS + MACHINES, [], None), ([], [], None),
+    # a VPN no list knows, which shows itself as a network card with a gateway: Windows says it is no hardware
+    ([adapter("Quiet Hours", "10.6.0.2", "10.6.0.1", about="Quiet Hours Adapter", physical=False),
+      adapter("Ethernet", "192.168.1.5", "192.168.1.1", physical=True)], ["192.168.1.5"], "192.168.1.5"),
+    ([adapter("Quiet Hours", "10.6.0.2", "10.6.0.1", about="Quiet Hours Adapter", physical=False)], [], None),
+    ([adapter("vEthernet (External)", "192.168.1.6", "192.168.1.1", about="Hyper-V Virtual Ethernet Adapter #2", physical=False),
+      adapter("vEthernet (Default Switch)", "172.20.0.1", about="Hyper-V Virtual Ethernet Adapter", physical=False)],
+     ["192.168.1.6"], "192.168.1.6"),
+    ([adapter("vpn room", "192.168.1.5", "192.168.1.1", physical=True)], ["192.168.1.5"], "192.168.1.5"),  # a card, renamed
+    ([adapter("Ethernet 2", "10.8.0.2", "10.8.0.1", about="TAP-Windows Adapter V9", physical=True)], [], None),
 ])
 def test_only_the_home_networks_address_is_offered_and_never_a_vpns(desk, monkeypatch, rows, offered, home):
     monkeypatch.setattr(home_net, "adapters", lambda: rows)
@@ -166,7 +176,9 @@ def test_addresses_whose_adapters_cannot_be_read_are_offered_as_not_known(monkey
 def test_this_pcs_adapters_are_read():
     rows = home_net.adapters()
     assert rows is not None and any("127.0.0.1" in a["addresses"] for a in rows)
-    assert all(a["name"] and set(a) == {"name", "about", "kind", "addresses", "gateways", "hardware"} for a in rows)
+    assert all(a["name"] and set(a) == {"name", "about", "kind", "addresses", "gateways", "hardware", "physical"} for a in rows)
+    assert all(a["physical"] is False for a in rows if a["name"].startswith("Loopback"))
+    assert {a["physical"] for a in rows} <= {True, False}  # Windows says it of each: the names are only what is left
 
 
 def test_only_home_devices_are_answered():
@@ -432,7 +444,7 @@ def test_a_phones_key_works_from_the_address_that_paired_and_a_second_one_is_sho
     assert desk.get("/api/health")[1]["phone_alert"] is False
 
 
-@pytest.mark.parametrize("target", ["//[x", "//[::1", "/take/%5B/%00/1?seen=%1b[31m", "/api/projects/%0a/takes/note"])
+@pytest.mark.parametrize("target", ["//[x", "//[::1", "http://[\x1bEVIL", "/take/%5B/%00/1?seen=%1b[31m", "/api/projects/%0a/takes/note"])
 def test_a_malformed_address_is_not_found_and_reaches_no_log(paired, caplog, target):
     desk, p = paired
     with socket.create_connection(("127.0.0.1", p.port)) as s:

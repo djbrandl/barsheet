@@ -15,7 +15,8 @@ ETHERNET, WIFI, UP = 6, 71, 1  # IfType and OperStatus, as Windows numbers them;
 VPN = ("vpn", "tap-", "tap adapter", "tunnel", "wintun", "wireguard", "tailscale", "zerotier", "hamachi", "anyconnect",
        "fortinet", "globalprotect", "pangp", "zscaler", "juniper", "pulse secure", "nordlynx", "mullvad", "cloudflare",
        "virtualbox", "vmware")
-VIRTUAL = ("virtual", "vethernet", "hyper-v")  # Hyper-V's outside switch is one of these and can hold the home gateway
+VIRTUAL = ("virtual", "vethernet")
+SWITCH = "hyper-v"  # its outside switch takes over the network card's address and gateway, and is no hardware itself
 
 
 def is_home(ip: str) -> bool:
@@ -73,9 +74,43 @@ def _windows_adapters() -> list[dict]:
         if a.status == UP:
             gateways = [ip for ip in ipv4(a.gateway) if ip != "0.0.0.0"]
             out.append({"name": a.name or "", "about": a.about or "", "kind": a.kind, "addresses": ipv4(a.unicast),
-                        "gateways": gateways, "hardware": known.get((a.index, gateways[0])) if gateways else None})
+                        "gateways": gateways, "hardware": known.get((a.index, gateways[0])) if gateways else None,
+                        "physical": _physical(a.index, a.kind)})
         node = a.next
     return out
+
+
+def _physical(index: int, kind: int) -> bool | None:
+    """Whether Windows counts this adapter as hardware (GetIfEntry2's HardwareInterface); None when it does not say."""
+    class Row(ctypes.Structure):
+        _fields_ = [("luid", ctypes.c_ulonglong), ("index", ctypes.c_ulong), ("id", ctypes.c_ubyte * 16),
+                    ("name", ctypes.c_ushort * 257), ("about", ctypes.c_ushort * 257), ("mac_length", ctypes.c_ulong),
+                    ("mac", ctypes.c_ubyte * 32), ("own_mac", ctypes.c_ubyte * 32), ("mtu", ctypes.c_ulong),
+                    ("kind", ctypes.c_ulong), ("tunnel", ctypes.c_int), ("medium", ctypes.c_int),
+                    ("physical_medium", ctypes.c_int), ("access", ctypes.c_int), ("direction", ctypes.c_int),
+                    ("flags", ctypes.c_ubyte), ("rest", ctypes.c_ubyte * 1024)]  # the rest is not read
+    try:
+        call = ctypes.WinDLL("iphlpapi").GetIfEntry2
+    except AttributeError:
+        return None
+    call.argtypes, call.restype = [ctypes.c_void_p], ctypes.c_ulong
+    row = Row(index=index)
+    if call(ctypes.byref(row)) or (row.index, row.kind) != (index, kind):  # an answer about another adapter says nothing
+        return None
+    return bool(row.flags & 1)
+
+
+def _is_offered(a: dict) -> bool:
+    """A network card of this PC, or Hyper-V's switch over one, which holds the gateway in its place. What Windows does
+    not count as hardware is out, so is a card whose driver is a VPN's; where Windows does not say, the names decide."""
+    if a["kind"] not in (ETHERNET, WIFI):
+        return False
+    about, both = a["about"].lower(), f"{a['name']} {a['about']}".lower()
+    if any(w in (about if a["physical"] else both) for w in VPN):
+        return False
+    if a["physical"] is None:
+        return bool(a["gateways"]) or not any(w in both for w in (*VIRTUAL, SWITCH))
+    return a["physical"] or (bool(a["gateways"]) and SWITCH in about)
 
 
 def _hardware() -> dict[tuple[int, str], str]:
@@ -108,9 +143,9 @@ def adapters() -> list[dict] | None:
 def home_addresses() -> list[dict]:
     """This PC's addresses on private networks: [{address, adapter: its name in Windows, offer: whether phone review
     may open it, home: it is surely the home network's, network: (the gateway's address, its hardware address), each None
-    when there is none or it is not known; None itself when the adapters cannot be read}]. A VPN's or a virtual machine's is never offered. With one
-    adapter that holds a default gateway, only its address is; where that does not settle it, every other real
-    adapter's is, and none is home."""
+    when there is none or it is not known; None itself when the adapters cannot be read}]. Only a network card's is
+    offered (_is_offered), never a VPN's or a virtual machine's. With one card that holds a default gateway, only its
+    address is; where that does not settle it, every other card's is, and none is home."""
     rows = adapters()
     if rows is None:  # not told apart at all
         try:
@@ -121,10 +156,7 @@ def home_addresses() -> list[dict]:
                 for ip in dict.fromkeys(found) if is_home(ip)]
     out = []
     for a in rows:
-        words = f"{a['name']} {a['about']}".lower()
-        gate = bool(a["gateways"])
-        real = a["kind"] in (ETHERNET, WIFI) and not any(w in words for w in VPN) \
-            and (gate or not any(w in words for w in VIRTUAL))
+        gate, real = bool(a["gateways"]), _is_offered(a)
         out += [{"address": ip, "adapter": a["name"], "offer": real, "home": real and gate,
                  "network": (a["gateways"][0] if gate else None, a["hardware"])}
                 for ip in a["addresses"] if is_home(ip)]
