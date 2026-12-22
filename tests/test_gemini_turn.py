@@ -557,9 +557,11 @@ def test_a_refusal_of_this_very_call_is_known(name, params, message):
 
 
 def test_credits_left_that_go_down_are_credits_used():
-    def left(first, then):
-        return feed(INIT, step(text_delta="x", i=0, usage={"credits_remaining": first}), ended(usage={"credits_remaining": then}))
-    assert left(90, 89) == ("", {"type": "error", "message": G.CREDITS})
+    def left(*counts):
+        *steps, last = counts
+        return feed(INIT, *(step(text_delta="x"[i:], i=i, usage={"credits_remaining": n}) for i, n in enumerate(steps)),
+                    ended(usage={"credits_remaining": last}))
+    assert left(90, 89) == left(90, 95, 92) == ("", {"type": "error", "message": G.CREDITS})
     assert left(90, 90)[0] == left(90, 91)[0] == "x"
 
 

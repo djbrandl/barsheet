@@ -574,8 +574,9 @@ class Translator:
         if gemini_tool.names_credits(obj) or gemini_tool.says_credits_used("\n".join(self.notices), notices=True):
             return self.stop(CREDITS, "it says that it used paid credits")
         for name, n in left_counts(obj):
-            if n < self.credits.setdefault(name, n):
+            if n < self.credits.get(name, n):
                 return self.stop(CREDITS, "the paid credits it has left went down")
+            self.credits[name] = n
         kind = obj.get("event") if isinstance(obj, dict) else None
         x = obj.get(kind) if isinstance(kind, str) and kind in LINE else None
         if not isinstance(x, dict):
