@@ -262,7 +262,7 @@ export function runPanel(ctx, it) {
       go.dataset.rn = "start";
       return h("div", { class: "row wrap" }, go, button("Cancel", { kind: "ghost small", onClick: () => { S.quote = null; S.phase = "idle"; S.error = null; paint(); } }));
     }
-    const go = button(K.go(S.quote), { kind: "primary small", onClick: () => start() });
+    const go = button(K.go(S.quote), { kind: "primary run-go", onClick: () => start() });
     go.dataset.rn = "start";
     const moved = arr(S.quote.changed);
     return h("div", { class: "rn-confirm" },

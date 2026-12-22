@@ -7,6 +7,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes, nextTask } from "../ui.js";
+import { face, titled } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
 import { runRoutine } from "../routines.js";
@@ -112,7 +113,7 @@ function statement(L) {
       h("h1", { class: "fl-statement" }, text === "idea" ? "Start with the idea." : `${cap(nextTask(n))}.`),
       second(""),
       h("div", { class: "fl-start" },
-        text ? h("a", { class: "btn primary", href: stepHref(L.project, L.fid, text) }, `Write the ${text}`) : null,
+        text ? h("a", { class: "btn primary", href: stepHref(L.project, L.fid, text) }, face(`Write the ${text}`)) : null,
         button("Add a scene", { onClick: () => openSceneAdd(ctx, (sid) => ctx.navigate(filmHref(L.project, `scene:${sid}`))) }),
         arr(L.routines).map((r) => button(r.title || r.name, { title: r.asks ? `Asks first: ${r.asks}` : "Runs the routine in the conversation", onClick: () => runRoutine(ctx, r.name) }))),
     ];
@@ -158,7 +159,7 @@ export function lookButton(file, project) {
 function waitActions(L, w) {
   if (w.kind === "take") {
     return [lookButton(w.file, L.project), discussButton(L.ctx, `take:${w.take.job}/${w.take.n}`, `take ${w.take.n} of ${w.take.job}`),
-      ruleThere(h("a", { class: "btn small approve", href: pickHref(L.project, w.take.job, w.take.n) }, `Watch take ${w.take.n} in Pick`))];
+      ruleThere(h("a", { class: "btn small approve", href: pickHref(L.project, w.take.job, w.take.n) }, face(`Watch take ${w.take.n} in Pick`)))];
   }
   return [
     ruleThere(h("a", { class: "btn small", href: shotsHref(L.project, w.job) }, w.kind === "unfetched" ? "Fetch it on Shots" : "Open it on Shots")),
@@ -171,8 +172,8 @@ const waitItem = (L, el, w) => ruleItem(el, JSON.stringify([w.kind, w.job, w.ask
 
 // ----------------------------------------------------------------------------- the whole film
 export function sec(title, count, actions, ...body) {
-  return h("section", { class: "fl-sec" },
-    h("div", { class: "fl-sec-head" }, h("h2", {}, title), count === null ? null : h("span", { class: "count" }, String(count)),
+  return h("section", { class: "section fl-sec" },
+    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, titled(title)), count === null ? null : h("span", { class: "count" }, String(count)),
       actions ? h("span", { class: "fl-row-acts" }, actions) : null),
     body);
 }
@@ -434,7 +435,7 @@ function parts(L, st) {
             : h("p", { class: "muted" }, "No jobs yet.")),
     sec("Lines", lines.length, [button("Add a line", { small: true, onClick: () => openLineAdd(ctx, st.sid) })],
       lines.length ? lines.map((ln) => partRow(`${ln.who}: ${ln.text}${ln.at_s !== null && ln.at_s !== undefined ? ` (at ${ln.at_s} s)` : ""}`, ln.id, edit(() => openLineForm(ctx, st.sid, ln.id), ln.id))) : h("p", { class: "muted" }, "No spoken lines.")),
-    sec("Sounds", sounds.length, [h("a", { class: "btn small", href: cutHref(L.project, st.sid) }, "Add a sound in Cut")],
+    sec("Sounds", sounds.length, [h("a", { class: "btn small", href: cutHref(L.project, st.sid) }, face("Add a sound in Cut"))],
       sounds.length ? sounds.map((a) => partRow(`${a.kind} ${a.label || ""} at ${a.at_s ?? 0} s${a.mute ? ", muted" : ""}`, a.id, edit(() => openSoundForm(ctx, st.sid, a.id), a.id))) : h("p", { class: "muted" }, "No sound placed.")),
     sec("Flags", flags.length, [button("Add a flag", { small: true, onClick: () => openFlagAdd(ctx, st.kind === "job" ? `job:${st.job.id}` : `scene:${st.sid}`) })],
       flags.length ? flags.map((f) => flagRow(L, f, f.state === "task")) : h("p", { class: "muted" }, "No open flags on this.")));

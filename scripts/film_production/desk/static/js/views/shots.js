@@ -4,6 +4,7 @@
 
 import { api, ApiError } from "../api.js";
 import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, promptDialog, errorText, refusalWords, openFile, discussButton } from "../ui.js";
+import { face } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { openJobForm, openJobAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { packagePanel } from "../panels.js";
@@ -980,7 +981,7 @@ function resultsView(run, unfinished, open, again, rs) {
     parts.push(h("div", { class: "rev-result" },
       h("div", { class: "row wrap" },
         h("span", { class: "rev-result-title" }, typeof shown.usd === "number" ? `Take ${shown.take} is in: ${money(shown.usd)}` : `Take ${shown.take} is in`),
-        job ? h("a", { class: "btn small", href: jobHref(S.ctx, "pick", job, shown.take) }, `Watch take ${shown.take} on Pick`) : null,
+        job ? h("a", { class: "btn small", href: jobHref(S.ctx, "pick", job, shown.take) }, face(`Watch take ${shown.take} on Pick`)) : null,
         h("span", { class: "spacer" }),
         button("Dismiss", { kind: "ghost small", onClick: () => dismissRun(shown.id) })),
       typeof shown.log_refused === "string" && shown.log_refused

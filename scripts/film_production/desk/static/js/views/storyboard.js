@@ -405,8 +405,9 @@ function shotCard(L, scene, shot, withJob) {
 
 function boardsBody(L, scene) {
   if (!scene.shots.length) return emptyState("No shots in the plan yet.");
-  return h("div", { class: "sb-groups" }, placeIn(scene, scene.shots, firstBeat).map((g) =>
-    h("div", { class: "sb-group" },
+  // a part is as wide as its shots, so short parts stand side by side
+  return h("div", { class: "sb-groups sb-boards" }, placeIn(scene, scene.shots, firstBeat).map((g) =>
+    h("div", { class: "sb-group", attrs: { style: `--n: ${g.items.length}` } },
       groupHead(g),
       h("div", { class: "grid sb-cards" }, g.items.map((s) => shotCard(L, scene, s, true))))));
 }
