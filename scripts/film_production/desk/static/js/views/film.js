@@ -136,6 +136,9 @@ function lengthFigure(L) {
 // ----------------------------------------------------------------------------- what waits
 const SCENE_RUNGS = ["beats", "plan", "stills", "previs", "blockout", "refs"];
 
+/** The press that closes a request without an answer; none while its run still waits or its record is held. */
+export const notMadeLabel = (w) => (!w.state ? "It was not made" : w.state === "damaged" ? "It was not made: set the record aside" : null);
+
 /** Take a failed run off the list: its row in the run queue, and the record a refused paid take left (rejected: it made no video). */
 export const clearFailed = (project, w) => attempt(async () => {
   if (w.kind === "unanswered") return !!(await api.runNotMade(project, { job: w.job, take: w.asked }));
@@ -159,7 +162,7 @@ function waitActions(L, w) {
   }
   return [
     ruleThere(h("a", { class: "btn small", href: shotsHref(L.project, w.job) }, w.kind === "unfetched" ? "Fetch it on Shots" : "Open it on Shots")),
-    w.kind === "failed" || w.kind === "unanswered" ? button(w.kind === "failed" ? "Clear" : "It was not made", { small: true, onClick: async () => { if (await clearFailed(L.project, w)) await L.ctx.refreshAll().catch((e) => toast(errorText(e), "error")); } }) : null,
+    w.kind === "failed" || (w.kind === "unanswered" && notMadeLabel(w)) ? button(w.kind === "failed" ? "Clear" : notMadeLabel(w), { small: true, onClick: async () => { if (await clearFailed(L.project, w)) await L.ctx.refreshAll().catch((e) => toast(errorText(e), "error")); } }) : null,
   ];
 }
 

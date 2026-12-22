@@ -11,6 +11,7 @@ import os
 import math
 import re
 import shutil
+import subprocess
 import sys
 import logging
 import threading
@@ -578,6 +579,83 @@ def test_a_run_that_was_killed_while_it_asked_leaves_its_request_open(desk):
     assert st["run"]["unanswered"] is True and [u["take"] for u in st["unanswered"]] == [1]
     touch(desk.alpha / "takes/runs" / fp.OPENED, json.dumps({"a1": "elsewhere"}))  # another world asked for it
     assert desk.mgr.status("alpha")["unanswered"] == []
+
+
+def test_a_job_of_an_opened_world_runs_past_what_the_other_world_asked_for(desk, monkeypatch):
+    asked = {"asked": {"id": "a1", "at": "2026-12-20T10:00:00Z", "what": "5 s at 480p", "usd": 1.32}}
+    touch(desk.alpha / "jobs/j_a/take_1.json", json.dumps({"route": "fal-seedance", **asked}))
+    touch(desk.alpha / "takes/runs" / fp.OPENED, json.dumps({"a1": "elsewhere"}))
+    assert go(desk, monkeypatch, "ok")["state"] == "done"  # the desk and the runner say the same
+
+
+def test_a_request_the_director_found_is_fetched_into_its_own_take(desk, monkeypatch):
+    go(desk, monkeypatch, "noanswer")
+    fetch = lambda rid, take=1: desk.mgr.resume("alpha", "j_a", rid, take)  # noqa: E731
+    assert "copy it from the provider's own page" in refused(409, fetch, "no").message
+    assert refused(409, fetch, "found-one", 2).message == runs.NOT_OPEN
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "unknown")
+    fetch("typed-wrong")
+    run = wait_done(desk.mgr)
+    assert (run["state"], run["resume_id"], run["unanswered"]) == ("failed", None, True)
+    assert any(x.startswith("NOT FETCHED: the provider gave no take for the request typed-wrong") for x in run["lines"])
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "ok")
+    fetch("found-one")
+    run = wait_done(desk.mgr)
+    assert (run["state"], run["take"], run["usd"], run["logged"]) == ("done", 1, 1.32, True)
+    [take] = job_takes(desk.alpha)
+    assert (take["request_id"], take["usd"], take["made_with"]["duration_s"], Path(take["path"]).name) == ("found-one", 1.32, 5, "take_1.mp4")
+    assert log_entries(desk.alpha)[0]["label"] == "test" and desk.mgr.status("alpha")["unanswered"] == []
+    go(desk, monkeypatch, "noanswer")
+    assert refused(409, fetch, "found-one", 2).message == "request found-one is already take 1 of j_a"
+
+
+def test_the_id_in_the_runs_log_fills_the_field(desk, monkeypatch):
+    go(desk, monkeypatch, "noanswer")
+    assert desk.mgr.status("alpha")["unanswered"][0]["request_id"] is None
+    desk.mgr.not_made("alpha", "j_a", 1)
+    go(desk, monkeypatch, "unwritten")  # the provider answered, and the run ended before its record said so
+    [u] = desk.mgr.status("alpha")["unanswered"]
+    assert u["take"] == 2 and re.fullmatch(r"fake-[0-9a-f]{12}", u["request_id"])
+    desk.mgr.resume("alpha", "j_a", u["request_id"], 2)
+    assert wait_done(desk.mgr)["state"] == "done"
+    touch(desk.alpha / "jobs/j_a/take_2.json", json.dumps({"asked": {"id": "z"}}))  # the number again: that log is not its own
+    os.utime(desk.alpha / "jobs/j_a/take_2.json", (time.time() + 60,) * 2)
+    led = json.loads((desk.alpha / "production.json").read_text(encoding="utf-8"))
+    led["scenes"][0]["jobs"][0]["takes"] = []
+    (desk.alpha / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    assert [(x["take"], x["request_id"]) for x in desk.mgr.status("alpha")["unanswered"]] == [(2, None)]
+
+
+def test_a_damaged_record_is_named_and_set_aside_by_one_press(desk, monkeypatch):
+    f = touch(desk.alpha / "jobs/j_a/take_1.json", '{"route": "fal-se')
+    [u] = desk.mgr.status("alpha")["unanswered"]
+    assert u["unread"] == "damaged" and u["said"].startswith("The record of take 1 cannot be read")
+    assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == f"{u['said']} {runs.NOT_MADE}"
+    assert refused(409, desk.mgr.resume, "alpha", "j_a", "found-one", 1).message == u["said"]
+    assert desk.mgr.not_made("alpha", "j_a", 1) == {"ok": True}
+    assert not f.exists() and f.with_name("take_1.json.set-aside").read_text() == '{"route": "fal-se'
+    assert go(desk, monkeypatch, "ok")["state"] == "done"
+
+
+def test_a_request_of_a_terminal_run_is_not_closed_while_that_run_lives(desk):
+    asked = {"asked": {"id": "a1", "at": "2026-12-20T10:00:00Z", "what": "5 s at 480p", "usd": 1.32}}
+    jd = desk.alpha / "jobs/j_a"
+    touch(jd / "take_1.json", json.dumps({"route": "fal-seedance", **asked}))
+    hold = "import sys, time; sys.path.insert(0, sys.argv[1]); import fp; fp.send_lock(sys.argv[2]).acquire(); print(1, flush=True); time.sleep(60)"
+    p = subprocess.Popen([sys.executable, "-c", hold, str(TOOLS), str(jd)], stdout=subprocess.PIPE)
+    try:
+        p.stdout.readline()
+        [u] = desk.mgr.status("alpha")["unanswered"]
+        assert u["running"] and "is still running" in u["said"]
+        assert refused(409, desk.mgr.not_made, "alpha", "j_a", 1).message == u["said"]
+        assert refused(409, desk.mgr.resume, "alpha", "j_a", "found-one", 1).message == u["said"]
+        assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == u["said"]
+    finally:
+        p.kill()
+        p.wait()
+        p.stdout.close()
+    assert desk.mgr.status("alpha")["unanswered"][0]["running"] is False
+    assert desk.mgr.not_made("alpha", "j_a", 1) == {"ok": True}
 
 
 @pytest.mark.parametrize("left", ["no job.json", "no prompt", "another route", "no route"])

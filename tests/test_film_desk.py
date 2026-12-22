@@ -1999,6 +1999,7 @@ def test_a_request_without_an_answer_waits_on_the_director_until_one_press(run_d
     [row] = of()  # one row, not one for the failed run too
     assert (row["kind"], row["asked"]) == ("unanswered", 3) and "This may have been charged" in row["what"]
     assert "may have been charged" in run_desk.get("/api/queue")[1]["rows"][0]["said"]
+    assert row["state"] is None
     path, body = "/api/projects/alpha/run/not-made", {"job": "j_a", "take": 3}
     assert run_desk.post(path, body)[0] == 403  # the desk's own page only
     assert run_desk.post(path, {"job": "j_a", "take": "3"}, headers=SAME)[0] == 400
@@ -2006,6 +2007,32 @@ def test_a_request_without_an_answer_waits_on_the_director_until_one_press(run_d
     assert of() == [] and run_desk.get("/api/queue")[1]["rows"] == []
     assert run_desk.post(path, body, headers=SAME)[0] == 409
     assert run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)[0] == 200
+
+
+def test_a_busy_queue_does_not_make_a_closed_request_look_open(run_desk, monkeypatch):
+    f = touch(run_desk.alpha / "jobs/j_a/take_3.json", json.dumps({"asked": {"id": "a", "what": "5 s", "usd": 1}}))
+
+    def busy(*_):
+        raise server.film_runs.RunError(409, "the run queue is being written")
+    monkeypatch.setattr(run_desk.app.queue, "clear_failed", busy)
+    body = {"job": "j_a", "take": 3}
+    assert run_desk.post("/api/projects/alpha/run/not-made", body, headers=SAME)[:2] == (200, {"ok": True})
+    assert json.loads(f.read_text(encoding="utf-8"))["asked"]["cleared"]
+
+
+def test_the_page_fetches_a_request_the_director_found(run_desk, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "noanswer")
+    set_cap(run_desk, 10)
+    quote = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)[1]["quote"]
+    run_desk.post("/api/projects/alpha/run/start", {"quote": quote["id"], "confirm_usd": quote["usd"]}, headers=SAME)
+    wait_run_done(run_desk)
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "ok")
+    path, body = "/api/projects/alpha/run/resume", {"job": "j_a", "request_id": " found-one ", "take": 3}
+    assert run_desk.post(path, {**body, "take": "3"}, headers=SAME)[0] == 400 and run_desk.post(path, body)[0] == 403
+    assert run_desk.post(path, body, headers=SAME)[0] == 202
+    assert wait_run_done(run_desk)["state"] == "done"
+    assert [w for w in run_desk.get("/api/projects/alpha")[1]["waiting"] if w["kind"] == "unanswered"] == []
+    assert run_desk.get("/api/queue")[1]["rows"] == []
 
 
 def test_a_start_the_cap_refuses_now_answers_with_the_tools_lines(run_desk):

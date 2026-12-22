@@ -7,6 +7,7 @@
     add --lint-override "<reason>"                           # --go on a Seedance route whose prompt fails the lint
     add --confirmed '{"usd": 2.84, "mark": {...}}'           # --go sends only what this marks (fp.run_mark), at this price: the desk's
     add --not-made N                                         # --go after take N got no answer: you looked, and it was not made
+    add --take N                                             # --resume with an id read off the provider's page, for take N
 
 Every route has the same shape: pre-flight -> upload -> write to take_N.json what is asked for -> submit once -> add the
 request's id to it -> poll -> download -> ffprobe -> register the take in the project ledger (production.json above the job folder; the job id is
@@ -34,8 +35,10 @@ import secrets
 import shutil
 import subprocess
 import sys
+import stat
 import tempfile
 import time
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -100,6 +103,15 @@ def private_copy(media, folder, read):
 
 
 COPIES = "barsheet_send_"  # the folders in the temp folder that hold a run's private copies
+COPIES_MARK = b"barsheet: the private copies of one paid run\n"  # what `held` in such a folder says
+
+
+def ours(folder):
+    """Whether `folder` is one that a run made for its copies. A link or a junction is not, nor is one without the mark."""
+    there, held = os.lstat(folder), os.lstat(folder / "held")
+    if any(getattr(st, "st_file_attributes", 0) & 0x400 for st in (there, held)):  # FILE_ATTRIBUTE_REPARSE_POINT
+        return False
+    return stat.S_ISDIR(there.st_mode) and stat.S_ISREG(held.st_mode) and (folder / "held").read_bytes() == COPIES_MARK
 
 
 @contextlib.contextmanager
@@ -111,8 +123,8 @@ def copies_folder():
         fp = load_fp()
         for old in Path(tempfile.gettempdir()).glob(COPIES + "*"):
             with contextlib.suppress(OSError):
-                if old.is_symlink() or not old.is_dir() or time.time() - old.stat().st_mtime < 60:
-                    continue  # another run's, just made: not held yet
+                if not ours(old) or time.time() - old.stat().st_mtime < 60:  # just made: another run's, not held yet
+                    continue  # (one that is held cannot be read on Windows: an OSError)
                 lock = fp.FileLock(old / "held")
                 if lock.acquire(0):
                     lock.release()
@@ -121,6 +133,7 @@ def copies_folder():
     held = None
     with contextlib.suppress(Exception):
         held = fp.FileLock(folder / "held")
+        held.path.write_bytes(COPIES_MARK)
         held.acquire(0)
     try:
         yield folder
@@ -263,10 +276,9 @@ def next_take(job_dir):
     return max(nums, default=0) + 1
 
 
-def take_for(job_dir, pid):
-    """(N, its record) of request `pid`; else of the one request here that got no answer, for an id read off the
-    provider's page; else (the next N, None)."""
-    asked = []
+def take_for(job_dir, pid, take=None):
+    """(N, its record, whether that request is open) of request `pid`; for an id read off the provider's page, of the
+    request here that is open (fp.which_open; take: the one it was said to be); else (the next N, None, False)."""
     for f in sorted(job_dir.glob("take_*.json")):
         m = re.fullmatch(r"take_(\d+)\.json", f.name)
         try:
@@ -274,10 +286,17 @@ def take_for(job_dir, pid):
         except (OSError, ValueError):
             continue
         if isinstance(rec, dict) and rec.get("prediction_id") == pid:
-            return int(m.group(1)), rec
-        if isinstance(rec, dict) and rec.get("asked") and not rec.get("prediction_id"):
-            asked.append((int(m.group(1)), rec))
-    return asked[0] if len(asked) == 1 else (next_take(job_dir), None)
+            return int(m.group(1)), rec, False
+    fp = load_fp()
+    try:
+        if held := fp.request_held(job_dir, pid):
+            sys.exit(f"NOT FETCHED: {held}")
+        n = fp.which_open(job_dir, take)
+        return (n, fp.run_file(job_dir / f"take_{n}.json"), True) if n is not None else (next_take(job_dir), None, False)
+    except fp.UserError as e:
+        sys.exit(f"NOT FETCHED: {str(e).replace('--asked N', '--take N')}")
+    except (fp.LedgerError, OSError, ValueError) as e:
+        sys.exit(f"NOT FETCHED: the requests of this job could not be read ({type(e).__name__})")
 
 
 def write_record(path, rec):
@@ -296,6 +315,44 @@ def write_record(path, rec):
 
 class NotMade(SystemExit):
     """The provider refused the request itself: nothing was made or billed."""
+
+
+class NoAnswer(SystemExit):
+    """Nobody can tell whether the request was made. pid: its id, when the unclear answer held one."""
+
+    def __init__(self, text, pid=None):
+        super().__init__(text)
+        self.pid = pid if isinstance(pid, str) and pid else None
+
+
+# ---------------------------------------------------------------- where a key may go
+
+def own_address(url, home):
+    """url, when it is on the provider's own host over https (home: the route's fixed address), else None. A record can come
+    from someone else's archive, so its address is only words until this has read it."""
+    if not isinstance(url, str) or not re.fullmatch(r"[!-~]+", url) or "\\" in url:
+        return None
+    try:
+        at = urllib.parse.urlsplit(url)
+    except ValueError:
+        return None
+    return url if (at.scheme, at.netloc) == ("https", urllib.parse.urlsplit(home).netloc) else None
+
+
+def key_get(s, url, home, headers):
+    """One GET that carries the provider's key: only to its own host, and no redirect is followed with it."""
+    if not own_address(url, home):
+        sys.exit("NOT FETCHED: the record of this request names an address that is not the provider's own. The key was not "
+                 "sent there, and nothing was fetched.")
+    r = s.get(url, headers=headers, timeout=60, allow_redirects=False)
+    if 300 <= r.status_code < 400:
+        sys.exit("NOT FETCHED: the provider's address sent the request on to another one. The key was not sent there, and "
+                 "nothing was fetched.")
+    return r
+
+
+def in_path(pid):
+    return urllib.parse.quote(str(pid), safe="")
 
 
 # ---------------------------------------------------------------- pre-flight (shared, route-parameterised)
@@ -507,18 +564,24 @@ def send(route, job_dir, args, job, inp, prompt, media, read, rq, s, key):
         q = route.quote(rq, s, key, body, ctx)
         if q:
             print("  " + q)
-        n = next_take(job_dir)
-        asked = {"route": route.name, **ask(f"{inp['duration']} s at {inp['resolution']}", ctx["usd"]), "sent": kept}
-        write_record(job_dir / f"take_{n}.json", asked)  # before it is asked for: whatever happens now, it is known
-        try:
-            extra = route.submit(rq, s, key, body, job)  # exactly once; exits on any doubt, never retries
-        except NotMade:
-            (job_dir / f"take_{n}.json").unlink(missing_ok=True)
-            raise
-        pid = extra["prediction_id"]
-        print(f"  request {pid} submitted -> take_{n}.json (resume with --resume {pid})")
-        write_record(job_dir / f"take_{n}.json", {**asked, **extra,  # the id first, before anything else
-                                                   **({"prompt_lint": prompt_lint} if prompt_lint else {})})
+        with asking(job_dir):
+            n = next_take(job_dir)
+            asked = {"route": route.name, **ask(f"{inp['duration']} s at {inp['resolution']}", ctx["usd"]), "sent": kept}
+            write_record(job_dir / f"take_{n}.json", asked)  # before it is asked for: whatever happens now, it is known
+            try:
+                extra = route.submit(rq, s, key, body, job)  # exactly once; exits on any doubt, never retries
+            except NotMade:
+                (job_dir / f"take_{n}.json").unlink(missing_ok=True)
+                raise
+            except NoAnswer as e:
+                if e.pid:
+                    asked["asked"]["request_id"] = e.pid
+                    write_record(job_dir / f"take_{n}.json", asked)
+                raise
+            pid = extra["prediction_id"]
+            print(f"  request {pid} submitted -> take_{n}.json (resume with --resume {pid})", flush=True)
+            write_record(job_dir / f"take_{n}.json", {**asked, **extra,  # the id first, before anything else
+                                                       **({"prompt_lint": prompt_lint} if prompt_lint else {})})
         rec = {**asked, **extra, "inputs": {k: v for k, v in body.items() if k != "prompt"},
                "local_files": {os.path.relpath(origin[Path(k)], job_dir).replace("\\", "/"): v for k, v in urls.items()},
                "prompt_file": inp["prompt_file"], "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
@@ -537,20 +600,41 @@ def ask(what, usd):
                       "what": what, "usd": usd}, "price_estimate_usd": usd}
 
 
-def no_open_request(job_dir, not_made=None):
-    """Ends a new --go while an earlier request of this job got no answer: it may have been charged. not_made: the take
-    whose request the director looked up and found was not made."""
+@contextlib.contextmanager
+def asking(job_dir):
+    """Held (fp.send_lock) from before the paid request goes out until its answer is written: everyone else sees that this
+    run still waits, two runs never ask at once, and the system lets go of it when the run is killed."""
+    lock = load_fp().send_lock(job_dir)
+    if not lock.acquire(2):
+        sys.exit("NOT SENT: another run of this job still waits for the provider's answer. Nothing was billed.")
+    try:
+        no_open_request(job_dir, mine=True)  # one may have been asked for while this run checked and uploaded
+        yield
+    finally:
+        lock.release()
+
+
+def no_open_request(job_dir, not_made=None, mine=False):
+    """Ends a new --go while an earlier request of this job is open: it may have been charged. not_made: the take whose
+    request the director looked up and found was not made. mine: the caller holds asking()."""
     try:
         fp = load_fp()
-        if not_made is not None:
-            fp.clear_unanswered(job_dir, not_made)
-        still = fp.unanswered(job_dir)
+        try:
+            if not_made is not None:
+                fp.clear_unanswered(job_dir, not_made)
+        except fp.UserError as e:
+            sys.exit(f"NOT SENT: {e} Nothing was uploaded or billed.")
+        still = fp.unanswered(job_dir, look=not mine)
     except Exception as e:
         sys.exit(f"NOT SENT: the earlier requests of this job could not be read ({type(e).__name__}). Nothing was uploaded "
                  f"or billed.")
     if still:
-        sys.exit(f"NOT SENT: {still[0]['said']} If it is there: --resume <its request id>, no new charge. If it was not "
-                 f"made: --go --not-made {still[0]['take']}")
+        u = still[0]
+        how = "" if u["running"] or u["unread"] == "held" else (
+            f" If it was not made: --go --not-made {u['take']}, which sets the damaged record aside" if u["unread"] else
+            f" If it is there: --resume <its request id> --take {u['take']}, no new charge. If it was not made: --go "
+            f"--not-made {u['take']}")
+        sys.exit(f"NOT SENT: {u['said']}{how}")
 
 
 def sent_record(job_dir, job, files, package):
@@ -575,9 +659,10 @@ def run(route, job_dir, args, loaded=(), found=None):
     if not key:
         sys.exit(f"no {route.name} key ({route.key_env} or {route.key_file.name})")
     s = requests.Session()
+    opened = False  # an id read off the provider's page, for a request that is open here: not its own until it is answered for
     if args.resume:
-        n, rec = found
-        rec = rec if rec and route.can_poll(rec) else {"route": route.name, **(rec or {}), **route.rec_for_id(args.resume)}
+        n, rec, opened = found
+        rec = rec if rec and not opened and route.can_poll(rec) else {**(rec or {}), "route": route.name, **route.rec_for_id(args.resume)}
     else:
         n, rec = send(route, job_dir, args, *loaded, requests, s, key)
 
@@ -591,6 +676,19 @@ def run(route, job_dir, args, loaded=(), found=None):
             state, info = route.fetch(requests, s, key, rec)
         except requests.RequestException as e:
             state, info = "retry", type(e).__name__
+        if opened and state != "retry":
+            said = re.search(r"HTTP \d{3}\b", info) if state == "stop" else \
+                re.search(r"HTTP 404\b", str(info[0])) if state == "failed" else None
+            if state == "stop" or said:  # not known there, or not given: the take stays open
+                sys.exit(f"NOT FETCHED: the provider gave no take for the request {pid}{f' ({said[0]})' if said else ''}. Look at the id on its "
+                         f"own page. Take {n} stays as it is.")
+            fp = load_fp()
+            try:
+                if not fp.answer_request(job_dir, n, pid):
+                    sys.exit(f"NOT FETCHED: the request of take {n} is not open any more. Look again.")
+            except fp.UserError as e:
+                sys.exit(f"NOT FETCHED: {e}")
+            opened = False
         if state == "done":
             url, data = info
             break
@@ -663,7 +761,7 @@ RP_API = "https://api.replicate.com/v1"
 def rp_upload(rq, s, key, p):
     with p.open("rb") as fh:  # Replicate's documented form: one "content" part with filename and type
         r = s.post(f"{RP_API}/files", headers={"Authorization": f"Bearer {key}", "User-Agent": UA},
-                   files={"content": (p.name, fh, MIME[p.suffix.lower()])}, timeout=600)
+                   files={"content": (p.name, fh, MIME[p.suffix.lower()])}, timeout=600, allow_redirects=False)
     if r.status_code not in (200, 201):
         sys.exit(f"upload failed for {p.name}: HTTP {r.status_code} {r.text[:300]} (nothing billed)")
     return r.json()["urls"]["get"]
@@ -678,24 +776,28 @@ def rp_build(ctx, inp, urls, job, prep=None):
 def rp_submit(rq, s, key, body, job):
     auth = {"Authorization": f"Bearer {key}", "User-Agent": UA}
     try:
-        r = s.post(f"{RP_API}/predictions", headers=auth, json={"version": job["version"], "input": body}, timeout=120)
+        r = s.post(f"{RP_API}/predictions", headers=auth, json={"version": job["version"], "input": body}, timeout=120,
+                   allow_redirects=False)
         if r.status_code in (404, 422) and "version" in r.text.lower():
             # official models may refuse a pinned version id; a 4xx here created nothing, so this is not a resubmit
             print(f"  version route refused (HTTP {r.status_code}); using the model route")
-            r = s.post(f"{RP_API}/models/{job['model']}/predictions", headers=auth, json={"input": body}, timeout=120)
+            r = s.post(f"{RP_API}/models/{job['model']}/predictions", headers=auth, json={"input": body}, timeout=120,
+                       allow_redirects=False)
     except rq.RequestException as e:
         sys.exit(f"{UNSURE.format('your predictions at replicate.com')} ({type(e).__name__})")
     if refused(r):
         raise NotMade(f"could not create the prediction: HTTP {r.status_code} {r.text[:500]} (nothing billed)")
     pred = rjson(r)
     if r.status_code not in (200, 201) or not pred.get("id"):
-        sys.exit(f"{UNSURE.format('your predictions at replicate.com')} HTTP {r.status_code} {r.text[:500]}")
-    return {"prediction_id": pred["id"], "poll_url": pred.get("urls", {}).get("get", f"{RP_API}/predictions/{pred['id']}"),
+        raise NoAnswer(f"{UNSURE.format('your predictions at replicate.com')} HTTP {r.status_code} {r.text[:500]}", pred.get("id"))
+    urls = pred["urls"] if isinstance(pred.get("urls"), dict) else {}
+    return {"prediction_id": pred["id"],
+            "poll_url": own_address(urls.get("get"), RP_API) or f"{RP_API}/predictions/{in_path(pred['id'])}",
             "model": job["model"], "version": pred.get("version", job["version"]), "status": pred.get("status")}
 
 
 def rp_fetch(rq, s, key, rec):
-    r = s.get(rec["poll_url"], headers={"Authorization": f"Bearer {key}", "User-Agent": UA}, timeout=60)
+    r = key_get(s, rec["poll_url"], RP_API, {"Authorization": f"Bearer {key}", "User-Agent": UA})
     if transient(r):
         return "retry", f"HTTP {r.status_code}"
     if r.status_code != 200:
@@ -727,7 +829,7 @@ REPLICATE = SimpleNamespace(
                              min(round(sum(durs)), 30), {"720p": 0.094, "1080p": 0.141}.get(inp["resolution"])),
     upload=rp_upload, build=rp_build, quote=lambda rq, s, key, body, ctx: None, submit=rp_submit, fetch=rp_fetch,
     can_poll=lambda rec: "poll_url" in rec,
-    rec_for_id=lambda pid: {"prediction_id": pid, "poll_url": f"{RP_API}/predictions/{pid}"},
+    rec_for_id=lambda pid: {"prediction_id": pid, "poll_url": f"{RP_API}/predictions/{in_path(pid)}"},
     dry_quote=None, body_kinds=("image", "video"), prepare=None, extra_cost=None, fps_range=(24, 1e9),
 )
 
@@ -745,7 +847,7 @@ def ws_upload(rq, s, key, path):
     size, mime, why = path.stat().st_size, MIME[path.suffix.lower()], ""
     try:
         r = s.post(f"{WS_API}/media/uploads", headers=auth,
-                   json={"filename": path.name, "size": size, "content_type": mime}, timeout=60)
+                   json={"filename": path.name, "size": size, "content_type": mime}, timeout=60, allow_redirects=False)
         body = rjson(r)
         if r.status_code == 200 and body.get("code") == 200:
             d = body["data"]
@@ -763,7 +865,8 @@ def ws_upload(rq, s, key, path):
         sys.exit(f"upload of {path.name} failed ({why}) and it is too big for the legacy upload")
     print(f"  upload ticket failed for {path.name} ({why}); using the legacy upload")
     with path.open("rb") as fh:
-        r = s.post(f"{WS_API}/media/upload/binary", headers=auth, files={"file": (path.name, fh, mime)}, timeout=900)
+        r = s.post(f"{WS_API}/media/upload/binary", headers=auth, files={"file": (path.name, fh, mime)}, timeout=900,
+                   allow_redirects=False)
     body = rjson(r)
     if r.status_code != 200 or body.get("code") != 200:
         sys.exit(f"upload of {path.name} failed: HTTP {r.status_code} {body.get('message', '')} (nothing billed)")
@@ -782,7 +885,7 @@ def ws_build(ctx, inp, urls, job, prep=None):
 
 def ws_quote(rq, s, key, body, ctx):
     r = s.post(f"{WS_API}/model/price", headers={"Authorization": f"Bearer {key}", "User-Agent": UA},
-               json={"model_id": WS_MODEL, "inputs": body}, timeout=60)
+               json={"model_id": WS_MODEL, "inputs": body}, timeout=60, allow_redirects=False)
     b = rjson(r)
     if r.status_code == 200 and b.get("code") == 200:
         return f"WaveSpeed quote: {json.dumps(b.get('data'))}"
@@ -800,14 +903,15 @@ def ws_dry_quote(route, rq, s, key, job_dir, inp, ctx):
 def ws_submit(rq, s, key, body, job):
     try:
         r = s.post(f"{WS_API}/{WS_MODEL}", headers={"Authorization": f"Bearer {key}", "User-Agent": UA},
-                   json=body, timeout=120)
+                   json=body, timeout=120, allow_redirects=False)
     except rq.RequestException as e:
         sys.exit(f"{UNSURE.format('the recent tasks at wavespeed.ai')} ({type(e).__name__})")
     b = rjson(r)
     if r.status_code != 200 or b.get("code") != 200 or not (b.get("data") or {}).get("id"):
         msg = str(b.get("message", ""))
         if not refused(r):
-            sys.exit(f"{UNSURE.format('the recent tasks at wavespeed.ai')} HTTP {r.status_code} code {b.get('code')} {msg}")
+            raise NoAnswer(f"{UNSURE.format('the recent tasks at wavespeed.ai')} HTTP {r.status_code} code {b.get('code')} {msg}",
+                           (b.get("data") or {}).get("id"))
         if re.search(r"prompt", msg, re.I) and re.search(r"length|long|char|exceed|too|max", msg, re.I):
             raise NotMade(f"WaveSpeed rejected the prompt length (HTTP {r.status_code}): {msg}\nNot retried: trim by hand.")
         raise NotMade(f"submit refused: HTTP {r.status_code} code {b.get('code')} {msg}.")
@@ -816,8 +920,8 @@ def ws_submit(rq, s, key, body, job):
 
 
 def ws_fetch(rq, s, key, rec):
-    r = s.get(f"{WS_API}/predictions/{rec['prediction_id']}/result",
-              headers={"Authorization": f"Bearer {key}", "User-Agent": UA}, timeout=60)
+    r = key_get(s, f"{WS_API}/predictions/{in_path(rec['prediction_id'])}/result", WS_API,
+                {"Authorization": f"Bearer {key}", "User-Agent": UA})
     if transient(r):
         return "retry", f"HTTP {r.status_code}"
     if r.status_code != 200:
@@ -876,12 +980,13 @@ def fal_upload(rq, s, key, path):
     try:
         if "token" not in _fal_cdn:
             r = s.post("https://rest.fal.ai/storage/auth/token?storage_type=fal-cdn-v3",
-                       headers={**fal_auth(key), "Content-Type": "application/json"}, json={}, timeout=60)
+                       headers={**fal_auth(key), "Content-Type": "application/json"}, json={}, timeout=60,
+                       allow_redirects=False)
             if r.status_code != 200:
                 raise ValueError(f"token HTTP {r.status_code} {r.text[:200]}")
             _fal_cdn.update(r.json())
         with path.open("rb") as fh:
-            r = s.post("https://v3.fal.media/files/upload", data=fh, timeout=900,
+            r = s.post("https://v3.fal.media/files/upload", data=fh, timeout=900, allow_redirects=False,
                        headers={"Authorization": f"{_fal_cdn.get('token_type', 'Bearer')} {_fal_cdn['token']}",
                                 "Content-Type": mime, "X-Fal-File-Name": path.name, "User-Agent": UA})
         if r.status_code in (200, 201) and rjson(r).get("access_url"):
@@ -893,7 +998,7 @@ def fal_upload(rq, s, key, path):
     if url is None:
         print(f"  fal CDN upload failed for {path.name} ({why}); using the GCS upload")
         r = s.post("https://rest.fal.ai/storage/upload/initiate?storage_type=gcs", headers=fal_auth(key),
-                   json={"file_name": path.name, "content_type": mime}, timeout=60)
+                   json={"file_name": path.name, "content_type": mime}, timeout=60, allow_redirects=False)
         b = rjson(r)
         if r.status_code != 200 or not b.get("upload_url"):
             sys.exit(f"upload of {path.name} failed: HTTP {r.status_code} {str(b)[:300]} (nothing billed)")
@@ -928,12 +1033,12 @@ def fal_queue_wait(rq, s, key, status_url, response_url, what, limit_s):
     """Poll a fal queue request to COMPLETED and return the result body (exits on a model error)."""
     t0 = time.time()
     while time.time() - t0 < limit_s:
-        r = s.get(status_url, headers=fal_auth(key), timeout=60)
+        r = key_get(s, status_url, FAL_QUEUE, fal_auth(key))
         if r.status_code in (200, 202) and rjson(r).get("status") == "COMPLETED":
             st = rjson(r)
             if st.get("error"):
                 sys.exit(f"{what} failed: {st.get('error_type')} {st['error']}")
-            res = s.get(response_url, headers=fal_auth(key), timeout=60)
+            res = key_get(s, response_url, FAL_QUEUE, fal_auth(key))
             if res.status_code != 200:
                 sys.exit(f"{what} failed: HTTP {res.status_code} {res.text[:300]}")
             return res.json()
@@ -956,14 +1061,15 @@ def fal_prepare(rq, s, key, ctx, job_dir):
     if not st.get("request_id"):  # submit once; a crash after this point resumes the same request on the next run
         clip_url = cached_upload(FAL, clip, job_dir, lambda: fal_upload(rq, s, key, clip), ctx["origin"].get(clip))
         try:
-            r = s.post(f"{FAL_QUEUE}/{FAL_VOICE_MODEL}", headers=fal_auth(key), json={"voice_url": clip_url}, timeout=120)
+            r = s.post(f"{FAL_QUEUE}/{FAL_VOICE_MODEL}", headers=fal_auth(key), json={"voice_url": clip_url}, timeout=120,
+                       allow_redirects=False)
         except rq.RequestException as e:
             sys.exit(f"create-voice outcome unknown ({type(e).__name__}); check the fal dashboard before rerunning")
         b = rjson(r)
         if r.status_code != 200 or not b.get("request_id"):
             sys.exit(f"create-voice refused: HTTP {r.status_code} {str(b)[:300]}")
         st = {"clip": os.path.relpath(ctx["origin"].get(clip, clip), job_dir).replace("\\", "/"), "clip_url": clip_url,
-              "request_id": b["request_id"], "status_url": b["status_url"], "response_url": b["response_url"],
+              "request_id": b["request_id"], **fal_addresses(b, "fal-ai/kling-video"),
               "requested_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         cache[digest] = st
         cache_file.write_text(json.dumps(cache, indent=2), encoding="utf-8")
@@ -987,9 +1093,16 @@ def fal_build(ctx, inp, urls, job, prep=None):
     return body
 
 
-def fal_submit(rq, s, key, body, job, endpoint=FAL_MODEL):
+def fal_addresses(b, app):
+    """Where a fal request's state and result are: as its answer says, else built as fal builds them (owner/alias)."""
+    at = f"{FAL_QUEUE}/{app}/requests/{in_path(b['request_id'])}"
+    return {"status_url": own_address(b.get("status_url"), FAL_QUEUE) or at + "/status",
+            "response_url": own_address(b.get("response_url"), FAL_QUEUE) or at}
+
+
+def fal_submit(rq, s, key, body, job, endpoint=FAL_MODEL, app="kling/v4"):
     try:
-        r = s.post(f"{FAL_QUEUE}/{endpoint}", headers=fal_auth(key), json=body, timeout=120)
+        r = s.post(f"{FAL_QUEUE}/{endpoint}", headers=fal_auth(key), json=body, timeout=120, allow_redirects=False)
     except rq.RequestException as e:
         sys.exit(f"{UNSURE.format('the requests list on the fal dashboard')} ({type(e).__name__})")
     b = rjson(r)
@@ -997,16 +1110,16 @@ def fal_submit(rq, s, key, body, job, endpoint=FAL_MODEL):
         detail = b.get("detail", b.get("message", ""))
         msg = json.dumps(detail)[:600] if not isinstance(detail, str) else detail[:600]
         if not refused(r):
-            sys.exit(f"{UNSURE.format('the requests list on the fal dashboard')} HTTP {r.status_code} {msg}")
+            raise NoAnswer(f"{UNSURE.format('the requests list on the fal dashboard')} HTTP {r.status_code} {msg}", b.get("request_id"))
         if re.search(r"prompt", msg, re.I) and re.search(r"length|long|char|exceed|too|max|26000", msg, re.I):
             raise NotMade(f"fal rejected the prompt length (HTTP {r.status_code}): {msg}\nNot retried: trim by hand.")
         raise NotMade(f"submit refused: HTTP {r.status_code} {msg}.")
-    return {"prediction_id": b["request_id"], "endpoint": endpoint, "status_url": b["status_url"],
-            "response_url": b["response_url"], "cancel_url": b.get("cancel_url"), "status": b.get("status")}
+    return {"prediction_id": b["request_id"], "endpoint": endpoint, **fal_addresses(b, app),
+            "cancel_url": b.get("cancel_url"), "status": b.get("status")}
 
 
 def fal_fetch(rq, s, key, rec):
-    r = s.get(rec["status_url"], headers=fal_auth(key), timeout=60)
+    r = key_get(s, rec["status_url"], FAL_QUEUE, fal_auth(key))
     if transient(r):
         return "retry", f"HTTP {r.status_code}"
     if r.status_code not in (200, 202):
@@ -1017,7 +1130,7 @@ def fal_fetch(rq, s, key, rec):
         return "pending", f"{st.get('status')}" + (f" (queue position {qp})" if qp is not None else "")
     if st.get("error"):
         return "failed", ("error", f"{st.get('error_type')}: {st['error']}", st)
-    res = s.get(rec["response_url"], headers=fal_auth(key), timeout=60)
+    res = key_get(s, rec["response_url"], FAL_QUEUE, fal_auth(key))
     if transient(res):
         return "retry", f"result HTTP {res.status_code}"
     body = rjson(res)
@@ -1060,8 +1173,7 @@ FAL = SimpleNamespace(
     submit=fal_submit, fetch=fal_fetch,
     can_poll=lambda rec: "status_url" in rec and "response_url" in rec,
     # fal_client builds queue URLs from owner/alias only (kling/v4); used only when take_N.json is missing
-    rec_for_id=lambda pid: {"prediction_id": pid, "status_url": f"{FAL_QUEUE}/kling/v4/requests/{pid}/status",
-                            "response_url": f"{FAL_QUEUE}/kling/v4/requests/{pid}"},
+    rec_for_id=lambda pid: {"prediction_id": pid, **fal_addresses({"request_id": pid}, "kling/v4")},
     dry_quote=fal_dry_quote, body_kinds=("image", "video"), prepare=fal_prepare, extra_cost=fal_extra_cost,
     fps_range=(23.9, 60.05),
 )
@@ -1112,12 +1224,11 @@ FAL_SEEDANCE = SimpleNamespace(
     output_note=seedance_note, gen_audio=True, cache_days=6, price=seedance_price, upload=fal_upload,
     bare_labels=True, lint=True,
     build=seedance_build, quote=lambda rq, s, key, body, ctx: None,
-    submit=lambda rq, s, key, body, job: fal_submit(rq, s, key, body, job, FAL_SEEDANCE_MODEL), fetch=fal_fetch,
+    submit=lambda rq, s, key, body, job: fal_submit(rq, s, key, body, job, FAL_SEEDANCE_MODEL, "bytedance/seedance-2.5"),
+    fetch=fal_fetch,
     can_poll=lambda rec: "status_url" in rec and "response_url" in rec,
     # owner/alias rule (bytedance/seedance-2.5); used only when take_N.json is missing
-    rec_for_id=lambda pid: {"prediction_id": pid,
-                            "status_url": f"{FAL_QUEUE}/bytedance/seedance-2.5/requests/{pid}/status",
-                            "response_url": f"{FAL_QUEUE}/bytedance/seedance-2.5/requests/{pid}"},
+    rec_for_id=lambda pid: {"prediction_id": pid, **fal_addresses({"request_id": pid}, "bytedance/seedance-2.5")},
     dry_quote=fal_dry_quote, body_kinds=KINDS, prepare=None, extra_cost=None, fps_range=(24, 60),
 )
 
@@ -1139,6 +1250,8 @@ def main():
                     help="with --go: the price that was confirmed and the mark of what it was for; anything else is not sent")
     ap.add_argument("--not-made", metavar="N", type=int,
                     help="with --go: you looked at the provider's page, and the request of take N that got no answer was not made")
+    ap.add_argument("--take", metavar="N", type=int,
+                    help="with --resume: the id is that of take N, which got no answer")
     args = ap.parse_args()
     if args.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing
         sys.exit("refused: a paid run cannot be started from the desk's Claude panel. The director starts it.")
@@ -1147,7 +1260,7 @@ def main():
         job_dir = (ROOT / args.job).resolve()
     found, loaded = None, ()
     if args.resume:  # the request's own record says where it went; the job may name another route by now, or nothing
-        found = take_for(job_dir, args.resume)
+        found = take_for(job_dir, args.resume, args.take)
         name = (found[1] or {}).get("route") or args.route
         if not name:
             with contextlib.suppress(OSError, ValueError, AttributeError):
@@ -1155,6 +1268,9 @@ def main():
     else:
         loaded = job, inp, prompt, media, read = load(job_dir)
         name = args.route or job.get("route")
+    if name and not isinstance(name, str):
+        sys.exit(f"NOT READY: the {'record of this request' if args.resume else 'job.json'} does not name its route in "
+                 f"words, so nothing was asked of any provider.")
     if name not in ROUTES:
         sys.exit(f'NOT READY: {"no record of this request, and " if args.resume else ""}job.json names '
                  f'{"no route" if not name else "an unknown route " + repr(name)}; set "route" '

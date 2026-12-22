@@ -81,7 +81,8 @@ GET  /api/routines                  {routines: [{name, title, asks}]} from pipel
                                     each is runs.py's: checks, quotes, refusals, slots)
 POST /api/projects/<p>/run/prepare  {job, mark}                                      cap check + the runner's dry run, a quote
 POST /api/projects/<p>/run/start    {quote, confirm_usd, label?, changed?} (202)     the one place a paid job begins
-POST /api/projects/<p>/run/resume   {job, request_id}  (202)                         fetch an unfinished request, no new charge
+POST /api/projects/<p>/run/resume   {job, request_id, take?}  (202)                  fetch an unfinished request, no new charge
+                                    (take: the one that got no answer, whose id the director found at the provider)
 POST /api/projects/<p>/run/not-made {job, take}                                      a request that got no answer was not made: closed
                                     (the three POSTs also need `Sec-Fetch-Site: same-origin`; a refusal is
                                     {error, lines?} with the manager's own status)
@@ -1934,7 +1935,7 @@ class App:
         """What needs the director and nothing else: takes to pick, runs that failed, and takes paid for that are not
         here or may have been charged. Scene after scene: {kind: take | failed | unfetched | unanswered, scene, film, step,
         what, job, take: {job, n} | None, file, queue: the queue row of a failed run | None, asked: the take number of a
-        request that got no answer}. A failed run leaves when the director clears it or the job runs again."""
+        request that got no answer, state: running | held | damaged | None, of that request}. A failed run leaves when the director clears it or the job runs again."""
         out = []
         failed = {x["job"]: x for x in self.queue.failed(name)}
         try:
@@ -1956,7 +1957,8 @@ class App:
                 record = last if last.get("verdict") == "pending" and fp.no_video(last) else None
                 if jb["id"] in asked:
                     u = asked[jb["id"]]
-                    out.append({**row, "kind": "unanswered", "asked": u["take"], "what": f"{jb['id']}: {u['said']}"})
+                    out.append({**row, "kind": "unanswered", "asked": u["take"], "what": f"{jb['id']}: {u['said']}",
+                                "state": "running" if u["running"] else u["unread"]})
                 elif jb["id"] in unfetched:
                     out.append({**row, "kind": "unfetched", "what": f"{jb['id']}: a take is paid for and not here yet"})
                 elif gone or record:
@@ -3742,12 +3744,16 @@ class App:
                                need_text(body, "label", 20, required=False), changed)
 
     def run_resume(self, name: str, body: dict) -> dict:
-        return self.paid.resume(name, need_id(body, "job"), need_text(body, "request_id", 120))
+        rid = need_text(body, "request_id", 120).strip()
+        return self.paid.resume(name, need_id(body, "job"), rid, need_take(body) if "take" in body else None)
 
     def run_not_made(self, name: str, body: dict) -> dict:
         job = need_id(body, "job")
         out = self.paid.not_made(name, job, need_take(body))
-        self.queue.clear_failed(name, job)
+        try:
+            self.queue.clear_failed(name, job)
+        except (film_runs.RunError, OSError):  # the request is closed: the failed run's row stays until the next press
+            log.exception("the queue row of %s %s could not be cleared", name, job)
         return out
 
     # the local render, the Gemini review and the voice run: every check and refusal is runs.py's
