@@ -11,6 +11,7 @@ Named procedures the director calls by name in the project conversation ("run st
 | A scene's script section to its beats | `pipelines/film/routines/beats-from-script.md` |
 | A scene's beats to its plan | `pipelines/film/routines/plan-from-beats.md` |
 | A script to the cast, places and pictures it needs | `pipelines/film/routines/assets-from-script.md` |
+| A film's script to the continuity of its scenes | `pipelines/film/routines/continuity-from-script.md` |
 | A scene's plan to one multi-shot prompt and a draft job | `pipelines/film/routines/scenes-to-prompt.md` |
 | Cast descriptions and sheet prompts | `pipelines/film/routines/cast-sheets.md` |
 | One wanted picture's Krea 2 prompt, in nine fields | `pipelines/film/routines/krea-prompt.md` |

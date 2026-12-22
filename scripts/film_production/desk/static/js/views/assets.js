@@ -14,6 +14,7 @@ import { reviewButton } from "../runs.js";
 import { isPictures, assetPages, madeBlock, makeBlock, promptBlock, byHand, handButton, looksSection } from "./pictures.js";
 import { routineButton, draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
+import { sourceLine } from "../sources.js";
 
 const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
 const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a" };
@@ -456,6 +457,7 @@ function castCard(c, sheets) {
       discussButton(L.ctx, `cast:${c.name}`, c.name)),
     stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name }),
     facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
+    sourceLine(c, L.data.assets.library, L.project),
     sheet && sheet.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`)) : null);
 }
 
@@ -472,6 +474,7 @@ function placeCard(l, plates) {
       discussButton(L.ctx, `location:${l.name}`, l.name)),
     stateControl({ op: "location.state", fixed: { name: l.name }, state: l.state, log: l.state_log, label: l.name }),
     facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
+    sourceLine(l, L.data.assets.library, L.project),
     plate && plate.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `location:${l.name}`, `${l.name}'s plate`)) : null);
 }
 
@@ -615,21 +618,31 @@ function guidesSection(d) {
 }
 
 // ----------------------------------------------------------------------------- wanted
-/** The cast sheets and place plates to attach when making a wanted picture by hand, from the model. */
+/** What to attach when making a wanted picture by hand, from the model: cast sheets, place plates, and the source
+    pictures of each that is a real design, and of the entry itself. */
 function attachList(e, model) {
   if (!model) return [];
   const out = [];
+  const sources = (x, of) => {
+    for (const id of arr(x && x.real_refs)) {
+      const pic = arr(model.library).find((y) => y.id === id);
+      if (pic && pic.file && pic.file.exists && !out.some((o) => o.file.path === pic.file.path)) out.push({ what: `source picture ${id}`, of, file: pic.file });
+    }
+  };
   for (const n of arr(e.cast)) {
     const c = arr(model.cast).find((x) => x.name === n);
-    if (c && c.sheet_file && c.sheet_file.exists) out.push({ what: `${n}'s sheet`, file: c.sheet_file });
+    if (c && c.sheet_file && c.sheet_file.exists) out.push({ what: `${n}'s sheet`, of: n, file: c.sheet_file });
+    sources(c, n);
   }
   for (const n of arr(e.locations)) {
     const l = arr(model.locations).find((x) => x.name === n);
-    if (l && l.plate_file && l.plate_file.exists) out.push({ what: `${n}'s plate`, file: l.plate_file });
+    if (l && l.plate_file && l.plate_file.exists) out.push({ what: `${n}'s plate`, of: n, file: l.plate_file });
+    sources(l, n);
   }
-  // in the order the prompt names them, then the others: as fp lays them out
-  const said = (e.prompt || "").toLowerCase();
-  const at = (x) => { const i = said.indexOf(x.what.slice(0, x.what.lastIndexOf("'s ")).toLowerCase()); return i < 0 ? said.length : i; };
+  sources(e);
+  // in the order the prompt names them, then the others, then its own source pictures: as fp lays them out
+  const words = (e.prompt || "").toLowerCase();
+  const at = (x) => { if (!x.of) return words.length + 1; const i = words.indexOf(x.of.toLowerCase()); return i < 0 ? words.length : i; };
   return out.sort((a, b) => at(a) - at(b));
 }
 
@@ -831,6 +844,7 @@ function libraryRow(e) {
         ["used by", arr(e.used_by).join(", ")],
         ...(e.made ? [] : [["route", e.route ? ROUTE_WORDS[e.route] || e.route : ""], ["made on", e.surface],
           ["generations", e.uses === null || e.uses === undefined ? "" : String(e.uses)]])]),
+      sourceLine(e, L.data.assets.library, L.project),
       madeBlock(formCtx(), e, { href, model: L.data.model }),
       stateControl({ op: "ref.state", fixed: { id: e.id }, state: e.state, log: e.state_log, label: e.id }),
       file.url && (e.kind === "image" || e.kind === "video") ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `library:${e.id}`, `Library ${e.id}`, { arc: e.kind === "video" })) : null,

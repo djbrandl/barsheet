@@ -5,6 +5,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
 import { opAction } from "./form.js";
+import { promptCheck } from "./promptcheck.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -26,6 +27,7 @@ export function packagePanel(ctx, jid) {
   write.el.hidden = true;
   const host = h("div", { class: "pk" }, body, write.el);
   const promptOpen = { v: false };
+  const checkOpen = {};
   let seq = 0;
   let lastSig = "";
 
@@ -70,7 +72,9 @@ export function packagePanel(ctx, jid) {
               r.about ? h("div", { class: "small muted" }, r.about) : null)))
         : h("p", { class: "small faint" }, "This job sends no library entries."),
       h("div", { class: "fm-sub" }, `Problems (${problems.length})`),
-      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, "The compile found none."));
+      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, "The compile found none."),
+      arr(d.real_notices).map((x) => h("p", { class: "small amber" }, `Notice: ${x}`)),
+      promptCheck(d.prompt_check, checkOpen));
   }
 
   async function reload() {

@@ -272,11 +272,11 @@ export function refusalWords(e) {
 }
 
 // ----------------------------------------------------------------------------- toasts
-export function toast(message, kind = "info") {
+export function toast(message, kind = "info", ms = kind === "error" ? 8000 : 4000) {
   const host = document.getElementById("toasts");
   const el = h("div", { class: `toast ${kind}`, attrs: { role: kind === "error" ? "alert" : "status" } }, message);
   host.appendChild(el);
-  setTimeout(() => el.remove(), kind === "error" ? 8000 : 4000);
+  setTimeout(() => el.remove(), ms);
 }
 
 /** Run an async write, toast its failure, return its result or null. */

@@ -221,6 +221,21 @@ def test_a_second_press_replaces_what_the_first_laid_out_and_nothing_else(hand):
     assert (folder / "from_gemini.png").read_bytes() == b"theirs" and (d.projects / "beta" / fp.LEDGER).is_file()
 
 
+def test_the_source_pictures_of_a_real_design_go_along(hand):
+    d = hand
+    src, own = add_picture(d), add_picture(d, "own.png")
+    ok(d, {"op": "cast.set", "name": "Mara", "real": "Hollow Harbour", "real_refs": [src]})
+    ok(d, {"op": "ref.set", "id": d.rid, "real": "Hollow Harbour", "real_refs": [own, src]})
+    want_ = ["Mill's plate", "Mara's sheet", f"source picture {src}", f"source picture {own}"]  # each once
+    assert prepare(d, d.rid)[1]["references"] == want_
+    assert fp.main(["ref", str(d.projects / "beta"), "another", src]) == 0  # and one like a real design is marked as it is
+    assert "real" not in fp.library_of(fp.Ledger(str(d.projects / "beta")).load().data)[-1]
+    ok(d, {"op": "ref.set", "id": own, "real": "Hollow Harbour", "real_refs": [src]})
+    assert fp.main(["ref", str(d.projects / "beta"), "another", own]) == 0
+    new = fp.library_of(fp.Ledger(str(d.projects / "beta")).load().data)[-1]
+    assert (new["real"], new["real_refs"]) == ("Hollow Harbour", [src])
+
+
 def test_with_nothing_to_attach_no_folder_is_opened(hand):
     d = hand
     (d.projects / "beta/refs/mara.png").unlink()  # its file is gone
