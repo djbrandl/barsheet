@@ -4,6 +4,7 @@
 
 import { api, ApiError } from "../api.js";
 import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, confirmDialog, promptDialog, errorText, openFile, discussButton } from "../ui.js";
+import { activityButton } from "../activity.js";
 import { openJobForm, openJobAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { packagePanel } from "../panels.js";
 import { opAction, runOp } from "../form.js";
@@ -472,6 +473,7 @@ function factsView(job) {
       h("span", { class: "spacer" }),
       button("Edit the job", { small: true, onClick: () => openJobForm(S.ctx, job.id) }),
       button("Add a flag", { small: true, onClick: () => openFlagAdd(S.ctx, `job:${job.id}`) }),
+      activityButton(S.ctx, `job:${job.id}`, `the job ${job.id}`),
       discussButton(S.ctx, `job:${job.id}`, `the job ${job.id}`)),
     job.history && job.grade !== "draft" ? h("p", { class: "muted small" }, job.history) : null,
     h("dl", { class: "kv" },

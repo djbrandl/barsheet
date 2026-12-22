@@ -209,3 +209,11 @@ a.rev-cl-change-label:hover { text-decoration: underline; }
 .dock-edge:hover, .dock-edge.drag { background: linear-gradient(to right, transparent 3px, var(--grey) 3px, var(--grey) 5px, transparent 5px); }
 .dock-edge:focus-visible { outline-offset: -2px; }
 body.resizing { cursor: col-resize; user-select: none; }
+
+/* ---------------------------------------------------------------- the activity of an item */
+.act-list { display: flex; flex-direction: column; }
+.act-row { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-top: 1px solid var(--line-soft); }
+.act-row:first-child { border-top: 0; padding-top: 0; }
+.act-said { overflow-wrap: anywhere; }
+.act-preview { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-s); }
+.act-more { padding-top: 12px; }

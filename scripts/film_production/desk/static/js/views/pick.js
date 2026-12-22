@@ -6,6 +6,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, section, field, emptyState, spinner, toast, attempt, confirmDialog, promptDialog, modal, errorText, isTyping, discussButton } from "../ui.js";
+import { activityButton } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { itemHref } from "../form.js";
 import { reviewButton } from "../runs.js";
@@ -299,6 +300,7 @@ function jobHeadView(job) {
       p ? h("span", { class: "muted small" }, `prompt ${p.v}, ${verdictWords(p.verdict)}`) : h("span", { class: "muted small" }, "no prompt"),
       h("span", { class: "spacer" }),
       h("a", { class: "btn small", href: jobHref(S.ctx, "shots", job) }, "The job on Shots"),
+      activityButton(S.ctx, `job:${job.id}`, `the job ${job.id}`),
       discussButton(S.ctx, `job:${job.id}`, `the job ${job.id}`)),
     job.history && job.grade !== "draft" ? h("p", { class: "muted small" }, job.history) : null);
 }
@@ -472,6 +474,7 @@ function takeHeadView(job, take) {
     f && f.name ? h("span", { class: "faint small truncate", title: f.path || "" }, `${f.name}${f.bytes ? `, ${fmt.bytes(f.bytes)}` : ""}`) : null,
     take.request_id ? h("span", { class: "faint small mono truncate", title: "request id" }, take.request_id) : null,
     h("span", { class: "spacer" }),
+    activityButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)),
     discussButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)));
 }
 

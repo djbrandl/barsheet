@@ -38,9 +38,18 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
   ],
   "costs": [{"date": "...", "usd": 5.65, "what": "...", "route": "fal-seedance", "job": "s00_throw_v006"}],
   "gates": {"method_proof": {"state": "passed", "evidence": "...", "date": "..."}},
-  "log": [{"date": "...", "event": "..."}]
+  "log": [{"date": "...", "event": "...", "n": 41, "by": "claude|director", "changes": [...], "reverts": 38}]
 }
 ```
+`log`: the events of one save share `n` (its number) and `by` (a desk turn or a Claude Code session's command: claude;
+a press on the desk or a command typed by hand: director). The first of them holds `changes`, what the save changed:
+`{"path": ["scenes", "s01", "name"], "before": "...", "after": "..."}`, a missing side meaning there was nothing; the shapes
+are in `changes.py`. `reverts`: the change this one put back. Entries from before 2026-12-22 and migration entries have
+only `date` and `event`. Derived values (`updated`, a scene's and a shot's `status`, `bar_s`) and counters are not recorded.
+A slot's `removed_max` is the highest version number a revert took away: it is never given again. The top-level
+`removed_max` keeps the highest number of each slot, and of each scene's sounds and lines, whose scene, shot or job is gone
+(`{"j2/prompt": 1, "s02/audio_seq": 3}`): when the id is used again its numbers go on from there.
+
 v4 adds, at project level (v5 moves `story` and `script` into the film; `song` stays here):
 ```json
 "artifacts": {"song": {"current": "v1", "versions": [...]}},

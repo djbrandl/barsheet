@@ -156,10 +156,21 @@ or under it once every scene has a plan); `older-than` (script before story, bea
 job before its plan; history jobs are left out); `missing` (a shot, a library entry or a chain panel a job names);
 `stale-report`; `stale-voice` (ledger-sound.md).
 
+**Who changed what**: `fp history <p> [--item KEY] [--limit N] [--json]` lists the changes, newest first, of the world or of
+one item and what is inside it (KEY: an item key as above). `fp revert <p> <n> [--seen N]` puts back what change n
+changed, as a new change that can itself be reverted. It is refused, with the reason, when: the change brought in a take,
+a cost, a review report or a job that was run, or a prompt version or library entry a take was made with or a run may have
+used (they stay on record); an entry, a verdict, a state or a current version was changed again since (a plain field goes
+back whatever it holds now); the result would break a rule of the commands that holds now (`fp.ledger_problems`: every rule
+is the function the command itself calls, so a new rule belongs in a `check_*` that both call); a registered file is gone
+or differs. A `notice:` line says what does not come back: a sheet, plate or voice file that is gone, a voice run and its
+cost. It moves and deletes no file.
+`--seen`: the log's length when it was looked at; refused when it grew.
+
 **The desk's Claude panel** (`FILM_DESK_PANEL` set, any value): exit 3, "that is the director's to do on the desk:
 ...", for `review`, a take `approve|reject` or `--verdict approved|rejected`, `adopt --verdict approved|rejected`,
 `job grade final`, `job add --grade final`, `job grade draft` of a final job ("making final job <jid> a draft"), any
-`--as-is`, every `gate` write, `learn set --state`, `flag set --state addressed|ignored`,
+`--as-is`, every `gate` write, every `revert`, `learn set --state`, `flag set --state addressed|ignored`,
 a `cast|location|ref|lock state` to `locked` or of a thing that is locked; takes.py: `log judge`, `log cap`, `log add` with a verdict, `check --cap-usd` or a raised `--cap-takes`. Under it `--out-of-order` words are Claude's
 ("Claude worked ahead: ...", job note `by: claude`, version `note_by: claude`).
 
@@ -169,7 +180,8 @@ path, bytes, exists, registered_sha1, sha1_now, changed, after_approval}], packa
 `run_gate` refuses a final on any problem (waiver or not); a draft gets notices. The prompt's approval also covers the
 job's target, length and H3 settings (segments included): a `job set` (or an upsert that changes the target or
 length) or a segment change logged after it is the problem "job <jid>'s target|length|H3 settings changed on <date>,
-after the director approved prompt vN on <date>: approve the prompt again on the desk after looking at it".
+after the director approved prompt vN on <date>: approve the prompt again on the desk after looking at it". So is a revert of any of them, or of its references, shots,
+route or clip.
 
 A typed path is tried against the working directory, then the project folder. Exit codes: 0 ok, 1 refusal (a plain
 sentence, a hint may follow), 2 ledger missing or corrupt, 3 refused on the desk panel. Plain UTF-8 text; no command touches the

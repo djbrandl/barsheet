@@ -1862,6 +1862,7 @@ def test_the_directors_acts_are_refused_while_a_turn_runs(claude_desk):
                              for st in server.LEARN_STATES),
                            *(("/api/projects/alpha/set", {"op": "flag.set", "id": "F001", "state": st})
                              for st in ("addressed", "ignored")),
+                           ("/api/projects/alpha/set", {"op": "change.revert", "n": 1, "seen": 1}),
                            ("/api/voices/refresh", {}),
                            *((f"/api/projects/alpha/{r}", {}) for r in server.NO_TURN_ROUTES)):
             assert d.post(path, body, headers=SAME)[:2] == (409, {"error": server.TURN_RUNNING}), (path, body)
@@ -3701,3 +3702,129 @@ def test_a_turns_prompt_carries_the_worlds_and_the_open_films_background(desk):
     assert said in server.thread_prompt(item, "do", background=said)
     on_film = desk.app.thread_item("alpha", "film:f01")
     assert "The background of film f01" in desk.app.background_line("alpha", on_film, {})
+
+
+# --------------------------------------------------------------------------- the activity of an item, and a revert
+def test_an_items_activity_and_putting_a_change_back(desk):
+    def acts(item):
+        status, out, _ = desk.get(f"/api/projects/alpha/activity?item={quote(item, safe='')}")
+        assert status == 200, out
+        return out
+
+    def preview(n):
+        return desk.get(f"/api/projects/alpha/activity/preview?n={n}")[1]
+
+    def name():
+        return next(s for s in desk.ledger()["scenes"] if s["id"] == "s01")["name"]
+
+    was = name()
+    status, out, _ = desk.post("/api/projects/alpha/set", {"op": "scene.set", "sid": "s01", "name": "The crossing"})
+    assert status == 200, out
+    c = acts("scene:s01")["changes"][0]
+    assert (c["by"], c["stays"], c["reverted_by"]) == ("director", None, None)
+    assert c["fields"] == [{"field": "name", "before": was, "after": "The crossing"}]
+    assert acts("project")["changes"][0]["fields"][0]["field"] == "scene s01 name"
+    assert all(x["n"] != c["n"] for x in acts("shot:sh010")["changes"])
+
+    before = desk.ledger()
+    p = preview(c["n"])
+    assert p["refused"] is None and p["fields"] == [{"field": "scene s01 name", "before": "The crossing", "after": was}]
+    assert desk.ledger() == before  # looking writes nothing
+    body = {"op": "change.revert", "n": c["n"], "seen": p["seen"]}
+    status, out, _ = desk.post("/api/projects/alpha/set", {**body, "seen": p["seen"] - 1})
+    assert status == 400 and "changed since this was shown" in out["error"]
+    status, out, _ = desk.post("/api/projects/alpha/set", body)
+    assert status == 200 and out["change"]["item"] == "scene:s01", out
+    assert name() == was
+    now = acts("scene:s01")["changes"]
+    assert now[1]["reverted_by"] == now[0]["n"] and now[0]["by"] == "director"
+    assert "already reverted" in preview(c["n"])["refused"][0]
+
+
+def test_activity_reads_refuse_what_they_cannot_read(desk):
+    for path in ("activity", "activity?item=" + "x" * 5000, "activity?item=scene:s01&before=x", "activity/preview",
+                 "activity/preview?n=-1", "activity/preview?n=../x"):
+        assert desk.get(f"/api/projects/alpha/{path}")[0] == 400, path
+    assert desk.get("/api/projects/alpha/activity/preview?n=999999")[1]["refused"] == [
+        "There is no change 999999 in this world."]
+    assert desk.get("/api/projects/alpha/activity?item=scene:nope")[1]["changes"] == []
+
+
+def test_a_providers_reply_in_the_history_is_never_answered(desk):
+    reply = "the provider's own words, key=abc"
+    for t, said in ((1, reply), (2, reply + " again")):  # a take whole, then its field: both hold the reply
+        with fp.ledger_lock(desk.alpha):
+            L = fp.Ledger(str(desk.alpha)).load()
+            jb = L.data["scenes"][0]["jobs"][0]
+            if t == 1:
+                jb["takes"].append({"n": 9, "date": "2026-12-22", "path": None, "verdict": "pending", "usd": 0,
+                                    "error": said})
+            else:
+                next(x for x in jb["takes"] if x["n"] == 9)["error"] = said
+            L.save(f"take {t}")
+    status, out, _ = desk.get(f"/api/projects/alpha/activity?item=take:{jb['id']}/9")
+    assert status == 200 and len(out["changes"]) == 2 and "provider's own words" not in json.dumps(out)
+    out = desk.get(f"/api/projects/alpha/activity/preview?n={out['changes'][0]['n']}")[1]
+    assert out["refused"] is None and "provider's own words" not in json.dumps(out)
+
+
+def test_a_long_history_comes_in_parts(desk, monkeypatch):
+    monkeypatch.setattr(server, "MAX_ACTIVITY", 2)
+    for i in range(5):
+        assert desk.post("/api/projects/alpha/set", {"op": "scene.set", "sid": "s01", "name": f"N{i}"})[0] == 200
+    seen, before = [], None
+    while True:
+        url = "/api/projects/alpha/activity?item=scene:s01" + (f"&before={before}" if before else "")
+        out = desk.get(url)[1]
+        seen += [c["fields"][0]["after"] for c in out["changes"] if c["fields"][0]["field"] == "name"]
+        before = out["next"]
+        if before is None:
+            break
+    assert seen[:5] == ["N4", "N3", "N2", "N1", "N0"]
+
+
+def test_the_preview_says_what_does_not_come_back(desk):
+    """SHOULD 8 and 9 on the desk: a sheet whose file is gone, a sound a voice run made."""
+    (desk.alpha / "refs").mkdir(exist_ok=True)
+    for f in ("old.png", "new.png"):
+        (desk.alpha / "refs" / f).write_bytes(b"x")
+    with fp.ledger_lock(desk.alpha):
+        L = fp.Ledger(str(desk.alpha)).load()
+        L.data["bible"].setdefault("cast", {})["Zed"] = {"sheet": "refs/old.png"}
+        L.save("cast Zed added")
+        L.data["bible"]["cast"]["Zed"]["sheet"] = "refs/new.png"
+        L.save("cast Zed updated")
+        sheet = L.data["log"][-1]["n"]
+        L.data["scenes"][0].setdefault("audio", []).append(
+            {"id": "a90", "kind": "voice", "label": "x", "path": "x.wav", "made_from": {"line": None, "voice_id": "v"}})
+        L.save("audio a90 added")
+        sound = L.data["log"][-1]["n"]
+    (desk.alpha / "refs" / "old.png").unlink()
+    says = {n: desk.get(f"/api/projects/alpha/activity/preview?n={n}")[1] for n in (sheet, sound)}
+    assert [says[sheet]["refused"], says[sound]["refused"]] == [None, None]
+    assert "refs/old.png is not there any more" in says[sheet]["notices"][0] and len(says[sheet]["notices"]) == 1
+    assert "The run, its cost and the file stay on record" in says[sound]["notices"][0]
+
+
+def test_a_prompt_is_written_after_a_job_was_taken_away_and_made_again(desk):
+    """SHOULD 4: the prompt form goes on to the next number, not into the file that is still there."""
+    def post(body):
+        status, out, _ = desk.post("/api/projects/alpha/set", body)
+        assert status == 200, out
+
+    def write():
+        post({"op": "text.new", "scope": "j_again", "kind": "prompt", "text": "A lamp."})
+
+    def undo(n):
+        post({"op": "change.revert", "n": n, "seen": len(desk.ledger()["log"])})
+
+    make = {"op": "job.add", "scene": "s01", "id": "j_again", "duration": 5}
+    post(make)
+    job = desk.ledger()["log"][-1]["n"]
+    write()
+    undo(desk.ledger()["log"][-1]["n"])
+    undo(job)
+    post(make)
+    write()
+    jb = next(j for sc in desk.ledger()["scenes"] for j in sc["jobs"] if j["id"] == "j_again")
+    assert [x["path"] for x in jb["prompt"]["versions"]] == ["jobs/j_again/prompt_v2.txt"]

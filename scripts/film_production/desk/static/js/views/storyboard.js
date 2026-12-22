@@ -4,6 +4,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, mediaThumb, openFile, spinner, discussButton } from "../ui.js";
+import { activityButton } from "../activity.js";
 import { askVerdict } from "./film.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { reportsBlock } from "../panels.js";
@@ -230,6 +231,7 @@ function head(L, scene) {
       h("span", { class: "muted small" }, Number.isFinite(scene.planned_s) ? `planned ${fmt.tc(scene.planned_s)}` : "no length yet"),
       scene.track ? pill("none", `track ${scene.track}`) : null,
       h("span", { class: "spacer" }),
+      keyed(activityButton(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`), `activity:scene:${scene.id}`),
       keyed(discussButton(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`), `discuss:scene:${scene.id}`),
       keyed(button("Edit scene", { small: true, onClick: () => openSceneForm(L.ctx, scene.id) }), `edit:scene:${scene.id}`),
       keyed(button("Add a flag", { small: true, onClick: () => openFlagAdd(L.ctx, `scene:${scene.id}`) }), `flag:scene:${scene.id}`)),
@@ -253,6 +255,7 @@ function head(L, scene) {
 function rungTile(L, scene, key, label) {
   const v = scene.rungs[key];
   const discuss = keyed(discussButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`), `discuss:rung:${key}`);
+  const activity = keyed(activityButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`), `activity:rung:${key}`);
   const writable = key === "beats" || key === "plan";
   const write = writable
     ? keyed(button(v ? "Write a new version" : `Write the ${label.toLowerCase()}`, { small: true, onClick: () => openTextForm(L.ctx, scene.id, key, { textUrl: v && v.file ? v.file.text_url : null, version: v ? `${label.toLowerCase()} ${v.v}` : null }) }), `write:${key}`)
@@ -261,7 +264,7 @@ function rungTile(L, scene, key, label) {
     return h("div", { class: "sb-rung none" },
       h("span", { class: "sb-rung-name" }, label),
       pill("none", "not yet"),
-      h("div", { class: "row wrap sb-rung-actions" }, write, discuss));
+      h("div", { class: "row wrap sb-rung-actions" }, write, activity, discuss));
   }
   const pending = isPending(v);
   const state = pending ? "pending" : v.verdict || "none";
@@ -281,6 +284,7 @@ function rungTile(L, scene, key, label) {
     h("div", { class: "row wrap sb-rung-actions" },
       pending ? verdictButtons(L, { scope: scene.id, kind: key, v: v.v, what: `${label.toLowerCase()} ${v.v}`, keys: [`rung:${key}`] }, `${scene.id}:${key}`) : null,
       write,
+      activity,
       discuss,
       file && file.exists && ["stills", "previs", "blockout"].includes(key)
         ? reviewButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`).map((b) => keyed(b, `review:rung:${key}`))
@@ -499,6 +503,7 @@ function openDetail(L, scene, shot) {
   const shotLabel = () => `shot ${d.shot.short} of ${d.sceneId}`;
   const claude = h("div", { class: "row wrap sb-claude" },
     keyed(button("Edit shot", { small: true, onClick: () => openShotForm(L.ctx, d.sceneId, d.shotId, () => d.modal.close()) }), "edit-shot"),
+    activityButton(L.ctx, thread, shotLabel()),
     discussButton(L.ctx, thread, shotLabel()),
     reviewButton(L.ctx, thread, `the board of ${shotLabel()}`),
     button("Ask Claude to change this shot", {

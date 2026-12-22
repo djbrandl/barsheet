@@ -5,6 +5,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog, versionSelect } from "../ui.js";
+import { activityButton } from "../activity.js";
 import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, ROUTE_WORDS, LOCK_WORDS } from "../forms.js";
 import { runOp } from "../form.js";
 import { reportsBlock } from "../panels.js";
@@ -383,6 +384,7 @@ function castCard(c, sheets) {
       : h("div", { class: "thumb placeholder" }, "no sheet yet"),
     h("div", { class: "row" }, h("span", { class: "card-title truncate" }, c.name), h("span", { class: "spacer" }),
       button("Edit", { small: true, kind: "small ghost", title: `Edit ${c.name}`, onClick: () => openCastForm(formCtx(), c.name) }),
+      activityButton(L.ctx, `cast:${c.name}`, c.name),
       discussButton(L.ctx, `cast:${c.name}`, c.name)),
     stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name }),
     facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
@@ -398,6 +400,7 @@ function placeCard(l, plates) {
       : h("div", { class: "thumb placeholder" }, "no plate yet"),
     h("div", { class: "row" }, h("span", { class: "card-title truncate" }, l.name), h("span", { class: "spacer" }),
       button("Edit", { small: true, kind: "small ghost", title: `Edit ${l.name}`, onClick: () => openLocationForm(formCtx(), l.name) }),
+      activityButton(L.ctx, `location:${l.name}`, l.name),
       discussButton(L.ctx, `location:${l.name}`, l.name)),
     stateControl({ op: "location.state", fixed: { name: l.name }, state: l.state, log: l.state_log, label: l.name }),
     facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
@@ -420,6 +423,7 @@ function lockRow(k) {
       k.title ? h("span", { class: "card-title" }, k.title) : null,
       h("span", { class: "spacer" }),
       button("Edit", { small: true, kind: "small ghost", title: `Edit lock ${k.id} and see its history`, onClick: () => openLockForm(formCtx(), k.id) }),
+      activityButton(L.ctx, `lock:${k.id}`, `lock ${k.id}`),
       discussButton(L.ctx, `lock:${k.id}`, `lock ${k.id}`)),
     h("blockquote", { class: "as-words" }, k.text || ""),
     h("div", { class: "row wrap" },
@@ -652,6 +656,7 @@ function wantedRow(e, model) {
       h("span", { class: "card-title" }, e.about || ""),
       h("span", { class: "spacer" }),
       button("Edit", { small: true, kind: "small ghost", title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
+      activityButton(L.ctx, `library:${e.id}`, `wanted ${e.id}`),
       discussButton(L.ctx, `library:${e.id}`, `wanted ${e.id}`)),
     facts([
       ["route", e.route ? ROUTE_WORDS[e.route] || e.route : h("span", { class: "faint" }, "not chosen")],
@@ -690,6 +695,7 @@ function libraryRow(e) {
         h("span", { class: "card-title truncate", title: e.path || "" }, file.name),
         h("span", { class: "spacer" }),
         button("Edit", { small: true, kind: "small ghost", title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
+        activityButton(L.ctx, `library:${e.id}`, `Library ${e.id}`),
         discussButton(L.ctx, `library:${e.id}`, `Library ${e.id}`)),
       e.about ? h("div", { class: "small" }, e.about) : h("div", { class: "small faint" }, "nothing written about it yet"),
       facts([["tags", arr(e.tags).join(", ")], ["cast", arr(e.cast).join(", ")], ["places", arr(e.locations).join(", ")], ["scenes", arr(e.scenes).join(", ")],

@@ -5,6 +5,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, modal, confirmDialog, spinner, errorText, discussButton, toast } from "../ui.js";
+import { activityButton } from "../activity.js";
 import { fieldForm, opAction, ramifyToggle, withDialogRamify, affectedList, itemLabel } from "../form.js";
 import { openProjectFacts } from "../forms.js";
 import { stepHref } from "../nav.js";
@@ -151,7 +152,7 @@ function worldFacts(L) {
   const r = d.route || {};
   const spent = d.spend ? d.spend.takes_usd + d.spend.costs_usd : 0;
   const row = (k, v) => [h("dt", {}, k), h("dd", {}, v === null || v === undefined || v === "" ? h("span", { class: "faint" }, "not set") : String(v))];
-  return sec("World settings", null, [button("Edit", { small: true, onClick: () => openProjectFacts(L.ctx) }), discussButton(L.ctx, "project", d.title || d.name)],
+  return sec("World settings", null, [button("Edit", { small: true, onClick: () => openProjectFacts(L.ctx) }), activityButton(L.ctx, "project", d.title || d.name), discussButton(L.ctx, "project", d.title || d.name)],
     h("dl", { class: "fl-facts" },
       row("Title", d.title), row("Folder", d.name),
       row("Aspect", f.aspect), row("Frames per second", f.fps), row("Default target length", f.target_length_s ? `${f.target_length_s} s` : null),

@@ -4,6 +4,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, spinner, discussButton, versionSelect } from "../ui.js";
+import { activityButton } from "../activity.js";
 import { askVerdict } from "./film.js";
 import { ramifyToggle, runOp } from "../form.js";
 import { routineButton } from "../routines.js";
@@ -71,6 +72,7 @@ function paintColumn(L, kind) {
         ? versionSelect([...versions].reverse(), v, block.current, `${label} versions`, (picked) => { L.chosen[kind] = picked; paintColumn(L, kind); })
         : null,
       h("span", { class: "spacer" }),
+      activityButton(L.ctx, threadOf(L, kind), words),
       discussButton(L.ctx, threadOf(L, kind), words),
       button("Edit as a new version", { small: true, onClick: () => editNew(L, kind, version) })),
     kind === "song"

@@ -7,7 +7,7 @@ A local browser app over the film pipeline. An agent fills in the world's data m
 - The director: `start.bat` in the platform's folder (any Python 3.11 or later; local rendering needs `comfy_home` set in `barsheet.local.json`). It opens `http://127.0.0.1:8770/`; closing its window stops the desk, never a run that is going.
 - A Claude session: the preview named `barsheet` in `.claude/launch.json`. It runs with the live tools: never press a check or a start there. Opening Health is safe there: it makes one bare connection per internet service, with no key, no request and no charge.
 - To exercise runs: `python tests/scratch_desk.py --port <n>`. It serves these page files over a throwaway world with two films, wired to stand-in tools; nothing real can be started from it, and it never touches `projects/` or the platform inbox.
-- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
+- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
 
 ## Pages
 
@@ -50,6 +50,17 @@ A rejection can name what was wrong (identity, place, look, voice, acting, stagi
 
 Every field the director may set has a form, opened from an Edit or Add beside the thing itself, and works with the conversation closed. A form calls one field operation (`POST /api/projects/<p>/set`), which runs the ledger command; a refusal is the tool's own sentence beside the field; a save shows each field before and after. "Review ramifications" on a save asks Claude what the change touches. Computed fields are shown and not editable. The audit of field against form is re-run when a field is added (`ledger-schema.md` is the list of fields).
 
+## Activity: who changed what, and Revert
+
+Every item in the ledger has an Activity button beside Discuss: the world, a film, its idea and script, the song brief, a scene, a rung, a shot, a job, a take, a cast member, a place, a lock, a library or wanted entry, a line, a sound, a scene's timeline. It lists the item's changes and those inside it, newest first: You or Claude, when, what was logged, each field before and after. The world's lists everything.
+
+- **Revert** first shows what goes back, over the whole change, then "Put it back" does it as a new change, which can be reverted too. It is the director's act: a turn may read the history, never revert.
+- **What stays.** A take, what was spent, a review report, a job that was run, and the prompt version or picture a take was made with say so in place of the button. A revert is held to the same rules as the commands: one that would leave what a command refuses, or undo something decided again since, is refused and names what is in the way.
+- **What does not come back** is said before the press: a picture or voice file that is gone, a voice run and its cost.
+- **Where it shows.** A scene's move is in both films' lists; a flag is in the list of the thing it is about.
+- **Files.** A revert changes the ledger, never a file. A version it takes away keeps its file, and its number is not used again, also when its job or scene is made again.
+- **Not in it:** a text file edited in place by a turn, and what the take log holds (caps, a test take's judgement). Changes made before 2026-12-22 are listed on the world without who made them, and cannot be reverted.
+
 ## Runs
 
 Four kinds, each started only by the director on the desk: a paid Seedance take, a local H3 render or chain, a Gemini review of a picture or video, spoken lines through ElevenLabs.
@@ -71,7 +82,7 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 
 - Each message is one unattended Claude Code run on this PC's login, resumed by session id. Four ways to ask: Ask changes nothing; Review reports facts against the plan and rules; Revise makes a pending version or a proposed change; Do may take the free steps. A turn is told the world, the film and the step it was opened on.
 - **A turn cannot run a command.** It has no shell, no web fetch and no connector. It can read its own project folder and the film documentation folders, edit the project's text files (idea, script, scene texts, prompts, notes), and call three fixed tools: the ledger command, the learnings inbox, the beats check. It cannot read the rest of the workspace, so key files are out of reach whatever they are called.
-- **The director's acts are refused to a turn** by the tools themselves and again by the server while a turn runs: a verdict, a gate, a job's grade or a waiver, a cap, a ruling, locking or unlocking, changing or removing a locked thing, closing a flag or a learning, and every run. A note a turn leaves when it works ahead is recorded as Claude's.
+- **The director's acts are refused to a turn** by the tools themselves and again by the server while a turn runs: a verdict, a gate, a job's grade or a waiver, a cap, a ruling, locking or unlocking, changing or removing a locked thing, closing a flag or a learning, a revert, and every run. A note a turn leaves when it works ahead is recorded as Claude's.
 - A turn hands a run over with a button ("Check local render: j1"); the press and everything after it are the director's.
 - A change a turn makes appears as a card (before, after) and the screen follows it. A learning a turn proposes waits for the director.
 - The desk pastes the house rules and the film pipeline's entry pages into every turn, since a turn cannot reach them itself.
@@ -92,7 +103,7 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 - Server: `scripts/film_production/desk/server.py`, stdlib only. Reads import `fp`, `takes`, `beats_check`; every write is a subprocess call. A read for one film takes `?film=<id>`. How a turn is launched and what it may touch is `claude_command`; the turn's tools are `scripts/film_production/desk/fp_mcp.py`. Change either only with its tests, the probe and an adversarial review.
 - Runs: `scripts/film_production/desk/runs.py`, the only code that starts a tool with `--go`. Same rule.
 - Health: `scripts/film_production/desk/tool_health.py`. A new tool gets a row there; the paid routes' key names and addresses are copied from the runner and a test holds them together.
-- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`); `forms.js` holds every form; `runs.js` the run section; `claude.js` the conversation. The page never decides whether a job can run or by which route: the server says.
+- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`); `forms.js` holds every form; `activity.js` the Activity dialog; `runs.js` the run section; `claude.js` the conversation. The page never decides whether a job can run or by which route: the server says.
 - A new ledger field: the command in `fp.py`, the field operation in the server, the form, then the forms audit.
 - After a change: run the tests, then use the page that changed on the scratch desk.
 

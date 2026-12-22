@@ -74,6 +74,11 @@ GET  /api/projects/<p>/story        {story: {versions, current, text}, script: {
 GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_error, written: {exists, stale}, prompt,
                                     refs, takes, sends (fp.send_facts: what a start would send; null when unreadable)}
 GET  /api/projects/<p>/affected     {film, affected (fp affected [--film]), flags (the world's), by_item: {key: {affected, flags}}}
+GET  /api/projects/<p>/activity?item=KEY[&before=N]  {item, changes: [{n, at, by, events, fields: [{field, before,
+                                    after}], elsewhere, reverted_by, stays}], older, next}: fp.history, newest first;
+                                    stays: why it is never reverted; older: entries logged before changes were kept
+GET  /api/projects/<p>/activity/preview?n=N  {n, refused: [sentences] | null, seen, fields: now -> put back}; the press is
+                                    the field op change.revert {n, seen}
 GET  /api/projects/<p>/reviews?key= {reports: [{id, by, model, date, path, stale, verified, file}]}
 GET  /api/platform                  {inbox (learnings.py list), capabilities (pipelines/film-platform/capabilities.md)}
 POST /api/platform/rule             {id, ruling: accept|decline, words} -> learnings.py rule (Sec-Fetch-Site: same-origin)
@@ -843,6 +848,13 @@ def hide_provider_reply(rec):
     return rec
 
 
+def hide_replies(x):
+    """A copy of any value of the ledger with every provider reply inside it hidden (hide_provider_reply)."""
+    if isinstance(x, dict):
+        return hide_provider_reply({k: hide_replies(v) for k, v in x.items()})
+    return [hide_replies(v) for v in x] if isinstance(x, list) else x
+
+
 def rule_path(base: Path, glob: str) -> str:
     """A permission rule's absolute path pattern: `//` then the path in POSIX form, a Windows drive as its lowercase
     letter (C:\\Users\\x -> //c/Users/x), then the glob."""
@@ -863,6 +875,7 @@ MAX_VALUE = 300          # a before or after value in a change, as short text
 MAX_CHANGES = 50         # changes kept per project, in memory, for a ramifications turn
 MAX_VERSION_TEXT = 200_000
 MAX_LIST = 100
+MAX_ACTIVITY = 40        # changes in one answer of an item's history
 AFFECTED_TTL = 30.0      # seconds a read route reuses `fp affected` at the same rev (it hashes every registered file)
 SNAP_NOISE = {"sha1", "bytes", "date", "files", "notes", "of_sha1"}
 TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")
@@ -928,6 +941,15 @@ def short_value(x) -> str:
     return cap_value(str(x))
 
 
+def change_value(x) -> str:
+    """A side of a change as short text: a whole entry as its fields by name (its id is in the change's place)."""
+    if not isinstance(x, dict):
+        return short_value(x)
+    said = ((CHANGE_WORDS.get(k, k.replace("_", " ")), change_value(v)) for k, v in x.items() if k not in SNAP_NOISE
+            and k not in ("id", "v", "n", "text_sha1", "status", "created") and v is not False)
+    return cap_value(", ".join(f"{word} {value}".strip() for word, value in said if value))
+
+
 def background_value(owner: dict) -> str:
     """The world's or a film's background as a change's short value: its length, a mark of the whole text when the
     value is cut (so an edit past the cut still reads as a change), then its start."""
@@ -949,6 +971,23 @@ def flatten(value, prefix: str, out: dict, skip=()) -> None:
             flatten(x, f"{prefix}.{k}" if prefix else str(k), out)
     else:
         out[prefix] = short_value(value)
+
+
+CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "take", "films": "film", "lines": "line",
+                "locks": "lock", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
+                "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
+                "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "refs": "references",
+                "(order)": "order"}
+
+
+def change_label(path: list, depth: int = 0) -> str:
+    """A change's place in words, without the part the page already names: 'job j1 length', 'v2 verdict'."""
+    words = []
+    for i, k in enumerate(path):
+        named = i > 0 and (path[i - 1] in ("scenes", "shots", "jobs", "takes", "films", "lines", "audio", "locks", "library",
+                                           "learnings", "flags", "reports", "versions", "cast", "locations"))
+        words.append(k if named and k != "(order)" else CHANGE_WORDS.get(k, k.replace("_", " ")))
+    return " ".join(w for w in words[depth:] if w) or "the whole entry"
 
 
 def check_arg(a, raw):
@@ -1156,6 +1195,13 @@ def _job_op(*tail, args=(), item=_job_key) -> Op:
     return Op(("job", P, "{scene}", *tail), (JOB_SCENE, JOB_ID, *args), item)
 
 
+def _changed_item(v, b, a):
+    """The innermost item a change touched (its first field's), for the snapshot a revert is shown by."""
+    s = next((s for s in fp.history(b.data) if s["n"] == int(v["n"]) and s["changes"]), None)
+    keys = [k for k, _ in fp.changes.items_of(s["changes"][0]["path"])] if s else []
+    return next((k for k in reversed(keys) if not k.startswith(("timeline:", "lock:"))), "project")
+
+
 def _world(v, b, a):
     return "project"  # films and locks belong to the world: its thread, its snapshot
 
@@ -1185,6 +1231,7 @@ DIRECTOR_OPS = {
     "job.grade": lambda v, d: True,  # either direction: a draft runs on the paid route and loses the final's waiver
     "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
     "gate.finish": lambda v, d: True,  # every gate write is the director's (fp's panel refusal says the same)
+    "change.revert": lambda v, d: True,  # it can put back a verdict, a lock or a grade
     "learn.set": lambda v, d: v.get("state") is not None,
     "flag.set": lambda v, d: v.get("state") in ("addressed", "ignored"),
     **{f"{k}.state": _locking(k, key) for k, key in (("cast", "name"), ("location", "name"), ("ref", "id"),
@@ -1272,6 +1319,9 @@ FIELD_OPS = {
     "job.segment.clear": _job_op("segment", "{id}", "clear"),
     "gate.finish": Op((), (FILM_ARG, Arg("state", "choice", required=True, choices=("pass", "fail", "pending")),
                            Arg("evidence", "file")), lambda v, b, a: f"film:{v['fid']}", run="gate_finish"),
+    "change.revert": Op(("revert", P, "{n}"), (Arg("n", "int", required=True, lo=1, hi=10 ** 9),
+                                               Arg("seen", "int", "--seen", required=True, lo=1, hi=10 ** 9)),
+                        _changed_item),
     "text.new": Op((), (Arg("scope", "key", required=True, limit=120),
                         Arg("kind", "choice", required=True, choices=TEXT_KINDS),
                         Arg("text", "body", required=True, limit=MAX_VERSION_TEXT), _text("note", "--note"),
@@ -1486,9 +1536,10 @@ class App:
             raise HttpError(404, "no such world")
         return d
 
-    def load(self, name: str) -> tuple[fp.Ledger, Path]:
+    def load(self, name: str, hide: bool = True) -> tuple[fp.Ledger, Path]:
         """The ledger and the resolved project folder. The ledger's ref is the bare name, so the commands it words
-        read `fp review <name> ...`."""
+        read `fp review <name> ...`. hide=False: as it is on disk, for a comparison with what was logged; nothing of it
+        is answered without hide_replies."""
         d = self.proj_dir(name)
         L = fp.Ledger(str(d))
         try:
@@ -1496,7 +1547,7 @@ class App:
         except (fp.LedgerError, fp.UserError) as exc:
             raise HttpError(409, self.scrub(str(exc), name))
         L.ref = name
-        for sc in L.data.get("scenes") or []:  # every read the page gets is built from this copy
+        for sc in (L.data.get("scenes") or []) if hide else []:  # every read the page gets is built from this copy
             for jb in sc.get("jobs") or []:
                 for t in jb.get("takes") or []:
                     hide_provider_reply(t)
@@ -1590,7 +1641,7 @@ class App:
         cmd = [sys.executable, str(FP_DIR / script), *args]
         try:
             r = subprocess.run(cmd, capture_output=True, timeout=120, cwd=str(ROOT), stdin=subprocess.DEVNULL,
-                               env={**os.environ, "PYTHONIOENCODING": "utf-8",
+                               env={**os.environ, "PYTHONIOENCODING": "utf-8", fp.PRESS_MARK: "1",
                                     platform_learnings.ENV_FILE: str(self.platform_inbox)})
         except (OSError, subprocess.SubprocessError):
             log.exception("could not run %s", script)
@@ -2753,7 +2804,7 @@ class App:
             sl = fp.slot(kind_type, obj, kind)  # `project story|script`: the only film's, else refused with the list
         except fp.UserError as exc:
             raise bad(self.scrub(str(exc).splitlines()[0], name))
-        n = max((fp.vnum(x.get("v", "")) for x in sl["versions"]), default=0) + 1
+        n = fp.next_vnum(sl)
         rel = text_path(kind, owner, n, kind_type == "film")
         dest = resolve_inside(base, rel)
         if dest is None:
@@ -2796,6 +2847,67 @@ class App:
             return ""
         text, _ = self.read_project_text(base, entry.get("path"))
         return f"{entry.get('v')} ({len(text)} characters)" if text is not None else str(entry.get("v"))
+
+    # ---- the history of changes
+    def change_rows(self, name: str, found: list[dict], depths: list | None = None) -> list[dict]:
+        """Changes as {field, before, after} in short words; depths: how much of each path the page already names (None:
+        a change elsewhere, left out)."""
+        rows = []
+        for c, depth in zip(found, depths or [0] * len(found)):
+            if depth is None:
+                continue
+            # a field is hidden by its own name, an entry by what is in it
+            before, after = (hide_replies({c["path"][-1]: c.get(k)})[c["path"][-1]] for k in ("before", "after"))
+            b, a = change_value(before), change_value(after)
+            if b == a and isinstance(before, str) and isinstance(after, str):  # they differ past the cut: show from there
+                i = max(next((i for i, (x, y) in enumerate(zip(before, after)) if x != y),
+                             min(len(before), len(after))) - 40, 0)
+                b, a = cap_value("..." + before[i:]), cap_value("..." + after[i:])
+            rows.append({"field": change_label(c["path"], depth), "before": self.scrub(b, name),
+                         "after": self.scrub(a, name)})
+        return rows
+
+    def activity(self, name: str, item, before) -> dict:
+        """An item's changes, newest first, MAX_ACTIVITY at a time (before: the number the last answer ended on)."""
+        L, _ = self.load(name)
+        if not isinstance(item, str) or not item or len(item) > MAX_KEY:
+            raise bad("item must be an item key")
+        if before is not None and not re.fullmatch(r"\d{1,9}", before):
+            raise bad("before must be a change's number")
+        try:
+            found = fp.history(L.data, item)
+        except fp.UserError as exc:
+            raise bad(self.scrub(str(exc).splitlines()[0], name))
+        older = sum(1 for s in found if s["n"] is None)
+        kept = [s for s in found if s["n"] is not None and (before is None or s["n"] < int(before))]
+        out = []
+        used = fp.run_used(L)
+        for s in kept[:MAX_ACTIVITY]:
+            why = fp.on_record(L, s, used)
+            out.append({"n": s["n"], "at": s["date"], "by": s["by"], "events": [self.scrub(e, name) for e in s["events"]],
+                        "fields": self.change_rows(name, s["changes"], s["depth"]),
+                        "elsewhere": sum(1 for d in s["depth"] if d is None),
+                        "reverted_by": s["reverted_by"], "stays": why})
+        if len(kept) <= MAX_ACTIVITY:  # the end of the list: what was logged before changes were kept
+            out += [{"n": None, "at": s["date"], "by": None, "events": [self.scrub(e, name) for e in s["events"]],
+                     "fields": [], "elsewhere": 0, "reverted_by": None, "stays": None}
+                    for s in found if s["n"] is None][:MAX_ACTIVITY]
+        return {"item": item, "changes": out, "older": older,
+                "next": kept[MAX_ACTIVITY - 1]["n"] if len(kept) > MAX_ACTIVITY else None}
+
+    def revert_preview(self, name: str, n) -> dict:
+        """What a revert would put back, as {fields: now -> then} over the whole change, with notices of what it does
+        not bring back, or the sentence it is refused with; seen goes with the press, which is refused when the world changed in between. Writes nothing."""
+        L, _ = self.load(name, hide=False)
+        if not isinstance(n, str) or not re.fullmatch(r"\d{1,9}", n):
+            raise bad("n must be a change's number")
+        try:
+            data, _, notices = fp.revert_plan(L, int(n))
+        except (fp.UserError, fp.LedgerError) as exc:
+            return {"n": int(n), "refused": [self.scrub(r, name) for r in str(exc).splitlines() if r.strip()]}
+        return {"n": int(n), "refused": None, "seen": len(L.data["log"]),
+                "notices": [self.scrub(x, name) for x in notices],
+                "fields": self.change_rows(name, fp.changes.diff(L.data, data))}
 
     @staticmethod
     def package_text(base: Path, jid: str) -> str:
@@ -4713,7 +4825,9 @@ def make_handler(app: App):
                      "assets": lambda: app.assets(name, film),
                      "job": lambda: app.job_view(name, (q.get("id") or [""])[0]),
                      "affected": lambda: app.affected_view(name, film),
-                     "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0])}
+                     "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
+                     "activity": lambda: app.activity(name, (q.get("item") or [""])[0], (q.get("before") or [None])[0]),
+                     "activity/preview": lambda: app.revert_preview(name, (q.get("n") or [""])[0])}
             if sub in reads:
                 return self._json(200, reads[sub]())
             raise HttpError(404, "no such endpoint")

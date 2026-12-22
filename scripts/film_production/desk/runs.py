@@ -1102,6 +1102,7 @@ class RunManager:
         env = {k: v for k, v in os.environ.items() if k.upper() not in (PANEL, "FILM_DESK_REVIEW")}
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
+        env[fp.PRESS_MARK] = "1"  # what a run registers in the ledger is the director's: he pressed it
         return env
 
     @staticmethod

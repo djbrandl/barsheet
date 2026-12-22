@@ -10,6 +10,7 @@ Exit codes: 0 ok, 1 user error, 2 ledger missing or corrupt. Stdlib only; no GPU
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import importlib.util
 import json
@@ -204,6 +205,18 @@ def facts(path: Path) -> tuple[str, int, int | None]:
     return h.hexdigest(), total, len(files)
 
 
+PANEL_MARK = "FILM_DESK_PANEL"  # set by the desk on its Claude turns; the desk's own routes call fp without it
+PRESS_MARK = "FILM_DESK_PRESS"  # set by the desk on what the director presses, his runs included
+
+
+def actor() -> str:
+    """Who this command is for, claude or director: a desk turn is Claude's, a press on the desk the director's. At a
+    terminal, a command a Claude Code session types is Claude's (it marks its shells with CLAUDECODE)."""
+    if PANEL_MARK in os.environ:
+        return "claude"
+    return "claude" if "CLAUDECODE" in os.environ and PRESS_MARK not in os.environ else "director"
+
+
 # --------------------------------------------------------------------------- the cross-process lock
 LOCK_WAIT_S = 30.0
 LEDGER_BUSY = "the ledger is in use by another command; try again"
@@ -303,6 +316,7 @@ class Ledger:
         self.path = self.dir / LEDGER
         self.data: dict = {}
         self.migrated: list[str] = []
+        self.text: str | None = None  # the file as it was read: what a save is compared with
 
     @property
     def cli(self) -> str:
@@ -313,7 +327,8 @@ class Ledger:
         if not self.path.is_file():
             raise LedgerError(f"no ledger at {posix(self.path)}; run fp init")
         try:
-            data = json.loads(_retry(lambda: self.path.read_text(encoding="utf-8"), 3.0))
+            self.text = _retry(lambda: self.path.read_text(encoding="utf-8"), 3.0)
+            data = json.loads(self.text)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             raise LedgerError(f"ledger corrupt: {posix(self.path)}: {e}")
         check_shape(data, self.path)
@@ -323,20 +338,40 @@ class Ledger:
         self.data = data
         return self
 
-    def save(self, *events: str) -> None:
+    def save(self, *events: str, reverts: int | None = None) -> None:
+        """Write the ledger with its events. The events of one save share its number n and who made it; the first one
+        holds what the save changed (changes.py), which is what fp history shows and fp revert undoes."""
         if os.path.normcase(str((self.dir / (LEDGER + ".lock")).resolve())) not in HELD:
             # a read runs without the lock (main: READS), so a write that reached here unlocked is a bug in fp itself
             raise UserError(f"internal: a save of {posix(self.path)} without the ledger lock; nothing written")
         stamp = now()
         self.data["updated"] = stamp
-        for e in [*self.migrated, *events]:
-            self.data["log"].append({"date": stamp, "event": e})
+        log = self.data["log"]
+        log += [{"date": stamp, "event": e} for e in self.migrated]
         self.migrated = []
         derive_status(self.data)
+        entries = [{"date": stamp, "event": e, "n": len(log) + 1, "by": actor()} for e in events]
+        was = self._as_read() if self.text is not None else None
+        keep_numbers(self.data, was)
+        changed = changes.diff(was, self.data) if entries and was is not None else []
+        if changed:
+            entries[0]["changes"] = copy.deepcopy(changed)  # what was there then, never the entries as they live on
+        if entries and reverts is not None:
+            entries[0]["reverts"] = reverts
+        log += entries
         self.dir.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(LEDGER + ".tmp")
-        tmp.write_text(json.dumps(self.data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        text = json.dumps(self.data, indent=2, ensure_ascii=False) + "\n"
+        tmp.write_text(text, encoding="utf-8")
         _retry(lambda: os.replace(tmp, self.path), 10.0)  # written beside, then swapped whole
+        self.text = text
+
+    def _as_read(self) -> dict:
+        """The ledger as this command read it, in today's schema: a migration is not one of the save's changes."""
+        data = json.loads(self.text)
+        check_shape(data, self.path)
+        migrate(data)
+        return data
 
 
 def check_shape(data, path: Path) -> None:
@@ -720,11 +755,63 @@ def get_version(sl: dict, v: str) -> dict:
     raise UserError(f"no version {v} (have: {', '.join(x['v'] for x in sl['versions']) or 'none'})")
 
 
+def next_vnum(sl: dict) -> int:
+    """The next version's number: the highest ever used + 1, so a removed version's number is never given again."""
+    return max([vnum(x.get("v", "")) for x in sl["versions"]] + [sl.get("removed_max", 0)]) + 1
+
+
+def slots_of(data):
+    """(key, slot) of every slot of versions in a ledger: song, film:f01/story, s01/plan, sh010/board, j1/prompt."""
+    for kind, sl in (data.get("artifacts") or {}).items():
+        yield kind, sl
+    for f in data.get("films") or []:
+        for kind, sl in (f.get("artifacts") or {}).items():
+            yield f"{FILM_SCOPE}{f['id']}/{kind}", sl
+    for sc in data["scenes"]:
+        if sc.get("plan"):
+            yield f"{sc['id']}/plan", sc["plan"]
+        for x in (sc, *sc["shots"]):
+            for kind, sl in (x.get("artifacts") or {}).items():
+                yield f"{x['id']}/{kind}", sl
+        for jb in sc["jobs"]:
+            if jb.get("prompt"):
+                yield f"{jb['id']}/prompt", jb["prompt"]
+
+
+def keep_numbers(data, was=None) -> None:
+    """A number is never given again, also once the scene, shot or job that held it is gone and its id is used again:
+    the highest number of what is gone since `was` is kept in the ledger's own removed_max, and a slot, a scene's
+    sounds and its lines start after what is kept there."""
+    kept = dict(data.get("removed_max") or {})
+    if was is not None:
+        have = {key for key, _ in slots_of(data)}
+        gone = [(key, next_vnum({"versions": [], **sl}) - 1) for key, sl in slots_of(was) if key not in have]
+        scenes = {sc["id"] for sc in data["scenes"]}
+        gone += [(f"{sc['id']}/{seq}", sc.get(seq) or 0) for sc in was["scenes"] if sc["id"] not in scenes
+                 for seq in ("audio_seq", "lines_seq")]
+        for key, n in gone:
+            if n > kept.get(key, 0):
+                kept[key] = n
+    if not kept:
+        return
+    data["removed_max"] = kept
+    for key, sl in slots_of(data):
+        if kept.get(key, 0) > sl.get("removed_max", 0):
+            sl["removed_max"] = kept[key]
+    for sc in data["scenes"]:
+        for seq in ("audio_seq", "lines_seq"):
+            if kept.get(f"{sc['id']}/{seq}", 0) > (sc.get(seq) or 0):
+                sc[seq] = kept[f"{sc['id']}/{seq}"]
+
+
 def new_version(L: Ledger, sl: dict, f: Path, note=None, parent=None, v=None, date=None) -> dict:
     """Register a file as the next version (or an explicit one); the highest version becomes current."""
-    v = v or f"v{max((vnum(x['v']) for x in sl['versions']), default=0) + 1}"
+    v = v or f"v{next_vnum(sl)}"
     if any(x.get("v") == v for x in sl["versions"]):
         raise UserError(f"{v} is already registered")
+    if vnum(v) <= sl.get("removed_max", 0):
+        raise refusal(f"{v} is not given again: versions up to v{sl['removed_max']} were removed here. "
+                      f"The next version is v{next_vnum(sl)}.")
     if parent:
         parent = norm_v(parent)
         get_version(sl, parent)
@@ -1693,6 +1780,8 @@ def sibling(name: str):
     return mod
 
 
+changes = sibling("changes")
+
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
 
@@ -1818,7 +1907,12 @@ def project_fields(title, aspect, fps, length, bpm, meter, video, platform, stil
     return {"title": title, "route": route,
             "format": {"aspect": aspect, "fps": num(fps), "target_length_s": num(length) if length is not None else None,
                        "bpm": num(bpm) if bpm is not None else None, "meter": meter,
-                       "bar_s": num(round(int(m.group(1)) * 60 / bpm, 4)) if bpm else None}}
+                       "bar_s": bar_seconds(bpm, meter)}}
+
+
+def bar_seconds(bpm, meter) -> float | None:
+    """The length of a bar: the metre's beats at the tempo; None without a tempo."""
+    return num(round(int(str(meter).split("/")[0]) * 60 / bpm, 4)) if bpm else None
 
 
 def cmd_init(a):
@@ -1905,7 +1999,7 @@ def cmd_project(a):
         raise UserError("Nothing to change: name at least one field of the project.\n"
                         "fp project <p> set [--title T] [--aspect W:H] [--fps N] [--length S] [--bpm N] [--meter B/U] "
                         "[--video V] [--platform P] [--stills S] [--previs P] [--background T | --background-file F]")
-    by = "claude" if PANEL_MARK in os.environ else "director"
+    by = actor()
     # the background is counted, never quoted, in the log and the printed line
     said = ", ".join(f"background ({len(v1)} characters)" if k == "background" else f"{k} {v0} -> {v1}" for k, v0, v1 in changed)
     if changed:
@@ -1957,8 +2051,18 @@ def entry_fields(e: dict) -> str:
     return ", ".join(f"{k} {v}" for k, v in e.items() if v not in (None, "") and k not in ("state", "state_log"))
 
 
-def locked_refusal(name: str) -> UserError:
-    return refusal(f"{name} is locked. Unlock it first.")
+# what being locked holds: these fields of the entry and its removal (None: every field)
+LOCK_HOLDS = {"cast": ("sheet", "voice"), "location": ("plate",), "library": ("path", "sha1", "bytes", "wanted"),
+              "lock": None}
+
+
+def check_unlocked(kind: str, name: str, entry: dict | None, fields=None) -> None:
+    """A locked thing is unlocked before what it holds changes, or before it goes (fields None)."""
+    if state_of(entry) != "locked":
+        return
+    if fields is None or LOCK_HOLDS[kind] is None or set(fields) & set(LOCK_HOLDS[kind]):
+        name = {"library": f"Library {name}", "lock": f"Lock {name}"}.get(kind, name)
+        raise refusal(f"{name} is locked. Unlock it first.")
 
 
 def set_state(entry: dict, what: str, value: str | None, evidence: str | None, note: str | None) -> str:
@@ -1972,7 +2076,7 @@ def set_state(entry: dict, what: str, value: str | None, evidence: str | None, n
                       "--evidence E")
     was = state_of(entry)
     entry["state"] = value
-    entry.setdefault("state_log", []).append({"state": value, "by": "claude" if PANEL_MARK in os.environ else "director",
+    entry.setdefault("state_log", []).append({"state": value, "by": actor(),
                                               "date": now(), "evidence": evidence,
                                               "note": free_text(note or "", "the note", ABOUT_MAX)})
     return f"{what} state {value} (was {was})" + (f": {evidence}" if evidence else "")
@@ -2009,6 +2113,18 @@ def bible_users(data, field: str, name: str) -> list[str]:
     return hits
 
 
+def check_unnamed(data, what: str, name: str) -> None:
+    """A cast member (what: cast) or a place (what: location) goes only when nothing names it."""
+    users = bible_users(data, what, name)
+    if users:
+        raise UserError(f"{what} {name} is named by {', '.join(users)}; change those first")
+
+
+def check_plate(name: str, entry: dict, how: str | None = None) -> None:
+    if not entry.get("plate"):
+        raise refusal(f"Location {name} needs its plate picture.", how)
+
+
 def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys: tuple):
     """add | set | remove of one cast or location entry. add upserts; set changes an existing entry only; a flag
     given as "" clears that field; remove refuses while a shot or a library entry names the entry."""
@@ -2027,13 +2143,10 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
     if a.value is not None or a.evidence is not None or a.note is not None:
         raise refusal("A state, evidence and note go with a state change.",
                       f"fp {what} {L.cli} state {a.name} {'|'.join(ASSET_STATES)} [--evidence E] [--note T]")
-    if a.name in entries and state_of(entries[a.name]) == "locked" and (
-            a.op == "remove" or any(getattr(a, k) is not None for k in path_keys)):
-        raise locked_refusal(a.name)
+    check_unlocked(what, a.name, entries.get(a.name),
+                   None if a.op == "remove" else [k for k in path_keys if getattr(a, k) is not None])
     if a.op == "remove":
-        users = bible_users(L.data, "cast" if what == "cast" else "location", a.name)
-        if users:
-            raise UserError(f"{what} {a.name} is named by {', '.join(users)}; change those first")
+        check_unnamed(L.data, what, a.name)
         del entries[a.name]
         L.save(f"{what} {a.name} removed")
         print(f"{what} {a.name} removed")
@@ -2059,8 +2172,8 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
     if a.op == "set" and not changed:
         raise refusal(f"Nothing to change: give {what} {a.name} at least one new value.",
                       "fields: " + ", ".join(f"--{k.replace('_', '-')}" for k in (*path_keys, *text_keys, "about")))
-    if what == "location" and not entry.get("plate"):
-        raise refusal(f"Location {a.name} needs its plate picture.", f"fp location {L.cli} {a.op} {a.name} --plate P")
+    if what == "location":
+        check_plate(a.name, entry, f"fp location {L.cli} {a.op} {a.name} --plate P")
     entries[a.name] = entry
     L.save(f"{what} {a.name} " + ("updated" if existed else "added"))
     print(f"{what} {a.name} [{state_of(entry)}]: " + (entry_fields(entry) or "(no fields)"))
@@ -2133,13 +2246,18 @@ def cmd_scene(a):
     print(f"scene {a.sid} updated")
 
 
+def check_quick(L: Ledger, sc: dict) -> None:
+    """The quick track holds only a scene whose current plan fits its limits."""
+    plan = current(slot("scene", sc, "plan"))
+    reasons = quick_problems(L, plan) if plan else []
+    if reasons:
+        raise UserError(f"scene {sc['id']} cannot go quick on plan {plan['v']}: " + "; ".join(reasons))
+
+
 def set_track(L: Ledger, sc: dict, value: str) -> str:
     """The director's track switch; quick is held to the current plan's limits. Returns the log event."""
-    plan = current(slot("scene", sc, "plan"))
-    if value == "quick" and plan:
-        reasons = quick_problems(L, plan)
-        if reasons:
-            raise UserError(f"scene {sc['id']} cannot go quick on plan {plan['v']}: " + "; ".join(reasons))
+    if value == "quick":
+        check_quick(L, sc)
     was = sc.get("track")
     sc["track"] = value
     sc["track_by"] = "director"  # approving a plan keeps it unless the plan contradicts it (track_on_approval)
@@ -2206,10 +2324,7 @@ def _remove_scene(L: Ledger, sc: dict):
     held += [f"{len(sc[k])} {k}" for k in ("shots", "jobs") if sc[k]]
     held += ["sound"] if sc.get("audio") else []
     held += [f"{len(sc['lines'])} spoken line(s)"] if sc.get("lines") else []
-    keys = (f"scene:{sc['id']}", f"timeline:{sc['id']}")
-    flagged = [x["id"] for x in L.data.get("flags") or []
-               if x.get("item") in keys or str(x.get("item")).startswith((f"rung:{sc['id']}/", f"line:{sc['id']}/",
-                                                                         f"audio:{sc['id']}/"))]
+    flagged = [x["id"] for x in L.data.get("flags") or [] if item_scene(x.get("item")) == sc["id"]]
     held += [f"flag(s) {', '.join(flagged)}"] if flagged else []
     users = [f"library {x['id']}" for x in library_of(L.data) if sc["id"] in (x.get("scenes") or [])]
     if held or users:
@@ -2261,6 +2376,17 @@ def quick_problems(L: Ledger, entry: dict) -> list[str]:
     if len(places) > 1:
         reasons.append(f"it names {len(places)} locations ({', '.join(places)}; quick allows one)")
     return reasons
+
+
+def check_plan_approval(L: Ledger, sid: str, entry: dict) -> None:
+    """The plan gate's audit: an approved plan passes beats_check, and one that says quick fits the quick limits."""
+    _, _, problems = plan_check(L, entry)
+    if problems:
+        raise UserError(f"{sid} plan {entry['v']} fails beats_check; not approved\n"
+                        + "\n".join(f"FAIL {x}" for x in problems))
+    reasons = quick_problems(L, entry) if entry.get("track") == "quick" else []
+    if reasons:
+        raise UserError(f"{sid} plan {entry['v']} says Track: quick but " + "; ".join(reasons))
 
 
 def previs_inputs(L: Ledger, kind: str, f: Path) -> dict | None:
@@ -2393,6 +2519,7 @@ def cmd_shots(a):
         if shot is None:
             shot = new_shot(sid)
             sc["shots"].append(shot)
+            keep_numbers(L.data)  # its board is registered in this same save
             created += 1
         else:
             updated += 1
@@ -2478,15 +2605,8 @@ def cmd_review(a):
     if a.t is not None and not a.note:
         raise UserError("--t anchors a --note; give the note too")
     verdict = "approved" if a.verdict == "approve" else "rejected"
-    if verdict == "approved" and kind_type == "scene" and a.kind == "plan":  # the plan gate's audit is beats_check
-        _, _, problems = plan_check(L, entry)
-        if problems:
-            raise UserError(f"{oid(obj)} plan {entry['v']} fails beats_check; not approved\n"
-                            + "\n".join(f"FAIL {x}" for x in problems))
-        if entry.get("track") == "quick":
-            reasons = quick_problems(L, entry)
-            if reasons:
-                raise UserError(f"{oid(obj)} plan {entry['v']} says Track: quick but " + "; ".join(reasons))
+    if verdict == "approved" and kind_type == "scene" and a.kind == "plan":
+        check_plan_approval(L, oid(obj), entry)
     sup = decide(sl["versions"], entry, verdict)
     if verdict == "approved":
         sl["current"] = entry["v"]
@@ -2650,6 +2770,12 @@ def find_line(sc: dict, lid: str) -> dict:
     return line
 
 
+def check_speaker(data, name: str, how: str | None = None) -> None:
+    if name != NARRATOR and name not in (data["bible"].get("cast") or {}):
+        raise refusal(f"The speaker {name or '(nothing)'} is neither a cast member nor the {NARRATOR}; add them to the "
+                      f"cast first.", how)
+
+
 def line_voice(data, line: dict) -> str | None:
     """The voice a line is spoken with: its own override, else its speaker's cast voice (the narrator has none)."""
     if line.get("voice_id"):
@@ -2705,9 +2831,7 @@ def cmd_line(a):
 
     def who(value):
         name = value.strip()
-        if name != NARRATOR and name not in (data["bible"].get("cast") or {}):
-            raise refusal(f"The speaker {name or '(nothing)'} is neither a cast member nor the {NARRATOR}; add them to the "
-                          f"cast first.", f"fp cast {L.cli} add NAME")
+        check_speaker(data, name, f"fp cast {L.cli} add NAME")
         return name
 
     def apply(ln):
@@ -2825,17 +2949,39 @@ JOB_SET_FLAGS = ("shots", "duration", "target", "route", "video", "images", "aud
                  "continuity", "context_from", "frames_per_segment", "steps")
 
 
-def job_shots(sc: dict, value: str, grade: str) -> list[str]:
-    """--shots as typed: shots of the scene; empty only on a draft."""
-    shots = name_list(value)
+def check_covers(jid: str, shots: list[str], grade: str, how: str | None = None) -> None:
+    if not shots and grade == "final":
+        raise refusal(f"Job {jid} names no shots; a final job must name the shots it covers.", how)
+
+
+def check_job_shots(sc: dict, jid: str, shots: list[str], grade: str) -> None:
+    """A job names shots of its scene."""
     known = {sh["id"] for sh in sc["shots"]}
     unknown = [s for s in shots if s not in known]
     if unknown:
         raise UserError(f"Scene {sc['id']} has no shot {', '.join(unknown)}.")
-    if not shots and grade == "final":
-        raise UserError("The job names no shots; a final job must name the shots it covers (only a draft may have "
-                        "none).")
+    check_covers(jid, shots, grade, "only a draft may have none")
+
+
+def job_shots(sc: dict, jid: str, value: str, grade: str) -> list[str]:
+    """--shots as typed."""
+    shots = name_list(value)
+    check_job_shots(sc, jid, shots, grade)
     return shots
+
+
+def check_clip_change(job: dict, how: str | None = None) -> None:
+    """What was written or made for one guide clip never goes with another: a new clip is a new job."""
+    if (job.get("prompt") or {}).get("versions") or job["takes"]:
+        raise refusal(f"Job {job['id']} already has a prompt or takes made for "
+                      f"{(job.get('clip') or {}).get('path') or 'its old guide video'}; a new clip is a new job, and "
+                      f"the old job stays as history.", how)
+
+
+def check_h3(job: dict, how: str | None = None) -> None:
+    if job.get("target") != "h3":
+        raise refusal(f"Job {job['id']} targets {job.get('target') or 'nothing'}; the H3 settings apply only to a "
+                      f"job that targets H3.", how)
 
 
 def default_route(target: str) -> str:
@@ -2875,10 +3021,9 @@ def _add_job(L: Ledger, a, sc: dict):
                       f"fp job {L.cli} {sc['id']} grade {a.jid} {a.grade}")
     grade = a.grade or (job_grade(job) if job else "draft")
     target = a.target or (job or {}).get("target") or route_target(a.route) or "seedance"
-    shots = job_shots(sc, a.shots, grade) if a.shots is not None else (job or {}).get("shots") or []
-    if job is None and grade == "final" and not shots:
-        raise UserError(f"Job {a.jid} names no shots; a final job must name the shots it covers (only a draft may "
-                        f"have none).\nfp job {L.cli} {sc['id']} add {a.jid} --shots a,b ...")
+    shots = job_shots(sc, a.jid, a.shots, grade) if a.shots is not None else (job or {}).get("shots") or []
+    if job is None:
+        check_covers(a.jid, shots, grade, f"fp job {L.cli} {sc['id']} add {a.jid} --shots a,b ... (only a draft may have none)")
     if a.duration is None and job is None:
         raise refusal(f"A new job needs its length in seconds.", f"fp job {L.cli} {sc['id']} add {a.jid} --duration S")
     if a.duration is not None and a.duration <= 0:
@@ -2907,11 +3052,8 @@ def _add_job(L: Ledger, a, sc: dict):
                   file=sys.stderr)
     elif a.blockout:
         raise refusal("A blockout version names where a guide clip was cut from; give the clip too.")
-    if (clip and job is not None and (job.get("clip") or {}).get("sha1") != clip["sha1"]
-            and (slot("job", job, "prompt")["versions"] or job["takes"])):
-        raise refusal(f"Job {a.jid} already has a prompt or takes made for "
-                      f"{(job.get('clip') or {}).get('path') or 'its old guide video'}; a new clip is a new job, and "
-                      f"the old job stays as history.", f"fp job {L.cli} {sc['id']} add NEW_JID --clip ...")
+    if clip and job is not None and (job.get("clip") or {}).get("sha1") != clip["sha1"]:
+        check_clip_change(job, f"fp job {L.cli} {sc['id']} add NEW_JID --clip ...")
     created = job is None
     if created:
         job = {"id": a.jid, "shots": [], "route": None, "duration_s": None, "target": target, "grade": grade,
@@ -2968,7 +3110,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
                       "fields: " + ", ".join("--" + k.replace("_", "-") for k in JOB_SET_FLAGS))
     changed = []
     if a.shots is not None:
-        job["shots"] = job_shots(sc, a.shots, job_grade(job))
+        job["shots"] = job_shots(sc, job["id"], a.shots, job_grade(job))
         changed.append(f"shots {','.join(job['shots']) or '-'}")
     if a.duration is not None:
         if a.duration <= 0:
@@ -3003,9 +3145,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
             changed.append(f"{name} {inputs[name]}")
     h3_flags = [k for k in JOB_SET_FLAGS[7:] if getattr(a, k) is not None]
     if h3_flags:
-        if job.get("target") != "h3":
-            raise refusal(f"Job {job['id']} targets {job.get('target') or 'nothing'}; the H3 settings apply only to a "
-                          f"job that targets H3.", f"fp job {L.cli} SID set {job['id']} --target h3")
+        check_h3(job, f"fp job {L.cli} SID set {job['id']} --target h3")
         h3 = job.get("h3")
         if h3 is None:
             if a.h3_mode is None:
@@ -3040,6 +3180,13 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
     return 0
 
 
+def context_job(data, jid: str) -> dict:
+    src = next((o for c, o, _ in id_owners(data, jid) if c == "job"), None)
+    if src is None:
+        raise refusal(f"The context take names job {jid}, which is not in this project.")
+    return src
+
+
 def context_ref(L: Ledger, value: str) -> str | None:
     """--context-from <jid>/<take n> (or none): the job must exist; a take not yet made is warned about."""
     if value.strip().lower() == "none":
@@ -3047,9 +3194,7 @@ def context_ref(L: Ledger, value: str) -> str | None:
     m = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9_.-]*)/(\d+)", value.strip())
     if not m:
         raise refusal(f"The context take '{value}' is not a job and take number such as j1/2, or none.")
-    src = next((o for c, o, _ in id_owners(L.data, m.group(1)) if c == "job"), None)
-    if src is None:
-        raise refusal(f"The context take names job {m.group(1)}, which is not in this project.")
+    src = context_job(L.data, m.group(1))
     if not any(t.get("n") == int(m.group(2)) for t in src["takes"]):
         print(f"warning: job {m.group(1)} has no take {m.group(2)} yet", file=sys.stderr)
     return f"{m.group(1)}/{int(m.group(2))}"
@@ -3063,6 +3208,27 @@ def ref_at(text: str | None) -> float | None:
         return seconds(text)
     except argparse.ArgumentTypeError as e:
         raise refusal(f"The anchor time '{text}' is not a number of seconds from 0 up.")
+
+
+def check_role(job: dict, role: str, at_s) -> None:
+    if (at_s is not None) != (role == "anchor"):
+        raise refusal("A time goes with an anchor reference, and an anchor needs one.")
+    if at_s is not None and job.get("duration_s") and at_s > float(job["duration_s"]):
+        raise refusal(f"The anchor at {num(at_s)} s is past the job's {num(job['duration_s'])} s.")
+
+
+def check_sent_once(jid: str, refs: list[dict], rid: str, role: str) -> None:
+    """refs: the other references of the job."""
+    if any(r.get("ref") == rid and r.get("role") == role for r in refs):
+        raise UserError(f"job {jid} already sends {rid} as {role}")
+
+
+def filled_ref(data, rid: str, how: str | None = None) -> dict:
+    """The library entry a job sends: it exists and has its file."""
+    entry = find_ref(data, rid)
+    if entry.get("wanted"):
+        raise refusal(f"Library {rid} is wanted: it has no file yet. Fill it first.", how)
+    return entry
 
 
 def _job_ref(L: Ledger, a, sc: dict, job: dict):
@@ -3087,12 +3253,6 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
     if a.new_role is not None and (sub != "set" or a.new_role not in REF_ROLES):
         raise refusal("A new role applies when a reference is changed." if sub != "set" else
                       f"The new role is one of {', '.join(REF_ROLES)}.")
-
-    def check_role(role, at_s):
-        if (at_s is not None) != (role == "anchor"):
-            raise refusal("A time goes with an anchor reference, and an anchor needs one.")
-        if at_s is not None and job.get("duration_s") and at_s > float(job["duration_s"]):
-            raise refusal(f"The anchor at {num(at_s)} s is past the job's {num(job['duration_s'])} s.")
 
     def the_entry():
         mine = [r for r in refs if r.get("ref") == rid]
@@ -3131,9 +3291,8 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
         cleared = role != "anchor" and at is None and at_s is not None  # leaving anchor drops its time
         if cleared:
             at_s = None
-        check_role(role, at_s)
-        if role != hit["role"] and any(r.get("ref") == rid and r.get("role") == role for r in refs):
-            raise UserError(f"job {jid} already sends {rid} as {role}")
+        check_role(job, role, at_s)
+        check_sent_once(jid, [r for r in refs if r is not hit], rid, role)
         pos = refs.index(hit) + 1 if a.pos is None else a.pos
         if not 1 <= pos <= len(refs):
             raise refusal(f"The position is 1 to {len(refs)}.")
@@ -3147,16 +3306,13 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
         L.save(done)
         print(done)
         return 0
-    entry = find_ref(L.data, rid)
-    if entry.get("wanted"):
-        raise refusal(f"Library {rid} is wanted: it has no file yet. Fill it first.", f"fp ref {L.cli} fill {rid} FILE")
+    entry = filled_ref(L.data, rid, f"fp ref {L.cli} fill {rid} FILE")
     if a.role not in REF_ROLES:
         raise refusal(f"The role is one of {', '.join(REF_ROLES)}.")
     if at == "":
         raise refusal("An anchor reference needs its time in seconds.")
-    check_role(a.role, at)
-    if any(r.get("ref") == rid and r.get("role") == a.role for r in refs):
-        raise UserError(f"job {jid} already sends {rid} as {a.role}")
+    check_role(job, a.role, at)
+    check_sent_once(jid, refs, rid, a.role)
     item = {"ref": rid, "role": a.role, "at_s": num(at) if at is not None else None}
     pos = len(refs) + 1 if a.pos is None else a.pos
     if not 1 <= pos <= len(refs) + 1:
@@ -3172,6 +3328,11 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
 CHAIN_MAX = 6  # the long-take runner takes 2 to 6 panels (pipelines/long-take/procedure.md); 2 is targets.py's check
 CHAIN_FRAMES = 209  # the long-take runner's frames per segment
 CHAIN_STEPS = 20
+
+
+def check_chain(segments: list) -> None:
+    if len(segments) > CHAIN_MAX:
+        raise UserError(f"a chain holds at most {CHAIN_MAX} segments")
 
 
 def _job_segment(L: Ledger, a, sc: dict, job: dict):
@@ -3193,8 +3354,7 @@ def _job_segment(L: Ledger, a, sc: dict, job: dict):
     if sub == "add" and len(a.rest) == 1:
         if not a.panel:
             raise refusal("A new segment needs its panel picture from the library.")
-        if len(segs) >= CHAIN_MAX:
-            raise UserError(f"a chain holds at most {CHAIN_MAX} segments")
+        check_chain([*segs, None])
         pos = len(segs) + 1 if a.pos is None else a.pos
         if not 1 <= pos <= len(segs) + 1:
             raise refusal(f"The position is 1 to {len(segs) + 1}.")
@@ -3238,12 +3398,19 @@ def _job_segment(L: Ledger, a, sc: dict, job: dict):
 
 
 def panel_ref(L: Ledger, rid: str) -> str:
-    entry = find_ref(L.data, rid)
-    if entry.get("wanted"):
-        raise refusal(f"Library {rid} is wanted: it has no file yet. Fill it first.", f"fp ref {L.cli} fill {rid} FILE")
+    entry = filled_ref(L.data, rid, f"fp ref {L.cli} fill {rid} FILE")
     if entry.get("kind") != "image":
         raise UserError(f"a segment's panel is a picture: {rid} is {entry.get('kind')}")
     return rid
+
+
+def check_final(jid: str, unmet: list[tuple[str, str]], waived: list[str]) -> None:
+    """A job becomes final when each step before it is met (unmet: final_unmet) or named by the director's waiver."""
+    left = [(r, why) for r, why in unmet if r not in waived]
+    if left:
+        raise refusal(f"Job {jid} cannot be final: earlier steps are unmet ({', '.join(r for r, _ in left)}). Only the "
+                      f"director's words can waive them.", "; ".join(f"{r}: {why}" for r, why in left)
+                      + " | or --as-is \"WORDS\"")
 
 
 def _grade_job(L: Ledger, a, sc: dict, job: dict):
@@ -3262,14 +3429,10 @@ def _grade_job(L: Ledger, a, sc: dict, job: dict):
         L.save(f"job {jid} grade draft (was {was})")
         print(f"job {jid} grade draft (was {was}); off the ladder")
         return 0
-    if not job.get("shots"):
-        raise UserError(f"Job {jid} names no shots; a final job must name the shots it covers.\n"
-                        f"fp job {L.cli} {sc['id']} set {jid} --shots a,b")
+    check_covers(jid, job.get("shots") or [], grade, f"fp job {L.cli} {sc['id']} set {jid} --shots a,b")
     unmet = final_unmet(L, sc, job)
-    if unmet and a.as_is is None:
-        raise refusal(f"Job {jid} cannot be final: earlier steps are unmet ({', '.join(r for r, _ in unmet)}). Only the "
-                      f"director's words can waive them.", "; ".join(f"{r}: {why}" for r, why in unmet)
-                      + " | or --as-is \"WORDS\"")
+    if a.as_is is None:
+        check_final(jid, unmet, [])
     if not unmet and a.as_is is not None:
         print(f"warning: the final gate passes for {jid}; --as-is not recorded", file=sys.stderr)
     was = job_grade(job)
@@ -3509,6 +3672,15 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
         names = list(dict.fromkeys(n for what, _ in moved for n in what))
         problems.append(f"job {jid}'s {' and '.join(names)} changed on {moved[-1][1]}, after the director approved "
                         f"prompt {cur['v']} on {since}: approve the prompt again on the desk after looking at it")
+    sent_by = {"refs": "references", "target": "target", "duration_s": "length", "route": "route", "h3": "H3 settings",
+               "shots": "shots", "clip": "clip", "inputs": "inputs"}  # a revert is known by what it changed, not its words
+    back = [(sent_by[c["path"][4]], e.get("date")) for e in ([] if at is None else log[at + 1:]) if e.get("reverts")
+            for c in e.get("changes") or [] if c["path"][:4] == ["scenes", sid, "jobs", jid] and c["path"][4:5]
+            and c["path"][4] in sent_by]
+    if back:
+        problems.append(f"job {jid}'s {' and '.join(dict.fromkeys(name for name, _ in back))} went back to an earlier "
+                        f"state on {back[-1][1]}, after the director approved prompt {cur['v']} on {since}: approve the "
+                        f"prompt again on the desk after looking at it")
     try:
         drift = package_drift(L, sc, job)
     except UserError as e:
@@ -3657,9 +3829,7 @@ def cmd_take(a):
         raise UserError("--t anchors a --note; give the note too")
     symptoms = take_symptoms(a.symptom)
     rejecting = (args[0] == "add" and a.verdict == "rejected") or (len(args) == 2 and args[1] == "reject")
-    if symptoms and not rejecting:
-        raise refusal("Symptoms go with a rejection: they say why the take failed.",
-                      f"fp take {L.cli} {job['id']} N reject --symptom K")
+    check_symptoms(symptoms, "rejected" if rejecting else None, f"fp take {L.cli} {job['id']} N reject --symptom K")
     if args[0] == "add":
         if len(args) != 2:
             raise UserError("fp take <p> <jid> add <path> [--usd X] [--request-id ID] [--note ... [--t SEC]] "
@@ -3714,6 +3884,11 @@ def cmd_take(a):
     print(f"take {job['id']}/{take['n']} {verdict}{tail}")
     for x in same_failure_notices_job(job) if verdict == "rejected" else ():
         print(f"notice: {x}")
+
+
+def check_symptoms(symptoms, verdict: str | None, how: str | None = None) -> None:
+    if symptoms and verdict != "rejected":
+        raise refusal("Symptoms go with a rejection: they say why the take failed.", how)
 
 
 def take_symptoms(given) -> list[str]:
@@ -4196,6 +4371,12 @@ ITEM_RE = re.compile(r"(project|story|script|song)|(scene|timeline):(.+)|rung:([
                      r"take:([^/]+)/(\d+)|audio:([^/]+)/(.+)|(cast|location|ref|library):(.+)|line:([^/]+)/(.+)")
 
 
+def item_scene(key) -> str | None:
+    """The scene a thread key names in itself: the scene, its timeline, a rung, a sound or a line of it."""
+    m = ITEM_RE.fullmatch(str(key or "").strip())
+    return m and ((m.group(3) if m.group(2) else None) or m.group(4) or m.group(10) or m.group(14))
+
+
 def check_item(L: Ledger, key: str) -> str:
     """A desk thread key, shape checked; its scene, job, shot or entry must exist."""
     data = L.data
@@ -4357,6 +4538,16 @@ def text_or_file(L: Ledger, text: str | None, file: str | None, what: str, limit
     return None if text is None else long_text(text, what, limit)
 
 
+def check_named(data, what: str, names: list[str]) -> None:
+    """The cast, locations (what: location) and scenes a library entry names are in the project."""
+    known = {sc["id"] for sc in data["scenes"]} if what == "scene" else \
+        data["bible"].get("cast" if what == "cast" else "locations") or {}
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        raise refusal(f"The {what} named {', '.join(unknown)} is not in the project (have: "
+                      f"{', '.join(sorted(known)) or 'none'}).")
+
+
 def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
     """Apply --tags, --about, --cast, --location, --scene, --route, --surface, --prompt|--prompt-file, --uses to a
     library entry (each replaces; "" clears); returns the names of the fields changed. Cast, locations and scenes must
@@ -4376,18 +4567,12 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
     if a.about is not None:
         entry["about"] = free_text(a.about, "the description", ABOUT_MAX)
         changed.append("about")
-    bible = L.data["bible"]
-    for flag, key, known in (("cast", "cast", set(bible.get("cast") or {})),
-                             ("location", "locations", set(bible.get("locations") or {})),
-                             ("scene", "scenes", {sc["id"] for sc in L.data["scenes"]})):
+    for flag, key in (("cast", "cast"), ("location", "locations"), ("scene", "scenes")):
         value = getattr(a, flag)
         if value is None:
             continue
         names = list(dict.fromkeys(name_list(value)))
-        unknown = [n for n in names if n not in known]
-        if unknown:
-            raise refusal(f"The {flag} named {', '.join(unknown)} is not in the project (have: "
-                          f"{', '.join(sorted(known)) or 'none'}).")
+        check_named(L.data, flag, names)
         entry[key] = names
         changed.append(key)
     if a.route is not None:
@@ -4428,6 +4613,20 @@ def ref_cell(x: dict) -> str:
     if x.get("about"):
         bits.append(f"- {x['about']}")
     return " ".join(bits)
+
+
+def check_one_entry(lib: list[dict], stored: str, entry: dict, how: str | None = None) -> None:
+    """One file is one library entry."""
+    dup = next((x for x in lib if x.get("path") == stored and x is not entry), None)
+    if dup:
+        raise refusal(f"{stored} is already library entry {dup['id']}; change that entry instead.",
+                      how and how.replace("rNNN", dup["id"]))
+
+
+def check_filled(entry: dict, state: str, how: str | None = None) -> None:
+    """A wanted entry stays draft until it is filled."""
+    if entry.get("wanted") and state in ("tested", "locked"):
+        raise refusal(f"{entry['id']} has no file yet. Fill it first.", how)
 
 
 def cmd_ref(a):
@@ -4482,10 +4681,7 @@ def cmd_ref(a):
 
     def register(entry: dict, f: Path) -> str:
         stored = store_path(L, f)
-        dup = next((x for x in lib if x.get("path") == stored and x is not entry), None)
-        if dup:
-            raise refusal(f"{stored} is already library entry {dup['id']}; change that entry instead.",
-                          f"fp ref {L.cli} set {dup['id']} ...")
+        check_one_entry(lib, stored, entry, f"fp ref {L.cli} set rNNN ...")
         sha, size, _ = facts(f)
         entry.update({"path": stored, "sha1": sha, "bytes": size})
         return stored
@@ -4508,8 +4704,7 @@ def cmd_ref(a):
     if a.op == "state":
         if any(getattr(a, k) is not None for k in REF_FIELD_FLAGS):
             raise refusal("A state change takes only the state, the evidence and a note.")
-        if entry.get("wanted") and a.value in ("tested", "locked"):  # a wanted entry stays draft until it is filled
-            raise refusal(f"{entry['id']} has no file yet. Fill it first.", f"fp ref {L.cli} fill {entry['id']} FILE")
+        check_filled(entry, a.value, f"fp ref {L.cli} fill {entry['id']} FILE")
         event = set_state(entry, f"library {entry['id']}", a.value, a.evidence, a.note)
         L.save(event)
         print(event)
@@ -4520,8 +4715,7 @@ def cmd_ref(a):
         if not entry.get("wanted"):
             raise refusal(f"Library {entry['id']} already has its file; add the new file as its own entry.",
                           f"fp ref {L.cli} add FILE")
-        if state_of(entry) == "locked":
-            raise locked_refusal(f"Library {entry['id']}")
+        check_unlocked("library", entry["id"], entry)
         f = need_file(L, a.value)
         if ref_kind(f) != entry.get("kind"):
             raise refusal(f"Library {entry['id']} wants a {entry.get('kind')} file; {f.name} is {ref_kind(f)}.")
@@ -4532,8 +4726,7 @@ def cmd_ref(a):
         print(f"library {entry['id']} filled: {ref_cell(entry)}")
         return 0
     if a.op == "remove":
-        if state_of(entry) == "locked":
-            raise locked_refusal(f"Library {entry['id']}")
+        check_unlocked("library", entry["id"], entry)
         users = [jb["id"] for sc in L.data["scenes"] for jb in sc["jobs"]
                  if any(r.get("ref") == entry["id"] for r in jb.get("refs") or [])]
         if users:
@@ -4644,7 +4837,7 @@ def cmd_lock(a):
     L = Ledger(a.project).load()
     data = L.data
     locks = data.setdefault("locks", [])
-    by = "claude" if PANEL_MARK in os.environ else "director"
+    by = actor()
     if a.op == "list":
         if a.target or a.value:
             raise UserError(f"unexpected argument '{a.target or a.value}'")
@@ -4689,8 +4882,7 @@ def cmd_lock(a):
         L.save(event)
         print(event)
         return 0
-    if state_of(k) == "locked":
-        raise locked_refusal(f"Lock {k['id']}")
+    check_unlocked("lock", k["id"], k)
     if a.op == "remove":
         if any(x is not None for x in (a.kind, a.owner, a.title, text)):
             raise refusal("Removing a lock takes no field.", f"fp lock {L.cli} remove {k['id']}")
@@ -4886,6 +5078,379 @@ def cmd_ready(a):
                           + (f" [{x['state']}]" if x["state"] else "") + (f": {x['note']}" if x["note"] else ""))
                     for n_ in x.get("notices") or []:
                         print(f"      notice: {n_}")
+    return 0
+
+
+# --------------------------------------------------------------------------- the history of changes, and reverting one
+def history(data, item: str | None = None) -> list[dict]:
+    """The world's changes, newest first, or those of one item and of what is inside it (item: a thread key):
+    [{"n", "date", "by", "events", "changes", "reverts", "reverted_by", "depth"}]. depth: how much of each change's
+    path names the item, None for a change of the same save elsewhere. An entry logged before changes were kept has n
+    None and is the world's alone."""
+    if item in FILM_KINDS:
+        item = f"{FILM_SCOPE}{pick_film(data)['id']}/{item}"
+    saves: dict[int, dict] = {}
+    old = []
+    for e in data["log"]:
+        n = e.get("n")
+        if n is None:
+            old.append({"n": None, "date": e.get("date"), "by": None, "events": [str(e.get("event"))], "changes": [],
+                        "reverts": None, "reverted_by": None, "depth": []})
+        elif n in saves:
+            saves[n]["events"].append(str(e.get("event")))
+        else:
+            saves[n] = {"n": n, "date": e.get("date"), "by": e.get("by"), "events": [str(e.get("event"))],
+                        "changes": e.get("changes") or [], "reverts": e.get("reverts"), "reverted_by": None, "depth": []}
+            if e.get("reverts") in saves:
+                saves[e["reverts"]]["reverted_by"] = n
+    for s in reversed(saves.values()):  # a revert that was itself reverted lets its change stand again
+        if s["reverted_by"] and saves[s["reverted_by"]]["reverted_by"]:
+            s["reverted_by"] = None
+    films = {sc["id"]: sc.get("film") for sc in data["scenes"]}
+    out = []
+    for s in reversed(saves.values()):
+        for c in s["changes"]:
+            s["depth"].append(items_changed(data, c, films).get(item or PROJECT))
+        if not item or item == PROJECT or any(d is not None for d in s["depth"]):
+            out.append(s)
+    return out + (old[::-1] if not item or item == PROJECT else [])
+
+
+def items_changed(data, c: dict, films: dict) -> dict[str, int]:
+    """The items a change shows on: {thread key: how much of the change's path names it}. A scene's move is both films';
+    a flag or a report is also of the item it is about, and of what that item is in. films: {scene id: its film}."""
+    p, whole = c["path"], next((x for x in (c.get("after"), c.get("before")) if isinstance(x, dict)), {})
+    if p[0] in ("flags", "reports") and len(p) > 1 and p[1] != changes.ORDER:
+        entry = whole if "item" in whole else changes.at(data, p[:2])
+        about = item_path(data, entry.get("item") if isinstance(entry, dict) else None)
+        inside = changes.items_of(about, films.get(about[1])) if about else []
+        return {**{key: 0 for key, _ in inside}, **dict(changes.items_of(p))}
+    if p[0] == "scenes" and len(p) > 1:
+        its = (c.get("before"), c.get("after")) if p[2:] == ["film"] else (films.get(p[1], whole.get("film")),)
+        return {key: depth for film in its for key, depth in changes.items_of(p, film)}
+    return dict(changes.items_of(p))
+
+
+def item_path(data, key) -> list[str] | None:
+    """Where the item of a thread key is in the ledger; None for the project, a file, or what is not there."""
+    m = ITEM_RE.fullmatch(str(key or "").strip())
+    if not m:
+        return None
+    if m.group(1) in FILM_KINDS:
+        films = data.get("films") or []
+        return ["films", films[0]["id"], "artifacts", m.group(1)] if len(films) == 1 else None
+    if m.group(1):
+        return ["artifacts", m.group(1)] if m.group(1) != PROJECT else None
+    if m.group(12):
+        book = {"cast": ["bible", "cast"], "location": ["bible", "locations"], "library": ["library"]}.get(m.group(12))
+        return book and [*book, m.group(13)]
+    if m.group(6) or m.group(8):
+        cat, ident = m.group(6) or "job", m.group(7) or m.group(8)
+        sid = next((sc["id"] for c, _, sc in id_owners(data, ident) if c == cat), None)
+        return sid and ["scenes", sid, f"{cat}s", ident, *(["takes", m.group(9)] if m.group(8) else [])]
+    sid = item_scene(key)
+    if m.group(2):
+        return ["scenes", sid, *(["audio"] if m.group(2) == "timeline" else [])]
+    if m.group(4):
+        return ["scenes", sid, *(["plan"] if m.group(5) == "plan" else ["artifacts", m.group(5)])]
+    return ["scenes", sid, "audio" if m.group(10) else "lines", m.group(11) or m.group(15)]
+
+
+def on_record(L: Ledger, save: dict, used: dict | None = None) -> str | None:
+    """Why a change is never reverted whatever happened since (None: it may be): what a run, a spend or a sent request
+    brought in or was made with stays. One sentence. used: run_used(L), for a caller that asks about many changes."""
+    if save["n"] is None:
+        return "This was logged before changes were kept, so there is nothing to put back."
+    if not save["changes"]:
+        return "There is nothing here to put back."
+    for c in save["changes"]:
+        p = c["path"]
+        if p[0] == "scenes" and len(p) == 6 and p[4] == "takes":
+            return "A take stays on record: a run, its cost and a sent request cannot be undone. Reject the take instead."
+        if p[0] == "costs" or (len(p) == 7 and p[4] == "takes" and p[6] == "usd"):
+            return "What was spent stays on record. Enter the right amount instead."
+        if p[0] == "reports":
+            return "A review report stays on record: the request it answers was sent."
+        if p[0] == "learnings" and len(p) == 2 and (c.get("after") or {}).get("platform"):
+            return "This learning is also in the platform's inbox, where a revert does not reach."
+        if p[0] == "scenes" and len(p) == 4 and p[2] == "jobs" and "before" not in c and job_was_run(L, p[3]):
+            return f"Job {p[3]} was run or is running, so it stays."
+        what, keys = "", []
+        if p[0] == "library" and len(p) > 1 and ("before" not in c if len(p) == 2 else p[2] in ("path", "sha1", "wanted")):
+            what, keys = f"Library {p[1]}", [("library", p[1])]
+        elif "before" not in c and p[4:6] == ["prompt", "versions"]:
+            what, keys = f"Prompt {p[-1]}", [("prompt", p[3], p[-1])]
+        elif "before" not in c:
+            files = list(_files_of(c.get("after")))
+            what, keys = f"The file {files[0]['path']}" if files else "", [("sha1", x["sha1"]) for x in files]
+        if keys and used is None:
+            used = run_used(L)
+        job = next((used[k] for k in keys if k in used), None)
+        if job:
+            return f"{what} was used by a run of job {job}, so it stays on record."
+    return None
+
+
+def run_used(L: Ledger) -> dict[tuple, str]:
+    """What runs were made with, each with a job that used it: ("prompt", job, version), ("library", id), ("sha1", s).
+    A take says it itself (made_with). A run with no such take (running, sent and not fetched, or registered without
+    its package) may have used any prompt version of its job and any library entry the job sends or ever sent."""
+    used: dict[tuple, str] = {}
+    marks: dict[str, set] = {}  # job -> the takes its runs were to write
+    for f in (L.dir / "takes" / "runs").glob("*.json"):
+        m = _run_mark(f)
+        if m.get("job"):
+            marks.setdefault(m["job"], set()).add(f"take_{m.get('file_n')}")
+    for sc in L.data["scenes"]:
+        for jb in sc["jobs"]:
+            jid = jb["id"]
+            for t in jb["takes"]:
+                mw = t.get("made_with") or {}
+                used[("prompt", jid, (mw.get("prompt") or {}).get("v"))] = jid
+                used[("sha1", mw.get("guide_sha1"))] = jid
+                for rid, sha in [(r.get("id"), r.get("sha1")) for r in mw.get("refs") or []] + [
+                        (x.get("panel"), x.get("sha1")) for x in mw.get("segments") or []]:
+                    used[("library", rid)] = used[("sha1", sha)] = jid
+            told = {Path(t["path"]).name.split(".")[0] for t in jb["takes"] if t.get("made_with") and t.get("path")}
+            runs = {f.name.split(".")[0] for f in (L.dir / "jobs" / jid).glob("take_*")} | marks.get(jid, set())
+            if runs - told or any(not t.get("made_with") for t in jb["takes"]):
+                for x in (jb.get("prompt") or {}).get("versions") or []:
+                    used[("prompt", jid, x.get("v"))] = jid
+                sent = [jb.get("refs"), (jb.get("h3") or {}).get("segments")] + [
+                    c for e in L.data["log"] for c in e.get("changes") or [] if c["path"][2:4] == ["jobs", jid]]
+                for rid in re.findall(r'"(?:ref|panel)": "([^"]+)"', json.dumps(sent, ensure_ascii=False)):
+                    used[("library", rid)] = jid
+    return {k: jid for k, jid in used.items() if k[-1]}
+
+
+def _run_mark(f: Path) -> dict:
+    """A run marker of the desk; {} when it cannot be read."""
+    try:
+        m = json.loads(f.read_text(encoding="utf-8"))
+        return m if isinstance(m, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def job_was_run(L: Ledger, jid: str) -> bool:
+    """Whether a run of this job left a trace: a take's record or file in its folder, or the desk's run marker."""
+    if any((L.dir / "jobs" / jid).glob("take_*")):
+        return True
+    return any(_run_mark(f).get("job") == jid for f in (L.dir / "takes" / "runs").glob("*.json"))
+
+
+def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
+    """What the commands would refuse in the ledger `data`, {what is wrong: one sentence}. Every rule is the function the
+    command itself calls (check_*, and those they share), so a revert is held to it without a second copy. A revert may
+    add no problem to those of the ledger L holds now. Rules a command judges only at the moment of a change (the final
+    gate, a clip that is replaced, an H3 setting) are asked only where data differs from L's."""
+    out: dict[tuple, str] = {}
+    then = copy.copy(L)
+    then.data = data
+
+    def rule(key: tuple, who: str, check, *args) -> None:
+        try:
+            check(*args)
+        except UserError as e:
+            said = str(e).splitlines()[0]
+            out[key] = f"{who}: {said}" if who else said
+
+    def one_approved(who: str, names: list) -> None:
+        if len(names) > 1:  # decide() never leaves two
+            out[("approved", who, *names)] = f"{who} has two approved, {' and '.join(str(x) for x in names)}"
+
+    named = Counter(x["id"] for sc in data["scenes"] for x in (sc, *sc["shots"], *sc["jobs"]))
+    for sc in data["scenes"]:
+        for cat, x in (("scene", sc), *(("shot", x) for x in sc["shots"]), *(("job", x) for x in sc["jobs"])):
+            if named[x["id"]] > 1:
+                rule(("id", x["id"]), "", check_id, data, x["id"], cat, None if cat == "scene" else sc)
+    for key, sl in slots_of(data):
+        who, vs, cur = key.replace("/", " "), sl.get("versions") or [], sl.get("current")
+        full = {"versions": vs}
+        for v in filter(None, [cur, *(x.get("parent") for x in vs)]):
+            rule(("version", key, v), who, get_version, full, v)
+        if cur and any(x.get("v") == cur and x.get("verdict") == "retired" for x in vs):  # as _retire leaves it
+            out[("retired", key, cur)] = f"{who} would stand on {cur}, which is retired"
+        one_approved(who, [x.get("v") for x in vs if x.get("verdict") == "approved"])
+    for what, book in (("cast", "cast"), ("location", "locations")):
+        now_, was = (d["bible"].get(book) or {} for d in (data, L.data))
+        for name in was:
+            if name not in now_:
+                rule((what, name), "", check_unnamed, data, what, name)
+    for name, entry in (data["bible"].get("locations") or {}).items():
+        rule(("plate", name), "", check_plate, name, entry)
+    jobs = {jb["id"]: jb for sc in L.data["scenes"] for jb in sc["jobs"]}
+    for sc in data["scenes"]:
+        sid, plan = sc["id"], current(slot("scene", sc, "plan"))
+        rule(("film", sid, sc.get("film")), f"scene {sid}", find_film, data, sc.get("film"))
+        if plan and track(sc) == "quick" and not (sc.get("track_by") == "plan" and plan.get("track") == "quick"):
+            rule(("quick", sid, plan["v"]), "", check_quick, then, sc)  # a plan that says so itself: its approval asks
+        for x in sc["plan"]["versions"]:
+            if x.get("verdict") == "approved":
+                rule(("plan", sid, x["v"]), "", check_plan_approval, then, sid, x)
+        for ln in sc.get("lines") or []:
+            rule(("speaker", sid, ln["id"], ln.get("who")), f"line {sid}/{ln['id']}", check_speaker, data, ln.get("who"))
+        for au in sc.get("audio") or []:
+            if (au.get("made_from") or {}).get("line"):
+                rule(("line", sid, au["id"]), f"sound {sid}/{au['id']}", find_line, sc, au["made_from"]["line"])
+        for jb in sc["jobs"]:
+            _job_problems(then, sc, jb, jobs.get(jb["id"]), rule, one_approved)
+    lib = library_of(data)
+    for x in lib:
+        who = f"library {x['id']}"
+        for what, field in (("cast", "cast"), ("location", "locations"), ("scene", "scenes")):
+            for name in x.get(field) or []:
+                rule((who, what, name), who, check_named, data, what, [name])
+        if x.get("path"):
+            rule((who, "path", x["path"]), who, check_one_entry, lib, x["path"], x)
+        rule((who, "state"), "", check_filled, x, state_of(x))
+    for k in data.get("locks") or []:
+        rule(("lock", k["id"], k.get("owner")), f"lock {k['id']}", lock_owner, data, k.get("kind"), k.get("owner"))
+    scenes = {sc["id"] for sc in data["scenes"]}
+    for x in [*(data.get("flags") or []), *(data.get("reports") or [])]:
+        sid = item_scene(x.get("item"))
+        if x.get("state") not in ("addressed", "ignored") or (sid and sid not in scenes):  # _remove_scene: any flag
+            rule(("item", x["id"], x.get("item")), f"{'flag' if 'state' in x else 'report'} {x['id']}", check_item, then,
+                 x.get("item"))
+    return out
+
+
+def _job_problems(L: Ledger, sc: dict, jb: dict, was: dict | None, rule, one_approved) -> None:
+    """ledger_problems for one job; was: the job as it is now (None: it would come back)."""
+    jid, who, refs, h3 = jb["id"], f"job {jb['id']}", jb.get("refs") or [], jb.get("h3") or {}
+    grade, segments = job_grade(jb), h3.get("segments") or []
+    for sh in jb.get("shots") or []:
+        rule((jid, "shot", sh), who, check_job_shots, sc, jid, [sh], grade)
+    rule((jid, "covers"), "", check_covers, jid, jb.get("shots") or [], grade)
+    if jb.get("clip"):
+        v = jb["clip"].get("blockout")
+        rule((jid, "blockout", v), f"{who} blockout", get_version, slot("scene", sc, "blockout"), v)
+    for i, r in enumerate(refs):
+        rid, role = r.get("ref"), r.get("role")
+        rule((jid, "sends", rid), who, filled_ref, L.data, rid)
+        rule((jid, "role", rid, role, r.get("at_s")), who, check_role, jb, role, r.get("at_s"))
+        rule((jid, "once", rid, role), "", check_sent_once, jid, refs[:i], rid, role)
+    for x in segments:
+        rule((jid, "panel", x.get("panel")), who, panel_ref, L, x.get("panel"))
+    rule((jid, "chain"), who, check_chain, segments)
+    if h3.get("context_from"):
+        rule((jid, "context", h3["context_from"]), who, context_job, L.data, h3["context_from"].split("/")[0])
+    one_approved(f"{who} takes", [t.get("n") for t in jb["takes"] if t.get("verdict") == "approved"])
+    for t in jb["takes"]:
+        rule((jid, "symptoms", t.get("n")), f"take {jid}/{t.get('n')}", check_symptoms, t.get("symptoms"), t.get("verdict"))
+    if grade == "final" and (was is None or job_grade(was) != "final" or was.get("waiver") != jb.get("waiver")):
+        rule((jid, "final"), "", check_final, jid, final_unmet(L, sc, jb), (jb.get("waiver") or {}).get("unmet") or [])
+    if was and (was.get("clip") or {}).get("sha1") != (jb.get("clip") or {}).get("sha1"):
+        rule((jid, "clip"), "", check_clip_change, was)
+    if was and h3 and was.get("h3") and was["h3"] != h3:
+        rule((jid, "h3"), "", check_h3, jb)
+
+
+def _files_of(x):
+    """Every registered file (a path with its sha1) in a value of the ledger."""
+    if isinstance(x, dict):
+        if x.get("path") and x.get("sha1"):
+            yield x
+        x = list(x.values())
+    for y in x if isinstance(x, list) else ():
+        yield from _files_of(y)
+
+
+FILE_FIELDS = ("sheet", "voice", "plate", "video")  # a path kept as typed, with no sha1: a command warns, never refuses
+
+
+def _typed_files(key, x):
+    if isinstance(x, dict):
+        for k, y in x.items():
+            yield from _typed_files(k, y)
+    elif key in FILE_FIELDS and isinstance(x, str) and x and not re.match(r"[A-Za-z]{2,}:", x):  # not memory:...
+        yield x
+
+
+def revert_notices(L: Ledger, save: dict) -> list[str]:
+    """What a revert that goes through cannot do, or leaves for the director to see to: plain sentences."""
+    out = []
+    for c in save["changes"]:
+        p, was, now_ = c["path"], c.get("before"), c.get("after")
+        if p[0] in ("bible", "scenes"):
+            out += [f"The file {f} is not there any more. Its name goes back, the picture or sound does not."
+                    for f in _typed_files(p[-1], was) if not abs_path(L, f).exists()]
+        if p[2:3] == ["audio"] and len(p) == 4 and "before" not in c and (now_ or {}).get("made_from"):
+            out.append(f"Sound {p[3]} was made by a voice run. The run, its cost and the file stay on record; only the "
+                       f"sound leaves the scene.")
+    return list(dict.fromkeys(out))
+
+
+def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str]]:
+    """(the ledger's data with change n put back, the change, its notices), or a UserError saying why it cannot be.
+    Nothing is written, and no file is touched: a version comes back only while its file is still the one it
+    registered."""
+    save = next((s for s in history(L.data) if s["n"] == n), None)
+    if save is None:
+        raise refusal(f"There is no change {n} in this world.")
+    if save["reverted_by"]:
+        raise refusal(f"This change was already reverted, by change {save['reverted_by']}.")
+    why = on_record(L, save)
+    if why:
+        raise refusal(why)
+    for c in save["changes"]:
+        for key, depth in changes.items_of(c["path"])[-1:]:
+            (kind, _, name), entry = key.partition(":"), changes.at(L.data, c["path"][:depth])
+            if kind in LOCK_HOLDS and isinstance(entry, dict) and c["path"][depth:depth + 1] not in (["state"], ["state_log"]):
+                check_unlocked(kind, name, entry, c["path"][depth:depth + 1] or None)
+    data = copy.deepcopy(L.data)
+    try:
+        changes.put_back(data, save["changes"])
+    except changes.ChangedSince as e:
+        later = next((s for s in history(L.data) if s["n"] and s["n"] > n and any(
+            c["path"][:len(e.path)] == e.path or e.path[:len(c["path"])] == c["path"] for c in s["changes"])), None)
+        raise refusal("What this changed was changed again since" + (
+            f", by change {later['n']} ({later['events'][0]}). Revert that one first." if later else "."))
+    for c in save["changes"]:
+        p = c["path"]
+        if p[-2:-1] == ["versions"] and "before" not in c:  # its number is not given again: its file is still there
+            sl = changes.at(data, p[:-2])
+            sl["removed_max"] = max(sl.get("removed_max", 0), vnum(p[-1]))
+        back = changes.at(data, p if p[-1] not in ("path", "sha1") else p[:-1])
+        for x in _files_of(back if back is not changes.MISSING else None):
+            f = abs_path(L, x["path"])
+            if not f.exists() or facts(f)[0] != x["sha1"]:
+                raise refusal(f"The file {x['path']} is gone or has changed since, so this cannot be put back.")
+    if any(c["path"][0] == "format" for c in save["changes"]):
+        data["format"]["bar_s"] = bar_seconds(data["format"].get("bpm"), data["format"].get("meter"))
+    there = ledger_problems(L, L.data)
+    new = [said for key, said in ledger_problems(L, data).items() if key not in there]
+    if new:
+        raise refusal(f"This cannot be put back as things stand: {new[0]}", " | ".join(new[1:6]) or None)
+    check_shape(data, L.path)
+    return data, save, revert_notices(L, save)
+
+
+def cmd_history(a):
+    """Who changed what, newest first: the world's, or one item's with --item (a thread key)."""
+    L = Ledger(a.project).load()
+    rows = history(L.data, a.item)
+    if a.json:
+        print(json.dumps(rows[:a.limit], indent=2, ensure_ascii=False))
+        return 0
+    for s in rows[:a.limit]:
+        print(f"{s['n'] or '-'} {s['date']} {s['by'] or '?'}: {'; '.join(s['events'])}"
+              + (f" [reverted by {s['reverted_by']}]" if s["reverted_by"] else ""))
+    print(f"changes: {min(len(rows), a.limit)} of {len(rows)}")
+    return 0
+
+
+def cmd_revert(a):
+    """Put back what one change changed, as a new change: the director's act."""
+    L = Ledger(a.project).load()
+    if a.seen is not None and a.seen != len(L.data["log"]):
+        raise refusal("The world changed since this was shown. Look again.")
+    L.data, save, notices = revert_plan(L, a.n)
+    said = f"reverted change {a.n}: " + (f"the revert of change {save['reverts']}" if save["reverts"] else save["events"][0])
+    L.save(said, reverts=a.n)
+    print(said)
+    for x in notices:
+        print(f"notice: {x}")
     return 0
 
 
@@ -5446,13 +6011,20 @@ def build_parser() -> Parser:
     s.add_argument("--film")
     s = sub("board", cmd_board)
     s.add_argument("--film")
+    s = sub("history", cmd_history)
+    s.add_argument("--item", help="one item and what is inside it: scene:s01, job:j1, film:f01/story ...")
+    s.add_argument("--limit", type=int, default=50)
+    s.add_argument("--json", action="store_true")
+    s = sub("revert", cmd_revert)
+    s.add_argument("n", type=int, help="the change's number (fp history)")
+    s.add_argument("--seen", type=int, help="how many entries the log held when it was looked at; refused when it moved")
     s = sub("handoff", cmd_handoff)
     s.add_argument("--note")
     s.add_argument("--film")
     return ap
 
 
-READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background")  # commands that only read the ledger
+READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history")  # commands that only read the ledger
 LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock")  # `list`
 # is a read
 
@@ -5462,9 +6034,6 @@ def is_read(a) -> bool:
     files; package --write writes the job's package; both stay under the lock with every other write."""
     return (a.cmd in READS or (a.cmd == "package" and not a.write)
             or (a.cmd in LIST_OPS and getattr(a, "op", None) == "list"))
-
-
-PANEL_MARK = "FILM_DESK_PANEL"  # set by the desk on its Claude turns; the desk's own routes call fp without it
 
 
 def panel_refusal(a) -> str | None:
@@ -5489,6 +6058,8 @@ def panel_refusal(a) -> str | None:
         return f"making job {a.jid} final" + (" with the director's words (--as-is)" if a.as_is is not None else "")
     if a.cmd == "job" and a.op == "grade" and a.rest == ["draft"] and stored_job_grade(a) == "final":
         return f"making final job {a.jid} a draft"  # it loosens the gate and drops the director's waiver
+    if a.cmd == "revert":  # it can put back a verdict, a lock or a grade as easily as a title
+        return f"reverting change {a.n}"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
         return f"recording gate {a.name} as {a.state}"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:

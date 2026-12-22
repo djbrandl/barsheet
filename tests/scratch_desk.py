@@ -26,7 +26,8 @@ SLOW = "import os as _o, time as _t\n_t.sleep(float(_o.environ.get('STUB_SLEEP',
 # every variable that could point a run, a turn or the inbox at something real; the stand-ins' own are set below
 CLEARED = ("FILM_DESK_PANEL", "FILM_REVIEW_TOOL", "FILM_H3_STUDIO", "FILM_LONGTAKE", "COMFY_URL", "FILM_ELEVENLABS_URL",
            "FILM_ELEVENLABS_KEY_FILE", "FILM_ELEVENLABS_VOICES", "FILM_FP", "FAL_KEY", "WAVESPEED_API_KEY",
-           "REPLICATE_API_TOKEN", "FAKE_RUNNER_MODE", "FAKE_EDIT")
+           "REPLICATE_API_TOKEN", "FAKE_RUNNER_MODE", "FAKE_EDIT",
+           "CLAUDECODE")  # the seeded changes read as the director's, whoever starts this desk
 
 
 def load_tests():

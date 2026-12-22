@@ -89,6 +89,7 @@ def refused(cfg, tool, args) -> str:
     ["location", "alpha", "state", "Hall", "locked", "--evidence", "x"],
     ["ref", "alpha", "state", "r001", "locked"],
     ["lock", "alpha", "state", "K001", "locked"],
+    ["revert", "alpha", "3"],
 ])
 def test_the_directors_acts_are_refused_before_anything_runs(world, monkeypatch, args):
     cfg, platform, alpha, *_ = world

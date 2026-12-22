@@ -12,6 +12,7 @@ import { api } from "../api.js";
 import { stepHref } from "../nav.js";
 import { runOp } from "../form.js";
 import { h, add, clear, fmt, button, section, field, emptyState, spinner, toast, attempt, modal, confirmDialog, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
+import { activityButton } from "../activity.js";
 
 const DEFAULT_FPS = 24;
 const SPEEDS = [0.5, 1];
@@ -1094,6 +1095,7 @@ function renderHead(mine) {
       D.scene.name ? h("span", { class: "faint mono" }, D.scene.id) : null,
       h("span", { class: "muted small" }, D.planned === null ? "no length yet" : `planned ${fmt.tc(D.planned)}`),
       h("span", { class: "spacer" }),
+      activityButton(mine.ctx, `timeline:${D.scene.id}`, `the timeline of ${D.scene.id}`),
       discussButton(mine.ctx, `timeline:${D.scene.id}`, `the timeline of ${D.scene.id}`),
       picker);
   });
@@ -1545,6 +1547,7 @@ function renderInspector(mine) {
         a.fromLine && !a.fromCurrent ? h("span", { class: "pill stale", title: "The line's text or voice changed since this sound was made, or the line is gone" }, "out of date") : null,
         f && f.name ? h("span", { class: "faint small truncate", title: f.path || "" }, `${f.name}${f.bytes ? `, ${fmt.bytes(f.bytes)}` : ""}${f.exists === false ? " (not on disk)" : ""}`) : null,
         h("span", { class: "spacer" }),
+        activityButton(mine.ctx, `audio:${scene}/${id}`, `the sound ${a.label || id}`),
         discussButton(mine.ctx, `audio:${scene}/${id}`, `the sound ${a.label || id}`),
         button("Close", { kind: "ghost small", onClick: () => select(mine, id) })),
       h("div", { class: "tl-insp-grid" },

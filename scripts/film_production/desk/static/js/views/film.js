@@ -7,6 +7,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes, nextTask } from "../ui.js";
+import { activityButton } from "../activity.js";
 import { affectedList, itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
 import { runRoutine } from "../routines.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
@@ -362,7 +363,7 @@ function filmFactsSec(L) {
   const f = arr(d.films).find((x) => x.id === L.fid) || { id: L.fid };
   const row = (k, v) => [h("dt", {}, k), h("dd", {}, v === null || v === undefined || v === "" ? h("span", { class: "faint" }, "not set") : String(v))];
   const sp = f.spend || {};
-  return sec("This film", null, [button("Film settings", { small: true, onClick: () => openFilmSettings(L.ctx, L.fid) })],
+  return sec("This film", null, [button("Film settings", { small: true, onClick: () => openFilmSettings(L.ctx, L.fid) }), activityButton(L.ctx, `film:${L.fid}`, "this film")],
     h("dl", { class: "fl-facts" },
       row("Title", f.title), row("About", f.about), row("Film id", f.id),
       row("Target length", f.target_length_s ? `${f.target_length_s} s` : null),
@@ -579,6 +580,7 @@ function piece(L, st) {
         waits.length === 1 ? waitActions(L, waits[0])
           : waits.length ? waits.map((w) => h("span", { class: "fl-wait-group", attrs: { role: "group", "aria-label": w.what } }, h("span", { class: "small muted" }, w.take ? `take ${w.take.n}` : w.what), waitActions(L, w)))
           : discussButton(ctx, thread, title, { kind: "" }),
+        activityButton(ctx, thread, title, { kind: "ghost" }),
         button("Close", { kind: "ghost", title: "Back to the whole film (Escape on the strip)", onClick: () => ctx.navigate(filmHref(L.project)) })))),
     h("div", { class: "fl-piece" },
       h("div", {},

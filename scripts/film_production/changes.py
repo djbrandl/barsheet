@@ -1,0 +1,184 @@
+"""What one save changed in a ledger, and putting it back: pure functions over the ledger's data. fp.py keeps the changes
+of a save on its log entry (Ledger.save), reads them back (fp history) and undoes them (fp revert). Nothing here reads
+or writes a file.
+
+A change is {"path": [...], "before", "after"}: the keys from the top of the ledger down to what changed. An entry of a
+list that has ids is named by its id (a version by v, a take by n), never by its place. A side with no value has no key:
+no "before" is something added, no "after" something removed ("at": its place in the list). A list whose entries have no
+id (notes, a job's references) is changed by a cut: {"path", "cut": place, "before": [...], "after": [...]}. The order of a
+list with ids is the path ending in ORDER, before and after being its ids."""
+from __future__ import annotations
+
+import copy
+
+MISSING = object()  # no value at all, which is not the value None
+ORDER = "(order)"
+NOT_RECORDED = ("updated", "log", "bar_s", "removed_max")  # follow from the rest, or only ever go up (as *_seq does)
+NAMED = (("bible", "cast"), ("bible", "locations"), ("gates",))  # held by name: their keys are names, never fields
+# what later work stands on: put back only while it is still as the change left it
+STANDING = ("current", "verdict", "state", "grade")
+
+
+class ChangedSince(Exception):
+    """What the change touched is no longer as it left it; path is where."""
+
+    def __init__(self, path):
+        super().__init__("changed since")
+        self.path = list(path)
+
+
+def id_key(*lists) -> str | None:
+    """The key that tells the entries of these lists apart: id, v or n; None when none does."""
+    entries = [x for xs in lists for x in xs]
+    if not entries or not all(isinstance(x, dict) for x in entries):
+        return None
+    return next((k for k in ("id", "v", "n") if all(x.get(k) is not None for x in entries)
+                 and all(len({str(x[k]) for x in xs}) == len(xs) for xs in lists)), None)
+
+
+def _skipped(path: tuple, key: str) -> bool:
+    if path in NAMED:
+        return False
+    return (key in NOT_RECORDED or key.endswith("_seq")
+            or (key == "status" and path[:1] == ("scenes",) and len(path) in (2, 4)))  # a scene's, a shot's: derived
+
+
+def _empty_like(x, path: tuple):
+    """What a reader takes an absent value for where x is on the other side: an empty slot, holder or list; MISSING for
+    anything else."""
+    if path[-1:] == ("artifacts",) or path in NAMED:
+        return {}
+    if isinstance(x, dict) and "versions" in x and "current" in x:
+        return {"current": None, "versions": []}
+    return [] if isinstance(x, list) and all(isinstance(e, dict) for e in x) else MISSING
+
+
+def diff(a, b, path: tuple = ()) -> list[dict]:
+    """The changes that lead from a to b."""
+    if a is MISSING:
+        a = _empty_like(b, path)
+    if b is MISSING:
+        b = _empty_like(a, path)
+    if a is b or a == b:
+        return []
+    if isinstance(a, dict) and isinstance(b, dict):
+        return [c for k in dict.fromkeys([*a, *b]) if not _skipped(path, k)
+                for c in diff(a.get(k, MISSING), b.get(k, MISSING), (*path, k))]
+    if isinstance(a, list) and isinstance(b, list):
+        key = id_key(a, b)
+        if key:
+            return _diff_entries(a, b, key, path)
+        if all(isinstance(x, dict) for x in [*a, *b]):
+            i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            j = next((j for j, (x, y) in enumerate(zip(a[i:][::-1], b[i:][::-1])) if x != y),
+                     min(len(a), len(b)) - i)
+            return [{"path": list(path), "cut": i, "before": a[i:len(a) - j], "after": b[i:len(b) - j]}]
+    return [{"path": list(path), **({} if a is MISSING else {"before": a}), **({} if b is MISSING else {"after": b})}]
+
+
+def _diff_entries(a: list, b: list, key: str, path: tuple) -> list[dict]:
+    old, new = ({str(x[key]): x for x in xs} for xs in (a, b))
+    out = [{"path": [*path, k], "before": x, "at": i} for i, (k, x) in enumerate(old.items()) if k not in new]
+    for i, (k, x) in enumerate(new.items()):
+        out += diff(old[k], x, (*path, k)) if k in old else [{"path": [*path, k], "after": x, "at": i}]
+    if [k for k in old if k in new] != [k for k in new if k in old]:
+        out.append({"path": [*path, ORDER], "before": list(old), "after": list(new)})
+    return out
+
+
+def at(data, path):
+    """The value at a path, MISSING when there is none."""
+    x = data
+    for k in path:
+        if isinstance(x, dict):
+            x = x.get(k, MISSING)
+        elif isinstance(x, list):
+            key = id_key(x)
+            x = ([str(e[key]) for e in x] if key else []) if k == ORDER else next(
+                (e for e in x if key and str(e[key]) == k), MISSING)
+        else:
+            return MISSING
+    return x
+
+
+def _plain(x) -> bool:
+    """A field's value, not an entry or a list of them: an older one can replace it whatever it is now."""
+    return not isinstance(x, dict) and not (isinstance(x, list) and any(isinstance(e, dict) for e in x))
+
+
+def put_back(data, changes: list[dict]) -> None:
+    """Undo a save's changes in data, in place. Raises ChangedSince when something it added, removed or decided was
+    changed again since; a plain field goes back whatever it holds now."""
+    added = [c for c in changes if "before" not in c and "at" in c]
+    for c in added + [c for c in changes if c not in added]:  # what was added goes first: the old places hold again
+        _put_back(data, c)
+
+
+def _put_back(data, c: dict) -> None:
+    path, k = c["path"], c["path"][-1]
+    box = at(data, path[:-1])
+    if not isinstance(box, (dict, list)):
+        raise ChangedSince(path)
+    now, after = at(data, path), c.get("after", MISSING)
+    before = copy.deepcopy(c["before"]) if "before" in c else MISSING
+    if "cut" in c:
+        xs = [] if now is MISSING or now is None else now
+        i = c["cut"]
+        if xs[i:i + len(after)] != after:  # moved by a later change: found again only where it is the one match
+            hits = [j for j in range(len(xs) - len(after) + 1) if xs[j:j + len(after)] == after]
+            if len(hits) != 1:
+                raise ChangedSince(path)
+            i = hits[0]
+        box[k] = [*xs[:i], *before, *xs[i + len(after):]]
+        return
+    if not diff(now, before, tuple(path)):
+        return
+    if diff(now, after, tuple(path)) and (k in STANDING or not all(_plain(x) for x in (now, before, after))):
+        raise ChangedSince(path)
+    if isinstance(box, dict):
+        if before is MISSING:
+            box.pop(k, None)
+        else:
+            box[k] = before
+    elif k == ORDER:
+        key, place = id_key(box), {x: i for i, x in enumerate(before)}
+        box.sort(key=lambda e: place.get(str(e[key]), len(place)))
+    elif now is MISSING:
+        box.insert(min(c.get("at", len(box)), len(box)), before)
+    elif before is MISSING:
+        box.remove(now)
+    else:
+        box[box.index(now)] = before
+
+
+def items_of(path, film=None) -> list[tuple[str, int]]:
+    """The items a change belongs to, outermost first: (thread key, how much of the path names it). film: the id of the
+    film a scene is in."""
+    p = [str(x) for x in path]
+    out = [("project", 0)]
+    if p[0] == "scenes" and len(p) > 1 and p[1] != ORDER:
+        sid = p[1]
+        out += ([(f"film:{film}", 0)] if film else []) + [(f"scene:{sid}", 2)]
+        head, ident = (p[2:4] + [None, None])[:2]
+        ident = None if ident == ORDER else ident
+        if head == "plan":
+            out.append((f"rung:{sid}/plan", 3))
+        elif ident and head == "artifacts":
+            out.append((f"rung:{sid}/{ident}", 4))
+        elif head == "audio":
+            out += [(f"timeline:{sid}", 2)] + ([(f"audio:{sid}/{ident}", 4)] if ident else [])
+        elif ident and head in ("shots", "jobs", "lines"):
+            out.append(({"shots": f"shot:{ident}", "jobs": f"job:{ident}", "lines": f"line:{sid}/{ident}"}[head], 4))
+            if head == "jobs" and len(p) > 5 and p[4] == "takes" and p[5] != ORDER:
+                out.append((f"take:{ident}/{p[5]}", 6))
+    elif p[0] == "films" and len(p) > 1 and p[1] != ORDER:
+        out.append((f"film:{p[1]}", 2))
+        if len(p) > 3 and p[2] == "artifacts":
+            out.append((f"film:{p[1]}/{p[3]}", 4))
+    elif p[0] == "artifacts" and len(p) > 1:
+        out.append((p[1], 2))
+    elif p[0] == "bible" and len(p) > 2 and p[1] in ("cast", "locations"):
+        out.append((f"{'cast' if p[1] == 'cast' else 'location'}:{p[2]}", 3))
+    elif p[0] in ("library", "locks") and len(p) > 1 and p[1] != ORDER:
+        out.append((f"{'library' if p[0] == 'library' else 'lock'}:{p[1]}", 2))
+    return out

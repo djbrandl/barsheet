@@ -72,9 +72,10 @@ TOOL_DOCS = {
            "documents it, e.g. [\"status\", \"<project>\"] or [\"note\", \"<project>\", \"s01\", \"--text\", \"...\"]. "
            "Backstory and context: [\"background\", \"<project>\"] reads the world's, with \"--film\", \"f01\" that film's; "
            "project set and film set take --background. "
+           "Who changed what: [\"history\", \"<project>\", \"--item\", \"job:j1\"]. "
            "Name the project by its name. Verdicts, changing a job's grade, the director's words, locking a cast member, "
            "place, library entry or lock, and changing one that is locked are the director's on the desk and are "
-           "refused here."),
+           "refused here, as is reverting a change."),
     "learnings": ("The film platform's learnings inbox, scripts/film_production/learnings.py. args: the command line "
                   "after `learnings`, e.g. [\"add\", \"--text\", \"...\", \"--by\", \"claude\"] or [\"list\"]. A ruling "
                   "is the director's on the desk and is refused here."),
@@ -196,6 +197,8 @@ def director_act(a) -> str | None:
         return "keeping or dropping a learning"
     if a.cmd == "flag" and a.op == "set" and a.state in ("addressed", "ignored"):
         return "marking a flag addressed or ignored"
+    if a.cmd == "revert":
+        return f"reverting change {a.n}"  # fp's panel refusal words
     if a.cmd == "gate":
         state = {"pass": "passed", "fail": "failed"}.get(a.state, a.state)  # fp's panel refusal words
         return f"recording gate {a.name} as {state}"
