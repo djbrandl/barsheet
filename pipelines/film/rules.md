@@ -80,13 +80,17 @@
 
 ## Versioning: nothing overwritten
 - Every revision is a new file or version folder, registered in the ledger; its `current` pointer says which is live.
-  Name a new file one past the kind's version count in `fp status`; never rename a registered file.
+  Name a new file one past the kind's highest version number in `fp status` (not its count); never write over a
+  file; never rename a registered file.
 - Scripts are the source of truth; a live `.blend` is scratch. Anything placed live (Blender MCP) is written back into
   the set or hook file and rendered as the next version.
 - A take is never overwritten: `take_N.mp4` + `take_N.json`; verdicts attach to the take.
 - Never edit a registered file. `fp verify` re-hashes every registered file and folder and names any that changed. The plan
   is a new file with the approved beats copied in, never the registered beats file edited in place.
-- Material not taken forward is retired, not deleted and not judged: `fp art <p> <sid> <kind> retire vN --note "<why>"`.
+- Exception: `fp art ... amend` changes the current idea, script or song brief in place; a turn only when the
+  director asks and while it awaits its verdict.
+- Material not taken forward is retired, not judged: `fp art <p> <sid> <kind> retire vN --note "<why>"`.
+  Deleting is the director's alone.
 - Never leave a broken file beside its replacement, and never keep a backup inside `projects/`.
 
 ## Spending

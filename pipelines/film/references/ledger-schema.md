@@ -46,7 +46,7 @@ a press on the desk or a command typed by hand: director). The first of them hol
 `{"path": ["scenes", "s01", "name"], "before": "...", "after": "..."}`, a missing side meaning there was nothing; the shapes
 are in `changes.py`. `reverts`: the change this one put back. Entries from before 2026-12-22 and migration entries have
 only `date` and `event`. Derived values (`updated`, a scene's and a shot's `status`, `bar_s`) and counters are not recorded.
-A slot's `removed_max` is the highest version number a revert took away: it is never given again. The top-level
+A slot's `removed_max` is the highest version number a revert or a removal took away: it is never given again. The top-level
 `removed_max` keeps the highest number of each slot, and of each scene's sounds and lines, whose scene, shot or job is gone
 (`{"j2/prompt": 1, "s02/audio_seq": 3}`): when the id is used again its numbers go on from there.
 
@@ -109,6 +109,11 @@ The world (top level) and each film may hold `background`: free text, at most 12
 Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
 
 Spoken lines, cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
+
+A `story`, `script` or `song` version may hold `edited` (when its file was last edited in place, `fp art ... amend`) and
+`edited_by` (`claude|director`); the out-of-date checks use the later of `date` and `edited`. Removing versions
+(`fp art ... remove`) drops their entries and keeps their numbers in `removed_max`, as above (`edited` and `edited_by` were added with no
+schema bump).
 
 A scene may also hold `audio` (optional, added 2026-12-20 with no schema bump): the sound laid under its cut, one
 entry per file, `{"id": "a01", "kind": "song|voice|sfx", "path", "label", "at_s", "in_s", "gain_db", "mute", "sha1",

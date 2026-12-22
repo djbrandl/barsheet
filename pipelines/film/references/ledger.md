@@ -34,6 +34,11 @@ take `--film`; without it they cover the world, grouped by film. A scene moves w
 - Never edit or add to a registered file or folder; register the next version instead. The plan is the case that
   bites: stage 2 writes a NEW `scenes/<sid>/plan_vNNN.md` with the approved beats copied in, never the registered
   `beats_vNNN.md` edited in place.
+- Two exceptions, for the idea (`story`), the `script` and the `song` brief only, whose approvals run no gate:
+  the current version may be edited in place (`fp art ... amend`; a desk turn only while it is pending), and any other
+  version may be removed with its file by the director (`fp art ... remove`), or all of them at once (`remove all`).
+  A file anything else in the ledger names, itself or by a folder that holds it, is not edited in place, and is kept
+  when its version is removed. A removed number is never given again.
 - Material that is not taken forward (concepts, a superseded approach) is retired, not deleted and not judged:
   `fp art <p> <scope> <kind> retire vN --note "<why>"`.
 - Existing projects keep their layout; `fp adopt` points the ledger at files where they are.

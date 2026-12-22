@@ -20,7 +20,7 @@ A story file holds, in this order:
 7. **Open questions**: what the director has not decided. Never filled in by me.
 
 - **Out:** `story/story_vNNN.md`, registered `fp art <p> project story add <file>`; verdict `fp review <p> project story vN approve|reject --note "<their words>"`.
-- A change is a new version file, never an edit of a registered one.
+- A change is a new version file by default. The current idea, script or song brief may be edited in place (`fp art <p> <scope> <kind> amend vN <file>`) when the director asks for it; older versions may be removed, by the director only.
 
 ## Script
 

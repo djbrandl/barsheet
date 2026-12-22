@@ -12,7 +12,7 @@ the tool's own documentation gives it, after the program name.
 Each runs one program, as an argument list (never a shell), with FILM_DESK_PANEL=1 in its environment, the turn's
 project folder as its folder (the projects folder for the platform turn, so a relative path means what it says there),
 a time limit and its output capped. Before anything runs, a call is refused, in one sentence, when it is the director's
-act (a verdict, changing a job's grade, the director's words, a ruling, keeping or dropping a learning, marking a flag
+act (a verdict, removing a version, changing a job's grade, the director's words, a ruling, keeping or dropping a learning, marking a flag
 addressed or ignored, setting a gate, speaking as the director, locking an asset or a lock, changing the state of one
 that is locked), names another project (a project turn), names a path
 outside the project (outside the projects folder for the platform turn), or is not one of the program's own commands.
@@ -183,6 +183,8 @@ def director_act(a) -> str | None:
             return "recording a take's verdict"
         if a.verdict in ("approved", "rejected"):
             return "registering a take with a verdict"
+    if a.cmd == "art" and a.op == "remove":
+        return "removing a version"
     if a.cmd == "adopt" and a.verdict in ("approved", "rejected"):
         return "adopting a version with a verdict"
     if a.cmd == "job":
@@ -277,8 +279,8 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
     checked = []
     for dest in FP_PATH_DESTS:
         v = getattr(a, dest, None)
-        if a.cmd == "art" and dest == "path" and getattr(a, "op", None) == "retire":
-            continue  # the version to retire, vN
+        if a.cmd == "art" and dest == "path" and getattr(a, "op", None) in ("retire", "amend", "remove"):
+            continue  # the version to retire, amend or remove, vN (remove: or `older`, `all`)
         if isinstance(v, str) and v.strip():
             checked.append(v)
     if a.cmd in ("ref", "audio") and getattr(a, "op", None) == "add" and isinstance(a.target, str):

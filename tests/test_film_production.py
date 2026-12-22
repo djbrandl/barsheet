@@ -4,6 +4,7 @@ Every test works on a tmp_path project; the legacy shot list and its boards are 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -3740,3 +3741,272 @@ def test_background_refusals_write_nothing_and_dated_notes_stay_apart(capsys, pr
     led = ledger(proj)
     assert led["films"][0]["background"] == "Mine." and led["films"][0]["notes"][0]["text"] == "a dated one"
     assert "background" not in led and led["notes"][0]["text"] == "another"  # `fp note` keeps its own dated list
+
+
+# --------------------------------------------------------------------------- edit in place and removal of text versions
+def texts(capsys, proj, n=1):
+    init(capsys, proj)
+    for i in range(1, n + 1):
+        ok(capsys, "art", proj, "project", "story", "add", touch(proj / f"story/story_v{i:03d}.md", f"text {i}\n"))
+
+
+def story(proj) -> dict:
+    return ledger(proj)["films"][0]["artifacts"]["story"]
+
+
+def test_amend_rewrites_the_current_version_in_place(capsys, proj, monkeypatch):
+    texts(capsys, proj, 2)
+    new = touch(proj / "new.md", "better words\n")
+    code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v1", new)
+    assert code == 1 and "only the current version" in err
+    ok(capsys, "review", proj, "project", "story", "v2", "approve")
+    old_bytes = (proj / "story/story_v002.md").read_bytes()
+    out = ok(capsys, "art", proj, "project", "story", "amend", "v2", new, "--note", "tightened")
+    entry = story(proj)["versions"][1]
+    target = proj / "story/story_v002.md"
+    assert target.read_bytes() == new.read_bytes() and entry["verdict"] == "approved" and "amended" in out
+    assert entry["sha1"] == fp.file_sha1(target) and entry["bytes"] == target.stat().st_size
+    assert entry["edited"] and entry["edited_by"] == "director"
+    assert entry["notes"][-1]["text"] == "tightened" and entry["notes"][-1]["by"] == "director"
+    events = [e["event"] for e in ledger(proj)["log"]]
+    old = hashlib.sha1(old_bytes).hexdigest()
+    assert events[-1] == (f"project story v2 amended by director (was approved; sha1 {old[:8]} -> {entry['sha1'][:8]}, "
+                          f"{len(old_bytes)} -> {target.stat().st_size} bytes): story/story_v002.md")
+    assert not [p for p in (proj / "story").iterdir() if p.name.startswith(".")]
+    assert "all 2 registered files present and unchanged" in ok(capsys, "verify", proj)
+    raw = (proj / "production.json").read_bytes()
+    code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v2", new)
+    assert code == 1 and "nothing changed" in err and (proj / "production.json").read_bytes() == raw
+    ok(capsys, "review", proj, "project", "story", "v2", "reject")
+    ok(capsys, "art", proj, "project", "story", "amend", "v2", touch(proj / "new.md", "third\n"))
+    assert story(proj)["versions"][1]["verdict"] == "pending"
+    assert "amended by director (was rejected; sha1 " in ledger(proj)["log"][-1]["event"]
+
+
+def test_amend_and_remove_refuse_when_the_versions_are_not_what_was_shown(capsys, proj):
+    texts(capsys, proj, 3)
+    new = touch(proj / "new.md", "better words\n")
+    base = story(proj)["versions"][2]["sha1"]
+    raw = (proj / "production.json").read_bytes()
+    for args, why in ((["amend", "v3", new, "--base", "0" * 40], "This version changed since you opened it; reopen it."),
+                      (["remove", "older", "--expect", "v1"], "The versions changed since this was shown; look again."),
+                      (["remove", "all", "--expect", "v1,v2"], "The versions changed since this was shown; look again."),
+                      (["remove", "v1", "--expect", "v2"], "The versions changed since this was shown; look again."),
+                      (["amend", "v3", new, "--expect", "v3"], "only when versions are removed"),
+                      (["remove", "v1", "--base", base], "only when it is edited in place")):
+        code, _, err = run(capsys, "art", proj, "project", "story", *args)
+        assert code == 1 and why in err, args
+    assert (proj / "production.json").read_bytes() == raw and len(list((proj / "story").iterdir())) == 3
+    ok(capsys, "art", proj, "project", "story", "amend", "v3", new, "--base", base)
+    ok(capsys, "art", proj, "project", "story", "remove", "older", "--expect", "v2,v1")
+    assert [x["v"] for x in story(proj)["versions"]] == ["v3"]
+
+
+def in_bible(capsys, proj):
+    ok(capsys, "bible", proj, "set", "canon", proj / "story/story_v001.md")
+
+
+def in_a_cast_sheet(capsys, proj):
+    ok(capsys, "cast", proj, "add", "Mara", "--sheet", proj / "story/story_v001.md")
+
+
+def in_a_registered_folder(capsys, proj):
+    ok(capsys, "adopt", proj, "s01", "refs", proj / "story")
+
+
+def in_gate_evidence(capsys, proj):
+    ok(capsys, "gate", proj, "method_proof", "pass", "--evidence", "story/story_v001.md")
+
+
+@pytest.mark.parametrize("use", [in_bible, in_a_cast_sheet, in_a_registered_folder, in_gate_evidence])
+def test_a_file_the_ledger_still_names_is_neither_rewritten_nor_deleted(capsys, proj, use):
+    texts(capsys, proj)
+    use(capsys, proj)
+    code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v1", touch(proj / "new.md", "n\n"))
+    assert code == 1 and "names story/story_v001.md" in err
+    out = ok(capsys, "art", proj, "project", "story", "remove", "all")
+    assert out.splitlines() == ["project story v1 removed", "kept v1 (still used elsewhere): story/story_v001.md"]
+    assert (proj / "story/story_v001.md").read_text(encoding="utf-8") == "text 1\n" and story(proj)["versions"] == []
+
+
+def test_words_that_spell_a_folder_are_no_use_of_it(capsys, proj):
+    """A flag on the item `story` and a film titled Story do not name the folder story/."""
+    texts(capsys, proj, 2)
+    ok(capsys, "flag", proj, "add", "--item", "story", "--text", "story", "--cause", "story")
+    ok(capsys, "film", proj, "set", "f01", "--title", "Story", "--about", "story")
+    ok(capsys, "art", proj, "project", "story", "amend", "v2", touch(proj / "new.md", "n\n"))
+    assert "kept" not in ok(capsys, "art", proj, "project", "story", "remove", "v1")
+    assert not (proj / "story/story_v001.md").exists()
+
+
+def test_amend_puts_the_old_words_back_when_the_ledger_cannot_be_saved(capsys, proj, monkeypatch):
+    texts(capsys, proj)
+    target, raw = proj / "story/story_v001.md", (proj / "production.json").read_bytes()
+    old, seen = target.read_bytes(), []
+
+    def broken(self, *events):
+        seen.append(target.read_bytes())
+        raise OSError("disk full")
+
+    new = touch(proj / "new.md", "new words\n")
+    with monkeypatch.context() as m:
+        m.setattr(fp.Ledger, "save", broken)
+        with pytest.raises(OSError, match="disk full"):
+            fp.main(["art", str(proj), "project", "story", "amend", "v1", str(new)])
+    assert seen == [new.read_bytes()] and target.read_bytes() == old
+    assert (proj / "production.json").read_bytes() == raw and [p.name for p in (proj / "story").iterdir()] == [target.name]
+
+
+def test_a_file_that_could_not_be_deleted_or_lies_outside_is_said(capsys, proj, tmp_path, monkeypatch):
+    init(capsys, proj)
+    outside = touch(tmp_path / "outside.md", "o\n")
+    for f in (outside, touch(proj / "story/a.md", "a\n"), touch(proj / "story/b.md", "b\n")):
+        ok(capsys, "art", proj, "project", "story", "add", f)
+
+    def held(self, missing_ok=False):
+        raise OSError("held open")
+
+    with monkeypatch.context() as m:
+        m.setattr(fp.Path, "unlink", held)
+        why = fp._delete_file(fp.Ledger(str(proj)), (proj / "story/a.md").resolve(), (set(), set()))
+    assert why == "it could not be deleted"
+    out = ok(capsys, "art", proj, "project", "story", "remove", "older")
+    assert f"kept v1 (outside the project): {outside.resolve().as_posix()}" in out.splitlines()
+    assert outside.is_file() and not (proj / "story/a.md").exists()
+
+
+def test_a_removed_number_is_not_adopted_again(capsys, proj):
+    texts(capsys, proj, 3)
+    f = touch(proj / "story/again.md", "again\n")
+    ok(capsys, "art", proj, "project", "story", "remove", "v2")  # not the highest: v3 stays
+    code, _, err = run(capsys, "adopt", proj, "project", "story", f, "--v", "2")
+    assert code == 1 and "v2 is not given again" in err and "The next version is v4" in err
+    code, _, err = run(capsys, "adopt", proj, "project", "story", f, "--v", "3")
+    assert code == 1 and "already registered" in err
+    ok(capsys, "art", proj, "project", "story", "remove", "all")
+    code, _, err = run(capsys, "adopt", proj, "project", "story", f, "--v", "3")
+    assert code == 1 and "v3 is not given again" in err and story(proj)["versions"] == []
+    ok(capsys, "adopt", proj, "project", "story", f, "--v", "7")
+    assert story(proj)["current"] == "v7"
+
+
+def test_amend_refuses_retired_outside_and_other_kinds(capsys, proj, tmp_path):
+    texts(capsys, proj)
+    new = touch(proj / "new.md", "x\n")
+    outside = touch(tmp_path / "outside.md", "x\n")
+    code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v1", outside)
+    assert code == 1 and "inside the project" in err
+    ok(capsys, "art", proj, "project", "story", "retire", "v1", "--note", "old")
+    code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v1", new)
+    assert code == 1 and "retired" in err
+    ok(capsys, "art", proj, "s01", "beats", "add", touch(proj / "beats.md", "b\n"))
+    for op in (["amend", "v1", new], ["remove", "v1"]):
+        code, _, err = run(capsys, "art", proj, "s01", "beats", *op)
+        assert code == 1 and "Only the idea, the script and the song brief" in err
+
+
+def test_the_panel_mark_on_amend_and_remove(capsys, proj, monkeypatch):
+    texts(capsys, proj, 2)
+    new = touch(proj / "new.md", "words\n")
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    ok(capsys, "art", proj, "project", "story", "amend", "v2", new)
+    assert story(proj)["versions"][1]["edited_by"] == "claude"
+    monkeypatch.delenv("FILM_DESK_PANEL")
+    ok(capsys, "review", proj, "project", "story", "v2", "approve")
+    raw = (proj / "production.json").read_bytes()
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    for args, what in ((["amend", "v2", touch(proj / "new.md", "other\n")], "editing an approved version"),
+                       (["remove", "v1"], "removing versions"), (["remove", "older"], "removing versions")):
+        code, _, err = run(capsys, "art", proj, "project", "story", *args)
+        assert code == 3 and what in err
+    assert (proj / "production.json").read_bytes() == raw and (proj / "story/story_v001.md").is_file()
+
+
+@pytest.mark.parametrize("verdict,what", [("approve", "editing an approved version"), ("reject", "editing a rejected version")])
+def test_a_turn_amends_only_a_pending_version(capsys, proj, monkeypatch, verdict, what):
+    texts(capsys, proj)
+    ok(capsys, "review", proj, "project", "story", "v1", verdict)
+    new, raw = touch(proj / "new.md", "words\n"), (proj / "production.json").read_bytes()
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    for scope in (["project", "story"], ["film:f01", "story"]):
+        code, _, err = run(capsys, "art", proj, *scope, "amend", "v1", new)
+        assert code == 3 and what in err
+    monkeypatch.setattr(fp, "stored_verdict", lambda a: "pending")  # the verdict landed after the first look
+    code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v1", new)
+    assert code == 1 and "waits on a verdict" in err
+    assert (proj / "production.json").read_bytes() == raw
+    assert (proj / "story/story_v001.md").read_text(encoding="utf-8") == "text 1\n"
+
+
+def test_remove_versions_and_their_files(capsys, proj):
+    texts(capsys, proj, 3)
+    code, _, err = run(capsys, "art", proj, "project", "story", "remove", "v3")
+    assert code == 1 and "current version" in err
+    ok(capsys, "art", proj, "project", "story", "remove", "v2")
+    assert [x["v"] for x in story(proj)["versions"]] == ["v1", "v3"] and not (proj / "story/story_v002.md").exists()
+    assert ledger(proj)["log"][-1]["event"] == "project story v2 removed by director (was pending): story/story_v002.md"
+    (proj / "story/story_v001.md").unlink()  # a missing file is no error
+    ok(capsys, "art", proj, "project", "story", "remove", "older")
+    assert [x["v"] for x in story(proj)["versions"]] == ["v3"]
+    code, _, err = run(capsys, "art", proj, "project", "story", "remove", "older")
+    assert code == 1 and "nothing to remove" in err
+    ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story/again.md", "4\n"))
+    assert story(proj)["current"] == "v4"
+
+
+def test_remove_all_empties_the_slot_and_the_numbers_count_on(capsys, proj, monkeypatch):
+    texts(capsys, proj, 2)
+    ok(capsys, "review", proj, "project", "story", "v2", "approve")
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    code, _, err = run(capsys, "art", proj, "project", "story", "remove", "all")
+    assert code == 3 and "removing versions" in err and len(story(proj)["versions"]) == 2
+    monkeypatch.delenv("FILM_DESK_PANEL")
+    ok(capsys, "art", proj, "project", "story", "remove", "all")
+    assert story(proj)["versions"] == [] and story(proj)["current"] is None
+    assert not list((proj / "story").iterdir())
+    events = [e["event"] for e in ledger(proj)["log"]][-2:]
+    assert [e.split(" removed by director")[0] for e in events] == ["project story v1", "project story v2"]
+    code, _, err = run(capsys, "art", proj, "project", "story", "remove", "all")
+    assert code == 1 and "nothing to remove" in err
+    ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story/again.md", "3\n"))
+    assert story(proj)["current"] == "v3"
+
+
+def test_remove_keeps_a_shared_file_and_never_reuses_a_number(capsys, proj):
+    texts(capsys, proj)
+    ok(capsys, "art", proj, "project", "story", "add", proj / "story/story_v001.md")  # v2 names v1's file
+    code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v2", touch(proj / "n.md", "n\n"))
+    assert code == 1 and "another registered entry" in err
+    ok(capsys, "art", proj, "project", "story", "remove", "v1")
+    assert (proj / "story/story_v001.md").is_file()
+    ok(capsys, "review", proj, "project", "story", "v2", "approve")
+    ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story/c.md", "c\n"))
+    ok(capsys, "art", proj, "project", "story", "retire", "v3", "--note", "no")  # current goes back to v2
+    ok(capsys, "art", proj, "project", "story", "remove", "v3")
+    ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story/d.md", "d\n"))
+    assert story(proj)["current"] == "v4"
+
+
+def test_a_script_is_older_than_an_idea_amended_after_it(capsys, proj, monkeypatch):
+    clock = iter(f"2026-01-01T00:00:{i:02d}Z" for i in range(60))
+    monkeypatch.setattr(fp, "now", lambda: next(clock))
+    texts(capsys, proj)
+    ok(capsys, "art", proj, "project", "script", "add", touch(proj / "story/script_v001.md", "s\n"))
+
+    def older():
+        return [x["item"] for x in fp.affected(fp.Ledger(str(proj)).load()) if x["kind"] == "older-than"]
+
+    assert older() == []
+    ok(capsys, "art", proj, "project", "story", "amend", "v1", touch(proj / "n.md", "n\n"))
+    assert older() == ["script"]
+    said = [x["text"] for x in fp.affected(fp.Ledger(str(proj)).load()) if x["kind"] == "older-than"]
+    assert said == ["the current script was written before the current story was last edited"]
+    ok(capsys, "art", proj, "project", "script", "amend", "v1", touch(proj / "n.md", "m\n"))
+    assert older() == []
+    ok(capsys, "art", proj, "s01", "beats", "add", touch(proj / "beats.md", "1. b\n"))
+    ok(capsys, "art", proj, "project", "script", "amend", "v1", touch(proj / "n.md", "k\n"))
+    said = [x["text"] for x in fp.affected(fp.Ledger(str(proj)).load()) if x["kind"] == "older-than"]
+    assert said == ["s01's current beats were written before the current script was last edited"]
+    ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story/story_v002.md", "2\n"))
+    said = [x["text"] for x in fp.affected(fp.Ledger(str(proj)).load()) if x["item"] == "script"]
+    assert said == ["the current script was registered before the current story"]  # no edit of the story: as it was
