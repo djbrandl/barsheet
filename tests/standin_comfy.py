@@ -61,6 +61,26 @@ GRAPHS = '''class G:
 '''
 
 
+KREA_GUIDE = """# Prompting Krea 2
+
+## Order of a new prompt (the stand-in's list)
+
+1. Camera angle and framing, who the subject is (ages as "NNyo") and what they are doing.
+2. Head, gaze and **expression**.
+3. Hair, then skin and what is on it.
+4. Body build.
+5. Clothing: fabric, colour.
+6. Each arm and hand placed, then legs.
+7. Background: named objects with their side.
+8. Lighting with its direction and shadows.
+9. A closing sentence on the capture or medium.
+
+## Another part
+
+1. Not of the list.
+"""
+
+
 def recipe(**over) -> dict:
     """A whole recipe as the workspace's loader keeps them."""
     r = {"$schema": "comfyui_recipe/v1", "model_family": "krea", "notes": "", "source": "civitai",
@@ -84,6 +104,7 @@ def workspace(home: Path, client: bool = True) -> Path:
     put("models/diffusion_models/flux/flux_dev.safetensors")  # not a Krea build
     for lo in LORAS:
         put(f"models/loras/{lo}")
+    put("_shared/models/krea/prompting.md", KREA_GUIDE)
     put("models/loras/h3/motion/other_family.safetensors")
     put("models/loras/" + INK.removesuffix(".safetensors") + ".txt", "inkwash style\n")
     put("models/loras/LORA_INDEX.md", "# LoRAs\n\n| path | family | trigger | weight | notes |\n|------|--------|---------|--------|-------|\n"

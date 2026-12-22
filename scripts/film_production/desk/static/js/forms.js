@@ -3,7 +3,7 @@
 // model's `vocab`; after a save the model is re-read and the forms take its values without dropping what was typed.
 
 import { api } from "./api.js";
-import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, promptDialog, spinner, errorText, mediaThumb } from "./ui.js";
+import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, promptDialog, spinner, errorText, mediaThumb, field } from "./ui.js";
 import { fieldForm, opAction, runOp, ramifyToggle, resultView, withDialogRamify, refusalView } from "./form.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -468,6 +468,55 @@ export function openLibraryForm(ctx, id) {
           form.el,
           h("div", { class: "fm-danger" }, removeAction(ctx, "Remove from the library", { op: "ref.remove", id }, `Remove ${id} from the library? The file stays where it is.`, (res) => added(res)))),
         refresh: (d) => { const x = libEntry(d, id); if (x) form.refresh(x); },
+      };
+    },
+  });
+}
+
+/**
+ * A Krea 2 prompt as its nine fields (ref.set with `fields`); `e.write` is the assets read's {fields, kept, check}. Fields
+ * not on record yet (split from one text, or taken from what the world has written) count as a change until saved.
+ */
+export function openKreaPrompt(ctx, e) {
+  return formDialog(ctx, `The prompt of ${e.id}, ${e.about || "a picture"}`, {
+    build: (data, again) => {
+      const guide = h("p", { class: "small muted" }, spinner(), " Reading the Krea guide...");
+      const boxes = new Map();
+      const hints = new Map();
+      let base = {};
+      let kept = false;
+      const control = (onInput) => {
+        const el = h("div", { class: "fm-nine" });
+        const now = () => ({ words: Object.fromEntries([...boxes].map(([k, b]) => [k, b.value])), kept: true });
+        for (const [k, label] of vocab(data, "krea_fields")) {
+          const box = h("textarea", { class: "textarea", rows: 2, attrs: { "aria-label": label } });
+          box.addEventListener("input", onInput);
+          boxes.set(k, box);
+          hints.set(k, h("span", {}));
+          el.appendChild(field(label, box, hints.get(k)));
+        }
+        return { el, get: now, set: (v) => { base = v.words; kept = v.kept; for (const [k, b] of boxes) b.value = v.words[k] || ""; }, focus: () => boxes.values().next().value.focus() };
+      };
+      const send = (v) => {
+        const said = Object.fromEntries(Object.entries(v.words).filter(([k, x]) => !kept || x !== (base[k] || ""))); // only what changed: another's edit of the rest stays
+        return Object.keys(said).length ? { value: said } : { value: v.words };
+      };
+      const form = fieldForm({
+        project: ctx.project, op: "ref.set", fixed: { id: e.id }, model: data.model, saveLabel: "Save the prompt",
+        fields: [{ key: "fields", label: "Nine fields, sent as one prompt in this order", kind: "own", control, send }],
+        values: { fields: { words: Object.fromEntries(vocab(data, "krea_fields").map(([k]) => [k, e.write.fields[k] || ""])), kept: !!e.write.kept } },
+        onSaved: async () => { base = Object.fromEntries([...boxes].map(([k, b]) => [k, b.value])); kept = true; await again(); },
+      });
+      api.kreaGuide().then((g) => {
+        guide.textContent = g.there ? "Under each field: what the Krea guide says goes in it. The trigger words of the look go first by themselves."
+          : "The Krea guide was not found in the ComfyUI folder, or its list changed. The check still runs.";
+        guide.className = `small ${g.there ? "muted" : "amber"}`;
+        for (const x of arr(g.fields)) if (hints.has(x.key)) hints.get(x.key).textContent = x.words;
+      }, (err) => { guide.textContent = errorText(err); guide.className = "hint red"; });
+      return {
+        el: h("div", {},
+          h("p", { class: "small muted" }, e.write.kept ? "The fields as they were saved." : e.prompt ? "The prompt was written as one text. It is split here; nothing is changed until you save." : "Filled from what is written about the picture, its cast and its places. Nothing is saved yet."),
+          guide, form.el),
       };
     },
   });

@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 import time
 import unicodedata
@@ -1958,6 +1959,7 @@ def sibling(name: str):
 changes = sibling("changes")
 backups = sibling("backups")
 looks = sibling("looks")
+krea_prompt = sibling("krea_prompt")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -5031,6 +5033,18 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
     if prompt is not None:
         entry["prompt"] = prompt or None
         changed.append("prompt")
+    if a.fields is not None:
+        if prompt is not None:
+            raise refusal("Give the prompt as one text or as its nine fields, not both.")
+        entry["prompt_fields"] = prompt_fields(L.data, entry, a.fields)
+        entry["prompt"] = krea_prompt.join(entry["prompt_fields"]) or None
+        if entry["prompt"] is None:
+            entry.pop("prompt_fields")
+        if len(entry["prompt"] or "") > PROMPT_MAX:
+            raise refusal(f"The nine fields together are too long: keep the prompt under {PROMPT_MAX} characters.")
+        changed.append("prompt")
+    elif prompt is not None:
+        entry.pop("prompt_fields", None)  # they were the words before
     if a.uses is not None:
         if a.uses.strip() and not a.uses.strip().isdigit():
             raise refusal(f"The number of generations '{a.uses}' is not a whole number from 0 up.")
@@ -5039,7 +5053,108 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
     return changed
 
 
-REF_FIELD_FLAGS = ("tags", "about", "cast", "location", "scene", "route", "surface", "prompt", "prompt_file", "uses")
+REF_FIELD_FLAGS = ("tags", "about", "cast", "location", "scene", "route", "surface", "prompt", "prompt_file", "fields", "uses")
+
+
+def krea_fields(data, entry: dict) -> tuple[dict, bool]:
+    """(the nine fields of a wanted Krea picture, whether they are on record): its own, its prompt split into them, or with
+    no prompt what the world has written about what it shows."""
+    if (entry.get("prompt") or "").strip():
+        return krea_prompt.fields_of(entry)
+    bible = data["bible"]
+    return krea_prompt.prefill(entry, bible.get("cast") or {}, bible.get("locations") or {}, data.get("locks") or []), False
+
+
+HAND_ROUTES = ("nano-banana-3", "by-hand")  # made by the director outside barsheet, which sends nothing
+HAND_DIR = "by_hand"  # <project>/by_hand/<rNNN>/: the prompt and copies of the references, to work from
+HAND_LIST = "prepared.json"
+
+
+def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
+    """What goes along with a picture made by hand, [(what it is, the file)]: the sheets of its cast and the plates of its
+    places, in the order the prompt names them, then the others; one that is not there is left out."""
+    out, bible, named = [], L.data["bible"], (entry.get("prompt") or "").lower()
+    for kind, key, what in (("cast", "cast", "sheet"), ("locations", "locations", "plate")):
+        for name in entry.get(key) or []:
+            stored = ((bible.get(kind) or {}).get(name) or {}).get(what)
+            f = L.dir / stored if isinstance(stored, str) and stored.strip() else None  # an absolute path stays itself
+            if f and f.is_file():
+                out.append((f"{name}'s {what}", f, named.find(name.lower())))
+    return [(what, f) for what, f, at in sorted(out, key=lambda x: x[2] if x[2] >= 0 else len(named))]
+
+
+def prepare_by_hand(L: Ledger, entry: dict) -> tuple[Path, dict]:
+    """The folder the director works from: prompt.txt and numbered copies of the references, with a list of both. What an
+    earlier press put there goes first; any other file in it stays."""
+    rid = entry["id"]
+    if not entry.get("wanted"):
+        raise refusal(f"Library {rid} already has its file. Ask for another like it.")
+    if entry.get("route") not in HAND_ROUTES:
+        raise refusal(f"Library {rid} is not made by hand. Set its route first.")
+    prompt = (entry.get("prompt") or "").strip()
+    if not prompt:
+        raise refusal(f"Library {rid} has no prompt yet. Write one first.")
+    folder = L.dir / HAND_DIR / rid
+    folder.mkdir(parents=True, exist_ok=True)
+    for x in hand_list(L, rid).get("references", []):
+        if re.match(r"\d\d_", Path(x["copy"]).name):  # only a copy this made
+            (folder / Path(x["copy"]).name).unlink(missing_ok=True)
+    refs = []
+    for n, (what, f) in enumerate(hand_references(L, entry), 1):
+        copy_name = f"{n:02d}_{re.sub(r'[^A-Za-z0-9-]+', '_', what.replace(chr(39) + 's', '')).strip('_')}{f.suffix.lower()}"
+        shutil.copyfile(f, folder / copy_name)
+        refs.append({"what": what, "path": store_path(L, f), "copy": copy_name})
+    (folder / "prompt.txt").write_text(prompt + "\n", encoding="utf-8")
+    done = {"date": now(), "route": entry["route"], "prompt": prompt, "references": refs}
+    (folder / HAND_LIST).write_text(json.dumps(done, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return folder, done
+
+
+def hand_list(L: Ledger, rid: str) -> dict:
+    """What was last prepared for a picture made by hand; {} when nothing was, or it does not read."""
+    try:
+        x = json.loads((L.dir / HAND_DIR / rid / HAND_LIST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(x, dict) or not isinstance(x.get("prompt"), str) or not isinstance(x.get("references"), list):
+        return {}
+    x["references"] = [y for y in x["references"] if isinstance(y, dict) and all(isinstance(y.get(k), str) for k in ("what", "path", "copy"))]
+    return x
+
+
+def krea_check(data, entry: dict) -> list[dict]:
+    """The Krea guide's rows for a picture's prompt as it stands (krea_prompt.check)."""
+    fields = krea_prompt.fields_of(entry)[0]
+    return krea_prompt.check(fields, bool(entry.get("cast")), looks.resolve(data, entry)["recipe"])
+
+
+def say_check(L: Ledger, entry: dict) -> None:
+    """Print those rows, and whether the prompt passes."""
+    rows = krea_check(L.data, entry)
+    for x in rows:
+        print(f"{'look at' if x['note'] else 'fails'} {x['field']} ({x['label']}): {x['says']}")
+    print(f"library {entry['id']}: the prompt " + ("passes" if krea_prompt.passes(rows) else "does not pass")
+          + f" the Krea guide ({krea_prompt.GUIDE})")
+
+
+def prompt_fields(data, entry: dict, text: str) -> dict:
+    """The nine fields after `--fields`, a JSON object of field names and words: the ones it names, over the others as they
+    stand."""
+    try:
+        given = json.loads(text)
+    except ValueError:
+        given = None
+    if not isinstance(given, dict) or not given or not all(isinstance(v, str) for v in given.values()):
+        raise refusal("The prompt's fields are names, each with its words.", "names: " + ", ".join(krea_prompt.FIELDS))
+    strange = [k for k in given if k not in krea_prompt.FIELDS]
+    if strange:
+        raise refusal(f"'{strange[0]}' is not one of the nine fields.", "names: " + ", ".join(krea_prompt.FIELDS))
+    if entry.get("kind") != "image" or entry.get("route") != looks.ROUTE:
+        raise refusal(f"Library {entry['id']} is not a picture on the Krea 2 route, so its prompt has no nine fields.")
+    out = krea_fields(data, entry)[0]
+    for k, v in given.items():
+        out[k] = free_text(v, f"the field {krea_prompt.LABELS[k].lower()}", krea_prompt.FIELD_MAX)
+    return krea_prompt.text_of(out)
 
 
 def ref_cell(x: dict) -> str:
@@ -5095,6 +5210,8 @@ def want_after(L: Ledger, a, src: dict) -> dict:
     if a.op == "another":
         entry.update({"about": src.get("about") or f"another like {src['id']}", "prompt": made.get("prompt") or src.get("prompt"),
                       **{k: list(src.get(k) or []) for k in ("cast", "locations", "scenes")}})
+        if entry["prompt"] and krea_prompt.fields_of({**src, "prompt": entry["prompt"]})[1]:
+            entry["prompt_fields"] = dict(src["prompt_fields"])
     else:
         if not made:
             raise refusal(f"The look of library {src['id']} was not recorded, so it cannot be used for another subject.")
@@ -5218,9 +5335,24 @@ def cmd_ref(a):
         stored = library_file(L, lib, entry, f)
         entry.pop("wanted", None)
         entry.pop("look", None)
+        used = hand_list(L, entry["id"]) if entry.get("route") in HAND_ROUTES else {}
+        if used:  # the desk knows what it laid out, not what was sent
+            entry["made_with"] = {"by": "hand", "date": now(), "route": used.get("route"), "prompt": used["prompt"],
+                                  "references": [x["path"] for x in used["references"]], "prepared": used.get("date")}
         changed = ref_fields(L, a, entry)
         L.save(f"library {entry['id']} filled: {entry['kind']} {stored}" + (f"; {', '.join(changed)}" if changed else ""))
         print(f"library {entry['id']} filled: {ref_cell(entry)}")
+        return 0
+    if a.op in ("check", "prepare") and any(getattr(a, k) is not None for k in REF_FIELD_FLAGS):
+        raise refusal(f"To {a.op} a picture takes only its id; change its fields first.", f"fp ref {L.cli} set {entry['id']} ...")
+    if a.op == "prepare":
+        folder, done = prepare_by_hand(L, entry)
+        print(f"library {entry['id']} prepared: the prompt and {len(done['references'])} reference(s) in {posix(folder)}")
+        return 0
+    if a.op == "check":
+        if entry.get("route") != looks.ROUTE or not (entry.get("prompt") or "").strip():
+            raise refusal(f"Library {entry['id']} has no Krea 2 prompt to check.")
+        say_check(L, entry)
         return 0
     if a.op == "remove":
         check_unlocked("library", entry["id"], entry)
@@ -5237,9 +5369,11 @@ def cmd_ref(a):
     if not changed:
         raise refusal(f"Nothing to change: give library {entry['id']} at least one new value.",
                       "fields: --tags, --about, --cast, --location, --scene, --route, --surface, --prompt, "
-                      "--prompt-file, --uses")
+                      "--prompt-file, --fields, --uses")
     L.save(f"library {entry['id']} set: {', '.join(changed)}")
     print(f"library {entry['id']} set: {ref_cell(entry)}")
+    if a.fields is not None and entry["prompt"]:
+        say_check(L, entry)
     return 0
 
 
@@ -6728,8 +6862,10 @@ def build_parser() -> Parser:
     s.add_argument("--film", help="add: the film the scene is in (default: the only film); set: move it")
 
     s = sub("ref", cmd_ref)
-    s.add_argument("op", choices=["add", "set", "remove", "list", "state", "want", "fill", "another", "same-look"])
-    s.add_argument("target", nargs="?", help="add: the file | set, remove, state, fill, another, same-look: the library id rNNN")
+    s.add_argument("op", choices=["add", "set", "remove", "list", "state", "want", "fill", "another", "same-look", "check", "prepare"])
+    s.add_argument("target", nargs="?", help="add: the file | set, remove, state, fill, another, same-look, check, prepare: the library id rNNN")
+    s.add_argument("--fields", help="a Krea 2 prompt as its nine fields, JSON {name: words}; those not named stay: "
+                                    + ", ".join(krea_prompt.FIELDS))
     s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)} | fill: the file")
     for flag in ("--tags", "--about", "--cast", "--location", "--scene", "--surface", "--prompt", "--prompt-file",
                  "--evidence", "--note"):
@@ -6945,7 +7081,7 @@ def is_read(a) -> bool:
     """A command that reads the ledger and writes nothing in the project folder. board and handoff write their
     files; package --write writes the job's package; both stay under the lock with every other write."""
     return (a.cmd in READS or (a.cmd == "package" and not a.write)
-            or (a.cmd in LIST_OPS and getattr(a, "op", None) == "list"))
+            or (a.cmd in LIST_OPS and getattr(a, "op", None) == "list") or (a.cmd == "ref" and a.op == "check"))
 
 
 def panel_refusal(a) -> str | None:

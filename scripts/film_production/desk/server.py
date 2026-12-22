@@ -78,6 +78,11 @@ GET  /api/recipes?q=                the ComfyUI workspace's Krea recipes whose n
 GET  /api/builds                    the Krea builds on this PC: {builds: [{path, name, gb}], there}
 GET  /api/loras?q=                  the Krea LoRAs on this PC whose folder and name hold the words: {loras: [{path, name,
                                     folder, strength, on, trigger, unclear, about}], more, there}
+GET  /api/krea-guide                what the Krea guide says goes in each of a prompt's nine fields: {fields: [{key,
+                                    label, words}], there}; read only
+POST /api/projects/<p>/hand/prepare {id}: lays out what a wanted picture made by hand needs (its prompt, copies of its
+                                    references) in <p>/by_hand/<id> and opens that folder when it holds references:
+                                    {folder, opened, references}; nothing is sent anywhere; this page's own request only
 GET  /api/routines                  {routines: [{name, title, asks}]} from pipelines/film/routines/*.md
                                     (every run POST needs Sec-Fetch-Site: same-origin and is refused when encoded;
                                     each is runs.py's: checks, quotes, refusals, slots)
@@ -764,6 +769,16 @@ def file_kind(path: Path | None, exists: bool) -> str:
 ASIDE = ("notice:", "note:", "problem:")  # a tool's added lines after its own line: never the line a write reports
 
 
+def open_folder(folder: Path) -> bool:
+    """Show a folder in this PC's file window; False when it cannot be shown."""
+    try:
+        os.startfile(folder)  # Windows only
+        return True
+    except (AttributeError, OSError):
+        log.exception("could not open %s", folder)
+        return False
+
+
 def last_line(text: str) -> str:
     """The tool's own last line: its notice, note and problem lines are skipped (they travel apart, see asides)."""
     rows = [r.strip() for r in text.splitlines() if r.strip() and not r.strip().startswith(ASIDE)]
@@ -1103,6 +1118,13 @@ def check_arg(a, raw):
         if hi < lo:
             raise bad(f"{what} must end at or after its start")
         return [num_arg(lo), num_arg(hi)]
+    if k == "words_by_name":
+        if not isinstance(raw, dict) or not raw or not all(isinstance(x, str) for x in raw.values()):
+            raise bad(f"{what} must be names, each with its words")
+        text = json.dumps(raw, ensure_ascii=False)
+        if len(text) > a.limit:
+            raise bad(f"{what} is too long: keep it under {a.limit} characters")
+        return text
     if k == "rows":
         if not isinstance(raw, list) or len(raw) > MAX_LIST or not all(isinstance(x, dict) for x in raw):
             raise bad(f"{what} must be a list of at most {MAX_LIST} rows")
@@ -1189,7 +1211,7 @@ LINE_FIELDS = (Arg("who", "name", "--who"), _text("text", "--text", fp.LINE_TEXT
 REF_FIELDS = (Arg("tags", "tags", "--tags"), _text("about", "--about"), Arg("cast", "names", "--cast"),
               Arg("locations", "names", "--location"), Arg("scenes", "ids", "--scene"),
               Arg("route", "choice", "--route", choices=fp.LIB_ROUTES, clear=True),
-              _text("prompt", "--prompt", fp.PROMPT_MAX))
+              _text("prompt", "--prompt", fp.PROMPT_MAX), Arg("fields", "words_by_name", "--fields", limit=20000))
 REF_MADE = (_text("surface", "--surface", 200), Arg("uses", "int", "--uses", hi=100000, clear=True))
 STATE_ARGS = (Arg("state", "choice", required=True, choices=fp.ASSET_STATES), _text("evidence", "--evidence"),
               _text("note", "--note"))
@@ -1217,7 +1239,7 @@ SEG_FIELDS = (Arg("panel", "id", "--panel"), Arg("seed", "int", "--seed", hi=2 *
 P = "{P}"
 ASSET_VOCAB = {"asset_states": list(fp.ASSET_STATES), "lock_kinds": list(fp.LOCK_KINDS),
                "lib_routes": list(fp.LIB_ROUTES), "stills_routes": list(fp.STILLS_ROUTES),
-               "samplers": list(fp.looks.SAMPLERS), "schedulers": list(fp.looks.SCHEDULERS), "ref_kinds": list(fp.REF_KINDS), "steps": list(fp.STEP_NAMES), "symptoms": list(fp.SYMPTOMS)}
+               "krea_fields": [[k, v] for k, v in fp.krea_prompt.LABELS.items()], "samplers": list(fp.looks.SAMPLERS), "schedulers": list(fp.looks.SCHEDULERS), "ref_kinds": list(fp.REF_KINDS), "steps": list(fp.STEP_NAMES), "symptoms": list(fp.SYMPTOMS)}
 
 
 def _scene_key(v, b, a):
@@ -1581,6 +1603,7 @@ class App:
         self.claude_timeout = claude_timeout
         self.ping_s = ping_s
         self.socket_timeout = socket_timeout
+        self.open_folder = open_folder  # a test's desk opens nothing
         if claude_cmd is None:
             found = shutil.which("claude")
             claude_cmd = [found] if found else []
@@ -3324,7 +3347,7 @@ class App:
         elif kind == "library":
             entry = next((x for x in fp.library_of(data) if x.get("id") == ident), None)
             if entry is not None:
-                flatten(entry, "", out, ("id", "made_with", "like"))
+                flatten(entry, "", out, ("id", "made_with", "like", "prompt_fields"))
                 made = fp.looks.made_with(entry)
                 out["made with"] = short_value(fp.looks.facts(made["recipe"])) if made else ""
         elif kind == "job":
@@ -3515,9 +3538,13 @@ class App:
         like = fp.looks.as_dict(x.get("like")).get("of")
         if not x.get("wanted"):
             return {"made": fp.looks.made_view(x), "like": like}
-        look = fp.looks.resolve(data, x)
-        return {"look": x.get("look"), "look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"]),
-                                                      "negative": fp.looks.negative_of(look["recipe"])},
+        look, write = fp.looks.resolve(data, x), None
+        if x.get("route") == fp.looks.ROUTE:
+            words, kept = fp.krea_fields(data, x)
+            write = {"fields": words, "kept": kept, "check": fp.krea_check(data, x) if x.get("prompt") else None}
+        return {"write": write, "look": x.get("look"),
+                "look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"]),
+                             "negative": fp.looks.negative_of(look["recipe"])},
                 "like": like, "like_look": isinstance(fp.looks.as_dict(x.get("like")).get("recipe"), dict)}
 
     def assets(self, name: str, fid: str | None = None) -> dict:
@@ -3737,6 +3764,21 @@ class App:
     def still_stop(self, name: str, body: dict) -> dict:
         return self.paid.still_stop(name, body.get("id"))
 
+    def krea_guide(self) -> dict:
+        words = fp.krea_prompt.guide(fp.comfy_home())
+        return {"fields": [{"key": k, "label": label, "words": words.get(k, "")} for k, label in fp.krea_prompt.LABELS.items()],
+                "there": bool(words)}
+
+    def hand_prepare(self, name: str, body: dict) -> dict:
+        """Lay out a wanted picture's prompt and references and open their folder on this PC, for the director to make it
+        in their own browser. Nothing leaves the PC."""
+        rid = need_id(body, "id")
+        self.write(name, "fp.py", ["ref", str(self.proj_dir(name)), "prepare", rid])
+        L = self.load(name)[0]
+        refs = [x["what"] for x in fp.hand_list(L, rid).get("references", [])]
+        folder = L.dir / fp.HAND_DIR / rid
+        return {"folder": posix(folder), "opened": bool(refs) and self.open_folder(folder), "references": refs}
+
     def review_prepare(self, name: str, body: dict) -> dict:
         return self.paid.review_prepare(name, body.get("key"), body.get("file"), body.get("brief", "review"))
 
@@ -3799,10 +3841,11 @@ class App:
         rel = posix(f.relative_to(ROOT)) if f.resolve().is_relative_to(ROOT) else posix(f)
         if not run:
             data = self.load(name)[0].data if name != PLATFORM else {}
-            what = next((w for w, rows in (("film", data.get("films")), ("scene", data.get("scenes")))
+            what = next((w for w, rows in (("film", data.get("films")), ("scene", data.get("scenes")), (
+                "the wanted picture", [x for x in data.get("library") or [] if x.get("wanted")]))
                          if any(x.get("id") == m[2] for x in rows or [])), None)
             if what is None:
-                raise HttpError(404, "no such film or scene")
+                raise HttpError(404, "no such film, scene or wanted picture")
             return safe_words(f"The director asked for a first draft with the routine {m[1]} for {what} {m[2]}: read "
                               f"{rel} and pipelines/film/routines/CONTEXT.md (A first draft) first; do not put the "
                               "routine's Asks first question: take the recommendation it names, act, and say in the "
@@ -5358,6 +5401,8 @@ def make_handler(app: App):
                 return self._json(200, app.paid.voices())
             if path == "/api/symptoms":
                 return self._json(200, app.symptoms())
+            if path == "/api/krea-guide":
+                return self._json(200, app.krea_guide())
             if path == "/api/builds":
                 return self._json(200, fp.looks.builds(fp.comfy_home()))
             if path == "/api/loras":
@@ -5474,6 +5519,11 @@ def make_handler(app: App):
                 self._same_origin("a learning is answered from the desk's own page only")
                 app.refuse_during_turn()
                 return self._json(200, app.thread_learning(name, self._body()))
+            if sub == "hand/prepare":
+                app.proj_dir(name)
+                self._same_origin("the references are opened from the desk's own page only")
+                app.refuse_while_archiving(name)
+                return self._json(200, app.hand_prepare(name, self._body()))
             if sub not in routes:
                 raise HttpError(404, "no such endpoint")
             app.proj_dir(name)

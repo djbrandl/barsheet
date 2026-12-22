@@ -11,7 +11,7 @@ import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLo
 import { runOp } from "../form.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
-import { isPictures, assetPages, madeBlock, makeBlock, looksSection } from "./pictures.js";
+import { isPictures, assetPages, madeBlock, makeBlock, promptBlock, byHand, handButton, looksSection } from "./pictures.js";
 import { routineButton, draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 
@@ -627,12 +627,15 @@ function attachList(e, model) {
     const l = arr(model.locations).find((x) => x.name === n);
     if (l && l.plate_file && l.plate_file.exists) out.push({ what: `${n}'s plate`, file: l.plate_file });
   }
-  return out;
+  // in the order the prompt names them, then the others: as fp lays them out
+  const said = (e.prompt || "").toLowerCase();
+  const at = (x) => { const i = said.indexOf(x.what.slice(0, x.what.lastIndexOf("'s ")).toLowerCase()); return i < 0 ? said.length : i; };
+  return out.sort((a, b) => at(a) - at(b));
 }
 
 /**
  * Copy the wanted entry's prompt. A refusal (no clipboard, permission denied) is said in a plain line beside the
- * button, and the prompt is selected so it can be copied by hand.
+ * button, and the prompt is selected so it can be copied by hand. Resolves to whether it was copied.
  */
 async function copyPrompt(e, btn) {
   const row = btn.parentElement;
@@ -640,8 +643,12 @@ async function copyPrompt(e, btn) {
   if (said) said.remove();
   try {
     await navigator.clipboard.writeText(e.prompt || "");
-    btn.textContent = "Copied";
-    setTimeout(() => { if (btn.isConnected) btn.textContent = "Copy prompt"; }, 1600);
+    const words = btn.textContent;
+    if (words !== "Copied") {
+      btn.textContent = "Copied";
+      setTimeout(() => { if (btn.isConnected) btn.textContent = words; }, 1600);
+    }
+    return true;
   } catch {
     row.appendChild(h("span", { class: "small amber as-copy-said", attrs: { role: "status" } }, "The browser would not copy. The prompt is selected: copy it by hand."));
     const pre = row.parentElement && row.parentElement.querySelector(".as-prompt");
@@ -652,6 +659,7 @@ async function copyPrompt(e, btn) {
       sel.removeAllRanges();
       sel.addRange(range);
     }
+    return false;
   }
 }
 
@@ -724,10 +732,12 @@ function dropBox(kind, take) {
 function wantedRow(e, model) {
   const L = live;
   const attach = e.route === "krea2" ? [] : attachList(e, model); // that route sends words only
-  const copyBtn = button("Copy prompt", { small: true, disabled: !e.prompt, onClick: (ev) => copyPrompt(e, ev.currentTarget) });
   const surface = kept(`surface:${e.id}`, h("input", { class: "input", type: "text", placeholder: e.route === "nano-banana-3" ? "Gemini app" : "" }));
   const uses = kept(`uses:${e.id}`, h("input", { class: "input narrow", type: "number", min: "0", step: "1" }));
   const out = h("div", { class: "fm-out" });
+  const hand = h("div", { class: "fm-out" });
+  const copyBtn = byHand(e) ? handButton(formCtx(), e, { refs: attach.length, copy: (b) => copyPrompt(e, b), out: hand })
+    : button("Copy prompt", { small: true, disabled: !e.prompt, onClick: (ev) => copyPrompt(e, ev.currentTarget) });
   const drop = dropBox(e.kind, (f) => fillWanted(e, f, surface, uses, out));
   return h("div", { class: "as-item", dataset: { item: `library:${e.id}` } },
     h("div", { class: "row wrap as-item-head" },
@@ -743,12 +753,14 @@ function wantedRow(e, model) {
       ["for", [arr(e.cast).join(", "), arr(e.locations).join(", "), arr(e.scenes).join(", ")].filter(Boolean).join("; ")],
       ["tags", arr(e.tags).join(", ")],
     ]),
-    e.prompt ? h("pre", { class: "as-prompt" }, e.prompt) : h("p", { class: "small faint" }, "No prompt written yet. Edit adds one."),
+    e.prompt ? h("pre", { class: "as-prompt" }, e.prompt) : h("p", { class: "small faint" }, `No prompt written yet.${e.write ? "" : " Edit adds one."}`),
+    promptBlock(formCtx(), e),
     makeBlock(formCtx(), e, { href, model, looks: L.data.assets.looks }),
     h("div", { class: "row wrap" }, copyBtn,
       attach.length
         ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)]))
         : e.route === "nano-banana-3" ? h("span", { class: "small faint" }, "Nothing to attach: it names no cast member or place with a picture.") : null),
+    hand,
     h("div", { class: "as-fill" }, field("Made on", surface), field("Generations it took", uses), drop),
     out);
 }

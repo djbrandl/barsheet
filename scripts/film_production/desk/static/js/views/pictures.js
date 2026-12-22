@@ -5,9 +5,10 @@
 import { api } from "../api.js";
 import { h, add, clear, button, moreMenu, discussButton, field, emptyState, errorText, modal, spinner } from "../ui.js";
 import { activityButton } from "../activity.js";
-import { ROUTE_WORDS, openSameLook } from "../forms.js";
+import { ROUTE_WORDS, openSameLook, openKreaPrompt } from "../forms.js";
 import { runOp } from "../form.js";
-import { openRun, lookWords } from "../runs.js";
+import { openRun, lookWords, checkRows } from "../runs.js";
+import { draftButton, askDraft } from "../routines.js";
 import { openLookForm, lookMenu } from "../looks.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -63,11 +64,12 @@ export function madeBlock(ctx, e, { href, model }) {
   const rows = [
     ["prompt", promptView(m.prompt)],
     m.negative ? ["negative", promptView(m.negative)] : null,
-    ["look", m.look ? lookWords(m.look) : none()],
-    ["settings", m.settings ? settingsView(m.settings) : none()],
-    ["seed", m.seed === null || m.seed === undefined ? none() : h("span", { class: "mono" }, String(m.seed))],
+    ...(m.by_hand ? [] : [
+      ["look", m.look ? lookWords(m.look) : none()],
+      ["settings", m.settings ? settingsView(m.settings) : none()],
+      ["seed", m.seed === null || m.seed === undefined ? none() : h("span", { class: "mono" }, String(m.seed))]]),
     ["route", m.route ? ROUTE_WORDS[m.route] || m.route : none()],
-    ["references", m.references ? (m.references.length ? m.references.join(", ") : "none sent") : none()],
+    ["references", m.references ? (m.references.length ? `${m.references.join(", ")}${m.by_hand ? " (as laid out for it)" : ""}` : m.by_hand ? "none laid out" : "none sent") : none()],
     m.by_run ? ["ComfyUI", m.graph && e.file && e.file.url
       ? [h("a", { href: e.file.url, download: e.file.name }, "The file"), " holds its graph: drop it on ComfyUI's canvas to open it."]
       : "the file holds no graph, so ComfyUI cannot open it as a workflow"] : null,
@@ -84,6 +86,41 @@ export function madeBlock(ctx, e, { href, model }) {
       button("Same look, different subject", { small: true, disabled: !m.by_run, title: m.by_run ? "Adds a wanted picture with this look and your subject" : "Its look was not recorded", onClick: () => openSameLook(ctx, e) }),
       m.by_run ? moreMenu(e.id, [["Save its look", () => saveLook(ctx, { of: e.id }, { href, model, out })]]) : h("span", { class: "small faint" }, "Its look was not recorded.")),
     out);
+}
+
+/** The prompt of a wanted Krea 2 picture: what its check against the guide says, and the ways to write it. */
+export function promptBlock(ctx, e) {
+  if (!e.write) return null;
+  const edit = button("Write the prompt", { small: true, title: "Its nine fields, in the order of the Krea guide", onClick: () => openKreaPrompt(ctx, e) });
+  if (!e.prompt) return h("div", { class: "row wrap" }, edit, draftButton(ctx, "krea-prompt", e.id, "Draft the prompt"));
+  return h("div", { class: "as-made" },
+    h("dl", { class: "kv small" }, h("dt", {}, "Krea guide"), h("dd", {}, checkRows(e.write.check))),
+    h("div", { class: "row wrap" }, edit, moreMenu(`the prompt of ${e.id}`, [["Draft the prompt again", () => askDraft(ctx, "krea-prompt", e.id)]])));
+}
+
+/** Whether a wanted picture is made by the director outside the desk, which only prepares it. */
+export const byHand = (e) => e.kind === "image" && (e.route === "nano-banana-3" || e.route === "by-hand");
+
+/**
+ * The press for a picture made by hand: the prompt to the clipboard, the references laid out in a folder that opens.
+ * `copy(button)` copies and says so itself when the browser will not; what else happened goes to `out`.
+ */
+export function handButton(ctx, e, { refs, copy, out }) {
+  const b = button(refs ? "Copy prompt and open references" : "Copy prompt", { small: true, disabled: !e.prompt, title: refs ? "Copies the prompt and opens a folder with its references, numbered. Nothing is sent." : "Nothing is sent.", onClick: async () => {
+    if (b.getAttribute("aria-disabled") === "true") return;
+    b.setAttribute("aria-disabled", "true");
+    const copied = await copy(b); // first, while the press still counts for the browser
+    try {
+      const r = await api.handPrepare(ctx.project, { id: e.id });
+      const n = r.references.length;
+      add(clear(out), h("div", { class: "small muted", attrs: { role: "status" } },
+        copied ? "The prompt is copied. " : "", n ? `${r.opened ? "The folder is open" : "The folder could not be opened"}, with ${n === 1 ? "1 reference" : `${n} references`} in the prompt's order: ` : "", n ? h("span", { class: "mono" }, r.folder) : ""));
+    } catch (err) {
+      add(clear(out), h("div", { class: "hint red", attrs: { role: "alert" } }, errorText(err)));
+    }
+    b.removeAttribute("aria-disabled");
+  } });
+  return b;
 }
 
 /** A wanted picture's look and the press that makes it on this PC; other routes keep their own way. */

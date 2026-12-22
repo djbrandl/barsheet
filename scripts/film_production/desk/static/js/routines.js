@@ -24,10 +24,13 @@ export function routineButton(ctx, name, words) {
 export function draftButton(ctx, name, id, words, small = true) {
   return button(words, {
     kind: "primary", small, title: "Claude writes a first draft without asking first; what it writes waits on you",
-    onClick: () => {
-      if (ctx && ctx.discuss) ctx.discuss("project", "The world's conversation", { mode: "do", text: `Draft the routine ${name} for ${id}.`, send: true });
-    },
+    onClick: () => askDraft(ctx, name, id),
   });
+}
+
+/** What that button sends. */
+export function askDraft(ctx, name, id) {
+  if (ctx && ctx.discuss) ctx.discuss("project", "The world's conversation", { mode: "do", text: `Draft the routine ${name} for ${id}.`, send: true });
 }
 
 /** The list of routines (title and its "Asks first" line); `choose(name)` is called with the one picked. */

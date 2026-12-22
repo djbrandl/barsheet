@@ -1,0 +1,249 @@
+"""Tests for a wanted picture's words: the nine fields of a Krea 2 prompt, the check against the workspace's guide, and a
+picture the director makes by hand. The workspace folder is a stand-in; no folder is opened."""
+from __future__ import annotations
+
+import json
+import shutil
+
+import pytest
+
+from test_looks import REPO, add_picture, home, look, patch, row  # noqa: F401  (home is a fixture; it sets the paths)
+from film_production import fp, krea_prompt as kp  # noqa: E402
+from standin_comfy import recipe  # noqa: E402
+from test_film_desk import ok, pdesk, refused, touch  # noqa: E402,F401
+
+SAME = {"Sec-Fetch-Site": "same-origin"}
+WORDS = {  # one that passes, written to the guide
+    "camera": "Captured from eye level in a medium shot, a 62yo woman bends over a stove.",
+    "head": "Her head is turned to the left, her gaze on the pot.", "hair": "Grey hair in one plait over the right shoulder.",
+    "skin": "Lined skin, a thin scar on the chin. A stocky build.", "clothing": "She wears a brown wool dress under a linen apron.",
+    "arms": "Her right hand holds a ladle, the left rests on the rail.", "background": "A tiled wall behind her, a window on the left.",
+    "light": "Daylight falls in from the left and leaves soft shadows on the right.", "capture": "A 35mm film photograph with fine grain."}
+
+
+def want(d, **fields) -> str:
+    body = {"op": "ref.want", "kind": "image", "about": "the kitchen", "route": "krea2", **fields}
+    return ok(d, body)["change"]["item"].split(":")[1]
+
+
+# --------------------------------------------------------------------------- E31: nine fields, one prompt
+def test_the_nine_fields_are_saved_and_sent_as_one_prompt(pdesk):  # noqa: F811
+    d, rid = pdesk, want(pdesk)
+    ok(d, {"op": "ref.set", "id": rid, "fields": WORDS})
+    e = row(d, rid)
+    assert e["prompt"] == " ".join(WORDS.values()) and e["write"] == {"fields": WORDS, "kept": True, "check": []}
+    ok(d, {"op": "ref.set", "id": rid, "fields": {"light": "One lamp above, hard shadows below"}})  # the others stay
+    e = row(d, rid)
+    assert e["prompt"].endswith("grain.") and "One lamp above, hard shadows below. A 35mm" in e["prompt"] and WORDS["hair"] in e["prompt"]
+    ok(d, {"op": "ref.set", "id": rid, "fields": dict.fromkeys(WORDS, "")})
+    left = next(x for x in d.ledger("beta")["library"] if x["id"] == rid)
+    assert left["prompt"] is None and "prompt_fields" not in left
+
+
+def test_a_prompt_changed_as_one_text_is_split_again(pdesk):  # noqa: F811
+    d, rid = pdesk, want(pdesk, prompt="A wide shot of a mill at eye level. Low sun from the right. Trees on the left.")
+    e = row(d, rid)["write"]
+    assert e["kept"] is False and (e["fields"]["camera"], e["fields"]["head"]) == ("A wide shot of a mill at eye level.", "")
+    ok(d, {"op": "ref.set", "id": rid, "fields": WORDS})
+    ok(d, {"op": "ref.set", "id": rid, "prompt": "A mill."})
+    e = row(d, rid)
+    assert e["prompt"] == "A mill." and e["write"]["kept"] is False and e["write"]["fields"]["hair"] == ""
+    assert "prompt_fields" not in next(x for x in d.ledger("beta")["library"] if x["id"] == rid)
+
+
+@pytest.mark.parametrize("text", [
+    "", "a mill", "A mill. A 34yo man stands. His hair is red. Light falls from the left", "one, two hands, a wall, soft light",
+    "Dr. Hale waits. She said \"Go.\" Then left.", "a hall,\none lamp"])
+def test_no_word_is_lost_in_the_split(text):
+    got = kp.split(text)
+    assert sorted(" ".join(got.values()).replace(",", " ").split()) == sorted(text.replace(",", " ").split()) and tuple(got) == kp.FIELDS
+
+
+def test_an_empty_prompt_is_prefilled_from_what_the_world_says(pdesk):  # noqa: F811
+    d = pdesk
+    ok(d, {"op": "cast.set", "name": "Mara", "about": "The housekeeper, 60yo. Grey hair in a plait. She wears a brown dress."})
+    ok(d, {"op": "location.set", "name": "Mill", "about": "A stone mill with a wheel on the left"})
+    ok(d, {"op": "lock.add", "kind": "light", "owner": "Mill", "title": "low sun", "text": "low sun from the right"})
+    rid = want(d, cast=["Mara"], locations=["Mill"])
+    e = row(d, rid)
+    f = e["write"]["fields"]
+    assert f["camera"].startswith("the kitchen. Mara: The housekeeper") and "Grey hair" in f["hair"] and "brown dress" in f["clothing"]
+    assert (f["background"], f["light"], f["capture"]) == ("A stone mill with a wheel on the left", "low sun from the right", "")
+    assert (e["prompt"], e["write"]["kept"], e["write"]["check"]) == (None, False, None)  # shown, not saved
+
+
+@pytest.mark.parametrize("given, said", [
+    ({"camera": "a mill", "mood": "sad"}, "'mood' is not one of the nine fields"), ({"camera": "x" * 1501}, "too long"),
+    ({"camera": 5}, "names, each with its words"), ({}, "names, each with its words"), ("a mill", "names, each with its words"),
+    ({"camera": "x" * 20000}, "too long")])
+def test_fields_that_cannot_be_are_refused(pdesk, given, said):  # noqa: F811
+    rid = want(pdesk, prompt="A mill.")
+    assert said in refused(pdesk, {"op": "ref.set", "id": rid, "fields": given})
+    assert row(pdesk, rid)["prompt"] == "A mill."
+
+
+def test_another_route_has_no_nine_fields(pdesk):  # noqa: F811
+    d, rid = pdesk, want(pdesk, route="nano-banana-3")
+    assert row(d, rid)["write"] is None
+    assert "not a picture on the Krea 2 route" in refused(d, {"op": "ref.set", "id": rid, "fields": WORDS})
+    assert "not both" in refused(d, {"op": "ref.set", "id": want(d), "fields": WORDS, "prompt": "x"})
+
+
+@pytest.mark.parametrize("odd", [5, [], {"camera": 5}, {"other": "x"}, None, {"camera": ["x"]}])
+def test_an_odd_record_of_the_fields_reads_as_the_prompt(pdesk, odd):  # noqa: F811
+    rid = want(pdesk, prompt="A mill.")
+    patch(pdesk, rid, prompt_fields=odd)
+    assert row(pdesk, rid)["write"]["fields"]["camera"] == "A mill."
+
+
+def test_another_like_it_keeps_the_fields(pdesk):  # noqa: F811
+    d = pdesk
+    prompt = kp.join(WORDS)
+    src = add_picture(d, prompt=prompt, prompt_fields=WORDS, made_with={
+        "by": "still_run", "route": "krea2", "recipe": recipe(), "prompt": prompt, "references": [], "graph": True, "look": {}})
+    new = ok(d, {"op": "ref.another", "id": src})["change"]["item"].split(":")[1]
+    assert row(d, new)["write"]["kept"] is True and row(d, new)["prompt"] == prompt
+
+
+# --------------------------------------------------------------------------- E32: the check against the guide
+@pytest.mark.parametrize("change, field, says", [
+    ({"light": "Soft light, faint shadows."}, "light", "no direction"), ({"light": "Lit from the left."}, "light", "nothing about the shadows"),
+    ({"camera": "A 62yo woman at a stove, wide shot."}, "camera", "no camera angle"), ({"camera": "At eye level, a stove."}, "camera", "no framing"),
+    ({"background": "A tiled wall."}, "background", "no object a side"), ({"arms": "She stands."}, "arms", "no arm or hand"),
+    ({"capture": "A masterpiece, 8k."}, "capture", "names nothing a camera sees"), ({"hair": ""}, "hair", "Nothing is written"),
+    ({"camera": "Eye level, medium shot of a 62 year old woman."}, "camera", "like 34yo"), ({"skin": "(freckles:1.3) on the nose"}, "skin", "not tags or weights"),
+    ({"capture": "The 8score style."}, "capture", "watermark")])
+def test_a_failing_field_is_named(change, field, says):
+    assert kp.check(WORDS) == []
+    rows = kp.check({**WORDS, **change})
+    assert [x["field"] for x in rows] == [field] and says in rows[0]["says"] and not kp.passes(rows)
+
+
+def test_a_picture_with_nobody_in_it_needs_no_person():
+    place = {k: v for k, v in WORDS.items() if k not in kp.PERSON} | {"camera": "A wide shot from eye level of a mill."}
+    place["background"] = "A tiled wall, a window on the left."
+    assert kp.check(place) == [] and {x["field"] for x in kp.check(place, someone=True)} == set(kp.PERSON)
+    r = recipe(sampler={**recipe()["sampler"], "cfg": 1})
+    (note,) = kp.check(place, recipe=r)
+    assert note["note"] and "negative prompt does nothing" in note["says"] and kp.passes([note])
+
+
+def test_the_check_is_said_by_the_tool_and_on_the_page(pdesk, capsys):  # noqa: F811
+    d, rid = pdesk, want(pdesk, prompt="A mill.")
+    lines = ok(d, {"op": "ref.set", "id": rid, "fields": {**WORDS, "light": "Soft."}})["lines"]
+    assert any(x.startswith("fails light (Light): It gives the light no direction") for x in lines) and "does not pass the Krea guide" in lines[-1]
+    assert {x["field"] for x in row(d, rid)["write"]["check"]} == {"light"}
+    p = d.projects / "beta"
+    before = (p / fp.LEDGER).read_bytes()
+    capsys.readouterr()
+    assert fp.main(["ref", str(p), "check", rid]) == 0 and "does not pass" in capsys.readouterr().out
+    assert fp.main(["ref", str(p), "check", rid, "--about", "x"]) == 1 and (p / fp.LEDGER).read_bytes() == before
+    assert fp.main(["ref", str(p), "check", want(d)]) == 1  # no prompt
+
+
+def test_the_guides_own_words_stand_under_each_field(pdesk, home):  # noqa: F811
+    got = pdesk.get("/api/krea-guide")[1]
+    words = {x["key"]: x["words"] for x in got["fields"]}
+    assert got["there"] and tuple(words) == kp.FIELDS and words["head"] == "Head, gaze and expression."
+    assert words["skin"] == "Hair, then skin and what is on it. Body build." and "Not of the list" not in str(words)
+    f = home / kp.GUIDE
+    f.write_text("# Prompting Krea 2\n\n## Order of a new prompt\n\n1. One.\n", encoding="utf-8")  # its list changed
+    assert pdesk.get("/api/krea-guide")[1]["there"] is False
+    f.unlink()
+    got = pdesk.get("/api/krea-guide")[1]
+    assert got["there"] is False and [x["words"] for x in got["fields"]] == [""] * 9
+
+
+def test_a_draft_can_be_asked_for_a_wanted_picture(pdesk):  # noqa: F811
+    app, rid = pdesk.app, want(pdesk)
+    said = app.routine_line("beta", f"Draft the routine krea-prompt for {rid}.")
+    assert f"for the wanted picture {rid}" in said and "pipelines/film/routines/krea-prompt.md" in said
+    there = add_picture(pdesk)
+    with pytest.raises(Exception, match="no such film, scene or wanted picture"):
+        app.routine_line("beta", f"Draft the routine krea-prompt for {there}.")
+
+
+# --------------------------------------------------------------------------- E34: made by hand
+@pytest.fixture
+def hand(pdesk):  # noqa: F811
+    """A wanted picture on the by-hand route with Mara's sheet and the Mill's plate, and what the desk opened."""
+    d, p = pdesk, pdesk.projects / "beta"
+    d.opened = []
+    d.app.open_folder = lambda folder: d.opened.append(folder) or True
+    for name in ("mara.png", "mill.png"):
+        touch(p / "refs" / name, b"\x89PNG\r\n\x1a\n" + name.encode())
+    ok(d, {"op": "cast.set", "name": "Mara", "sheet": "refs/mara.png"})
+    ok(d, {"op": "location.set", "name": "Mill", "plate": "refs/mill.png"})
+    d.rid = want(d, route="nano-banana-3", prompt="The Mill at dusk, Mara at its door", cast=["Mara"], locations=["Mill"])
+    return d
+
+
+def prepare(d, rid, headers=SAME):
+    return d.post("/api/projects/beta/hand/prepare", {"id": rid}, headers=headers)[:2]
+
+
+def test_one_press_lays_out_the_words_and_the_references(hand):
+    d, p = hand, hand.projects / "beta"
+    before = (p / fp.LEDGER).read_bytes()
+    code, got = prepare(d, d.rid)
+    folder = p / "by_hand" / d.rid
+    assert code == 200 and got == {"folder": fp.posix(folder), "opened": True, "references": ["Mill's plate", "Mara's sheet"]}  # the prompt's order
+    assert d.opened == [folder] and (p / fp.LEDGER).read_bytes() == before
+    assert sorted(x.name for x in folder.iterdir()) == ["01_Mill_plate.png", "02_Mara_sheet.png", "prepared.json", "prompt.txt"]
+    assert (folder / "prompt.txt").read_text(encoding="utf-8") == "The Mill at dusk, Mara at its door\n"
+    assert (folder / "02_Mara_sheet.png").read_bytes() == (p / "refs/mara.png").read_bytes()
+
+
+def test_a_second_press_replaces_what_the_first_laid_out_and_nothing_else(hand):
+    d, folder = hand, hand.projects / "beta/by_hand" / hand.rid
+    prepare(d, d.rid)
+    (folder / "from_gemini.png").write_bytes(b"theirs")
+    ok(d, {"op": "ref.set", "id": d.rid, "locations": [], "prompt": "Mara alone"})
+    assert prepare(d, d.rid)[1]["references"] == ["Mara's sheet"]
+    assert sorted(x.name for x in folder.iterdir()) == ["01_Mara_sheet.png", "from_gemini.png", "prepared.json", "prompt.txt"]
+    listed = json.loads((folder / "prepared.json").read_text(encoding="utf-8"))
+    (folder / "prepared.json").write_text(json.dumps({**listed, "references": [{"what": "x", "path": "x", "copy": "from_gemini.png"},
+                                                                               {"what": "x", "path": "x", "copy": "../../production.json"}]}), encoding="utf-8")
+    prepare(d, d.rid)
+    assert (folder / "from_gemini.png").read_bytes() == b"theirs" and (d.projects / "beta" / fp.LEDGER).is_file()
+
+
+def test_with_nothing_to_attach_no_folder_is_opened(hand):
+    d = hand
+    (d.projects / "beta/refs/mara.png").unlink()  # its file is gone
+    rid = want(d, route="by-hand", prompt="a mill", cast=["Mara"])
+    assert prepare(d, rid)[1]["references"] == [] and prepare(d, rid)[1]["opened"] is False and d.opened == []
+
+
+def test_what_cannot_be_prepared_is_refused_and_nothing_is_written(hand):
+    d = hand
+    for rid, said in ((want(d, route="nano-banana-3"), "no prompt yet"), (want(d, prompt="a mill"), "not made by hand"),
+                      (add_picture(d), "already has its file"), ("r404", ""), ("../x", "must be an id"), (5, "must be an id")):
+        code, got = prepare(d, rid)
+        assert code == 400 and said in got["error"], rid
+    assert prepare(d, d.rid, headers={"Sec-Fetch-Site": "cross-site"})[0] == 403 and prepare(d, d.rid, headers={})[0] == 403
+    assert d.opened == [] and not (d.projects / "beta/by_hand").exists()
+
+
+def test_the_picture_dropped_back_fills_its_entry_and_keeps_what_was_laid_out(hand):
+    d, p = hand, hand.projects / "beta"
+    prepare(d, d.rid)
+    ok(d, {"op": "ref.set", "id": d.rid, "about": "the mill, evening"})
+    touch(p / "refs/_inbox/result.png", b"\x89PNG\r\n\x1a\nresult")
+    ok(d, {"op": "ref.fill", "id": d.rid, "file": "refs/_inbox/result.png", "surface": "Gemini app", "uses": 3})
+    e = row(d, d.rid)
+    m = e["made"]
+    assert e["wanted"] is False and (m["by_run"], m["by_hand"], m["prompt"], m["route"]) == (False, True, "The Mill at dusk, Mara at its door", "nano-banana-3")
+    assert m["references"] == ["refs/mill.png", "refs/mara.png"] and (e["surface"], e["uses"]) == ("Gemini app", 3)
+    new = ok(d, {"op": "ref.another", "id": d.rid})["change"]["item"].split(":")[1]
+    e = row(d, new)
+    assert (e["route"], e["prompt"], e["wanted"]) == ("nano-banana-3", "The Mill at dusk, Mara at its door", True)
+
+
+def test_a_picture_filled_without_the_press_has_nothing_on_record(hand):
+    d, p = hand, hand.projects / "beta"
+    prepare(d, d.rid)
+    shutil.rmtree(p / "by_hand")  # the folder went, or was never made
+    touch(p / "refs/_inbox/result.png", b"\x89PNG\r\n\x1a\nresult")
+    ok(d, {"op": "ref.fill", "id": d.rid, "file": "refs/_inbox/result.png"})
+    assert row(d, d.rid)["made"]["references"] is None and "made_with" not in next(x for x in d.ledger("beta")["library"] if x["id"] == d.rid)

@@ -255,7 +255,7 @@ def run(argv=None) -> int:
     print("facts: " + json.dumps({"id": rid, "about": entry.get("about"), "seed": seed,
                                   "prompt": recipe["prompts"]["positive"], "negative": recipe["prompts"]["negative"],
                                   "look": {k: look[k] for k in ("id", "title", "source", "of")},
-                                  "settings": looks.facts(recipe)}))
+                                  "settings": looks.facts(recipe), "check": fp.krea_check(L.data, entry)}))
     print(state_line(a.comfy, st))
     print(f"writes: {fp.posix(out)}, which fills library {rid}; ComfyUI keeps its own copy in its output folder")
     for b in blocked:

@@ -421,7 +421,11 @@ def negative_of(recipe: dict) -> str:
 def made_view(entry: dict) -> dict:
     """What made a picture, for its page; a fact that was never recorded is None ("not recorded"). references: a list,
     empty when it is on record that none were sent."""
-    made = made_with(entry)
+    made, hand = made_with(entry), as_dict(entry.get("made_with"))
+    if not made and hand.get("by") == "hand":  # as the desk laid it out; what was sent is the director's
+        refs = hand.get("references")
+        return {"by_run": False, "by_hand": True, "prompt": hand.get("prompt") or None, "look": None, "seed": None,
+                "route": hand.get("route") or None, "references": refs if isinstance(refs, list) else None, "settings": None}
     if not made:
         return {"by_run": False, "prompt": entry.get("prompt") or None, "look": None, "seed": None,
                 "route": entry.get("route") or None, "references": None, "settings": None}

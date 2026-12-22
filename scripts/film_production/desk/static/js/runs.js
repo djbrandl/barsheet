@@ -123,6 +123,13 @@ export function lookWords(look) {
   return [name, from].filter(Boolean).join(", ");
 }
 
+/** What the check of a Krea prompt against the guide found: each field that fails by name, then what is worth a look. */
+export function checkRows(rows) {
+  const all = arr(rows);
+  if (!all.length) return h("span", { class: "muted" }, "the prompt passes its check");
+  return h("div", {}, all.map((x) => h("div", { class: x.note ? "muted" : "amber" }, `${x.label}: ${x.says}`)));
+}
+
 function quoteView(kind, q) {
   const facts = quoteFacts;
   const writes = typeof q.writes === "string" ? q.writes : many(q.writes).join("; ");
@@ -158,6 +165,7 @@ function quoteView(kind, q) {
         ["Settings", [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler, ...arr(s.also), `seed ${q.seed}`].filter(Boolean).join(", ")],
         ["LoRAs", listOr(arr(s.loras).map((x) => `${x.name} ${x.strength}`), "none")],
         ["Prompt, as sent", h("div", { class: "as-madewords" }, q.prompt || "")],
+        ["Krea guide", checkRows(q.check)],
         q.negative ? ["Negative prompt", h("div", { class: "as-madewords" }, q.negative)] : null,
         ["References", "none: this route sends words only"],
         ...tail,
