@@ -209,6 +209,12 @@ def test_quote_fields(desk):
     assert desk.calls("--go") == []  # preparing spends nothing
 
 
+def test_a_file_from_outside_the_world_is_listed_with_its_whole_path(tmp_path):
+    world, away = tmp_path / "proj", tmp_path / "elsewhere" / "face.png"
+    ups = runs.RunManager._uploads({"pdir": world, "files": {"image 1": world / "refs" / "a.png", "image 2": away}})
+    assert [u["path"] for u in ups] == ["refs/a.png", away.as_posix()]
+
+
 def test_price_falls_back_to_the_job_file_then_the_rates(desk, monkeypatch):
     monkeypatch.setenv("FAKE_RUNNER_MODE", "nobill")
     job_json(desk.alpha / "jobs/j_a", price=2.5)

@@ -1174,7 +1174,8 @@ class RunManager:
 
     @staticmethod
     def _uploads(j: dict) -> list[dict]:
-        """The media files the paid runner's check and start send (job.json's reference_* lists), with their sizes."""
+        """The media files the paid runner's check and start send (job.json's reference_* lists), with their sizes. One from
+        outside the world has its whole path: the director sees where it comes from before it is sent."""
         out = []
         for name, f in j["files"].items():
             kind = name.split(" ")[0]
@@ -1184,7 +1185,7 @@ class RunManager:
                 size = f.stat().st_size if f.is_file() else None
             except OSError:
                 size = None
-            rel = fp.posix(f.relative_to(j["pdir"])) if f.is_relative_to(j["pdir"]) else f.name
+            rel = fp.posix(f.relative_to(j["pdir"])) if f.is_relative_to(j["pdir"]) else fp.posix(f)
             out.append({"kind": kind, "path": rel, "bytes": size, "size": size_text(size), "exists": size is not None})
         return out
 
