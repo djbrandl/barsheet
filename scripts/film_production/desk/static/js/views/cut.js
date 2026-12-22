@@ -11,8 +11,9 @@
 
 import { api } from "../api.js";
 import { stepHref } from "../nav.js";
-import { runOp, refusalView } from "../form.js";
+import { opAction, refusalView } from "../form.js";
 import { h, add, clear, fmt, button, section, field, emptyState, spinner, toast, attempt, modal, confirmDialog, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
+import { relabel } from "../icons.js";
 import { activityButton } from "../activity.js";
 
 const DEFAULT_FPS = 24;
@@ -137,6 +138,7 @@ function normalize(raw) {
   const bpm = num(d.bpm, 0);
   const sc = d.scene && typeof d.scene === "object" ? d.scene : {};
   const byStart = (a, b) => a.start - b.start || a.end - b.end;
+  const pieces = (list) => objs(list).map((p) => { const sp = spanOf(p); return sp && { job: str(p.job), ...sp, in: num(p.in_s), take: takeOf(p.take) }; }).filter(Boolean);
   return {
     scene: { id: str(sc.id), name: str(sc.name) },
     scenes: objs(d.scenes).map((s) => ({ id: str(s.id), name: str(s.name) })).filter((s) => s.id),
@@ -164,7 +166,10 @@ function normalize(raw) {
         id: str(j.id), ...sp, take: takeOf(j.take), newest: takeOf(j.newest),
         counts: { total: num(c.total), pending: num(c.pending), approved: num(c.approved), rejected: num(c.rejected) },
       };
-    }).filter(Boolean).sort(byStart),
+    }).filter(Boolean),
+    cut: pieces(d.cut),
+    newest: pieces(d.newest),
+    said: texts(d.said),
     audio: objs(d.audio).map((a) => ({
       id: str(a.id), kind: str(a.kind), label: str(a.label), at: num(a.at_s), in: Math.max(0, num(a.in_s)),
       gainDb: num(a.gain_db), mute: a.mute === true, file: a.file && typeof a.file === "object" ? a.file : null,
@@ -178,8 +183,8 @@ function normalize(raw) {
 // ----------------------------------------------------------------------------- segments
 /**
  * The picture for the chosen source as a sorted list covering [0, length] with no gaps and no overlaps:
- * {start, end, kind: "video" | "still" | "none", url, mediaAt, label}. A take's media time 0 sits at its job's start;
- * the guide and the animatic run on scene time. An earlier job wins an overlap.
+ * {start, end, kind: "video" | "still" | "none", url, mediaAt, label}. The takes come laid by the server, piece by piece
+ * in order, each with its place in its file; the guide and the animatic run on scene time.
  */
 function buildSegments(D, mode) {
   const L = D.length;
@@ -216,14 +221,13 @@ function buildSegments(D, mode) {
 
   let c = 0;
   if (fromTakes) {
-    for (const j of D.jobs) {
-      const take = mode === "cut" ? j.take : j.newest;
-      if (!take || !playable(take.file, "video")) continue;
-      const s = Math.max(j.start, c);
-      const e = Math.min(j.end, L);
+    for (const p of mode === "cut" ? D.cut : D.newest) {
+      if (!p.take || !playable(p.take.file, "video")) continue;
+      const s = Math.max(p.start, c);
+      const e = Math.min(p.end, L);
       if (e - s <= 1e-3) continue;
       fill(c, s);
-      push({ start: s, end: e, kind: "video", url: take.file.url, mediaAt: s - j.start, label: `take ${str(take.n) || "?"} of ${j.id}, ${verdictWords(take.verdict)}` });
+      push({ start: s, end: e, kind: "video", url: p.take.file.url, mediaAt: p.in + (s - p.start), label: `take ${str(p.take.n) || "?"} of ${p.job}, ${verdictWords(p.take.verdict)}` });
       c = e;
     }
   }
@@ -543,7 +547,7 @@ function paint(mine) {
   const t = Math.min(clockNow(E), D.length);
   setText(els.tc, fmt.tc(t));
   setText(els.barBeat, barBeat(D, t));
-  setText(els.noteBtn, `Note at ${fmt.tc(t)}`);
+  relabel(els.noteBtn, `Note at ${fmt.tc(t)}`);
   setText(els.now, E.nowText || NOTHING);
   setText(els.msg, E.msg || "");
   els.msg.classList.toggle("red", !!E.msgRed);
@@ -566,7 +570,7 @@ function reflect(mine) {
   const E = mine.eng;
   const D = mine.D;
   if (!els.playBtn || !D) return;
-  setText(els.playBtn, E.playing ? "Pause" : "Play");
+  relabel(els.playBtn, E.playing ? "Pause" : "Play");
   els.playBtn.disabled = !(D.length > 0);
   SPEEDS.forEach((r, i) => els.speedBtns[i].setAttribute("aria-pressed", String(r === E.rate)));
   SOURCES.forEach(([id], i) => {
@@ -802,7 +806,18 @@ async function load(mine, scene) {
   const seq = ++mine.seq;
   const raw = await api.timeline(mine.project, scene || undefined, mine.film);
   if (T !== mine || seq !== mine.seq) return; // the director has moved on: drop it
-  apply(mine, normalize(raw));
+  if (raw && raw.scene === null) noScene(mine);
+  else apply(mine, normalize(raw));
+}
+
+/** A film with no scene, one whose last scene was just removed included: there is nothing to cut, and the way on. */
+function noScene(mine) {
+  if (mine.D) resetForScene(mine);
+  mine.D = null;
+  mine.built = false; // the first scene builds the page
+  add(clear(mine.root),
+    emptyState("This film has no scenes yet, so there is nothing to cut. Scenes are made on the Storyboard step."),
+    h("a", { href: stepHref(mine.project, mine.film, "storyboard") }, "Open Storyboard"));
 }
 
 function resetForScene(mine) {
@@ -1029,97 +1044,35 @@ function editListSection(mine) {
 const texts = (x) => (Array.isArray(x) ? x.map(String) : []);
 
 /**
- * The film's finish: the per-film gate as the project read gives it (finish {state, date, evidence}, finish_file),
- * and its form (gate.finish). Pass and fail take an evidence file of this project, chosen from the inbox or uploaded
- * now; pending clears the gate. It is the director's act: the server refuses it while a conversation turn runs, and
- * its sentence shows under the form.
+ * The film's finish, as the project read gives it (finish {state, date, evidence}, finish_file): one press says the film is
+ * finished, with a line of the director's if they want one, and one press takes it back. An older finish can say
+ * "failed" or name a file.
  */
 function renderFinish(mine) {
   const d = mine.ctx.data || {};
   const f = (Array.isArray(d.films) ? d.films : []).find((x) => x.id === mine.film) || null;
-  const g = f && f.finish && typeof f.finish === "object" ? f.finish : null;
-  const file = f && f.finish_file && typeof f.finish_file === "object" ? f.finish_file : null;
-  patch(mine.els.finish, JSON.stringify([g, file, f && f.title]), () => section("Finish of this film", {},
-    g && g.state
-      ? h("dl", { class: "kv" },
-          h("dt", {}, "State"), h("dd", {}, g.state),
-          g.date ? [h("dt", {}, "Date"), h("dd", {}, fmt.date(g.date))] : null,
-          g.evidence ? [h("dt", {}, "Evidence"), h("dd", {}, file && file.exists && file.url
-            ? h("a", { class: "mono", href: file.url, target: "_blank", rel: "noopener" }, file.name || str(g.evidence))
-            : h("span", { class: "mono" }, `${str(g.evidence)}${file && !file.exists ? " (missing)" : ""}`))] : null)
-      : h("p", { class: "muted" }, `The finish gate of ${f ? f.title || f.id : "this film"} is not passed yet.`),
-    f ? finishForm(mine, g) : null));
-}
-
-function finishForm(mine, g) {
-  const project = mine.project;
-  const fid = mine.film;
-  const state = h("select", { class: "select", attrs: { "aria-label": "Finish state" } },
-    [["pass", "pass"], ["fail", "fail"], ["pending", "pending (clears it)"]].map(([v, label]) => h("option", { value: v }, label)));
-  // the ledger says passed / failed / pending; the op takes pass / fail / pending
-  state.value = { passed: "pass", failed: "fail", pending: "pending" }[g && g.state] || "pass";
-  const fileSel = h("select", { class: "select", attrs: { "aria-label": "Evidence file" } });
-  const picker = h("input", { type: "file", class: "tl-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" } });
-  const upState = h("span", { class: "small muted" });
-  const upload = button("Upload a file", { small: true, onClick: () => picker.click() });
-  const out = h("div", { class: "fm-out" });
-  let inbox = [];
-  const fill = (keep) => {
-    clear(fileSel).appendChild(h("option", { value: "" }, inbox.length ? "Choose a file..." : "No file in the inbox yet"));
-    if (g && g.evidence && !inbox.some((x) => x.path === g.evidence)) fileSel.appendChild(h("option", { value: g.evidence }, `${g.evidence} (the evidence now)`));
-    for (const x of inbox) fileSel.appendChild(h("option", { value: x.path }, x.name || x.path));
-    fileSel.value = keep || (g && g.evidence) || "";
-  };
-  fill();
-  api.refs(project).then((r) => {
-    inbox = objs(r && r.inbox).filter((x) => x.exists && x.path && x.kind !== "folder");
-    if (T === mine) fill(fileSel.value);
-  }, () => {});
-  picker.addEventListener("change", async () => {
-    const pickedFile = picker.files && picker.files[0];
-    picker.value = "";
-    if (!pickedFile) return;
-    try {
-      const r = await api.upload(project, pickedFile, (x) => { upState.textContent = `sending ${Math.round(x * 100)}%`; });
-      upState.textContent = "in the inbox";
-      if (r && r.file && r.file.path) {
-        inbox = [...inbox.filter((x) => x.path !== r.file.path), r.file];
-        fill(r.file.path);
-      }
-    } catch (e) {
-      upState.textContent = errorText(e);
-    }
+  if (!f) return;
+  const g = f.finish && typeof f.finish === "object" ? f.finish : null;
+  const file = f.finish_file && typeof f.finish_file === "object" ? f.finish_file : null;
+  const done = !!g && g.state === "passed";
+  patch(mine.els.finish, JSON.stringify([g, file]), () => {
+    const note = h("input", { class: "input", type: "text", placeholder: "A note, if you want one", attrs: { "aria-label": "A note on the finished film" } });
+    const act = opAction({
+      project: mine.project,
+      label: done ? "Undo: not finished yet" : "This film is finished",
+      kind: done ? "small" : "primary small",
+      body: () => ({ op: "gate.finish", fid: mine.film, state: done ? "pending" : "pass", ...(!done && note.value.trim() ? { note: note.value.trim() } : {}) }),
+      onDone: async () => { if (T === mine) await mine.ctx.refreshAll().catch(() => {}); }, // the new ctx redraws the finish
+    });
+    return section("Finish of this film", {},
+      done || (g && g.state === "failed")
+        ? h("p", {}, `${done ? "Finished" : "Marked failed earlier"}${g.date ? `, ${fmt.date(g.date)}` : ""}. `,
+            file ? h("a", { href: file.url, target: "_blank", rel: "noopener" }, file.name || str(g.evidence)) : str(g.evidence || ""))
+        : null,
+      !done && !(g && g.state === "failed") && file ? h("p", { class: "small muted" }, "The finished file: ", h("a", { href: file.url, target: "_blank", rel: "noopener" }, file.name)) : null,
+      done ? null : note,
+      act.el);
   });
-  const evidenceRow = h("div", { class: "field" }, h("label", {}, "Evidence (a file of this world)"), h("div", { class: "row wrap" }, fileSel, upload, upState, picker));
-  const sync = () => { evidenceRow.hidden = state.value === "pending"; };
-  state.addEventListener("change", sync);
-  sync();
-  let busy = false;
-  const save = button("Record the finish", {
-    kind: "primary small",
-    onClick: async () => {
-      if (busy) return;
-      const body = { op: "gate.finish", fid, state: state.value };
-      if (state.value !== "pending") {
-        if (!fileSel.value) return void add(clear(out), h("div", { class: "hint red", attrs: { role: "alert" } }, "Pass and fail need an evidence file."));
-        body.evidence = fileSel.value;
-      }
-      busy = true;
-      save.disabled = true;
-      const res = await runOp(project, body, { host: out });
-      busy = false;
-      save.disabled = false;
-      if (res && T === mine) {
-        toast(`The finish of ${fid} is ${state.value}.`, "ok");
-        await mine.ctx.refreshAll().catch(() => {}); // the view's update brings the new ctx and redraws the finish
-      }
-    },
-  });
-  return h("div", { class: "col tl-finish-form" },
-    h("div", { class: "field" }, h("label", {}, "Finish state"), state),
-    evidenceRow,
-    h("div", { class: "row" }, save),
-    out);
 }
 
 function renderHead(mine) {
@@ -1144,10 +1097,9 @@ function renderHead(mine) {
       discussButton(mine.ctx, `timeline:${D.scene.id}`, `the timeline of ${D.scene.id}`),
       picker);
   });
-  patch(els.banner, JSON.stringify([D.shots.length > 0, D.length > 0]), () => {
-    if (!D.shots.length) return emptyState("This scene has no plan yet: the timeline starts from the plan's shots.");
-    return null;
-  });
+  patch(els.banner, JSON.stringify([D.shots.length > 0, D.length > 0, D.said]), () => (D.shots.length
+    ? D.said.map((x) => h("p", { class: "small muted" }, x))
+    : emptyState("This scene has no plan yet: the timeline starts from the plan's shots.")));
 }
 
 // ----------------------------------------------------------------------------- lanes
@@ -1273,13 +1225,13 @@ function rowsView(mine) {
 
   // takes
   rows.push(laneRow(h("span", {}, "Takes"), D.jobs.length
-    ? track(D.jobs.map((j) => {
+    ? track(D.jobs.map((j, i) => {
         const state = j.take ? "approved" : j.counts.pending > 0 ? "pending" : "none";
         const shown = j.take || j.newest;
         const counts = [`${j.counts.total} ${j.counts.total === 1 ? "take" : "takes"}`, j.counts.pending ? `${j.counts.pending} waiting` : null].filter(Boolean).join(", ");
         const hash = hashTo(mine.project, "shots", j.id);
         return h("button", {
-          class: `tl-block tl-take ${state}`, type: "button", style: place(j.start, j.end), dataset: { key: `job:${j.id}` },
+          class: `tl-block tl-take ${state}`, type: "button", style: place(j.start, j.end), dataset: { key: `job:${j.id}:${i}` },
           title: `${j.id}: ${shown ? `take ${str(shown.n) || "?"}, ${verdictWords(shown.verdict)}; ` : ""}${counts}`,
           on: { click: () => mine.ctx.navigate(hash) },
         },
@@ -1621,7 +1573,7 @@ async function loadInbox(mine) {
   } catch {
     return; // the inbox list is a convenience; the drop zone still works
   }
-  if (T !== mine || seq !== mine.inboxSeq) return;
+  if (T !== mine || seq !== mine.inboxSeq || !mine.built) return;
   mine.inbox = objs(d && d.inbox).filter((f) => f.kind === "audio" && f.exists && f.path);
   renderSound(mine);
 }

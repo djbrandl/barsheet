@@ -38,6 +38,7 @@ from pathlib import Path
 import fp
 import gemini_tool
 import review_run
+from film_production.core import files as files_
 
 log = logging.getLogger("film-desk.gemini")
 
@@ -105,7 +106,8 @@ def own_ways() -> tuple[list[str], list[str]]:
     agents = [d / a for d in above() for a in (".agents", ".agent", "_agents", "_agent")]
 
     def said(p: Path) -> str:
-        return "~/" + p.relative_to(home).as_posix() if p.is_relative_to(home) else p.name
+        at = files_.named(home, p)
+        return f"~/{at.stored}" if isinstance(at, files_.WorldPath) else p.name
     hooks = [said(f) for d in (*at, *agents) for f in (d / "hooks.json", d / "hooks" / "hooks.json") if os.path.lexists(f)]
     rules = [f for d in (*at, *above()) for f in (d / "GEMINI.md", d / "AGENTS.md")]
     skills = 0
@@ -174,7 +176,7 @@ def note_pass(tool_cmd: list[str], version: str, at: str) -> Path:
     """The probe's own, after every one of its checks passed."""
     path = proven_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({**passes(), version_mark(tool_cmd): {"version": version, "at": at}}, indent=2), encoding="utf-8")
+    files_.swap_in(path, files_.as_json({**passes(), version_mark(tool_cmd): {"version": version, "at": at}}))
     return path
 
 
@@ -186,17 +188,17 @@ def readable(L, base: Path, stored, limit: int = FILE_MAX) -> tuple[str, str | N
         return "", None, False
     path = fp.abs_path(L, stored)
     try:
-        res = path.resolve()
-        inside = res.is_relative_to(base)
-        parts = [x.lower() for x in (*res.relative_to(base).parts, path.name)] if inside else []
-        name = res.relative_to(base).as_posix() if inside else path.name
+        at = files_.named(base, stored)
+        res, inside = at.file, isinstance(at, files_.WorldPath)
+        parts = [x.lower() for x in (*at.stored.split("/"), path.name)] if inside else []
+        name = at.stored if inside else path.name
         if (not inside or res.suffix.lower() not in TEXT_EXT or any(x.startswith(".") or x == "_archive" for x in parts)
                 or fp.name_refused(L, res, path) or res.stat().st_nlink > 1):  # a hard link is another folder's file too
             return name, None, False
         with open(res, encoding="utf-8", errors="replace") as fh:
             text = fh.read(limit + 1)
         return name, None if fp.holds_key(text) else text[:limit], len(text) > limit
-    except (OSError, ValueError):
+    except (OSError, ValueError, files_.NotAPath):
         return path.name, None, False
 
 

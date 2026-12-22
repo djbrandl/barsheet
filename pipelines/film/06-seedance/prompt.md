@@ -4,7 +4,7 @@ One grammar. It is the prompt of the "Haunted Subway" Seedance 2.5 job (4 stills
 director admires), reproduced verbatim in `pipelines/film/06-seedance/references/example-haunted-subway.md`. Director's ruling, 2026-11-01: rewrite
 the prompt skill to that grammar, retire the Dyy prompt layout (the old square-1 prompt shape) and the 1,000-word cap, keep our voice and reference-format
 rules. The square-1 layout in `projects/dnd_mv_dragon_waltz/SEEDANCE_RECIPE.md` is history. The Shots step of `film-production` (stage 7 of its ladder). This skill writes prompts
-and job inputs only. It never submits a paid job: the director approves the prompt AND the price line first.
+and job inputs only. It never submits a paid job: the director starts it, seeing the price.
 
 ## Who decides what
 - **The blockout video** decides camera, framing, motion, timing, positions, cuts, reveal order and the ending.
@@ -13,7 +13,7 @@ and job inputs only. It never submits a paid job: the director approves the prom
   as the guide clip's own timestamps and never describes how the blockout looks.
 
 Input is the blockout **hand-off sheet** (Colour legend and Set palette, Cut list, Cast, Entities, Artifacts, Events with
-timecodes, Motion states, Tie-breaks) plus the approved refs and voice clips. The Director's Plan is not the input any more; the sheet is, because
+timecodes, Motion states, Tie-breaks) plus the refs and voice clips. The Director's Plan is not the input any more; the sheet is, because
 every number in it is read off the built scene. Sheet-to-prompt mapping: below, worked in `pipelines/film/06-seedance/references/framework.md`.
 
 ## Hard rules

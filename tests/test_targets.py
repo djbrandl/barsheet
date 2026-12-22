@@ -207,9 +207,18 @@ def test_h3_t2v_defaults_size_when_unset(proj):
     assert problems == [] and (pkg["h3"]["width"], pkg["h3"]["height"]) == (1344, 768)
 
 
+@pytest.mark.parametrize("refs, mode", [
+    ([], "t2v"), ([("r002", "character"), ("r001", "location")], "ref2v"), ([("r001", "first")], "i2v"),
+    ([("r001", "first"), ("r002", "last")], "fl2v"), ([("r001", "first"), ("r002", "anchor", 1)], "i2v")])
+@pytest.mark.parametrize("h3", [None, {"mode": None, "width": None, "height": None}])
+def test_an_h3_job_without_settings_runs_in_the_mode_its_pictures_need(proj, refs, mode, h3):
+    add_job(proj, "j1", refs=refs, h3=h3)
+    pkg, problems = comp(proj, "j1")
+    assert problems == [] and pkg["h3"]["mode"] == mode and (pkg["h3"]["width"], pkg["h3"]["height"]) == (1344, 768)
+
+
 @pytest.mark.parametrize("kw, text", [
     (dict(prompt=False), "no prompt version yet"),
-    (dict(h3=None), "this job has no H3 settings"),
     (dict(h3="fl2v", refs=[("r001", "first")]), "h3 mode fl2v needs a first and a last picture"),
     (dict(h3="i2v"), "h3 mode i2v needs one first picture"),
     (dict(h3="t2v", refs=[("r001", "first")]), "h3 mode t2v takes no first or last picture"),
@@ -240,11 +249,11 @@ def test_h3_problem_sentences(proj, kw, text):
     assert pkg["problems"] == problems
 
 
-def test_prompt_changed_on_disk(proj):
+def test_a_prompt_changed_on_disk_is_sent_as_it_is_now(proj):
     add_job(proj, "j1", refs=[("r001", "first")])
-    touch(proj / "jobs/j1/prompt.txt", "A door closes.\n")
-    _, problems = comp(proj, "j1")
-    assert has(problems, "prompt v1 (jobs/j1/prompt.txt) changed on disk since it was registered")
+    f = touch(proj / "jobs/j1/prompt.txt", "A door closes.\n")
+    pkg, problems = comp(proj, "j1")
+    assert problems == [] and pkg["prompt"]["sha1"] == fp.file_sha1(f)  # fp.send_facts says that it was edited
 
 
 def test_missing_library_file(proj):
@@ -360,7 +369,7 @@ def test_seedance_changed_clip(proj):
     add_job(proj, "j1", target="seedance", route="fal-seedance", h3=None, refs=[("r002", "character")])
     touch(proj / "jobs/j1/clip.mp4", b"other")
     _, problems = comp(proj, "j1")
-    assert has(problems, "the job clip jobs/j1/clip.mp4 changed since fp job add")
+    assert has(problems, "the job clip jobs/j1/clip.mp4 changed since the job was added")
 
 
 def test_seedance_hand_written_job_json_with_refs_is_a_problem(proj):
@@ -552,8 +561,9 @@ def test_chain_without_a_prompt_or_h3(proj):
     led["scenes"][0]["motion"] = {"mode": "chain", "note": ""}
     led["scenes"][0]["jobs"][0]["h3"] = None
     save(proj, led)
-    _, problems = comp(proj, "c1")
-    assert has(problems, "this job has no H3 settings")
+    pkg, problems = comp(proj, "c1")  # no settings: the runner's defaults, and only the segments are asked for
+    assert not has(problems, "H3 settings") and has(problems, "each with a panel and a seed: this job has 0")
+    assert (pkg["h3"]["width"], pkg["h3"]["height"], pkg["h3"]["frames"], pkg["h3"]["steps"]) == (512, 1024, 209, 20)
 
 
 def test_write_package_rewrites_the_generated_spec(proj):

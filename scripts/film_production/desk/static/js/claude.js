@@ -9,6 +9,7 @@
 
 import { api } from "./api.js";
 import { h, clear, button, spinner, errorText, fmt, modal, toast } from "./ui.js";
+import { icon, relabel } from "./icons.js";
 import { itemLabel, ramifyToggle } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
@@ -45,7 +46,7 @@ const STOP_MS = 5000; // a stopped turn's stream that has not ended by then is c
 const MODES = [
   ["ask", "Ask", "Answers. Changes nothing."],
   ["review", "Review", "Reports facts against the plan and the rules. Changes nothing."],
-  ["revise", "Revise", "Makes a new version for your verdict, or proposes the change for you to accept."],
+  ["revise", "Revise", "Makes a new version, or proposes the change for you to accept."],
   ["do", "Do", "May take the free steps."],
 ];
 const MODE_TAG = { ask: "Ask", review: "Review", revise: "Revise", do: "Do", apply: "Apply", decline: "Do not apply", ramify: "Ramifications", check: "Contradictions" };
@@ -420,7 +421,7 @@ export function mountPanel(el, shell) {
   const missing = h("div", { class: "rev-cl-missing banner amber" });
   const root = h("div", { class: "rev-cl", hidden: true },
     h("div", { class: "rev-cl-head" },
-      h("h2", { class: "rev-cl-title" }, "Chat"),
+      h("h2", { class: "rev-cl-title" }, icon("claude"), "Chat"),
       threadLabel,
       h("span", { class: "spacer" }),
       threadsBtn,
@@ -761,7 +762,7 @@ export function mountPanel(el, shell) {
     box.placeholder = `${plat ? "Ask the platform specialist" : general ? `Ask ${who} about this world` : `Ask ${who} about ${t.label}`}  ( / to write here)`;
     const r = runningT(t.project);
     const full = going || (!!r && !!next.of(t.project));
-    sendBtn.textContent = r || going ? "Send next" : "Send";
+    relabel(sendBtn, r || going ? "Send next" : "Send");
     sendBtn.disabled = !found || full || !!(r && r.stopping);
     sendBtn.title = !found ? missingNow : full ? "One next message is held already: edit it, or remove it." : r ? "Held until the running turn ends, then sent" : "";
     newBtn.disabled = none || busyHere || t.busy;

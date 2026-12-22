@@ -17,9 +17,9 @@ ITEM = re.compile(r"^(\s*)(?:[-*+]|(\d+)([.)]))\s+(?=\S)")
 QUESTIONS = re.compile(r"^\W*open questions?\b\W*", re.I)
 LABEL = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?\*\*[^*]+\*\*")
 NAMED = re.compile(r"^\s*(?:\*\*)?[^\W\d_][\w .'()-]{0,40}:(?:\*\*)?(?:\s|$)")  # Place: the hall; MARA: Who is it?
-SAID = re.compile(r"[.!?:;][\"'\u2019\u201d)\]*_]*\s*$|\]\s*$")  # a line that ends what it says, or ends in a mark
 ASKS = re.compile(r"\?\W*$")
 WRAP = 50  # the least width a paragraph is taken to be wrapped at
+GOES_ON = re.compile(r"(?:,|(?:^|\s)(?:an?|the|and|or|but|nor|my|your|our|their|its))$")  # how no whole line of its own ends
 NONE = re.compile(r"^\W*(?:none|nothing|n/?a|no open questions?)(?:\s+(?:yet|now|open|left))?\W*$", re.I)
 
 
@@ -52,9 +52,10 @@ def _units(lines: list[str]) -> list[_Unit]:
 
 
 def _wrapped(lines: list[str], i: int) -> bool:
-    """Whether line i goes on with the sentence of the line before it: that one says nothing to its end, and is as wide as
-    its paragraph lets it be (the first word of line i did not fit)."""
-    if SAID.search(lines[i - 1]):
+    """Whether line i goes on with the sentence of the line before it: that one stops at a comma or a word that needs the
+    next, and is as wide as its paragraph lets it be (the first word of line i did not fit). A line that could be whole
+    without its full stop is taken for one."""
+    if not GOES_ON.search(lines[i - 1].rstrip()):
         return False
     first = last = i
     while first and lines[first - 1].strip():
@@ -108,6 +109,8 @@ def _questions(units: list[_Unit], lines: list[str]) -> tuple[set[int], set[int]
                         or (u.indent is not None and x.indent is not None and x.indent <= u.indent)):
                     break
                 mine.append(j)
+        if any(NONE.match(_words(lines, units[j])) for j in mine):  # "none" on a line of its own: only a list says otherwise
+            mine = [j for j in mine if units[j].indent is not None]
         # with a list its items are the questions, not the words around it; without one every line is, but one that leads
         # up to a question in its paragraph
         listed = any(units[j].indent is not None for j in mine)

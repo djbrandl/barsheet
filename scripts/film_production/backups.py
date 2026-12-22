@@ -26,6 +26,8 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
+from film_production.core import files as files_
+
 PLACE = "backups"
 MANIFEST = "barsheet_archive.json"
 FACTS = "removed.json"
@@ -149,7 +151,7 @@ def keep(world: Path, files: list[tuple[str, Path, bool]], facts: dict, is_key) 
         (tmp / FACTS).write_text(json.dumps({**facts, "files": rows, "bytes": size}, indent=2, ensure_ascii=False) + "\n",
                                  encoding="utf-8")
         out = _free_name(folder, f"{_when()}_{facts['n']:05d}")
-        os.rename(tmp, out)
+        files_.move_new(tmp, out)
         return out
     except BaseException:
         drop(tmp)
@@ -221,7 +223,7 @@ def take(world: Path, days: int, since: str | None = None) -> list[tuple[dict, P
 def give_back(taken: list[tuple[dict, Path, Path]]) -> None:
     for _, d, gone in taken:
         try:
-            os.rename(gone, d)
+            files_.move_new(gone, d)
         except OSError:
             continue
 

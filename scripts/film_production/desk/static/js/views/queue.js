@@ -5,14 +5,14 @@
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, errorText, emptyState, spinner, attempt } from "../ui.js";
 import { stepHref, QUEUE_HREF } from "../nav.js";
-import { openRun, budgetOver } from "../runs.js";
+import { openRun, budgetOver, routeWords } from "../runs.js";
 import { sec } from "./film.js";
 
 const POLL_MS = 3000;
 const CANVAS_EVERY = 5; // the canvas is asked every fifth look
 const arr = (x) => (Array.isArray(x) ? x : []);
 const GOING = { paid: "A paid take", local: "A local render", fetch: "Fetching a result", review: "A Gemini review", voice: "A voice run", archive: "An archive is being saved", turn: "Claude is working in a conversation" };
-const SOURCE = { job: "the job file's price", rates: "the rates on file" };
+const SOURCE = { job: "worked out when the job was written", rates: "the rates on file" };
 let live = null; // {ctx, el, d, canvas, seq, timer, looks}
 
 const jobHref = (r) => (r.film ? stepHref(r.world, r.film, "shots", r.job) : stepHref(r.world, null));
@@ -57,7 +57,7 @@ function row(L, rows, r, i, shared) {
     h("div", { class: "fl-row-text" },
       keyed(h("a", { href: jobHref(r), title: "Open the job on Shots" }, h("b", {}, r.job)), "open"),
       h("span", { class: "small muted" }, [...new Set([r.scene, r.film_title, r.title].filter(Boolean))].join(" · ")),
-      r.kind ? h("span", {}, r.kind === "paid" ? `Paid take on ${r.route || "no route"}` : "Local render on this PC", r.grade ? `, ${r.grade}` : "",
+      r.kind ? h("span", {}, r.kind === "paid" ? `Paid take on ${routeWords(r.route)}` : "Local render on this PC", r.grade ? `, ${r.grade}` : "",
         r.kind === "paid" ? [": ", h("b", {}, r.usd === null ? "no price on file" : fmt.money(r.usd)), r.usd === null ? "; its check asks for it" : `, ${SOURCE[r.usd_source] || "on file"}; its check gives the exact price`] : ": no charge") : null,
       r.time ? h("span", { class: "small muted" }, `Time: ${r.time}`) : null,
       b && b.usd !== null ? h("span", { class: `small ${b.over ? "red" : "muted"}` }, b.over ? budgetOver({ ...b, title: b.title }).replace("This take goes", "With what is queued before it, this take goes") : `${fmt.money(b.after)} of ${fmt.money(b.usd)} for ${b.title || b.film}, with what is queued before it`) : null,

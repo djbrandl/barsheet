@@ -17,7 +17,7 @@ import { consistencyBody } from "./consistency.js";
 import { outOfDateSec } from "../outofdate.js";
 import { sourcesBody } from "../sources.js";
 import { variantOf, variantForm, filmMade } from "../forks.js";
-import { sec, flagRow, learningRow, learnComposer, itemFilm, textRowHref } from "./film.js";
+import { sec, flagRow, learningRow, learnComposer, itemFilm } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, strips, busy, learn, seq}
@@ -124,7 +124,6 @@ function filmRow(L, f) {
   const strip = buildStrip(lay, { slim: true, onPick: (st) => L.ctx.navigate(stepHref(L.project, f.id, "film", st.select)) });
   L.strips.push(strip);
   const href = stepHref(L.project, f.id);
-  const texts = waiting.filter((w) => !w.scene && !w.take && TEXT_NAMES[w.rung]);
   // planned: the sum of the film's scenes' planned_s, as its strip lays them out
   const target = f.target_length_s ? `${f.target_length_s} s target` : "";
   const secs = lay.planned !== null ? [`${lay.planned} s planned`, target].filter(Boolean).join(" of ") : ["no length yet", target].filter(Boolean).join("; ");
@@ -144,22 +143,7 @@ function filmRow(L, f) {
       h("span", { class: "muted" }, `${sids.length} ${sids.length === 1 ? "scene" : "scenes"}`),
       h("span", { class: "muted" }, `${spentWords(f)} spent`),
       f.finish && f.finish.state ? h("span", {}, `finish ${f.finish.state}`) : null),
-    texts.length ? h("p", { class: "small wd-texts" }, "Waiting on you: ", texts.map((w, i) => [i ? ", " : "", textLink(L, w, f.id)])) : null,
     strip.el);
-}
-
-const TEXT_NAMES = { story: "the idea", script: "the script", song: "the song brief" };
-
-/** A waiting idea, script or song brief as a link to its page (the song opens on a film's Idea). */
-function textLink(L, w, fid) {
-  return h("a", { href: textRowHref(L.project, w, fid) }, `${TEXT_NAMES[w.rung]}${w.review && w.review.v ? ` ${w.review.v}` : ""}`);
-}
-
-/** The world's own waiting text (the song brief, film null): one line under the title. */
-function worldWaiting(L, films) {
-  const song = arr(L.data.waiting).filter((w) => !w.film && !w.scene && !w.take && TEXT_NAMES[w.rung]);
-  if (!song.length || !films.length) return null;
-  return h("p", { class: "small wd-texts" }, "Waiting on you: ", song.map((w, i) => [i ? ", " : "", textLink(L, w, films[0].id)]));
 }
 
 function worldFacts(L) {
@@ -185,10 +169,10 @@ export const showSpend = () => { if (live && live.spendEl) live.spendEl.scrollIn
 const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const RUN_KINDS = { paid: ["paid take"], check: ["price check"], local: ["local render"], review: ["Gemini review"], voice: ["voice run"], fetch: ["fetched result"], turn: ["conversation turn"] };
 const runWords = (runs) => Object.entries(RUN_KINDS).filter(([k]) => runs && runs[k]).map(([k, w]) => `${count(runs[k].n, ...w)}, ${runs[k].took}`).join("; ");
-const OUTSIDE = { sent: "sent, not fetched yet", here: "arrived, not in the ledger yet", log: "in the take log only" };
+const OUTSIDE = { sent: "sent, not fetched yet", asked: "no answer: it may have been charged", here: "arrived, not in the ledger yet", log: "in the take log only", unread: "cannot be read, so its cost is not known" };
 /** Takes paid for that the ledger does not hold, each on its own line. */
 const outsideRows = (rows) => arr(rows).map((r) => h("span", { class: "small" },
-  `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${r.job} take ${r.take}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));
+  `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${r.job}${r.take === null ? "" : ` take ${r.take}`}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));
 
 /** Every dollar of the world: each film against its budget with its jobs, the takes the ledger does not hold, the costs
     that belong to no film's job, and what the desk's timed runs took. The parts add up to the total. */
@@ -278,8 +262,7 @@ function draw(L) {
   clear(L.el).appendChild(h("div", { class: "fl-work wd" },
     h("div", { class: "wd-head" },
       h("h1", { class: "wd-title" }, d.title || d.name),
-      d.format_line ? h("p", { class: "small faint" }, d.format_line) : null,
-      worldWaiting(L, films)),
+      d.format_line ? h("p", { class: "small faint" }, d.format_line) : null),
     sec("Films", films.length, [button("New film", { kind: "primary small", onClick: () => openFilmAdd(L.ctx) })],
       films.length ? h("div", { class: "wd-films" }, films.map((f) => filmRow(L, f))) : h("p", { class: "muted" }, "No films in this world yet.")),
     spend,

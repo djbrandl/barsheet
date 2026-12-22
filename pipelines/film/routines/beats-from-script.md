@@ -20,12 +20,12 @@ Turns one scene's script section into its purpose card and its beats list.
 3. Write the beats list as the beats stage gives it, for the calls below (no file of your own): the purpose card, the structure with exactly one turn, the numbered beats, one fact a line, sized to the scene's length. A beat the script does not hold is marked `[added]`.
 4. The `beats_check` tool, args `- --beats-only`, with the list as the call's `text`; fix what it names.
 5. `fp art <p> <sid> beats add - --note "from script vN"`, with the whole text as the call's `text` (fp names and writes the file).
-6. Report: the turn, the beat count against the scene's length, the beats marked `[added]`. Stop for the verdict.
+6. Report: the turn, the beat count against the scene's length, the beats marked `[added]`.
 
 ## Outputs
 
-- `scenes/<sid>/beats_vNNN.md`, registered, pending.
+- `scenes/<sid>/beats_vNNN.md`, registered and in use.
 
 ## Check
 
-The form check passes and `fp status <p>` shows the scene's beats pending.
+The form check passes and `fp status <p>` shows the scene's beats version.

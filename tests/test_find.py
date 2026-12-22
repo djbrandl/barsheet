@@ -3,6 +3,7 @@ what a word finds, where it goes (jump.js) and when a key counts (keys.js), run 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 
@@ -162,3 +163,130 @@ def page_code(tmp_path, code: str, data=None) -> dict:
                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert got.returncode == 0, got.stderr
     return json.loads(got.stdout)
+
+
+DOM = """
+  class El extends EventTarget {
+    constructor(tag) { super(); Object.assign(this, { tag, kids: [], dataset: {}, style: {}, attrs: {}, className: '', value: '', defaultValue: '', type: 'text', parent: null }); }
+    append(...k) { for (const x of k) this.appendChild(x); }
+    appendChild(x) { x.parent = this; this.kids.push(x); return x; }
+    remove() { if (this.parent) this.parent.kids = this.parent.kids.filter((x) => x !== this); this.parent = null; }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    get isConnected() { return this === body || !!(this.parent && this.parent.isConnected); }
+    get firstChild() { return this.kids[0] || null; }
+    removeChild(x) { this.kids = this.kids.filter((k) => k !== x); x.parent = null; return x; }
+    get lastElementChild() { return this.kids.at(-1) || null; }
+    get textContent() { return this.kids.map((x) => x.textContent).join(''); }
+    set textContent(t) { this.kids = [{ textContent: String(t) }]; }
+    get all() { return [this, ...this.kids.flatMap((x) => (x.all ? x.all : []))]; }
+    matches(sel) { return sel.includes('data-asks') ? 'asks' in this.dataset || 'kept' in this.dataset : this.tag === 'textarea' || (this.tag === 'input' && ['text', 'number'].includes(this.type)); }
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
+    contains(x) { return this.all.includes(x); }
+    focus() { document.activeElement = this; }
+    press(type) { const e = new Event(type); this.dispatchEvent(e); }
+  }
+  const body = new El('body');
+  globalThis.HTMLElement = globalThis.Node = El;
+  const keys = [];
+  globalThis.document = { body, activeElement: body, createElement: (t) => new El(t), createElementNS: (_, t) => new El(t), createTextNode: (t) => ({ textContent: String(t) }), getElementById: () => body,
+    querySelector: () => body, addEventListener: (_, f) => keys.push(f), removeEventListener: (_, f) => keys.splice(keys.indexOf(f), 1) };
+  const escape = () => { for (const f of [...keys]) f({ key: 'Escape', stopPropagation() {}, preventDefault() {} }); };
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+"""
+
+
+@NODE
+def test_a_dialog_with_typed_words_asks_once_before_it_closes(tmp_path):
+    out = page_code(tmp_path, DOM + """
+      const { modal } = await import('./js/ui.js');
+      const typed = (value, saved, marks = {}) => {
+        const box = new El('textarea');
+        Object.assign(box.dataset, marks);
+        const m = modal({ title: 'A form', body: box });
+        box.value = value; box.defaultValue = saved;
+        // an input event bubbles to the dialog
+        for (let p = box.parent; p; p = p.parent) { const e = new Event('input'); Object.defineProperty(e, 'target', { value: box }); p.dispatchEvent(e); }
+        return { m, box };
+      };
+      const named = (words) => body.all.find((x) => x.tag === 'button' && x.textContent === words);
+      const got = {};
+      for (const [name, args] of Object.entries({ words: ['New words', ''], saved: ['Saved', 'Saved'], none: ['', ''], kept: ['A note', '', { kept: '' }] })) {
+        const { m, box } = typed(...args);
+        escape(); await settle();
+        got[name] = [box.isConnected, body.kids.length];
+        if (body.kids.length > 1) {
+          named('Cancel').press('click'); await settle();
+          got.stays = [box.isConnected, box.value, body.kids.length];
+          named('Close').press('click'); await settle();
+          got.close = body.kids.length;
+          named('Close without saving').press('click'); await settle();
+          got.gone = body.kids.length;
+        }
+        m.close();
+      }
+      const { m, box } = typed('Words', '');
+      m.close();  // a save closes it itself: no question
+      got.saves = [box.isConnected, body.kids.length];
+      out(got);
+    """)
+    assert out == {"words": [True, 2], "stays": [True, "New words", 1], "close": 2, "gone": 0, "saved": [False, 0], "none": [False, 0],
+                   "kept": [False, 0], "saves": [False, 0]}
+
+
+@NODE
+def test_the_over_budget_line_stands_beside_the_paid_button(tmp_path):
+    out = page_code(tmp_path, DOM + """
+      const { paidRow, budgetRow } = await import('./js/runs.js');
+      const b = { film: 'f01', title: 'The Hall', usd: 5, spent: 4, after: 6.5, over: 1.5, unpriced: 0 };
+      const words = (x) => [x].flat(9).filter(Boolean).map((n) => n.textContent ?? String(n));
+      out({ over: words(paidRow(b, 'Start')), under: words(paidRow({ ...b, over: null }, 'Start')), none: words(paidRow(null, 'Start')), folded: words(budgetRow(b)).join(' ') });
+    """)
+    assert out["over"] == ["This take goes $1.50 over the budget of The Hall.", "Start"]
+    assert out["under"] == out["none"] == ["Start"] and "over the budget" not in out["folded"]
+    shots = (REPO / "scripts/film_production/desk/static/js/views/shots.js").read_text(encoding="utf-8")
+    for spends in ("Start the paid take: ${money(f.usd)}", "tk.startBtn, h(", "notMadeButton("):  # every press that spends stands in that row
+        assert re.search(r"paidRow\([^;]*\.budget, [^;]*" + re.escape(spends), shots), spends
+
+
+@NODE
+def test_a_start_says_so_at_once_and_its_button_is_gone(tmp_path):
+    out = page_code(tmp_path, DOM + """
+      const { runPanel } = await import('./js/runs.js');
+      const waits = [];
+      globalThis.fetch = (url) => new Promise((r) => { if (/prepare/.test(url)) waits.push((data) => r({ ok: true, status: 200, json: async () => data })); });
+      const got = {};
+      for (const [kind, item] of [['local', 'j1'], ['voice', 's01']]) {
+        waits.length = 0;
+        const p = runPanel({ project: 'w' }, { kind, item });
+        body.appendChild(p.el);
+        const named = (words) => p.el.all.find((x) => x.tag === 'button' && x.textContent.startsWith(words));
+        const press = async (words) => { named(words).press('click'); await settle(); };
+        await press('Prepare');
+        const quote = { quote: 'q', job: 'j1', scene: 's01', chars: 5, lines: [], notices: [], changed: [], mark: {} };
+        waits.at(-1)(quote);
+        await settle();
+        const go = kind === 'local' ? 'Start the render' : 'Speak the lines';
+        const before = !!named(go);
+        await press(go);
+        got[kind] = [before, !!named(go), p.el.textContent.includes('Starting...')];
+        p.stop();
+      }
+      out(got);
+      process.exit(0);
+    """)
+    assert out == {"local": [True, False, True], "voice": [True, False, True]}
+
+
+@NODE
+def test_every_icon_named_is_drawn_and_a_step_has_one(tmp_path):
+    out = page_code(tmp_path, """
+      const src = readFileSync('js/icons.js', 'utf8');
+      const block = (a, b) => src.split(a)[1].split(b)[0];
+      const drawn = [...block('const PATHS = {', '\\n};').matchAll(/^  (\\w+): "M/gm)].map((m) => m[1]);
+      const named = [...block('const SECTIONS = {', '\\n};').matchAll(/: "(\\w+)"/g), ...block('const ACTIONS = [', '\\n];').matchAll(/\\/, "(\\w+)"\\]/g)].map((m) => m[1]);
+      const { STEPS } = await import('./js/nav.js');
+      out({ named: named.length, missing: [...named, 'film', ...STEPS, 'claude'].filter((x) => !drawn.includes(x)) });
+    """)
+    assert out["named"] > 50 and out["missing"] == []
