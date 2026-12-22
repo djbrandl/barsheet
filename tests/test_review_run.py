@@ -43,6 +43,9 @@ elif mode == "signin":
 elif mode == "quota":
     print(json.dumps({"status": "ERROR", "response": "", "error": "RESOURCE_EXHAUSTED: quota exceeded"}))
     sys.exit(1)
+elif mode == "busy":
+    print(json.dumps({"status": "ERROR", "response": "", "error": "HTTP 429 RESOURCE_EXHAUSTED: Too many requests, see https://x.example/a?key=1"}))
+    sys.exit(1)
 elif mode == "credits":
     print(json.dumps({"status": "SUCCESS", "response": body, "usage": {"consumed_credits": [{"amount": 3}]}}))
 elif mode == "credits-low":
@@ -341,6 +344,7 @@ def test_two_runs_never_share_a_file(env, capsys):
 @pytest.mark.parametrize("mode,code,words", [
     ("signin", 5, "has no sign-in on this PC; the owner runs agy login once"),
     ("quota", 6, "quota is used up for now"), ("credits-low", 6, "quota is used up for now"),
+    ("busy", 9, 'Gemini turned the review away for now ("resource exhausted"); try again in a few minutes'),
     ("credits-spent", 8, "used AI credits, which cost money past the plan; it gave no report"),
     ("error", 4, "gave no report (exit 1, status ERROR)"),
     ("canceled", 4, "status CANCELED"),
@@ -350,12 +354,39 @@ def test_trouble_is_one_generic_sentence_and_raw_text_only_in_the_log(env, capsy
     monkeypatch.setenv("STUB_MODE", mode)
     got, out = run(env, "take:j_a/1", "--go", capsys=capsys)
     assert got == code and words in out
-    for raw in ("authentication required", "RESOURCE_EXHAUSTED", "read_file", "internal"):
+    for raw in ("authentication required", "RESOURCE_EXHAUSTED", "read_file", "internal", "x.example", "HTTP 429"):
         assert raw not in out
     assert not reports(env) and env.fp_calls() == []
     [log] = list((env.p / "reviews").glob("*.log"))
     assert "stdout:" in log.read_text(encoding="utf-8")
     assert not Path(env.calls()[0]["cwd"]).exists()
+
+
+@pytest.mark.parametrize("said, why", [
+    ("Error 429: too many requests", "turned"), ("rate limit reached", "turned"), ("RESOURCE_EXHAUSTED", "turned"),
+    ("Quota exceeded for quota metric 'requests' per minute", "turned"), ("429: you have reached your weekly limit", "quota"),
+    ("quota exceeded", "quota"), ("the daily quota is used up", "quota"), ("credits balance is too low", "quota"),
+    ("authentication required", "signin"), ("internal", "failed")])
+def test_a_limit_of_the_moment_is_not_a_used_up_plan(said, why):
+    assert review_run.trouble(said) == why
+
+
+@pytest.mark.parametrize("answer, code", [
+    ({"status": "CANCELED", "response": "The poster on the wall reads: import quota lifted, authentication required."}, 4),
+    ({"status": "ERROR", "response": "daily quota", "error": "429 Too Many Requests: slow down"}, 9)])
+def test_what_the_answer_says_is_never_taken_for_the_tools_refusal(env, capsys, monkeypatch, tmp_path, answer, code):
+    stub = touch(tmp_path / "said.py", f"import json, sys\nprint(json.dumps({answer!r})); sys.exit(1)\n")
+    got, out = run(env, "take:j_a/1", "--go", "--reviewer-tool", str(stub), capsys=capsys)
+    assert got == code, out
+
+
+def test_a_library_entry_with_no_file_yet_is_refused_by_name(env, capsys):
+    f = env.p / "production.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["library"].append({"id": "r777", "kind": "image", "tags": [], "about": "a lamp"})
+    f.write_text(json.dumps(d), encoding="utf-8")
+    code, out = run(env, "library:r777", capsys=capsys)
+    assert code == 1 and "library r777 has no file yet" in out and "would send" not in out
 
 
 def test_the_tool_gets_no_credits_no_api_key_and_no_paid_login(env, capsys, monkeypatch):
@@ -434,7 +465,7 @@ def test_over_the_cap_sends_a_720p_proxy_with_sound(env, capsys, monkeypatch):
     assert "scale=-2:'min(720,ih)'" in ff and "-c:a aac" in ff and len(pictures) == 2
     assert env.calls()[0]["files"] == [["ana_sheet.jpg", 10], ["hall.jpg", 10], ["take_1.mp4", 10]]
     text = reports(env)[0].read_text(encoding="utf-8")
-    assert "sent a 720p proxy (0.0 MB, sound kept; the file is 0.0 MB, over the 0.0 MB cap)" in text
+    assert "sent a 720p proxy (1 KB, sound kept; the file is 1 KB, over the 0.0 MB cap)" in text
 
 
 def test_a_proxy_still_over_the_cap_is_refused(env, capsys, monkeypatch):
@@ -712,7 +743,8 @@ def test_a_picture_is_described_without_the_words_it_has_now(env, capsys, key, o
 def test_a_description_is_registered_as_one(env, capsys, monkeypatch):
     assert run(env, "location:Hall", "--brief", "describe", "--go", capsys=capsys)[0] == 0
     assert "- brief: describe" in reports(env)[0].read_text(encoding="utf-8").split("## Brief")[0]
-    assert env.fp_calls()[0][env.fp_calls()[0].index("--item") + 1] == "location:Hall" and len(env.calls()[0]["files"]) == 1
+    [call] = env.fp_calls()
+    assert call[call.index("--item") + 1] == "location:Hall" and call[call.index("--brief") + 1] == "describe" and len(env.calls()[0]["files"]) == 1
 
 
 @pytest.mark.parametrize("key", ["take:j_a/1", "library:r003", "rung:s01/blockout", "shot:s01_01"])

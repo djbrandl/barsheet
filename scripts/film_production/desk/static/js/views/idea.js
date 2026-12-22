@@ -4,13 +4,13 @@
 // first draft from the step before on an empty column, the verdict buttons on a version waiting on the director, Activity and Discuss. The columns are shared with the Script step (textPage).
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, spinner, discussButton, versionSelect } from "../ui.js";
+import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, moreMenu, spinner, discussButton, versionSelect } from "../ui.js";
 import { activityButton } from "../activity.js";
 import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
 import { ramifyToggle, runOp } from "../form.js";
 import { routineButton, draftButton } from "../routines.js";
-import { clipButton } from "../clipidea.js";
+import { clipButton, clipItem, clipLine } from "../clipidea.js";
 
 // kind -> [column title, the words for it in a sentence]
 const WORDS = { story: ["Idea", "the idea"], script: ["Script", "the script"], song: ["Song brief", "the song brief"] };
@@ -121,7 +121,9 @@ function paintColumn(L, kind) {
       h("span", { class: "spacer" }),
       button(versions.length ? "Edit" : "Write the first version", { small: true, onClick: () => edit(L, kind, version) }),
       activityButton(L.ctx, threadOf(L, kind), words),
-      discussButton(L.ctx, threadOf(L, kind), words)),
+      discussButton(L.ctx, threadOf(L, kind), words),
+      kind === "story" && versions.length ? moreMenu(words, [clipItem(L.ctx, "Start again from a clip")]) : null),
+    kind === "story" ? clipLine(L.ctx, versions) : null,
     kind === "song"
       ? h("div", { class: "row wrap" },
           h("span", { class: "small faint" }, "The world's brief for the music you make by hand: style, lyrics or instrumental, length, where the hits fall. Every film of the world shares it."),

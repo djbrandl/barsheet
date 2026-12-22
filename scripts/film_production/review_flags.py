@@ -60,10 +60,16 @@ def request_words() -> list[str]:
             "DESCRIPTION | <the description>"]
 
 
+def UNSEEN(c: str) -> bool:
+    """A mark that shows nothing or turns the writing round: no part of a description."""
+    return unicodedata.category(c) in ("Cf", "Co", "Cn", "Cs") or "\ufe00" <= c <= "\ufe0f" or "\U000e0100" <= c <= "\U000e01ef"
+
+
 def words(answer: str) -> str:
     """The description an answer gives, on one line ("" when it gives none)."""
     out = None
-    for raw in "".join(" " if unicodedata.category(c) == "Cc" and c != "\n" else c for c in answer).split("\n"):
+    seen = "".join(" " if unicodedata.category(c) == "Cc" and c != "\n" else c for c in answer if not UNSEEN(c))
+    for raw in seen.split("\n"):
         text = raw.strip()
         if out is None:
             m = DESCRIBED.match(text)

@@ -110,9 +110,10 @@ fp symptoms [--json]              # the symptom table (no project)
 fp sends <p> <jid> [--json]       # read-only: what a run of the job would send, against what the director approved
 fp flag <p> add --item KEY --text T [--cause C] [--by claude|director|gemini|platform]
 fp flag <p> set <FNNN> --state open|addressed|task|ignored [--note T] | list [--state S] [--item KEY] [--json]
-fp report <p> add --item KEY --by gemini|claude --file <report.md> --of <reviewed file> [--model M] [--flags <flags.json>]
+fp report <p> add --item KEY --by gemini|claude --file <report.md> --of <reviewed file> [--model M] [--flags <flags.json>] [--brief arc|describe]
     # --flags (review_run.py writes it): each fact becomes an open flag on its shot, in the same save; open flags of earlier
     # reviews of that file are closed. A rejection of the take, or of the scene's or shot's version, closes them too; a task stays
+    # --brief (review_run.py writes it): a story read or a description, not a review
 fp report <p> list [--item KEY] [--json]
 fp take <p> <jid> add <path> [--usd X] [--request-id ID] [--note "..." [--t SEC]] [--date ISO] [--verdict approved|rejected|pending] [--symptom K ...]
 fp take <p> <jid> <N> approve|reject [--note "..."] [--t SEC] [--symptom K ...]

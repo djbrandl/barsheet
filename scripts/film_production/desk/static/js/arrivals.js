@@ -17,10 +17,8 @@ export const goesOn = (sends) => (sends && sends.arrival ? `${GOES_ON}: the take
 export const ARRIVALS_FIELD = {
   key: "review_arrivals", label: "Review on arrival", kind: "bool",
   boxText: "Upload each take and picture I add to this film to Google, for Gemini's facts",
-  hint: "Off unless you turn it on. On: from now on every take and picture you add here, a take from a run you start included, is uploaded without asking you again. "
-    + "A take goes with the cast sheets and place plates of its shots, the shot list and its prompt; a picture goes with the words of its shots. "
-    + "Never sent: what Claude adds, what is here already, a guide, an animatic, a cast sheet or place plate by itself, and what you rule or replace before its turn. "
-    + "Turning it off drops what waits; the one being read finishes. On again counts from that moment.",
+  hint: "On, every take and picture you add here from then on is uploaded without asking again, a take with its cast sheets, place plates, shot list and prompt. "
+    + "What Claude adds, what is here already, and what you rule or replace before its turn is not sent. Turning it off drops what waits.",
 };
 
 /** What the desk says of one film, in sentences: st is GET run's review.arrivals (null: the desk has not looked yet). */
@@ -34,7 +32,7 @@ export function arrivalWords(st, fid) {
       : st.held && !mine.going ? `Nothing is sent now${waits ? `; ${waits}` : ""}. ${st.held}.`
         : mine.going ? { key: mine.going, waits }
           : waits ? `${waits} for a review.` : "Nothing waits for a review.";
-  return { state, left: arr(mine.left), sent: arr(mine.sent), stopped: st.stopped || null, going: !!mine.going };
+  return { state, left: arr(mine.left).filter((x) => !arr(mine.sent).some((s) => s.key === x.key && s.said === x.said)), sent: arr(mine.sent), stopped: st.stopped || null, going: !!mine.going };
 }
 
 /** What the switch sent, newest first: [{key, words}]. */

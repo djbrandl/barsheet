@@ -58,9 +58,9 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
+from film_production import arrivals, cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
 
-EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS = range(9)
+EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS, EXIT_TURNED = range(10)
 # one session's settings: what every start is held to, and no action but reading the files in the run's folder
 SETTINGS = gemini_tool.settings(permissions=gemini_tool.denied(but=("read_file",)))
 DEFAULT_MAX_MB = 20.0
@@ -79,6 +79,8 @@ UNREAD = "not confirmed as opened: "  # in a report's read check, before the pic
 CHECK = re.compile(r"^\W*FILE CHECK:\s*(?P<name>[^:\s]+)\s*:\s*(?P<rest>.*)$", re.I | re.M)
 REVIEWS = "reviews"
 NOT_AS_KEPT = "what is in its place now is not what was added to the world, so it does not go without a press"
+OUTSIDE = "its file is not in the world's folder, so it does not go without a press"
+NOT_YOURS = "Claude added it after the switch went on, so it does not go without a press"
 HANDED = "handed to Gemini's tool: "  # the output's line from which on the files may have left this PC
 IMAGE_EXT = fp.REF_KINDS["image"]
 VIDEO_EXT = fp.REF_KINDS["video"]
@@ -88,7 +90,12 @@ ANIMATIC = re.compile(r"animatic_v\d+\.mp4", re.I)
 RUNG_KINDS = {"blockout": "guide", "previs": "animatic", "stills": "stills", "refs": "refs"}
 KEY_USAGE = ("take:<jid>/<n>, rung:<sid>/blockout|previs|stills|refs, shot:<id>, library:<rNNN>, cast:<name>, "
              "location:<name> or film:<fid>")
-QUOTA = re.compile(r"credits? balance|out of credits|quota|\b429\b|resource[_ ]exhausted|rate[ -]?limit|too many requests", re.I)
+# the plan is used up, as far as the tool says; and a limit of the moment, which says nothing of the plan
+_SPAN = r"(?:daily|weekly|monthly|plan|per[ -](?:day|week|month))"
+PLAN_OUT = re.compile(rf"credits? balance|out of credits|\b{_SPAN}\b.{{0,40}}\b(?:quota|limit)|\b(?:quota|limit)\b.{{0,40}}\b{_SPAN}\b", re.I)
+TURNED = re.compile(r"\b429\b|rate[ -]?limit|too many requests|per[ -](?:minute|second)|overloaded", re.I)
+QUOTA = re.compile(r"\bquota", re.I)
+EXHAUSTED = re.compile(r"resource[_ ]exhausted", re.I)
 SIGNIN = re.compile(r"authentication required|not (?:signed|logged) in|sign[ -]?in|log[ -]?in|unauthenticated|"
                     r"credential|\b401\b", re.I)
 CREDITS = "the agy tool reports that it used AI credits, which cost money past the plan"
@@ -289,12 +296,28 @@ def check_request(sends: list[dict]) -> str:
 
 
 def trouble(text: str) -> str:
-    """quota | signin | failed, from the tool's raw output (read here, never shown)."""
+    """quota | turned | signin | failed, from the tool's raw output. quota: the plan is used up; turned: too much at once, or it
+    does not say which."""
+    if PLAN_OUT.search(text):
+        return "quota"
+    if TURNED.search(text):
+        return "turned"
     if QUOTA.search(text):
         return "quota"
+    if EXHAUSTED.search(text):
+        return "turned"
     if SIGNIN.search(text):
         return "signin"
     return "failed"
+
+
+def turned_words(text: str) -> str:
+    """The tool's own phrase for a limit of the moment ("too many requests"): only one known here, never the rest of its output."""
+    return max((m[0] for p in (TURNED, EXHAUSTED) for m in p.finditer(text)), key=len, default="").replace("_", " ").lower()
+
+
+def sent_size(n: int) -> str:
+    return mb(n) if n >= 1e6 else f"{max(1, round(n / 1000))} KB"
 
 
 # --------------------------------------------------------------------------- the item
@@ -387,6 +410,8 @@ def resolve(L, key: str) -> Item:
         raise fp.UserError(f"shot {ident} has no board or paint version")
     if kind == "library":
         entry = fp.find_ref(L.data, ident)
+        if not entry.get("path"):
+            raise fp.UserError(f"library {ident} has no file yet, so there is nothing to look at")
         f = need_media(fp.abs_path(L, entry.get("path") or ""), f"library {ident}")
         files = [f] if f.is_file() else folder_media(f)
         return Item(key, "library", f"library entry {ident}", f, files, entry=entry)
@@ -484,29 +509,37 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     if item.kind != "take":
         return [], []
 
-    def pictures(stored, sha1) -> list[Path]:
+    film = next((f for f in L.data["films"] if f["id"] == item.ctx.get("arrival")), None)
+
+    def pictures(stored, sha1, place, fields) -> list[Path]:
+        """The pictures at a place of the ledger; none when they may not go with a review no press started."""
         p = fp.abs_path(L, stored) if stored else None
         if p is None or not p.exists() or (p.is_file() and media_kind(p) != "image"):
             return []
-        if item.ctx.get("arrival") and (not sha1 or fp.facts(p)[0] != sha1):
-            changed.add(stored)
-            return []
-        return [x.resolve() for x in pictures_of(p)]
+        pics = [x.resolve() for x in pictures_of(p)]
+        if item.ctx.get("arrival"):
+            why = (OUTSIDE if not all(inside(L, x) for x in pics) else NOT_AS_KEPT if not sha1 or fp.facts(p)[0] != sha1
+                   else None if film and arrivals.vouched(L.data, film, L.dir, place, dict(zip(fields, (stored, sha1))))
+                   and (place[0] != "library" or arrivals.job_ref_vouched(L.data, film, L.dir, job["id"], place[1])) else NOT_YOURS)
+            if why:
+                kept.setdefault(stored, why)
+                return []
+        return pics
 
     job, lib = item.ctx["job"], {e["id"]: e for e in fp.library_of(L.data)}
     sent = [lib[r["ref"]] for r in job.get("refs") or [] if r.get("ref") in lib]
-    found, none, changed = {}, [], set()
+    found, none, kept = {}, [], {}
     names, places = fp.job_cast_places(L.data, job)
     for book, field, who in (("cast", "sheet", names), ("locations", "plate", places)):
         for n in who:
             entry = (L.data["bible"].get(book) or {}).get(n) or {}
             stored = entry.get(field)
-            pics, what = pictures(stored, entry.get(f"{field}_sha1")), f"the {field} of {n}"
+            pics, what = pictures(stored, entry.get(f"{field}_sha1"), ["bible", book, n], (field, f"{field}_sha1")), f"the {field} of {n}"
             if not pics:
-                pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e.get("path"), e.get("sha1"))]
+                pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e.get("path"), e.get("sha1"), ["library", e["id"]], ("path", "sha1"))]
                 what = f"a picture of {n} the job sends"
             if not pics:
-                none.append(f"the {field} of {n}: {NOT_AS_KEPT}" if stored in changed else
+                none.append(f"the {field} of {n}: {kept[stored]}" if stored in kept else
                             f"the {field} of {n} is not a picture on this PC" if stored else f"{n} has no {field} yet")
             for p in pics:
                 found.setdefault(p, {})[(book, n, what)] = None
@@ -519,8 +552,14 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     return [(p, list(found[p])) for p in order], none
 
 
+def inside(L, p: Path) -> bool:
+    return p.resolve().is_relative_to(L.dir.resolve())
+
+
 def not_registered(L, item: Item) -> str | None:
     """For a review no press started: why the item's own file may not go. Only what is still what the director added goes."""
+    if not all(inside(L, x) for x in (item.root, *item.files)):
+        return f"{item.label}: {OUTSIDE}"
     held = item.ctx.get("take") or item.ctx.get("version") or item.ctx.get("entry") or {}
     if held.get("sha1") and fp.facts(item.root)[0] == held["sha1"]:
         return None
@@ -643,8 +682,9 @@ def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple
         text = f.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return f"prompt {v['v']} (missing on disk: {v['path']})", ""
-    if as_kept and fp.facts(f)[0] != v.get("sha1"):
-        return f"prompt {v['v']} (its file was changed since it was registered, so its text is left out)", ""
+    if as_kept and (fp.facts(f)[0] != v.get("sha1") or not inside(L, f)):
+        why = "was changed since it was registered" if inside(L, f) else "is not in the world's folder"
+        return f"prompt {v['v']} (its file {why}, so its text is left out)", ""
     if len(text) > PROMPT_MAX:
         text = text[:PROMPT_MAX] + f"\n[cut at {PROMPT_MAX} characters]"
     return f"prompt {v['v']} ({v.get('verdict')})", text
@@ -1001,12 +1041,12 @@ def report_text(L, item: Item, sends, of: Path, model, brief: str, answer: str, 
     head += [f"- part of {s['name']}: {rel(p['src'])}, sha1 {p['sha1']}, {p['says']}" for s in sends for p in s.get("parts", ())]
     for s in sends:
         if s.get("parts"):
-            head.append(f"- file {s['name']}: those parts joined for this review and deleted after it, {mb(s['sent_bytes'])}")
+            head.append(f"- file {s['name']}: those parts joined for this review and deleted after it, {sent_size(s['sent_bytes'])}")
             continue
-        sent = (f"a {PROXY_HEIGHT}p proxy ({mb(s['sent_bytes'])}"
+        sent = (f"a {PROXY_HEIGHT}p proxy ({sent_size(s['sent_bytes'])}"
                 + (", sound kept" if s["kind"] == "video" else "")
-                + f"; the file is {mb(s['bytes'])}, {proxy_words(s, cap)})" if s["proxy"]
-                else f"the file as it is ({mb(s['bytes'])})")
+                + f"; the file is {sent_size(s['bytes'])}, {proxy_words(s, cap)})" if s["proxy"]
+                else f"the file as it is ({sent_size(s['bytes'])})")
         what = f"compared with {s['shows']}, {s['name']}" if s.get("shows") else f"file {s['name']}"
         head.append(f"- {what}: {rel(s['src'])}, sha1 {s['sha1']}, sent {sent}")
     head += [f"- not sent: {x}" for x in not_sent]
@@ -1108,6 +1148,7 @@ def run(argv=None) -> int:
               f"{REVIEWS}/<item slug>_<stamp>.md", "--of",
               f"{REVIEWS}/<item slug>_<stamp>{cut_reel.LIST_SUFFIX}" if item.kind == "cut" else fp.store_path(L, of)] + (["--model", a.model] if a.model
                                                                                    else [])
+    fp_cmd += ["--brief", a.brief] if a.brief != "review" else []
     fields = fields_of(item, a.brief)
     if fields:
         fp_cmd += ["--flags", f"{REVIEWS}/<item slug>_<stamp>.flags.json"]
@@ -1275,7 +1316,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             print(f"refused: {paid}; nothing was sent; log {fp.posix(log.path)}")
             return EXIT_REFUSED
         log.add(f"{fp.now()} start: {subprocess.list2cmdline(cmd)}")
-        print(f"{HANDED}{len(sends)} {'file' if len(sends) == 1 else 'files'}, {mb(sent)}", flush=True)
+        print(f"{HANDED}{len(sends)} {'file' if len(sends) == 1 else 'files'}, {sent_size(sent)}", flush=True)
         try:
             code, out, err = run_tool(cmd, tmp, None, a.timeout, environment(os.environ, cmd[0] == sys.executable))
         except OSError:
@@ -1296,7 +1337,9 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             print(f"credits: {CREDITS}; it gave no report; log {fp.posix(log.path)}")
             return EXIT_CREDITS
         if code != 0 or status != "SUCCESS" or not text.strip():
-            why = trouble("\n".join(x for x in (err_text or "", err, out) if x))
+            # what the tool says itself, never the answer: words read off a picture are not a refusal
+            raw = "\n".join(x for x in (err_text, err, status, None if status or text or err_text or '"response"' in out else out) if x)
+            why = trouble(raw)
             if why == "signin":
                 print(f"failed: the agy tool has no sign-in on this PC; the owner runs agy login once; log "
                       f"{fp.posix(log.path)}")
@@ -1304,6 +1347,9 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             if why == "quota":
                 print(f"failed: the plan's quota is used up for now; try again later; log {fp.posix(log.path)}")
                 return EXIT_QUOTA
+            if why == "turned":
+                print(f"failed: Gemini turned the review away for now (\"{turned_words(raw)}\"); try again in a few minutes; log {fp.posix(log.path)}")
+                return EXIT_TURNED
             print(f"failed: the agy tool gave no report (exit {code}, status {status or 'none'}); log "
                   f"{fp.posix(log.path)}")
             return EXIT_FAILED
@@ -1330,6 +1376,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         log.add(f"{fp.now()} report {fp.posix(log.report)}")
         reg = [*tool_cmd(a.fp), "report", a.project, "add", "--item", item.key, "--by", "gemini", "--file",
                str(log.report), "--of", str(of)] + (["--model", model] if model else [])
+        reg += ["--brief", a.brief] if a.brief != "review" else []
         fields = fields_of(item, a.brief)
         if fields:
             facts = review_flags.read(text, item.key, *fields, (sends[0]["probe"] or {}).get("duration"), verified)

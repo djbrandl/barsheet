@@ -173,8 +173,30 @@ def test_an_idea_is_written_only_from_a_story_read_of_this_clip(tmp_path):
 out(DATA.map((x) => [(storyRead(x) || {}).id || null, readTrouble(x)]));"""
     got = page_code(tmp_path, code, given)
     assert got[0] == got[5] == [None, ""] and got[1] == ["R1", ""] and got[2][0] == "R1"
-    assert got[3][0] is None and "does not show that it opened the clip" in got[3][1]
-    assert got[4][0] is None and "The clip changed since" in got[4][1]
+    assert got[3][0] is None and "nothing in its answer shows that it opened the clip" in got[3][1]
+    assert got[4][0] is None and "file changed since" in got[4][1]
+
+
+@NODE
+def test_the_words_for_a_picture_say_before_the_press_what_becomes_of_the_present_ones(tmp_path):
+    code = "const { fits } = await import('./js/describe.js'); out(DATA.map(([a, b]) => fits(a, b)));"
+    new, over, long, one, two, blank = page_code(tmp_path, code, [["A hall.", ""], ["A hall.", "old"], ["x" * 700, "old"], ["x" * 601, ""], ["x  " * 300, ""], ["  ", ""]])
+    assert not new["hold"] and "become its description" in new["words"] and not over["hold"] and "Undo puts that one back" in over["words"]
+    assert long == {"words": "Too long to save: take out 100 characters.", "hold": True} and one["words"].endswith("take out 1 character.")
+    assert not two["hold"] and blank["hold"]  # counted as fp keeps it: one space for several
+
+
+@NODE
+def test_the_list_before_a_press_reads_as_a_person_would_put_it(tmp_path):
+    q = {"key": "take:j/2", "brief_kind": "review", "total_size": "2.4 MB", "not_sent": ["Bo has no sheet yet"], "time": "no run yet",
+         "files": [{"name": "jobs/j/take_2.mp4", "size": "2.0 MB"}, {"name": "cast/ana.png", "size": "400 KB", "shows": "the sheet of Ana", "proxy": True}]}
+    code = """const { asks, comesBack } = await import('./js/reviewpanel.js');
+out(DATA.map((q) => [asks(q, "Ana's sheet"), comesBack(q)]));"""
+    facts, words, story, cut = page_code(tmp_path, code, [q, {**q, "key": "cast:Ana", "brief_kind": "describe"}, {**q, "key": "library:r2", "brief_kind": "arc"},
+                                                          {**q, "key": "film:f01", "cut": {"length": "00:20.0"}}])
+    assert facts == ["Gemini looks at Ana's sheet and lists facts, no judgment", "A report with the item, and each fact it lists on its shot"]
+    assert words[0] == "Gemini puts Ana's sheet into words" and "nothing is saved until" in words[1]
+    assert "as a story" in story[0] and "the whole cut" in cut[0] and "Cut page" in cut[1]
 
 
 @NODE
@@ -185,6 +207,6 @@ def test_only_a_description_of_the_picture_as_it_is_now_is_offered(tmp_path):
 out([...DATA.map((x) => { const d = described(x); return [d.read && d.read.id, d.why]; }), standing('Ana', { real: 'Doom' }), standing('Ana', {})]);"""
     got = page_code(tmp_path, code, given)
     assert got[0] == got[5] == [None, ""] and got[1] == ["R1", ""]
-    assert got[2][0] == "R1" and "does not show that it opened" in got[2][1]
+    assert got[2][0] == "R1" and "nothing in its answer shows that it opened" in got[2][1]
     assert got[3][0] is None and "changed since" in got[3][1] and got[4][0] is None and "without a description" in got[4][1]
     assert "from Doom" in got[6] and got[7] == ""

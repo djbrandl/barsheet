@@ -1,14 +1,14 @@
-// barsheet desk: one run panel for the three tool runs the director starts from the page: a local H3 render (a job), a
-// Gemini review (an item, with the "review" or "arc" brief) and a voice run (a scene's lines). Two steps, as the server
+// barsheet desk: one run panel for two of the tool runs the director starts from the page: a local H3 render (a job) and
+// a voice run (a scene's lines); a Gemini review has its own (reviewpanel.js). Two steps, as the server
 // gives them: Prepare shows exactly what would run, its cost (megabytes sent, characters) and what past runs took;
 // Start sits behind the confirm its route asks for. Then the running state from GET run, the end sentence, the tool's
 // last line and a link to the result. A refusal is shown as the server's sentence. Nothing starts by itself.
 
 import { api } from "./api.js";
-import { h, add, clear, button, spinner, errorText, modal, confirmDialog, fmt } from "./ui.js";
+import { h, add, clear, button, spinner, errorText, modal, fmt } from "./ui.js";
 import { itemHref } from "./form.js";
-import { stepHref } from "./nav.js";
 import { goesOn } from "./arrivals.js";
+import { reviewPanel } from "./reviewpanel.js";
 
 const POLL_MS = 2000;
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -23,13 +23,6 @@ const KIND = {
     mine: (run, it) => run.job === it.item,
     link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the job on Shots"],
   },
-  review: {
-    title: "Review with Gemini",
-    prepare: (p, it) => api.reviewPrepare(p, { key: it.item, brief: it.brief || "review" }),
-    start: (p, q) => api.reviewStart(p, { quote: q.quote }),
-    mine: (run, it) => run.key === it.item,
-    link: (p, it, model) => (it.item.startsWith("film:") ? [stepHref(p, it.item.slice(5), "cut"), "Open the cut and its reports"] : [itemHref(p, it.item, model), "Open the item and its reports"]),
-  },
   voice: {
     title: "Speak these lines",
     prepare: (p, it) => api.voicePrepare(p, it.lines ? { scene: it.item, lines: it.lines } : { scene: it.item }),
@@ -39,9 +32,7 @@ const KIND = {
   },
 };
 
-/** What the reviewer is asked for: facts, a clip read as a story, or a picture put into words. */
-const reads = (q) => ({ arc: "story read", describe: "description" })[q.brief_kind] || "review";
-const RUN_WORDS = { local: "local render", review: "review", voice: "voice run" };
+const RUN_WORDS = { local: "local render", voice: "voice run" };
 
 function refusal(host, e) {
   add(host, h("div", { class: "rn-refused", attrs: { role: "alert" } },
@@ -133,25 +124,6 @@ function quoteView(kind, q) {
       toolLines([...detail, ...arr(q.lines).map(String)]),
     ];
   }
-  if (kind === "review") {
-    const files = arr(q.files);
-    return [
-      facts([
-        ["What will run", q.cut ? "Gemini watches the whole cut with its sound" : `a Gemini ${reads(q)} of ${q.key || ""}`],
-        ["On", q.cut ? "Gemini (Google): the cut is uploaded as one file" : files.length ? "Gemini (Google): the files below are uploaded" : "Gemini (Google)"],
-        ["Cost", `no charge: it uses the plan's allowance. ${files.length ? `${String(q.total_size).replace(/^at/, "At")} uploaded to Google, ${q.cut || files.length === 1 ? "1 file" : `${files.length} files`}` : "Nothing is uploaded: this review sends no files"}`],
-        timeRow(q.time),
-        ["What it writes", writes || "a report registered on the item"],
-        q.cut ? ["What will be sent", [h("div", {}, `the cut, ${q.cut.length} long, joined on this PC for this review from these and deleted after it; the shot list goes with it, in the request below, and nothing else`),
-          listOr(files.map((f) => `${f.says}: ${f.name}`), "")]] : files.length ? ["What will be sent", listOr([
-          ...files.map((f) => `${f.shows ? `${f.shows}, to compare with` : "for review"}: ${f.name}, ${f.size}${f.proxy ? ", as a smaller copy" : ""}`),
-          `${String(q.key).startsWith("take:") ? "the shot list and the prompt, in " : ""}the request below, and nothing else`], "")] : null,
-        arr(q.not_sent).length ? [q.cut ? "Not in it" : "Not sent", listOr(q.not_sent, "")] : null,
-      ]),
-      q.brief ? h("details", { class: "rn-tool" }, h("summary", {}, "The request, word for word"), h("pre", { class: "rn-lines" }, q.brief)) : null,
-      toolLines(detail),
-    ];
-  }
   const lines = arr(q.lines);
   const skipped = many(q.skipped).map((x) => (typeof x === "string" ? x : `${x.id || ""} ${x.why || x.reason || ""}`.trim()));
   return [
@@ -171,7 +143,7 @@ function quoteView(kind, q) {
 }
 
 /**
- * runPanel(ctx, {kind: local|review|voice, item: job id | item key | scene id, brief?, lines?, label?}) ->
+ * runPanel(ctx, {kind: local|voice, item: job id | scene id, lines?, label?}) ->
  * {el, stop()}. The panel opens at its Prepare step; nothing runs until the director presses Start and confirms.
  */
 export function runPanel(ctx, it) {
@@ -215,8 +187,7 @@ export function runPanel(ctx, it) {
       S.elapsedEl = since ? h("span", { class: "mono" }, since) : null;
       add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(),
         since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
-        h("p", { class: "small muted" }, "Closing this panel does not stop the run."),
-        it.kind === "review" ? h("div", { class: "row" }, button("Stop", { small: true, title: "End this review; what Gemini's tool has by then may have been uploaded", onClick: stopReview })) : null);
+        h("p", { class: "small muted" }, "Closing this panel does not stop the run."));
       if (S.error) refusal(body, S.error);
     } else if (S.phase === "ended" && S.run) {
       const r = S.run;
@@ -225,7 +196,6 @@ export function runPanel(ctx, it) {
       add(body,
         S.earlier ? h("div", { class: "small muted" }, `The last ${RUN_WORDS[it.kind]} here${r.ended ? `, ended ${fmt.datetime(r.ended)}` : ""}:`) : null,
         h("div", { class: `rn-end ${r.state === "done" ? "" : "amber"}`, attrs: { role: "status" } }, r.outcome || r.state),
-        it.kind === "review" && r.state === "refused" && r.said ? h("p", { class: "small" }, r.said.replace(/^refused: ./, (m) => m.slice(-1).toUpperCase())) : null,
         href ? h("div", {}, h("a", { class: "btn small", href }, words)) : null,
         toolLines(own));
     }
@@ -254,12 +224,6 @@ export function runPanel(ctx, it) {
 
   function confirmRow() {
     const busy = S.phase === "starting";
-    if (it.kind === "review") {
-      const go = button("Start the review", { kind: "primary small", onClick: () => start() });
-      go.dataset.rn = "start";
-      if (busy) go.setAttribute("aria-disabled", "true");
-      return h("div", { class: "row wrap" }, go, button("Cancel", { kind: "ghost small", onClick: () => { S.quote = null; S.phase = "idle"; S.error = null; paint(); } }));
-    }
     const want = it.kind === "local" ? S.quote.job || it.item : String(S.quote.chars);
     const label = it.kind === "local" ? `Type the job id to start: ${want}` : `Type the character count to start: ${want}`;
     const why = it.kind === "local" ? "Typing it confirms this job is the one that takes the GPU." : "Typing it confirms the characters this spends from the account.";
@@ -302,12 +266,7 @@ export function runPanel(ctx, it) {
   async function start() {
     if (S.phase !== "ready" || !S.quote) return;
     const want = it.kind === "local" ? S.quote.job || it.item : String(S.quote.chars);
-    if (it.kind !== "review" && S.typed.trim() !== want) return;
-    if (it.kind === "review") {
-      const files = arr(S.quote.files);
-      const yes = await confirmDialog({ title: "Start the review", text: S.quote.cut ? `Send the whole cut, ${S.quote.cut.length} long (${S.quote.total_size}), to Gemini? Time: ${S.quote.time}.` : `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a ${reads(S.quote)} of ${S.quote.key}${files.some((f) => f.shows) ? `, with ${files.filter((f) => f.shows).map((f) => f.shows).join(", ")}` : ""}? Time: ${S.quote.time}.`, confirmLabel: "Send for review" });
-      if (yes !== true) return;
-    }
+    if (S.typed.trim() !== want) return;
     S.phase = "starting";
     S.earlier = false;
     S.error = null;
@@ -324,12 +283,6 @@ export function runPanel(ctx, it) {
       S.phase = "ready";
       paint();
     }
-  }
-
-  async function stopReview() {
-    S.error = null;
-    try { await api.reviewStop(project); } catch (e) { S.error = e; }
-    await poll();
   }
 
   /** The run's state from GET run, every two seconds while it goes; the item's own run only. */
@@ -372,10 +325,10 @@ export function runPanel(ctx, it) {
 
 /** A dialog holding one run panel. `title` defaults to the kind's own words. */
 export function openRun(ctx, it) {
-  const K = KIND[it.kind];
-  const panel = runPanel(ctx, it);
+  const review = it.kind === "review";
+  const panel = review ? reviewPanel(ctx, it) : runPanel(ctx, it);
   modal({
-    title: `${it.title || K.title}${it.label ? `: ${it.label}` : ""}`,
+    title: `${it.title || (review ? "Review with Gemini" : KIND[it.kind].title)}${it.label ? `: ${it.label}` : ""}`,
     body: panel.el,
     wide: true,
     onClose: () => panel.stop(),
@@ -386,10 +339,12 @@ export function openRun(ctx, it) {
 
 /** "Review with Gemini" for an item key (take, rung, shot, library, cast, location). */
 export function reviewButton(ctx, key, label) {
-  return [button("Review with Gemini", { small: true, title: "Prepare a Gemini review of this item: shows what would be sent first", onClick: () => openRun(ctx, { kind: "review", item: key, label }) })];
+  return [button("Review with Gemini", { small: true, title: "Shows what would be sent first", onClick: () => openRun(ctx, { kind: "review", item: key, label }) })];
 }
+/** The same, as a row of the item's More. */
+export const reviewItem = (ctx, key, label) => ["Review with Gemini", () => openRun(ctx, { kind: "review", item: key, label })];
 
-/** A READY entry from a turn: the button that opens that item's run panel at its Prepare step (paid: the job on Shots). */
+/** A READY entry from a turn: the button that opens that item's run panel (paid: the job on Shots). */
 export function readyButton(ctx, r) {
   const words = { review: "Review with Gemini", local: "Check local render", paid: "Check paid take", voice: "Speak these lines" }[r.kind];
   if (!words || typeof r.key !== "string") return null;

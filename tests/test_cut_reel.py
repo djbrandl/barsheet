@@ -7,9 +7,11 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
+from test_film_desk import server
 from test_review_run import env, prompt_of, reports, run, touch  # noqa: F401  (env is a fixture)
 
 from film_production import cut_reel, fp, review_flags, review_run
@@ -138,6 +140,21 @@ def test_a_film_of_125_shots_is_asked_for_in_one_request_and_joined_in_parts(env
     asked = prompt_of(env.calls()[0])
     assert all(f"- s01_{i:03d}: " in asked for i in range(125)) and '"She crosses' in asked and len(asked) < 30_000
     assert len(env.ffmpeg_calls()) > 2 and [n for n, _ in env.calls()[0]["files"]] == ["cut.mp4"]
+
+
+def test_a_long_cuts_read_is_shown_as_verified(env, capsys, monkeypatch):
+    """Its report names one join per part before the read check: the page reads the whole of the tool's own part."""
+    many(env)
+    real = str(Path(fp.__file__).resolve())
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: cut.mp4: duration 8.0 s, sound yes\nSHOT | s01_001 | 00:04.0-00:08.0\n")
+    assert run(env, "film:f01", "--go", "--max-mb", "100", "--fp", real, capsys=capsys)[0] == 0
+    assert reports(env)[0].read_text(encoding="utf-8").index("- read check: ") > 8000
+    a = server.App(env.p.parent, 0, claude_cmd=[])
+    try:
+        [r] = a.reviews(env.p.name, "film:f01")["reports"]
+        assert (r["verified"], r["brief"], r["stale"]) == (True, "review", False)
+    finally:
+        a.shutdown()
 
 
 def test_more_shots_than_a_request_can_name_say_what_to_do(env, capsys, monkeypatch):

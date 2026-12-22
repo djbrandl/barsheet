@@ -5,7 +5,7 @@ What was tried is kept in <world>/takes/runs/arrivals.json before anything start
 failure, not after a desk that closed. The same file keeps what was handed to Gemini's tool, when and what came of it, for the
 film's page, also once the switch is off. The queue stops, and says so on the film's page, when the tool has no sign-in, when the
 plan's quota is used up, when the tool reports credit use, when the director stops a review, when the end of one is not known, or
-after two failures in a row; the director's Go on starts it again. It stands back while a Claude turn runs, while the director reads
+after two failures in a row; one that Gemini turned away for the moment goes again by itself after a while (LATER_MIN). The director's Go on starts it again. It stands back while a Claude turn runs, while the director reads
 a review's files before starting it, and while the tool may spend paid credits. One desk at a time works a world's row.
 """
 from __future__ import annotations
@@ -26,14 +26,16 @@ log = logging.getLogger("film_desk.arrivals")
 LOOK_S = 5
 FILE = "takes/runs/arrivals.json"
 STOPS = ("signin", "quota", "credits")  # another try would end the same way
+TURNED = "Gemini turned it away for the moment."
+LATER_MIN = (5, 15, 45)  # minutes until one that was turned away for the moment goes again, by how often in a row; then it stops
 ENDED = ("done", "unregistered")  # the report is written
 HALTS = {"stopped": "You stopped the last one.", "lost": "How the last one ended is not known."}  # and these stop the row too
 FAILURES = 2  # in a row
 LOST = "The desk closed while it was going, and how it ended is not known. It is not sent again by itself."
 ELSEWHERE = "Another desk on this PC has these reviews"
-BROKEN = ("The desk's list of what was sent cannot be read, so nothing is sent. Go on puts that list aside and starts a new one: what "
-          "you added until now is not sent, because it may have been, and what you add from then on is.")
-UNKNOWN = "The desk's list could not be read, so whether it was sent is not known. It is not sent again by itself."
+BROKEN = ("The desk cannot read its list of what it sent, so it sends nothing. Go on starts a new list. What you added before that "
+          "may have been sent already, so it is not sent; what you add after it is.")
+UNKNOWN = "It may have been sent already, so it is not sent again by itself."
 
 
 class Broken(Exception):
@@ -56,6 +58,10 @@ class Arrivals:
         self.m._threads.append(t)
 
     def _loop(self) -> None:
+        try:
+            review_run.clear_folders()  # what a review left that was ended while no desk ran
+        except OSError:
+            log.exception("the temp folders of ended reviews")
         while not self.m._stop.wait(LOOK_S):
             self.look()
 
@@ -145,7 +151,7 @@ class Arrivals:
                 return False
             rec = self._set_aside(pdir, films)
         if again:
-            rec["stopped"], rec["failures"] = None, 0
+            rec["stopped"], rec["failures"], rec["turned"], rec["not_before"] = None, 0, 0, None
             self._save(pdir, rec)
             go_on.unlink(missing_ok=True)
         if rec["going"] and self._end(pdir, rec):
@@ -153,7 +159,7 @@ class Arrivals:
         waiting = [{**a, "film": f} for f, xs in films.items() for a in xs if a["id"] not in rec["tried"]]
         held = None  # nothing is tried while it is held, so nothing is lost: it waits
         if waiting and not rec["going"]:
-            held = gemini_tool.credits_refusal() or self._holds(pdir)
+            held = gemini_tool.credits_refusal() or self._later_words(rec) or self._holds(pdir)
         self._tell(pdir, films, rec, held)
         if rec["going"] or rec["stopped"] or held or not waiting or not self._able():
             return rec["going"] is not None
@@ -176,6 +182,14 @@ class Arrivals:
     def _able(self) -> bool:
         return not self.runs.in_panel() and self.m.reviewer_kind() != "none"
 
+    @staticmethod
+    def _later_words(rec: dict) -> str | None:
+        left = (rec["not_before"] or 0) - time.time()
+        if left <= 0:
+            return None
+        n = max(1, round(left / 60))
+        return f"Gemini turned the last one away for the moment, and it goes again by itself in {n} minute{'' if n == 1 else 's'}"
+
     def _holds(self, pdir: Path) -> str | None:
         """What a review waits for now, or None. The same that refuses the director's own press, and their own review."""
         if self.turn():
@@ -183,7 +197,7 @@ class Arrivals:
         with self.m._guard:
             q = self.m._review_quotes.get(pdir.name)
         if q is not None and time.monotonic() < q["expires"]:
-            return "A review you prepared and did not start keeps this place for at most 10 minutes"
+            return "A list of what would go to Gemini is open. This goes on once you send it or close it, or after 10 minutes"
         if self.runs.read_marker(self.runs.review_marker_path(pdir)) is not None:
             return "Another review is going"
         return "An archive of this world is being made" if fp.archiving(pdir) else None
@@ -237,27 +251,36 @@ class Arrivals:
         if not mine and arrivals.reported(self.m._ledger(pdir).data, g):
             state = "done"
         rec["going"] = None
+        turned = state == "turned" and rec["turned"] < len(LATER_MIN)
+        if turned:
+            said = TURNED  # it goes again by itself: nothing here is for the director to press
         what = self._handed(pdir, g)
         if what is not None:
             rec["sent"].append({"id": g["id"], "key": g["key"], "film": g.get("film") or "", "at": g.get("at") or self.runs.utc(),
                                 "what": what, "said": None if arrivals.reported(self.m._ledger(pdir).data, g) else said})
         kept = state in ENDED or (state == "credits" and arrivals.reported(self.m._ledger(pdir).data, g))
-        rec["failures"] = 0 if state in ENDED else rec["failures"] + 1
-        if state in STOPS or state in HALTS or rec["failures"] >= FAILURES:
+        rec["not_before"] = time.time() + 60 * LATER_MIN[rec["turned"]] if turned else None
+        rec["turned"] = rec["turned"] + 1 if turned else 0
+        rec["failures"] = 0 if state in ENDED else rec["failures"] + (not turned)
+        if state in STOPS or state in HALTS or (state == "turned" and not turned) or rec["failures"] >= FAILURES:
             rec["stopped"] = {"why": state, "said": HALTS.get(state, said), "at": self.runs.utc()}
-        if kept or state not in STOPS:  # what met a used-up quota or no sign-in was not read: it goes again after Go on
+        if kept or state not in (*STOPS, "turned"):  # what met a used-up quota or no sign-in was not read: it goes again after Go on
             rec["tried"][g["id"]] = {"said": None if kept else said, "at": self.runs.utc()}
         self._save(pdir, rec)
         return True
 
     @staticmethod
     def _handed(pdir: Path, g: dict) -> str | None:
-        """What the run handed to Gemini's tool ("2 files, 1.4 MB"; "" when its log is gone), or None: nothing left this PC."""
+        """What the run handed to Gemini's tool ("2 files, 1.4 MB", and what stayed here and why; "" when its log
+        is gone), or None: nothing left this PC."""
         try:
             text = (pdir / g["log"]).read_text(encoding="utf-8", errors="replace")
         except (OSError, KeyError, TypeError):
             return ""
-        return next((x[len(review_run.HANDED):].strip() for x in reversed(text.splitlines()) if x.startswith(review_run.HANDED)), None)
+        lines = text.splitlines()
+        lines = lines[max((i for i, x in enumerate(lines) if x == "sends:"), default=0):]  # past the request's own words
+        handed = next((x[len(review_run.HANDED):].strip() for x in reversed(lines) if x.startswith(review_run.HANDED)), None)
+        return handed and "; ".join([handed, *(x.strip() for x in lines if x.startswith("  not sent: "))])
 
     # ------------------------------------------------------------------ the record
     def _set_aside(self, pdir: Path, films: dict) -> dict:
@@ -270,7 +293,7 @@ class Arrivals:
 
     @staticmethod
     def _load(pdir: Path) -> dict:
-        empty = {"tried": {}, "going": None, "stopped": None, "failures": 0, "sent": []}
+        empty = {"tried": {}, "going": None, "stopped": None, "failures": 0, "sent": [], "turned": 0, "not_before": None}
         try:
             got = json.loads((pdir / FILE).read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -281,7 +304,8 @@ class Arrivals:
                 or not all(isinstance(x, dict) and "said" in x for x in got["tried"].values())
                 or not (got.get("going") is None or (isinstance(got["going"], dict) and {*"id key path date run".split()} <= set(got["going"])))
                 or not (got.get("stopped") is None or (isinstance(got["stopped"], dict) and isinstance(got["stopped"].get("said"), str)))
-                or not isinstance(got.get("failures"), int)
+                or not isinstance(got.get("failures"), int) or not isinstance(got.setdefault("turned", 0), int)
+                or not isinstance(got.setdefault("not_before", None), (int, float, type(None)))
                 or not isinstance(got.setdefault("sent", []), list)
                 or not all(isinstance(x, dict) and isinstance(x.get("film"), str) for x in got["sent"])):
             raise Broken

@@ -17,13 +17,17 @@ function fact(label, x) {
 }
 
 /** What is known of a plan's quota: the tool gives no figure, so the last refusal and what went through since. */
+const TURNED_AWAY = {
+  quota: "said the plan was used up", turned: "turned a review away for the moment, which says nothing of the plan",
+  signin: "was not signed in", credits: "reported paid credits",
+};
 export function planWords(p) {
   if (!p) return "";
-  const n = p.since || 0;
-  const r = p.refused;
-  const through = `${n || "no"} ${n === 1 ? "review" : "reviews"}`;
-  if (!r) return `What is left of the plan: Gemini's tool gives no figure. No review on record here has met a used-up quota (${through} went through).`;
-  return `What is left of the plan: Gemini's tool gives no figure. It last said the quota was used up on ${fmt.datetime(r.at) || r.at}, at a review${r.item ? ` of ${r.item}` : ""} in ${r.world}; ${through} went through since.`;
+  const met = Array.isArray(p.refusals) ? p.refusals : [];
+  const reviews = (n) => (n ? `${n} ${n === 1 ? "review has" : "reviews have"} gone through` : "no review has gone through");
+  const out = met.map((r) => `On ${fmt.datetime(r.at) || r.at} it ${TURNED_AWAY[r.kind] || "refused a review"}${r.item ? ` (${r.item}, in ${r.world})` : ""}${r.words ? `: "${r.words}"` : ""}. Since then ${reviews(r.since)}.`);
+  if (!met.some((r) => r.kind === "quota")) out.push(`It has not said so far that the plan is used up${met.length ? "" : `; ${reviews(p.through)}`}.`);
+  return `Gemini's tool gives no figure for what is left of the plan. ${out.join(" ")}`;
 }
 
 function toolRows(t) {

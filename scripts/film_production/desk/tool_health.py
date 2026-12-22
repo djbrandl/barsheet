@@ -195,28 +195,33 @@ def comfyui(app) -> dict:
                answer(ok, f"{url}, {st['running']} running, {st['pending']} waiting" if ok else url), blocked=blocked)
 
 
+REFUSALS = ("quota", "turned", "signin", "credits")
 REVIEW_LOG = re.compile(r"review_(\d{8}T\d{6})_\w+\.log")
 
 
 def plan_meter(root: Path) -> dict:
-    """What the desk can say of the plan's quota. Gemini's tool reports no figure of what is left, so: the last review that
-    met a used-up quota, {at, world, item}, or None, and how many gave their report since. Read off the desk's own run logs,
-    whose names hold when each began (UTC); one that is also in a world opened from an archive counts once."""
+    """What the desk can say of the plan. Gemini's tool gives no figure of what is left, so: the last time each kind of refusal was met,
+    newest first, [{kind: quota | turned | signin | credits, at, world, item, words: the tool's own, since: how many gave their
+    report after it}], and how many gave one in all. A refusal other than a used-up plan is left out once a review went through.
+    Read off the desk's own run logs, whose names hold when each began (UTC); one that is also in a world opened from an
+    archive counts once."""
     logs = {f.name: f for f in sorted(Path(root).glob("*/takes/runs/review_*.log"), reverse=True) if REVIEW_LOG.fullmatch(f.name)}
-    since = 0
+    refusals, since = {}, 0
     for name in sorted(logs, reverse=True):
         f, t = logs[name], REVIEW_LOG.fullmatch(name)[1]
         try:
             lines = [x.strip() for x in f.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
         except OSError:
             continue
-        end = runs.tool_end_review(lines)[0]
-        if end == "quota":
+        end, line = runs.tool_end_review(lines)
+        if end in REFUSALS and end not in refusals and (end == "quota" or not since):
             item = next((x.partition(": ")[2].partition(": ")[2] for x in lines if x.startswith("item: ")), "")
             at = f"{t[:4]}-{t[4:6]}-{t[6:11]}:{t[11:13]}:{t[13:]}Z"
-            return {"refused": {"at": at, "world": f.parents[2].name, "item": item}, "since": since}
+            said = re.search(r'\("(.*)"\)', line or "")
+            refusals[end] = {"kind": end, "at": at, "world": f.parents[2].name, "item": item, "words": said[1] if said else "",
+                             "since": since}
         since += end in ("done", "unregistered")
-    return {"refused": None, "since": since}
+    return {"refusals": list(refusals.values()), "through": since}
 
 
 def gemini(app) -> dict:

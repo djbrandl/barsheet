@@ -37,7 +37,7 @@ export function cutWatch(ctx, film, goTo) {
   };
   const reports = reportsBlock(ctx, `film:${film}`, { title: "Reports on the whole cut", seek: go });
   const watch = button("Watch the whole cut", {
-    small: true, title: "Prepare a Gemini review of the whole cut: shows what would be sent first",
+    small: true, title: "Opens the list of what would go to Google; nothing is sent before your press",
     onClick: () => openRun(ctx, { kind: "review", item: `film:${film}`, title: "Watch the whole cut with Gemini" }),
   });
 
@@ -48,7 +48,7 @@ export function cutWatch(ctx, film, goTo) {
       h("th", { class: "mono", attrs: { scope: "row" } }, s.id),
       h("td", {}, s.plan ? at(s.plan) : h("span", { class: "faint" }, "none")),
       h("td", {}, arr(s.takes).map((t) => `take ${t.n} of ${t.job}`).join(", ") || h("span", { class: "faint" }, "none")),
-      h("td", {}, at(s.seen) || h("span", { class: "faint" }, s.watched === "not seen" ? "not seen" : "not watched")),
+      h("td", {}, at(s.seen) || h("span", { class: "faint" }, s.watched === "not seen" ? "not seen" : "no time read")),
       h("td", { class: off === "as planned" ? "muted" : "" }, off));
   };
 

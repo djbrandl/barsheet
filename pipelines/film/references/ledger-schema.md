@@ -67,6 +67,7 @@ v4 adds, at project level (v5 moves `story` and `script` into the film; `song` s
 "reports": [{"id": "R001", "item": "take:j1/1", "by": "gemini|claude", "model": "... or null", "path": "reviews/...md",
              "sha1": "...", "of": "<the reviewed file>", "of_sha1": "...", "date": "...",
              "answer": "flags|none|text", "left": 0,  # only where facts were asked for as fields; left: lines that did not fit
+             "brief": "arc|describe",  # only on a story read or a description: those are not the facts a review gives
              "unread": ["the sheet of Ana"]}]  # what the reviewer did not confirm opening, only where there is any
 ```
 per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may be `direct`; per job:

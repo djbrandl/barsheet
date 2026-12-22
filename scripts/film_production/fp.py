@@ -5164,7 +5164,7 @@ def cmd_report(a):
     rid, n = next_id(reports, "R", L.data, "reports_seq")
     entry = {"id": rid, "item": item, "by": a.by, "model": free_text(a.model or "", "--model", 120) or None,
              "path": store_path(L, rep), "sha1": facts(rep)[0], "of": store_path(L, of), "of_sha1": facts(of)[0],
-             "date": now()}
+             "date": now(), **({"brief": a.brief} if a.brief else {})}
     tail = file_facts(L, entry, a.flags) if a.flags else ""
     reports.append(entry)
     L.data["reports_seq"] = n
@@ -7015,6 +7015,7 @@ def build_parser() -> Parser:
     s.add_argument("--file", help="add: the report file")
     s.add_argument("--of", help="add: the reviewed file")
     s.add_argument("--model")
+    s.add_argument("--brief", choices=("arc", "describe"), help="add: what Gemini was asked for, when it was not facts")
     s.add_argument("--flags", help="add: the facts the review lists (review_run.py's flags file), filed as flags")
     s.add_argument("--json", action="store_true")
 

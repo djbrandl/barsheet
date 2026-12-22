@@ -18,6 +18,7 @@ from pathlib import Path
 
 FIELD = "review_arrivals"  # on the film: {"on_since", "go"}
 GOES = ".film_desk_turns/arrivals"  # in the projects folder: <go>.json per switch that is on, {"world", "folder"}
+SINCE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")  # what the pages say it is on since; without it the switch is off
 RUNGS = ("stills", "refs")  # a scene's pictures; its guide and animatic are not pictures
 BOARDS = ("board", "paint")
 
@@ -66,7 +67,7 @@ def _saves(data):
 def since(data, film: dict, world: Path) -> int | None:
     """The number of the save that turned the film's switch on, or None: it is off."""
     sw = film.get(FIELD)
-    if not isinstance(sw, dict) or not holds(world, sw.get("go")):
+    if not isinstance(sw, dict) or not isinstance(sw.get("on_since"), str) or not SINCE.fullmatch(sw["on_since"]) or not holds(world, sw.get("go")):
         return None
     n = None
     for e, changes in _saves(data):
@@ -119,14 +120,65 @@ def arrived(data, film: dict, world: Path) -> list[dict]:
     return [{k: a[k] for k in ("id", "key", "path", "date")} for a in out.values()]
 
 
+def _directors(e: dict) -> bool:
+    return e.get("by") == "director" and "reverts" not in e
+
+
+def vouched(data, film: dict, world: Path, place: list, values: dict) -> bool:
+    """Whether the picture held at a place of the ledger ({field: value}: its path and its contents) is the director's: a
+    save of theirs put exactly it there, or it was there when the switch went on."""
+    n0 = since(data, film, world)
+    if n0 is None or not all(values.values()):
+        return False
+    at, crossed, depth = dict(values), False, len(place)  # at: what the place held after the save that is looked at
+    for e, changes in reversed(list(_saves(data))):
+        if e["n"] <= n0 and not crossed:
+            crossed = True
+            if at == values:
+                return True
+        was = dict(at)
+        for c in changes:
+            if c["path"] == place:
+                old = c.get("before") if isinstance(c.get("before"), dict) else {}
+                was = {f: old.get(f) for f in at}
+            elif c["path"][:depth] == place and len(c["path"]) == depth + 1 and c["path"][depth] in at:
+                was[c["path"][depth]] = c.get("before")
+        if was != at and at == values and _directors(e):
+            return True
+        at = was
+    return False
+
+
+def job_ref_vouched(data, film: dict, world: Path, job: str, ref: str) -> bool:
+    """Whether the director put this library picture on the job, or it was there when the switch went on."""
+    n0 = since(data, film, world)
+    for e, changes in reversed(list(_saves(data))):
+        if n0 is None or e["n"] <= n0:
+            break
+        held = {"before": False, "after": False}
+        for c in changes:
+            if c["path"][:1] != ["scenes"] or c["path"][2:4] != ["jobs", job]:
+                continue
+            for side in held:
+                refs = c.get(side)
+                if len(c["path"]) == 4:
+                    refs = refs.get("refs") if isinstance(refs, dict) else None
+                elif c["path"][4:] != ["refs"]:
+                    continue
+                held[side] |= any(isinstance(r, dict) and r.get("ref") == ref for r in (refs if isinstance(refs, list) else []))
+        if held["after"] and not held["before"]:
+            return _directors(e)
+    return n0 is not None
+
+
 def covers(path: str, of) -> bool:
     """Whether this file is the version at path, or one inside it when that is a folder."""
     return isinstance(of, str) and (of == path or of.startswith(f"{path}/"))
 
 
 def reported(data, a: dict) -> bool:
-    """Whether a Gemini report on this arrival is there, whoever started it."""
-    return any(r.get("item") == a["key"] and r.get("by") == "gemini" and covers(a["path"], r.get("of"))
+    """Whether Gemini's facts on this arrival are there, whoever asked for them: a description or a story read is not that."""
+    return any(r.get("item") == a["key"] and r.get("by") == "gemini" and not r.get("brief") and covers(a["path"], r.get("of"))
                and str(r.get("date") or "") >= a["date"] for r in data.get("reports") or [])
 
 

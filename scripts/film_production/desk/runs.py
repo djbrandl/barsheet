@@ -95,7 +95,7 @@ FILE_LINE = re.compile(r"^  (.+) \((\d+(?:\.\d+)?) MB\) as (.+?), (.+)$")  # rev
 UNDER_TENTH = "under 0.1 MB"  # what "0.0 MB" says of a file that is there
 ONE_FILE = re.compile(r"  one file: (\S+), at most (\S+ MB)")  # a whole cut's parts are joined into this
 NOT_SENT = "  not sent: "  # ... and what it leaves out, under them
-REVIEW_BUSY = "a review is going for this project"
+REVIEW_BUSY = "Gemini is at another item of this world now. One goes at a time."
 BRIEF_KINDS = ("review", "arc", "describe")  # review_run.py --brief
 NO_ITEM = "there is no such item in this project: "
 # review_run.py's bad-input lines for an item the ledger does not hold (its resolve() and fp's find_* sentences)
@@ -113,12 +113,22 @@ LOCAL_END = {  # h3_run.py's exit meanings, one sentence each
     "error": "h3_run could not read the job or the ledger; nothing was started.",
     "unknown": "The render ended without a final line; the run log and the job's takes say what happened.",
 }
+# what a blocker of review_run.py says to someone at a command line, left out on the desk
+RUN_HINT = re.compile(r" \(or give --[\w-]+\)|:? (?:shorten the prompt or )?name one (?:file )?with --file$")
+
+
+def sentence(text: str) -> str:
+    text = text.strip().rstrip(".")
+    return f"{text[:1].upper()}{text[1:]}."
+
+
 REVIEW_END = {  # review_run.py's exit meanings, one sentence each
-    "done": "Gemini's report is written and registered on the item.",
-    "refused": "The review was refused; nothing was sent.",
-    "failed": "The review failed; no report was kept.",
-    "signin": "The reviewer tool has no sign-in on this PC; the owner signs in to it once.",
-    "quota": "The plan's quota is used up for now; try the review again later.",
+    "done": "Gemini's report is in.",
+    "refused": "Nothing was sent.",
+    "failed": "Gemini gave no report.",
+    "signin": "Gemini's tool is not signed in on this PC. Run agy once and sign in, then send it again.",
+    "quota": "Gemini says the plan's allowance is used up for now. Send it again later.",
+    "turned": "Gemini turned it away for the moment. That does not mean the plan is used up: send it again in a few minutes.",
     "unregistered": "The report was written but not registered; the run log says how to register it by hand.",
     "credits": "The reviewer tool reports that it used AI credits, which cost money past the plan. Turn off Use AI Credits "
                "in its settings (run agy, then /settings) before the next review.",
@@ -128,7 +138,7 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
 }
 LOCAL_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "unregistered"}
 REVIEW_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "signin", 6: "quota", 7: "unregistered",
-               8: "credits"}
+               8: "credits", 9: "turned"}
 # The voice run (voice_run.py: ElevenLabs, paid per character): its own slot per project, never the render slot.
 VOICE_MARKER, VOICE_LOCK = "voice.json", "voice.lock"
 VOICE_QUOTE_S = 600
@@ -534,10 +544,10 @@ def tool_end_review(lines: list[str]) -> tuple[str, str | None]:
         if x.startswith("refused:"):
             return "refused", x
         if x.startswith("failed:"):
-            if "no sign-in" in x:
-                return "signin", x
-            if "quota" in x:
-                return "quota", x
+            for state, start in (("signin", "the agy tool has no sign-in"), ("quota", "the plan's quota is used up"),
+                                 ("turned", "Gemini turned the review away")):  # its start: the tool's own words come after it
+                if x.startswith(f"failed: {start}"):
+                    return state, x
             return "failed", x
         if x.startswith("not registered:"):
             return "unregistered", x
@@ -846,6 +856,14 @@ class RunManager:
         except Exception:
             log.exception("review prepare %s %s failed", project, key)
             raise RunError(500, "the review could not be prepared")
+
+    def review_cancel(self, project: str, quote) -> dict:
+        """The director closed a list without sending it: its place is free, so reviews on arrival go on."""
+        with self._guard:
+            q = self._review_quotes.get(project)
+            if q is not None and q["id"] == quote:
+                del self._review_quotes[project]
+        return {"ok": True}
 
     def review_stop(self, project: str) -> dict:
         try:
@@ -2107,7 +2125,7 @@ class RunManager:
             raise RunError(409, said)
         problems = [x.strip()[len("blocked: "):] for x in clean if x.strip().startswith("blocked: ")]
         if problems:
-            raise RunError(409, f"{len(problems)} problem(s) block this review", problems)
+            raise RunError(409, "This cannot go to Gemini yet:", [sentence(RUN_HINT.sub("", x)) for x in problems])
         raw = text.splitlines()
         b = next(i for i, x in enumerate(raw) if re.fullmatch(r"brief(?: \([a-z]+\))?:", x))  # "brief (review):"
         w = max(i for i, x in enumerate(raw) if x == "would send:")  # the tool's own: a prompt in the brief may say it too
@@ -2475,7 +2493,10 @@ class RunManager:
                 if now and now.get("_unreadable"):
                     log.error("the %s marker of %s cannot be read; finishing later", run["kind"], run["project"])
                     return
-                self._settle_tool(run, code, stopped=usable(now) and now["run_id"] == run["id"] and now.get("stopped") is True)
+                ended = usable(now) and now["run_id"] == run["id"] and now.get("stopped") is True
+                self._settle_tool(run, code, stopped=ended)
+                if ended and run["kind"] == "review":
+                    arrival_runs.review_run.clear_folders()  # it was ended from outside: its copies are still in the temp folder
                 if usable(now) and now["run_id"] == run["id"]:
                     remove_marker(path)
             finally:

@@ -1221,7 +1221,7 @@ def test_review_start_sends_once_and_keeps_the_report(rw):
 
 
 @pytest.mark.parametrize("mode,state,code", [("signin", "signin", 5), ("quota", "quota", 6), ("error", "failed", 4),
-                                             ("credits-spent", "credits", 8)])
+                                             ("credits-spent", "credits", 8), ("busy", "turned", 9)])
 def test_each_end_of_a_review_is_one_sentence(rw, monkeypatch, mode, state, code):
     monkeypatch.setenv("STUB_MODE", mode)
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
@@ -1229,6 +1229,13 @@ def test_each_end_of_a_review_is_one_sentence(rw, monkeypatch, mode, state, code
     run = tool_done(rw.mgr, "proj", "review")
     assert (run["state"], run["exit"], run["outcome"]) == (state, code, runs.REVIEW_END[state])
     assert run["report"] is None and "authentication required" not in json.dumps(run)
+
+
+def test_a_list_nobody_sends_gives_its_place_back(rw):
+    q = rw.mgr.review_prepare("proj", "take:j_a/1")["quote"]
+    assert rw.mgr.arrivals._holds(rw.p) and rw.mgr.review_cancel("proj", "another") == {"ok": True} and rw.mgr.arrivals._holds(rw.p)
+    rw.mgr.review_cancel("proj", q)
+    assert rw.mgr.arrivals._holds(rw.p) is None and refused(410, rw.mgr.review_start, "proj", q) and rw.sent() == []
 
 
 def test_one_review_at_a_time_per_project_beside_the_render_slot(rw, monkeypatch):
@@ -1747,7 +1754,7 @@ def test_a_take_that_arrived_says_how_long_the_next_like_it_may_take(desk):
     build(desk.projects, "beta")  # one PC runs every world: its first take reads the same line
     assert desk.mgr.check_facts("beta", "j_a")["time"] == f["time"]
     job_json(desk.alpha / "jobs/j_a", resolution="720p")
-    assert desk.mgr.check_facts("alpha", "j_a")["time"].startswith("no run yet like this; the one other (5 s at 480p")
+    assert desk.mgr.check_facts("alpha", "j_a")["time"].startswith("none of this size yet; the one before (5 s at 480p")
 
 
 def test_a_run_without_its_result_or_its_end_leaves_no_time(desk, monkeypatch):
@@ -1770,7 +1777,7 @@ def test_a_local_render_says_what_the_last_one_took(lw):
     (row,) = times(lw.alpha)
     assert (row["kind"], row["item"]) == ("local", "j1") and "i2v" in row["size"] and "steps" in row["size"]
     assert lw.mgr.local_prepare("alpha", "j1")["time"].startswith("the last run like this took ")
-    assert lw.mgr.local_prepare("alpha", "c1")["time"].startswith("no run yet like this; the one other (")
+    assert lw.mgr.local_prepare("alpha", "c1")["time"].startswith("none of this size yet; the one before (")
 
 
 def test_a_review_says_what_the_last_one_took(rw):

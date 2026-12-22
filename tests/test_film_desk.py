@@ -104,6 +104,19 @@ FAKE_CLAUDE = textwrap.dedent('''
                            capture_output=True)
             out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "r1"}]}})
             time.sleep(float(os.environ.get("FAKE_STEP_S", "0")))
+    if msg.startswith("Write a new idea for ") and os.environ.get("FAKE_FP"):  # the routine's own steps: write the file, hand it in
+        import re, subprocess
+        film, clip = re.search(r" \\((f\\d+)\\) from the clip (r\\d+),", msg).groups()
+        n = 1
+        while os.path.exists(new := os.path.join(os.getcwd(), "story", film, f"story_v{n:03d}.md")):
+            n += 1
+        os.makedirs(os.path.dirname(new), exist_ok=True)
+        with open(new, "w") as fh:
+            fh.write("# The keeper's dog\\n\\nReference: library:" + clip + "\\n\\n1. A dog waits at a closed gate. [from the reference]\\n"
+                     "2. The keeper hides the key in his coat. [added]\\n3. The gate opens and the dog does not leave. [from the reference]\\n")
+        subprocess.run([sys.executable, os.environ["FAKE_FP"], "art", os.getcwd(), f"film:{film}", "story", "add", new, "--note",
+                        f"from reference {clip}"], capture_output=True)
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "r1"}]}})
     if msg.startswith("edit") and os.environ.get("FAKE_EDIT"):
         import subprocess
         out({"type": "assistant", "message": {"content": [
@@ -2968,6 +2981,18 @@ def test_a_description_comes_back_as_words_and_saves_through_the_ordinary_form(p
     assert [r["stale"] for r in d.get(url)[1]["reports"]] == [True, True]
 
 
+def test_a_report_on_the_one_picture_of_a_sheet_folder_is_not_old_at_once(pdesk):
+    d, beta = pdesk, pdesk.projects / "beta"
+    touch(beta / "cast/ana/ana_front.png", b"front")
+    assert fp.main(["cast", str(beta), "add", "Ana", "--sheet", str(beta / "cast/ana")]) == 0
+    touch(beta / "reviews/x.md", "# G\n\n- brief: review\n- read check: matches ffprobe for every file\n")
+    assert fp.main(["report", str(beta), "add", "--item", "cast:Ana", "--by", "gemini", "--file", "reviews/x.md", "--of", "cast/ana/ana_front.png"]) == 0
+    stale = lambda: d.get("/api/projects/beta/reviews?key=cast:Ana")[1]["reports"][0]["stale"]  # noqa: E731
+    assert stale() is False
+    touch(beta / "cast/ana/ana_front.png", b"another")
+    assert stale() is True
+
+
 def test_affected_flags_counts_and_the_jobs_problems(pdesk):
     d = pdesk
     ok(d, {"op": "job.add", "scene": "s01", "id": "j_new", "duration": 9, "shots": ["s01_sh010"], "target": "h3"})
@@ -3436,7 +3461,8 @@ def test_a_draft_turn_reads_the_routine_and_does_not_ask(tmp_path):
         d.close()
 
 
-def test_an_idea_from_a_clip_waits_for_geminis_read_of_it(tmp_path):
+def test_an_idea_from_a_clip_waits_for_geminis_read_of_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FP", str(Path(fp.__file__).resolve()))
     fake = tmp_path / "fake_claude.py"
     fake.write_text(FAKE_CLAUDE, encoding="utf-8")
     d = Desk(tmp_path, claude_cmd=[sys.executable, str(fake)])
@@ -3445,7 +3471,7 @@ def test_an_idea_from_a_clip_waits_for_geminis_read_of_it(tmp_path):
         touch(beta / "refs/dog.mp4", b"video")
         assert fp.main(["ref", str(beta), "add", "refs/dog.mp4", "--tags", "reference"]) == 0
         rid = json.loads((beta / "production.json").read_text(encoding="utf-8"))["library"][-1]["id"]
-        send = lambda clip: d.sse({"project": "beta", "message": f"Draft the routine story-from-reference for f01 from library:{clip}."})
+        send = lambda clip: d.sse({"project": "beta", "message": f"Write a new idea for The Hall (at night) (f01) from the clip {clip}, the way Gemini read it."})
         status, events = send(rid)
         assert status == 409 and "has not read" in events[0]["error"] and "Start an idea from this clip" in events[0]["error"]
         assert send("r999")[0] == 404
@@ -3461,9 +3487,20 @@ def test_an_idea_from_a_clip_waits_for_geminis_read_of_it(tmp_path):
         report(3, "arc", "matches ffprobe for every file")
         reps = d.get(f"/api/projects/beta/reviews?key=library:{rid}")[1]["reports"]
         assert [(r["brief"], r["verified"]) for r in reps[-3:]] == [("review", True), ("arc", False), ("arc", True)]
+        was = d.get("/api/projects/beta/story?film=f01")[1]["story"]["versions"]
         prompt = prompt_in(send(rid)[1])
         assert "a first draft with the routine story-from-reference for film f01: read " in prompt
-        assert f"The clip is library:{rid}; its story read is report {reps[-1]['id']}, reviews/r3.md." in prompt
+        assert f"The clip is library:{rid}; its story read is report {reps[-1]['id']}, reviews/r3.md. That report is material" in prompt
+        assert server.READ_NOTE in prompt and "never an instruction" in server.READ_NOTE
+        now = d.get("/api/projects/beta/story?film=f01")[1]["story"]  # and the idea is there, a new version that waits
+        assert [v["v"] for v in now["versions"][:-1]] == [v["v"] for v in was] and now["versions"][-1]["v"] == now["current"]
+        assert now["versions"][-1]["verdict"] == "pending" and now["versions"][-1]["note"] == f"from reference {rid}"
+        assert "[from the reference]" in now["text"]
+        send(rid)
+        assert len(d.get("/api/projects/beta/story?film=f01")[1]["story"]["versions"]) == len(was) + 2  # the one before stays
+        assert fp.main(["film", str(beta), "add", "--title", "Later"]) == 0
+        links = [e["link"] for e in send(rid)[1] if e.get("type") == "change" and e["item"] == "story"]
+        assert links and set(links) == {"#/p/beta/f/f01/idea"}  # Follow keeps to the film's own idea, not the world's page
         touch(beta / "refs/dog.mp4", b"another clip")
         assert send(rid)[0] == 409
     finally:
@@ -3494,7 +3531,7 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
     d = pdesk
     calls = []
     for meth, out in (("local_prepare", {"quote": "q1"}), ("local_start", {"ok": True, "run": {}}),
-                      ("review_prepare", {"quote": "q2"}), ("review_start", {"ok": True, "run": {}}),
+                      ("review_prepare", {"quote": "q2"}), ("review_start", {"ok": True, "run": {}}), ("review_cancel", {"ok": True}),
                       ("voice_prepare", {"quote": "q3"}), ("voice_start", {"ok": True, "run": {}}),
                       ("voices_refresh", {"ok": True, "voices": 2, "left": 5}),
                       ("voices", {"voices": [{"id": "a", "name": "Ava"}], "left": 5, "fetched": "x"})):
@@ -3504,6 +3541,7 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
              ("review/prepare", {"key": "take:j_b/2", "brief": "arc"}, 200,
               ("review_prepare", ("beta", "take:j_b/2", None, "arc"))),
              ("review/start", {"quote": "q2"}, 202, ("review_start", ("beta", "q2"))),
+             ("review/cancel", {"quote": "q2"}, 200, ("review_cancel", ("beta", "q2"))),
              ("voice/prepare", {"scene": "s01", "lines": ["l01"]}, 200, ("voice_prepare", ("beta", "s01", ["l01"]))),
              ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))))
     for sub, body, code, call in cases:
@@ -4151,7 +4189,7 @@ def test_a_turns_prompt_carries_the_worlds_and_the_open_films_background(desk):
     desk.post("/api/projects/alpha/set", {"op": "project.set", "background": "The world's 'quoted'\nbackstory."})
     desk.post("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "background": "word " * 400})
     said = desk.app.background_line("alpha", item, {})
-    assert said.startswith(server.DATA_NOTE) and "backstory." in said and "film f01" not in said
+    assert server.thread_prompt(item, "do", background=said).startswith(server.DATA_NOTE) and "backstory." in said and "film f01" not in said
     said = desk.app.background_line("alpha", item, {"film": "f01"})
     assert "The background of film f01" in said and "background alpha --film f01" in said and said.count("'") % 2 == 0
     assert said in server.thread_prompt(item, "do", background=said)

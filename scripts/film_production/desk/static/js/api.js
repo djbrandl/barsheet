@@ -254,6 +254,8 @@ export const api = {
   localStart: (p, body) => request("POST", pUrl(p, "/local/start"), body),
   reviewPrepare: (p, body) => request("POST", pUrl(p, "/review/prepare"), body),
   reviewStart: (p, body) => request("POST", pUrl(p, "/review/start"), body),
+  /** A list of what would go that nobody sends: its place is free again. */
+  reviewCancel: (p, body) => request("POST", pUrl(p, "/review/cancel"), body),
   /** Ends the Gemini review that is going in this world. */
   reviewStop: (p) => request("POST", pUrl(p, "/review/stop"), {}),
   /** The reviews on arrival go on after a stop (GET run: review.arrivals). */

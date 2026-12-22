@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -70,7 +71,7 @@ def test_what_the_director_adds_goes_once_and_what_was_there_or_claude_adds_does
     st = w.look(3)
     assert w.items() == [new] and len(w.sent()) == 1 and old not in w.items()
     [gone] = st["films"]["f01"].pop("sent")
-    assert gone["key"] == new and gone["said"] is None and re.fullmatch(r"\d+ files?, [\d.]+ MB", gone["what"]) and gone["at"].startswith("20")
+    assert gone["key"] == new and gone["said"] is None and re.fullmatch(r"\d+ files?, [\d.]+ (KB|MB)", gone["what"]) and gone["at"].startswith("20")
     assert st == {"films": {"f01": {"waiting": [], "going": None, "left": []}}, "stopped": None, "held": None, "tool": True}
     w.on()  # pressed again: nothing starts over
     w.look(2)
@@ -162,7 +163,7 @@ def test_reverting_off_does_not_turn_it_on(w):
     assert w.look() is None and w.sent() == [] and fp.film_facts(fp.Ledger(str(w.p)).load(), "f01")["review_arrivals"] is None
 
 
-@pytest.mark.parametrize("mode, words", [("quota", "quota is used up"), ("signin", "sign"), ("credits-spent", "AI credits")])
+@pytest.mark.parametrize("mode, words", [("quota", "used up"), ("signin", "sign"), ("credits-spent", "AI credits")])
 def test_a_stop_waits_for_go_on_and_then_sends_what_was_not_read(w, monkeypatch, mode, words):
     w.on()
     one, two = w.take(), w.take()
@@ -174,6 +175,125 @@ def test_a_stop_waits_for_go_on_and_then_sends_what_was_not_read(w, monkeypatch,
     assert w.mgr.arrivals.go_on("proj") == {"ok": True} and w.mgr.status("proj")["review"]["arrivals"]["stopped"] is None
     w.look(3)
     assert w.items() == [one, two] and len(w.sent()) == 3
+
+
+def test_one_turned_away_for_the_moment_goes_again_by_itself_and_not_for_ever(w, monkeypatch):
+    w.on()
+    one = w.take()
+    monkeypatch.setenv("STUB_MODE", "busy")
+    st = w.look(3)
+    assert st["stopped"] is None and "goes again by itself in 5 minutes" in st["held"] and st["films"]["f01"]["waiting"] == [one]
+    assert len(w.sent()) == 1 and st["films"]["f01"]["left"] == []
+    monkeypatch.setattr(runs.arrival_runs, "LATER_MIN", (0, 0))
+    w.mgr.arrivals.go_on("proj")
+    st = w.look(5)
+    assert [x["said"] for x in st["films"]["f01"]["sent"]][-1] == "Gemini turned it away for the moment."  # goes by itself
+    assert len(w.sent()) == 4 and "turned it away for the moment" in st["stopped"] and st["films"]["f01"]["waiting"] == [one]
+    monkeypatch.setenv("STUB_MODE", "ok")
+    w.mgr.arrivals.go_on("proj")
+    w.look(2)
+    assert w.items() == [one]
+
+
+def sent_files(w):
+    return [[n for n, _ in json.loads(x)["files"]] for x in w.sent()]
+
+
+def test_a_picture_claude_put_there_does_not_go_with_the_directors_take(w):
+    w.on()
+    w.do("cast", "set", "Ana", "--sheet", touch(w.p / "cast/by_turn.png", b"T" * 70), by="claude")
+    w.do("ref", "add", touch(w.p / "refs/claude.png", b"C" * 90), "--about", "x", "--cast", "Ana", by="claude")
+    w.do("job", "s01", "ref", "j_a", "add", w.data()["library"][-1]["id"], "--role", "character", by="claude")
+    w.take()
+    w.look(2)
+    [files] = sent_files(w)
+    assert "hall.png" in files and not {"by_turn.png", "claude.png"} & set(files)  # the plate was there before the switch
+    report = (w.p / w.data()["reports"][-1]["path"]).read_text(encoding="utf-8")
+    assert "the sheet of Ana: Claude added it after the switch went on" in report
+    assert "; not sent: the sheet of Ana: Claude added it" in w.look(0)["films"]["f01"]["sent"][0]["what"]  # and on the film's row
+    page = w.mgr.review_prepare("proj", "take:j_a/2")  # a press sends what its list shows
+    assert "cast/by_turn.png" in [f["name"] for f in page["files"]]
+    w.mgr.review_cancel("proj", page["quote"])
+    w.do("cast", "set", "Ana", "--sheet", touch(w.p / "cast/mine.png", b"M" * 70))
+    w.take()
+    w.look(2)
+    assert "mine.png" in sent_files(w)[-1]
+    w.do("cast", "set", "Ana", "--sheet", w.p / "cast/by_turn.png", by="claude")
+    w.do("revert", w.data()["log"][-1]["n"])  # back to the director's own, by the director
+    w.take()
+    w.look(2)
+    assert "mine.png" in sent_files(w)[-1]
+
+
+def test_a_library_picture_the_director_added_goes_only_when_they_put_it_on_the_job(w):
+    w.do("cast", "set", "Ana", "--sheet", "")
+    w.on()
+    w.do("ref", "add", touch(w.p / "refs/lamp.png", b"l" * 50), "--about", "x", "--cast", "Ana")
+    rid = w.data()["library"][-1]["id"]
+    w.do("job", "s01", "ref", "j_a", "add", rid, "--role", "character", by="claude")
+    w.take()
+    w.look(2)
+    assert "lamp.png" not in sent_files(w)[-1]
+    w.do("job", "s01", "ref", "j_a", "remove", rid)
+    w.do("job", "s01", "ref", "j_a", "add", rid, "--role", "character")
+    w.take()
+    w.look(2)
+    assert "lamp.png" in sent_files(w)[-1]
+
+
+def test_no_file_outside_the_world_goes_without_a_press(w, tmp_path):
+    out = touch(tmp_path / "private/passport.png", b"SECRET" * 30)
+    w.do("cast", "set", "Ana", "--sheet", out)
+    w.on()
+    w.take()
+    w.do("ref", "add", touch(tmp_path / "private/lamp.png", b"l" * 50), "--about", "a lamp", "--scene", "s01")
+    st = w.look(3)
+    assert len(w.sent()) == 1 and "passport.png" not in sent_files(w)[0]
+    assert "not in the world's folder" in json.dumps(st["films"]["f01"]["left"]) or not Path(w.data()["library"][-1]["path"]).is_absolute()
+
+
+@pytest.mark.parametrize("odd", [None, "", "yesterday", 5])
+def test_a_switch_with_no_date_is_off_everywhere(w, odd):
+    w.on()
+    d = w.data()
+    d["films"][0]["review_arrivals"].pop("on_since") if odd is None else d["films"][0]["review_arrivals"].update(on_since=odd)
+    (w.p / "production.json").write_text(json.dumps(d), encoding="utf-8")
+    assert fp.film_facts(fp.Ledger(str(w.p)).load(), "f01")["review_arrivals"] is None
+    assert w.mgr._job_gate(w.p, w.p / "jobs/j_a")["sends"]["arrival"] is False
+    w.take()
+    w.look(2)
+    assert w.sent() == []
+
+
+def test_a_stopped_review_leaves_no_copy_behind(w, monkeypatch, tmp_path):
+    temp = tmp_path / "T"
+    temp.mkdir()
+    for k in ("TEMP", "TMP", "TMPDIR"):
+        monkeypatch.setenv(k, str(temp))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    monkeypatch.setenv("STUB_SLEEP", "30")
+    q = w.mgr.review_prepare("proj", "take:j_a/1")
+    w.mgr.review_start("proj", q["quote"])
+    until(lambda: any(runs.arrival_runs.review_run.HANDED in f.read_text(encoding="utf-8") for f in (w.p / "takes/runs").glob("review_*.log")), timeout=20)
+    assert list(temp.glob("film_review_*/*"))
+    w.mgr.review_stop("proj")
+    until(lambda: not (w.p / "takes/runs/review.json").exists(), timeout=20)
+    assert list(temp.glob("film_review_*")) == []
+    touch(temp / f"film_review_{'a' * 32}/take_1.mp4", b"left")  # one that was ended while no desk ran
+    w.mgr.arrivals.watch()
+    until(lambda: not list(temp.glob("film_review_*")), timeout=10)
+
+
+def test_a_description_is_not_the_facts_a_picture_waits_for(w):
+    w.on()
+    w.do("ref", "add", touch(w.p / "refs/lamp.png", b"l" * 50), "--about", "a lamp", "--scene", "s01")
+    key = f"library:{w.data()['library'][-1]['id']}"
+    q = w.mgr.review_prepare("proj", key, None, "describe")
+    w.mgr.review_start("proj", q["quote"])
+    until(lambda: not (w.p / "takes/runs/review.json").exists(), timeout=30)
+    assert w.look()["films"]["f01"]["sent"] == [] or len(w.sent()) == 2
+    w.look(2)
+    assert [(r["item"], r.get("brief")) for r in w.data()["reports"]] == [(key, "describe"), (key, None)] and len(w.sent()) == 2
 
 
 def test_what_was_sent_is_kept_with_what_came_of_it_and_a_refused_one_was_not_sent(w, monkeypatch):
@@ -197,6 +317,8 @@ def test_what_was_sent_is_kept_with_what_came_of_it_and_a_refused_one_was_not_se
 
 
 @pytest.mark.parametrize("log, what", [("x\nhanded to Gemini's tool: 2 files, 1.4 MB\nreport: r\n", "2 files, 1.4 MB"),
+                                       ("  not sent: words of the prompt\nsends:\n  a.mp4 (1.4 MB) as a.mp4, as it is\n  not sent: the sheet of Bo: Claude added it\n"
+                                        "handed to Gemini's tool: 1 file, 1.4 MB\n", "1 file, 1.4 MB; not sent: the sheet of Bo: Claude added it"),
                                        ("refused: it changed; nothing was sent\n", None), (None, "")])
 def test_whether_anything_left_this_pc_is_read_from_the_runs_log(tmp_path, log, what):
     if log is not None:
@@ -302,7 +424,7 @@ def test_two_desks_never_work_one_row_and_a_stop_seen_by_one_holds_both(w, monke
     monkeypatch.setenv("STUB_MODE", "ok")
     for d in (other, w.mgr, other, w.mgr, other):
         d.arrivals.look()
-    assert len(w.sent()) == 1 and all("quota" in d.status("proj")["review"]["arrivals"]["stopped"] for d in (other, w.mgr))
+    assert len(w.sent()) == 1 and all("used up" in d.status("proj")["review"]["arrivals"]["stopped"] for d in (other, w.mgr))
     other.arrivals.go_on("proj")  # pressed on either desk, for whichever takes the row
     w.look(3)
     assert w.items() == [one, two]
@@ -420,10 +542,10 @@ def test_a_record_that_cannot_be_read_is_said_and_go_on_starts_a_new_one(w):
     old = w.take()
     f = touch(w.p / "takes/runs/arrivals.json", '{"tried"')
     st = w.look(2)
-    assert "cannot be read" in st["stopped"] and st["films"]["f01"]["waiting"] == [old] and w.sent() == []
+    assert "cannot read its list" in st["stopped"] and st["films"]["f01"]["waiting"] == [old] and w.sent() == []
     w.mgr.arrivals.go_on("proj")
     st = w.look(2)
-    assert st["stopped"] is None and "not known" in st["films"]["f01"]["left"][0]["said"] and w.sent() == []
+    assert st["stopped"] is None and "may have been sent already" in st["films"]["f01"]["left"][0]["said"] and w.sent() == []
     assert (f.parent / "arrivals_unread_1.json").read_text() == '{"tried"'
     new = w.take()
     w.look(2)
@@ -504,6 +626,14 @@ def test_the_films_page_says_what_waits_goes_and_was_not_read(tmp_path):
 
 
 @NODE
+def test_one_that_was_sent_and_not_read_is_listed_once(tmp_path):
+    left = [{"key": "take:j/1", "said": "You stopped it."}, {"key": "take:j/2", "said": "Its file changed."}]
+    st = {"films": {"f01": {**NOTHING, "left": left, "sent": [{"key": "take:j/1", "at": "2026-12-22T09:00:00Z", "what": "1 file, 90 KB", "said": "You stopped it."}]}}, "tool": True}
+    code = "const { arrivalWords } = await import('./js/arrivals.js'); const w = arrivalWords(DATA, 'f01'); out([w.left, w.sent]);"
+    assert page_code(tmp_path, code, st) == [left[1:], st["films"]["f01"]["sent"]]
+
+
+@NODE
 def test_the_films_page_lists_what_was_sent_and_the_switch_says_what_is_never_sent(tmp_path):
     sent = [{"key": "take:j/2", "at": "2026-12-22T10:00:00Z", "what": "2 files, 1.4 MB", "said": None},
             {"key": "take:j/1", "at": "2026-12-22T09:00:00Z", "what": "", "said": "The review failed; no report was kept."}]
@@ -511,7 +641,7 @@ def test_the_films_page_lists_what_was_sent_and_the_switch_says_what_is_never_se
             "out([sentWords(DATA, null).map((x) => x.words), sentWords(null, null), ARRIVALS_FIELD.hint]);")
     [two, one], none, hint = page_code(tmp_path, code, sent)
     assert two.startswith("take j/2, ") and two.endswith(", 2 files, 1.4 MB") and one.endswith(": The review failed; no report was kept.")
-    assert none == [] and all(x in hint for x in ("a guide, an animatic, a cast sheet or place plate by itself", "drops what waits", "counts from that moment"))
+    assert none == [] and all(x in hint for x in ("without asking again", "is not sent", "drops what waits")) and hint.count(". ") <= 2
 
 
 @NODE
