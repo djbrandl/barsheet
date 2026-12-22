@@ -346,9 +346,9 @@ def test_the_plan_meter_names_the_last_refusal_and_what_went_through_since(tmp_p
     touch(runs / "review_20261221T110000_dddd.log", item + "failed: the agy tool gave no report (exit 1)\n")
     touch(runs / "review_20261221T120000_eeee.log", item + "handed to Gemini's tool: 1 file, 0.1 MB\n")  # one that goes
     touch(runs / "review_notes.log", quota)
-    got = health.plan_meter(tmp_path)
-    assert got["since"] == 1 and got["refused"].pop("at").startswith("20")
-    assert got["refused"] == {"world": "beta", "item": "take 1 of job j (scene s01)"}
+    touch(tmp_path / "alpha_2/takes/runs/review_20261221T100000_cccc.log", (runs / "review_20261221T100000_cccc.log").read_bytes())
+    assert health.plan_meter(tmp_path) == {"since": 1, "refused": {
+        "at": "2026-12-21T09:00:00Z", "world": "beta", "item": "take 1 of job j (scene s01)"}}
 
 
 def test_the_reviewers_row_says_when_paid_credits_hold_it(make, tmp_path, monkeypatch):

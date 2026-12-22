@@ -200,19 +200,20 @@ REVIEW_LOG = re.compile(r"review_(\d{8}T\d{6})_\w+\.log")
 
 def plan_meter(root: Path) -> dict:
     """What the desk can say of the plan's quota. Gemini's tool reports no figure of what is left, so: the last review that
-    met a used-up quota, {at, world, item}, or None, and how many gave their report since. Read off the desk's own run logs."""
-    logs = sorted(((m[1], f) for f in Path(root).glob("*/takes/runs/review_*.log") if (m := REVIEW_LOG.fullmatch(f.name))),
-                  key=lambda x: x[0], reverse=True)
+    met a used-up quota, {at, world, item}, or None, and how many gave their report since. Read off the desk's own run logs,
+    whose names hold when each began (UTC); one that is also in a world opened from an archive counts once."""
+    logs = {f.name: f for f in sorted(Path(root).glob("*/takes/runs/review_*.log"), reverse=True) if REVIEW_LOG.fullmatch(f.name)}
     since = 0
-    for _, f in logs:
+    for name in sorted(logs, reverse=True):
+        f, t = logs[name], REVIEW_LOG.fullmatch(name)[1]
         try:
             lines = [x.strip() for x in f.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
-            at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(f.stat().st_mtime))
         except OSError:
             continue
         end = runs.tool_end_review(lines)[0]
         if end == "quota":
             item = next((x.partition(": ")[2].partition(": ")[2] for x in lines if x.startswith("item: ")), "")
+            at = f"{t[:4]}-{t[4:6]}-{t[6:11]}:{t[11:13]}:{t[13:]}Z"
             return {"refused": {"at": at, "world": f.parents[2].name, "item": item}, "since": since}
         since += end in ("done", "unregistered")
     return {"refused": None, "since": since}
