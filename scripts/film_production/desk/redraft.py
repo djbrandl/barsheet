@@ -141,7 +141,8 @@ def words(film: dict, taken: list[dict], folder: str) -> str:
             "Process for the text that exists, from the current version of what comes before it (the one you have just "
             "written, when it is in this list). Do not put a routine's Asks first question: keep what is on file (length, "
             "track, model, references) and say in the report what you kept. Write each as a new file with the next version "
-            "number and register it; it stays pending. Never edit, replace or remove a file that is registered. Add no "
+            "number and register it; it stays pending, and the next one follows without waiting for a verdict. Never edit, "
+            "amend, replace or remove a file that is registered. Add no "
             "scene, shot, job or reference, and change no setting, lock or grade. When one cannot be written, say why and "
             "leave out what follows from it. Start no run. End with the new versions, and what only the director can make "
             "again now.")

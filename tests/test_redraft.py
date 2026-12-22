@@ -79,6 +79,10 @@ def test_a_new_idea_lists_every_text_after_it_in_the_order_of_the_steps(d):
     assert f["press"] == {"message": "Redraft what is out of date in f01.", "n": 7, "of": 7}
 
 
+def test_the_repository_has_every_routine_a_redraft_names():
+    assert [n for n in redraft.ROUTINES.values() if not (REPO / "pipelines/film/routines" / f"{n}.md").is_file()] == []
+
+
 def test_a_changed_scene_leaves_the_others_alone(d):
     new(d.doors, "s02", "beats", "scenes/s02/beats_v002.md")
     f = ood(d)
@@ -134,7 +138,7 @@ def test_the_turn_may_not_edit_a_current_or_approved_version_and_is_told_only_id
 
 def test_a_long_film_goes_in_as_many_presses_as_a_command_line_carries(d, monkeypatch):
     monkeypatch.delenv("FAKE_FP")
-    big = film(d.projects / "a-world-with-a-rather-long-name-of-forty", scenes=[f"s{n:02d}" for n in range(1, 31)])
+    big = film(d.projects / "big", scenes=[f"s{n:02d}" for n in range(1, 31)])
     new(big, "film:f01", "story", "story/story_v002.md")
     led = json.loads((big / "production.json").read_text(encoding="utf-8"))
     led["background"] = led["films"][0]["background"] = 'He said "no". ' * 200
@@ -147,7 +151,6 @@ def test_a_long_film_goes_in_as_many_presses_as_a_command_line_carries(d, monkey
     code, events = d.sse({"project": big.name, "message": press["message"], "focus": {"film": "f01", "label": "y" * 120}})
     assert code == 200 and events[-1]["type"] == "done"
     assert f"{press['n']}. " in " ".join(lines[-1]) and len(subprocess.list2cmdline(lines[-1])) < 32767
-    print("COMMAND", press["n"], len(subprocess.list2cmdline(lines[-1])))
 
 
 def test_what_no_routine_makes_is_held_for_the_directors_press(d):

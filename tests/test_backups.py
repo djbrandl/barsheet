@@ -49,6 +49,8 @@ def removing_commands() -> set[tuple]:
 
 
 def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsys, world):
+    for n in (2, 3):
+        ok(capsys, "art", world, "project", "story", "add", touch(world / f"story/story_v00{n}.md", f"words {n}"))
     ok(capsys, "job", world, "s01", "add", "c1", "--shots", "sh020", "--duration", "10", "--target", "h3")
     ok(capsys, "job", world, "s01", "set", "c1", "--h3-mode", "i2v", "--continuity", "chain")
     segment = ("job", world, "s01", "segment", "c1", "add", "--panel", "r001")
@@ -74,10 +76,13 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
         (("scene", "remove"), ("scene", world, "remove", "s02"), []),
         (None, ("film", world, "add", "--title", "Second"), None),
         (("film", "remove"), ("film", world, "remove", "f02"), []),
+        (("art", "remove"), ("art", world, "project", "story", "remove", "v2"), ["story/story_v002.md"]),
+        (("art", "remove"), ("art", world, "project", "story", "remove", "all"), ["story/story_v001.md", "story/story_v003.md"]),
     ]
     assert {c for c, *_ in steps if c} == removing_commands()
-    for _, argv, files in steps:
+    for command, argv, files in steps:
         had, was = len(kept(world)), (world / "production.json").read_bytes()
+        words = {f: (world / f).read_bytes() for f in files or []}
         ok(capsys, *argv)
         rows = kept(world)
         if files is None:
@@ -85,8 +90,13 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
             continue
         assert len(rows) == had + 1, argv
         row, entry = max(rows, key=lambda r: r["n"]), last(world)
-        assert (row["n"], row["by"], row["said"]) == (entry["n"], "director", [entry["event"]])
+        said = [e["event"] for e in ledger(world)["log"] if e.get("n") == entry["n"]]
+        assert (row["n"], row["by"], row["said"]) == (entry["n"], "director", said)
         assert (folder(world, row) / "production.json").read_bytes() == was
+        if command == ("art", "remove"):  # the one command that deletes files: each is copied first
+            assert [f["path"] for f in row["files"]] == files and not any((world / f).exists() for f in files)
+            assert {f["path"]: (folder(world, row) / f["kept"]).read_bytes() for f in row["files"]} == words
+            continue
         # the file stays in the world, so it is named and not copied
         assert row["files"] == [{"path": f, "kept": None, "stays": True} for f in files], argv
         assert all((world / f).is_file() for f in files) and not (folder(world, row) / "files").exists()
@@ -154,6 +164,26 @@ def test_no_copy_no_removal(capsys, world, monkeypatch):
     assert code == 1 and "nothing was removed" in err and "No space" not in err
     assert (world / "production.json").read_bytes() == was
     assert kept(world) == [] and not list(backups.home(world).rglob(".part-*"))
+
+
+def test_a_version_whose_copy_fails_or_would_not_be_made_keeps_its_file(capsys, world, monkeypatch):
+    old = world / "story/story_v001.md"
+    ok(capsys, "art", world, "project", "story", "add", touch(world / "story/story_v002.md", "two"))
+    was = (world / "production.json").read_bytes()
+    with monkeypatch.context() as m:
+        real = backups.shutil.copy2
+        m.setattr(backups.shutil, "copy2",
+                  lambda a, b: (_ for _ in ()).throw(OSError(28, "full")) if str(a).endswith(".md") else real(a, b))
+        for which in ("v1", "older", "all"):
+            code, _, err = run(capsys, "art", world, "project", "story", "remove", which)
+            assert code == 1 and "nothing was removed" in err
+    assert (world / "production.json").read_bytes() == was and old.read_text() == "one" and kept(world) == []
+    ok(capsys, "adopt", world, "project", "song", touch(world / "story/my_api_key.txt", "abc"))
+    assert "kept v1 (its name reads as a key, so no copy of it is made)" in ok(
+        capsys, "art", world, "project", "song", "remove", "all")
+    (row,) = kept(world)
+    assert row["files"] == [{"path": "story/my_api_key.txt", "kept": None, "stays": True}]
+    assert (world / "story/my_api_key.txt").is_file()
 
 
 def test_a_ledger_that_could_not_be_written_leaves_no_copy_behind(capsys, world, monkeypatch):

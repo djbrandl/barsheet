@@ -18,7 +18,6 @@ import argparse
 import json
 import os
 import sys
-import shutil
 import tempfile
 import threading
 import time
@@ -158,11 +157,6 @@ def main() -> int:
 
     # the stand-ins: nothing renders, nothing is sent, nothing is spent
     tools = root / "tools"
-    routines = root / "routines"  # the repository's, and a stand-in for each redraft routine it has not
-    shutil.copytree(REPO / "pipelines/film/routines", routines)
-    for name in tr.redraft.ROUTINES.values():
-        if not (routines / f"{name}.md").is_file():
-            tfd.touch(routines / f"{name}.md", f"# {name}\n\nA stand-in for the page check.\n")
     os.environ["FAKE_FP"] = str(tr.FP_PY)  # the stand-in Claude redrafts with it
     fake_claude = tfd.touch(tools / "fake_claude.py", tfd.FAKE_CLAUDE)
     stub = tfd.touch(tools / "stub_h3_studio.py", SLOW + H3_STUB)
@@ -190,7 +184,7 @@ def main() -> int:
                    "voice_api": f"http://127.0.0.1:{vsrv.server_address[1]}", "voice_key_file": str(key),
                    "voices_file": str(root / "voices.json")}
     server = tfd.server
-    app = server.App(projects, a.port, claude_cmd=[sys.executable, str(fake_claude)], media_root=root, routines_dir=routines,
+    app = server.App(projects, a.port, claude_cmd=[sys.executable, str(fake_claude)], media_root=root,
                      runner_cmd=[sys.executable, str(tfd.FAKE_RUNNER)], platform_dir=plat, run_options=run_options)
     assert app.paid.runner == "test", app.paid.runner
     httpd = server.make_server(app)

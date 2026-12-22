@@ -90,7 +90,11 @@ GET  /api/projects/<p>/assets       cast, places, locks, library (wanted first),
 GET  /api/symptoms                  {symptoms: [{key, label, step, first}]} (fp.SYMPTOMS)
 POST /api/projects/<p>/set         {op, ...args, ramify?} -> {ok, lines, rev, change: {id, item, fields: [{field,
                                     before, after}], ramify}, affected}: one field op (FIELD_OPS) -> one fp command;
-                                    text.new writes the next version file (never over one) and registers it
+                                    text.new writes the next version file (never over one) and registers it;
+                                    text.amend rewrites the current idea, script or song version's own file, when it
+                                    still has the sha1 `base`; text.remove {v: vN|older|all, expect: [vN]} drops
+                                    versions and their files (the director's) when they are exactly the ones expected;
+                                    its answer holds kept: [{v, path, reason}] when a file was not deleted
 GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations, library, learnings, flags, reports, vocab
 GET  /api/projects/<p>/story        {story: {versions, current, text}, script: {...}}
 GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_error, written: {exists, stale}, prompt,
@@ -358,6 +362,7 @@ REDRAFT_ASK = re.compile(r"Redraft what is out of date in (\S{1,120})\.")  # red
 COMMAND_MAX = 32767  # characters of one Windows command line
 REDRAFT_REST = 5000  # of those, kept for what else a turn's prompt says and for redraft.words' fixed part
 REDRAFTS_A_LIMIT = 6  # a turn that redrafts many texts gets the time limit once for every so many
+ROUTINE_DRAFT = re.compile(r"Draft the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63}) for (\S{1,120})\.")
 MAX_ROUTINES = 200
 TURN_EXTRAS = {"changes": lambda v: isinstance(v, list), "changed": lambda v: isinstance(v, bool),
                "flags": lambda v: isinstance(v, list), "affected": lambda v: v is None or isinstance(v, int),
@@ -928,6 +933,7 @@ MAX_CHANGES = 50         # changes kept per project, in memory, for a ramificati
 MAX_VERSION_TEXT = 200_000
 MAX_LIST = 100
 MAX_ACTIVITY = 40        # changes in one answer of an item's history
+MAX_VERSIONS = 1000  # versions named in one removal
 AFFECTED_TTL = 30.0      # seconds a read route reuses `fp affected` at the same rev (it hashes every registered file)
 SNAP_NOISE = {"sha1", "bytes", "date", "files", "notes", "of_sha1"}
 TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")
@@ -1118,6 +1124,10 @@ def check_arg(a, raw):
         if not isinstance(raw, str) or not VERSION_RE.fullmatch(raw):
             raise bad(f"{what} must be a version like v2")
         return "v" + str(int(raw.lstrip("vV")))
+    if k == "versions":
+        if not isinstance(raw, list) or not raw or len(raw) > MAX_VERSIONS:
+            raise bad(f"{what} must be a list of versions like v2")
+        return ",".join(check_arg(Arg(what, "version"), x) for x in raw)
     if k == "file":
         if not isinstance(raw, str) or (not raw.strip() and not a.clear):
             raise bad(f"{what} must be a file of this project")
@@ -1278,12 +1288,29 @@ def _locked(kind: str, key: str):
     return lambda v, d: asset_state(d, kind, v.get(key)) == "locked"
 
 
+def text_verdict(data, v) -> str | None:
+    """The verdict of the idea, script or song version a text op names (None when it names none: the op says why)."""
+    try:
+        if v["kind"] in fp.FILM_KINDS:
+            scope = v["scope"]
+            film = (fp.find_film(data, scope[len(fp.FILM_SCOPE):]) if scope.startswith(fp.FILM_SCOPE)
+                    else fp.pick_film(data))
+            sl = fp.slot("film", film, v["kind"])
+        else:
+            sl = fp.slot(fp.PROJECT, data, v["kind"])
+        return fp.get_version(sl, v["v"]).get("verdict")
+    except fp.UserError:
+        return None
+
+
 # the field ops fp treats as the director's under the panel mark (fp.panel_refusal), and the removal of a locked
 # thing: refused while any turn runs. Each reads the values and the ledger as it is before the op.
 DIRECTOR_OPS = {
     "job.grade": lambda v, d: True,  # either direction: a draft runs on the paid route and loses the final's waiver
     "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
     **{op: lambda v, d: v.get("budget") is not None for op in ("film.add", "film.set")},  # money, like a job's cap
+    "text.remove": lambda v, d: True,  # removing versions deletes their files
+    "text.amend": lambda v, d: text_verdict(d, v) not in (None, "pending"),  # a turn edits only a pending version
     "gate.finish": lambda v, d: True,  # every gate write is the director's (fp's panel refusal says the same)
     "change.revert": lambda v, d: True,  # it can put back a verdict, a lock or a grade
     "learn.set": lambda v, d: v.get("state") is not None,
@@ -1384,6 +1411,15 @@ FIELD_OPS = {
                         Arg("kind", "choice", required=True, choices=TEXT_KINDS),
                         Arg("text", "body", required=True, limit=MAX_VERSION_TEXT), _text("note", "--note"),
                         Arg("parent", "version", "--parent")), _text_item, run="text_new"),
+    "text.amend": Op((), (Arg("scope", "key", required=True, limit=120),
+                          Arg("kind", "choice", required=True, choices=PROJECT_TEXT),
+                          Arg("v", "version", required=True), Arg("base", "id", required=True),
+                          Arg("text", "body", required=True, limit=MAX_VERSION_TEXT), _text("note", "--note")),
+                     _text_item, run="text_amend"),
+    "text.remove": Op((), (Arg("scope", "key", required=True, limit=120),
+                           Arg("kind", "choice", required=True, choices=PROJECT_TEXT),
+                           Arg("v", "key", required=True, limit=20),
+                           Arg("expect", "versions", required=True)), _text_item, run="text_remove"),
     "line.add": Op(("line", P, "{scene}", "add"),
                    (JOB_SCENE, Arg("who", "name", "--who", required=True),
                     _text("text", "--text", fp.LINE_TEXT_MAX, required=True), *LINE_FIELDS[2:]), _added_line),
@@ -1982,6 +2018,8 @@ class App:
             facts = fp.film_facts(L, f["id"])
             facts["finish_file"] = self.file_obj(name, base, (facts.get("finish") or {}).get("evidence"))
             facts["background"] = fp.background_of(f)  # the whole text, for the film's page and its form
+            for kind in fp.FILM_KINDS:  # whether there is something to draft the next step from
+                facts[f"has_{kind}"] = bool(fp.current(fp.slot("film", f, kind)))
             out.append(facts)
         return out
 
@@ -2991,8 +3029,10 @@ class App:
         change = {"id": "c" + uuid.uuid4().hex[:12], "item": key, "fields": fields, "ramify": ramify}
         with self.change_lock:
             self.changes.setdefault(name, deque(maxlen=MAX_CHANGES)).append({**change, "op": op_name, "at": stamp()})
+        kept = [{"v": m[1], "path": self.scrub(m[3], name), "reason": m[2]}
+                for m in map(fp.KEPT_LINE.fullmatch, out.splitlines()) if m] if op_name == "text.remove" else []
         return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "change": change,
-                "affected": affected}
+                "affected": affected, **({"kept": kept} if kept else {})}
 
     def find_change(self, name: str, change_id) -> dict | None:
         """A change of the project still kept in memory (the last MAX_CHANGES), or None."""
@@ -3041,10 +3081,8 @@ class App:
             args.append(f"--evidence={posix(res.relative_to(base))}")
         return self.run_checked(name, "fp.py", args)
 
-    def text_new(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
-        """Write the next version of a text kind where folder-layout.md puts it (never over a file: a temp file beside
-        it, hard-linked into place), then register it pending; a refusal by fp removes the file just written."""
-        kind, scope = v["kind"], v["scope"]
+    def text_slot(self, name: str, L: fp.Ledger, kind: str, scope: str) -> tuple[str, str, dict]:
+        """(kind type, owner, slot) of a text kind's versions at a scope as the page names it."""
         owner = scope
         try:
             if kind in fp.FILM_KINDS and scope.startswith(fp.FILM_SCOPE):  # a film's story or script
@@ -3063,11 +3101,56 @@ class App:
                 if kind_type != want:
                     raise bad(f"a {kind} version belongs to a {want}; {scope} is a {kind_type}")
                 clean_filename(scope)
-            if kind == "plan" and v.get("parent"):
-                raise bad("parent does not apply to a plan")
             sl = fp.slot(kind_type, obj, kind)  # `project story|script`: the only film's, else refused with the list
         except fp.UserError as exc:
             raise bad(self.scrub(str(exc).splitlines()[0], name))
+        return kind_type, owner, sl
+
+    def text_amend(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        """Edit the current idea, script or song brief in place: the text goes to a temp file beside the version's
+        file and fp swaps it in (fp art ... amend). The file keeps its line ends."""
+        kind, scope = v["kind"], v["scope"]
+        _, _, sl = self.text_slot(name, L, kind, scope)
+        entry = next((x for x in sl["versions"] if x.get("v") == v["v"]), None)
+        if entry is None:
+            raise bad(f"there is no {kind} version {v['v']}")
+        res = resolve_inside(base, str(entry.get("path") or ""))
+        if res is None or res == base or not res.parent.is_dir() or not self.stays_inside(res.parent, base):
+            raise bad(f"the file of {kind} {v['v']} is not inside the project")
+        tmp = res.parent / f".desk-{uuid.uuid4().hex}.tmp"
+        try:
+            text = v["text"].replace("\r\n", "\n")
+            if res.is_file() and b"\r\n" in res.read_bytes():
+                text = text.replace("\n", "\r\n")
+            tmp.write_bytes(text.encode("utf-8"))
+        except OSError:
+            log.exception("could not write beside %s", res)
+            tmp.unlink(missing_ok=True)
+            raise HttpError(500, GENERIC)
+        try:
+            args = ["art", str(base), scope, kind, "amend", v["v"], str(tmp), f"--base={v['base']}"]
+            args += [f"--note={v['note']}"] if v.get("note") else []
+            return self.run_checked(name, "fp.py", args)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def text_remove(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        """Remove one version of the idea, script or song brief, every one older than the current (`older`), or every
+        one there is (`all`): exactly the versions the page showed (`expect`), else fp refuses."""
+        kind, scope, which = v["kind"], v["scope"], v["v"]
+        if which not in ("older", "all"):
+            which = check_arg(Arg("v", "version"), which)
+        self.text_slot(name, L, kind, scope)
+        return self.run_checked(name, "fp.py", ["art", str(base), scope, kind, "remove", which,
+                                                f"--expect={v['expect']}"])
+
+    def text_new(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        """Write the next version of a text kind where folder-layout.md puts it (never over a file: a temp file beside
+        it, hard-linked into place), then register it pending; a refusal by fp removes the file just written."""
+        kind, scope = v["kind"], v["scope"]
+        kind_type, owner, sl = self.text_slot(name, L, kind, scope)
+        if kind == "plan" and v.get("parent"):
+            raise bad("parent does not apply to a plan")
         n = fp.next_vnum(sl)
         rel = text_path(kind, owner, n, kind_type == "film")
         dest = resolve_inside(base, rel)
@@ -3110,7 +3193,8 @@ class App:
         if not entry:
             return ""
         text, _ = self.read_project_text(base, entry.get("path"))
-        return f"{entry.get('v')} ({len(text)} characters)" if text is not None else str(entry.get("v"))
+        said = f"{entry.get('v')} ({len(text)} characters)" if text is not None else str(entry.get("v"))
+        return said + (f", edited {entry['edited']}" if entry.get("edited") else "")  # an edit of equal length shows
 
     # ---- the history of changes
     def change_rows(self, name: str, found: list[dict], depths: list | None = None) -> list[dict]:
@@ -3118,8 +3202,8 @@ class App:
         a change elsewhere, left out)."""
         rows = []
         for c, depth in zip(found, depths or [0] * len(found)):
-            if depth is None:
-                continue
+            if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited_by")):
+                continue  # of an edit in place the logged words say it: who, and how much
             # a field is hidden by its own name, an entry by what is in it
             before, after = (hide_replies({c["path"][-1]: c.get(k)})[c["path"][-1]] for k in ("before", "after"))
             b, a = change_value(before), change_value(after)
@@ -3446,10 +3530,15 @@ class App:
         for kind in PROJECT_TEXT:
             sl = fp.slot("film", film, kind) if kind in fp.FILM_KINDS else fp.slot(fp.PROJECT, L.data, kind)
             cur = fp.current(sl)
-            out[kind] = {"versions": [{k: x.get(k) for k in ("v", "path", "date", "verdict", "note")}
+            out[kind] = {"versions": [{**{k: x.get(k) for k in ("v", "path", "date", "verdict", "note", "sha1")},
+                                       **{k: x[k] for k in ("edited", "edited_by") if x.get(k)},
+                                       **({"notes": [{"date": n.get("date"), "text": n.get("text")} for n in x["notes"]]}
+                                          if x.get("notes") else {})}
                                       for x in sl["versions"]],
                          "current": sl.get("current"),
                          "text": self.read_project_text(base, cur.get("path"))[0] if cur else None}
+            if sl.get("removed_max"):  # removed numbers are not given again: the next one is not the highest + 1
+                out[kind]["next"] = fp.next_vnum(sl)
         return out
 
     def job_view(self, name: str, jid) -> dict:
@@ -3694,15 +3783,27 @@ class App:
             out.append({"name": f.stem, "title": title[:200], "asks": asks[:300]})
         return {"routines": out}
 
-    def routine_line(self, message: str) -> str:
-        """For a turn that is exactly 'Run the routine <name>.': the file it reads first (404 for an unknown one)."""
-        m = ROUTINE_ASK.fullmatch(message.strip())
+    def routine_line(self, name: str, message: str) -> str:
+        """For a turn that is exactly 'Run the routine <name>.' or 'Draft the routine <name> for <id>.': the file it
+        reads first (404 for an unknown routine, or a draft for an id that is no film or scene of the world)."""
+        run = ROUTINE_ASK.fullmatch(message.strip())
+        m = run or ROUTINE_DRAFT.fullmatch(message.strip())
         if not m:
             return ""
         f = self.routine_file(m[1])
         if f is None:
             raise HttpError(404, "no such routine")
         rel = posix(f.relative_to(ROOT)) if f.resolve().is_relative_to(ROOT) else posix(f)
+        if not run:
+            data = self.load(name)[0].data if name != PLATFORM else {}
+            what = next((w for w, rows in (("film", data.get("films")), ("scene", data.get("scenes")))
+                         if any(x.get("id") == m[2] for x in rows or [])), None)
+            if what is None:
+                raise HttpError(404, "no such film or scene")
+            return safe_words(f"The director asked for a first draft with the routine {m[1]} for {what} {m[2]}: read "
+                              f"{rel} and pipelines/film/routines/CONTEXT.md (A first draft) first; do not put the "
+                              "routine's Asks first question: take the recommendation it names, act, and say in the "
+                              "report what you assumed.", 900)
         return safe_words(f"The director chose the routine {m[1]}: read {rel} first and follow it; its Asks first "
                           "line is a question you put to the director before acting.", 600)
 
@@ -4437,7 +4538,10 @@ class App:
                      f"To note a learning: fp learn {name} add --text T --by claude. To file a flag: fp flag {name} add "
                      "--item KEY --text T --cause C --by claude. Verdicts, changing a job's grade, the director's words and "
                      "every render, upload, review, voice run and spend are the director's on the desk's buttons; the "
-                     "tools refuse them.")
+                     "tools refuse them. A text version is changed by writing a new version, unless the director asks "
+                     "for an edit in place, which is fp art with amend on the current version while it waits on a "
+                     "verdict; editing an approved or rejected version and removing versions are the director's on "
+                     "the desk.")
         if mode != "ramify":
             rules += (" To propose a learning, end the reply with a line that is exactly PROPOSED LEARNING and one "
                       "sentence on the next line.")
@@ -4876,7 +4980,7 @@ class App:
         turn.limits = max(1, math.ceil(texts / REDRAFTS_A_LIMIT))
         before = " ".join(x for x in (
             self.last_run_line(name, item) if name != PLATFORM and item.kind in ("project", "job") else "",
-            self.routine_line(message) if mode == "do" else "", redo) if x)
+            self.routine_line(name, message) if mode == "do" else "", redo) if x)
         background = self.background_line(name, item, focus) if name != PLATFORM else ""
         extra = thread_prompt(item, mode, self.rules_line(name, mode), review, before, background)
 
