@@ -7,9 +7,10 @@ import { h, add, clear, button, moreMenu, discussButton, field, emptyState, erro
 import { activityButton } from "../activity.js";
 import { ROUTE_WORDS, openSameLook, openKreaPrompt } from "../forms.js";
 import { runOp } from "../form.js";
-import { openRun, lookWords, checkRows } from "../runs.js";
+import { lookWords, checkRows } from "../runs.js";
 import { draftButton, askDraft } from "../routines.js";
 import { openLookForm, lookMenu } from "../looks.js";
+import { makePresses } from "../making.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const PAGE = /^(pictures|section:(wanted|looks|library)|(wanted|look):.+)$/;
@@ -47,7 +48,7 @@ function promptView(text) {
 }
 
 /** What made a library picture, and the two presses that work from it. `ctx` is the page's form ctx. */
-export function madeBlock(ctx, e, { href, model }) {
+export function madeBlock(ctx, e, { href, model, more = [] }) {
   const m = e.made;
   if (!m) return null;
   const out = h("div", { class: "fm-out" });
@@ -61,6 +62,7 @@ export function madeBlock(ctx, e, { href, model }) {
     await ctx.refreshAll().catch(() => {});
     if (res.change && res.change.item) ctx.navigate(href("assets", res.change.item));
   };
+  const own = m.by_run && !m.edit; // an edit has the edit route's settings: no look to carry over
   const rows = [
     ["prompt", promptView(m.prompt)],
     m.negative ? ["negative", promptView(m.negative)] : null,
@@ -83,8 +85,9 @@ export function madeBlock(ctx, e, { href, model }) {
     h("div", { class: "row wrap" },
       button("Another like this", { small: true, title: m.by_run ? "Adds a wanted picture with the same words and look; nothing is made yet"
         : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. Its look was not recorded, so the look is the one chosen now. Nothing is made yet`, onClick: () => another() }),
-      button("Same look, different subject", { small: true, disabled: !m.by_run, title: m.by_run ? "Adds a wanted picture with this look and your subject" : "Its look was not recorded", onClick: () => openSameLook(ctx, e) }),
-      m.by_run ? moreMenu(e.id, [["Save its look", () => saveLook(ctx, { of: e.id }, { href, model, out })]]) : h("span", { class: "small faint" }, "Its look was not recorded.")),
+      button("Same look, different subject", { small: true, disabled: !own, title: own ? "Adds a wanted picture with this look and your subject" : m.edit ? "It was made from another picture, so it has no look of its own" : "Its look was not recorded", onClick: () => openSameLook(ctx, e) }),
+      moreMenu(e.id, [...more, own ? ["Save its look", () => saveLook(ctx, { of: e.id }, { href, model, out })] : null]),
+      m.by_run ? null : h("span", { class: "small faint" }, "Its look was not recorded.")),
     out);
 }
 
@@ -127,7 +130,7 @@ export function handButton(ctx, e, { refs, copy, out }) {
 export function makeBlock(ctx, e, { href, looks, model }) {
   if (e.kind !== "image") return null;
   const look = e.look_now;
-  if (e.route !== "krea2") return e.route ? null : h("p", { class: "small faint" }, "Set its route to Krea 2 to make it on this PC.");
+  if (e.route && e.route !== "krea2") return null;
   const host = h("div", { class: "as-made" });
   const out = h("div", { class: "fm-out" });
   if (look) {
@@ -135,12 +138,9 @@ export function makeBlock(ctx, e, { href, looks, model }) {
       h("dt", {}, "look"), h("dd", {}, look.source === "like" ? [lookWords(look), " (", h("a", { href: href("assets", `library:${look.of}`) }, "open it"), ")"] : [lookWords(look), h("span", { class: "faint" }, look.source === "guide" ? ", no look is chosen" : "")]),
       h("dt", {}, "settings"), h("dd", {}, settingsView(look.settings)),
       look.negative ? [h("dt", {}, "negative"), h("dd", {}, promptView(look.negative))] : null));
-    if (arr(looks).length) add(host, field("Look for this picture", lookMenu(ctx, { looks, now: e.look, blank: e.like_look ? `as ${e.like} was made` : "the film's or the world's", label: `Look for ${e.id}`, body: { ref: e.id }, out, model })), out);
+    if (arr(looks).length && look.source !== "edit") add(host, field("Look for this picture", lookMenu(ctx, { looks, now: e.look, blank: e.like_look ? `as ${e.like} was made` : "the film's or the world's", label: `Look for ${e.id}`, body: { ref: e.id }, out, model })));
   }
-  return add(host, h("div", { class: "row wrap" }, button("Make it on this PC", {
-    small: true, kind: "small primary", disabled: !e.prompt, title: e.prompt ? "Starts at once when nothing would be lost and pictures like it took under a minute; else it shows what would run first" : "It has no prompt yet",
-    onClick: () => openRun(ctx, { kind: "still", item: e.id, press: true, label: e.about || e.id }),
-  })));
+  return add(host, makePresses(ctx, e, { out, model }), out);
 }
 
 // ----------------------------------------------------------------------------- looks

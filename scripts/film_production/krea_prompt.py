@@ -100,6 +100,12 @@ def fields_of(entry: dict) -> tuple[dict, bool]:
     return split(prompt), False
 
 
+# how a sheet and a plate open, by the house rule for each (pipelines/film/04-character-sheets, craft/design-method.md)
+OPENS = {"cast": {"camera": "A full-body shot at eye level, one figure, whole and alone", "background": "A plain white background",
+                  "light": "Soft, even light from the front, with a soft shadow on the floor"},
+         "location": {"camera": "A wide shot at eye level of the place, with nobody in it"}}
+
+
 def prefill(entry: dict, cast: dict, places: dict, locks: list) -> dict:
     """The nine fields for an entry with no prompt, from what the world has written: what the picture shows, its cast and
     places in their own words, and the light locked for a place. Nothing is made up; what is not written stays empty."""
@@ -107,12 +113,16 @@ def prefill(entry: dict, cast: dict, places: dict, locks: list) -> dict:
         return x["about"].strip() if isinstance(x, dict) and isinstance(x.get("about"), str) else ""
 
     out = {k: [] for k in FIELDS}
-    if about(entry):
+    opens = OPENS.get(str(entry.get("fills") or "").partition(":")[0], {})
+    if opens:  # a sheet or plate: its own description says whose it is, which no camera sees
+        for k, text in opens.items():
+            out[k].append(text)
+    elif about(entry):
         out["camera"].append(about(entry))
     for name in entry.get("cast") or []:
         for k, text in split(about(cast.get(name))).items():
             if text:
-                out[k].append(f"{name}: {text}" if k == "camera" else text)
+                out[k].append(f"{name}: {text}" if k == "camera" and not opens else text)
     for name in entry.get("locations") or []:
         if about(places.get(name)):
             out["background"].append(about(places[name]))

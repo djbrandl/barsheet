@@ -17,6 +17,8 @@ CLIP, VAE = "qwen3vl_4b_bf16.safetensors", "qwen_image_vae.safetensors"
 INK, GRAIN, ZOOM = ("krea2\\style\\ink_wash.safetensors", "krea2\\realism\\film_grain.safetensors",
                     "krea2\\slider\\zoom.safetensors")
 LORAS = (INK, GRAIN, ZOOM)
+EDIT = "krea2\\edit\\krea2_identity_edit_v1_2__edit_identity_v1p2.safetensors"
+PICTURE_NODES = ("VHS_LoadImagePath", "VAEEncode", "Krea2EditModelPatch", "Krea2EditGroundedEncode")
 
 # the two modules render_recipes.py takes from the workspace, as small as it needs them
 COMMON = '''import json, sys, time, urllib.parse, urllib.request
@@ -105,6 +107,7 @@ def workspace(home: Path, client: bool = True) -> Path:
     for lo in LORAS:
         put(f"models/loras/{lo}")
     put("_shared/models/krea/prompting.md", KREA_GUIDE)
+    put(f"models/loras/{EDIT}")
     put("models/loras/h3/motion/other_family.safetensors")
     put("models/loras/" + INK.removesuffix(".safetensors") + ".txt", "inkwash style\n")
     put("models/loras/LORA_INDEX.md", "# LoRAs\n\n| path | family | trigger | weight | notes |\n|------|--------|---------|--------|-------|\n"
@@ -134,6 +137,7 @@ class StillComfy:
         self.mode, self.seconds = mode, seconds
         self.posts, self.stopped, self.on_specs = [], set(), lambda: None
         self.running, self.pending, self.graphs, self.done_at = [], [], [], {}
+        self.picture_nodes = PICTURE_NODES  # the parts a render that starts from a picture needs; () : not installed
         self.others = []  # (when, id, its record): jobs ComfyUI ran that no desk sent
         owner = self
 
@@ -186,7 +190,7 @@ class StillComfy:
             lists = {"UNETLoader": {"unet_name": [list(BUILDS)]}, "VAELoader": {"vae_name": [[VAE]]},
                      "CLIPLoader": {"clip_name": ["COMBO", {"options": [CLIP]}], "type": [["krea2", "flux"]]},
                      "KSampler": {"sampler_name": [["euler", "res_2s"]], "scheduler": [["beta", "simple"]]},
-                     "LoraLoaderModelOnly": {"lora_name": [list(LORAS)]},
+                     "LoraLoaderModelOnly": {"lora_name": [[*LORAS, EDIT]]}, **{k: {} for k in self.picture_nodes},
                      "ModelSamplingAuraFlow": {"shift": ["FLOAT", {}]}}
             return {cls: {"input": {"required": lists[cls]}}} if cls in lists else {}
         if path.startswith("/history/"):

@@ -29,7 +29,7 @@ class Text extends Node {
 class Element extends Node {
   constructor(tag) {
     super();
-    Object.assign(this, { tagName: tag.toUpperCase(), attrs: {}, dataset: {}, style: {}, className: "", title: "", scrollTop: 0, disabled: false, hidden: false, value: "", id: "" });
+    Object.assign(this, { tagName: tag.toUpperCase(), attrs: {}, dataset: {}, style: {}, className: "", title: "", scrollTop: 0, disabled: false, hidden: false, open: false, value: "", id: "" });
     const names = () => this.className.split(/\s+/).filter(Boolean);
     this.classList = {
       contains: (c) => names().includes(c),
@@ -44,6 +44,8 @@ class Element extends Node {
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   removeAttribute(k) { delete this.attrs[k]; }
   matches(sel) {
+    const any = /^(.*):is\((.*)\)$/.exec(sel);
+    if (any) return any[2].split(/,(?![^(]*\))/).some((x) => this.matches(any[1] + x.trim()));
     return sel.split(",").some((all) => {
       const parts = all.trim().split(/\s+/), one = parts.pop();
       if (parts.length) return this.matches(one) && !!(this.parentNode && this.parentNode.closest && this.parentNode.closest(parts.join(" ")));

@@ -5,7 +5,7 @@
 // with a form control; tested asks for the evidence, locking and unlocking are the director's own acts.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog, versionSelect } from "../ui.js";
+import { h, add, clear, fmt, pill, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog, versionSelect, moreMenu } from "../ui.js";
 import { activityButton } from "../activity.js";
 import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, ROUTE_WORDS, LOCK_WORDS } from "../forms.js";
 import { runOp } from "../form.js";
@@ -15,6 +15,7 @@ import { isPictures, assetPages, madeBlock, makeBlock, promptBlock, byHand, hand
 import { routineButton, draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 import { sourceLine } from "../sources.js";
+import { makeMissing, missingWords, ownWords, handOwn, handMore, madeFor, choices, openNewLook } from "../making.js";
 
 const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
 const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a" };
@@ -444,6 +445,14 @@ function noPicture(item, what, f) {
   return h("div", { class: "thumb placeholder" }, h("span", {}, f ? `${what} file not there (${f.name}): ` : `no ${what} yet: `, h("a", { href: href("assets", `wanted:${item}`) }, "wanted")));
 }
 
+/** The press that makes a missing sheet or plate, on its card. */
+function missingPress(kind, x) {
+  const out = h("div", { class: "fm-out" });
+  const press = makeMissing(formCtx(), kind, x, { model: live.data.model, out, href });
+  if (x.make && !x.make.prompt && x.state !== "locked") return h("p", { class: "small faint" }, `Nothing is written about ${x.name} yet. Edit adds it; then the picture can be made here.`);
+  return press && [missingWords(x), press, out];
+}
+
 function castCard(c, sheets) {
   const L = live;
   const sheet = c.sheet;
@@ -458,7 +467,9 @@ function castCard(c, sheets) {
     stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name }),
     facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
     sourceLine(c, L.data.assets.library, L.project),
-    sheet && sheet.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`)) : null);
+    missingPress("cast", c),
+    sheet && sheet.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`),
+      pictureThere(sheet) ? moreMenu(`${c.name}'s sheet`, [["New look from this sheet", () => openNewLook(formCtx(), `cast:${c.name}`, `${c.name}'s sheet`, sheet, { href, model: L.data.model })]]) : null) : null);
 }
 
 function placeCard(l, plates) {
@@ -475,6 +486,7 @@ function placeCard(l, plates) {
     stateControl({ op: "location.state", fixed: { name: l.name }, state: l.state, log: l.state_log, label: l.name }),
     facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
     sourceLine(l, L.data.assets.library, L.project),
+    missingPress("location", l),
     plate && plate.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `location:${l.name}`, `${l.name}'s plate`)) : null);
 }
 
@@ -623,6 +635,7 @@ function guidesSection(d) {
 function attachList(e, model) {
   if (!model) return [];
   const out = [];
+  if (e.parent && e.parent.file && e.parent.file.exists) out.push({ what: "the picture to change", first: true, file: e.parent.file });
   const sources = (x, of) => {
     for (const id of arr(x && x.real_refs)) {
       const pic = arr(model.library).find((y) => y.id === id);
@@ -631,7 +644,7 @@ function attachList(e, model) {
   };
   for (const n of arr(e.cast)) {
     const c = arr(model.cast).find((x) => x.name === n);
-    if (c && c.sheet_file && c.sheet_file.exists) out.push({ what: `${n}'s sheet`, of: n, file: c.sheet_file });
+    if (c && c.sheet_file && c.sheet_file.exists && !out.some((o) => o.file.path === c.sheet_file.path)) out.push({ what: `${n}'s sheet`, of: n, file: c.sheet_file });
     sources(c, n);
   }
   for (const n of arr(e.locations)) {
@@ -642,7 +655,7 @@ function attachList(e, model) {
   sources(e);
   // in the order the prompt names them, then the others, then its own source pictures: as fp lays them out
   const words = (e.prompt || "").toLowerCase();
-  const at = (x) => { if (!x.of) return words.length + 1; const i = words.indexOf(x.of.toLowerCase()); return i < 0 ? words.length : i; };
+  const at = (x) => { if (x.first) return -1; if (!x.of) return words.length + 1; const i = words.indexOf(x.of.toLowerCase()); return i < 0 ? words.length : i; };
   return out.sort((a, b) => at(a) - at(b));
 }
 
@@ -749,7 +762,7 @@ function wantedRow(e, model) {
   const uses = kept(`uses:${e.id}`, h("input", { class: "input narrow", type: "number", min: "0", step: "1" }));
   const out = h("div", { class: "fm-out" });
   const hand = h("div", { class: "fm-out" });
-  const copyBtn = byHand(e) ? handButton(formCtx(), e, { refs: attach.length, copy: (b) => copyPrompt(e, b), out: hand })
+  const copyBtn = byHand(e) && !e.prompt && e.own_words ? handOwn(formCtx(), e, { out: hand, model }) : byHand(e) ? handButton(formCtx(), e, { refs: attach.length, copy: (b) => copyPrompt(e, b), out: hand })
     : button("Copy prompt", { small: true, disabled: !e.prompt, onClick: (ev) => copyPrompt(e, ev.currentTarget) });
   const drop = dropBox(e.kind, (f) => fillWanted(e, f, surface, uses, out));
   return h("div", { class: "as-item", dataset: { item: `library:${e.id}` } },
@@ -766,10 +779,12 @@ function wantedRow(e, model) {
       ["for", [arr(e.cast).join(", "), arr(e.locations).join(", "), arr(e.scenes).join(", ")].filter(Boolean).join("; ")],
       ["tags", arr(e.tags).join(", ")],
     ]),
-    e.prompt ? h("pre", { class: "as-prompt" }, e.prompt) : h("p", { class: "small faint" }, `No prompt written yet.${e.write ? "" : " Edit adds one."}`),
+    madeFor(e, { href }),
+    e.prompt ? h("pre", { class: "as-prompt" }, e.prompt) : e.own_words ? ownWords(e) : h("p", { class: "small faint" }, `No prompt written yet.${e.write ? "" : " Edit adds one."}`),
     promptBlock(formCtx(), e),
     makeBlock(formCtx(), e, { href, model, looks: L.data.assets.looks }),
-    h("div", { class: "row wrap" }, copyBtn,
+    choices(formCtx(), e, { model, discuss: discussFile }),
+    h("div", { class: "row wrap" }, copyBtn, byHand(e) ? handMore(formCtx(), e, { out: hand, model }) : null,
       attach.length
         ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)]))
         : e.route === "nano-banana-3" ? h("span", { class: "small faint" }, "Nothing to attach: it names no cast member or place with a picture.") : null),
@@ -802,24 +817,34 @@ function pictureRow(kind, x, library) {
           named.map((e, i) => [i ? ", " : "", h("a", { href: href("assets", `library:${e.id}`) }, e.id), e.wanted ? " (wanted)" : ""]),
           named.some((e) => !e.wanted) ? h("span", { class: "muted" }, `. Edit can make one its ${what}.`) : null)
       : null,
+    missingWords(x),
+    makeMissing(formCtx(), cast ? "cast" : "location", x, { model: live.data.model, out, href }),
     x.state === "locked"
       ? h("p", { class: "small" }, `${x.name} is locked, so its ${what} cannot be set. `, h("a", { href: href("assets", item) }, "Unlock it first."))
       : dropBox("image", (f) => fillWith(f, (path) => ({ op, name: x.name, file: path }), `${x.name}'s ${what} is set.`, out)),
     out);
 }
 
-const wantedCount = (a) => arr(a.library).filter((e) => e.wanted).length
-  + arr(a.cast).filter((c) => !pictureThere(c.sheet)).length + arr(a.places).filter((l) => !pictureThere(l.plate)).length;
+/** The wanted entry that stands for a missing sheet or plate: the two are one thing, and one row. */
+const standsFor = (a, x) => arr(a.library).find((e) => e.wanted && x.make && e.id === x.make.entry) || null;
+const missing = (a) => [...arr(a.cast).filter((c) => !pictureThere(c.sheet)).map((x) => ["cast", x]), ...arr(a.places).filter((l) => !pictureThere(l.plate)).map((x) => ["place", x])];
+const wantedCount = (a) => arr(a.library).filter((e) => e.wanted).length + missing(a).filter(([, x]) => !standsFor(a, x)).length;
 
 function wantedSection(d) {
   const library = arr(d.assets.library);
   const wanted = library.filter((e) => e.wanted);
-  const pictures = [...arr(d.assets.cast).filter((c) => !pictureThere(c.sheet)).map((c) => pictureRow("cast", c, library)),
-    ...arr(d.assets.places).filter((l) => !pictureThere(l.plate)).map((l) => pictureRow("place", l, library))];
+  const row = (e) => onDemand(`library:${e.id}`, 260, () => wantedRow(e, d.model));
+  const shown = new Set();
+  const pictures = missing(d.assets).map(([kind, x]) => {
+    const e = standsFor(d.assets, x);
+    if (!e) return pictureRow(kind, x, library);
+    shown.add(e.id);
+    return h("div", { dataset: { item: `wanted:${kind}:${x.name}` } }, row(e)); // its address stays
+  });
   return h("div", { class: "section", dataset: { item: "section:wanted" } },
     sectionHead("Wanted", wantedCount(d.assets), button("Add a wanted asset", { small: true, onClick: () => openWantedAdd(formCtx()) })),
     h("p", { class: "small muted as-lede" }, "A picture or file the shots need that does not exist yet: its prompt and how it will be made. A cast member or place with no picture yet comes first. Nano Banana 3 pictures are made by hand in Google's own app; drop the result back here."),
-    pictures.length + wanted.length ? h("div", { class: "as-list" }, pictures, wanted.map((e) => onDemand(`library:${e.id}`, 260, () => wantedRow(e, d.model)))) : emptyState("Nothing is wanted."));
+    pictures.length + wanted.length ? h("div", { class: "as-list" }, pictures, wanted.filter((e) => !shown.has(e.id)).map(row)) : emptyState("Nothing is wanted."));
 }
 
 // ----------------------------------------------------------------------------- library
@@ -845,7 +870,9 @@ function libraryRow(e) {
         ...(e.made ? [] : [["route", e.route ? ROUTE_WORDS[e.route] || e.route : ""], ["made on", e.surface],
           ["generations", e.uses === null || e.uses === undefined ? "" : String(e.uses)]])]),
       sourceLine(e, L.data.assets.library, L.project),
-      madeBlock(formCtx(), e, { href, model: L.data.model }),
+      madeFor(e, { href }),
+      madeBlock(formCtx(), e, { href, model: L.data.model, more: [file.exists ? ["New look from this picture", () => openNewLook(formCtx(), `library:${e.id}`, `library ${e.id}`, file, { href, model: L.data.model })] : null] }),
+      choices(formCtx(), e, { model: L.data.model, discuss: discussFile }),
       stateControl({ op: "ref.state", fixed: { id: e.id }, state: e.state, log: e.state_log, label: e.id }),
       file.url && (e.kind === "image" || e.kind === "video") ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `library:${e.id}`, `Library ${e.id}`, { arc: e.kind === "video" })) : null,
       reports.el));

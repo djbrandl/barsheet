@@ -38,7 +38,7 @@ const KIND = {
   },
   still: {
     title: "Make this picture on this PC",
-    prepare: (p, it) => api.stillPrepare(p, { id: it.item }),
+    prepare: (p, it) => api.stillPrepare(p, { id: it.item, ...(it.n ? { n: it.n } : {}), ...(it.like ? { like: it.like } : {}) }),
     start: (p, q) => api.stillStart(p, { quote: q.quote, confirm: q.entry }),
     stop: (p, it) => api.stillStop(p, { id: it.item }),
     mine: (run, it) => run.key === `library:${it.item}`,
@@ -157,7 +157,7 @@ function quoteView(kind, q) {
     const s = q.settings || {};
     return [
       facts([
-        ["What will run", `one picture for library ${q.entry}${q.about ? `, ${q.about}` : ""}`],
+        ["What will run", `${q.choose ? (q.n > 1 ? `${q.n} pictures to choose from, one after another,` : "one picture to choose from") : "one picture"} for library ${q.entry}${q.about ? `, ${q.about}` : ""}`],
         ["On", `this PC's ComfyUI${q.comfy ? `: ${q.comfy}` : ""}`],
         ["Cost", "no charge: it runs on this PC's GPU"],
         timeRow(q.time),
@@ -165,9 +165,9 @@ function quoteView(kind, q) {
         ["Settings", [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler, ...arr(s.also), `seed ${q.seed}`].filter(Boolean).join(", ")],
         ["LoRAs", listOr(arr(s.loras).map((x) => `${x.name} ${x.strength}`), "none")],
         ["Prompt, as sent", h("div", { class: "as-madewords" }, q.prompt || "")],
-        ["Krea guide", checkRows(q.check)],
+        q.edit ? null : ["Krea guide", checkRows(q.check)],
         q.negative ? ["Negative prompt", h("div", { class: "as-madewords" }, q.negative)] : null,
-        ["References", "none: this route sends words only"],
+        ["References", [q.edit ? `the picture it changes, ${q.edit.path}` : "", q.start ? `it starts from ${q.start.of}, ${q.start.path}, and repaints ${Math.round(q.start.denoise * 100)} % of it` : ""].filter(Boolean).join("; ") || "none: this route sends words only"],
         ...tail,
       ]),
       toolLines(detail),
@@ -253,6 +253,7 @@ export function runPanel(ctx, it) {
       S.elapsedEl = since ? h("span", { class: "mono" }, since) : null;
       add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(),
         since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
+        S.run.n > 1 ? h("p", { class: "small" }, `${S.run.made || 0} of ${S.run.n} made.`) : null,
         h("p", { class: "small muted" }, "Closing this panel does not stop the run."),
         K.stop ? h("div", { class: "row" }, stopButton()) : null);
       if (S.error) refusal(body, S.error);
@@ -354,7 +355,13 @@ export function runPanel(ctx, it) {
       S.phase = "refused";
     }
     if (alive()) paint();
-    if (it.press && S.phase === "ready" && S.quote.one_press && el.isConnected) await start(); // closed meanwhile: nothing starts
+    const pressed = it.press && !S.pressed; // that press counts once: a later Prepare only shows the quote
+    S.pressed = true;
+    if (!pressed || S.phase !== "ready" || !el.isConnected) return; // closed meanwhile: nothing starts
+    if (it.same && !it.same(S.quote)) {
+      S.other = "What this picture is made from changed since the page showed it. This is what would be made now.";
+      paint();
+    } else if (S.quote.one_press) await start();
   }
 
   async function start() {
@@ -426,6 +433,7 @@ export function runPanel(ctx, it) {
 }
 
 /** A dialog holding one run panel. `title` defaults to the kind's own words. */
+/** The run panel in a dialog; `it.closed()` when it closes. */
 export function openRun(ctx, it) {
   const K = KIND[it.kind];
   const panel = runPanel(ctx, it);
@@ -433,7 +441,7 @@ export function openRun(ctx, it) {
     title: `${it.title || K.title}${it.label ? `: ${it.label}` : ""}`,
     body: panel.el,
     wide: true,
-    onClose: () => panel.stop(),
+    onClose: () => { panel.stop(); if (it.closed) it.closed(); },
   });
   const first = panel.el.querySelector("[data-rn=prepare]");
   if (first) first.focus();

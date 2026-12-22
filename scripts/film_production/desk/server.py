@@ -73,8 +73,8 @@ GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by f
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, runner_check?} | local/start {quote, confirm} (202)   the local H3 render
-POST /api/projects/<p>/still/prepare {id} | still/start {quote, confirm: id} (202) | still/stop {id} (202)   one wanted
-                                    picture on ComfyUI (Krea 2); stop ends that job only
+POST /api/projects/<p>/still/prepare {id, n?, like?: cNN} | still/start {quote, confirm: id} (202) | still/stop {id} (202)
+                                    one wanted picture on ComfyUI (Krea 2), or n to choose from; stop ends its own job only
 POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc} | review/start {quote} (202)   a Gemini review
 POST /api/projects/<p>/voice/prepare {scene, lines?} | voice/start {quote, confirm_chars} (202)   a voice run
 POST /api/voices/refresh            the voices list from the provider (the director's click); GET /api/voices
@@ -1247,6 +1247,8 @@ REF_FIELDS = (Arg("tags", "tags", "--tags"), _text("about", "--about"), Arg("cas
               Arg("route", "choice", "--route", choices=fp.LIB_ROUTES, clear=True),
               _text("prompt", "--prompt", fp.PROMPT_MAX), Arg("fields", "words_by_name", "--fields", limit=20000))
 REF_MADE = (_text("surface", "--surface", 200), Arg("uses", "int", "--uses", hi=100000, clear=True))
+NEW_LOOK = (_text("change", "--change", fp.pictures.CHANGE_MAX, required=True),
+            Arg("route", "choice", "--route", choices=(fp.looks.ROUTE, *fp.HAND_ROUTES)))
 STATE_ARGS = (Arg("state", "choice", required=True, choices=fp.ASSET_STATES), _text("evidence", "--evidence"),
               _text("note", "--note"))
 FILM_FIELDS = (_text("about", "--about"), _text("background", "--background", fp.BACKGROUND_MAX),
@@ -1385,6 +1387,7 @@ DIRECTOR_OPS = {
     "text.remove": lambda v, d: True,  # removing versions deletes their files
     "text.amend": lambda v, d: text_verdict(d, v) not in (None, "pending"),  # a turn edits only a pending version
     "gate.finish": lambda v, d: True,  # every gate write is the director's (fp's panel refusal says the same)
+    **{f"picture.{k}": lambda v, d: True for k in fp.pictures.DIRECTORS},  # a choice between pictures
     "change.revert": lambda v, d: True,  # it can put back a verdict, a lock or a grade
     "learn.set": lambda v, d: v.get("state") is not None,
     "flag.set": lambda v, d: v.get("state") in ("addressed", "ignored"),
@@ -1467,6 +1470,19 @@ FIELD_OPS = {
     "ref.samelook": Op(("ref", P, "same-look", "{id}"),
                        (JOB_ID, _text("about", "--about", required=True),
                         *(a for a in REF_FIELDS if a.key not in ("about", "route"))), _added_ref),
+    # making pictures (pictures.py): the entry for a missing sheet or plate, one's prompt from its own words, a choice
+    **{f"{kind}.want": Op(("picture", P, "want", "{of}"),
+                          (Arg("name", "name", required=True), Arg("route", "choice", "--route", choices=fp.LIB_ROUTES)),
+                          lambda v, b, a, kind=kind: f"{kind}:{v['name']}",
+                          pick=lambda v, L, kind=kind: {"of": f"{kind}:{v['name']}"}) for kind in fp.pictures.BOOKS},
+    "cast.newlook": Op(("picture", P, "new", "{of}"), (Arg("name", "name", required=True), *NEW_LOOK), _added_ref,
+                       pick=lambda v, L: {"of": f"cast:{v['name']}"}),
+    "ref.newlook": Op(("picture", P, "new", "{of}"), (JOB_ID, *NEW_LOOK), _added_ref,
+                      pick=lambda v, L: {"of": f"library:{v['id']}"}),
+    "picture.make": Op(("picture", P, "make", "{id}"), (JOB_ID, Arg("route", "choice", "--route", choices=fp.LIB_ROUTES)),
+                       lambda v, b, a: f"library:{v['id']}"),
+    **{f"picture.{k}": Op(("picture", P, k, "{id}", "{pick}"), (JOB_ID, Arg("pick", "id", required=True)),
+                          lambda v, b, a: f"library:{v['id']}") for k in fp.pictures.DIRECTORS},
     "lock.add": Op(("lock", P, "add"), (Arg("kind", "choice", "--kind", required=True, choices=fp.LOCK_KINDS),
                                         *LOCK_FIELDS, _text("text", "--text", fp.LOCK_TEXT_MAX, required=True)), _world),
     "lock.set": Op(("lock", P, "set", "{id}"), (JOB_ID, Arg("kind", "choice", "--kind", choices=fp.LOCK_KINDS),
@@ -3581,7 +3597,7 @@ class App:
                 for who, e in (bible.get("cast") or {}).items()]
         places = [{"name": where, **(e or {}), **fp.real_designs.view(e), "plate_file": self.file_obj(name, base, (e or {}).get("plate"))}
                   for where, e in (bible.get("locations") or {}).items()]
-        library = [self.library_row(name, base, data, x, used) for x in fp.library_of(data)]
+        library = [self.library_row(name, base, L, x, used) for x in fp.library_of(data)]
         try:
             reg = fp.load_targets()
             labels = {k: t.get("label") for k, t in reg.TARGETS.items()}
@@ -3600,7 +3616,8 @@ class App:
                 "learnings": data.get("learnings") or [], "flags": data.get("flags") or [],
                 "reports": data.get("reports") or [], "vocab": vocab}
 
-    def library_row(self, name: str, base: Path, data: dict, x: dict, used: dict) -> dict:
+    def library_row(self, name: str, base: Path, L, x: dict, used: dict) -> dict:
+        data = L.data
         f = self.file_obj(name, base, x.get("path"))
         return {"id": x.get("id"), "path": x.get("path"), "url": f["url"] if f else None, "file": f,
                 "kind": x.get("kind"), "tags": x.get("tags") or [], "about": x.get("about") or "",
@@ -3608,7 +3625,8 @@ class App:
                 "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []),
                 "wanted": bool(x.get("wanted")), "route": x.get("route"), "surface": x.get("surface"),
                 "prompt": x.get("prompt"), "uses": x.get("uses"), **fp.real_designs.view(x), "state": fp.state_of(x),
-                "state_log": x.get("state_log") or [], **self.picture_facts(data, x)}
+                "state_log": x.get("state_log") or [], **self.picture_facts(data, x),
+                **fp.pictures.view(fp, L, x, lambda path: self.file_obj(name, base, path))}
 
     @staticmethod
     def look_facts(k: dict) -> dict:
@@ -3666,11 +3684,12 @@ class App:
 
         cast = [{"name": who, "about": (e or {}).get("about") or "", "height": (e or {}).get("height"),
                  "colour": (e or {}).get("colour"), "sheet": self.file_obj(name, base, (e or {}).get("sheet")),
-                 **fp.real_designs.view(e), **state(e), "locks": owned(who, ("behaviour", "voice", "other"))}
+                 **fp.real_designs.view(e), **state(e), "locks": owned(who, ("behaviour", "voice", "other")),
+                 "make": fp.pictures.make_view(fp, L, "cast", who, e or {})}
                 for who, e in (bible.get("cast") or {}).items()]
         places = [{"name": where, "about": (e or {}).get("about") or "",
                    "plate": self.file_obj(name, base, (e or {}).get("plate")), **fp.real_designs.view(e), **state(e),
-                   "locks": owned(where, ("light", "other"))}
+                   "locks": owned(where, ("light", "other")), "make": fp.pictures.make_view(fp, L, "location", where, e or {})}
                   for where, e in (bible.get("locations") or {}).items()]
         voices = [{"name": who, "voice_id": (e or {}).get("voice_id"), "voice_name": (e or {}).get("voice_name"),
                    "voice": self.file_obj(name, base, (e or {}).get("voice")), "state": fp.state_of(e or {}),
@@ -3681,7 +3700,7 @@ class App:
             for jb in sc["jobs"]:
                 for rid in [r.get("ref") for r in jb.get("refs") or []]:
                     used.setdefault(rid, []).append(jb["id"])
-        library = sorted((self.library_row(name, base, data, x, used) for x in fp.library_of(data)),
+        library = sorted((self.library_row(name, base, L, x, used) for x in fp.library_of(data)),
                          key=lambda r: not r["wanted"])  # the wanted first, each group in the library's order
         guides = []
         for sc in self.scenes_of(L, film):
@@ -3862,7 +3881,7 @@ class App:
         return self.paid.local_start(name, body.get("quote"), body.get("confirm"))
 
     def still_prepare(self, name: str, body: dict) -> dict:
-        return self.paid.still_prepare(name, body.get("id"))
+        return self.paid.still_prepare(name, body.get("id"), body.get("n"), body.get("like"))
 
     def still_start(self, name: str, body: dict) -> dict:
         return self.paid.still_start(name, body.get("quote"), body.get("confirm"))
@@ -4854,13 +4873,23 @@ class App:
                  listed("cast", e.get("cast")), listed("locations", e.get("locations")),
                  listed("scenes", e.get("scenes")), listed("used by jobs", used) or "used by no job",
                  *self.real_lines(L, name, base, "library", ident, e),
-                 listed("a source picture of", fp.real_designs.source_of(L.data, ident))]
+                 listed("a source picture of", fp.real_designs.source_of(L.data, ident)),
+                 *self.making_lines(e)]
         made = fp.looks.made_with(e)
         if made:
             f = fp.looks.facts(made["recipe"])
             lines.append(f"made on this PC with {q(f['build'])}, look {q((made.get('look') or {}).get('title') or 'not recorded')}, "
                          f"seed {q(fp.looks.made_view(e)['seed'])}, prompt {q(made.get('prompt'))}")
         return f"Library {ident}", lines
+
+    @staticmethod
+    def making_lines(e) -> list[str]:
+        """What a wanted picture is for, what it is a change of, and the pictures made to choose from."""
+        p, rows = fp.pictures.parent(e), fp.pictures.listed(e)
+        return [f"becomes the sheet or plate of {q(e.get('fills'))}" if e.get("wanted") and fp.pictures.fills(e) else "",
+                f"a new look from {q(p.get('of'))}, {q(p['path'])}: {q(p.get('change'))}" if p else "",
+                f"{len(rows)} pictures made to choose from: " + ", ".join(q(x["id"]) for x in rows)
+                + (f"; {q(e['kept'])} is in use" if e.get("kept") and not e.get("wanted") else "") if rows else ""]
 
     def item_look(self, L, name, base, ident):
         k = next((x for x in L.data.get("looks") or [] if x.get("id") == ident), None)
@@ -5328,7 +5357,7 @@ FP_THINGS = {"project": "the world's settings", "bible": "the world's notes", "c
              "ref": "the reference library", "learn": "the learnings", "flag": "the flags", "report": "the reports",
              "art": "the versions", "plan": "the plan", "shots": "the shots", "shot": "the shots", "audio": "the sound",
              "line": "the spoken lines", "job": "the jobs", "take": "the takes", "cost": "the costs",
-             "continuity": "the scenes' continuity"}
+             "continuity": "the scenes' continuity", "picture": "the wanted pictures"}
 FP_READING = {**{k: f"Reading {v}" for k, v in FP_THINGS.items()},
               "status": "Reading where the work stands", "next": "Reading where the work stands",
               "ready": "Checking what each shot still needs", "affected": "Checking what is out of date",

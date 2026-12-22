@@ -435,8 +435,8 @@ def made_view(entry: dict) -> dict:
             "negative": negative_of(recipe) or None,
             "look": {k: look.get(k) for k in ("id", "title", "source", "of")} if look else None,
             "seed": as_dict(recipe.get("sampler")).get("seed"), "route": made.get("route") or entry.get("route") or None,
-            "references": refs if isinstance(refs, list) else None, "settings": facts(recipe),
-            "graph": made.get("graph") is True}
+            "references": refs if isinstance(refs, list) else None, "settings": facts(recipe), "edit": bool(made.get("edit")),
+            "start": as_dict(made.get("start")).get("of"), "graph": made.get("graph") is True}
 
 
 def like_of(entry: dict) -> dict:
@@ -444,8 +444,11 @@ def like_of(entry: dict) -> dict:
     made = made_with(entry)
     if not made:
         return {"of": entry["id"]}
-    look = as_dict(made.get("look"))
-    return {"of": entry["id"], "look": {k: look.get(k) for k in ("id", "title")}, "recipe": look_of(made["recipe"])}
+    look, recipe = as_dict(made.get("look")), look_of(made["recipe"])
+    base = as_dict(made.get("start")).get("steps")  # one that started from a picture took more steps for its share
+    if _number(base, 1, 100, True):
+        recipe["sampler"]["steps"] = base
+    return {"of": entry["id"], "look": {k: look.get(k) for k in ("id", "title")}, "recipe": recipe}
 
 
 def problems(recipe) -> list[str]:

@@ -122,6 +122,7 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
 }
 # The local still (still_run.py: one wanted picture on ComfyUI): the render slot, as the local H3 render.
 STILL_IN_PANEL = "a picture cannot be made from the Claude panel: the director starts it on the desk"
+MANY_PRESS_S = 300  # pictures made one after another on one press: the most they may take together
 ONE_PRESS_S = 60  # a picture whose like never took longer, with nothing to warn of, starts on the press that asks for it
 STILL_END = {  # still_run.py's exit meanings, one sentence each
     "done": "The picture is made and in the library, as a draft.",
@@ -450,6 +451,7 @@ def marker_problem(m) -> str | None:
             ("created", m.get("created") is None or _int(m.get("created"))),
             ("log", isinstance(m.get("log"), str) and LOG_NAME.fullmatch(m["log"])),
             ("started", isinstance(m.get("started"), str) and len(m["started"]) <= 40),
+            ("n", m.get("n") is None or _int(m["n"], 1)),
         ]
         bad = [name for name, ok in checks if not ok]
         return f"its field {bad[0]} is not valid" if bad else None
@@ -529,6 +531,8 @@ def tool_end_still(lines: list[str]) -> tuple[str, str | None]:
     """still_run.py's end state and its own final line, read from its output."""
     for i in range(len(lines) - 1, -1, -1):
         x = lines[i]
+        if x.startswith("end: "):  # pictures to choose from: how many there are
+            return ("failed" if re.match(r"end: (?:0 of|no) ", x) else "done"), x
         if x.startswith("picture: "):
             said = next((y for y in lines[i + 1:] if y.startswith("ledger: ")), None)
             return ("done" if said and "registered (draft)" in said else "unregistered"), said or x
@@ -748,10 +752,20 @@ class RunManager:
             review = self._snapshot(self._review_runs.get(pdir.name))
             voice = self._snapshot(self._tool_runs["voice"].get(pdir.name))
             still = self._snapshot(self._tool_runs["still"].get(pdir.name))
+            going = self._tool_runs["still"].get(pdir.name)
+        if still and still["state"] == "running" and going["_m"].get("n"):
+            still.update(n=going["_m"]["n"], made=self._made(going["_log"]))
         fetch = {"fetch_time": self.time_said("fetch", FETCHED)} if unfinished else {}
         return {"runner": self.runner, "run": run, "busy": busy, "unfinished": unfinished, **fetch,
                 "local": {"run": local, "busy": slot}, "review": {"run": review, "busy": review_busy},
                 "voice": {"run": voice, "busy": voice_busy}, "still": {"run": still, "busy": slot}}
+
+    @staticmethod
+    def _made(path: Path) -> int:
+        try:
+            return sum(x.startswith(b"took: ") for x in path.read_bytes().splitlines())
+        except OSError:
+            return 0
 
     def health(self) -> dict:
         """{local: live|test, reviewer: live|test|none, voice: live|test|none} for GET /api/health."""
@@ -859,9 +873,9 @@ class RunManager:
             log.exception("local start %s failed", project)
             raise RunError(500, START_FAILED)
 
-    def still_prepare(self, project: str, entry) -> dict:
+    def still_prepare(self, project: str, entry, n=None, like=None) -> dict:
         try:
-            return self._still_prepare(project, entry)
+            return self._still_prepare(project, entry, n, like)
         except RunError:
             raise
         except Exception:
@@ -994,6 +1008,13 @@ class RunManager:
         """A paid take in words, from the job's facts or a run's marker: runs with the same words are compared."""
         guide = f", {gnum(float(v['guide']))} s of guide clip" if v.get("guide") else ""
         return f"{gnum(float(v['seconds']))} s at {v['res']}{guide}, {v.get('route')}"
+
+    def _keep_each(self, run: dict, took: list[float]) -> None:
+        """The time of each picture of a run that made several: the next press is told what one takes."""
+        m = run["_m"]
+        for i, s in enumerate(took, 1):
+            if isinstance(m.get("size"), str):
+                run_times.add(run["_pdir"], "still", m["runner"], f"{m['run_id']}/{i}", m["size"], s, m.get("key"))
 
     def _keep_time(self, run: dict) -> None:
         """Keep how long a run took, when it gave its result and this desk watched it end: a run finished later from
@@ -2103,17 +2124,22 @@ class RunManager:
                 run = self._launch_tool(pdir, m, "h3_run.py", [str(q["dir"]), *self._local_args(), "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
-    def _still_prepare(self, project: str, entry) -> dict:
+    def _still_prepare(self, project: str, entry, many=None, like=None) -> dict:
         pdir = self._gate_tool(project, STILL_IN_PANEL)
         if not isinstance(entry, str) or not re.fullmatch(r"r\d{1,9}", entry):
             raise RunError(409, "that is not a library entry")
+        if many is not None and (not _int(many) or not 1 <= many <= fp.pictures.MOST):
+            raise RunError(400, f"one press makes 1 to {fp.pictures.MOST} pictures")
+        if like is not None and (not isinstance(like, str) or not re.fullmatch(r"c\d{1,6}", like)):
+            raise RunError(400, "that is not a picture to choose from")
         with self._op:
             with self._guard:
                 self._still_quotes.pop(pdir.name, None)
             self._reconcile()
             self._refuse_if_busy()
         rev = sha1(pdir / fp.LEDGER)
-        args = [str(pdir), entry, *([f"--comfy={self.comfy}"] if self.comfy else [])]
+        args = [str(pdir), entry, *([f"--comfy={self.comfy}"] if self.comfy else []),
+                *([f"--n={many}"] if many else []), *([f"--like={like}"] if like else [])]
         code, text = self._dry("still_run.py", args)
         clean = Cleaner(pdir).text(text)
         if code != 0:
@@ -2125,19 +2151,21 @@ class RunManager:
         s = facts["settings"]
         n = len(s["loras"])
         size = f"{s['size']}, {s['steps']} steps, {s['build']}" + (f", {n} LoRA{'s' if n > 1 else ''}" if n else "")
+        size += (", an edit of a picture" if facts["edit"] else "") + (", repainting a picture" if facts["start"] else "")
         canvas = comfy_canvas.read(comfy_canvas.address(self))
         warns = canvas["lines"] if canvas["reachable"] else ["ComfyUI does not answer. Start it, then make the picture."]
         took = run_times.longest(self.times(), "still", self.still_kind(), size)
         q = {"id": secrets.token_urlsafe(24), "entry": entry, "rev": rev, "size": size, "canvas": canvas["id"],
-             "unread": canvas["holds"] is None,
+             "unread": canvas["holds"] is None, "n": facts["n"] if facts["choose"] else None,
              "args": [*args, f"--seed={facts['seed']}"], "expires": time.monotonic() + LOCAL_QUOTE_S}
         with self._guard:
             self._still_quotes[pdir.name] = q
         return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": entry, **facts,
                 "comfy": next((x[len("comfyui: "):] for x in clean if x.startswith("comfyui: ")), None),
                 **writes_fields(pdir, text, "picture"), "problems": warns,
-                "one_press": not warns and took is not None and took <= ONE_PRESS_S,
-                "time": self.time_said("still", size, self.still_kind())}
+                "one_press": not warns and took is not None and took <= ONE_PRESS_S and took * facts["n"] <= MANY_PRESS_S,
+                "time": self.time_said("still", size, self.still_kind()) + (
+                    f"; {facts['n']} of them at most {run_times.words(took * facts['n'])}" if took and facts["n"] > 1 else "")}
 
     def _still_start(self, project: str, quote, confirm) -> dict:
         pdir = self._gate_tool(project, STILL_IN_PANEL)
@@ -2160,7 +2188,7 @@ class RunManager:
             self._refuse_if_busy()
             self._use_quote(self._still_quotes, key, q, gone)
             with self._lock_for(key):
-                m = self._tool_marker(pdir, "still", key=f"library:{q['entry']}", size=q["size"])
+                m = self._tool_marker(pdir, "still", key=f"library:{q['entry']}", size=q["size"], n=q["n"])
                 self._reserve(pdir, m)  # the render slot: one GPU
                 run = self._launch_tool(pdir, m, "still_run.py", [
                     *q["args"], f"--rev={q['rev']}", f"--stop-file={stop_path(pdir, m)}", "--go"])
@@ -2387,7 +2415,7 @@ class RunManager:
 
     # ------------------------------------------------------------------ the local render and the review: runs
     def _tool_marker(self, pdir: Path, phase: str, job: str | None = None, key: str | None = None,
-                     scene: str | None = None, size: str | None = None) -> dict:
+                     scene: str | None = None, size: str | None = None, n: int | None = None) -> dict:
         run_id = secrets.token_hex(8)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "_" + run_id[:4]
         name = {"local": f"{job}_local_{stamp}.log", "review": f"review_{stamp}.log",
@@ -2396,7 +2424,8 @@ class RunManager:
         runner = {"local": self.local_kind, "review": self.reviewer_kind, "voice": self.voice_kind,
                   "still": self.still_kind}[phase]()
         return {"run_id": run_id, "project": pdir.name, "job": job, "key": key, "scene": scene, "phase": phase,
-                "runner": runner, "size": size, "pid": None, "created": None, "log": name, "started": utc()}
+                "runner": runner, "size": size, "pid": None, "created": None, "log": name, "started": utc(),
+                **({"n": n} if n else {})}
 
     def _reserve_slot(self, pdir: Path, m: dict, busy: str) -> None:
         """A review's or a voice run's marker, created exclusively in this project (not the render slot)."""
@@ -2593,6 +2622,14 @@ class RunManager:
             run["outcome"] = TOOL_FAULT if fault else k["end"][state]
             run["said"] = said.removeprefix("error: ") if said else None
             run["report"] = report if run["kind"] == "review" else None
+            ended = next((x[len("end: "):] for x in reversed(clean) if x.startswith("end: ")), None)
+            if run["kind"] == "still" and ended and not fault:
+                run["outcome"] = f"{ended[0].upper()}{ended[1:]}."
+            took = [float(t[1]) for x in clean if (t := re.fullmatch(r"took: (\d{1,6}(?:\.\d+)?) s", x))]
+        if run["kind"] == "still" and run["_m"].get("n"):
+            self._keep_each(run, took)
+            self._tell(self.on_end, run)
+            return
         self._keep_time(run)
         self._tell(self.on_end, run)
 

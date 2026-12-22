@@ -1,0 +1,398 @@
+"""Making the pictures a world still wants: the entry for a sheet or plate that is missing, the candidates of a wanted
+picture and which one is kept, and a new look made from a picture that is there. fp.py holds the ledger, its rules and the
+command's arguments (fp picture ...); every function that writes takes that module as `fp`.
+
+On a library entry:
+  fills       "cast:Ada" or "location:Hall": what fills the entry also becomes that sheet or plate, if it has none
+  candidates  [{id: c01, path, date, made_with, label?, rejected?}]: pictures made to choose from; none is a library entry
+  kept        the candidate the entry's file is
+  parent      {of: "cast:Ada" | "library:r005", path, change}: the picture this one is a change of
+Stdlib only, but for the size of a parent picture."""
+from __future__ import annotations
+
+import re
+
+BOOKS = {"cast": ("cast", "sheet"), "location": ("locations", "plate")}  # kind: its book in the bible, its picture
+FOLDER = "refs/candidates"
+MANY = 4  # how many are made to choose from
+MOST = 12  # at most, in one press
+CHANGE_MAX = 1500
+KEEP_REST = "Keep everything that is not named here as it is in the picture."
+# The Krea identity edit of the ComfyUI workspace (user/default/workflows/krea/krea2_identity_edit.json), with the values
+# that workflow is wired with. The rest of its graph is krea_edit.py's.
+EDIT_LORA = "krea2\\edit\\krea2_identity_edit_v1_2__edit_identity_v1p2.safetensors"
+EDIT_SAMPLER = {"steps": 10, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple"}
+EDIT_SIDE = 1280  # its longest side
+EDIT_READS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
+EDIT_TITLE = "the edit route's own settings"
+
+
+# ----------------------------------------------------------------------------- reading an entry
+def listed(entry) -> list[dict]:
+    """An entry's candidates that name a file, whatever else is written there."""
+    rows = entry.get("candidates") if isinstance(entry, dict) else None
+    return [x for x in rows if isinstance(x, dict) and isinstance(x.get("id"), str) and isinstance(x.get("path"), str)
+            and x["path"].strip()] if isinstance(rows, list) else []
+
+
+def of_id(entry, cid):
+    return next((x for x in listed(entry) if x["id"] == cid), None)
+
+
+def fills(entry) -> tuple[str, str] | None:
+    """(cast | location, its name) of what an entry's picture becomes; None when it is for the library alone."""
+    kind, _, name = str((entry or {}).get("fills") or "").partition(":")
+    return (kind, name) if kind in BOOKS and name else None
+
+
+def parent(entry) -> dict | None:
+    p = (entry or {}).get("parent")
+    return p if isinstance(p, dict) and isinstance(p.get("path"), str) and p["path"].strip() else None
+
+
+def wanted_for(data, kind: str, name: str) -> dict | None:
+    """The wanted entry that already stands for a sheet or plate."""
+    return next((x for x in data.get("library") or [] if x.get("wanted") and fills(x) == (kind, name)), None)
+
+
+def edits(fp, entry) -> bool:
+    """Whether an entry is made on this PC from its parent picture, not from words alone."""
+    return parent(entry) is not None and entry.get("route") == fp.looks.ROUTE
+
+
+def edit_size(file) -> dict:
+    """The size of an edit: the shape of the picture it starts from, at most EDIT_SIDE long and no side under 256 where the
+    shape allows it, each a multiple of 32."""
+    from PIL import Image
+    with Image.open(file) as im:
+        w, h = im.size
+    k = min(max(1.0, 256 / min(w, h)), EDIT_SIDE / max(w, h))
+    return {x: max(64, round(n * k / 32) * 32) for x, n in (("width", w), ("height", h))}
+
+
+def edit_recipe(fp, file) -> dict:
+    """The recipe of an edit, as a look is written: the guide's build, the edit LoRA, that workflow's sampler."""
+    g = fp.looks.GUIDE
+    return {**g, "prompts": {"positive": "", "negative": ""}, "sampler": dict(EDIT_SAMPLER), "size": edit_size(file),
+            "loras": [{"path": EDIT_LORA, "strength": 1.0, "on": True}]}
+
+
+def look_for(fp, L, entry) -> dict:
+    """The look an entry is made with, as looks.resolve gives it: an edit has the edit route's own."""
+    if not edits(fp, entry):
+        return fp.looks.resolve(L.data, entry)
+    file = fp.abs_path(L, parent(entry)["path"])
+    try:
+        recipe = edit_recipe(fp, file)
+    except (OSError, ValueError):
+        recipe = {**fp.looks.GUIDE, "size": {}}  # its picture does not read: blocked() says so
+    return {"recipe": recipe, "id": None, "title": EDIT_TITLE, "source": "edit", "of": parent(entry).get("of")}
+
+
+def blocked(fp, L, entry) -> list[str]:
+    """Why an edit cannot start from its parent picture."""
+    if not edits(fp, entry):
+        return []
+    p = parent(entry)["path"]
+    file = fp.abs_path(L, p)
+    if not file.is_file():
+        return [f"The picture it starts from, {p}, is not there any more."]
+    if file.suffix.lower() not in EDIT_READS:
+        return [f"The picture it starts from is a {file.suffix.lstrip('.') or 'file without an ending'}, which the edit on "
+                "this PC does not read. Make it by hand, or save the picture as PNG."]
+    try:
+        edit_size(file)
+    except (OSError, ValueError):
+        return [f"The picture it starts from, {p}, does not read as a picture."]
+    return []
+
+
+# ----------------------------------------------------------------------------- the entry for a missing sheet or plate
+def entry_for(fp, data, kind: str, name: str, rid: str = "r000") -> dict:
+    """The wanted entry for a sheet or plate, its prompt written from the member's or place's own words. A real design goes
+    to the by-hand route, which takes its source pictures along; the route on this PC sends words only."""
+    book, key = BOOKS[kind]
+    one = (data["bible"].get(book) or {}).get(name) or {}
+    entry = {"id": rid, "kind": "image", "wanted": True, "tags": [key], "about": f"{name}'s {key}",
+             "cast": [], "locations": [], "scenes": [], "state": "draft", "date": fp.now(),
+             "route": "nano-banana-3" if fp.real_designs.source(one) else fp.looks.ROUTE, "fills": f"{kind}:{name}"}
+    entry[book] = [name]
+    write(fp, data, entry)
+    return entry
+
+
+def words(fp, data, entry) -> dict:
+    """The nine fields an entry without a prompt would be sent with, from what the world says of it."""
+    return fp.krea_prompt.text_of(fp.krea_fields(data, entry)[0])
+
+
+def write(fp, data, entry) -> bool:
+    """Give an entry without a prompt the one its words make; whether it did."""
+    if fp.krea_prompt.words_of(entry).strip():
+        return False
+    fields = words(fp, data, entry)
+    if not fields:
+        return False
+    entry["prompt"] = fp.krea_prompt.join(fields)
+    if entry.get("route") == fp.looks.ROUTE:
+        entry["prompt_fields"] = fields
+    return True
+
+
+def said_of(fp, data, kind: str, name: str) -> bool:
+    """Whether the world says anything of a cast member or place that a picture could be made from."""
+    one = (data["bible"].get(BOOKS[kind][0]) or {}).get(name)
+    about = one.get("about") if isinstance(one, dict) else None
+    return isinstance(about, str) and bool(about.strip())
+
+
+def fill(fp, L, entry, before: str | None = None) -> str:
+    """Make an entry's new picture the sheet or plate it stands for; what to add to the change's line. One that is there is
+    never replaced, except the one that came from this entry (`before`: the entry's file until now)."""
+    what = fills(entry)
+    if not what:
+        return ""
+    kind, name = what
+    book, key = BOOKS[kind]
+    one = (L.data["bible"].get(book) or {}).get(name)
+    if not isinstance(one, dict):
+        return f"; {name} is not in the world any more, so it is in the library only"
+    if fp.state_of(one) == "locked":
+        return f"; {name} is locked, so its {key} is not set"
+    if fp.picture_there(L, one.get(key)) and not (before and one[key] == before):
+        return f"; {name} has another {key}, which stays"
+    was = {k: v for k, v in one.items() if before or k != key}
+    one[key] = entry["path"]
+    fp.check_real_kept(L.data, kind, name, was, one)
+    return f"; it is {name}'s {key}"
+
+
+# ----------------------------------------------------------------------------- candidates
+def record(fp, proj, rid: str, file, made: dict, label: str | None = None) -> str:
+    """Runner hook: a picture made to choose from joins its entry, whatever happened to the entry meanwhile. Never raises."""
+    try:
+        with fp.ledger_lock(proj):
+            L = fp.Ledger(str(proj)).load()
+            entry = fp.find_ref(L.data, rid)
+            stored = fp.store_path(L, file)
+            sha1, size, _ = fp.facts(file)
+            cid = add(entry, {"path": stored, "sha1": sha1, "bytes": size, "date": fp.now(), "made_with": made, **({"label": label} if label else {})})
+            L.save(f"library {rid} candidate {cid} made: {stored}, seed {made['recipe']['sampler']['seed']}")
+            return f"ledger: library {rid} candidate {cid} registered (draft): {stored}"
+    except (fp.UserError, fp.LedgerError, OSError) as e:
+        return f"ledger: {str(e).splitlines()[0]}; the picture is not registered"
+
+
+def add(entry: dict, row: dict) -> str:
+    rows = entry["candidates"] = entry["candidates"] if isinstance(entry.get("candidates"), list) else []
+    used = [int(m[1]) for x in listed(entry) if (m := re.fullmatch(r"c(\d{1,6})", x["id"]))]
+    seq = entry.get("candidates_seq")
+    entry["candidates_seq"] = n = max([seq if isinstance(seq, int) else 0, *used]) + 1
+    rows.append({"id": f"c{n:02d}", **row})
+    return f"c{n:02d}"
+
+
+def _candidate(fp, entry, cid) -> dict:
+    hit = of_id(entry, cid)
+    if hit is None:
+        raise fp.refusal(f"Library {entry['id']} has no picture {cid} to choose from.")
+    return hit
+
+
+def keep(fp, L, entry, cid) -> str:
+    """Make a candidate the entry's file, in place of the one it has. The others stay to choose from; a file that was no
+    candidate becomes one, so nothing is lost."""
+    rid, c = entry["id"], _candidate(fp, entry, cid)
+    fp.check_unlocked("library", rid, entry)
+    before = None if entry.get("wanted") else entry.get("path")
+    if before == c["path"]:
+        raise fp.refusal(f"Library {rid} is {cid} already.")
+    if before:
+        job = fp.run_used(L).get(("library", rid))
+        if job:
+            raise fp.refusal(f"Library {rid} was used by a run of job {job}, so its picture stays. Ask for another like it.")
+        if all(x["path"] != before for x in listed(entry)):
+            add(entry, {**{k: entry[k] for k in ("path", "sha1", "bytes") if k in entry}, "date": fp.now(), "made_with": entry.get("made_with")})
+        if fp.state_of(entry) != "draft":
+            entry["state"] = "draft"  # what was tested was the other picture
+    f = fp.need_file(L, c["path"])
+    fp.library_file(L, L.data["library"], entry, f)
+    entry.pop("wanted", None)
+    entry.pop("look", None)
+    c.pop("rejected", None)
+    entry["kept"] = cid
+    if isinstance(c.get("made_with"), dict):
+        entry["made_with"] = c["made_with"]
+    else:
+        entry.pop("made_with", None)
+    return f"library {rid} is {cid} now: {entry['path']}" + fill(fp, L, entry, before)
+
+
+def reject(fp, entry, cid, off: bool) -> str:
+    c = _candidate(fp, entry, cid)
+    if off and entry.get("kept") == cid and not entry.get("wanted"):
+        raise fp.refusal(f"Library {entry['id']} is {cid} now. Use another one instead first.")
+    if off:
+        c["rejected"] = True
+    else:
+        c.pop("rejected", None)
+    return f"library {entry['id']} candidate {cid} " + ("rejected; its file stays" if off else "is back")
+
+
+# ----------------------------------------------------------------------------- a new look from a picture that is there
+def new_look(fp, L, of: str, change: str, route: str) -> dict:
+    """A wanted picture that is a change of another one: a cast member's sheet or a library picture. The parent stays as
+    it is, locked or not."""
+    kind, _, name = of.partition(":")
+    change = fp.free_text(change or "", "the change", CHANGE_MAX)
+    if not change:
+        raise fp.refusal("Say what is different in the new picture.")
+    if route not in (fp.looks.ROUTE, *fp.HAND_ROUTES):
+        raise fp.refusal("A new look is made on this PC, or by hand.")
+    if kind == "cast":
+        src = (L.data["bible"].get("cast") or {}).get(name)
+        if src is None:
+            raise fp.refusal(f"There is no cast member {name} in this world.")
+        path, called, cast, places, tags = src.get("sheet"), name, [name], [], ["sheet"]
+    elif kind == "library":
+        src = fp.find_ref(L.data, name)
+        if src.get("kind") != "image" or src.get("wanted"):
+            raise fp.refusal(f"Library {name} is not a picture that is there.")
+        path, called = src.get("path"), src.get("about") or f"library {name}"
+        cast, places, tags = (list(src.get(k) or []) for k in ("cast", "locations", "tags"))
+    else:
+        raise fp.refusal("A new look starts from a cast member's sheet or a library picture.")
+    if not fp.picture_there(L, path):
+        raise fp.refusal(f"There is no picture of {called} to start from.")
+    if fp.ref_kind(fp.abs_path(L, path)) != "image":
+        raise fp.refusal(f"The sheet of {called} is not a picture.")
+    said = change if change[-1] in ".!?" else change + "."
+    prompt = f"{said} {KEEP_REST}"
+    if route in fp.HAND_ROUTES:
+        prompt = f"The first attached picture is the one to change. {prompt}"
+    rid, n = fp.next_id(L.data["library"], "r", L.data, "library_seq")
+    entry = {"id": rid, "kind": "image", "wanted": True, "tags": tags, "about": f"{called}: {change}"[:fp.ABOUT_MAX],
+             "cast": cast, "locations": places, "scenes": [], "state": "draft", "date": fp.now(), "route": route,
+             "prompt": prompt, "parent": {"of": of, "path": path, "change": change},
+             **{k: src[k] for k in fp.real_designs.FIELDS if src.get(k)}}
+    L.data["library"].append(entry)
+    L.data["library_seq"] = n
+    return entry
+
+
+# ----------------------------------------------------------------------------- what a page shows
+def view(fp, L, entry, file_of) -> dict:
+    """What the desk shows of all this for one library entry; file_of(path): a file as the desk hands it over."""
+    data, out = L.data, {"fills": entry.get("fills") if fills(entry) else None, "parent": parent(entry)}
+    if parent(entry):
+        out["parent"] = {**{k: parent(entry).get(k) for k in ("of", "change")}, "file": file_of(parent(entry)["path"])}
+    rows = []
+    for c in listed(entry):
+        made = c["made_with"] if isinstance(c.get("made_with"), dict) else {}
+        recipe = fp.looks.as_dict(made.get("recipe"))
+        start = fp.looks.as_dict(made.get("start"))
+        rows.append({"id": c["id"], "file": file_of(c["path"]), "label": c.get("label") if isinstance(c.get("label"), str) else None,
+                     "from": start.get("of"), "rejected": c.get("rejected") is True, "like": bool(recipe),
+                     "seed": fp.looks.as_dict(recipe.get("sampler")).get("seed"),
+                     "kept": not entry.get("wanted") and entry.get("kept") == c["id"]})
+    out["candidates"] = rows
+    if entry.get("wanted") and entry.get("kind") == "image":
+        if edits(fp, entry):
+            look = look_for(fp, L, entry)
+            out.update(write=None, look_now={**{k: look[k] for k in ("id", "title", "source", "of")},
+                                             "settings": fp.looks.facts(look["recipe"]), "negative": ""})
+        what = fills(entry)
+        one = (data["bible"].get(BOOKS[what[0]][0]) or {}).get(what[1]) if what else None
+        out["taken"] = bool(what) and fp.picture_there(L, (one or {}).get(BOOKS[what[0]][1]))
+        if not fp.krea_prompt.words_of(entry).strip():
+            out["own_words"] = fp.krea_prompt.join(words(fp, data, entry)) or None
+    return out
+
+
+def make_view(fp, L, kind: str, name: str, one: dict) -> dict | None:
+    """For a cast member or place without its picture: the entry that stands for it, or the prompt the press would write
+    (None: nothing is written about it yet) and whether it goes by hand. None when it has its picture."""
+    if fp.picture_there(L, one.get(BOOKS[kind][1])):
+        return None
+    at = wanted_for(L.data, kind, name)
+    if at:
+        return {"entry": at["id"], "prompt": fp.krea_prompt.words_of(at), "by_hand": at.get("route") in fp.HAND_ROUTES}
+    if not said_of(fp, L.data, kind, name):
+        return {"entry": None, "prompt": None, "by_hand": bool(fp.real_designs.source(one))}
+    new = entry_for(fp, L.data, kind, name)
+    return {"entry": None, "prompt": new["prompt"], "by_hand": new["route"] in fp.HAND_ROUTES}
+
+
+# ----------------------------------------------------------------------------- the command
+OPS = ("want", "make", "new", "keep", "reject", "restore")
+DIRECTORS = ("keep", "reject", "restore")  # a choice between pictures is the director's
+
+
+def command(fp, a) -> int:
+    """fp picture <project> want cast:Ada|location:Hall | make rNNN | new cast:Ada|library:rNNN --change T --route R |
+    keep|reject|restore rNNN cNN."""
+    L = fp.Ledger(a.project).load()
+    lib = L.data.setdefault("library", [])
+    if a.op not in ("keep", "reject", "restore") and a.value is not None:
+        raise fp.UserError(f"unexpected argument '{a.value}'")
+    if a.op != "new" and a.change is not None:
+        raise fp.refusal("A change is what a new look says.", f"fp picture {L.cli} new cast:NAME --change T --route R")
+    if a.route is not None and a.route not in fp.LIB_ROUTES:
+        raise fp.refusal(f"The route '{a.route}' is not one of: {', '.join(fp.LIB_ROUTES)}.")
+    if a.op == "want":
+        kind, _, name = a.target.partition(":")
+        if kind not in BOOKS or not name:
+            raise fp.refusal("Name the cast member or place whose picture is wanted.", "cast:NAME or location:NAME")
+        book, key = BOOKS[kind]
+        one = (L.data["bible"].get(book) or {}).get(name)
+        if one is None:
+            raise fp.refusal(f"There is no {'cast member' if kind == 'cast' else 'place'} {name} in this world.")
+        if fp.picture_there(L, (one or {}).get(key)):
+            raise fp.refusal(f"The {key} of {name} is there already: {one[key]}.")
+        fp.check_unlocked(kind, name, one, [key])
+        at = wanted_for(L.data, kind, name)
+        if at:
+            print(f"library {at['id']} is wanted for it already: {fp.ref_cell(at)}")
+            return 0
+        if not said_of(fp, L.data, kind, name):
+            raise fp.refusal(f"Nothing is written about {name} yet. Say what a camera sees of "
+                             f"{'them' if kind == 'cast' else 'it'}, then make the picture.")
+        rid, n = fp.next_id(lib, "r", L.data, "library_seq")
+        entry = entry_for(fp, L.data, kind, name, rid)
+        if a.route:
+            entry["route"] = a.route
+        lib.append(entry)
+        L.data["library_seq"] = n
+        L.save(f"library {rid} wanted: {name}'s {key}, route {entry['route']}")
+        print(f"library {rid} wanted: {fp.ref_cell(entry)}")
+        return 0
+    if a.op == "new":
+        entry = new_look(fp, L, a.target, a.change, a.route or fp.looks.ROUTE)
+        L.save(f"library {entry['id']} wanted: a new look from {a.target}")
+        print(f"library {entry['id']} wanted: {fp.ref_cell(entry)}")
+        return 0
+    entry = fp.find_ref(L.data, a.target)
+    if a.op == "make":
+        rid = entry["id"]
+        if entry.get("kind") != "image" or not entry.get("wanted"):
+            raise fp.refusal(f"Library {rid} is not a wanted picture.")
+        fp.check_unlocked("library", rid, entry)
+        done = []
+        route = a.route or entry.get("route") or fp.looks.ROUTE
+        if route != entry.get("route"):
+            entry["route"] = route
+            done.append(f"route {route}")
+        if write(fp, L.data, entry):
+            done.append("its prompt, from its own words")
+        elif not fp.krea_prompt.words_of(entry).strip():
+            raise fp.refusal(f"Nothing is written about {rid} yet. Say what it shows, then make it.")
+        if done:
+            L.save(f"library {rid} set: {', '.join(done)}")
+        print(f"library {rid} is ready to be made" + (f"; set: {', '.join(done)}" if done else ""))
+        return 0
+    if not a.value:
+        raise fp.refusal("Name the picture, cNN.", f"fp picture {L.cli} {a.op} {entry['id']} c01")
+    said = keep(fp, L, entry, a.value) if a.op == "keep" else reject(fp, entry, a.value, a.op == "reject")
+    L.save(said)
+    print(said)
+    return 0

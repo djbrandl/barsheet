@@ -4,11 +4,18 @@
     python scripts/film_production/still_run.py <project folder> <rNNN> --go         # makes it
     add --seed N (default: a new one), --comfy URL (env COMFY_URL, default http://localhost:8000), --rev SHA1 (refuse when the
     ledger is not the one with this mark: the desk's quote was read from it), --stop-file FILE (end the run when FILE appears)
+    --n N       pictures to choose from, one after another on seeds that count up, kept with the entry (fp picture keep)
+    --like cNN  the same, each starting from that picture of the entry and repainting part of it
 
 Reads the wanted library entry: its words are the prompt, its look is what looks.resolve gives. The graph and the check of
 what ComfyUI offers are render_recipes.py's, so a picture made here is made like the recipes' own renders. One entry, one
 picture: it lands in the project's refs/ folder and fills the entry (fp.record_still), with the whole recipe as sent, the
-seed, the look and where it came from. No reference picture is sent: the graph takes words only.
+seed, the look and where it came from. Pictures to choose from land in refs/candidates/ and join the entry
+(pictures.record). The graph takes words only, except for an entry with a parent picture (a new look): that one is sent
+through the workspace's identity edit (krea_edit.py), read by its path.
+
+Between two pictures ComfyUI is asked again. A job there, or one its canvas ran meanwhile, ends the run with what is made:
+the next picture would have replaced those results.
 
 --go refuses inside a desk panel turn (FILM_DESK_PANEL set at all), when the entry cannot be made (no words, another route,
 locked, already filled, a look that is not whole, a file that is not on this PC), when ComfyUI cannot be reached, its queue
@@ -24,6 +31,7 @@ Exit codes: 0 done; 1 bad input; 2 ledger missing or corrupt; 3 refused (nothing
 from __future__ import annotations
 
 import argparse
+import copy
 import http.client
 import json
 import os
@@ -34,11 +42,12 @@ import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import fp  # noqa: E402
+from film_production import fp, krea_edit  # noqa: E402
+from film_production.desk import comfy_canvas  # noqa: E402
 from film_production.h3_run import (DEFAULT_COMFY, EXIT_FAILED, EXIT_INPUT, EXIT_LEDGER, EXIT_OK, EXIT_REFUSED,  # noqa: E402
                                     EXIT_UNREGISTERED, comfy_state, state_line)
 
-looks = fp.looks
+looks, pictures = fp.looks, fp.pictures
 PANEL_REFUSAL = "refused: a picture cannot be made from the desk's Claude panel. The director starts it."
 SEED_MAX = 2 ** 32 - 1
 EXIT_STOPPED = 6
@@ -46,6 +55,8 @@ POLL_S = 1.0
 CLOSED_S = 10  # nothing has taken a connection for this long: ComfyUI is closed (a busy one takes it and answers late)
 LOST_POLLS = 3  # it answers and has the job neither in its queue nor in its history
 STOP_WAIT_S = 60  # how long a stopped job may take to leave: it ends at its next step
+REPAINT = 0.6  # the share of a picture that one like it repaints
+CANVAS_TRIES = 3  # looks at what ComfyUI holds before a run goes on to its next picture
 
 
 def one_line(text) -> str:
@@ -65,7 +76,8 @@ def blockers(L, entry: dict, recipe: dict) -> list[str]:
         out.append(f"Library {rid} is not on the Krea 2 route. Set its route first.")
     if not (entry.get("prompt") or "").strip():
         out.append(f"Library {rid} has no prompt yet. Write one first.")
-    out += looks.problems(recipe)
+    unread = pictures.blocked(fp, L, entry)
+    out += unread or looks.problems(recipe)
     if not (fp.COMFY_HOME / "models").is_dir():
         return [*out, f"The ComfyUI workspace was not found (comfy_home in {fp.LOCAL_CONFIG} names it)."]
     return out + looks.missing_files(recipe, fp.COMFY_HOME)
@@ -78,9 +90,9 @@ def file_mark(L) -> str | None:
         return None
 
 
-def picture_path(L, rid: str, seed: int) -> Path:
+def picture_path(L, rid: str, seed: int, folder: Path | None = None) -> Path:
     """refs/<rid>_<seed>.png, or the next free name: never one that is there."""
-    base, k = L.dir / "refs" / f"{rid}_{seed}", 1
+    base, k = (folder or L.dir / "refs") / f"{rid}_{seed}", 1
     out = base.with_name(base.name + ".png")
     while out.exists():
         k += 1
@@ -166,8 +178,25 @@ def follow(c, pid: str, stop: Path | None) -> tuple[dict | None, str | None, str
         time.sleep(POLL_S)
 
 
-def render(url: str, recipe: dict, stem: str, dest: Path, stop: Path | None = None) -> tuple[str | None, str | None]:
-    """(None, None) with the picture at dest; else (refused | failed | stopped, why)."""
+def yields(url: str, ours: str | None) -> str | None:
+    """Why a run does not go on to its next picture: ComfyUI has other work, or its canvas ran a job after `ours`, whose
+    results the next picture would replace."""
+    for i in range(CANVAS_TRIES):
+        c = comfy_canvas.read(url)
+        if c["running"] or c["pending"]:
+            return "ComfyUI got other work, so it stopped there"
+        if c["holds"] is False or (c["holds"] and c["id"] == ours):
+            return None
+        if c["holds"]:
+            return "a job ran from ComfyUI's canvas, so it stopped there and left those results"
+        time.sleep(POLL_S if i < CANVAS_TRIES - 1 else 0)
+    return "what ComfyUI holds could not be read, so it stopped there"
+
+
+def render(url: str, recipe: dict, stem: str, dest: Path, stop: Path | None = None, edit: dict | None = None,
+           start: dict | None = None, sent: list | None = None) -> tuple[str | None, str | None]:
+    """(None, None) with the picture at dest; else (refused | failed | stopped, why). edit, start: krea_edit's; the id
+    ComfyUI gave the job goes to `sent`."""
     try:
         from film_production import render_recipes as rr
     except (ImportError, OSError) as e:
@@ -177,21 +206,31 @@ def render(url: str, recipe: dict, stem: str, dest: Path, stop: Path | None = No
     shift_node = recipe["model"].get("shift_node") or looks.SHIFT_NODE
     loras = looks.loras_on(recipe)
     try:
-        rr.check(rr.Specs(c), recipe, shift_node, loras)
+        specs = rr.Specs(c)
+        rr.check(specs, recipe, shift_node, loras)
+        for name in krea_edit.needs(edit, start):
+            specs.node(name)
     except rr.NotOffered as e:
         print(f"ComfyUI's own names: {e}")
+        if any(row[0] in krea_edit.needs(edit, start) for row in e.rows):
+            return "refused", ("ComfyUI lacks a part that starting from a picture needs; the run log names it. "
+                               + ("Making it by hand works without it" if edit else "Make more from the words instead"))
         return "refused", not_offered(e.rows)
     except (OSError, ValueError, LookupError, TypeError) as e:
         print(f"ComfyUI's node list did not read: {type(e).__name__} {one_line(e)}")
         return "refused", "ComfyUI did not say what it offers"
     try:
         nodes, save = rr.build_graph(recipe, stem, shift_node, loras)
+        krea_edit.reshape(nodes, edit, start)
         if stop and stop.exists():
             return "stopped", "The run was stopped before anything was sent"
         why = not_free(url, comfy_state(url))  # again: the checks above took a while
         if why:
             return "refused", why
-        entry, state, why = follow(c, c.queue(nodes), stop)
+        pid = c.queue(nodes)
+        if sent is not None:
+            sent.append(pid)
+        entry, state, why = follow(c, pid, stop)
         if entry is None:
             return state, why
         said = entry.get("status") if isinstance(entry.get("status"), dict) else {}
@@ -219,6 +258,32 @@ def not_free(url: str, st: dict) -> str | None:
     return None
 
 
+def base_of(L, entry: dict, like: str | None) -> tuple[dict, str, dict | None, dict | None]:
+    """(the look, the prompt, edit, start) of an entry's picture; like: one of its candidates to start from, whose own words,
+    look and settings it takes."""
+    look, prompt = pictures.look_for(fp, L, entry), fp.krea_prompt.words_of(entry).strip()
+    edit = {"of": pictures.parent(entry).get("of"), "path": pictures.parent(entry)["path"]} if pictures.edits(fp, entry) else None
+    if not like:
+        return look, prompt, edit, None
+    c = pictures.of_id(entry, like)
+    if c is None:
+        raise fp.refusal(f"Library {entry['id']} has no picture {like}.")
+    made = looks.made_with(c)
+    if not made:
+        raise fp.refusal(f"How {like} was made is not on record, so none like it can be made.")
+    recipe, was = looks.look_of(made["recipe"]), looks.as_dict(made.get("start"))
+    steps = was.get("steps") or looks.as_dict(recipe.get("sampler")).get("steps") or 1
+    start = {"of": like, "path": c["path"], "denoise": REPAINT, "steps": steps}
+    recipe["sampler"] = {**recipe["sampler"], "steps": min(100, round(steps / REPAINT)), "denoise": REPAINT}
+    edit = looks.as_dict(made.get("edit")) or None
+    return {**{k: looks.as_dict(made.get("look")).get(k) for k in ("id", "title", "source", "of")}, "recipe": recipe}, \
+        str(made.get("prompt") or prompt), edit, start
+
+
+def gone_picture(L, x: dict | None) -> list[str]:
+    return [f"The picture it starts from, {x['path']}, is not there any more."] if x and not fp.abs_path(L, x["path"]).is_file() else []
+
+
 def run(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="still_run.py", description="Make one wanted picture on the local ComfyUI.",
                                  allow_abbrev=False)  # --g must never mean --go
@@ -226,6 +291,8 @@ def run(argv=None) -> int:
     ap.add_argument("entry", help="the wanted library entry, rNNN")
     ap.add_argument("--go", action="store_true", help="make it (the director's go); without it, a dry run")
     ap.add_argument("--seed", type=int, help="the seed (default: a new one)")
+    ap.add_argument("--n", type=int, help=f"make this many to choose from, at most {pictures.MOST}")
+    ap.add_argument("--like", help="make them from this picture of the entry, cNN")
     ap.add_argument("--rev", help="the ledger's sha1 when this was quoted; refuse when it is another one now")
     ap.add_argument("--stop-file", type=Path, help="end the run, and its job in ComfyUI, when this file appears")
     ap.add_argument("--comfy", default=os.environ.get("COMFY_URL") or DEFAULT_COMFY)
@@ -236,6 +303,9 @@ def run(argv=None) -> int:
     seed = secrets.randbelow(SEED_MAX + 1) if a.seed is None else a.seed
     if not 0 <= seed <= SEED_MAX:
         raise fp.UserError(f"the seed is a whole number from 0 to {SEED_MAX}")
+    if a.n is not None and not 1 <= a.n <= pictures.MOST:
+        raise fp.refusal(f"One press makes 1 to {pictures.MOST} pictures.")
+    choose, n = a.n is not None or a.like is not None, a.n or (pictures.MANY if a.like else 1)
     L = fp.Ledger(a.project)
     marks = {file_mark(L)}  # before and after the reading: what is read is what has the mark
     L.load()
@@ -244,10 +314,12 @@ def run(argv=None) -> int:
         print("refused: The project changed since this was prepared: prepare the picture again.")
         return EXIT_REFUSED
     entry = fp.find_ref(L.data, a.entry)
-    rid, look = entry["id"], looks.resolve(L.data, entry)
-    prompt = (entry.get("prompt") or "").strip()
+    rid = entry["id"]
+    look, prompt, edit, start = base_of(L, entry, a.like)
     recipe = looks.sent(look["recipe"], prompt, seed)
-    blocked = blockers(L, entry, recipe)
+    if start:
+        recipe["sampler"]["denoise"] = start["denoise"]
+    blocked = blockers(L, entry, recipe) + gone_picture(L, start)
     out = picture_path(L, rid, seed)
     st = comfy_state(a.comfy)
     print(f"picture {rid} of {one_line(L.data.get('project'))}: {one_line(entry.get('about'))}")
@@ -255,9 +327,12 @@ def run(argv=None) -> int:
     print("facts: " + json.dumps({"id": rid, "about": entry.get("about"), "seed": seed,
                                   "prompt": recipe["prompts"]["positive"], "negative": recipe["prompts"]["negative"],
                                   "look": {k: look[k] for k in ("id", "title", "source", "of")},
-                                  "settings": looks.facts(recipe), "check": fp.krea_check(L.data, entry)}))
+                                  "settings": looks.facts(recipe), "check": [] if edit else fp.krea_check(L.data, entry),
+                                  "n": n, "choose": choose, "edit": edit, "start": start}))
     print(state_line(a.comfy, st))
-    print(f"writes: {fp.posix(out)}, which fills library {rid}; ComfyUI keeps its own copy in its output folder")
+    print(f"writes: {n} picture{'s' if n > 1 else ''} to choose from in {fp.posix(L.dir / pictures.FOLDER)}, kept with library "
+          f"{rid}; ComfyUI keeps its own copies in its output folder" if choose else
+          f"writes: {fp.posix(out)}, which fills library {rid}; ComfyUI keeps its own copy in its output folder")
     for b in blocked:
         print(f"  blocked: {one_line(b)}")
     if not a.go:
@@ -271,36 +346,85 @@ def run(argv=None) -> int:
         print(f"refused: {why}.")
         return EXIT_REFUSED
 
-    out.parent.mkdir(exist_ok=True)
-    part = out.with_name(f".{out.stem}.{os.getpid()}.part.png")
-    sys.stdout.flush()
-    t0 = time.monotonic()
-    try:
-        state, why = render(a.comfy, recipe, f"{L.dir.name}_{rid}", part, a.stop_file)
+    if not choose:
+        try:
+            state, why, line = one(L, a, entry, recipe, look, prompt, edit, start, None, [])
+        finally:
+            if a.stop_file:
+                a.stop_file.unlink(missing_ok=True)
         if state:
             print(f"{state}: {why}.")
             return {"refused": EXIT_REFUSED, "stopped": EXIT_STOPPED}.get(state, EXIT_FAILED)
+        return EXIT_OK if "registered (draft)" in line else EXIT_UNREGISTERED
+    made, sent, state, why, lost = 0, [], None, None, False
+    try:
+        for i in range(n):
+            if i:
+                stopped = a.stop_file and a.stop_file.exists()
+                state, why = ("stopped", "The run was stopped") if stopped else (None, yields(a.comfy, sent[-1]))
+                if why:
+                    break
+            seed_i = (seed + i) % (SEED_MAX + 1)
+            recipe["sampler"]["seed"] = seed_i
+            state, why, line = one(L, a, entry, copy.deepcopy(recipe), look, prompt, edit, start, seed_i, sent)
+            if state:
+                break
+            if "registered (draft)" not in line:
+                lost, why = True, f"one more is in {pictures.FOLDER}, but the library did not take it"
+                break
+            made += 1
+    finally:
+        if a.stop_file:
+            a.stop_file.unlink(missing_ok=True)
+    of = f"{made} of {n} pictures" if n > 1 else f"{made or 'no'} picture"
+    print(f"end: {of} to choose from {'are' if n > 1 else 'is'} made for library {rid}" + (f"; {why}" if why else ""))
+    if state:
+        print(f"{state}: {why}.")
+    if state == "stopped":
+        return EXIT_STOPPED
+    if made:
+        return EXIT_UNREGISTERED if lost else EXIT_OK  # what is there is there: the end line says what stopped the rest
+    return EXIT_UNREGISTERED if lost else EXIT_REFUSED if state == "refused" else EXIT_FAILED
+
+
+def one(L, a, entry: dict, recipe: dict, look: dict, prompt: str, edit: dict | None, start: dict | None, choose: int | None,
+        sent: list) -> tuple[str | None, str | None, str]:
+    """Make one picture and register it: (None, None, the ledger's line), else (refused | failed | stopped, why, "").
+    choose: the seed of a picture to choose from; None: this one fills the entry."""
+    rid, seed = entry["id"], recipe["sampler"]["seed"]
+    folder = L.dir / (pictures.FOLDER if choose is not None else "refs")
+    folder.mkdir(parents=True, exist_ok=True)
+    part = folder / f".{rid}_{seed}.{os.getpid()}.part.png"
+    sys.stdout.flush()
+    t0 = time.monotonic()
+
+    def whole(x: dict | None) -> dict | None:
+        return x and {**x, "path": str(fp.abs_path(L, x["path"]).resolve())}
+    try:
+        state, why = render(a.comfy, recipe, f"{L.dir.name}_{rid}", part, a.stop_file, whole(edit), whole(start), sent)
+        if state:
+            return state, why, ""
         try:
             graph = has_graph(part)
         except OSError:
-            print("failed: what ComfyUI handed over is not a picture that reads.")
-            return EXIT_FAILED
-        out = picture_path(L, rid, seed)
+            return "failed", "what ComfyUI handed over is not a picture that reads", ""
+        out = picture_path(L, rid, seed, folder)
         os.replace(part, out)
     finally:
         part.unlink(missing_ok=True)
-        if a.stop_file:
-            a.stop_file.unlink(missing_ok=True)
     if not graph:
         print("the picture holds no graph (ComfyUI runs with its metadata switched off), so ComfyUI cannot open it as a "
               "workflow; what made it is in the project")
+    seconds = round(time.monotonic() - t0, 1)
     made = {"by": "still_run", "date": fp.now(), "route": looks.ROUTE, "recipe": recipe, "prompt": prompt,
-            "look": {k: look[k] for k in ("id", "title", "source", "of")}, "references": [], "graph": graph,
-            "seconds": round(time.monotonic() - t0, 1)}
-    line = fp.record_still(L.dir, rid, out, made)
+            "look": {k: look[k] for k in ("id", "title", "source", "of")},
+            "references": [x["path"] for x in (edit, start) if x], "graph": graph, "seconds": seconds,
+            **({"edit": edit} if edit else {}), **({"start": start} if start else {})}
+    line = pictures.record(fp, L.dir, rid, out, made) if choose is not None else fp.record_still(L.dir, rid, out, made)
     print(f"picture: {fp.posix(out)}")
-    print(line)
-    return EXIT_OK if "registered (draft)" in line else EXIT_UNREGISTERED
+    print(f"took: {seconds} s")
+    print(line, flush=True)
+    return None, None, line
 
 
 def main(argv=None) -> int:

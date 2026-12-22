@@ -1971,6 +1971,7 @@ krea_prompt = sibling("krea_prompt")
 real_designs = sibling("real_designs")
 forks = sibling("forks")
 continuity = sibling("continuity")
+pictures = sibling("pictures")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -5268,6 +5269,8 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
         if f and f.is_file() and all(f != g for _, g, _ in out):
             out.append((what, f, at))
 
+    if pictures.parent(entry):  # the picture a new look starts from: its prompt says it is the first
+        put("the picture to change", pictures.parent(entry)["path"], -1)
     for kind, key, what in (("cast", "cast", "sheet"), ("locations", "locations", "plate")):
         for name in entry.get(key) or []:
             one, at = (bible.get(kind) or {}).get(name) or {}, words.find(str(name).lower())
@@ -5418,12 +5421,13 @@ def want_after(L: Ledger, a, src: dict) -> dict:
     if a.op == "another":
         entry.update({"about": src.get("about") or f"another like {src['id']}", "prompt": made.get("prompt") or src.get("prompt"),
                       **{k: list(src.get(k) or []) for k in ("cast", "locations", "scenes")},
-                      **{k: copy.deepcopy(src[k]) for k in real_designs.FIELDS if src.get(k)}})
+                      **{k: copy.deepcopy(src[k]) for k in (*real_designs.FIELDS, "parent") if src.get(k)}})
         if entry["prompt"] and krea_prompt.fields_of({**src, "prompt": entry["prompt"]})[1]:
             entry["prompt_fields"] = dict(src["prompt_fields"])
     else:
-        if not made:
-            raise refusal(f"The look of library {src['id']} was not recorded, so it cannot be used for another subject.")
+        if not made or made.get("edit"):
+            raise refusal(f"Library {src['id']} was made from another picture, so it has no look of its own." if made else
+                          f"The look of library {src['id']} was not recorded, so it cannot be used for another subject.")
         if not free_text(a.about or "", "the description", ABOUT_MAX):
             raise refusal("Say what the new picture shows.", "--about T")
     ref_fields(L, a, entry)
@@ -5446,7 +5450,8 @@ def record_still(proj: Path, rid: str, file: Path, made: dict) -> str:
             entry.pop("wanted")
             entry.pop("look", None)  # chosen for the making; made_with says which it was
             entry["made_with"] = made
-            L.save(f"library {rid} filled by a local render: {stored}, seed {made['recipe']['sampler']['seed']}")
+            also = pictures.fill(sys.modules[__name__], L, entry)
+            L.save(f"library {rid} filled by a local render: {stored}, seed {made['recipe']['sampler']['seed']}{also}")
             return f"ledger: library {rid} registered (draft): {stored}"
     except (UserError, LedgerError, OSError) as e:
         return f"ledger: {str(e).splitlines()[0]}; the picture is not registered"
@@ -5549,8 +5554,9 @@ def cmd_ref(a):
             entry["made_with"] = {"by": "hand", "date": now(), "route": used.get("route"), "prompt": used["prompt"],
                                   "references": [x["path"] for x in used["references"]], "prepared": used.get("date")}
         changed = ref_fields(L, a, entry)
-        L.save(f"library {entry['id']} filled: {entry['kind']} {stored}" + (f"; {', '.join(changed)}" if changed else ""))
-        print(f"library {entry['id']} filled: {ref_cell(entry)}")
+        also = pictures.fill(sys.modules[__name__], L, entry)
+        L.save(f"library {entry['id']} filled: {entry['kind']} {stored}" + (f"; {', '.join(changed)}" if changed else "") + also)
+        print(f"library {entry['id']} filled: {ref_cell(entry)}{also}")
         return 0
     if a.op in ("check", "prepare") and any(getattr(a, k) is not None for k in REF_FIELD_FLAGS):
         raise refusal(f"To {a.op} a picture takes only its id; change its fields first.", f"fp ref {L.cli} set {entry['id']} ...")
@@ -5939,6 +5945,8 @@ def cmd_look(a):
             made = looks.made_with(src)
             if not made:
                 raise refusal(f"The look of library {src['id']} was not recorded, so no look can be saved from it.")
+            if made.get("edit"):
+                raise refusal(f"Library {src['id']} was made from another picture, so it has no look of its own to save.")
             try:
                 recipe, notes = looks.from_recipe(made["recipe"])
             except ValueError as e:
@@ -7322,6 +7330,14 @@ def build_parser() -> Parser:
     real_flags(s)
     s.add_argument("--tag", help="list: only entries with this tag")
 
+    s = sub("picture", lambda a: pictures.command(sys.modules[__name__], a))
+    s.add_argument("op", choices=pictures.OPS)
+    s.add_argument("target", help="want: cast:NAME | location:NAME; make: the wanted entry rNNN; new: cast:NAME | library:rNNN; "
+                                  "keep, reject, restore: the library entry rNNN")
+    s.add_argument("value", nargs="?", help="keep, reject, restore: the picture made to choose from, cNN")
+    s.add_argument("--change", help="new: what is different in the new picture")
+    s.add_argument("--route", help="want, make, new: how it is made: " + " | ".join(LIB_ROUTES))
+
     s = sub("learn", cmd_learn)
     s.add_argument("op", choices=["add", "set", "list"])
     s.add_argument("target", nargs="?", help="set: the learning id LNNN")
@@ -7574,6 +7590,8 @@ def panel_refusal(a) -> str | None:
         return f"removing the variant {a.fid}"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
         return f"recording gate {a.name} as {a.state}"
+    if a.cmd == "picture" and a.op in pictures.DIRECTORS:
+        return f"choosing between the pictures made for library {a.target}"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:
         return f"marking learning {a.target} {a.state}"
     if a.cmd == "flag" and a.op == "set" and a.state in ("addressed", "ignored"):
