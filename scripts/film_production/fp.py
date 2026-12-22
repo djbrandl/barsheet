@@ -2545,13 +2545,16 @@ def _remove_scene(L: Ledger, sc: dict):
     held += [f"{len(sc[k])} {k}" for k in ("shots", "jobs") if sc[k]]
     held += ["sound"] if sc.get("audio") else []
     held += [f"{len(sc['lines'])} spoken line(s)"] if sc.get("lines") else []
-    flagged = [x["id"] for x in L.data.get("flags") or [] if item_scene(x.get("item")) == sc["id"]]
+    flags = [x for x in L.data.get("flags") or [] if item_scene(x.get("item")) == sc["id"]]
+    flagged = [x["id"] for x in flags if not x.get("report")]  # a review's facts hold nothing back: its report keeps them
     held += [f"flag(s) {', '.join(flagged)}"] if flagged else []
     users = [f"library {x['id']}" for x in library_of(L.data) if sc["id"] in (x.get("scenes") or [])]
     if held or users:
         raise refusal(f"Scene {sc['id']} holds {', '.join(held + users)}; only an empty scene is removed (retire its "
                       f"versions instead).", f"fp art {L.cli} {sc['id']} KIND retire vN --note ...")
     L.data["scenes"] = [x for x in L.data["scenes"] if x is not sc]
+    if flags:
+        L.data["flags"] = [x for x in L.data["flags"] if x not in flags]
     L.save(f"scene {sc['id']} removed")
     print(f"scene {sc['id']} removed")
     return 0
@@ -5524,11 +5527,14 @@ def cmd_film(a):
             raise refusal(f"Film {film['id']} still has {' and '.join(words.get(k, k) for k in kept)} with versions; "
                           f"removing the film would drop them. Retire them first.",
                           " | ".join(f"fp art {L.cli} film:{film['id']} {k} retire vN --note \"...\"" for k in kept))
-        flagged = [x["id"] for x in data.get("flags") or [] if x.get("item") == FILM_SCOPE + film["id"]
-                   and x.get("state") not in ("addressed", "ignored")]
+        flags = [x for x in data.get("flags") or [] if x.get("item") == FILM_SCOPE + film["id"]
+                 and x.get("state") not in ("addressed", "ignored")]
+        flagged = [x["id"] for x in flags if not x.get("report") or x["state"] == "task"]
         if flagged:
             raise refusal(f"Film {film['id']} still has open flag(s) {', '.join(flagged)}. Close them first.",
                           f"fp flag {L.cli} set {flagged[0]} --state addressed|ignored")
+        for x in flags:  # what a review lists waits on nobody
+            x.update(state="addressed", note="the film was removed")
         data["films"] = [f for f in films if f is not film]
         L.save(f"film {film['id']} removed: {film.get('title')}")
         print(f"film {film['id']} removed")

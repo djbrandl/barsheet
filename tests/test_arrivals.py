@@ -3,6 +3,7 @@ by itself, once: E36. Stand-ins only: nothing is sent anywhere."""
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from test_film_desk_runs import TOOLS, until, runs, rw, touch  # noqa: F401
 from film_production import fp
 from test_find import NODE, page_code
 
+NOTHING = {"waiting": [], "going": None, "left": [], "sent": []}
 ANA = "FILE CHECK: ana_sheet.png: 1280x720\nFILE CHECK: hall.png: 1280x720\n"
 
 
@@ -62,17 +64,19 @@ def test_off_by_default_and_only_the_director_turns_it_on(w, capsys):
 def test_what_the_director_adds_goes_once_and_what_was_there_or_claude_adds_does_not(w):
     old = w.take()
     w.on()
-    assert w.look()["films"] == {"f01": {"waiting": [], "going": None, "left": []}}
+    assert w.look()["films"] == {"f01": NOTHING}
     new, _ = w.take(), w.take(by="claude")
     st = w.look(3)
     assert w.items() == [new] and len(w.sent()) == 1 and old not in w.items()
+    [gone] = st["films"]["f01"].pop("sent")
+    assert gone["key"] == new and gone["said"] is None and re.fullmatch(r"\d+ files?, [\d.]+ MB", gone["what"]) and gone["at"].startswith("20")
     assert st == {"films": {"f01": {"waiting": [], "going": None, "left": []}}, "stopped": None, "held": None, "tool": True}
     w.on()  # pressed again: nothing starts over
     w.look(2)
     assert len(w.sent()) == 1
     w.do("film", "set", "f01", "--review-arrivals", "off")
     w.take()
-    assert w.look() is None and len(w.sent()) == 1
+    assert w.look()["films"] == {"f01": {**NOTHING, "sent": [gone]}} and len(w.sent()) == 1  # off, and what went stays told
     w.on()  # what came while it was off was not asked for
     assert w.look()["films"]["f01"]["waiting"] == [] and len(w.sent()) == 1
 
@@ -110,7 +114,7 @@ def test_a_scene_moved_into_the_film_brings_nothing_that_was_in_it(w):
     w.do("film", "set", "f02", "--review-arrivals", "on")
     w.take()
     w.do("scene", "set", "s01", "--film", "f02")
-    assert w.look()["films"] == {"f02": {"waiting": [], "going": None, "left": []}}
+    assert w.look()["films"] == {"f02": NOTHING}
     new = w.take()
     w.look(2)
     assert w.items() == [new]
@@ -158,6 +162,42 @@ def test_a_stop_waits_for_go_on_and_then_sends_what_was_not_read(w, monkeypatch,
     assert w.items() == [one, two] and len(w.sent()) == 3
 
 
+def test_what_was_sent_is_kept_with_what_came_of_it_and_a_refused_one_was_not_sent(w, monkeypatch):
+    w.on()
+    one = w.take()
+    w.look(2)
+    [r] = w.data()["reports"]
+    head = (w.p / r["path"]).read_text(encoding="utf-8")
+    assert "- sent by: the review on arrival of film f01, not a press\n" in head
+    monkeypatch.setenv("STUB_MODE", "error")
+    two = w.take()
+    st = w.look(2)["films"]["f01"]
+    assert [(x["key"], x["said"]) for x in st["sent"]] == [(two, runs.REVIEW_END["failed"]), (one, None)]
+    rec = json.loads((w.p / "takes/runs/arrivals.json").read_text(encoding="utf-8"))
+    assert [x["film"] for x in rec["sent"]] == ["f01", "f01"]
+    # a run that ended before the tool was started handed nothing over
+    monkeypatch.setenv("STUB_FFMPEG_FAIL", "proxy")
+    monkeypatch.setattr(runs.arrival_runs.Arrivals, "_handed", staticmethod(lambda pdir, g: None))
+    w.take()
+    assert len(w.look(2)["films"]["f01"]["sent"]) == 2
+
+
+@pytest.mark.parametrize("log, what", [("x\nhanded to Gemini's tool: 2 files, 1.4 MB\nreport: r\n", "2 files, 1.4 MB"),
+                                       ("refused: it changed; nothing was sent\n", None), (None, "")])
+def test_whether_anything_left_this_pc_is_read_from_the_runs_log(tmp_path, log, what):
+    if log is not None:
+        touch(tmp_path / "a.log", log)
+    assert runs.arrival_runs.Arrivals._handed(tmp_path, {"log": "a.log"}) == what
+    assert runs.arrival_runs.Arrivals._handed(tmp_path, {}) == ""  # a record of before
+
+
+def test_a_record_of_before_the_list_goes_on(w):
+    w.on()
+    touch(w.p / "takes/runs/arrivals.json", '{"tried": {}, "going": null, "stopped": null, "failures": 0}')
+    new = w.take()
+    assert [x["key"] for x in w.look(2)["films"]["f01"]["sent"]] == [new]
+
+
 def test_a_failure_is_named_and_not_sent_again_and_two_in_a_row_stop_the_rest(w, monkeypatch):
     w.on()
     keys = [w.take() for _ in range(3)]
@@ -195,7 +235,7 @@ def test_it_waits_while_paid_credits_are_on_and_goes_on_by_itself_when_they_are_
     keys = [w.take(), w.take(), w.take()]
     st = w.look(3)
     assert w.sent() == [] and "antigravity-cli/settings.json has them on" in st["held"] and st["stopped"] is None
-    assert st["films"]["f01"] == {"waiting": keys, "going": None, "left": []}
+    assert st["films"]["f01"] == {"waiting": keys, "going": None, "left": [], "sent": []}
     touch(kept, '{"useG1Credits": false}')
     st = w.look(4)
     assert w.items() == keys and st["held"] is None
@@ -215,7 +255,7 @@ def test_a_desk_that_closed_on_a_review_neither_loses_nor_repeats_it(w, monkeypa
     for _ in range(3):
         other.arrivals.look()
     st = other.status("proj")["review"]["arrivals"]
-    assert w.items() == [key] and len(w.sent()) == 1 and st["films"]["f01"] == {"waiting": [], "going": None, "left": []}
+    assert w.items() == [key] and len(w.sent()) == 1 and {**st["films"]["f01"], "sent": []} == NOTHING
     # one whose end nobody saw is named, never sent again
     late = w.take()
     rec = json.loads((w.p / "takes/runs/arrivals.json").read_text(encoding="utf-8"))
@@ -230,7 +270,8 @@ def test_a_desk_that_closed_on_a_review_neither_loses_nor_repeats_it(w, monkeypa
     other.shutdown()
 
 
-@pytest.mark.parametrize("text", ["", "[]", '{"tried": []}', '{"tried": {"a": 1}, "going": null, "stopped": null, "failures": 0}'])
+@pytest.mark.parametrize("text", ["", "[]", '{"tried": []}', '{"tried": {"a": 1}, "going": null, "stopped": null, "failures": 0}',
+                                  '{"tried": {}, "going": null, "stopped": null, "failures": 0, "sent": [1]}'])
 def test_a_record_that_cannot_be_read_sends_nothing(w, text):
     w.on()
     w.take()
@@ -280,3 +321,25 @@ def test_the_films_page_says_what_waits_goes_and_was_not_read(tmp_path):
         *["The desk looks for new ones every few seconds."] * 2, "1 waits for a review.", "Nothing waits for a review.",
         {"key": "take:j/2", "waits": "1 waits"}, "Nothing is sent now; 1 waits. Credits are on.", "Stopped; 1 waits. The quota.",
         "The Gemini tool is not on this PC, so nothing is sent; 1 waits."]
+
+
+@NODE
+def test_the_films_page_lists_what_was_sent_and_the_switch_says_what_is_never_sent(tmp_path):
+    sent = [{"key": "take:j/2", "at": "2026-12-22T10:00:00Z", "what": "2 files, 1.4 MB", "said": None},
+            {"key": "take:j/1", "at": "2026-12-22T09:00:00Z", "what": "", "said": "The review failed; no report was kept."}]
+    code = ("const { sentWords, ARRIVALS_FIELD } = await import('./js/arrivals.js');"
+            "out([sentWords(DATA, null).map((x) => x.words), sentWords(null, null), ARRIVALS_FIELD.hint]);")
+    [two, one], none, hint = page_code(tmp_path, code, sent)
+    assert two.startswith("take j/2, ") and two.endswith(", 2 files, 1.4 MB") and one.endswith(": The review failed; no report was kept.")
+    assert none == [] and all(x in hint for x in ("a guide, an animatic, a cast sheet or place plate by itself", "drops what waits", "counts from that moment"))
+
+
+@NODE
+def test_a_run_that_makes_a_take_says_it_goes_on_to_google(w, tmp_path):
+    code = "const { goesOn } = await import('./js/arrivals.js'); out(DATA.map((s) => goesOn(s)));"
+    gate = lambda: w.mgr._job_gate(w.p, w.p / "jobs/j_a")["sends"]["arrival"]  # noqa: E731
+    off = gate()
+    w.on()
+    assert (off, gate()) == (False, True)
+    on, *none = page_code(tmp_path, code, [{"arrival": True}, {"arrival": False}, {}, None])
+    assert "uploaded to Google" in on and none == ["", "", ""]

@@ -2,7 +2,8 @@
 one at a time, through the same dry run, the same slot and the same runner as the item's own Review with Gemini button.
 
 What was tried is kept in <world>/takes/runs/arrivals.json before anything starts, so nothing is sent twice: not after a
-failure, not after a desk that closed. The queue stops, and says so on the film's page, when the tool has no sign-in, when the
+failure, not after a desk that closed. The same file keeps what was handed to Gemini's tool, when and what came of it, for the
+film's page, also once the switch is off. The queue stops, and says so on the film's page, when the tool has no sign-in, when the
 plan's quota is used up, when the tool reports credit use, or after two failures in a row; the director's Go on starts it
 again. It stands back while the director reads a review's files before starting it, and while the tool may spend paid credits.
 """
@@ -18,6 +19,7 @@ from pathlib import Path
 import arrivals
 import fp
 import gemini_tool
+import review_run
 
 log = logging.getLogger("film_desk.arrivals")
 LOOK_S = 5
@@ -83,7 +85,7 @@ class Arrivals:
 
     def _world(self, pdir: Path) -> None:
         films, rec = self._films(pdir), self._load(pdir)
-        if not films and rec["going"] is None:
+        if not films and rec["going"] is None and not rec["sent"]:
             with self._guard:
                 self._said.pop(pdir.name, None)
                 self._go_on.discard(pdir.name)
@@ -96,7 +98,7 @@ class Arrivals:
             self._save(pdir, rec)
         if rec["going"] and self._end(pdir, rec):
             films = self._films(pdir)  # the report it left
-        waiting = [a for xs in films.values() for a in xs if a["id"] not in rec["tried"]]
+        waiting = [{**a, "film": f} for f, xs in films.items() for a in xs if a["id"] not in rec["tried"]]
         held = gemini_tool.credits_refusal() if waiting else None  # nothing is tried, so nothing is lost: it waits
         self._tell(pdir, films, rec, held)
         if rec["going"] or rec["stopped"] or held or not waiting or not self._free(pdir):
@@ -109,7 +111,9 @@ class Arrivals:
         out = {f: {"waiting": [a["key"] for a in xs if a["id"] not in rec["tried"] and a["id"] != now],
                    "going": next((a["key"] for a in xs if a["id"] == now), None),
                    "left": [{"key": a["key"], "said": rec["tried"][a["id"]]["said"]} for a in xs
-                            if a["id"] in rec["tried"] and rec["tried"][a["id"]]["said"]]} for f, xs in films.items()}
+                            if a["id"] in rec["tried"] and rec["tried"][a["id"]]["said"]],
+                   "sent": [{k: x.get(k) for k in ("key", "at", "what", "said")} for x in reversed(rec["sent"]) if x["film"] == f]}
+               for f, xs in {**{x["film"]: [] for x in rec["sent"]}, **films}.items()}
         with self._guard:
             self._said[pdir.name] = {"films": out, "stopped": rec["stopped"] and rec["stopped"]["said"],
                                      "held": held, "tool": self.m.reviewer_kind() != "none"}
@@ -137,7 +141,7 @@ class Arrivals:
         rec["going"] = {**a, "run": None}
         self._save(pdir, rec)
         try:
-            run = self.m._review_start(pdir.name, q["quote"], self.quotes)["run"]
+            run = self.m._review_start(pdir.name, q["quote"], self.quotes, [f"--arrival={a['film']}"])["run"]
         except Exception as e:
             rec["going"] = None
             if isinstance(e, self.runs.RunError) and self._later(e):
@@ -146,7 +150,7 @@ class Arrivals:
             log.exception("review on arrival of %s in %s", a["key"], pdir.name)
             self._tried(pdir, rec, a, "The review could not be started.")
             return
-        rec["going"]["run"] = run["id"]
+        rec["going"] |= {"run": run["id"], "at": run["started"], "log": run["log"]}
         self._save(pdir, rec)
 
     def _later(self, e) -> bool:
@@ -170,6 +174,10 @@ class Arrivals:
         if not mine and arrivals.reported(self.m._ledger(pdir).data, g):
             state = "done"
         rec["going"] = None
+        what = self._handed(pdir, g)
+        if what is not None:
+            rec["sent"].append({"id": g["id"], "key": g["key"], "film": g.get("film"), "at": g.get("at") or self.runs.utc(),
+                                "what": what, "said": None if arrivals.reported(self.m._ledger(pdir).data, g) else said})
         kept = state in ENDED or (state == "credits" and arrivals.reported(self.m._ledger(pdir).data, g))
         rec["failures"] = 0 if state in ENDED else rec["failures"] + 1
         if state in STOPS or rec["failures"] >= FAILURES:
@@ -179,10 +187,19 @@ class Arrivals:
         self._save(pdir, rec)
         return True
 
+    @staticmethod
+    def _handed(pdir: Path, g: dict) -> str | None:
+        """What the run handed to Gemini's tool ("2 files, 1.4 MB"; "" when its log is gone), or None: nothing left this PC."""
+        try:
+            text = (pdir / g["log"]).read_text(encoding="utf-8", errors="replace")
+        except (OSError, KeyError, TypeError):
+            return ""
+        return next((x[len(review_run.HANDED):].strip() for x in reversed(text.splitlines()) if x.startswith(review_run.HANDED)), None)
+
     # ------------------------------------------------------------------ the record
     @staticmethod
     def _load(pdir: Path) -> dict:
-        empty = {"tried": {}, "going": None, "stopped": None, "failures": 0}
+        empty = {"tried": {}, "going": None, "stopped": None, "failures": 0, "sent": []}
         try:
             got = json.loads((pdir / FILE).read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -191,7 +208,9 @@ class Arrivals:
                 or not all(isinstance(x, dict) and "said" in x for x in got["tried"].values())
                 or not (got.get("going") is None or (isinstance(got["going"], dict) and {*"id key path date run".split()} <= set(got["going"])))
                 or not (got.get("stopped") is None or (isinstance(got["stopped"], dict) and isinstance(got["stopped"].get("said"), str)))
-                or not isinstance(got.get("failures"), int)):
+                or not isinstance(got.get("failures"), int)
+                or not isinstance(got.setdefault("sent", []), list)
+                or not all(isinstance(x, dict) and isinstance(x.get("film"), str) for x in got["sent"])):
             raise ValueError(f"{FILE} is not what the desk wrote: nothing is sent until it is put right or deleted")
         return got
 

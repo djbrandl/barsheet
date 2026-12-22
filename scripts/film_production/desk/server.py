@@ -3403,12 +3403,13 @@ class App:
 
     @staticmethod
     def by_item(affected: list, flags: list) -> dict:
-        """{key: {affected: n, flags: n}}; flags count those still open or made a task."""
+        """{key: {affected: n, flags: n}}; flags count those still open or made a task, but not what a review lists: that is
+        there to read, and waits on nobody."""
         out: dict = {}
         for x in affected:
             out.setdefault(x.get("item"), {"affected": 0, "flags": 0})["affected"] += 1
         for f in flags:
-            if f.get("state") in ("open", "task"):
+            if f.get("state") == "task" or (f.get("state") == "open" and not f.get("report")):
                 out.setdefault(f.get("item"), {"affected": 0, "flags": 0})["flags"] += 1
         return out
 
@@ -3644,9 +3645,10 @@ class App:
             text, _ = self.read_project_text(base, r.get("path"))
             m = re.search(r"^- read check: (.*)$", (text or "")[:8000], re.M)
             brief = re.search(r"^- brief: ([a-z]+)\s*$", (text or "")[:2000], re.M)
+            by_itself = re.search(r"^- sent by: the review on arrival\b", (text or "")[:2000], re.M)
             out.append({"id": r.get("id"), "by": r.get("by"), "model": r.get("model"), "date": r.get("date"),
                         "path": r.get("path"), "stale": bool(stale),
-                        "verified": bool(m and m.group(1).startswith("matches")), "brief": brief and brief.group(1),
+                        "verified": bool(m and m.group(1).startswith("matches")), "brief": brief and brief.group(1), "arrival": bool(by_itself),
                         "answer": r.get("answer"), "left": r.get("left") or 0, "unread": r.get("unread") or [],
                         "flags": filed.get(r.get("id")) or [],
                         "file": self.file_obj(name, base, r.get("path"))})

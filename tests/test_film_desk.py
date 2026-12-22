@@ -2968,6 +2968,9 @@ def test_a_reviews_facts_are_on_the_report_and_on_the_shot(pdesk):
     assert d.get("/api/projects/beta/reviews?key=" + quote("shot:s01_sh010", safe=""))[1] == {
         "reports": [], "flags": [{**fact, "of": "take:j_b/2"}]}
     assert d.get("/api/projects/beta/affected")[1]["by_item"]["shot:s01_sh010"]["flags"] == 1
+    flag = {"item": "shot:x", "state": "open"}
+    assert server.App.by_item([], [flag, {**flag, "report": "R001"}, {**flag, "report": "R001", "state": "task"}]) == {
+        "shot:x": {"affected": 0, "flags": 2}}  # what a review lists waits on nobody until it is made a task
 
 
 def test_the_platform_read_and_the_directors_ruling(pdesk):
@@ -3389,8 +3392,9 @@ def test_an_idea_from_a_clip_waits_for_geminis_read_of_it(tmp_path):
         assert status == 409 and "has not read" in events[0]["error"] and "Start an idea from this clip" in events[0]["error"]
         assert send("r999")[0] == 404
 
-        def report(n, brief, check):
-            touch(beta / f"reviews/r{n}.md", f"# Gemini review\n\n- brief: {brief}\n- read check: {check}\n\n## Brief\n\n- brief: arc\n")
+        def report(n, brief, check):  # with the line ends review_run.py writes on Windows
+            text = f"# Gemini review\n\n- brief: {brief}\n- read check: {check}\n\n## Brief\n\n- brief: arc\n"
+            touch(beta / f"reviews/r{n}.md", text.replace("\n", "\r\n").encode())
             assert fp.main(["report", str(beta), "add", "--item", f"library:{rid}", "--by", "gemini", "--file", f"reviews/r{n}.md",
                             "--of", "refs/dog.mp4"]) == 0
         report(1, "review", "matches ffprobe for every file")  # a review is not a story read, whatever its text holds

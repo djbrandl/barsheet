@@ -8,6 +8,7 @@ import { api } from "./api.js";
 import { h, add, clear, button, spinner, errorText, modal, confirmDialog, fmt } from "./ui.js";
 import { itemHref } from "./form.js";
 import { stepHref } from "./nav.js";
+import { goesOn } from "./arrivals.js";
 
 const POLL_MS = 2000;
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -81,11 +82,12 @@ export function sendsRows(sends, { notices = [] } = {}) {
       mark ? h("span", { class: "rn-mark" }, ` (${mark})`) : null,
     ];
   };
+  const after = goesOn(sends) ? h("div", { class: "small amber" }, goesOn(sends)) : null;
   return [
     ["Prompt", promptWords(sends.prompt)],
     ["What will be sent", files.length
-      ? [listOr(files.map(fileRow), ""), h("div", { class: "small muted" }, `${files.length} ${files.length === 1 ? "file" : "files"}, ${fmt.bytes(total)} in all`)]
-      : h("span", { class: "faint" }, "nothing: this run sends no files")],
+      ? [listOr(files.map(fileRow), ""), h("div", { class: "small muted" }, `${files.length} ${files.length === 1 ? "file" : "files"}, ${fmt.bytes(total)} in all`), after]
+      : [h("span", { class: "faint" }, "nothing: this run sends no files"), after]],
     arr(notices).length ? ["Notices", listOr(arr(notices).map(String), "")] : null,
   ];
 }

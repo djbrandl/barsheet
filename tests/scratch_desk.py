@@ -156,6 +156,7 @@ def main() -> int:
     agy = tfd.touch(tools / "agy_stub.py", SLOW + AGY)
     os.environ["FILM_FFPROBE"] = str(tfd.touch(tools / "ffprobe_stub.py", FFPROBE))
     os.environ["FILM_FFMPEG"] = str(tfd.touch(tools / "ffmpeg_stub.py", FFMPEG))
+    os.environ["USERPROFILE"] = os.environ["HOME"] = str(root / "home")  # the real tool's settings are not read here
     os.environ["STUB_MARKER"] = str(root / "stub_marker.txt")
     os.environ["STUB_FFMPEG_MARKER"] = str(root / "ffmpeg_marker.txt")
     os.environ["LT_OUT"] = str(root / "lt_out")

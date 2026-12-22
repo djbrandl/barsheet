@@ -217,6 +217,17 @@ async function setState(L, op, id, state, note) {
   await L.ctx.refreshAll().catch(() => {});
 }
 
+/** The flags of a page: what someone flagged, and folded under it what Gemini's reviews list, which waits on nobody. */
+export function flagsSection(L, flags, none) {
+  const facts = flags.filter((f) => f.state === "open" && f.report);
+  const open = flags.filter((f) => f.state === "open" && !f.report);
+  const tasks = flags.filter((f) => f.state === "task");
+  return sec("Flags", open.length + tasks.length, null,
+    open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, none),
+    facts.length ? h("details", { class: "rn-tool", open: L.factsOpen || undefined, on: { toggle: (e) => { L.factsOpen = e.target.open; } } },
+      h("summary", {}, `${facts.length} ${facts.length === 1 ? "fact" : "facts"} from Gemini's reviews, to read: nothing waits on ${facts.length === 1 ? "it" : "them"}`), facts.map((f) => flagRow(L, f, false))) : null);
+}
+
 export function flagRow(L, f, asTask) {
   const states = arr(L.film.model && L.film.model.vocab && L.film.model.vocab.flag_states);
   const key = f.item || "project";
@@ -339,9 +350,6 @@ function attention(L) {
   // this film's own items; the world's (cast, places, library, locks) are on the world page
   const mine = (x) => itemFilm(x.item, L.film.d, model) === L.fid;
   const affected = arr(aff.affected).filter(mine);
-  const flags = arr(aff.flags).filter(mine);
-  const open = flags.filter((f) => f.state === "open");
-  const tasks = flags.filter((f) => f.state === "task");
   return [
     sec("Out of date", affected.length,
       affected.length ? [button("Review these with Claude", { small: true, title: "A ramifications review of every entry, in the world conversation", onClick: () => reviewAll(L, affected) })] : null,
@@ -350,8 +358,7 @@ function attention(L) {
         const said = L.ctx.ramify ? L.ctx.ramify(x.item, itemLabel(x.item, model), { note }) : "The review could not be started from here.";
         if (said !== "started") toast(said, "info");
       }, { rowLabel: "Review with Claude" }) : h("p", { class: "muted" }, "Everything in this film agrees with what it was made from.")),
-    sec("Flags", open.length + tasks.length, null,
-      open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, "No open flags on this film's scenes, shots or jobs.")),
+    flagsSection(L, arr(aff.flags).filter(mine), "No open flags on this film's scenes, shots or jobs."),
   ];
 }
 

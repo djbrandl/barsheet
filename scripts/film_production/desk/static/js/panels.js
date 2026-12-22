@@ -139,6 +139,7 @@ export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = 
           h("span", { class: "small" }, `${r.by === "gemini" ? "Gemini" : r.by === "claude" ? "Claude" : r.by || "unknown"}'s report`),
           r.model ? h("span", { class: "small muted" }, r.model) : null,
           r.date ? h("span", { class: "small muted" }, fmt.datetime(r.date) || r.date) : null,
+          r.arrival ? h("span", { class: "small muted" }, "sent by the film's review on arrival") : null,
           r.stale ? pill("stale", "file changed since") : null,
           r.verified ? null : pill("none", "not verified as having read the file"),
           withoutWords(r.unread) ? h("span", { class: "small amber", title: "The reviewer did not confirm opening it" }, withoutWords(r.unread)) : null,

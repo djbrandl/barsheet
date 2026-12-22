@@ -77,6 +77,7 @@ UNSHRUNK, CHANGED, UNREADABLE = ("a smaller copy of it could not be made", "it c
 UNREAD = "not confirmed as opened: "  # in a report's read check, before the pictures to compare with that were not
 CHECK = re.compile(r"^\W*FILE CHECK:\s*(?P<name>[^:\s]+)\s*:\s*(?P<rest>.*)$", re.I | re.M)
 REVIEWS = "reviews"
+HANDED = "handed to Gemini's tool: "  # the output's line from which on the files may have left this PC
 IMAGE_EXT = fp.REF_KINDS["image"]
 VIDEO_EXT = fp.REF_KINDS["video"]
 AUDIO_EXT = fp.REF_KINDS["audio"]
@@ -949,9 +950,10 @@ def remove_folder(d: Path) -> bool:
 
 
 def report_text(L, item: Item, sends, of: Path, model, brief: str, answer: str, log: RunLog, cap: int,
-                check: str, brief_name: str = "review", not_sent: list[str] = ()) -> str:
+                check: str, brief_name: str = "review", not_sent: list[str] = (), arrival: str | None = None) -> str:
     rel = lambda p: fp.store_path(L, Path(p))  # noqa: E731
     head = [f"# Gemini review: {item.key}", "", f"- item: {item.key} ({item.label})", f"- brief: {brief_name}",
+            *([f"- sent by: the review on arrival of film {arrival}, not a press"] if arrival else []),
             f"- reviewed: {rel(of)}", f"- reviewed sha1: {fp.facts(of)[0]}"]
     head += [f"- part of {s['name']}: {rel(p['src'])}, sha1 {p['sha1']}, {p['says']}" for s in sends for p in s.get("parts", ())]
     for s in sends:
@@ -988,10 +990,13 @@ def run(argv=None) -> int:
     ap.add_argument("--ffmpeg", default=os.environ.get("FILM_FFMPEG"))
     ap.add_argument("--ffprobe", default=os.environ.get("FILM_FFPROBE"))
     ap.add_argument("--fp", default=os.environ.get("FILM_FP") or str(Path(fp.__file__).resolve()))
+    ap.add_argument("--arrival", metavar="FID", help="the film whose review on arrival sends this, not a press; the report says so")
     ap.add_argument("--expect", help="the dry run's mark: refuse when what would be sent is no longer that")
     a = ap.parse_args(argv)
     if a.go and "FILM_DESK_PANEL" in os.environ:  # present at all, even empty: the same mark as the other runners
         raise Refused(PANEL_REFUSAL)  # before anything is read or copied: no desk Claude turn ever uploads
+    if a.arrival and not SAFE_NAME.fullmatch(a.arrival):
+        raise fp.UserError("--arrival is a film's id")
     if a.max_mb <= 0 or (a.timeout is not None and a.timeout <= 0):
         raise fp.UserError("--max-mb and --timeout must be > 0")
     cap = int(a.max_mb * 1e6)
@@ -1169,6 +1174,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             print(f"refused: {paid}; nothing was sent; log {fp.posix(log.path)}")
             return EXIT_REFUSED
         log.add(f"{fp.now()} start: {subprocess.list2cmdline(cmd)}")
+        print(f"{HANDED}{len(sends)} {'file' if len(sends) == 1 else 'files'}, {mb(sent)}", flush=True)
         try:
             code, out, err = run_tool(cmd, tmp, None, a.timeout, environment(os.environ, cmd[0] == sys.executable))
         except OSError:
@@ -1219,7 +1225,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             of = log.report.with_name(log.report.stem + cut_reel.LIST_SUFFIX)
             write_beside(of, json.dumps(cut_reel.note(item.ctx["cut"], item.ctx["film"], seen), indent=1, ensure_ascii=False) + "\n")
         write_beside(log.report, report_text(L, item, sends, of, model, brief, text, log, cap, check, a.brief,
-                                             not_sent))
+                                             not_sent, a.arrival))
         log.add(f"{fp.now()} report {fp.posix(log.report)}")
         reg = [*tool_cmd(a.fp), "report", a.project, "add", "--item", item.key, "--by", "gemini", "--file",
                str(log.report), "--of", str(of)] + (["--model", model] if model else [])

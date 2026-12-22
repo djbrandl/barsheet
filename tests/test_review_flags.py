@@ -233,6 +233,25 @@ def test_an_older_or_hand_edited_flag_does_not_stop_a_verdict(real, capsys):
     assert [f["state"] for f in real.data()["flags"]] == ["addressed", "open", "open"]
 
 
+def test_a_reviews_facts_hold_no_removal_back(real, capsys):
+    fp.main(["film", str(real.p), "add", "--title", "B"])
+    fp.main(["scene", str(real.p), "add", "s02", "--name", "Yard", "--film", "f02"])
+    fact = {"id": "F001", "item": "scene:s02", "text": "x", "cause": "", "by": "gemini", "state": "open", "date": "", "note": "",
+            "report": "R001"}
+    ledger(real, lambda d: d.setdefault("flags", []).extend([fact, {**fact, "id": "F002", "item": "film:f02"}]))
+    assert fp.main(["scene", str(real.p), "remove", "s02"]) in (0, None), capsys.readouterr()
+    assert [f["id"] for f in real.data()["flags"]] == ["F002"]
+    n = real.data()["log"][-1]["n"]
+    assert fp.main(["revert", str(real.p), str(n)]) in (0, None)  # and an undo brings both back
+    assert {f["id"] for f in real.data()["flags"]} == {"F001", "F002"}
+    assert fp.main(["scene", str(real.p), "remove", "s02"]) in (0, None)
+    ledger(real, lambda d: d["flags"][0].update(state="task"))
+    assert fp.main(["film", str(real.p), "remove", "f02"]) == 1  # the director's own task still does
+    ledger(real, lambda d: d["flags"][0].update(state="open"))
+    assert fp.main(["film", str(real.p), "remove", "f02"]) in (0, None)
+    assert [(f["state"], f["note"]) for f in real.data()["flags"]] == [("addressed", "the film was removed")]
+
+
 def test_a_guides_facts_go_on_the_scenes_shots_and_its_rejection_closes_them(real, capsys, monkeypatch):
     monkeypatch.setenv("STUB_CHECK", "FILE CHECK: guide_v001.mp4: duration 8.0 s, sound yes\n"
                        "FLAG | s01_02 | 00:05 | departure | the camera moves; the plan holds\nFLAG | whole | 00:07 | defect | black frames\n")

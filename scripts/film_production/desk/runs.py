@@ -1026,6 +1026,8 @@ class RunManager:
             L, jb, sc = fp.job_ledger(jdir)
             if L is not None and jb is not None:
                 sends = fp.send_facts(L, sc, jb)
+                film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
+                sends["arrival"] = bool(film and fp.reviews_arrivals(L, film))  # the take goes on to Google by itself
         except Exception:
             log.exception("the send facts of %s/%s could not be read", pdir.name, jdir.name)
         ok, line = fp.run_gate(jdir, list(videos))
@@ -2053,7 +2055,8 @@ class RunManager:
                 "total_size": total, "time": self.time_said("review", size, self.reviewer_kind()),
                 **writes_fields(pdir, told, "report")}
 
-    def _review_start(self, project: str, quote, quotes: dict | None = None) -> dict:
+    def _review_start(self, project: str, quote, quotes: dict | None = None, more: list[str] | None = None) -> dict:
+        """more: what a review on arrival adds to the command."""
         quotes = self._review_quotes if quotes is None else quotes
         pdir = self._gate_tool(project, REVIEW_IN_PANEL)
         key, gone = pdir.name, "that is not a live review quote: prepare the review again"
@@ -2065,7 +2068,7 @@ class RunManager:
             self._use_quote(quotes, key, q, gone)
             m = self._tool_marker(pdir, "review", key=q["key"], size=q["size"])
             self._reserve_slot(pdir, m, REVIEW_BUSY)
-            run = self._launch_tool(pdir, m, "review_run.py", [*q["args"], "--go"])
+            run = self._launch_tool(pdir, m, "review_run.py", [*q["args"], *(more or []), "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
     # ------------------------------------------------------------------ the voice run

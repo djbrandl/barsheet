@@ -12,7 +12,7 @@ import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
 import { ARRIVALS_FIELD } from "../arrivals.js";
-import { sec, flagRow, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
+import { sec, flagsSection, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, strips, busy, learn, seq}
@@ -235,9 +235,6 @@ function worldAttention(L) {
   if (!aff || !model) return h("p", { class: "small faint" }, "Out of date, flags and learnings could not be read.");
   const mine = (x) => itemFilm(x.item, L.data, model) === null;
   const affected = arr(aff.affected).filter(mine);
-  const flags = arr(aff.flags).filter(mine);
-  const open = flags.filter((f) => f.state === "open");
-  const tasks = flags.filter((f) => f.state === "task");
   const learnings = [...arr(model.learnings)].sort((a, b) => (a.state === "open" ? 0 : 1) - (b.state === "open" ? 0 : 1));
   return [
     sec("Out of date", affected.length,
@@ -246,8 +243,7 @@ function worldAttention(L) {
         const said = L.ctx.ramify ? L.ctx.ramify(x.item, itemLabel(x.item, model), { note: `${x.text || x.kind || "out of date"}`.slice(0, 300) }) : "The review could not be started from here.";
         if (said !== "started") toast(said, "info");
       }, { rowLabel: "Review with Claude" }) : h("p", { class: "muted" }, "The world's cast, places, library and locks agree with what they were made from.")),
-    sec("Flags", open.length + tasks.length, null,
-      open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, "No open flags on the world's own things.")),
+    flagsSection(L, arr(aff.flags).filter(mine), "No open flags on the world's own things."),
     sec("Learnings", learnings.length, null,
       learnings.length ? learnings.map((x) => learningRow(L, x)) : h("p", { class: "muted" }, "No learnings in this world yet."),
       learnComposer(L)),
@@ -290,7 +286,7 @@ async function load(L) {
   ]);
   if (live !== L || mine !== L.seq) return;
   L.extra = { model, takes, run, aff, spend };
-  // learningRow and flagRow read L.film.model and L.film.aff
+  // learningRow and the flag rows read L.film.model and L.film.aff
   L.film = { model, aff, d: L.data };
   draw(L);
 }

@@ -9,6 +9,7 @@ import { h, add, clear, fmt, pill, button, section, field, emptyState, spinner, 
 import { activityButton } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
+import { GOES_ON } from "../arrivals.js";
 import { stepHref } from "../nav.js";
 import { approveTake, rejectTake, verdictNotices, routeView } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
@@ -422,7 +423,9 @@ function buildReview(job, take) {
 
   // the times go to that place in the player, when there is one
   const seek = !take.failed && playableVideo(take.file) ? (t) => S && S.player && S.player.seek(t) : null;
-  R.reports = reportsBlock(S.ctx, takeThread(jobId, n), { seek });
+  const film = ((S.ctx.data && S.ctx.data.films) || []).find((f) => f.id === S.film);
+  const goes = film && film.review_arrivals && !take.failed && verdictClass(take.verdict) === "pending";
+  R.reports = reportsBlock(S.ctx, takeThread(jobId, n), { seek, none: goes ? `${GOES_ON}: a take you add or run is uploaded to Google for Gemini's facts by itself. The film's page says what waits.` : "" });
 
   let playerNode;
   if (take.failed) {
