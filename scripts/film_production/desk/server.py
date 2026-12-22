@@ -68,6 +68,7 @@ GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by f
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, runner_check?} | local/start {quote, confirm} (202)   the local H3 render
+POST /api/projects/<p>/still/prepare {id} | still/start {quote, confirm: id} (202)   one wanted picture on ComfyUI (Krea 2)
 POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc} | review/start {quote} (202)   a Gemini review
 POST /api/projects/<p>/voice/prepare {scene, lines?} | voice/start {quote, confirm_chars} (202)   a voice run
 POST /api/voices/refresh            the voices list from the provider (the director's click); GET /api/voices
@@ -352,7 +353,7 @@ TURN_RUNNING = "Claude is still working in a conversation. Wait until it ends, o
 # routes that spend, upload or start a run: refused while any Claude turn runs on this desk, so a turn cannot script its
 # own request to one. run/prepare is here too: the paid runner's dry run uploads to the provider (fal's CDN, a WaveSpeed
 # quote). The other prepare routes only read and stay open.
-NO_TURN_ROUTES = ("run/prepare", "run/start", "run/resume", "local/start", "review/start", "voice/start")
+NO_TURN_ROUTES = ("run/prepare", "run/start", "run/resume", "local/start", "review/start", "voice/start", "still/start")
 # the director's acts, refused the same way: a verdict, a take's judgment, a spend cap (and, in POST set, job.grade in
 # either direction and a new job added final; the ruling and learning-answer routes check it themselves)
 NO_TURN_WRITES = ("review", "takes/verdict", "takes/judge", "takes/cap", "archive")
@@ -1335,6 +1336,11 @@ FIELD_OPS = {
     "ref.fill": Op(("ref", P, "fill", "{id}", "{file}"),  # the file: one the upload put in the inbox, or the project's
                    (JOB_ID, Arg("file", "file", required=True, exts=REF_EXTS), *REF_MADE),
                    lambda v, b, a: f"library:{v['id']}"),
+    # a picture asked for after one that is there: the same again, or its look on another subject
+    "ref.another": Op(("ref", P, "another", "{id}"), (JOB_ID,), _added_ref),
+    "ref.samelook": Op(("ref", P, "same-look", "{id}"),
+                       (JOB_ID, _text("about", "--about", required=True),
+                        *(a for a in REF_FIELDS if a.key not in ("about", "route"))), _added_ref),
     "lock.add": Op(("lock", P, "add"), (Arg("kind", "choice", "--kind", required=True, choices=fp.LOCK_KINDS),
                                         *LOCK_FIELDS, _text("text", "--text", fp.LOCK_TEXT_MAX, required=True)), _world),
     "lock.set": Op(("lock", P, "set", "{id}"), (JOB_ID, Arg("kind", "choice", "--kind", choices=fp.LOCK_KINDS),
@@ -3209,7 +3215,9 @@ class App:
         elif kind == "library":
             entry = next((x for x in fp.library_of(data) if x.get("id") == ident), None)
             if entry is not None:
-                flatten(entry, "", out, ("id",))
+                flatten(entry, "", out, ("id", "made_with", "like"))
+                made = fp.looks.made_with(entry)
+                out["made with"] = short_value(fp.looks.facts(made["recipe"])) if made else ""
         elif kind == "job":
             found = self.find_job(L, ident)
             if found is not None:
@@ -3337,7 +3345,7 @@ class App:
                 for who, e in (bible.get("cast") or {}).items()]
         places = [{"name": where, **(e or {}), "plate_file": self.file_obj(name, base, (e or {}).get("plate"))}
                   for where, e in (bible.get("locations") or {}).items()]
-        library = [self.library_row(name, base, x, used) for x in fp.library_of(data)]
+        library = [self.library_row(name, base, data, x, used) for x in fp.library_of(data)]
         try:
             reg = fp.load_targets()
             labels = {k: t.get("label") for k, t in reg.TARGETS.items()}
@@ -3355,7 +3363,7 @@ class App:
                 "learnings": data.get("learnings") or [], "flags": data.get("flags") or [],
                 "reports": data.get("reports") or [], "vocab": vocab}
 
-    def library_row(self, name: str, base: Path, x: dict, used: dict) -> dict:
+    def library_row(self, name: str, base: Path, data: dict, x: dict, used: dict) -> dict:
         f = self.file_obj(name, base, x.get("path"))
         return {"id": x.get("id"), "path": x.get("path"), "url": f["url"] if f else None, "file": f,
                 "kind": x.get("kind"), "tags": x.get("tags") or [], "about": x.get("about") or "",
@@ -3363,7 +3371,20 @@ class App:
                 "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []),
                 "wanted": bool(x.get("wanted")), "route": x.get("route"), "surface": x.get("surface"),
                 "prompt": x.get("prompt"), "uses": x.get("uses"), "state": fp.state_of(x),
-                "state_log": x.get("state_log") or []}
+                "state_log": x.get("state_log") or [], **self.picture_facts(data, x)}
+
+    @staticmethod
+    def picture_facts(data: dict, x: dict) -> dict:
+        """What made a library picture (made: a fact never recorded is null), or for a wanted one the look it would be
+        made with and where that comes from."""
+        if x.get("kind") != "image":
+            return {}
+        like = fp.looks.as_dict(x.get("like")).get("of")
+        if not x.get("wanted"):
+            return {"made": fp.looks.made_view(x), "like": like}
+        look = fp.looks.resolve(data, x)
+        return {"look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"])},
+                "like": like}
 
     def assets(self, name: str, fid: str | None = None) -> dict:
         """The world's assets in one read: cast, places, locks, the library (wanted first), the voices, each with its
@@ -3398,7 +3419,7 @@ class App:
             for jb in sc["jobs"]:
                 for rid in [r.get("ref") for r in jb.get("refs") or []]:
                     used.setdefault(rid, []).append(jb["id"])
-        library = sorted((self.library_row(name, base, x, used) for x in fp.library_of(data)),
+        library = sorted((self.library_row(name, base, data, x, used) for x in fp.library_of(data)),
                          key=lambda r: not r["wanted"])  # the wanted first, each group in the library's order
         guides = []
         for sc in self.scenes_of(L, film):
@@ -3565,6 +3586,12 @@ class App:
     def local_start(self, name: str, body: dict) -> dict:
         return self.paid.local_start(name, body.get("quote"), body.get("confirm"))
 
+    def still_prepare(self, name: str, body: dict) -> dict:
+        return self.paid.still_prepare(name, body.get("id"))
+
+    def still_start(self, name: str, body: dict) -> dict:
+        return self.paid.still_start(name, body.get("quote"), body.get("confirm"))
+
     def review_prepare(self, name: str, body: dict) -> dict:
         return self.paid.review_prepare(name, body.get("key"), body.get("file"), body.get("brief", "review"))
 
@@ -3634,7 +3661,7 @@ class App:
         except Exception:  # the turn goes on without it; the reason goes to the log
             log.exception("could not read the runs of %s", name)
             return ""
-        runs = [st.get("run"), *((st.get(k) or {}).get("run") for k in ("local", "review", "voice"))]
+        runs = [st.get("run"), *((st.get(k) or {}).get("run") for k in ("local", "review", "voice", "still"))]
         runs = [r for r in runs if isinstance(r, dict) and r.get("ended")]
         if item.kind == "job":
             runs = [r for r in runs if r.get("job") == item.id]
@@ -4408,6 +4435,11 @@ class App:
                  listed("tags", e.get("tags")) or "no tags", f"about {q(e.get('about'))}" if e.get("about") else "",
                  listed("cast", e.get("cast")), listed("locations", e.get("locations")),
                  listed("scenes", e.get("scenes")), listed("used by jobs", used) or "used by no job"]
+        made = fp.looks.made_with(e)
+        if made:
+            f = fp.looks.facts(made["recipe"])
+            lines.append(f"made on this PC with {q(f['build'])}, look {q((made.get('look') or {}).get('title') or 'not recorded')}, "
+                         f"seed {q(made['recipe']['sampler'].get('seed'))}, prompt {q(made.get('prompt'))}")
         return f"Library {ident}", lines
 
     def item_line(self, L, name, base, ident):
@@ -5241,7 +5273,8 @@ def make_handler(app: App):
                     "run/resume": (app.run_resume, 202), "local/prepare": (app.local_prepare, 200),
                     "local/start": (app.local_start, 202), "review/prepare": (app.review_prepare, 200),
                     "review/start": (app.review_start, 202), "voice/prepare": (app.voice_prepare, 200),
-                    "voice/start": (app.voice_start, 202)}
+                    "voice/start": (app.voice_start, 202), "still/prepare": (app.still_prepare, 200),
+                    "still/start": (app.still_start, 202)}
             if sub in paid:  # every run: this page's own request only, on top of the Origin rule
                 if "%" in self._raw_path:  # an encoded path (run/%73tart) would slip past the panel's deny patterns
                     raise HttpError(404, "no such endpoint")

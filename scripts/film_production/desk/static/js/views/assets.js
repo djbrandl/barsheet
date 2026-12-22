@@ -1,6 +1,7 @@
 // barsheet desk: Assets (#/p/<world>/f/<film>/assets[/<item>]). One place for what the shots are made from: readiness by
 // shot first (what each shot needs, what exists, its state, what is its own job), then the cast, the places, the look
-// and its locks, the voices, the guides, the wanted assets, the library and the inbox. Every asset's state is set here
+// and its locks, the voices, the guides and the inbox. What is wanted and the library are its second page, Pictures
+// (pictures.js names its addresses). Every asset's state is set here
 // with a form control; tested asks for the evidence, locking and unlocking are the director's own acts.
 
 import { api } from "../api.js";
@@ -10,6 +11,7 @@ import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLo
 import { runOp } from "../form.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
+import { isPictures, assetPages, madeBlock, makeBlock } from "./pictures.js";
 import { routineButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 
@@ -133,8 +135,10 @@ function release() {
 
 function render() {
   const L = live;
-  const top = L.el.scrollTop;
-  clear(L.el).appendChild(buildPage(L.data));
+  const pictures = isPictures(L.ctx.item, L.data.assets);
+  const top = pictures === L.pictures ? L.el.scrollTop : 0; // the other page of Assets starts at its top
+  L.pictures = pictures;
+  clear(L.el).appendChild(pictures ? picturesPage(L.data) : buildPage(L.data));
   L.el.scrollTop = top;
   markItem();
 }
@@ -672,7 +676,7 @@ function dropBox(kind, take) {
 
 function wantedRow(e, model) {
   const L = live;
-  const attach = attachList(e, model);
+  const attach = e.route === "krea2" ? [] : attachList(e, model); // that route sends words only
   const copyBtn = button("Copy prompt", { small: true, disabled: !e.prompt, onClick: (ev) => copyPrompt(e, ev.currentTarget) });
   const surface = h("input", { class: "input", type: "text", placeholder: e.route === "nano-banana-3" ? "Gemini app" : "" });
   const uses = h("input", { class: "input narrow", type: "number", min: "0", step: "1" });
@@ -693,6 +697,7 @@ function wantedRow(e, model) {
       ["tags", arr(e.tags).join(", ")],
     ]),
     e.prompt ? h("pre", { class: "as-prompt" }, e.prompt) : h("p", { class: "small faint" }, "No prompt written yet. Edit adds one."),
+    makeBlock(formCtx(), e, { href }),
     h("div", { class: "row wrap" }, copyBtn,
       attach.length
         ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)]))
@@ -731,6 +736,9 @@ function pictureRow(kind, x, library) {
     out);
 }
 
+const wantedCount = (a) => arr(a.library).filter((e) => e.wanted).length
+  + arr(a.cast).filter((c) => !pictureThere(c.sheet)).length + arr(a.places).filter((l) => !pictureThere(l.plate)).length;
+
 function wantedSection(d) {
   const library = arr(d.assets.library);
   const wanted = library.filter((e) => e.wanted);
@@ -761,8 +769,10 @@ function libraryRow(e) {
         discussButton(L.ctx, `library:${e.id}`, `Library ${e.id}`)),
       e.about ? h("div", { class: "small" }, e.about) : h("div", { class: "small faint" }, "nothing written about it yet"),
       facts([["tags", arr(e.tags).join(", ")], ["cast", arr(e.cast).join(", ")], ["places", arr(e.locations).join(", ")], ["scenes", arr(e.scenes).join(", ")],
-        ["used by", arr(e.used_by).join(", ")], ["route", e.route ? ROUTE_WORDS[e.route] || e.route : ""], ["made on", e.surface],
-        ["generations", e.uses === null || e.uses === undefined ? "" : String(e.uses)]]),
+        ["used by", arr(e.used_by).join(", ")],
+        ...(e.made ? [] : [["route", e.route ? ROUTE_WORDS[e.route] || e.route : ""], ["made on", e.surface],
+          ["generations", e.uses === null || e.uses === undefined ? "" : String(e.uses)]])]),
+      madeBlock(formCtx(), e, { href, model: L.data.model }),
       stateControl({ op: "ref.state", fixed: { id: e.id }, state: e.state, log: e.state_log, label: e.id }),
       file.url && (e.kind === "image" || e.kind === "video") ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `library:${e.id}`, `Library ${e.id}`, { arc: e.kind === "video" })) : null,
       reports.el));
@@ -772,7 +782,7 @@ function librarySection(d) {
   const lib = arr(d.assets.library).filter((e) => !e.wanted && e.kind !== "audio");
   return h("div", { class: "section", dataset: { item: "section:library" } },
     sectionHead("Library", lib.length),
-    lib.length ? h("div", { class: "as-libgrid" }, lib.map(libraryRow)) : emptyState("The library is empty. Add to library on an inbox file below gives it an id, tags and words."));
+    lib.length ? h("div", { class: "as-libgrid" }, lib.map(libraryRow)) : emptyState("The library is empty. Add to library on an inbox file, on Assets, gives it an id, tags and words."));
 }
 
 // ----------------------------------------------------------------------------- inbox
@@ -946,6 +956,10 @@ function inboxSection(refs) {
 }
 
 // ----------------------------------------------------------------------------- page
+function picturesPage(d) {
+  return h("div", { class: "as-page" }, assetPages(href, wantedCount(d.assets), "pictures"), wantedSection(d), librarySection(d));
+}
+
 function buildPage(d) {
   const L = live;
   const a = d.assets;
@@ -955,6 +969,7 @@ function buildPage(d) {
   const plates = places.map((l) => l.plate).filter(Boolean);
   const loose = d.refs.loose || [];
   return h("div", { class: "as-page" },
+    assetPages(href, wantedCount(d.assets), "assets"),
     readinessSection(d),
     h("div", { class: "section", dataset: { item: "section:cast" } },
       sectionHead("Cast", cast.length, [
@@ -967,8 +982,6 @@ function buildPage(d) {
     locksSection(d),
     voicesSection(d),
     guidesSection(d),
-    wantedSection(d),
-    librarySection(d),
     inboxSection(d.refs),
     loose.length
       ? section("Loose files", { count: loose.length },
@@ -982,7 +995,7 @@ export default {
     const L = {
       el, project: ctx.project, film: ctx.film || null, ctx, data: null, sig: "", chosen: new Map(), cache: new Map(), resolved: new Map(), showAll: new Set(),
       uploading: false, modals: 0, deferred: false, deferForce: false, refreshing: false, again: false, againForce: false,
-      report: [], reportHost: null, seq: 0, marked: null,
+      report: [], reportHost: null, seq: 0, marked: null, pictures: null,
     };
     live = L;
     showNamed(L);
@@ -1004,7 +1017,8 @@ export default {
     const came = ctx.arrival !== live.ctx.arrival;
     live.ctx = ctx;
     if (came) live.marked = null;
-    await refresh(came && showNamed(live));
+    const turned = !!live.data && isPictures(ctx.item, live.data.assets) !== live.pictures;
+    await refresh((came && showNamed(live)) || turned);
   },
 
   unmount() {

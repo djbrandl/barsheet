@@ -127,6 +127,9 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
   until filled) and it stays draft: tested or locked is refused ("rNNN has no file yet. Fill it first.") until filled.
   `route.stills` is `krea2` or `nano-banana-3` (`fp.STILLS_ROUTES`); Nano Banana 3 is made by hand in
   Google's own app: barsheet keeps the prompt and the references to attach and takes the file back with `fill`.
+- **What made a picture** is `made_with` on its library entry, written by the run that made it (`still_run.py`, started by
+  the director); a picture registered as a file has none. `fp ref another` and `fp ref same-look` read it. A wanted
+  picture's recipe comes from `looks.resolve`: the picture it is `like`, else the Krea guide's settings.
 - A **cast member or place with no picture yet** wants its sheet or plate: the ledger holds no second entry for it. A
   place needs words (`about`) or its plate; without the plate, or when its file is gone, it cannot be made tested or
   locked ("The place <name> cannot be tested without its plate picture."); one that is already keeps its state. A path whose file

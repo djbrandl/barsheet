@@ -670,7 +670,7 @@ function renderTop() {
     d && state.film ? stepNav() : null,
     h("div", { class: "top-right" },
       panel ? panel.away : null,
-      d && state.run ? h("a", { class: "top-running", href: stepHref(d.name, state.film, state.film ? "shots" : "") }, "a take is rendering") : null,
+      d && state.run ? h("a", { class: "top-running", href: stepHref(d.name, state.film, state.film ? "shots" : "") }, "a render is going") : null,
       d ? h("a", { class: "top-spend", href: spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced. ` : ""}Open the world's spend`,
         attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}` } : {}, on: { click: showSpend } }, // no address changes when it is open already
         h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,

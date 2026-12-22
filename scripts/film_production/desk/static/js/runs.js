@@ -1,5 +1,6 @@
-// barsheet desk: one run panel for the three tool runs the director starts from the page: a local H3 render (a job), a
-// Gemini review (an item, with the "review" or "arc" brief) and a voice run (a scene's lines). Two steps, as the server
+// barsheet desk: one run panel for the four tool runs the director starts from the page: a local H3 render (a job), a
+// Gemini review (an item, with the "review" or "arc" brief), a voice run (a scene's lines) and a still (a wanted picture
+// on this PC). Two steps, as the server
 // gives them: Prepare shows exactly what would run, its cost (megabytes sent, characters) and what past runs took;
 // Start sits behind the confirm its route asks for. Then the running state from GET run, the end sentence, the tool's
 // last line and a link to the result. A refusal is shown as the server's sentence. Nothing starts by itself.
@@ -35,9 +36,17 @@ const KIND = {
     mine: (run, it) => run.scene === it.item,
     link: (p, it, model) => [itemHref(p, `timeline:${it.item}`, model), "Open the scene's cut and its placed sounds"],
   },
+  still: {
+    title: "Make this picture on this PC",
+    prepare: (p, it) => api.stillPrepare(p, { id: it.item }),
+    start: (p, q) => api.stillStart(p, { quote: q.quote, confirm: q.entry }),
+    mine: (run, it) => run.key === `library:${it.item}`,
+    link: (p, it, model) => [itemHref(p, `library:${it.item}`, model), "Open the picture"],
+  },
 };
 
-const RUN_WORDS = { local: "local render", review: "review", voice: "voice run" };
+const RUN_WORDS = { local: "local render", review: "review", voice: "voice run", still: "still render" };
+const ONE_PRESS = { review: "Start the review", still: "Make the picture" }; // started by a press and a dialog; the others by typing
 
 function refusal(host, e) {
   add(host, h("div", { class: "rn-refused", attrs: { role: "alert" } },
@@ -129,6 +138,25 @@ function quoteView(kind, q) {
       toolLines([...detail, ...arr(q.lines).map(String)]),
     ];
   }
+  if (kind === "still") {
+    const s = q.settings || {};
+    return [
+      facts([
+        ["What will run", `one picture for library ${q.entry}${q.about ? `, ${q.about}` : ""}`],
+        ["On", `this PC's ComfyUI${q.comfy ? `: ${q.comfy}` : ""}`],
+        ["Cost", "no charge: it runs on this PC's GPU"],
+        timeRow(q.time),
+        ["Look", q.look && q.look.source === "like" ? `${q.look.title ? `${q.look.title}, ` : ""}as ${q.look.of} was made` : (q.look || {}).title || ""],
+        ["Settings", [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler, `seed ${q.seed}`].filter(Boolean).join(", ")],
+        ["LoRAs", listOr(arr(s.loras).map((x) => `${x.name} ${x.strength}`), "none")],
+        ["Prompt, as sent", h("div", { class: "as-madewords" }, q.prompt || "")],
+        q.negative ? ["Negative prompt", h("div", { class: "as-madewords" }, q.negative)] : null,
+        ["References", "none: this route sends words only"],
+        ...tail,
+      ]),
+      toolLines(detail),
+    ];
+  }
   if (kind === "review") {
     const files = arr(q.files);
     return [
@@ -163,7 +191,7 @@ function quoteView(kind, q) {
 }
 
 /**
- * runPanel(ctx, {kind: local|review|voice, item: job id | item key | scene id, brief?, lines?, label?}) ->
+ * runPanel(ctx, {kind: local|review|voice|still, item: job id | item key | scene id | library id, brief?, lines?, label?}) ->
  * {el, stop()}. The panel opens at its Prepare step; nothing runs until the director presses Start and confirms.
  */
 export function runPanel(ctx, it) {
@@ -218,7 +246,8 @@ export function runPanel(ctx, it) {
         href ? h("div", {}, h("a", { class: "btn small", href }, words)) : null,
         toolLines(own));
     }
-    if (S.phase === "idle" || S.phase === "ended" || S.phase === "refused") {
+    const filled = it.kind === "still" && S.phase === "ended" && S.run && S.run.state === "done"; // one entry, one picture
+    if ((S.phase === "idle" || S.phase === "ended" || S.phase === "refused") && !filled) {
       const prep = button(S.phase === "idle" ? "Prepare" : "Prepare again", { kind: "primary small", onClick: () => prepare() });
       prep.dataset.rn = "prepare";
       add(body,
@@ -243,8 +272,8 @@ export function runPanel(ctx, it) {
 
   function confirmRow() {
     const busy = S.phase === "starting";
-    if (it.kind === "review") {
-      const go = button("Start the review", { kind: "primary small", onClick: () => start() });
+    if (ONE_PRESS[it.kind]) {
+      const go = button(ONE_PRESS[it.kind], { kind: "primary small", onClick: () => start() });
       go.dataset.rn = "start";
       if (busy) go.setAttribute("aria-disabled", "true");
       return h("div", { class: "row wrap" }, go, button("Cancel", { kind: "ghost small", onClick: () => { S.quote = null; S.phase = "idle"; S.error = null; paint(); } }));
@@ -291,7 +320,11 @@ export function runPanel(ctx, it) {
   async function start() {
     if (S.phase !== "ready" || !S.quote) return;
     const want = it.kind === "local" ? S.quote.job || it.item : String(S.quote.chars);
-    if (it.kind !== "review" && S.typed.trim() !== want) return;
+    if (!ONE_PRESS[it.kind] && S.typed.trim() !== want) return;
+    if (it.kind === "still") {
+      const yes = await confirmDialog({ title: "Make the picture", text: `Make ${S.quote.entry} on this PC? What ComfyUI's canvas holds is replaced by this job: save it there first. Time: ${S.quote.time}.`, confirmLabel: "Make it" });
+      if (yes !== true) return;
+    }
     if (it.kind === "review") {
       const files = arr(S.quote.files);
       const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a review of ${S.quote.key}? Time: ${S.quote.time}.`, confirmLabel: "Send for review" });

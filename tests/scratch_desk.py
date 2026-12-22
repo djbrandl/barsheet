@@ -7,7 +7,8 @@ reach a real runner, a key, the owner's projects folder or the real platform inb
 Seeded: project alpha (the desk tests' fixture) with two films (f01 with a story and script, so its Idea and Script
 steps are done; f02 with neither, so they are skipped), locks in each state, a wanted picture with a prompt on
 route nano-banana-3, two rejected takes sharing a symptom, a draft job with no guide video, a budget and two costs,
-a test only the take log holds, a request of j_d sent and not fetched, a cast member with no picture; project h3demo (the
+a test only the take log holds, a request of j_d sent and not fetched, a cast member with no picture, two wanted pictures
+on the Krea 2 route (one with no prompt); project h3demo (the
 target tests' fixture) for the local render. Verdicts wait in both: in alpha a take, a board, stills, texts of its
 films and the song; in h3demo a prompt.
 """
@@ -103,6 +104,10 @@ def seed_alpha(tfd, tfr, projects: Path) -> Path:
     tfr.add_no_guide_job(alpha, "j_d", "draft")
     tfd.touch(alpha / "jobs/j_d/take_1.json", json.dumps({"route": "fal-seedance", "prediction_id": "fake-0123456789ab",
                                                           "price_estimate_usd": 1.1}))
+    # pictures for this PC: one wanted with a prompt, one without
+    run("ref", "want", "--kind", "image", "--about", "the hall by day", "--route", "krea2", "--location", "Hall",
+        "--scene", "s01", "--prompt", "a long panelled hall by day, tall windows on the right, empty, eye-height 35mm")
+    run("ref", "want", "--kind", "image", "--about", "the cellar", "--route", "krea2")
     run("cast", "add", "Mara", "--about", "the housekeeper, sixty, grey plait")  # no picture yet: under Wanted
     # sound: two lines, Bronson with a voice, a voice sound from line l02, an inbox track
     wav = b"RIFF" + bytes(40)
@@ -129,12 +134,15 @@ def main() -> int:
     a = ap.parse_args()
     for k in CLEARED:
         os.environ.pop(k, None)
+    sys.path.insert(0, str(REPO / "tests"))
+    from standin_comfy import StillComfy, workspace
+    root = Path(tempfile.mkdtemp(prefix="scratch_desk_"))
+    os.environ["BARSHEET_COMFY_HOME"] = str(workspace(root / "comfy"))  # read as fp loads: never the owner's workspace
     tfd, tfr, tt = load_tests()
-    from test_h3_run import STUB as H3_STUB, STUB_LT, Comfy
+    from test_h3_run import STUB as H3_STUB, STUB_LT
     from test_review_run import AGY, FFMPEG, FFPROBE
     from test_voice_run import KEY as VOICE_KEY, Stub as VoiceStub
 
-    root = Path(tempfile.mkdtemp(prefix="scratch_desk_"))
     projects = root / "projects"
     projects.mkdir()
     plat = root / "platform"
@@ -164,7 +172,7 @@ def main() -> int:
     os.environ["FAKE_STEP_S"] = "3"  # one that starts with "slowly" pauses this long at each step ("offer": it proposes a change)
     os.environ["FAKE_RUNNER_MARKER"] = str(root / "runner_marker.txt")
     os.environ["FAKE_RUNNER_SECONDS"] = "4"
-    comfy = Comfy()
+    comfy = StillComfy(seconds=4)  # a still takes four seconds, and is a flat colour
     vsrv = ThreadingHTTPServer(("127.0.0.1", 0), VoiceStub)
     vsrv.daemon_threads = True
     vsrv.calls, vsrv.modes = [], ["ok"]

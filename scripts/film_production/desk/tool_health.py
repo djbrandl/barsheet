@@ -186,7 +186,8 @@ def comfyui(app) -> dict:
         blocked = stops("a single H3 render", gone(studio), away) + stops("a chained H3 render", gone(chain), away)
     else:
         blocked = stops("a local H3 render", away)
-    return row("comfyui", "ComfyUI", "Local H3 renders on this PC's GPU", paid.local_kind(),
+    blocked += stops("a picture on this PC (Krea 2)", gone(home / "scripts/digital_double/common.py"), away)
+    return row("comfyui", "ComfyUI", "Local H3 renders and Krea 2 pictures on this PC's GPU", paid.local_kind(),
                answer(ok, f"{url}, {st['running']} running, {st['pending']} waiting" if ok else url), blocked=blocked)
 
 

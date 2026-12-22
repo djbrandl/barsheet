@@ -509,6 +509,21 @@ export function openWantedAdd(ctx, preset = {}) {
   });
 }
 
+/** A wanted picture with the look of picture `e` and the subject written here (ref.samelook). */
+export function openSameLook(ctx, e) {
+  return formDialog(ctx, `The look of ${e.id}, a different subject`, {
+    build: (data, again, close, added) => {
+      const form = fieldForm({
+        project: ctx.project, op: "ref.samelook", fixed: { id: e.id }, saveLabel: "Add the wanted picture", model: data.model,
+        fields: libFields(data, { made: false }).filter((f) => f.key !== "route").map((f) => (f.key === "about" ? { ...f, required: true } : f)),
+        values: { tags: arr(e.tags), scenes: [] },
+        onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
+      });
+      return { el: h("div", {}, h("p", { class: "small muted" }, "The model build, the LoRAs and the settings go along as this picture was made with. Nothing is made yet."), form.el) };
+    },
+  });
+}
+
 // ----------------------------------------------------------------------------- locks
 const lockEntry = (data, id) => arr(data.model.locks).find((k) => k.id === id) || null;
 // a lock's kind in words, and who may own it (fp.LOCK_KINDS)

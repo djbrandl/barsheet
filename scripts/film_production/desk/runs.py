@@ -13,7 +13,8 @@ evidence on disk. So a relaunched desk, or a second one, sees the run, never sta
 
 Two more kinds of run sit beside it. A local H3 render (`h3_run.py`, which registers its own take) shares the render
 slot and its marker with the paid take: one render at a time on this PC. A Gemini review (`review_run.py`) has its own
-slot per project, `<project>/takes/runs/review.json`. Both are quoted by the tool's dry run, started only by the
+slot per project, `<project>/takes/runs/review.json`. A local still (`still_run.py`, one wanted picture on ComfyUI) is a third
+kind and shares the render slot too: one GPU. All are quoted by the tool's dry run, started only by the
 director's confirm, write their whole output to a run log in takes/runs/, and end in one sentence per exit meaning.
 
 Every refusal is a RunError with a line the director can read; anything unexpected is logged here and answered
@@ -117,6 +118,17 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
     "unregistered": "The report was written but not registered; the run log says how to register it by hand.",
     "error": "review_run could not read the item or the ledger; nothing was sent.",
     "unknown": "The review ended without a final line; the run log says what happened.",
+}
+# The local still (still_run.py: one wanted picture on ComfyUI): the render slot, as the local H3 render.
+STILL_IN_PANEL = "a picture cannot be made from the Claude panel: the director starts it on the desk"
+STILL_END = {  # still_run.py's exit meanings, one sentence each
+    "done": "The picture is made and in the library, as a draft.",
+    "refused": "The picture was refused; nothing was started.",
+    "failed": "ComfyUI made no picture; nothing changed.",
+    "unregistered": "The picture was made but the library did not take it; it is in the references folder, and Assets lists "
+                    "it under Loose files.",
+    "error": "still_run could not read the entry or the ledger; nothing was started.",
+    "unknown": "The run ended without a final line; the run log and the library say what happened.",
 }
 LOCAL_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "unregistered"}
 REVIEW_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "signin", 6: "quota", 7: "unregistered"}
@@ -420,7 +432,7 @@ def marker_problem(m) -> str | None:
             ("project", isinstance(m.get("project"), str)),
             ("job", isinstance(m.get("job"), str) and NAME_RE.fullmatch(m["job"]) if ph == "local"
              else m.get("job") is None),
-            ("key", isinstance(m.get("key"), str) and KEY_RE.fullmatch(m["key"]) if ph == "review"
+            ("key", isinstance(m.get("key"), str) and KEY_RE.fullmatch(m["key"]) if ph in ("review", "still")
              else m.get("key") is None),
             ("scene", isinstance(m.get("scene"), str) and NAME_RE.fullmatch(m["scene"]) if ph == "voice"
              else m.get("scene") is None),
@@ -504,6 +516,19 @@ def tool_end_local(lines: list[str]) -> tuple[str, str | None]:
     return "unknown", None
 
 
+def tool_end_still(lines: list[str]) -> tuple[str, str | None]:
+    """still_run.py's end state and its own final line, read from its output."""
+    for i in range(len(lines) - 1, -1, -1):
+        x = lines[i]
+        if x.startswith("picture: "):
+            said = next((y for y in lines[i + 1:] if y.startswith("ledger: ")), None)
+            return ("done" if said and "registered (draft)" in said else "unregistered"), said or x
+        for prefix, state in (("refused:", "refused"), ("failed:", "failed"), ("error:", "error")):
+            if x.startswith(prefix):
+                return state, x
+    return "unknown", None
+
+
 def tool_end_review(lines: list[str]) -> tuple[str, str | None]:
     """review_run.py's end state and its own final line, read from its output."""
     for x in reversed(lines):  # from the end: the first decisive line wins
@@ -538,6 +563,8 @@ def tool_end_voice(lines: list[str]) -> tuple[str, str | None]:
 # marker with a recent log stays busy.
 KINDS = {
     "local": {"marker": MARKER, "lock": FINISH_LOCK, "end": LOCAL_END, "exits": LOCAL_EXIT, "parse": tool_end_local,
+              "max_s": LOCAL_MAX_S},
+    "still": {"marker": MARKER, "lock": FINISH_LOCK, "end": STILL_END, "exits": LOCAL_EXIT, "parse": tool_end_still,
               "max_s": LOCAL_MAX_S},
     "review": {"marker": REVIEW_MARKER, "lock": REVIEW_LOCK, "end": REVIEW_END, "exits": REVIEW_EXIT,
                "parse": tool_end_review, "max_s": REVIEW_MAX_S},
@@ -625,6 +652,7 @@ class RunManager:
         self._local_quotes: dict[str, dict] = {}
         self._review_quotes: dict[str, dict] = {}
         self._voice_quotes: dict[str, dict] = {}
+        self._still_quotes: dict[str, dict] = {}
         self._voices_lock = threading.Lock()  # one voices refresh at a time
         self._tool_runs: dict[str, dict[str, dict]] = {k: {} for k in KINDS}  # kind -> project -> current or last run
         self._local_runs, self._review_runs = self._tool_runs["local"], self._tool_runs["review"]
@@ -690,8 +718,8 @@ class RunManager:
         busy = None
         if present:
             other, m = present[0]
-            busy = {"project": other.name, "job": m.get("job") if isinstance(m.get("job"), str) else "?"}
-        slot = dict(busy, kind="local" if present[0][1].get("phase") == "local" else "paid") if busy else None
+            busy = {"project": other.name, "job": self._going(m) or "?"}
+        slot = dict(busy, kind=m["phase"] if m.get("phase") in ("local", "still") else "paid") if busy else None
         rm = read_marker(review_marker_path(pdir))
         review_busy = None
         if rm is not None:
@@ -705,10 +733,11 @@ class RunManager:
             local = self._snapshot(self._local_runs.get(pdir.name))
             review = self._snapshot(self._review_runs.get(pdir.name))
             voice = self._snapshot(self._tool_runs["voice"].get(pdir.name))
+            still = self._snapshot(self._tool_runs["still"].get(pdir.name))
         fetch = {"fetch_time": self.time_said("fetch", FETCHED)} if unfinished else {}
         return {"runner": self.runner, "run": run, "busy": busy, "unfinished": unfinished, **fetch,
                 "local": {"run": local, "busy": slot}, "review": {"run": review, "busy": review_busy},
-                "voice": {"run": voice, "busy": voice_busy}}
+                "voice": {"run": voice, "busy": voice_busy}, "still": {"run": still, "busy": slot}}
 
     def health(self) -> dict:
         """{local: live|test, reviewer: live|test|none, voice: live|test|none} for GET /api/health."""
@@ -750,7 +779,11 @@ class RunManager:
                     return "live"
             except OSError:
                 pass
-        port = re.search(r":(\d+)(?:/|$)", self.comfy.split("//", 1)[-1])
+        return self.still_kind()
+
+    def still_kind(self) -> str:
+        """test only when a ComfyUI address is given and it is not port 8000; anything else may be the real one: live."""
+        port = re.search(r":(\d+)(?:/|$)", (self.comfy or "").split("//", 1)[-1])
         return "live" if port is None or port.group(1) == "8000" else "test"
 
     def reviewer_kind(self) -> str:
@@ -810,6 +843,24 @@ class RunManager:
             raise
         except Exception:
             log.exception("local start %s failed", project)
+            raise RunError(500, START_FAILED)
+
+    def still_prepare(self, project: str, entry) -> dict:
+        try:
+            return self._still_prepare(project, entry)
+        except RunError:
+            raise
+        except Exception:
+            log.exception("still prepare %s %s failed", project, entry)
+            raise RunError(500, "the picture could not be prepared")
+
+    def still_start(self, project: str, quote, confirm) -> dict:
+        try:
+            return self._still_start(project, quote, confirm)
+        except RunError:
+            raise
+        except Exception:
+            log.exception("still start %s failed", project)
             raise RunError(500, START_FAILED)
 
     def review_prepare(self, project: str, key, file=None, brief="review") -> dict:
@@ -1166,10 +1217,16 @@ class RunManager:
         if hits:
             raise RunError(409, ON_DISK if any(u["on_disk"] for u in hits) else UNFETCHED)
 
+    @staticmethod
+    def _going(m: dict) -> str | None:
+        """What a render slot's marker is making: its job, or the library entry of a still."""
+        return m["job"] if isinstance(m.get("job"), str) else m["key"].replace(":", " ") if isinstance(
+            m.get("key"), str) else None
+
     def _refuse_if_busy(self) -> None:
         present = self._present()
         if present:
-            raise RunError(409, f"a run is going for {present[0][1].get('job') or 'another job'}")
+            raise RunError(409, f"a run is going for {self._going(present[0][1]) or 'another job'}")
 
     # ------------------------------------------------------------------ tools
     def _env(self) -> dict:
@@ -1573,7 +1630,7 @@ class RunManager:
         with self._guard:
             if m["run_id"] in self._watching:
                 return
-        if m["phase"] == "local":
+        if m["phase"] in ("local", "still"):
             self._reconcile_tool(pdir, m, marker_path(pdir), LOCAL_MAX_S)
             return
         if m["pid"] is None:
@@ -1965,6 +2022,57 @@ class RunManager:
                 run = self._launch_tool(pdir, m, "h3_run.py", [str(q["dir"]), *self._local_args(), "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
+    def _still_prepare(self, project: str, entry) -> dict:
+        pdir = self._gate_tool(project, STILL_IN_PANEL)
+        if not isinstance(entry, str) or not re.fullmatch(r"r\d{1,9}", entry):
+            raise RunError(409, "that is not a library entry")
+        with self._op:
+            with self._guard:
+                self._still_quotes.pop(pdir.name, None)
+            self._reconcile()
+            self._refuse_if_busy()
+        rev = sha1(pdir / fp.LEDGER)
+        args = [str(pdir), entry, *([f"--comfy={self.comfy}"] if self.comfy else [])]
+        code, text = self._dry("still_run.py", args)
+        clean = Cleaner(pdir).text(text)
+        if code != 0:
+            raise RunError(409, self._refusal(clean))
+        problems = [x.strip()[len("blocked: "):] for x in clean if x.startswith("  blocked: ")]
+        if problems:
+            raise RunError(409, problems[0], problems[1:])
+        facts = json.loads(next(x for x in text.splitlines() if x.startswith("facts: "))[len("facts: "):])
+        s = facts["settings"]
+        n = len(s["loras"])
+        size = f"{s['size']}, {s['steps']} steps, {s['build']}" + (f", {n} LoRA{'s' if n > 1 else ''}" if n else "")
+        q = {"id": secrets.token_urlsafe(24), "entry": entry, "rev": rev, "size": size,
+             "args": [*args, f"--seed={facts['seed']}"], "expires": time.monotonic() + LOCAL_QUOTE_S}
+        with self._guard:
+            self._still_quotes[pdir.name] = q
+        return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": entry, **facts,
+                "comfy": next((x[len("comfyui: "):] for x in clean if x.startswith("comfyui: ")), None),
+                **writes_fields(pdir, text, "picture"), "problems": [],
+                "time": self.time_said("still", size, self.still_kind())}
+
+    def _still_start(self, project: str, quote, confirm) -> dict:
+        pdir = self._gate_tool(project, STILL_IN_PANEL)
+        key, gone = pdir.name, "that is not a live quote for a picture: prepare it again"
+        with self._op:
+            q = self._tool_quote(self._still_quotes, key, quote, gone)
+            if not isinstance(confirm, str) or confirm != q["entry"]:
+                raise RunError(400, f"confirm with the library entry, {q['entry']}")
+            if sha1(pdir / fp.LEDGER) != q["rev"]:
+                with self._guard:
+                    self._still_quotes.pop(key, None)
+                raise RunError(409, "the project changed since this was prepared: prepare the picture again")
+            self._reconcile()
+            self._refuse_if_busy()
+            self._use_quote(self._still_quotes, key, q, gone)
+            with self._lock_for(key):
+                m = self._tool_marker(pdir, "still", key=f"library:{q['entry']}", size=q["size"])
+                self._reserve(pdir, m)  # the render slot: one GPU
+                run = self._launch_tool(pdir, m, "still_run.py", [*q["args"], "--go"])
+        return {"ok": True, "run": self._locked_snapshot(run)}
+
     def _review_prepare(self, project: str, key, file, brief) -> dict:
         pdir = self._gate_tool(project, REVIEW_IN_PANEL)
         if not isinstance(key, str) or len(key) > 160 or re.search(r"[\x00-\x1f\x7f]", key):
@@ -2175,8 +2283,10 @@ class RunManager:
         run_id = secrets.token_hex(8)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "_" + run_id[:4]
         name = {"local": f"{job}_local_{stamp}.log", "review": f"review_{stamp}.log",
+                "still": f"{str(key).partition(':')[2]}_still_{stamp}.log",
                 "voice": f"{scene}_desk_voice_{stamp}.log"}[phase]
-        runner = {"local": self.local_kind, "review": self.reviewer_kind, "voice": self.voice_kind}[phase]()
+        runner = {"local": self.local_kind, "review": self.reviewer_kind, "voice": self.voice_kind,
+                  "still": self.still_kind}[phase]()
         return {"run_id": run_id, "project": pdir.name, "job": job, "key": key, "scene": scene, "phase": phase,
                 "runner": runner, "size": size, "pid": None, "created": None, "log": name, "started": utc()}
 

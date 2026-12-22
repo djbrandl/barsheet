@@ -240,6 +240,9 @@ export const api = {
   // and the confirm its route asks for. The status of all of them is GET run.
   localPrepare: (p, body) => request("POST", pUrl(p, "/local/prepare"), body),
   localStart: (p, body) => request("POST", pUrl(p, "/local/start"), body),
+  /** One wanted picture on this PC (Krea 2): prepare {id}, start {quote, confirm: id}. */
+  stillPrepare: (p, body) => request("POST", pUrl(p, "/still/prepare"), body),
+  stillStart: (p, body) => request("POST", pUrl(p, "/still/start"), body),
   reviewPrepare: (p, body) => request("POST", pUrl(p, "/review/prepare"), body),
   reviewStart: (p, body) => request("POST", pUrl(p, "/review/start"), body),
   voicePrepare: (p, body) => request("POST", pUrl(p, "/voice/prepare"), body),

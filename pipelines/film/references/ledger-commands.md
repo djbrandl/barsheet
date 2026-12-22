@@ -66,6 +66,8 @@ fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [
     #   is refused until filled: "rNNN has no file yet. Fill it first." + fp ref <p> fill rNNN FILE
 fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wanted entry, of its kind; clears wanted
 fp ref <p> set <rNNN> [add's flags; "" clears] | state <rNNN> draft|tested|locked [--evidence E] [--note T]
+fp ref <p> another <rNNN> | same-look <rNNN> --about T [want's flags]   # a wanted picture like one that is there: its words
+    #   and look, or its look alone; `python scripts/film_production/still_run.py <p> <rNNN>` shows what making it here would send
 fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a job sends it or it is locked
 fp package <p> <jid> [--write]    # targets.py compiles the job for its target; --write writes jobs/<jid>/package.json
 fp learn <p> add --text T [--source S] [--by director|claude] [--platform]   # --platform also files it as PNNNN

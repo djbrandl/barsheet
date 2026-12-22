@@ -1819,7 +1819,8 @@ def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
     assert desk.get("/api/projects/alpha/run")[1] == {"runner": "none", "run": None, "busy": None, "unfinished": [],
                                                        "local": {"run": None, "busy": None},
                                                        "review": {"run": None, "busy": None},
-                                                       "voice": {"run": None, "busy": None}}
+                                                       "voice": {"run": None, "busy": None},
+                                                       "still": {"run": None, "busy": None}}
     assert desk.get("/api/projects/nope/run")[0] == 404
 
 
@@ -1827,7 +1828,7 @@ def test_run_status_shape_and_rev_run(run_desk):
     status, body, _ = run_desk.get("/api/projects/alpha/run")
     assert status == 200 and body == {"runner": "test", "run": None, "busy": None, "unfinished": [],
                                     "local": {"run": None, "busy": None}, "review": {"run": None, "busy": None},
-                                    "voice": {"run": None, "busy": None}}
+                                    "voice": {"run": None, "busy": None}, "still": {"run": None, "busy": None}}
     assert run_desk.get("/api/projects/alpha/rev")[1]["run"] is False
 
 
@@ -3350,6 +3351,7 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
     for meth, out in (("local_prepare", {"quote": "q1"}), ("local_start", {"ok": True, "run": {}}),
                       ("review_prepare", {"quote": "q2"}), ("review_start", {"ok": True, "run": {}}),
                       ("voice_prepare", {"quote": "q3"}), ("voice_start", {"ok": True, "run": {}}),
+                      ("still_prepare", {"quote": "q4"}), ("still_start", {"ok": True, "run": {}}),
                       ("voices_refresh", {"ok": True, "voices": 2, "left": 5}),
                       ("voices", {"voices": [{"id": "a", "name": "Ava"}], "left": 5, "fetched": "x"})):
         monkeypatch.setattr(d.app.paid, meth, (lambda m, o: lambda *a: calls.append((m, a)) or o)(meth, out))
@@ -3359,7 +3361,9 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
               ("review_prepare", ("beta", "take:j_b/2", None, "arc"))),
              ("review/start", {"quote": "q2"}, 202, ("review_start", ("beta", "q2"))),
              ("voice/prepare", {"scene": "s01", "lines": ["l01"]}, 200, ("voice_prepare", ("beta", "s01", ["l01"]))),
-             ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))))
+             ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))),
+             ("still/prepare", {"id": "r001"}, 200, ("still_prepare", ("beta", "r001"))),
+             ("still/start", {"quote": "q4", "confirm": "r001"}, 202, ("still_start", ("beta", "q4", "r001"))))
     for sub, body, code, call in cases:
         assert d.post(f"/api/projects/beta/{sub}", body)[0] == 403, sub        # not the page's own request
         assert d.post(f"/api/projects/beta/{sub[:-1]}%{ord(sub[-1]):02x}", body, headers=SAME)[0] == 404
@@ -3416,7 +3420,7 @@ def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs(cpdesk
     d = cpdesk
     calls = []
     for meth in ("prepare", "start", "resume", "local_prepare", "local_start", "review_prepare", "review_start",
-                 "voice_prepare", "voice_start", "voices_refresh"):
+                 "voice_prepare", "voice_start", "still_prepare", "still_start", "voices_refresh"):
         monkeypatch.setattr(d.app.paid, meth, (lambda m: lambda *a: calls.append(m) or {"ok": True})(meth))
     guarded = (("/api/projects/beta/run/prepare", {"job": "j_b"}, 200),
                ("/api/projects/beta/run/start", {"quote": "q", "confirm_usd": 1, "label": "test"}, 202),
@@ -3424,10 +3428,12 @@ def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs(cpdesk
                ("/api/projects/beta/local/start", {"quote": "q", "confirm": "j_b"}, 202),
                ("/api/projects/beta/review/start", {"quote": "q"}, 202),
                ("/api/projects/beta/voice/start", {"quote": "q", "confirm_chars": 4}, 202),
+               ("/api/projects/beta/still/start", {"quote": "q", "confirm": "r001"}, 202),
                ("/api/voices/refresh", {}, 200))
     readers = (("/api/projects/beta/local/prepare", {"job": "j_b"}), ("/api/projects/beta/review/prepare",
                                                                      {"key": "take:j_b/2"}),
-               ("/api/projects/beta/voice/prepare", {"scene": "s01"}))
+               ("/api/projects/beta/voice/prepare", {"scene": "s01"}),
+               ("/api/projects/beta/still/prepare", {"id": "r001"}))
     seen = threading.Event()
     t = threading.Thread(target=lambda: d.sse({"thread": "platform", "message": "sleep"},   # another slot than beta's
                                               on_event=lambda e: seen.set()), daemon=True)
@@ -3437,7 +3443,7 @@ def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs(cpdesk
         assert d.post(path, body, headers=SAME)[:2] == (409, {"error": server.TURN_RUNNING}), path
     for path, body in readers:                                                 # prepare routes that only read
         assert d.post(path, body, headers=SAME)[0] == 200, path
-    assert calls == ["local_prepare", "review_prepare", "voice_prepare"]
+    assert calls == ["local_prepare", "review_prepare", "voice_prepare", "still_prepare"]
     assert d.post("/api/claude/stop", {"thread": "platform"})[1]["stopped"] is True
     t.join(20)
     deadline = time.time() + 10
@@ -3446,7 +3452,8 @@ def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs(cpdesk
     calls.clear()
     for path, body, code in guarded:
         assert d.post(path, body, headers=SAME)[0] == code, path
-    assert calls == ["prepare", "start", "resume", "local_start", "review_start", "voice_start", "voices_refresh"]
+    assert calls == ["prepare", "start", "resume", "local_start", "review_start", "voice_start", "still_start",
+                     "voices_refresh"]
 
 
 def test_one_reference_entry_is_re_roled_moved_or_removed_alone(pdesk):

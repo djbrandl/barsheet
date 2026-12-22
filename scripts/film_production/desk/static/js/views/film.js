@@ -63,7 +63,7 @@ function runsOf(run) {
   if (!run) return [];
   const out = [];
   const one = (kind, b) => { if (b && typeof b === "object") out.push({ kind, ...b }); else if (b) out.push({ kind }); };
-  one("paid", run.busy);
+  one("paid", (run.local && run.local.busy) || run.busy); // the render slot names its own kind
   for (const k of ["local", "review", "voice"]) one(k, run[k] && run[k].busy);
   return out;
 }
@@ -109,6 +109,8 @@ function statement(L) {
       ? ["Gemini is reading ", h("span", { class: "run" }, itemLabel(r.key || "", L.film.model) || "an item"), "."]
       : r.kind === "voice"
         ? ["The lines of ", h("span", { class: "run" }, r.scene || "a scene"), " are being spoken."]
+        : r.kind === "still"
+        ? ["A picture is being made on this PC: ", h("span", { class: "run" }, r.job || "one that is wanted"), "."]
         : ["A take of ", h("span", { class: "run" }, r.job ? name(r.job) : "a job"), ` is rendering${r.kind === "local" ? " on this PC" : ""}.`];
     return [h("h1", { class: "fl-statement" }, sentence), second("")];
   }

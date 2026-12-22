@@ -1951,6 +1951,7 @@ def sibling(name: str):
 
 changes = sibling("changes")
 backups = sibling("backups")
+looks = sibling("looks")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -4836,6 +4837,58 @@ def check_filled(entry: dict, state: str, how: str | None = None) -> None:
         raise refusal(f"{entry['id']} has no file yet. Fill it first.", how)
 
 
+def library_file(L: Ledger, lib: list[dict], entry: dict, f: Path) -> str:
+    """Put a file into a library entry; one file is one entry."""
+    stored = store_path(L, f)
+    check_one_entry(lib, stored, entry, f"fp ref {L.cli} set rNNN ...")
+    sha, size, _ = facts(f)
+    entry.update({"path": stored, "sha1": sha, "bytes": size})
+    return stored
+
+
+def want_after(L: Ledger, a, src: dict) -> dict:
+    """A wanted picture asked for after one that is there. `another`: the same words, look and references, for a new seed;
+    `same-look`: its look only, for a subject the director names. The look goes along as it was made with."""
+    if src.get("kind") != "image" or src.get("wanted"):
+        raise refusal(f"Library {src['id']} is not a picture that is there, so nothing can be made like it.")
+    lib, made = L.data["library"], looks.made_with(src)
+    rid, n = next_id(lib, "r", L.data, "library_seq")
+    entry = {"id": rid, "kind": "image", "wanted": True, "tags": list(src.get("tags") or []), "about": "", "cast": [],
+             "locations": [], "scenes": [], "state": "draft", "date": now(),
+             "route": looks.ROUTE if made else src.get("route"), "like": looks.like_of(src)}
+    if a.op == "another":
+        entry.update({"about": src.get("about") or f"another like {src['id']}", "prompt": made.get("prompt") or src.get("prompt"),
+                      **{k: list(src.get(k) or []) for k in ("cast", "locations", "scenes")}})
+    else:
+        if not made:
+            raise refusal(f"The look of library {src['id']} was not recorded, so it cannot be used for another subject.")
+        if not free_text(a.about or "", "the description", ABOUT_MAX):
+            raise refusal("Say what the new picture shows.", "--about T")
+    ref_fields(L, a, entry)
+    lib.append(entry)
+    L.data["library_seq"] = n
+    return entry
+
+
+def record_still(proj: Path, rid: str, file: Path, made: dict) -> str:
+    """Runner hook: the picture a local render made fills its wanted entry, with what made it. Never raises: the picture
+    is on disk; the returned line says what happened."""
+    try:
+        with ledger_lock(proj):
+            L = Ledger(str(proj)).load()
+            entry = find_ref(L.data, rid)
+            if not entry.get("wanted"):
+                return f"ledger: library {rid} already has its file; the new picture is not registered"
+            check_unlocked("library", rid, entry)
+            stored = library_file(L, L.data["library"], entry, Path(file))
+            entry.pop("wanted")
+            entry["made_with"] = made
+            L.save(f"library {rid} filled by a local render: {stored}, seed {made['recipe']['sampler']['seed']}")
+            return f"ledger: library {rid} registered (draft): {stored}"
+    except (UserError, LedgerError, OSError) as e:
+        return f"ledger: {str(e).splitlines()[0]}; the picture is not registered"
+
+
 def cmd_ref(a):
     """The reference library: one entry per file the project uses as a reference, or wanted before its file exists.
     The file is never copied or moved; an id is never reused."""
@@ -4886,13 +4939,6 @@ def cmd_ref(a):
     if a.op not in ("state", "fill") and a.value is not None:
         raise UserError(f"unexpected argument '{a.value}'")
 
-    def register(entry: dict, f: Path) -> str:
-        stored = store_path(L, f)
-        check_one_entry(lib, stored, entry, f"fp ref {L.cli} set rNNN ...")
-        sha, size, _ = facts(f)
-        entry.update({"path": stored, "sha1": sha, "bytes": size})
-        return stored
-
     if a.op == "add":
         f = need_file(L, a.target)
         kind = ref_kind(f)
@@ -4900,7 +4946,7 @@ def cmd_ref(a):
         n = max([L.data.get("library_seq") or 0, *issued]) + 1  # a removed id is never reused
         entry = {"id": f"r{n:03d}", "path": None, "kind": kind, "tags": [], "about": "", "cast": [],
                  "locations": [], "scenes": [], "sha1": None, "bytes": None, "date": now()}
-        stored = register(entry, f)
+        stored = library_file(L, lib, entry, f)
         ref_fields(L, a, entry)
         lib.append(entry)
         L.data["library_seq"] = n
@@ -4908,6 +4954,12 @@ def cmd_ref(a):
         print(f"library {entry['id']} added: {ref_cell(entry)}")
         return 0
     entry = find_ref(L.data, a.target)
+    if a.op in ("another", "same-look"):
+        new = want_after(L, a, entry)
+        L.save(f"library {new['id']} wanted: " + (f"another like {entry['id']}" if a.op == "another"
+                                                  else f"the look of {entry['id']}, \"{new['about']}\""))
+        print(f"library {new['id']} wanted: {ref_cell(new)}")
+        return 0
     if a.op == "state":
         if any(getattr(a, k) is not None for k in REF_FIELD_FLAGS):
             raise refusal("A state change takes only the state, the evidence and a note.")
@@ -4926,7 +4978,7 @@ def cmd_ref(a):
         f = need_file(L, a.value)
         if ref_kind(f) != entry.get("kind"):
             raise refusal(f"Library {entry['id']} wants a {entry.get('kind')} file; {f.name} is {ref_kind(f)}.")
-        stored = register(entry, f)
+        stored = library_file(L, lib, entry, f)
         entry.pop("wanted", None)
         changed = ref_fields(L, a, entry)
         L.save(f"library {entry['id']} filled: {entry['kind']} {stored}" + (f"; {', '.join(changed)}" if changed else ""))
@@ -6158,8 +6210,8 @@ def build_parser() -> Parser:
     s.add_argument("--film", help="add: the film the scene is in (default: the only film); set: move it")
 
     s = sub("ref", cmd_ref)
-    s.add_argument("op", choices=["add", "set", "remove", "list", "state", "want", "fill"])
-    s.add_argument("target", nargs="?", help="add: the file | set, remove, state, fill: the library id rNNN")
+    s.add_argument("op", choices=["add", "set", "remove", "list", "state", "want", "fill", "another", "same-look"])
+    s.add_argument("target", nargs="?", help="add: the file | set, remove, state, fill, another, same-look: the library id rNNN")
     s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)} | fill: the file")
     for flag in ("--tags", "--about", "--cast", "--location", "--scene", "--surface", "--prompt", "--prompt-file",
                  "--evidence", "--note"):

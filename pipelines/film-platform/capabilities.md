@@ -11,6 +11,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | Asset state (draft, tested, locked) and verbatim locks (lens, light, voice, behaviour) | built, unproven | 2026-12-21. Locking and unlocking are the director's. A lock missing from a final's prompt is a notice, not a gate. |
 | A cast member or place in words alone, listed as wanting its picture and counted missing until it has one | built, unproven | 2026-12-22. Clicked through on the scratch desk. |
 | A wanted picture with its prompt and route, filled by a file | built, unproven | 2026-12-21. Routes: Krea 2 on this PC, Nano Banana 3 by hand. |
+| Every picture keeps what made it (prompt, look, settings, seed, route, references); another like it, or its look on another subject, from that record | built, unproven | 2026-12-22. Pictures brought in as files read "not recorded". |
 | A rejected take names what was wrong and where the work goes back to | built, unproven | 2026-12-21. The fix ladder in `pipelines/film/rules.md` decides. |
 | Work out of order; draft and final grades; a final held to the gates, or waived in the director's words | built, unproven | |
 | "What no longer agrees" after a change (`fp affected`) | built, unproven | Ran read-only on Dragon Waltz: 9 facts. |
@@ -24,6 +25,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | A Seedance job with no guide clip | built, unproven | 2026-12-21: a draft on any track, and a final on the direct track. A final on a guided track still sends its approved clip. No real run yet. |
 | A draft priced and run from the desk | built, unproven | 2026-12-21. Same check, price and cap as a final. |
 | A still through Nano Banana 3 | by hand | The platform writes the prompt and the reference list; the director runs it in Google's app and drops the file in. Calling it from code would bill an API key per picture: not built. |
+| A wanted picture made on this PC with Krea 2, from the desk | built, unproven | 2026-12-22. The workspace's own client and graph, run against a stand-in ComfyUI. Words only: no reference is sent. Needs one real render. |
 | One local H3 job, up to 15 s | built, unproven | Needs one real render. |
 | A chained H3 run, 2 to 6 segments (16 to 44 s), through the long-take runner | built, unproven | The long-take runner itself has not completed a real GPU run (`pipelines/long-take/procedure.md`). |
 | Re-rolling one segment of a finished chain | not built | A changed seed is a new run. |
