@@ -68,6 +68,7 @@ fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wan
 fp ref <p> set <rNNN> [add's flags; "" clears] | state <rNNN> draft|tested|locked [--evidence E] [--note T]
 fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a job sends it or it is locked
 fp package <p> <jid> [--write]    # targets.py compiles the job for its target; --write writes jobs/<jid>/package.json
+    # without --write, each prompt law the current prompt breaks follows as a notice: line, with its line number
 fp learn <p> add --text T [--source S] [--by director|claude] [--platform]   # --platform also files it as PNNNN
 fp learn <p> set <LNNN> [--state kept|dropped] [--note T] | list
 fp affected <p> [--film F] [--json]   # read-only: everything that no longer agrees (ledger.md, What a change touches)

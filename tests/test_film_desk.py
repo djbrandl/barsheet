@@ -2858,11 +2858,13 @@ def test_the_story_and_job_reads(pdesk):
     ok(d, {"op": "job.ref.add", "scene": "s01", "id": "j_new", "ref": "r001", "role": "location"})
     status, job, _ = d.get("/api/projects/beta/job?id=j_new")
     assert status == 200 and set(job) == {"job", "scene", "package", "problems", "package_error", "written", "prompt",
-                                          "refs", "takes", "sends", "film", "locks", "lock_notices", "same_failure", "run"}
+                                          "refs", "takes", "sends", "film", "locks", "lock_notices", "same_failure", "run",
+                                          "prompt_check"}
     assert (job["film"], job["locks"], job["lock_notices"], job["same_failure"]) == ("f01", [], [], [])
     assert job["scene"] == "s01" and job["job"]["id"] == "j_new" and "takes" not in job["job"]
     assert isinstance(job["package"], dict) and job["package"]
     assert isinstance(job["problems"], list) and job["package_error"] is None and job["prompt"] is None
+    assert job["prompt_check"] == {}  # no prompt to read
     assert job["written"] == {"exists": False, "stale": False}
     assert job["refs"] == [{"id": "r001", "role": "location", "at_s": None, "kind": "image", "path": "refs/plate.png",
                             "url": "/media/beta/refs/plate.png", "about": "the car"}]
@@ -2870,6 +2872,7 @@ def test_the_story_and_job_reads(pdesk):
     assert d.get("/api/projects/beta/job?id=j_new")[1]["written"] == {"exists": True, "stale": False}
     j_b = d.get("/api/projects/beta/job?id=j_b")[1]
     assert j_b["prompt"] == {"v": "v1", "text": "A door.\n"} and [t["n"] for t in j_b["takes"]] == [1, 2, 3, 4]
+    assert j_b["prompt_check"]["v"] == "v1" and {r["id"] for r in j_b["prompt_check"]["rows"]} >= {"buzzwords", "camera"}
     assert j_b["takes"][0]["file"]["url"] == "/media/beta/jobs/j_b/take_1.mp4"
     for bad_id in ("nope", "../x", ""):
         assert d.get("/api/projects/beta/job?id=" + quote(bad_id))[:2] == (404, {"error": "no such job"})

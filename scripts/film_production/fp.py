@@ -5826,7 +5826,8 @@ def cmd_package(a):
         print(json.dumps(package, indent=2, ensure_ascii=False))
     for p in problems:
         print(f"problem: {p}")
-    for x in lock_notices(L, job) + same_failure_notices_job(job):
+    checked = [] if a.write else targets.prompt_notices(targets.prompt_check(L, job, package))
+    for x in lock_notices(L, job) + same_failure_notices_job(job) + checked:
         print(f"notice: {x}")
     if a.write:
         for p in paths:

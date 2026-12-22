@@ -3467,6 +3467,11 @@ class App:
         except Exception:
             log.exception("could not read what job %s would send", jid)
             sends = None
+        try:  # the prompt against its grammar and the director's laws (None when it could not be run; logged)
+            check = fp.load_targets().prompt_check(L, jb, package) or {}
+        except Exception:
+            log.exception("could not check the prompt of job %s", jid)
+            check = None
         cur = fp.current(fp.slot("job", jb, "prompt"))
         lib = {x.get("id"): x for x in fp.library_of(L.data)}
         refs = []
@@ -3483,7 +3488,7 @@ class App:
                 "problems": problems, "package_error": package_error,
                 "written": {"exists": (base / "jobs" / jid / targets_package_name()).is_file(), "stale": stale},
                 "prompt": {"v": cur.get("v"), "text": self.read_project_text(base, cur.get("path"))[0]} if cur else None,
-                "refs": refs, "takes": takes_out, "sends": sends, "film": sc.get("film"),
+                "prompt_check": check, "refs": refs, "takes": takes_out, "sends": sends, "film": sc.get("film"),
                 "run": self.paid.run_view(base.resolve(), L, jb),
                 "locks": fp.locks_for_job(L, jb), "lock_notices": fp.lock_notices(L, jb),
                 "same_failure": fp.same_failure_notices_job(jb)}

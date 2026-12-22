@@ -7,7 +7,7 @@ A local browser app over the film pipeline. An agent fills in the world's data m
 - The director: `start.bat` in the platform's folder (any Python 3.11 or later; local rendering needs `comfy_home` set in `barsheet.local.json`). It opens `http://127.0.0.1:8770/`; closing its window stops the desk, never a run that is going.
 - A Claude session: the preview named `barsheet` in `.claude/launch.json`. It runs with the live tools: never press a check or a start there. Opening Health is safe there: it makes one bare connection per internet service, with no key, no request and no charge.
 - To exercise runs: `python tests/scratch_desk.py --port <n>`. It serves these page files over a throwaway world with two films, wired to stand-in tools; nothing real can be started from it, and it never touches `projects/` or the platform inbox.
-- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`, `test_find.py`, `test_backups.py`, `test_edit_list.py`, `test_run_times.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
+- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`, `test_find.py`, `test_backups.py`, `test_edit_list.py`, `test_run_times.py`, `test_prompt_check.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
 
 ## Pages
 
@@ -23,7 +23,7 @@ The steps are the navigation, in the order a film is usually made. The order is 
 | Script | the film's script, by version, and the spoken lines scene by scene | new versions, verdicts, lines |
 | Storyboard | one scene: rungs, structure, shots, notes, history | scene and shot forms, boards, notes |
 | Assets | first, readiness by shot: what each shot needs, what exists, its state, the earliest missing thing. Then cast, places, look and locks, voices and sound, guides (pre-vis and blockout, each its own job), wanted pictures, the library, the inbox | uploads, tags, descriptions, voices; state (draft, tested, locked); a lock's exact words; a cast member or place in words, its picture later; a wanted picture and the file that fills it |
-| Shots | a job: its prompt, references, lock notices, package, what a run would send, what a take costs and how long such takes took, spend against the cap and the film's budget, the run section | job form, references and roles, grade, caps, a run |
+| Shots | a job: its prompt, references, lock notices, package, the prompt check, what a run would send, what a take costs and how long such takes took, spend against the cap and the film's budget, the run section | job form, references and roles, grade, caps, a run |
 | Pick | the takes of the film's jobs: watch, the Gemini review, approve or reject | verdicts; on a rejection, what was wrong |
 | Cut | one scene's cut on a time axis with sound; the film's cut as an edit list; the film's finish gate | sounds, notes, a voice run, the finish gate |
 | Waiting on you | every open verdict of every world and film, by world: each row names the item (the link to its own page), its film, scene and step, opens its file, and says for a take whether Gemini has reviewed it | verdicts, in place, as on the item's own page |
@@ -67,6 +67,16 @@ The top bar's "Waiting on you" counts the open verdicts of every world and opens
 - **No picture yet.** A cast member needs only a name, a place a name and words. Until one has its sheet or plate, its card says so and Wanted lists it first, with its words and the library entries that name it; a picture dropped there becomes its sheet or plate, never in place of one that is there by then. One whose file is gone is listed again and says so; a locked one says to unlock it first. A place without its plate stays a draft. Readiness counts the picture as missing in each shot that names it.
 - **Wanted.** A picture that does not exist yet is entered with its prompt and its route (Krea 2 on this PC, or Nano Banana 3 by hand in Google's app). The page offers the prompt to copy and takes the finished file. No code calls Google. A wanted entry stays a draft and is never sent with a job until it is filled.
 - **Readiness** asks nothing new of a draft. It lists what a shot's final would need and reads a lock that does not exist as "none yet".
+
+## Shots: the prompt check
+
+A job's Package ends with its current prompt against the director's prompt laws, as a checklist: kept, broken, or not judged. A broken law names each line that breaks it, with the words there; something missing names the line it should follow. Nothing asks for it: it is read again with the page.
+
+- **The laws are notices.** No buzzwords, only what a camera sees, one camera job per shot, a closing line that keeps wardrobe, props, layout and light, audio on purpose, no dead time, exact length, lean, the positive state. They refuse nothing, on a draft or a final.
+- **The Seedance grammar** is listed apart, for a Seedance job: a paid take is refused while one of its lines is broken, as before.
+- Where that grammar decides otherwise (it asks for a paragraph of negatives and sets no length cap) the law says so and is not judged. What no text check can judge says "Yours to read".
+- Spoken words and words in quotes are not judged.
+- One home: `scripts/film_production/prompt_lint.py`. A turn reads the same lines as notices of `fp package <p> <jid>`.
 
 ## Pick: where a rejected take goes back to
 

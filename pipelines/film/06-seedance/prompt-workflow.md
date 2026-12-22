@@ -15,6 +15,7 @@ runbook).
    the project folder) and `jobs.json` sits in the job folder; put the `handoff` key in every new job.json.
    Fix genuine prompt defects; if a lint check false-fires on legitimate wording (e.g., a valid colour/material
    descriptor), pass `--lint-override "<reason>"` with the director's approval rather than distorting the prompt. Lint
+   names the line of each failure, and lists the director's prompt laws it breaks as notices (they refuse nothing). It
    checks form; it cannot see whether each Action line is something the blockout shows—read that against the contact sheet.
 4. Build `projects/<p>/jobs/<jid>/job.json`. Dry-run the route's runner for the price line:
    `python pipelines/film/tools/seedance_http.py projects/<p>/jobs/<jid>` for fal (with a key, the dry run also uploads the refs

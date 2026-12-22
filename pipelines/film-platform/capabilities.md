@@ -15,6 +15,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | Work out of order; draft and final grades; a final held to the gates, or waived in the director's words | built, unproven | |
 | "What no longer agrees" after a change (`fp affected`) | built, unproven | Ran read-only on Dragon Waltz: 9 facts. |
 | A job compiled into a package for Seedance or local H3 | built, unproven | |
+| A job's prompt checked against the director's prompt laws, each broken one with its line | built, unproven | 2026-12-22. Clicked through on the scratch desk and read over four earlier prompts. A word list and simple grammar: it can miss, and it can name a line that is fine. Notices only. |
 
 ## Runs (each starts only on the director's go)
 
