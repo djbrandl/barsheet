@@ -3589,7 +3589,7 @@ class App:
             raise bad("key must be an item key")
         out, about, filed = [], {r.get("id"): r.get("item") for r in L.data.get("reports") or []}, {}
         for f in L.data.get("flags") or []:
-            if f.get("report") in about:
+            if isinstance(f.get("report"), str) and f["report"] in about:
                 filed.setdefault(f["report"], []).append({k: f.get(k) for k in ("id", "item", "state", "text", "note", "kind",
                                                                                 "t", "t_end", "report")})
         for r in L.data.get("reports") or []:

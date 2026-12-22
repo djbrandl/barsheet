@@ -127,8 +127,8 @@ def check(given) -> dict:
 def close(data: dict, item: str, note: str, of: list[str]) -> list[str]:
     """Mark the open flags of the item's reviews addressed, with why; a flag made a task stays. of: only those of
     reviews of these files, or of a file inside one that is a folder. Returns their ids."""
-    ids = {r["id"] for r in data.get("reports") or [] if r.get("item") == item
-           and any(r.get("of") == x or str(r.get("of")).startswith(f"{x}/") for x in of)}
+    ids = [r["id"] for r in data.get("reports") or [] if r.get("item") == item
+           and any(r.get("of") == x or str(r.get("of")).startswith(f"{x}/") for x in of)]
     out = []
     for f in data.get("flags") or []:
         if f.get("report") in ids and f.get("state") == "open":

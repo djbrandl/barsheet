@@ -157,6 +157,16 @@ def test_the_verdict_closes_the_takes_flags_and_no_others(real, capsys, verdict)
     assert [f["state"] for f in real.data()["flags"]] == ["open", "open"]
 
 
+def test_an_older_or_hand_edited_flag_does_not_stop_a_verdict(real, capsys):
+    real.say(FACT)
+    go(real, "take:j_a/1", capsys)
+    old = {"id": "F090", "item": "take:j_a/1", "text": "x", "cause": "", "by": "claude", "state": "open", "date": "", "note": ""}
+    ledger(real, lambda d: d["flags"].extend([old, {**old, "id": "F091", "report": ["R001"], "t": "soon"}]))
+    assert fp.main(["flag", str(real.p), "list"]) in (0, None)
+    assert fp.main(["take", str(real.p), "j_a", "1", "approve"]) in (0, None)
+    assert [f["state"] for f in real.data()["flags"]] == ["addressed", "open", "open"]
+
+
 def test_a_guides_facts_go_on_the_scenes_shots_and_its_verdict_closes_them(real, capsys, monkeypatch):
     monkeypatch.setenv("STUB_CHECK", "FILE CHECK: guide_v001.mp4: duration 8.0 s, sound yes\n"
                        "FLAG | s01_02 | 00:05 | departure | the camera moves; the plan holds\nFLAG | whole | 00:07 | defect | black frames\n")
