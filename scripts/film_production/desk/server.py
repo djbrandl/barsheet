@@ -1749,16 +1749,19 @@ class App:
 
     @staticmethod
     def steps_view(L: fp.Ledger) -> list[dict]:
-        """The seven steps, each with every film's state there (done, current, ahead, or skipped: idea or script
-        passed with no version of the story or script) and the verdicts waiting on the director at that step (a
-        film's story and script, its scenes' versions and takes)."""
+        """The seven steps, each with every film's state there (current: the film's step, fp.film_step; done: every
+        scene is past it, or the idea or script has a version and none waits; skipped: idea or script passed with no
+        version; else ahead) and the verdicts waiting on the director at that step (a film's story and script, its
+        scenes' versions and takes)."""
         data = L.data
         films = fp.films_in_order(data)
         per: dict = {}
         for film in films:
-            here = fp.step_key(fp.film_step(data, film))
-            empty = {fp.step_key(fp.step(kind)) for kind in fp.FILM_KINDS
-                     if not ((film.get("artifacts") or {}).get(kind) or {}).get("versions")}
+            here = fp.step_key(fp.film_step(L, film))
+            # the next work can be at a later step than an unfinished one (a draft take to judge): that one is not done
+            past = min((fp.STEP_NAMES.index(fp.step_key(fp.scene_step(sc))) for sc in fp.film_scenes(data, film)),
+                       default=0)
+            texts = {fp.step_key(fp.step(kind)): bool(fp.slot("film", film, kind)["versions"]) for kind in fp.FILM_KINDS}
             waits = Counter()
             for kind in fp.FILM_KINDS:
                 if (fp.current(fp.slot("film", film, kind)) or {}).get("verdict") == "pending":
@@ -1766,13 +1769,22 @@ class App:
             for sc in fp.film_scenes(data, film):
                 for rung, _what, _cmd in fp.open_items(None, sc):
                     waits[fp.step_key(fp.step(rung))] += 1
-            per[film["id"]] = (fp.STEP_NAMES.index(here), waits, empty)
+            per[film["id"]] = (fp.STEP_NAMES.index(here), past, waits, texts)
+
+        def state(i, key, at, past, waits, texts):
+            if i == at:
+                return "current"
+            if key in texts:
+                if waits[key]:
+                    return "ahead"
+                return "done" if texts[key] else "skipped" if i < max(at, past) else "ahead"
+            return "done" if i < past else "ahead"
+
         out = []
         for i, key in enumerate(fp.STEP_NAMES):
             out.append({"key": key, "n": i + 1, "label": key.capitalize(),
-                        "films": {fid: {"state": ("skipped" if key in empty else "done") if i < at
-                                        else "current" if i == at else "ahead",
-                                        "waiting": waits[key]} for fid, (at, waits, empty) in per.items()}})
+                        "films": {fid: {"state": state(i, key, at, past, waits, texts), "waiting": waits[key]}
+                                  for fid, (at, past, waits, texts) in per.items()}})
         return out
 
     def films_view(self, L: fp.Ledger, name: str, base: Path) -> list[dict]:
@@ -1814,7 +1826,9 @@ class App:
                 "format": data.get("format"), "format_line": fp.format_line(data), "route": data.get("route"),
                 "background": fp.background_of(data),
                 "spend": {"takes_usd": round(t_usd, 2), "costs_usd": round(c_usd, 2), "unpriced": unpriced},
-                "next": parse_next(fp.next_step(L, film), bool(waiting), L.data),
+                # a film's next line leaves out the world's song (its waiting row names no film)
+                "next": parse_next(fp.next_step(L, film), any(w["film"] for w in waiting) if film else bool(waiting),
+                                   L.data),
                 "gates": [{"name": k, "state": g.get("state"), "date": g.get("date"), "evidence": g.get("evidence")}
                           for k, g in data["gates"].items() if isinstance(g, dict)],
                 "film": film["id"] if film else None, "films": self.films_view(L, name, base), "steps": self.steps_view(L),

@@ -871,19 +871,6 @@ def scene_step(sc: dict) -> str:
     return step(next((r for r in ladder(sc) if not rung_met(sc, r)), "finish"))
 
 
-def film_step(data, film: dict) -> str:
-    """The film's step: with no scenes, idea until its story has a version, then script until its script has one,
-    then storyboard; with scenes, the earliest step among them (every scene final: cut)."""
-    scenes = film_scenes(data, film)
-    if not scenes:
-        arts = film.get("artifacts") or {}
-        for kind in FILM_KINDS:
-            if not (arts.get(kind) or {}).get("versions"):
-                return step(kind)
-        return step("beats")
-    return min((scene_step(sc) for sc in scenes), key=lambda s: STEP_NAMES.index(step_key(s)))
-
-
 VERSION_HINT = {"beats": "<beats.md>", "stills": "stills/{sid}/vNNN", "previs": "previs/{sid}/vNNN",
                 "blockout": "blockout/{sid}/guide_vNNN.mp4", "refs": "<refs folder>"}
 
@@ -1010,6 +997,9 @@ def open_items(L: Ledger | None, sc: dict):
                        f'fp take {p} {jb["id"]} {t["n"]} approve|reject --note "..." [--t SEC]')
 
 
+WORLD_SONG = "the world's song"  # what an open verdict on it is called: it belongs to no film
+
+
 def project_open(L: Ledger, films: list[dict] | None = None):
     """Pending verdicts on the films' story and script, then the world's song: (kind, scope, what, command). films:
     those to cover (default every film; the song is the world's and always covered)."""
@@ -1019,24 +1009,38 @@ def project_open(L: Ledger, films: list[dict] | None = None):
         for kind in (FILM_KINDS if owner is not data else ("song",)):
             c = current(slot("film" if owner is not data else PROJECT, owner, kind))
             if c and c.get("verdict") == "pending":
-                yield (kind, scope, f"{scope} {kind} {c['v']}",
+                yield (kind, scope, f"{f'{scope} {kind}' if owner is not data else WORLD_SONG} {c['v']}",
                        f'fp review {L.cli} {scope} {kind} {c["v"]} approve|reject --note "..."')
 
 
 def next_step(L: Ledger, film: dict | None = None) -> str:
-    """'NEXT: step N/7 <the step> | <scene> <rung>: <what to do>' for the world (film None: films in order, pending
-    verdicts first everywhere) or one film."""
+    """next_work as a line: 'NEXT: step N/7 <the step> | <scene> <rung>: <what to do>'."""
+    rung, what = next_work(L, film)
+    return f"NEXT: {step(rung)} | {what}" if rung else f"NEXT: {what}"
+
+
+def film_step(L: Ledger, film: dict) -> str:
+    """The film's step: the step of its next work, so the film line and the next line cannot differ (cut once the film
+    is done)."""
+    return step(next_work(L, film)[0] or "finish")
+
+
+def next_work(L: Ledger, film: dict | None = None) -> tuple[str | None, str]:
+    """(rung, '<scene> <rung>: <what to do>') for the world (film None: films in order, pending verdicts first
+    everywhere) or one film, where the world's song is left out (it is no film's work); the rung is None once
+    everything is done."""
     p, data = L.cli, L.data
     films = [film] if film else films_in_order(data)
     strays = [] if film else orphan_scenes(data)
     scenes = [sc for f in films for sc in film_scenes(data, f)] + strays
-    for kind, scope, what, cmd in project_open(L, films):  # pending verdicts come before new work, the films' first
-        return f"NEXT: {step(kind)} | {scope} {kind}: director review of {what} -> {cmd}"
+    for kind, _scope, what, cmd in project_open(L, films):  # pending verdicts come before new work, the films' first
+        if film is None or kind != "song":
+            return kind, f"{what.rsplit(' ', 1)[0]}: director review of {what} -> {cmd}"
     for sc in scenes:
         for rung, what, cmd in open_items(L, sc):
-            return f"NEXT: {step(rung)} | {sc['id']} {rung}: director review of {what} -> {cmd}"
+            return rung, f"{sc['id']} {rung}: director review of {what} -> {cmd}"
     if not films and not strays:
-        return f"NEXT: {step('story')} | (no film): fp film {p} add --title T"
+        return "story", f"(no film): fp film {p} add --title T"
     for f in films:
         said = _film_next(L, f)
         if said:
@@ -1045,10 +1049,10 @@ def next_step(L: Ledger, film: dict | None = None) -> str:
         said = _scene_next(L, sc)
         if said:
             return said
-    return "NEXT: done: every scene is final and the finish gate passed"
+    return None, "done: every scene is final and the finish gate passed"
 
 
-def _film_next(L: Ledger, film: dict) -> str | None:
+def _film_next(L: Ledger, film: dict) -> tuple[str, str] | None:
     """The film's next new work: its story and script while no scene has approved beats, a first scene, the scenes'
     rungs, then its finish gate. None: the film is done."""
     p, data = L.cli, L.data
@@ -1057,30 +1061,30 @@ def _film_next(L: Ledger, film: dict) -> str | None:
     if not any(rung_met(sc, "beats") for sc in scenes):  # a film starts from its story and script
         for kind, what in (("story", "the story in prose"), ("script", "the script, scene by scene")):
             if not slot("film", film, kind)["versions"]:
-                return (f"NEXT: {step(kind)} | {scope} {kind}: write {what} (markdown), then "
-                        f"fp art {p} {scope} {kind} add <{kind}.md>")
+                return (kind, f"{scope} {kind}: write {what} (markdown), then "
+                              f"fp art {p} {scope} {kind} add <{kind}.md>")
     if not scenes:
-        return (f'NEXT: {step("beats")} | (no scenes) beats: fp scene {p} add s01 --name "..."{flag} then '
-                f"/cinematic-director stage 1 and fp art {p} s01 beats add <beats.md>")
+        return ("beats", f'(no scenes) beats: fp scene {p} add s01 --name "..."{flag} then '
+                         f"/cinematic-director stage 1 and fp art {p} s01 beats add <beats.md>")
     for sc in scenes:
         said = _scene_next(L, sc)
         if said:
             return said
     if (film.get("finish") or {}).get("state") != "passed":
         where = "(all scenes)" if not flag else f"(film {film['id']}, all scenes)"
-        return (f"NEXT: {step('finish')} | {where} finish: assemble and polish the approved takes, then "
-                f"fp gate {p} finish pass{flag} --evidence <path>")
+        return ("finish", f"{where} finish: assemble and polish the approved takes, then "
+                          f"fp gate {p} finish pass{flag} --evidence <path>")
     return None
 
 
-def _scene_next(L: Ledger, sc: dict) -> str | None:
+def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
     """The scene's first unmet rung and what meets it; None once every rung is met."""
     p = L.cli
     sid = sc["id"]
     jobs = ladder_jobs(sc)
 
     def say(rung, rest):
-        return f"NEXT: {step(rung)} | {sid} {rung}{rest}"
+        return rung, f"{sid} {rung}{rest}"
 
     if not rung_met(sc, "beats"):
         return say("beats", f": /cinematic-director stage 1 (purpose card + beats), beats_check.py --beats-only, "
@@ -1316,7 +1320,7 @@ def film_facts(L: Ledger, fid: str) -> dict:
     c_usd = sum(float(c.get("usd") or 0) for c in data["costs"] if c.get("job") in jids)
     waiting = sum(1 for k in FILM_KINDS if (current(slot("film", film, k)) or {}).get("verdict") == "pending")
     waiting += sum(1 for sc in scenes for _ in open_items(None, sc))
-    st = film_step(data, film)
+    st = film_step(L, film)
     return {"id": film["id"], "title": film.get("title"), "about": film.get("about") or "", "order": film.get("order"),
             "background_characters": len(background_of(film)),
             "target_length_s": film_target(data, film), "scenes": [sc["id"] for sc in scenes],

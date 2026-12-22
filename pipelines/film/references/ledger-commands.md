@@ -107,7 +107,7 @@ ledger-sound.md); `film list` prints `fp.film_facts`; `ready` prints `fp.readine
 **For the desk** (functions the server calls): `fp.film_facts(data, fid)` -> `{id, title, about, order, background_characters,
 target_length_s (its own, else the format's), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
 (entries naming its jobs), total, unpriced}, waiting (pending verdicts), step ("step N/7 name"), step_key, finish}`;
-`fp.film_step(data, film)`; `fp.readiness(L, film=None, scene=None, job=None)` -> `{"films": [{id, title, counts,
+`fp.film_step(L, film)` (the step of `fp.next_work(L, film)`); `fp.readiness(L, film=None, scene=None, job=None)` -> `{"films": [{id, title, counts,
 scenes: [{id, name, track, counts, needs, shots: [{shot, range_s, job, needs [{key, kind, label, exists, state,
 own_job, note, optional[, notices]}], draft {ready, why}, final {ready, unmet [{rung, why}], waived, waived_unmet},
 earliest, cautions [{key, label,

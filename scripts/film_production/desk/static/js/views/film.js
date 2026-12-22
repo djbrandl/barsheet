@@ -6,7 +6,7 @@
 // and settings are on the world page.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes } from "../ui.js";
+import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes, nextTask } from "../ui.js";
 import { affectedList, itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
 import { runRoutine } from "../routines.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
@@ -69,14 +69,6 @@ function plainStep(what) {
   return String(what).split(/,?\s*(?:then\s+)?\bfp\s/)[0].replace(/\s*\([^)]*\)/g, "").replace(/[\s,.;:]+$/, "").trim();
 }
 
-/** "step 3/7 storyboard" -> "Storyboard is the step now."; "step 4-5/7 ..." -> "Steps 4 to 5 of 7." */
-function stepWords(step) {
-  const m = /^step\s+(\d+)(?:-(\d+))?\/(\d+)\s*(.*)$/.exec(step || "");
-  if (!m) return "";
-  if (m[2]) return `Steps ${m[1]} to ${m[2]} of ${m[3]}.`;
-  return m[4] ? `${cap(m[4])} is the step now.` : `Step ${m[1]} of ${m[3]}.`;
-}
-
 /** What runs now, from the run status: [{kind, job?, key?, scene?}]. */
 function runsOf(run) {
   if (!run) return [];
@@ -107,16 +99,16 @@ function placeWords(L, w) {
 // ----------------------------------------------------------------------------- the statement and the length
 function statement(L) {
   const d = L.film.d;
-  const waiting = arr(d.waiting);
+  const waiting = arr(d.waiting).filter((w) => w.film); // the world's song (no film) is listed below, not said here
   const n = d.next || {};
   const runs = runsOf(L.film.run);
-  const second = (extra) => h("p", { class: "fl-second" }, [stepWords(n.step), extra].filter(Boolean).join(" "));
+  const second = (extra) => h("p", { class: "fl-second" }, [n.step ? `${fmt.step(n.step)}.` : "", extra].filter(Boolean).join(" "));
   if (waiting.length) {
     const kinds = new Set(waiting.map(kindOf));
     const one = kinds.size === 1 ? KIND_WORDS[[...kinds][0]] : null;
     const noun = one ? one[waiting.length === 1 ? 0 : 1] : waiting.length === 1 ? "thing" : "things";
     const what = waiting.length === 1 && waiting[0].what ? `Waiting: ${waiting[0].what}.` : n.waiting_on_director && n.what ? `First: ${plainStep(n.what).replace(/^director review of /, "your read of ")}.` : "";
-    return [h("h1", { class: "fl-statement" }, h("em", {}, `${cap(countWord(waiting.length))} ${noun}`), ` ${waiting.length === 1 ? "waits" : "wait"} for your read.`), h("p", { class: "fl-second" }, what)];
+    return [h("h1", { class: "fl-statement" }, h("em", {}, `${cap(countWord(waiting.length))} ${noun}`), ` ${waiting.length === 1 ? "waits" : "wait"} for your read.`), second(what)];
   }
   if (runs.length) {
     const r = runs[0];
@@ -133,10 +125,12 @@ function statement(L) {
   }
   if (!d.scenes.length) {
     const ctx = L.ctx;
+    const text = ["idea", "script"].find((k) => String(n.step || "").endsWith(` ${k}`)); // the text that comes next
     return [
-      h("h1", { class: "fl-statement" }, "Start with the idea."),
+      h("h1", { class: "fl-statement" }, text === "idea" ? "Start with the idea." : `${cap(nextTask(n))}.`),
+      second(""),
       h("div", { class: "fl-start" },
-        h("a", { class: "btn primary", href: stepHref(L.project, L.fid, "idea") }, "Write the idea"),
+        text ? h("a", { class: "btn primary", href: stepHref(L.project, L.fid, text) }, `Write the ${text}`) : null,
         button("Add a scene", { onClick: () => openSceneAdd(ctx, (sid) => ctx.navigate(filmHref(L.project, `scene:${sid}`))) }),
         arr(L.routines).map((r) => button(r.title || r.name, { title: r.asks ? `Asks first: ${r.asks}` : "Runs the routine in the conversation", onClick: () => runRoutine(ctx, r.name) }))),
     ];

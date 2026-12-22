@@ -59,7 +59,7 @@ final job). Drafts, a final job without a clip and one cut from a blockout later
 ladder: they stay in the ledger, their spend counts, their pending verdicts still surface, they never hold it up.
 Re-slice the approved blockout and add new jobs; a job that already has a prompt or takes cannot take a different clip.
 
-`fp next` prints open verdicts first (the films' pending story and script, the song, then any pending current
+`fp next` prints open verdicts first (the films' pending story and script, the world's song (left out with `--film`), then any pending current
 version of beats, plan, stills, previs, blockout, shot board/paint, refs, job prompts, then pending takes; legacy kinds
 never), then film by film: the story and script while no scene has approved beats, a first scene, the first unmet rung
 with the skill or command to run, the film's finish. Same-failure notices follow on their own `notice:` lines. It never
@@ -98,8 +98,8 @@ line's prefix), `production.md` (the `step` column in Scenes) and `fp handoff` n
 | finish | `step 7/7 cut` |
 
 Idea and script are not rungs and never hold a scene. A scene's step is that of its first unmet rung (`step 7/7 cut`
-once all are met). A film's step (`fp.film_step`): with no scenes, idea until its story has a version, then script
-until its script has one, then storyboard; with scenes, the earliest among them. The `next` line reads
+once all are met). A film's step (`fp.film_step`) is the step of its next work, the one `fp next --film` names
+(`fp.next_work`; `step 7/7 cut` once it is done): the film line and the next line have one source. The `next` line reads
 `NEXT: step N/7 <name> | <where> <rung>: ...`, the finish line `NEXT: step 7/7 cut | (all scenes) finish: ...`;
 `NEXT: done: ...` carries no step. Pending verdicts still come first, so `next` can name a later step than the scene's
 own.

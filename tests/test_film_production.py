@@ -539,6 +539,9 @@ def test_next_progression(capsys, proj):
     assert next_line(capsys, proj).startswith("NEXT: (all scenes) finish:")
     ok(capsys, "gate", proj, "finish", "pass", "--evidence", "out/final.mp4")
     assert next_line(capsys, proj) == "NEXT: done: every scene is final and the finish gate passed"
+    ok(capsys, "art", proj, "project", "song", "add", touch(proj / "song.md"))
+    assert same_step(capsys, proj, "f01") == ["step 7/7 cut"]  # the world's song waits; the film stays finished
+    assert next_line(capsys, proj).startswith("NEXT: the world's song: director review")
 
 
 def test_next_quick_track_skips_previs(capsys, proj):
@@ -2280,7 +2283,8 @@ def test_song_brief_is_a_project_kind(capsys, proj):
     init(capsys, proj)
     out = ok(capsys, "art", proj, "project", "song", "add", touch(proj / "song_v001.md", "Style: waltz"))
     assert "project song v1 registered (pending)" in out
-    assert next_line(capsys, proj).startswith("NEXT: project song: director review of project song v1")
+    assert next_line(capsys, proj).startswith("NEXT: the world's song: director review of the world's song v1")
+    assert ok(capsys, "next", proj, "--film", "f01").startswith("NEXT: step 1/7 idea | project story: write")  # not the film's
     ok(capsys, "review", proj, "project", "song", "v1", "approve")
     assert "| song v1 approved |" in ok(capsys, "status", proj)
     assert next_line(capsys, proj).startswith("NEXT: project story: write")  # song is never asked for
@@ -2894,14 +2898,14 @@ def test_films_hold_their_own_story_scenes_and_finish(capsys, proj):
     d = ledger(proj)
     assert d["films"][1]["finish"]["state"] == "passed" and "finish" not in d["gates"]
     status = ok(capsys, "status", proj)
-    assert 'film f01 "Test Waltz"  [step 3/7 storyboard | 1 scene(s)' in status
-    assert 'film f02 "Second"  [step 3/7 storyboard | 1 scene(s), 0 s planned of 20 s | story v1 pending' in status
+    assert 'film f01 "Test Waltz"  [step 2/7 script | 1 scene(s)' in status  # its script waits: the next line's step
+    assert 'film f02 "Second"  [step 1/7 idea | 1 scene(s), 0 s planned of 20 s | story v1 pending' in status
     assert status.index("film f01") < status.index("s01 One dance") < status.index("film f02") < status.index("s02 Two")
     assert "gates: finish f02 passed" in status
     assert "s01 One dance" not in ok(capsys, "status", proj, "--film", "f02")
     ok(capsys, "scene", proj, "set", "s01", "--film", "f02")
     assert fp.film_facts(fp.Ledger(str(proj)).load(), "f02")["scenes"] == ["s01", "s02"]
-    assert fp.film_facts(fp.Ledger(str(proj)).load(), "f01")["step"] == "step 1/7 idea"  # no scene, no story version
+    assert fp.film_facts(fp.Ledger(str(proj)).load(), "f01")["step"] == "step 2/7 script"  # no scene; its script waits
     code, _, err = run(capsys, "film", proj, "remove", "f02")
     assert code == 1 and err.splitlines() == [
         "error: Film f02 holds scene(s) s01, s02; only an empty film is removed (move its scenes to another film "
@@ -2916,6 +2920,57 @@ def test_films_hold_their_own_story_scenes_and_finish(capsys, proj):
     ok(capsys, "film", proj, "add", "--title", "Third")
     ok(capsys, "film", proj, "remove", "f03")
     assert ok(capsys, "film", proj, "add", "--title", "Fourth").strip().startswith("film f04 added")  # never reused
+
+
+def same_step(capsys, proj, *fids) -> list[str]:
+    """Each film's step, once its film line in fp status and its fp next name the same one, and the world's next line
+    names one of theirs, or the world's song."""
+    steps = []
+    for fid in fids:
+        line = next(x for x in ok(capsys, "status", proj, "--film", fid).splitlines() if x.startswith(f"film {fid} "))
+        nxt = ok(capsys, "next", proj, "--film", fid).splitlines()[0]
+        shown = line.split("  [", 1)[1].split(" | ", 1)[0]
+        assert nxt.startswith(f"NEXT: {shown} | ") or (nxt.startswith("NEXT: done:") and shown == "step 7/7 cut"), (line, nxt)
+        assert line in ok(capsys, "status", proj)
+        steps.append(shown)
+    world = ok(capsys, "next", proj).splitlines()[0]
+    assert world.startswith(("NEXT: done:", "NEXT: step 1/7 idea | the world's song: ",
+                             *(f"NEXT: {x} | " for x in steps))), world
+    return steps
+
+
+def test_the_film_line_and_the_next_line_name_the_same_step(capsys, proj):
+    ok(capsys, "init", proj, "--title", "Test Waltz", "--bpm", "180", "--length", "36")
+    assert same_step(capsys, proj, "f01") == ["step 1/7 idea"]  # nothing yet
+    ok(capsys, "scene", proj, "add", "s01", "--name", "One dance")
+    assert same_step(capsys, proj, "f01") == ["step 1/7 idea"]  # a scene, still no idea
+    ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story.md", "# s"))
+    assert same_step(capsys, proj, "f01") == ["step 1/7 idea"]  # the idea waits on the director
+    approve(capsys, proj, "project", "story")
+    assert same_step(capsys, proj, "f01") == ["step 2/7 script"]
+    ok(capsys, "art", proj, "project", "script", "add", touch(proj / "script.md", "# s"))
+    assert same_step(capsys, proj, "f01") == ["step 2/7 script"]
+    approve(capsys, proj, "project", "script")
+    assert same_step(capsys, proj, "f01") == ["step 3/7 storyboard"]
+    ok(capsys, "shot", proj, "s01", "add", "sh010", "--range", "0", "5")
+    ok(capsys, "job", proj, "s01", "add", "d1", "--route", "fal-seedance", "--shots", "sh010", "--duration", "5",
+       "--grade", "draft")
+    ok(capsys, "take", proj, "d1", "add", touch(proj / "d1.mp4"), "--usd", "1")
+    assert same_step(capsys, proj, "f01") == ["step 6/7 pick"]  # a draft take waits, the storyboard unfinished
+    ok(capsys, "take", proj, "d1", "1", "reject")
+    assert same_step(capsys, proj, "f01") == ["step 3/7 storyboard"]
+    ok(capsys, "scene", proj, "add", "s02", "--name", "Two")
+    ok(capsys, "art", proj, "s01", "beats", "add", touch(proj / "beats.md"))
+    approve(capsys, proj, "s01", "beats")
+    ok(capsys, "plan", proj, "s01", "add", TAVERN)
+    approve(capsys, proj, "s01", "plan")
+    ok(capsys, "scene", proj, "track", "s01", "direct")
+    assert same_step(capsys, proj, "f01") == ["step 4/7 assets"]  # s01 comes first; s02 is still at the storyboard
+    ok(capsys, "film", proj, "add", "--title", "Second")
+    assert same_step(capsys, proj, "f01", "f02") == ["step 4/7 assets", "step 1/7 idea"]
+    ok(capsys, "art", proj, "project", "song", "add", touch(proj / "song.md"))
+    assert same_step(capsys, proj, "f01", "f02") == ["step 4/7 assets", "step 1/7 idea"]  # the world's song sets no film's step
+    assert ok(capsys, "next", proj).startswith("NEXT: step 1/7 idea | the world's song: director review of the world's song v1")
 
 
 def test_asset_state_and_the_locked_rule(capsys, proj, monkeypatch):

@@ -3540,12 +3540,47 @@ def test_a_step_passed_without_a_story_or_script_is_skipped_and_done_once_it_has
                         "shots": "ahead", "pick": "ahead", "cut": "ahead"}                 # a scene, no story or script
     touch(beta / "story_v001.md", "A door.\n")
     assert fp.main(["art", str(beta), "project", "story", "add", str(beta / "story_v001.md")]) in (0, None)
-    assert (states()["idea"], states()["script"]) == ("done", "skipped")
+    assert (states()["idea"], states()["script"]) == ("current", "skipped")               # the idea waits: it is next
+    assert fp.main(["review", str(beta), "project", "story", "v1", "approve"]) in (0, None)
+    assert (states()["idea"], states()["script"], states()["storyboard"]) == ("done", "skipped", "current")
     touch(beta / "script_v001.md", "One scene.\n")
     assert fp.main(["art", str(beta), "project", "script", "add", str(beta / "script_v001.md")]) in (0, None)
+    assert (states()["idea"], states()["script"], states()["storyboard"]) == ("done", "current", "ahead")
+    assert fp.main(["review", str(beta), "project", "script", "v1", "approve"]) in (0, None)
     assert (states()["idea"], states()["script"], states()["storyboard"]) == ("done", "done", "current")
     ok(d, {"op": "film.add", "title": "Empty"})                                          # no scenes: idea is current
     assert states("f02") == {"idea": "current", **{k: "ahead" for k in fp.STEP_NAMES[1:]}}
+
+
+def test_the_desk_shows_one_step_and_marks_no_unfinished_one_done(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+
+    def one_step():
+        p = d.get("/api/projects/beta?film=f01")[1]
+        now = [s["key"] for s in p["steps"] if s["films"]["f01"]["state"] == "current"]
+        assert p["films"][0]["step"] == p["next"]["step"] and now == [p["films"][0]["step_key"]]
+        return {s["key"]: s["films"]["f01"]["state"] for s in p["steps"]}
+
+    assert one_step()["storyboard"] == "current"                                         # the stills wait
+    assert fp.main(["review", str(beta), "s01", "stills", "v1", "reject"]) in (0, None)
+    assert fp.main(["review", str(beta), "s01_sh010", "board", "v1", "approve"]) in (0, None)
+    s = one_step()                                                                       # two takes wait, no stills
+    assert (s["storyboard"], s["assets"], s["shots"], s["pick"]) == ("ahead", "ahead", "ahead", "current")
+    touch(beta / "song_v001.md", "A waltz.\n")
+    assert fp.main(["art", str(beta), "project", "song", "add", str(beta / "song_v001.md")]) in (0, None)
+    assert one_step()["pick"] == "current"                                               # the world's song: no film's step
+    for q in ("", "?film=f01"):                                                          # still listed as waiting
+        w = next(x for x in d.get("/api/projects/beta" + q)[1]["waiting"] if x["rung"] == "song")
+        assert (w["film"], w["what"]) == (None, "the world's song v1")
+    assert d.get("/api/projects/beta")[1]["next"]["where"] == "the world's song"
+    for kind in ("story", "script"):                                                     # both texts wait: neither is done
+        touch(beta / f"{kind}_v001.md", "A door.\n")
+        assert fp.main(["art", str(beta), "project", kind, "add", str(beta / f"{kind}_v001.md")]) in (0, None)
+    s = one_step()
+    assert (s["idea"], s["script"]) == ("current", "ahead")
+    script = next(x for x in d.get("/api/projects/beta")[1]["steps"] if x["key"] == "script")
+    assert script["films"]["f01"]["waiting"] == 1
 
 
 def test_a_films_next_step_parses_at_idea_script_and_storyboard(pdesk):
