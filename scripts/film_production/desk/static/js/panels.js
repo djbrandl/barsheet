@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
 import { opAction, runOp } from "./form.js";
-import { modelCards } from "./models.js";
+import { modelCards } from "./jobmodels.js";
 import { promptCheck } from "./promptcheck.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
