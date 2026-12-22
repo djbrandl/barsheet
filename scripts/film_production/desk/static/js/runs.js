@@ -1,11 +1,12 @@
 // barsheet desk: one run panel for the three tool runs the director starts from the page: a local H3 render (a job), a
-// Gemini review (an item, with the "review" or "arc" brief) and a voice run (a scene's lines). Two steps, as the server
-// gives them: Prepare shows exactly what would run, its cost (megabytes sent, characters) and what past runs took;
-// Start is one press, with the cost on it and what is missing or changed beside it. Then the running state from GET run, the end sentence, the tool's
-// last line and a link to the result. A refusal is shown as the server's sentence. Nothing starts by itself.
+// Gemini review (an item, with the "review" or "arc" brief) and a voice run (a scene's lines). Prepare shows exactly
+// what would run, its cost (megabytes sent, characters) and what past runs took. A render and a voice run are prepared
+// when the panel opens, so Start is the one press, with what is missing or changed beside it. Then the running state
+// from GET run, the end sentence, the tool's last line and a link to the result. A refusal is shown as the server's
+// sentence. Nothing starts by itself.
 
 import { api } from "./api.js";
-import { h, add, clear, button, spinner, errorText, modal, fmt } from "./ui.js";
+import { h, add, clear, button, spinner, errorText, modal, confirmDialog, fmt } from "./ui.js";
 import { itemHref } from "./form.js";
 
 const POLL_MS = 2000;
@@ -26,7 +27,6 @@ const KIND = {
     title: "Review with Gemini",
     prepare: (p, it) => api.reviewPrepare(p, { key: it.item, brief: it.brief || "review" }),
     start: (p, q) => api.reviewStart(p, { quote: q.quote }),
-    go: (q) => (arr(q.files).length ? `Send ${arr(q.files).length} ${arr(q.files).length === 1 ? "file" : "files"} (${q.total_size}) to Gemini` : "Send it to Gemini"),
     mine: (run, it) => run.key === it.item,
     link: (p, it, model) => [itemHref(p, it.item, model), "Open the item and its reports"],
   },
@@ -169,7 +169,7 @@ function quoteView(kind, q) {
 
 /**
  * runPanel(ctx, {kind: local|review|voice, item: job id | item key | scene id, brief?, lines?, label?}) ->
- * {el, stop()}. The panel opens at its Prepare step; nothing runs until the director presses Start.
+ * {el, stop()}. Nothing runs until the director presses Start.
  */
 export function runPanel(ctx, it) {
   const K = KIND[it.kind];
@@ -207,6 +207,7 @@ export function runPanel(ctx, it) {
     const keepFocus = document.activeElement && body.contains(document.activeElement) ? document.activeElement.dataset.rn : null;
     clear(body);
     if (S.other) add(body, h("p", { class: "small amber" }, S.other));
+    if (S.earlier && S.run && S.phase !== "ended") add(body, h("p", { class: "small muted" }, `The last ${RUN_WORDS[it.kind]} here${S.run.ended ? `, ended ${fmt.datetime(S.run.ended)}` : ""}: ${S.run.outcome || S.run.state}`));
     if (S.phase === "running") {
       const since = elapsedText();
       S.elapsedEl = since ? h("span", { class: "mono" }, since) : null;
@@ -227,7 +228,7 @@ export function runPanel(ctx, it) {
       const prep = button(S.phase === "idle" ? "Prepare" : "Prepare again", { kind: "primary small", onClick: () => prepare() });
       prep.dataset.rn = "prepare";
       add(body,
-        S.phase === "idle" ? h("p", { class: "small muted" }, "Prepare shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press Start.") : null,
+        S.phase === "idle" ? h("p", { class: "small muted" }, "Prepare shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press Start and confirm.") : null,
         h("div", { class: "row" }, prep));
       if (S.error) refusal(body, S.error);
     }
@@ -235,8 +236,8 @@ export function runPanel(ctx, it) {
     if ((S.phase === "ready" || S.phase === "starting") && S.quote) {
       const q = S.quote;
       add(body, quoteView(it.kind, q));
-      if (q.expires_s) add(body, h("p", { class: "small faint" }, `This quote holds for ${Math.round(q.expires_s / 60)} minutes.`));
-      add(body, startRow());
+      if (q.expires_s && it.kind === "review") add(body, h("p", { class: "small faint" }, `This quote holds for ${Math.round(q.expires_s / 60)} minutes.`));
+      add(body, confirmRow());
       if (S.error) refusal(body, S.error);
     }
     clock();
@@ -246,12 +247,19 @@ export function runPanel(ctx, it) {
     }
   }
 
-  function startRow() {
+  function confirmRow() {
+    const busy = S.phase === "starting";
+    if (it.kind === "review") {
+      const go = button("Start the review", { kind: "primary small", onClick: () => start() });
+      go.dataset.rn = "start";
+      if (busy) go.setAttribute("aria-disabled", "true");
+      return h("div", { class: "row wrap" }, go, button("Cancel", { kind: "ghost small", onClick: () => { S.quote = null; S.phase = "idle"; S.error = null; paint(); } }));
+    }
     const go = button(K.go(S.quote), { kind: "primary small", onClick: () => start() });
     go.dataset.rn = "start";
-    if (S.phase === "starting") go.setAttribute("aria-disabled", "true");
+    if (busy) go.setAttribute("aria-disabled", "true");
     return h("div", { class: "rn-confirm" }, missingView(S.quote.notices),
-      h("div", { class: "row wrap" }, go, button("Cancel", { kind: "ghost small", onClick: () => { S.quote = null; S.phase = "idle"; S.error = null; paint(); } })));
+      h("div", { class: "row wrap" }, go));
   }
 
   async function prepare() {
@@ -261,6 +269,7 @@ export function runPanel(ctx, it) {
     paint();
     try {
       S.quote = await K.prepare(project, it);
+      S.until = Date.now() + (Number(S.quote.expires_s) || 0) * 1000;
       S.phase = "ready";
     } catch (e) {
       S.quote = null;
@@ -272,6 +281,15 @@ export function runPanel(ctx, it) {
 
   async function start() {
     if (S.phase !== "ready" || !S.quote) return;
+    if (it.kind === "review") {
+      const files = arr(S.quote.files);
+      const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a review of ${S.quote.key}? Time: ${S.quote.time}.`, confirmLabel: "Send for review" });
+      if (yes !== true) return;
+    } else if (Date.now() >= S.until) { // the panel stood open longer than its check holds: checked again on the same press
+      const said = K.go(S.quote);
+      await prepare();
+      if (S.phase !== "ready" || K.go(S.quote) !== said || many(S.quote.problems).length) return;
+    }
     S.phase = "starting";
     S.earlier = false;
     S.error = null;
@@ -285,7 +303,7 @@ export function runPanel(ctx, it) {
       poll();
     } catch (e) {
       S.error = e;
-      S.phase = "ready";
+      S.phase = it.kind === "review" ? "ready" : "refused"; // its check is spent: "Prepare again" is the way on
       paint();
     }
   }
@@ -323,7 +341,8 @@ export function runPanel(ctx, it) {
   // what this item's last run did, and whether a run of this kind is going now; read once on opening
   Promise.resolve().then(async () => {
     try { S.model = await api.model(project); } catch { S.model = null; }
-    poll();
+    await poll();
+    if (it.kind !== "review" && !S.other && (S.phase === "idle" || S.earlier)) prepare();
   });
   return { el, stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
 }

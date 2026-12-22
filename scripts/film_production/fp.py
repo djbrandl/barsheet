@@ -348,8 +348,7 @@ class Ledger:
             raise LedgerError(f"ledger corrupt: {posix(self.path)}: {e}")
         check_shape(data, self.path)
         self.migrated = migrate(data)  # read-only commands never write; the first save writes v3 and logs this
-        if self.migrated:  # the ladder changed under the stored status; re-derive it in memory too
-            derive_status(data)
+        derive_status(data)  # in memory: an older ledger's stored status followed an older ladder
         self.data = data
         self.outside = None
         return self
@@ -2733,7 +2732,7 @@ def _retire(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         if kind == "plan" and live:
             events += use_plan(L, obj, current(sl))
     L.save(*events)
-    print(f"{oid(obj)} {kind} {entry['v']} retired (was {entry['retired_from']}); current {sl['current'] or '-'}")
+    print(f"{oid(obj)} {kind} {entry['v']} retired; in use: {sl['current'] or 'none'}")
 
 
 def check_text_kind(kind: str) -> None:
@@ -6801,6 +6800,8 @@ def panel_refusal(a) -> str | None:
         return f"removing versions ({a.scope} {a.kind} {a.path})"
     if a.cmd == "art" and a.op == "amend" and stored_verdict(a) in KEEP_MARKS:
         return f"writing over a version they kept ({a.scope} {a.kind} {a.path})"
+    if a.cmd == "art" and a.op == "retire" and stored_verdict(a) in KEEP_MARKS:
+        return f"taking a version they kept out of use ({a.scope} {a.kind} {a.path})"
     if a.cmd == "take":
         args = list(a.args)
         if len(args) >= 2 and args[1] in ("approve", "reject"):

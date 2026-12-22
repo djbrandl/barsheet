@@ -3631,6 +3631,8 @@ def test_a_turn_never_writes_over_a_kept_version(capsys, proj, monkeypatch):
     for scope in (["project", "story"], ["film:f01", "story"]):
         code, _, err = run(capsys, "art", proj, *scope, "amend", "v1", new)
         assert code == 3 and "writing over a version they kept" in err
+    code, _, err = run(capsys, "art", proj, "project", "story", "retire", "v1", "--note", "old")
+    assert code == 3 and "taking a version they kept out of use" in err
     monkeypatch.setattr(fp, "stored_verdict", lambda a: "pending")  # kept after the first look
     code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v1", new)
     assert code == 1 and "a turn does not write over it" in err
