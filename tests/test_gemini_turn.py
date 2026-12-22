@@ -678,7 +678,9 @@ def test_a_shot_belongs_to_the_scene_that_holds_it_never_to_one_whose_name_begin
         assert (scene and scene["id"]) == want
 
 
-@pytest.mark.parametrize("name", ["fal_key.md", "private_key.md", "keys.txt", "password.txt", "passwords.md", "my-key.md", "key.md", "API Keys.txt"])
+@pytest.mark.parametrize("name", ["fal_key.md", "private_key.md", "keys.txt", "password.txt", "passwords.md", "my-key.md", "key.md", "API Keys.txt",
+                                  "silver_key.md", "fal_token.txt", "tokens.md", "client_secret.txt", "secrets.md", "credentials.txt",
+                                  "my_api_key_old.txt", "apikey.txt", "API-Key 2.md"])
 def test_a_name_that_reads_as_a_key_is_refused_everywhere(desk, name):
     import fp_mcp
     path = touch(desk.projects / "alpha/story" / name, "K")
@@ -689,9 +691,21 @@ def test_a_name_that_reads_as_a_key_is_refused_everywhere(desk, name):
     assert all(any(x.startswith("Read(") and x.endswith(f"/{k})") for x in deny) for k in fp.KEY_NAMES)
 
 
-@pytest.mark.parametrize("name", ["monkey.md", "keyframe.md", "keyframes.txt", "turkey_scene.md", "keynote.md", "hockeys.md", "keystone.txt"])
-def test_a_plain_word_is_no_key(name):
-    assert not any(fnmatch.fnmatchcase(name, k) for k in fp.KEY_NAMES)
+@pytest.mark.parametrize("name", ["fal_token", "client_secret", "credentials", "secrets", "password", "elevenlabs_key", "x.key", "secret.json"])
+def test_a_key_needs_no_extension_or_another_one(name):
+    assert any(fnmatch.fnmatchcase(name, k) for k in fp.KEY_NAMES)
+
+
+@pytest.mark.parametrize("name", ["monkey.md", "monkey.txt", "Turkey.txt", "the_monkey.txt", "keyframe.md", "keyframes.txt", "turkey_scene.md",
+                                  "keynote.md", "keynote.txt", "hockeys.md", "keystone.txt", "the_keystone.md", "token_ring.md",
+                                  "secretary.md", "keys_of_the_city.txt"])
+def test_a_plain_word_is_no_key(desk, name):
+    import fp_mcp
+    path = touch(desk.projects / "alpha/story" / name, "K")
+    L, base = desk.app.load("alpha")
+    assert G.readable(L, base, str(path))[1] == "K"
+    fp_mcp.check_path(fp_mcp.Config(desk.projects, "alpha", None), f"story/{name}")  # raises when it refuses
+    assert not any(fnmatch.fnmatchcase(name.lower(), k) for k in fp.KEY_NAMES)
 
 
 @pytest.mark.parametrize("text,out", [

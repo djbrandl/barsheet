@@ -132,9 +132,13 @@ ABOUT_MAX = 600  # a library entry's, a cast member's and a location's `about`
 LEARNING_MAX = 1000
 BACKGROUND_MAX = 12000  # the world's and a film's background: backstory and context, the director's words
 # file names that read as a key or a secret: a conversation turn may not read one, by its own tools or through fp
-# (a key or a password as a word of its own in the name: private_key.md, keys.txt; monkey.md and keyframe.txt are none)
-KEY_NAMES = ("*token*", "*credential*", "*secret*", "*apikey*", "*api_key*", "*api-key*", "*key.txt", "*.key", "*.pem", ".env",
-             ".env.*", "key.*", "keys.*", "*[-_ .]key.*", "*[-_ .]keys.*", "*password.*", "*passwords.*")
+# (the word stands alone as the name's last part, whatever the extension: private_key.md, keys.txt, fal_token; monkey.txt,
+# keyframe.txt and token_ring.md are none; "api key" counts anywhere). Every pattern is on a turn's command line, twice for
+# a world outside the workspace, and Windows limits that: [s.] is the plural or the extension in one pattern
+KEY_NAMES = (".env", ".env.*", "*.pem", "*apikey*", "*api[-_ .]key*",
+             "key", "key.*", "keys.*", "*[-_ .]key", "*[-_ .]key.*", "*[-_ .]keys.*",
+             *(p for w in ("token", "secret", "password", "credential")
+               for p in (w, f"{w}[s.]*", f"*[-_ .]{w}", f"*[-_ .]{w}[s.]*")))
 
 
 # pictures, video, sound and documents: no key is kept in one, so a world's token_sheet.pdf or secret_door.png is none
