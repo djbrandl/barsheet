@@ -3,6 +3,7 @@ the real tool is never started and the real settings are never read."""
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
+import agy_rules  # noqa: E402
 from film_production import gemini_tool as G  # noqa: E402
 
 OWN, SHARED, APP = "antigravity-cli/settings.json", "config/config.json", "antigravity/settings.json"
@@ -122,7 +124,9 @@ def test_what_every_session_is_held_to():
     s = G.settings(permissions=G.denied(but=("read_file",)))
     assert s["useG1Credits"] is False and s["modelProvider"] == "" and s["sharedServer"] == "off" and s["allowNonWorkspaceAccess"] is False
     assert "read_file(*)" not in s["permissions"]["deny"] and "command(*)" in s["permissions"]["deny"] and s["permissions"]["allow"] == []
-    assert len(G.denied()["deny"]) == len(G.ACTIONS)
+    # every action it takes a rule for is denied, and no rule it ignores is listed; what those stood for is under command and the sandbox
+    assert {x.removesuffix("(*)") for x in G.denied()["deny"]} == set(G.ACTIONS) >= {"command", "escalate_admin"}
+    assert not set(G.ACTIONS) & set(G.NO_RULE) and s["enableTerminalSandbox"] is True
     for wrong in ({"useG1Credits": True}, {"modelProvider": "gemini"}):
         with pytest.raises(ValueError):
             G.settings(**wrong)
@@ -130,6 +134,37 @@ def test_what_every_session_is_held_to():
         G.denied(but=("everything",))
     args = G.arguments(s)
     assert args[:3] == ["--disable-slash-commands", "--no-server", "--settings"] and json.loads(args[3]) == s
+
+
+INSTALLED = sorted((Path(os.environ.get("LOCALAPPDATA") or "-") / "agy/bin").glob("agy.exe*"))  # and the build before, while it is kept
+
+
+@pytest.mark.skipif(not INSTALLED, reason="the tool is not on this PC")
+@pytest.mark.parametrize("program", INSTALLED, ids=lambda p: p.name)
+def test_every_action_the_installed_tool_knows_is_denied_or_said_to_take_no_rule(program):
+    """Read from the program's bytes: it is never started. A build this cannot read fails here, with what it could not read."""
+    assert agy_rules.known_actions(program) == {*G.ACTIONS, *G.NO_RULE}
+
+
+def imm(at: int, letters: bytes) -> bytes:  # cmp [rsi + at], letters
+    return {1: b"\x80\x7e", 2: b"\x66\x81\x7e", 4: b"\x81\x7e"}[len(letters)] + bytes([at]) + letters
+
+
+def test_the_reader_of_the_tools_actions_follows_every_way_and_says_what_it_cannot_read(tmp_path):
+    # "read" and "rest" by the letters they share, then one more word: jne to the last, je to an accepting end
+    end = b"\xc3"
+    tail = imm(0, b"mcps") + b"\x74\x02" + b"\xeb\x01" + end
+    second = imm(2, b"st") + b"\x74" + bytes([len(tail) - 1]) + b"\xeb" + bytes([len(tail)])
+    code = imm(0, b"re") + b"\x75" + bytes([6 + 2 + len(second)]) + imm(2, b"ad") + b"\x74" + bytes([len(second) + len(tail) - 1]) + second + tail
+    assert agy_rules.words(code, 0, 4, len(code)) == {"read", "rest", "mcps"}
+    with pytest.raises(agy_rules.Unreadable, match=r"does not know at \+0x6, for a word of 4 letters: f4"):
+        agy_rules.words(code[:6] + b"\xf4" + code[7:], 0, 4, len(code))
+    with pytest.raises(agy_rules.Unreadable, match="none of them could be read"):
+        agy_rules.words(b"\xeb\x00", 0, 4, 2)
+    other = tmp_path / "other.exe"
+    other.write_bytes(b"MZ" + b"\0" * 200)
+    with pytest.raises(agy_rules.Unreadable, match="not a 64-bit Windows program"):
+        agy_rules.known_actions(other)
 
 
 def test_only_the_named_variables_reach_the_tool():

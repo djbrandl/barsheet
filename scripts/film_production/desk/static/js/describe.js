@@ -25,7 +25,7 @@ export function described(reports) {
   const last = all[all.length - 1];
   const why = !last || usable(last) ? ""
     : last.stale ? "The picture changed since Gemini described it, so that description is of another one."
-      : !last.verified ? "Gemini answered, but nothing in its answer shows that it opened the picture, so its words are not offered."
+      : !last.verified ? "Gemini answered, but nothing shows that it opened the picture, so its words are not offered."
         : "Gemini answered, but without a description that can be used here. Its report is with the entry's reports.";
   return { read: all.findLast(usable) || null, why };
 }
@@ -35,17 +35,22 @@ export const standing = (name, entry) => (entry.real ? `${name} is a real design
 
 /** What the press will do with these words, and whether it can: {words, hold}. */
 export function fits(text, now) {
-  const n = text.trim().replace(/\s+/g, " ").length; // as fp keeps it
+  const n = asKept(text).length;
   if (!n) return { words: "There are no words to save.", hold: true };
   if (n > WORDS_MAX) return { words: `Too long to save: take out ${n - WORDS_MAX} ${n - WORDS_MAX === 1 ? "character" : "characters"}.`, hold: true };
   return { words: now ? "They replace the description it has now. Undo puts that one back." : "They become its description. Undo takes them off again.", hold: false };
 }
 
-/** Put back what the save changed, by the same revert the entry's Activity has. */
-async function undo(ctx, n, label) {
+const asKept = (text) => String(text || "").trim().replace(/\s+/g, " "); // as fp keeps it
+
+/** Put back what the save changed, by the same revert the entry's Activity has; not over words written since. words: the save's. */
+async function undo(ctx, { n, words, label, about }) {
   try {
     const p = await api.revertPreview(ctx.project, n);
     if (arr(p.refused).length) return void toast(p.refused.join(" "), "error");
+    if (asKept(await about()) !== asKept(words)) { // read after the preview: a save after this read makes the revert refuse
+      return void toast(`${label}: the description was changed again since, so it stays as it is now. Its Activity has the earlier words.`, "error");
+    }
     await api.set(ctx.project, { op: "change.revert", n, seen: p.seen });
     toast(`${label}: the description is as it was before.`);
     await ctx.refreshAll();
@@ -70,13 +75,14 @@ export async function openDescribe(ctx, kind, name) {
     if (S.busy || fits(words.value, S.about).hold) return;
     S.busy = true;
     try {
-      await api.set(ctx.project, { op: K.op, [K.id]: name, about: words.value.trim() });
+      const saved = words.value.trim();
+      const done = await api.set(ctx.project, { op: K.op, [K.id]: name, about: saved });
       m.close();
-      const last = await api.activity(ctx.project, key).then((d) => d.changes[0], () => null); // the change this save made
-      const n = last && !last.stays ? last.n : null;
+      const n = done.change && done.change.n; // the change this save made
+      const about = async () => (arr((await api.model(ctx.project))[K.list]).find((e) => e[K.id] === name) || {}).about;
       const host = document.createElement("span");
       add(host, `${label}: the description is saved. `);
-      if (n) host.appendChild(button("Undo", { small: true, onClick: () => { host.closest(".toast")?.remove(); undo(ctx, n, label); } }));
+      if (n) host.appendChild(button("Undo", { small: true, onClick: () => { host.closest(".toast")?.remove(); undo(ctx, { n, words: saved, label, about }); } }));
       toast(host, "info", UNDO_MS);
       await ctx.refreshAll().catch(() => {});
     } catch (e) {

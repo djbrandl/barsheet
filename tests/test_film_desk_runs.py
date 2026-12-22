@@ -1209,7 +1209,7 @@ def test_a_prompt_cannot_speak_for_the_tool(rw):
 def test_review_start_sends_once_and_keeps_the_report(rw):
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     run = rw.mgr.review_start("proj", r["quote"])["run"]
-    assert (run["kind"], run["key"], run["state"]) == ("review", "take:j_a/1", "running")
+    assert (run["kind"], run["key"], run["brief"], run["state"]) == ("review", "take:j_a/1", "review", "running")
     refused(410, rw.mgr.review_start, "proj", r["quote"])
     run = tool_done(rw.mgr, "proj", "review")
     assert (run["state"], run["exit"], run["outcome"]) == ("done", 0, runs.REVIEW_END["done"])

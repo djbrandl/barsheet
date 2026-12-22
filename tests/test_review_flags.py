@@ -123,7 +123,7 @@ def test_a_picture_has_no_time():
 
 
 # --------------------------------------------------------------------------- the run and the ledger
-CHECKS = "FILE CHECK: take_1.mp4: duration 8.0 s, sound yes\nFILE CHECK: ana_sheet.png: 1280x720\nFILE CHECK: hall.png: 1280x720\n"
+CHECKS = "FILE CHECK: take_1.mp4: duration 8.0 s, sound yes\nFILE CHECK: ana_sheet.png: opened yes\nFILE CHECK: hall.png: opened yes\n"
 FACT = "FLAG | s01_01 | 00:02.1-00:03.0 | cast | the coat is blue; the sheet has it green\n"
 
 
@@ -202,7 +202,7 @@ def test_a_verdict_on_one_version_leaves_the_flags_of_the_others(real, capsys, m
             sl["versions"] = sl["versions"][:1] + ([{**sl["versions"][0], "v": "v2", "path": path}] if v else [])
             sl["current"] = "v2" if v else "v1"
         ledger(real, current)
-        monkeypatch.setenv("STUB_CHECK", f"FILE CHECK: {Path(path).name}: 1280x720\nFLAG | s01_01 | - | place | {words}\n")
+        monkeypatch.setenv("STUB_CHECK", f"FILE CHECK: {Path(path).name}: opened yes\nFLAG | s01_01 | - | place | {words}\n")
         go(real, "shot:s01_01", capsys)
     states = lambda: [(f["text"], f["state"]) for f in real.data()["flags"]]  # noqa: E731
     assert states() == [("one door", "open"), ("two doors", "open")]
@@ -264,7 +264,8 @@ def test_a_guides_facts_go_on_the_scenes_shots_and_its_rejection_closes_them(rea
 
 
 def test_a_sheet_not_confirmed_as_opened_is_named_on_the_report_and_on_the_facts_that_lean_on_it(real, capsys, monkeypatch):
-    monkeypatch.setenv("STUB_CHECK", CHECKS.replace("FILE CHECK: ana_sheet.png: 1280x720\n", "") + FACT
+    monkeypatch.setenv("STUB_OPENED", "take_1.mp4,hall.png")
+    monkeypatch.setenv("STUB_CHECK", CHECKS + FACT
                        + "FLAG | s01_01 | 00:04 | place | the door is on the left\nFLAG | s01_01 | 00:05 | defect | Ana flickers\n")
     go(real, "take:j_a/1", capsys)
     d = real.data()
@@ -272,6 +273,7 @@ def test_a_sheet_not_confirmed_as_opened_is_named_on_the_report_and_on_the_facts
     assert [f.get("without") for f in d["flags"]] == [["the sheet of Ana"], None, None]  # only what is judged against it
     assert fp.main(["flag", str(real.p), "list"]) in (0, None)
     assert "the sheet has it green (judged without the sheet of Ana)" in capsys.readouterr().out
+    monkeypatch.delenv("STUB_OPENED")
     real.say(FACT)  # every file opened: nothing is said
     go(real, "take:j_a/1", capsys)
     d = real.data()
@@ -343,7 +345,7 @@ def test_a_description_holds_no_mark_that_cannot_be_seen():
 
 
 def test_a_description_is_read_off_its_own_line():
-    check = "FILE CHECK: ana.png: 1280x720 pixels\n"
+    check = "FILE CHECK: ana.png: opened yes\n"
     for text, words in (
             (check + "DESCRIPTION | A tall woman, red hair,\ngreen wool coat to the knee.\n\nMore: nothing.", "A tall woman, red hair, green wool coat to the knee."),
             (check + "**DESCRIPTION** | A stone hall.\n1. The file shows a hall.", "A stone hall."),

@@ -17,7 +17,7 @@ from film_production import fp
 from test_find import NODE, page_code
 
 NOTHING = {"waiting": [], "going": None, "left": [], "sent": []}
-ANA = "FILE CHECK: ana_sheet.png: 1280x720\nFILE CHECK: hall.png: 1280x720\n"
+ANA = "FILE CHECK: ana_sheet.png: opened yes\nFILE CHECK: hall.png: opened yes\n"
 
 
 @pytest.fixture
@@ -414,7 +414,8 @@ def test_two_desks_never_work_one_row_and_a_stop_seen_by_one_holds_both(w, monke
     monkeypatch.setenv("STUB_MODE", "quota")
     monkeypatch.setenv("STUB_SLEEP", "1.5")
     w.mgr.arrivals.look()
-    for _ in range(40):  # the other desk looks, and settles the run's marker, all the while
+    late = time.monotonic() + 60
+    while time.monotonic() < late:  # the other desk looks, and settles the run's marker, all the while: until the run has ended
         other.arrivals.look()
         other.status("proj")
         if not (w.p / "takes/runs/review.json").exists():

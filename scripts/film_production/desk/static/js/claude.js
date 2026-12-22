@@ -1432,7 +1432,7 @@ export function mountPanel(el, shell) {
   /** Open a thread of the open project; select `mode`; prefill `text`, or send it with `send`: while a turn runs it is
    *  held as the next message, and with one held already it goes in the box. */
   function discuss(key, label, { mode, text, send: sendNow = false } = {}) {
-    if (!project || typeof key !== "string" || !key) return;
+    if (!project || typeof key !== "string" || !key) return false;
     if (isPlat(project)) key = PLATFORM_KEY; // the platform has one thread
     if (key !== (openKey.get(project) || generalKey(project)) || !cur()) {
       leave();
@@ -1446,13 +1446,17 @@ export function mountPanel(el, shell) {
     if (typeof text === "string" && text) {
       if (sendNow && claudeFound() && !t.busy && !goingNext(t.project)) {
         const r = runningT(t.project);
-        if (!r) return void send(text);
-        if (!r.stopping && holdNext(t, text)) return;
+        if (!r) {
+          send(text);
+          return true;
+        }
+        if (!r.stopping && holdNext(t, text)) return true;
       }
       putText(text);
-      return;
+      return false;
     }
     focusBox();
+    return false;
   }
 
   // the page asks before it closes or loads again over a held message, which goes with it

@@ -9,7 +9,7 @@ import { api } from "../api.js";
 import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes, nextTask } from "../ui.js";
 import { activityButton } from "../activity.js";
 import { itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
-import { factTime, factKind, withoutWords } from "../facts.js";
+import { factTime, factKind, factCaution, withoutWords } from "../facts.js";
 import { arrivalsLine } from "../arrivals.js";
 import { runRoutine } from "../routines.js";
 import { outOfDateSec } from "../outofdate.js";
@@ -240,6 +240,7 @@ export function flagRow(L, f, asTask) {
       h("span", {}, h("a", { class: "mono small", href: itemHref(L.project, key, L.film.model) }, label), h("span", { class: "small faint" }, `  ${[f.id, f.by ? `by ${f.by}` : "", f.date ? fmt.date(f.date) : ""].filter(Boolean).join(" · ")}`)),
       f.kind ? h("span", { class: "small muted" }, [factTime(f), factKind(f), of ? `from the review of ${itemLabel(of.item, L.film.model)}` : ""].filter(Boolean).join(" · ")) : null,
       h("span", {}, f.text || ""),
+      factCaution(f) ? h("span", { class: "small muted" }, factCaution(f)) : null,
       withoutWords(f.without) ? h("span", { class: "small amber" }, withoutWords(f.without)) : null,
       f.cause ? h("span", { class: "small faint" }, f.cause) : null,
       f.note ? h("span", { class: "small muted" }, `note: ${f.note}`) : null),

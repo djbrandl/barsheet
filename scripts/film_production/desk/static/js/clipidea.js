@@ -47,11 +47,16 @@ function keep(project, film, w) {
   for (const paint of lines) paint();
 }
 
-/** Ask Claude for the idea, in the world's conversation. */
+/** Ask Claude for the idea, in the world's conversation: whether it went. What only stands in the box was not asked. */
 function ask(ctx, title, film, id) {
-  keep(ctx.project, film, { id, at: new Date().toISOString(), asked: new Date().toISOString() });
-  ctx.discuss("project", "The world's conversation", { mode: "do", text: clipMessage(title, film, id), send: true });
+  const at = new Date().toISOString();
+  const went = !!ctx.discuss("project", "The world's conversation", { mode: "do", text: clipMessage(title, film, id), send: true });
+  keep(ctx.project, film, went ? { id, at, asked: at } : { id, at });
+  return went;
 }
+
+/** The idea that is on its way from this clip and not asked for yet, or null. */
+const pending = (project, film, id) => { const w = onItsWay(project, film); return w && w.id === id && !w.asked && !w.failed ? w : null; };
 
 const carried = new Set(); // the ones this page waits for now
 /** Wait for the read after the dialog is closed; then ask Claude, where the box said so and the world is still open. */
@@ -64,7 +69,7 @@ async function carry(ctx, title, film, w) {
   let gone = 0;
   while (true) {
     await new Promise((r) => { setTimeout(r, LOOK_MS); });
-    const now = onItsWay(project, film);
+    let now = onItsWay(project, film);
     if (!now || now.asked || now.failed) break;
     let reports;
     let run;
@@ -72,17 +77,19 @@ async function carry(ctx, title, film, w) {
       ({ reports } = await api.reviews(project, `library:${now.id}`));
       run = ((await api.run(project)).review || {}).run;
     } catch { continue; }
-    if ((onItsWay(project, film) || { asked: true }).asked) break; // asked, or left, on the page meanwhile
+    const then = onItsWay(project, film);
+    if (!then || then.asked || then.id !== now.id) { if (then && !then.asked) continue; break; } // asked, or left, on the page meanwhile
+    now = then; // the box of a dialog opened again can have been changed
     const read = storyRead(reports);
     if (read) {
       const open = location.hash === stepHref(project) || location.hash.startsWith(`${stepHref(project)}/`);
       if (now.auto && open) {
-        toast(`Gemini has read the clip. Claude now writes the idea of ${title}.`);
-        ask(ctx, title, film, now.id);
+        toast(ask(ctx, title, film, now.id) ? `Gemini has read the clip. Claude now writes the idea of ${title}.`
+          : `Gemini has read the clip for ${title}. The message to Claude did not go: it waits in the conversation's box.`);
       } else toast(`Gemini has read the clip for ${title}. No idea is written yet: the Idea step has the button.`);
       break;
     }
-    const mine = run && run.key === `library:${now.id}`;
+    const mine = run && run.key === `library:${now.id}` && run.brief === "arc";
     if (mine && run.state === "running") { gone = 0; continue; }
     if (++gone < 3) continue; // its end and its report may come a look apart
     const failed = readTrouble(reports) || (mine && run.state !== "done" && run.outcome) || "Gemini left no read of the clip.";
@@ -148,7 +155,10 @@ export async function openClipIdea(ctx, id = null) {
 
   const start = () => { if (S.panel) S.panel.stop(); S.panel = null; ask(ctx, title, film, S.id); }; // it closes this dialog
   const write = button("Write the idea", { kind: "primary", disabled: true, title: "Claude writes it in the world's conversation", onClick: () => { if (S.read) start(); } });
-  const go = h("input", { type: "checkbox", checked: true });
+  const opened = new Date().toISOString();
+  // the box is the one that counts, also for a read that went on after an earlier close
+  const go = h("input", { type: "checkbox", checked: true, on: { change: () => { const w = pending(project, film, S.id); if (w) keep(project, film, { ...w, auto: go.checked }); } } });
+  const boxAsKept = () => { const w = pending(project, film, S.id); if (w) go.checked = !!w.auto; };
   const onward = h("label", { class: "row" }, go, h("span", {}, "Have Claude write the idea as soon as Gemini has read the clip"));
 
   async function videos() {
@@ -180,7 +190,9 @@ export async function openClipIdea(ctx, id = null) {
     S.read = read;
     write.disabled = !read;
     onward.hidden = !mine || !!read;
-    if (read && S.unread === mine && go.checked) return void start(); // read while this was open, and the box said so
+    const w = onItsWay(project, film);
+    const elsewhere = !!w && w.id === mine && w.asked > opened; // another tab asked already
+    if (read && S.unread === mine && go.checked && !elsewhere) return void start(); // read while this was open, and the box said so
     S.unread = mine && !read ? mine : null;
     const now = !mine ? "none" : read ? `${mine} ${read.id}` : `${mine} unread`;
     why.textContent = trouble;
@@ -228,13 +240,14 @@ export async function openClipIdea(ctx, id = null) {
     dragleave: () => drop.classList.remove("over"),
     drop: (ev) => { ev.preventDefault(); ev.stopPropagation(); drop.classList.remove("over"); take(ev.dataTransfer.files[0]); },
   } }, h("span", { class: "muted small" }, "or drop a video here"), button("Choose the file", { small: true, onClick: () => input.click() }), input);
-  pick.addEventListener("change", () => { S.id = pick.value || null; look(); });
+  pick.addEventListener("change", () => { S.id = pick.value || null; boxAsKept(); look(); });
 
   try {
     await videos();
   } catch (e) {
     add(sent, h("div", { class: "hint red" }, errorText(e)));
   }
+  boxAsKept();
   const m = modal({
     title: `An idea for ${title} from a clip`, wide: true,
     onClose: () => {

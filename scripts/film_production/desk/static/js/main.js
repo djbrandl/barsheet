@@ -377,14 +377,14 @@ function askClaude(text, { send = false } = {}) {
 /**
  * Open the dock on one item's thread. key: "project" or "<kind>:<id>"; label: the item in words (the head shows the
  * server's label once the thread loads); mode: ask | review | revise | do (omitted: the thread keeps its mode);
- * text: prefill the box; send: send `text` at once. A dialog or lightbox the button sat in is closed first, as
+ * text: prefill the box; send: send `text` at once. -> whether it goes to Claude, now or behind a running turn. A dialog or lightbox the button sat in is closed first, as
  * cancelled, so the dock can take focus.
  */
 function discuss(key, label, { mode, text, send = false } = {}) {
-  if (!state.space) return;
+  if (!state.space) return false;
   closeOverlays();
   setDock(true);
-  panel.discuss(key, label, { mode, text, send });
+  return panel.discuss(key, label, { mode, text, send });
 }
 
 // ----------------------------------------------------------------------------- data

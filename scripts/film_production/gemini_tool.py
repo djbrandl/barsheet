@@ -10,8 +10,13 @@ import json
 import re
 from pathlib import Path
 
-# every action the tool's own rule parser knows; a deny rule holds in every permission mode
-ACTIONS = ("read_file", "write_file", "command", "unsandboxed", "read_url", "execute_url", "download_url", "mcp")
+# every action the tool takes a rule for; a deny rule holds in every permission mode. escalate_admin is asked by a command that
+# wants administrator rights, so the deny on command stops it before that
+ACTIONS = ("read_file", "write_file", "command", "escalate_admin", "read_url", "execute_url", "download_url", "mcp")
+# the other names its rule parser knows (tests/agy_rules.py reads them from the program), for which a rule would hold nothing back:
+# unsandboxed rules are ignored ("no longer a valid rule, use command() instead"), so the deny on command and the pinned sandbox
+# hold; custom is a plugin's own action and takes no rule without that plugin's id, and with nobody to ask it is refused by itself
+NO_RULE = ("unsandboxed", "custom")
 # Held for every session (`--settings`, never saved). `modelProvider` "gemini" would bill an API key in place of the plan's
 # login; a shared server would run on its own settings.
 PINNED = {"useG1Credits": False, "modelProvider": "", "sharedServer": "off", "agentMode": "", "allowNonWorkspaceAccess": False,

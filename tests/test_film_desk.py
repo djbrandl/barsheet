@@ -2682,7 +2682,7 @@ def ok(d, body, proj="beta") -> dict:
     status, out = put(d, body, proj)
     assert status == 200, (body, out)
     assert set(out) == {"ok", "lines", "rev", "change", "affected"} and out["ok"] is True
-    assert set(out["change"]) == {"id", "item", "fields", "ramify"} and out["rev"] == d.app.rev(proj)
+    assert set(out["change"]) == {"id", "item", "fields", "ramify", "n"} and out["rev"] == d.app.rev(proj)
     return out
 
 
@@ -2723,6 +2723,16 @@ def test_scene_shot_cast_and_location_ops_run_fp_and_report_the_change(pdesk):
     touch(d.projects / "beta/refs/_inbox/ana.png", b"\x89PNG\r\n\x1a\n" + bytes(64))
     out = ok(d, {"op": "cast.set", "name": "Ana", "colour": "red", "sheet": "refs/_inbox/ana.png"})   # new: add
     assert out["change"]["item"] == "cast:Ana" and fields(out)["colour"] == ("", "red")
+    mine = out["change"]["n"]
+    assert mine == json.loads((d.projects / "beta/production.json").read_text(encoding="utf-8"))["log"][-1]["n"] and ok(d, {"op": "cast.set", "name": "Ana", "colour": "blue"})["change"]["n"] == mine + 1
+    write = d.app.run_checked
+
+    def between(*a):  # a turn saves in the same moment: which change is whose cannot be told, so none is named
+        assert fp.main(["cast", str(d.projects / "beta"), "set", "Ana", "--about", "hers"]) in (0, None)
+        return write(*a)
+    d.app.run_checked = between
+    assert ok(d, {"op": "cast.set", "name": "Ana", "colour": "red"})["change"]["n"] is None
+    d.app.run_checked = write
     assert fields(out)["sheet"] == ("", "refs/ana.png") and (d.projects / "beta/refs/ana.png").is_file()
     out = ok(d, {"op": "cast.set", "name": "Ana", "height": "5ft"})                        # known: set
     assert fields(out) == {"height": ("", "5ft")}

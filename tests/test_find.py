@@ -207,6 +207,6 @@ def test_only_a_description_of_the_picture_as_it_is_now_is_offered(tmp_path):
 out([...DATA.map((x) => { const d = described(x); return [d.read && d.read.id, d.why]; }), standing('Ana', { real: 'Doom' }), standing('Ana', {})]);"""
     got = page_code(tmp_path, code, given)
     assert got[0] == got[5] == [None, ""] and got[1] == ["R1", ""]
-    assert got[2][0] == "R1" and "nothing in its answer shows that it opened" in got[2][1]
+    assert got[2][0] == "R1" and "nothing shows that it opened the picture" in got[2][1]
     assert got[3][0] is None and "changed since" in got[3][1] and got[4][0] is None and "without a description" in got[4][1]
     assert "from Doom" in got[6] and got[7] == ""

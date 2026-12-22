@@ -97,7 +97,7 @@ GET  /api/projects/<p>/assets       cast, places, locks, library (wanted first),
                                     readiness (fp.readiness); each scene's guide rungs; asset counts
 GET  /api/symptoms                  {symptoms: [{key, label, step, first}]} (fp.SYMPTOMS)
 POST /api/projects/<p>/set         {op, ...args, ramify?} -> {ok, lines, rev, change: {id, item, fields: [{field,
-                                    before, after}], ramify}, affected}: one field op (FIELD_OPS) -> one fp command;
+                                    before, after}], ramify, n: its number in Activity or null}, affected}: one field op (FIELD_OPS) -> one fp command;
                                     text.new writes the next version file (never over one) and registers it;
                                     text.amend rewrites the current idea, script or song version's own file, when it
                                     still has the sha1 `base`; text.remove {v: vN|older|all, expect: [vN]} drops
@@ -3156,11 +3156,14 @@ class App:
         fields = [{"field": k, "before": before.get(k, ""), "after": after.get(k, "")}
                   for k in dict.fromkeys([*before, *after]) if before.get(k, "") != after.get(k, "")]
         change = {"id": "c" + uuid.uuid4().hex[:12], "item": key, "fields": fields, "ramify": ramify}
+        last = max((x.get("n") or 0 for x in before_l.data["log"]), default=0)
+        made = [x["n"] for x in after_l.data["log"] if (x.get("n") or 0) > last]
+        made = made[0] if len(made) == 1 else None  # its number in Activity; none when another program saved in between
         with self.change_lock:
             self.changes.setdefault(name, deque(maxlen=MAX_CHANGES)).append({**change, "op": op_name, "at": stamp()})
         kept = [{"v": m[1], "path": self.scrub(m[3], name), "reason": m[2]}
                 for m in map(fp.KEPT_LINE.fullmatch, out.splitlines()) if m] if op_name == "text.remove" else []
-        return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "change": change,
+        return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "change": {**change, "n": made},
                 "affected": affected, **({"kept": kept} if kept else {})}
 
     def find_change(self, name: str, change_id) -> dict | None:

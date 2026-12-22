@@ -15,6 +15,9 @@ export function factTime(f) {
 
 export const factKind = (f) => KIND_WORDS[f.kind] || f.kind || "";
 
+/** What stands with a fact of a kind that Gemini is rough at; "" for the others. */
+export const factCaution = (f) => (f.kind === "sound" ? "Gemini hears roughly: the time can be off, and words may not be what was said." : "");
+
 /** "judged without the sheet of Ana": the references the reviewer did not confirm opening; "" when it opened them all. */
 export const withoutWords = (names) => (arr(names).length ? `judged without ${arr(names).join(", ")}` : "");
 
@@ -56,6 +59,7 @@ export function factRows(flags, { seek = null, lead = null } = {}) {
         lead ? lead(f) : null,
         f.state && f.state !== "open" ? h("span", { class: "small faint" }, f.state === "task" ? "made a task" : f.note ? `${f.state === "addressed" ? "closed" : f.state}: ${f.note}` : f.state) : null),
       h("div", { class: "fc-text" }, f.text || ""),
+      factCaution(f) ? h("div", { class: "small muted" }, factCaution(f)) : null,
       withoutWords(f.without) ? h("div", { class: "small amber" }, withoutWords(f.without)) : null);
   }));
 }

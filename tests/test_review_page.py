@@ -54,7 +54,7 @@ PAGE = r"""
   location.hash = '#/p/w/f/f01/idea';
   const ctx = { project: 'w', film: 'f01', data: { films: [{ id: 'f01', title: 'The Dog' }] }, refreshAll: async () => {}, discuss: (key, label, o) => asked.push(o.text) };
   const idle = { review: { run: null, busy: null } };
-  const going = (key) => ({ review: { run: { key, state: 'running', started: new Date().toISOString() }, busy: { key } } });
+  const going = (key, brief = 'review') => ({ review: { run: { key, brief, state: 'running', started: new Date().toISOString() }, busy: { key } } });
 """
 
 
@@ -101,7 +101,7 @@ def test_a_list_that_ran_out_is_shown_again_and_waits_for_its_own_press(tmp_path
 def test_a_look_that_fails_keeps_what_was_typed_and_a_save_offers_undo(tmp_path):
     typed, shown, closed, long, saves, told = played(tmp_path, """
   const rep = { id: 'R1', by: 'gemini', brief: 'describe', verified: true, stale: false, words: 'A woman in a red coat.' };
-  desk = { '/model': model, '/reviews': { reports: [rep] }, '/run': idle, '/activity': { changes: [{ n: 7, stays: null }] }, '/set': { change: {} },
+  desk = { '/model': model, '/reviews': { reports: [rep] }, '/run': idle, '/set': { change: { n: 7 } },
     '/activity/preview': { refused: null, seen: 's' } };
   const { openDescribe } = await import('./js/describe.js');
   await openDescribe(ctx, 'cast', 'Ana');
@@ -126,10 +126,35 @@ def test_a_look_that_fails_keeps_what_was_typed_and_a_save_offers_undo(tmp_path)
     assert told == ["Ana: the description is saved. Undo"]
 
 
+UNDO = """
+  const rep = { id: 'R1', by: 'gemini', brief: 'describe', verified: true, stale: false, words: 'A woman in a red coat.' };
+  const holding = (t) => ({ ...model, cast: [{ ...model.cast[0], about: t }] });
+  desk = { '/model': model, '/reviews': { reports: [rep] }, '/run': idle, '/set': (b) => (b.op === 'cast.set' ? { change: { n: 41 } } : {}),
+    '/activity': { changes: [{ n: 42, stays: null }] }, '/activity/preview': { refused: null, seen: 9 } }; // 42: a turn's save, just after
+  const { openDescribe } = await import('./js/describe.js');
+  await openDescribe(ctx, 'cast', 'Ana');
+  let undo; const shows = toasts.appendChild; // its toast is gone at once here
+  toasts.appendChild = (x) => { undo ||= x.all().find((b) => b.tag === 'button'); return shows(x); };
+  await press('Use these words');
+  desk['/model'] = holding(SINCE);
+  for (const f of undo.on.click) f({});
+  await wait(60);
+  out([calls.slice(1), told.slice(1)]);"""
+
+
+@NODE
+def test_undo_puts_back_the_saves_own_change_and_never_goes_over_words_written_since(tmp_path):
+    sent, told = played(tmp_path, UNDO.replace("SINCE", "'A woman in  a red coat. '"))
+    assert sent == [["/set", {"op": "change.revert", "n": 41, "seen": 9}]] and told == ["Ana: the description is as it was before."]
+    (tmp_path / "2").mkdir()
+    sent, told = played(tmp_path / "2", UNDO.replace("SINCE", "'mine since'"))
+    assert sent == [] and len(told) == 1 and "was changed again since, so it stays as it is now" in told[0]
+
+
 CLIP = """
   let st = idle; let reports = [];
   desk = { '/model': model, '/run': () => st, '/review/prepare': () => ({ ...quote(1), key: 'library:r002' }), '/reviews': () => ({ reports }),
-    '/review/start': () => { st = going('library:r002'); return { run: st.review.run }; } };
+    '/review/start': () => { st = going('library:r002', 'arc'); return { run: st.review.run }; } };
   const { openClipIdea, clipLine } = await import('./js/clipidea.js');
   await openClipIdea(ctx, 'r002');
   await wait(120);
@@ -138,7 +163,7 @@ CLIP = """
   await press('Close');
   const quiet = [...asked];
   reports = READ ? [{ id: 'R1', by: 'gemini', brief: 'arc', verified: true, stale: false }] : [];
-  st = { review: { run: { key: 'library:r002', state: READ ? 'done' : 'failed', outcome: 'Gemini gave no report.' }, busy: null } };
+  st = { review: { run: { key: 'library:r002', brief: 'arc', state: READ ? 'done' : 'failed', outcome: 'Gemini gave no report.' }, busy: null } };
   await wait(200);
   overlays.appendChild(clipLine(ctx, [])); await wait(120);
   const line = page();
@@ -160,3 +185,70 @@ def test_an_idea_not_asked_for_is_offered_and_a_read_that_failed_is_said(tmp_pat
     (tmp_path / "2").mkdir()
     quiet, line, asked, told = played(tmp_path / "2", CLIP.replace("TICKED", "true").replace("READ", "false"))
     assert asked == [] and "No idea was written from the clip r002. Gemini gave no report." in line
+
+
+OPENED = CLIP.split("  if (!TICKED)")[0]  # the dialog is open on the clip, its list made
+BOX = "overlays.all().find((x) => x.type === 'checkbox')"
+READ = "reports = [{ id: 'R1', by: 'gemini', brief: 'arc', verified: true, stale: false }];"
+
+
+@NODE
+def test_the_box_of_a_dialog_opened_again_decides(tmp_path):
+    kept, asked, line = played(tmp_path, OPENED + f"""
+  await press('Send to Gemini'); await press('Close');
+  await openClipIdea(ctx, 'r002'); await wait(60);
+  const boxes = [{BOX}.checked];
+  {BOX}.checked = false; for (const f of {BOX}.on.change || []) f();
+  await press('Close'); await openClipIdea(ctx, 'r002'); await wait(60);
+  boxes.push({BOX}.checked);
+  {READ} st = idle;
+  await wait(200);
+  const n = [...asked]; await press('Close');
+  overlays.appendChild(clipLine(ctx, [])); await wait(120);
+  out([boxes, n, page()]);""")
+    assert kept == [True, False] and asked == [] and "No idea is written from it yet" in line
+
+
+@NODE
+def test_an_ordinary_review_of_the_clip_is_not_taken_for_the_story_read(tmp_path):
+    first, listed, sent = played(tmp_path, OPENED.replace("await openClipIdea", "st = going('library:r002'); await openClipIdea") + """
+  const first = [page(), calls.length];
+  st = idle; await wait(120);
+  const listed = page();
+  await press('Send to Gemini');
+  out([first, listed, calls.map((c) => c[0])]);""")
+    assert "one at a time" in first[0] and "Gemini is at it" not in first[0] and first[1] == 0
+    assert "ana_1.png" in listed and sent == ["/review/prepare", "/review/start"]
+
+
+@NODE
+def test_claude_was_asked_only_when_the_message_went(tmp_path):
+    got = []
+    for i, went in enumerate(("true", "false")):
+        (at := tmp_path / str(i)).mkdir()
+        got.append(played(at, OPENED + f"""
+  ctx.discuss = () => {went};
+  await press('Send to Gemini'); await press('Close'); {READ} st = idle; await wait(200);
+  overlays.appendChild(clipLine(ctx, [])); await wait(120);
+  out([page(), told]);"""))
+    (line, told), (left, said) = got
+    assert "Claude was asked" in line and "Claude now writes" in told[0]
+    assert "Claude was asked" not in left and "No idea is written from it yet" in left and "it waits in the conversation's box" in said[0]
+
+
+@NODE
+def test_an_open_dialog_does_not_ask_again_for_what_another_tab_asked(tmp_path):
+    assert played(tmp_path, OPENED + f"""
+  await press('Send to Gemini');
+  const at = new Date(Date.now() + 5).toISOString();
+  localStorage.setItem('barsheet.clip.w/f01', JSON.stringify({{ id: 'r002', at, asked: at }}));
+  {READ} st = idle; await wait(200);
+  out([asked, page().includes('Gemini read it as a story')]);""") == [[], True]
+
+
+@NODE
+def test_a_fact_of_sound_says_that_gemini_hears_roughly(tmp_path):
+    sound, cast = played(tmp_path, """
+  const { factRows } = await import('./js/facts.js');
+  out(['sound', 'cast'].map((kind) => factRows([{ id: 'F1', kind, t: 1, item: 'shot:s1', state: 'open', text: 'A voice says hello.' }]).textContent));""")
+    assert "Gemini hears roughly: the time can be off, and words may not be what was said." in sound and "roughly" not in cast

@@ -174,7 +174,7 @@ export function reviewPanel(ctx, it) {
     }
     if (S.over) return;
     const slot = (st && st.review) || {};
-    const mine = slot.run && slot.run.key === it.item ? slot.run : null;
+    const mine = slot.run && slot.run.key === it.item && (slot.run.brief || "review") === (it.brief || "review") ? slot.run : null;
     const was = S.phase;
     S.other = "";
     if (mine && mine.state === "running") {

@@ -29,40 +29,52 @@ with open(os.environ["STUB_MARKER"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps(rec) + "\n")
 mode = os.environ.get("STUB_MODE", "ok")
 check = os.environ.get("STUB_CHECK") or "".join(
-    f"FILE CHECK: {n}: " + ("duration 8.1 s, sound yes\n" if n.endswith((".mp4", ".mov")) else "1280x720 pixels\n")
+    f"FILE CHECK: {n}: " + ("duration 8.1 s, sound yes\n" if n.endswith((".mp4", ".mov")) else "opened yes\n")
     for n, _ in sorted(rec["files"], key=lambda f: not f[0].endswith(".mp4")))
 asked = "DESCRIPTION | " in args[args.index("-p") + 1] if "-p" in args else False
 body = check + ("DESCRIPTION | A woman of about thirty, red hair to the shoulder, green wool coat, brown boots.\n\n" if asked else "") + (
     "REPORT BODY: at 00:01.0 a woman in a green coat walks in.")
+seen = os.environ.get("STUB_OPENED", ",".join(n for n, _ in rec["files"]))
+
+
+def say(**result):  # the real tool's record: one line an event, each file it opened a finished call, the result last
+    print(json.dumps({"event": "init", "conversation_id": "c1", "init": {"cwd": cwd, "tools": ["view_file"]}}))
+    for i, n in enumerate(x for x in seen.split(",") if x.strip()):
+        call = {"name": "view_file", "parameters": {"AbsolutePath": os.path.join(cwd, n)}}
+        for state in ("ACTIVE", "DONE"):
+            print(json.dumps({"event": "step_update", "step_update": {"conversation_id": "c1", "step_index": i + 1, "state": state,
+                                                                      "step_type": "tool", "tool_name": "view_file", "tool_info": call}}))
+    print(json.dumps({"event": "result", "result": {"conversation_id": "c1", **result}}))
+
+
 if mode == "ok":
-    print(json.dumps({"conversation_id": "c1", "status": "SUCCESS", "response": body, "error": None,
-                      "duration_seconds": 3, "num_turns": 1, "usage": {}}))
+    say(status="SUCCESS", response=body, error=None, duration_seconds=3, num_turns=1, usage={})
 elif mode == "signin":
     sys.stderr.write("Error: authentication required. Run agy login.\n")
     sys.exit(1)
 elif mode == "quota":
-    print(json.dumps({"status": "ERROR", "response": "", "error": "RESOURCE_EXHAUSTED: quota exceeded"}))
+    say(status="ERROR", response="", error="RESOURCE_EXHAUSTED: quota exceeded")
     sys.exit(1)
 elif mode == "busy":
-    print(json.dumps({"status": "ERROR", "response": "", "error": "HTTP 429 RESOURCE_EXHAUSTED: Too many requests, see https://x.example/a?key=1"}))
+    say(status="ERROR", response="", error="HTTP 429 RESOURCE_EXHAUSTED: Too many requests, see https://x.example/a?key=1")
     sys.exit(1)
 elif mode == "credits":
-    print(json.dumps({"status": "SUCCESS", "response": body, "usage": {"consumed_credits": [{"amount": 3}]}}))
+    say(status="SUCCESS", response=body, usage={"consumed_credits": [{"amount": 3}]})
 elif mode == "credits-low":
-    print(json.dumps({"status": "ERROR", "response": "", "error": "Your AI credits balance is too low to continue."}))
+    say(status="ERROR", response="", error="Your AI credits balance is too low to continue.")
     sys.exit(1)
 elif mode == "credits-spent":
     sys.stderr.write("notice: using AI credits, the plan's quota is used up\n")
-    print(json.dumps({"status": "ERROR", "response": "", "error": "internal"}))
+    say(status="ERROR", response="", error="internal")
     sys.exit(1)
 elif mode == "denied":
     sys.stderr.write(os.environ.get("STUB_DENIED") or "notice: tool read_file was denied: no approval in headless mode\n")
-    print(json.dumps({"status": "SUCCESS", "response": body}))
+    say(status="SUCCESS", response=body)
 elif mode == "error":
-    print(json.dumps({"status": "ERROR", "response": "", "error": "internal"}))
+    say(status="ERROR", response="", error="internal")
     sys.exit(1)
 elif mode == "canceled":
-    print(json.dumps({"status": "CANCELED", "response": "partial"}))
+    say(status="CANCELED", response="partial")
 elif mode == "hang":
     time.sleep(60)
 '''
@@ -167,7 +179,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("STUB_MARKER", str(marker))
     monkeypatch.setenv("STUB_FP_MARKER", str(fmark))
     monkeypatch.setenv("STUB_FFMPEG_MARKER", str(ffm))
-    for k in ("STUB_MODE", "STUB_DENIED", "STUB_FFMPEG_FAIL", "STUB_CHECK", "STUB_PROBE", "STUB_FP_EXIT", "STUB_PROXY_BYTES", "FILM_DESK_PANEL",
+    for k in ("STUB_MODE", "STUB_OPENED", "STUB_DENIED", "STUB_FFMPEG_FAIL", "STUB_CHECK", "STUB_PROBE", "STUB_FP_EXIT", "STUB_PROXY_BYTES", "FILM_DESK_PANEL",
               "FILM_DESK_REVIEW"):
         monkeypatch.delenv(k, raising=False)
 
@@ -202,7 +214,7 @@ def test_dry_run_prints_the_brief_and_sends_nothing(env, capsys):
     assert "Purpose: \"Ana arrives at the hall\"" in out and "planned length 8 s" in out
     assert "FILE CHECK: take_1.mp4: duration <seconds> s, sound <yes|no>" in out
     assert "jobs/j_a/take_1.mp4 (0.0 MB) as take_1.mp4, as it is" in out
-    assert "--output-format json --print-timeout 10m" in out and "-p <brief>" in out
+    assert "--output-format stream-json --print-timeout 10m" in out and "-p <brief>" in out
     assert "dry run: nothing sent, nothing written" in out and "blocked" not in out
     assert env.calls() == [] and not (env.p / "reviews").exists()
 
@@ -238,7 +250,7 @@ def test_stills_send_the_panels_matched_to_shots(env, capsys):
     assert code == 0
     assert "s01_01_a.png:\n- s01_01:" in out and "s01_02_a.png:\n- s01_02:" in out
     assert "CONTACT_s01.jpg" not in out.split("would send:")[1]
-    assert "FILE CHECK: s01_01_a.png: <width>x<height> pixels" in out
+    assert "FILE CHECK: s01_01_a.png: opened <yes|no>" in out
     assert "- Ana: height 1.70 m; description \"red hair, green coat\"" in out
 
 
@@ -292,7 +304,7 @@ def test_go_writes_the_report_registers_it_and_removes_the_temp_folder(env, caps
     assert call["files"] == [["ana_sheet.png", 200], ["hall.png", 200], ["take_1.mp4", 200]]
     assert not Path(call["cwd"]).exists()  # and is gone
     args = call["args"]
-    assert args[args.index("--output-format") + 1] == "json" and args[args.index("--print-timeout") + 1] == "10m"
+    assert args[args.index("--output-format") + 1] == "stream-json" and args[args.index("--print-timeout") + 1] == "10m"
     assert args[args.index("--model") + 1] == "gemini-3-pro"
     assert not any("dangerously" in x or x in ("-y", "--yolo") for x in args)
     brief = prompt_of(call)
@@ -303,11 +315,11 @@ def test_go_writes_the_report_registers_it_and_removes_the_temp_folder(env, caps
     text = rep.read_text(encoding="utf-8")
     assert "- item: take:j_a/1 (take 1 of job j_a (scene s01))" in text
     assert "- reviewed: jobs/j_a/take_1.mp4" in text and "sent the file as it is" in text
-    assert "- model: gemini-3-pro" in text and "- read check: matches ffprobe for every file" in text
+    assert "- model: gemini-3-pro" in text and "- read check: matches ffprobe and the tool's own record of what it opened for every file" in text
     assert "## Brief" in text and brief.strip() in text
     assert "- compared with the sheet of Ana, ana_sheet.png: cast/ana_sheet.png, sha1 " in text
     assert text.endswith("## Gemini's report\n\nFILE CHECK: take_1.mp4: duration 8.1 s, sound yes\n"
-                         "FILE CHECK: ana_sheet.png: 1280x720 pixels\nFILE CHECK: hall.png: 1280x720 pixels\n"
+                         "FILE CHECK: ana_sheet.png: opened yes\nFILE CHECK: hall.png: opened yes\n"
                          "REPORT BODY: at 00:01.0 a woman in a green coat walks in.\n")  # unedited
     [reg] = env.fp_calls()
     assert reg[:9] == ["report", str(env.p), "add", "--item", "take:j_a/1", "--by", "gemini", "--file", str(rep)]
@@ -327,11 +339,97 @@ def test_a_mismatched_file_check_marks_the_report_not_verified(env, capsys, monk
     assert code == 0 and "no FILE CHECK line" in reports(env)[-1].read_text(encoding="utf-8")
 
 
-def test_picture_check_compares_pixel_size(env, capsys, monkeypatch):
-    monkeypatch.setenv("STUB_PROBE", '{"format": {}, "streams": [{"codec_type": "video", "width": 1344, "height": 768}]}')
-    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: ana.png: 1344x768 pixels\n")
-    code, out = run(env, "library:r001", "--go", capsys=capsys)
-    assert code == 0 and "matches ffprobe" in reports(env)[0].read_text(encoding="utf-8")
+def test_a_picture_counts_as_read_by_the_tools_own_record_and_never_by_what_the_answer_says(env, capsys, monkeypatch):
+    def check():
+        assert run(env, "library:r001", "--go", capsys=capsys)[0] == 0
+        return re.search(r"^- read check: (.*)$", reports(env)[-1].read_text(encoding="utf-8"), re.M)[1]
+    opened = "matches the tool's own record of what it opened for every file"
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: ana.png: it cannot be told (image view does not report pixel dimensions)\n")
+    assert check() == opened
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: ana.png: opened no\n")
+    assert check() == "not verified as having read the file (ana.png: the reviewer says it did not open it)"
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: ana.png: opened yes\n")
+    monkeypatch.setenv("STUB_OPENED", "other.png")
+    assert check() == "not verified as having read the file (ana.png: the tool's own record does not show that it was opened)"
+
+
+def test_only_a_finished_call_that_reads_that_very_file_is_a_record_of_opening_it(tmp_path):
+    run_folder = tmp_path / ("film_review_" + "0" * 32)
+    touch(run_folder / "a b.png")
+    here, there = str(run_folder / "a b.png"), str(tmp_path / "a b.png")
+
+    def seen(state="DONE", tool="view_file", kind="tool", error=None, first=None, **given):
+        steps = [first] * bool(first) + [{"state": state, "tool_info": {"name": tool, "parameters": given, "error": error}}]
+        out = "\n".join(json.dumps({"event": "step_update", "step_update": {"step_index": 3, "step_type": kind, **s}}) for s in steps)
+        return review_run.opened("a notice\n" + out + "\n{half", run_folder, ["a b.png"]) == {"a b.png"}
+    uri = (run_folder / "a b.png").as_uri()
+    assert "%20" in uri and all((seen(AbsolutePath=here), seen(AbsolutePath=here.replace("\\", "/")), seen(tool="read_file", Path="a b.png"),
+                                 seen(AbsolutePath=uri)))
+    # what it was given can stand on the call's first line only
+    assert seen(first={"state": "ACTIVE", "tool_info": {"name": "view_file", "parameters": {"AbsolutePath": here}}})
+    assert not any((seen(state="ACTIVE", AbsolutePath=here), seen(error={"message": "no"}, AbsolutePath=here), seen(AbsolutePath=there),
+                    seen(tool="list_dir", DirectoryPath=str(run_folder)), seen(tool="list_dir", AbsolutePath=here),
+                    seen(kind="agent_response", AbsolutePath=here), seen(Reason=here), seen(AbsolutePath=str(run_folder)), seen()))
+
+
+def test_the_report_names_its_files_without_the_way_to_the_temp_folder(env, capsys, monkeypatch, tmp_path):
+    stub = touch(tmp_path / "linked.py", """import json, os, pathlib
+here = pathlib.Path(os.getcwd()) / "take_1.mp4"
+said = (f"FILE CHECK: [take_1.mp4]({here.as_uri()}): duration 8.0 s, sound yes\\nFLAG | s01_01 | 00:01 | cast | in [the take]({here.as_uri()}) "
+        f"it is red\\nSee {here}, `{here.as_posix()}` and {os.getcwd()}. [a link](https://x.example/a)")
+print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": said}}))
+""")
+    code, out = run(env, "take:j_a/1", "--go", "--reviewer-tool", str(stub), capsys=capsys)
+    [rep] = reports(env)
+    text = rep.read_text(encoding="utf-8")
+    assert code == 0 and "film_review_" not in text and "- read check: matches ffprobe for the reviewed file" in text
+    assert text.endswith("FILE CHECK: take_1.mp4: duration 8.0 s, sound yes\nFLAG | s01_01 | 00:01 | cast | in the take it is red\n"
+                         "See take_1.mp4, `take_1.mp4` and the run's folder. [a link](https://x.example/a)\n")
+    assert json.loads(rep.with_suffix(".flags.json").read_text(encoding="utf-8"))["flags"][0]["text"] == "in the take it is red"
+    raw = rep.with_suffix(".log").read_text(encoding="utf-8").split("stdout:")[1].split("stderr:")[0]
+    assert "<run folder>/take_1.mp4" in raw and "film_review_" not in raw
+
+
+def test_a_path_with_spaces_in_a_users_name_goes_whole():
+    at = "film_review_" + "a1" * 16
+    for given, left in ((rf"Opened C:\Users\Jo Ann\Temp\{at}\a.png now.", "Opened a.png now."), (f"in /tmp/{at}/a.png", "in a.png"),
+                        (f"[a.png](file:///C:/Users/Jo%20Ann/{at}/a.png), [](file:///tmp/{at}/b.png)", "a.png, b.png"),
+                        ("a film_review_note of C:/x", "a film_review_note of C:/x")):
+        assert review_run.plain(given) == left
+
+
+def test_a_project_named_from_this_folder_is_registered_by_its_whole_path(env, capsys, monkeypatch):
+    monkeypatch.chdir(env.p.parent.parent)
+    given = f"{env.p.parent.name}/{env.p.name}"
+    assert review_run.main([given, "take:j_a/1"]) == 0
+    assert f"report {env.p} add" in capsys.readouterr().out
+    assert review_run.main([given, "take:j_a/1", "--go"]) == 0
+    assert env.fp_calls()[0][:2] == ["report", str(env.p)]  # fp runs in another folder
+
+
+def test_a_take_with_no_spoken_line_says_so_and_asks_for_a_sound(env, capsys):
+    words = 'The plan has no spoken line here: unless words are clearly heard, write "a sound" and what kind, not words.'
+    assert words in run(env, "take:j_a/1", capsys=capsys)[1]
+    ledger(env, lambda d: d["scenes"][0].update(lines=[{"id": "l01", "who": "Ana", "text": "Hello.", "at_s": None, "note": "", "from": None}]))
+    out = run(env, "take:j_a/1", capsys=capsys)[1]
+    assert "3. Sound: speech" in out and "no spoken line" not in out
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a console window is Windows' own")
+def test_no_program_a_review_starts_opens_a_window(env, capsys, monkeypatch):
+    real, flags = review_run.subprocess.Popen, []
+
+    class Popen(real):
+        def __init__(self, cmd, *a, **k):
+            flags.append((Path(cmd[1] if len(cmd) > 1 else cmd[0]).name, k.get("creationflags", 0)))
+            super().__init__(cmd, *a, **k)
+    monkeypatch.setattr(review_run.subprocess, "Popen", Popen)
+    touch(env.p / "jobs/j_a/take_1.mp4", b"x" * 3000)
+    assert run(env, "take:j_a/1", "--go", "--max-mb", "0.002", capsys=capsys)[0] == 0
+    monkeypatch.setenv("STUB_MODE", "hang")
+    assert run(env, "take:j_a/1", "--go", "--timeout", "1", capsys=capsys)[0] == 4  # and ending its tree
+    assert {n for n, _ in flags} >= {"ffprobe_stub.py", "ffmpeg_stub.py", "agy_stub.py", "fp_stub.py", "PID"}, flags
+    assert all(f & review_run.subprocess.CREATE_NO_WINDOW for _, f in flags), flags
 
 
 def test_two_runs_never_share_a_file(env, capsys):
@@ -441,6 +539,13 @@ def test_a_report_that_cost_credits_is_kept_and_the_run_says_so(env, capsys, mon
 def test_what_counts_as_the_tool_reporting_credit_use(fields, err, spent):
     out = json.dumps({"status": "SUCCESS", "response": "x", **fields})
     assert review_run.credits_used(out, err) is spent
+    assert review_run.credits_used(json.dumps({"event": "result", "result": json.loads(out)}), err) is spent
+
+
+def test_what_an_opened_file_says_of_credits_is_not_the_tools_own_word():
+    step = {"step_type": "tool", "state": "DONE", "tool_info": {"name": "view_file", "output": "You used 3 AI credits"}}
+    assert review_run.credits_used(json.dumps({"event": "step_update", "step_update": step}), "") is False
+    assert review_run.credits_used(json.dumps({"event": "step_update", "step_update": {**step, "credits_used": 3}}), "") is True
 
 
 def test_a_batch_file_in_place_of_the_tool_is_never_run(env, capsys):
@@ -522,7 +627,7 @@ def test_a_take_goes_with_its_sheets_plates_and_shot_list(env, capsys):
     assert "- ana_sheet.png: the sheet of Ana\n- hall.png: the plate of Hall\n" in out
     assert "The file to review is in the current folder: take_1.mp4, with the pictures to compare it with: " \
            "ana_sheet.png, hall.png. Open each one" in out
-    assert "FILE CHECK: ana_sheet.png: <width>x<height> pixels" in out
+    assert "FILE CHECK: ana_sheet.png: opened <yes|no>" in out
 
 
 def test_who_has_no_picture_is_named_and_a_picture_the_job_sends_stands_in(env, capsys):
@@ -617,6 +722,7 @@ def test_a_picture_the_reviewer_was_denied_does_not_lose_the_report(env, capsys,
     monkeypatch.setenv("STUB_MODE", "denied")
     monkeypatch.setenv("STUB_DENIED", notice + "\n")
     if check:
+        monkeypatch.setenv("STUB_OPENED", "take_1.mp4,ana_sheet.png")
         monkeypatch.setenv("STUB_CHECK", check)
     got, out = run(env, "take:j_a/1", "--go", capsys=capsys)
     assert got == code, out
@@ -649,7 +755,7 @@ def test_what_was_shown_is_what_is_sent_or_nothing_is(env, capsys):
 
 
 def test_a_sheet_not_confirmed_as_opened_is_said_and_the_take_stays_verified(env, capsys, monkeypatch):
-    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: take_1.mp4: duration 8.0 s, sound yes\nFILE CHECK: hall.png: 1280x720 px\n")
+    monkeypatch.setenv("STUB_OPENED", "take_1.mp4,hall.png")  # though its answer says it opened the sheet too
     assert run(env, "take:j_a/1", "--go", capsys=capsys)[0] == 0
     assert "- read check: matches ffprobe for the reviewed file; not confirmed as opened: the sheet of Ana\n" in \
         reports(env)[0].read_text(encoding="utf-8")

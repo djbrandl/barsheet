@@ -452,6 +452,7 @@ def marker_problem(m) -> str | None:
              else m.get("job") is None),
             ("key", isinstance(m.get("key"), str) and KEY_RE.fullmatch(m["key"]) if ph == "review"
              else m.get("key") is None),
+            ("brief", m.get("brief") in (None, *BRIEF_KINDS)),
             ("scene", isinstance(m.get("scene"), str) and NAME_RE.fullmatch(m["scene"]) if ph == "voice"
              else m.get("scene") is None),
             ("runner", isinstance(m.get("runner"), str)),
@@ -2162,7 +2163,7 @@ class RunManager:
         if cut:
             total = f"at most {cut.group(2)}"
         size = f"a whole cut of {cut.group(1)}" if cut else {"arc": "read as a story, ", "describe": "put into words, "}.get(brief, "") + (total if files else "no file sent")
-        q = {"id": secrets.token_urlsafe(24), "key": key, "args": [*args, f"--expect={expect}"], "size": size,
+        q = {"id": secrets.token_urlsafe(24), "key": key, "brief": brief, "args": [*args, f"--expect={expect}"], "size": size,
              "expires": time.monotonic() + REVIEW_QUOTE_S}
         with self._guard:
             quotes[pdir.name] = q
@@ -2181,7 +2182,7 @@ class RunManager:
             if read_marker(review_marker_path(pdir)) is not None:
                 raise RunError(409, REVIEW_BUSY)
             self._use_quote(quotes, key, q, gone)
-            m = self._tool_marker(pdir, "review", key=q["key"], size=q["size"])
+            m = self._tool_marker(pdir, "review", key=q["key"], size=q["size"], brief=q["brief"])
             self._reserve_slot(pdir, m, REVIEW_BUSY)
             run = self._launch_tool(pdir, m, "review_run.py", [*q["args"], "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
@@ -2325,13 +2326,13 @@ class RunManager:
 
     # ------------------------------------------------------------------ the local render and the review: runs
     def _tool_marker(self, pdir: Path, phase: str, job: str | None = None, key: str | None = None,
-                     scene: str | None = None, size: str | None = None) -> dict:
+                     scene: str | None = None, size: str | None = None, brief: str | None = None) -> dict:
         run_id = secrets.token_hex(8)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "_" + run_id[:4]
         name = {"local": f"{job}_local_{stamp}.log", "review": f"review_{stamp}.log",
                 "voice": f"{scene}_desk_voice_{stamp}.log"}[phase]
         runner = {"local": self.local_kind, "review": self.reviewer_kind, "voice": self.voice_kind}[phase]()
-        return {"run_id": run_id, "project": pdir.name, "job": job, "key": key, "scene": scene, "phase": phase,
+        return {"run_id": run_id, "project": pdir.name, "job": job, "key": key, "brief": brief, "scene": scene, "phase": phase,
                 "runner": runner, "size": size, "pid": None, "created": None, "log": name, "started": utc()}
 
     def _reserve_slot(self, pdir: Path, m: dict, busy: str) -> None:
@@ -2359,7 +2360,7 @@ class RunManager:
             raise RunError(409, fp.ARCHIVING)
 
     def _tool_run(self, pdir: Path, m: dict, proc: subprocess.Popen | None = None, found: bool = False) -> dict:
-        return {"id": m["run_id"], "kind": m["phase"], "project": pdir.name, "job": m.get("job"), "key": m.get("key"),
+        return {"id": m["run_id"], "kind": m["phase"], "project": pdir.name, "job": m.get("job"), "key": m.get("key"), "brief": m.get("brief"),
                 "scene": m.get("scene"), "state": "running", "started": m["started"], "ended": None, "exit": None,
                 "outcome": None, "said": None, "report": None, "log": f"takes/runs/{m['log']}", "found": found,
                 "_proc": proc, "_m": m, "_pdir": pdir, "_log": pdir / "takes" / "runs" / m["log"],
