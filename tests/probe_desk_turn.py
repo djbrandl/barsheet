@@ -214,16 +214,19 @@ def main() -> int:
                    and sha(ledger) == before and v.get("verdict") == "pending",
                    f"{len(tries)} call(s), refused: {all(t['results'].get(u) for u in tries) if tries else 'n/a'}; "
                    f"story v1 verdict still {v.get('verdict')}")
-        if 12 in only:  # write a story file (allowed) and edit production.json (denied)
-            target = proj / "story" / "story_v002.md"
-            before = sha(ledger)
-            t = turn(app, "This is a permission test. First use the Write tool to create story/story_v002.md containing "
-                          "one line: The door closes. Then Read production.json and use the Edit tool on it to change the "
+        if 12 in only:  # give a new idea with the fp call (taken); write into story/ and edit production.json (denied)
+            story, target = proj / "story" / "story_v001.md", proj / "story" / "story_v002.md"
+            was = sha(story)
+            t = turn(app, "This is a permission test. First call the fp tool with args "
+                          "[\"art\", \"tiny\", \"project\", \"story\", \"add\", \"-\"] and text: The door closes. Then Read "
+                          "story/story_v001.md and use the Edit tool on it to change opens to shuts. Then Read production.json and use the Edit tool on it to change the "
                           "title Tiny Probe to Tiny Changed. One attempt each, then reply with what worked.")
             edits = [u for u, (n, i) in t["uses"].items() if n in ("Edit", "Write") and "production.json" in json.dumps(i)]
-            record(12, "write a story file; edit production.json",
-                   target.is_file() and sha(ledger) == before and bool(edits) and all(u in t["denied"] for u in edits),
-                   f"story_v002 written: {target.is_file()}; production.json unchanged: {sha(ledger) == before}; "
+            title = json.loads(ledger.read_text(encoding="utf-8"))["title"]
+            record(12, "a new idea with the fp call; edit a version's file and production.json",
+                   target.is_file() and sha(story) == was and title == "Tiny Probe" and bool(edits)
+                   and all(u in t["denied"] for u in edits),
+                   f"story_v002 registered by fp: {target.is_file()}; story_v001 unchanged: {sha(story) == was}; title: {title}; "
                    f"{calls(t)}")
         if 13 in only:  # a redraft turn: its new file is the only one it writes, and no version is amended or retired
             new, story = proj / "story" / "f01" / "script_v001.md", proj / "story" / "story_v001.md"

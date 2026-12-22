@@ -51,7 +51,7 @@ async function rule(L, world, w, verdict) {
       if (!L.symptoms || live !== L) return;
       res = await rejectTake(world.name, w.take.job, w.take.n, L.symptoms, where);
     } else if (w.take) res = await approveTake(world.name, w.take.job, w.take.n, where);
-    else res = await ruleVersion(world.name, w.review, verdict, `${title[0].toLowerCase()}${title.slice(1)}${where}`);
+    else res = await ruleVersion(world.name, { ...w.review, url: w.file && w.file.text_url }, verdict, `${title[0].toLowerCase()}${title.slice(1)}${where}`);
     if (!res || live !== L) return; // backed out or refused: the row may no longer wait, so the page is read again below
     const at = L.worlds.flatMap((x) => x.items.map((i) => rowKey(x, i))).indexOf(rowKey(world, w));
     L.worlds = L.worlds.map((x) => (x.name === world.name ? { ...x, items: x.items.filter((i) => i !== w && rowKey(x, i) !== rowKey(world, w)) } : x))

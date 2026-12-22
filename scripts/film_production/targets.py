@@ -164,8 +164,8 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
     cur = fp.current(sl) if isinstance(sl.get("versions"), list) else None
     jid = job["id"]
     if cur is None:
-        problems.append(f"no prompt version yet: write jobs/{jid}/prompt.txt and register it "
-                        f"(fp art {L.cli} {jid} prompt add jobs/{jid}/prompt.txt)")
+        problems.append(f"no prompt version yet: write it and register it "
+                        f"(fp art {L.cli} {jid} prompt add {fp.words_hint(f'jobs/{jid}/prompt.txt')})")
         return None
     f = fp.abs_path(L, cur["path"])
     part = {"path": cur["path"], "v": cur.get("v"), "verdict": cur.get("verdict"), "sha1": None}

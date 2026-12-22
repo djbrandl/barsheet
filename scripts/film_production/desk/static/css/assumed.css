@@ -1,0 +1,11 @@
+/* barsheet: what a first draft assumed (assumed.js: asm-*). */
+.asm { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 10px 12px; margin: 8px 0; max-width: 90ch; }
+.asm > summary { cursor: pointer; font-weight: 600; }
+.asm-title { margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
+.asm-title .small { font-weight: 400; }
+.asm-list { list-style: none; margin: 0 0 10px; padding: 0; }
+.asm-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px 16px; padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.asm-text { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.asm-row.struck .asm-text { text-decoration: line-through; color: var(--faint); }
+.asm-acts { gap: 6px; }
+.asm-acts .btn[aria-pressed="true"] { background: var(--hover); border-color: var(--text); font-weight: 600; }
