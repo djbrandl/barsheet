@@ -38,6 +38,11 @@ fp lock <p> state <KNNN> draft|tested|locked [--evidence E] [--note T] | remove 
 fp scene <p> add <sid> --name N [--purpose "..."] [--order k] [--film F]   # default: the only film; also: list
 fp scene <p> set <sid> [--name N] [--purpose T] [--order k] [--film F] [--track quick|full|direct] [--motion none|context|chain] [--motion-note T]
     # --film moves the scene with its shots, jobs and takes
+fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|night] [--time-why W]
+    # [--cast <Name> --wardrobe W --props P --injuries I, each with its -why]; a few words each, parts apart by commas; "" clears
+    # a value is held against the last earlier scene of the film that says something of the same thing; another one is a
+    #   contradiction until its -why says the change is meant (the director's; a new value drops it). A notice, no gate
+fp continuity <p> list [--film F] [--json]
 fp scene <p> remove <sid>                                   # only an empty scene (no versions, shots, jobs, audio)
 fp scene <p> track <sid> quick|full|direct                  # the director's track
 fp plan <p> <sid> add <plan.md> [--note "..."] [--out-of-order "<the director's words>"]   # reads Track:, sets the track
@@ -180,7 +185,8 @@ identity, place, look and voice at the cast, place and locks of the job's shots;
 runtime; a sound or timed note past the scene; a film's scenes over its target length (its own, else the format's),
 or under it once every scene has a plan); `older-than` (script before story, beats before script, plan before beats, the prompt of a ladder or draft
 job before its plan; history jobs are left out); `missing` (a shot, a library entry or a chain panel a job names);
-`stale-report`; `stale-voice` (ledger-sound.md).
+`stale-report`; `stale-voice` (ledger-sound.md); `continuity` (two scenes of a film that contradict each other in time of day,
+wardrobe, props or injuries, with no reason given).
 
 **Who changed what**: `fp history <p> [--item KEY] [--limit N] [--json]` lists the changes, newest first, of the world or of
 one item and what is inside it (KEY: an item key as above). `fp revert <p> <n> [--seen N]` puts back what change n

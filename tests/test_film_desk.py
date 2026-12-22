@@ -846,7 +846,7 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
                           "| 90 | 0-3 s | medium / eye level / push in | hall | Zed | Zed waits | cut |\n")
     touch(p / "track.wav", b"RIFF" + bytes(40))
     touch(p / "report.md", "facts\n")
-    lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "scene", "ref", "learn", "flag", "report")]
+    lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "scene", "ref", "learn", "flag", "report", "continuity")]
     lists += [["audio", "s01", "list"], ["line", "s01", "list"]]
     reads = [["status"], ["next"], ["ready"], ["affected"], ["background"], ["history"], ["symptoms"], ["sends", "j_a"],
              ["verify"], ["package", "j_a"], *lists]
@@ -857,7 +857,7 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
               ["learn", "add", "--text", "doors open inward"], ["flag", "add", "--item", "scene:s01", "--text", "two doors"],
               ["report", "add", "--item", "take:j_a/1", "--by", "gemini", "--file", "report.md", "--of", "beats.md"],
               ["art", "s01", "beats", "add", "beats.md"], ["plan", "s01", "add", "beats.md"], ["shots", "s01", "import", "shots.md"],
-              ["shot", "s01", "add", "sh020", "--range", "0", "2"], ["note", "s01", "--text", "slower"],
+              ["shot", "s01", "add", "sh020", "--range", "0", "2"], ["continuity", "set", "s01", "--time", "dusk"], ["note", "s01", "--text", "slower"],
               ["audio", "s01", "add", "track.wav", "--kind", "sfx", "--at", "0"],
               ["line", "s01", "add", "--who", "Bronson", "--text", "Shut it."],
               ["job", "s01", "add", "j_n", "--shots", "sh020", "--duration", "5"], ["take", "j_a", "1", "price", "--usd", "2"],

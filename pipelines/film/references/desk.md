@@ -7,7 +7,7 @@ A local browser app over the film pipeline. An agent fills in the world's data m
 - The director: `start.bat` in the platform's folder (any Python 3.11 or later; local rendering needs `comfy_home` set in `barsheet.local.json`). It opens `http://127.0.0.1:8770/`; closing its window stops the desk, never a run that is going.
 - A Claude session: the preview named `barsheet` in `.claude/launch.json`. It runs with the live tools: never press a check or a start there. Opening Health is safe there: it makes one bare connection per internet service, with no key, no request and no charge.
 - To exercise runs: `python tests/scratch_desk.py --port <n>`. It serves these page files over a throwaway world with two films, wired to stand-in tools; nothing real can be started from it, and it never touches `projects/` or the platform inbox.
-- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`, `test_find.py`, `test_backups.py`, `test_edit_list.py`, `test_run_times.py`, `test_prompt_check.py`, `test_real_designs.py`, `test_forks.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
+- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`, `test_find.py`, `test_backups.py`, `test_edit_list.py`, `test_run_times.py`, `test_prompt_check.py`, `test_real_designs.py`, `test_forks.py`, `test_continuity.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
 
 ## Pages
 
@@ -21,7 +21,7 @@ The steps are the navigation, in the order a film is usually made. The order is 
 | Film (the strip) | one strip across the window in the film's own bars: scenes in order, each current job a stretch on its shots' range, each showing the furthest picture made for it. Above it one sentence: what waits on the director, what is running, or the next step; and planned length against the film's target. Below: this film's waiting items, or the selected stretch | verdicts; every Edit and Add below |
 | Idea | the film's idea, by version, and the world's song brief | new versions, an edit in place, removals, verdicts |
 | Script | the film's script, by version, and the spoken lines scene by scene | new versions, an edit in place, removals, verdicts, lines |
-| Storyboard | one scene: rungs, structure, shots, notes, history | scene and shot forms, boards, notes |
+| Storyboard | one scene: rungs, structure, continuity, shots, notes, history | scene and shot forms, continuity, boards, notes |
 | Assets | first, readiness by shot: what each shot needs, what exists, its state, the earliest missing thing. Then cast, places, look and locks, voices and sound, guides (pre-vis and blockout, each its own job), wanted pictures, the library, the inbox | uploads, tags, descriptions, voices; state (draft, tested, locked); a lock's exact words; a cast member or place in words, its picture later; a wanted picture and the file that fills it |
 | Shots | a job: its prompt, references, lock notices, package, the prompt check, what a run would send, what a take costs and how long such takes took, spend against the cap and the film's budget, the run section | job form, references and roles, grade, caps, a run |
 | Pick | the takes of the film's jobs: watch, the Gemini review, approve or reject | verdicts; on a rejection, what was wrong |
@@ -73,6 +73,15 @@ The top bar's "Waiting on you" counts the open verdicts of every world and opens
 ## Draft buttons on an empty step
 
 Where a step holds nothing and the step before has something, a button asks for a first draft: the idea from the background or the film's about line, the script from the idea, the scenes from the script, a scene's beats, a scene's plan from its beats, the asset list from the script or idea, and a prompt from the storyboard. It sends `Draft the routine <name> for <id>.` as a Do turn in the world conversation. The turn reads the routine and `pipelines/film/routines/CONTEXT.md` (A first draft), takes the recommendation instead of asking, registers what it writes as pending and says what it assumed. It can register story, script and beats versions and plans, add and set scenes, add cast and places in words (a missing sheet or plate is wanted by itself), list other wanted pictures, add draft jobs and write a package. It cannot give a verdict, remove anything, make a job final or start a run. It shows as any turn does, with Stop. A press while a turn runs is held as the next message (a routine's button too); when one is held already it waits in the conversation's box.
+
+## Storyboard: continuity
+
+Under a scene's head, "Continuity" holds its time of day and, for each cast member in its shots or lines, wardrobe, props and injuries. The folded line says how many contradictions there are. Each is named with both scenes and both values, and is listed with what is out of date on the film's page.
+
+- A value is held against the last earlier scene of the same film that says something of the same thing. A scene that says nothing is not held against anything: write "none" for no props or no injury left. Case, spacing and the order between commas do not matter; other words do.
+- A time of day contradicts when it runs back within the day (dawn, morning, noon, afternoon, dusk, evening, night).
+- In Edit, "why it changes here" makes a change one that is meant, and the contradiction goes. That is the director's: a turn fills in values and never says why. A new value drops the old reason.
+- Nothing is refused for a contradiction. With nothing said and a script there, a button drafts the film's continuity from it.
 
 ## Assets: state, locks, wanted
 

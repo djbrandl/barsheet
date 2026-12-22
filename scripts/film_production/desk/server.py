@@ -1305,6 +1305,7 @@ DIRECTOR_OPS = {
     "job.grade": lambda v, d: True,  # either direction: a draft runs on the paid route and loses the final's waiver
     "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
     **{op: lambda v, d: v.get("budget") is not None for op in ("film.add", "film.set")},  # money, like a job's cap
+    "continuity.set": lambda v, d: any(k.endswith("_why") for k in v),  # that a change between scenes is meant
     "film.fork": lambda v, d: True,  # the parent's verdicts go along; and a turn may be writing the files it copies
     "text.remove": lambda v, d: True,  # removing versions deletes their files
     "text.amend": lambda v, d: text_verdict(d, v) not in (None, "pending"),  # a turn edits only a pending version
@@ -1411,6 +1412,10 @@ FIELD_OPS = {
     "job.segment.clear": _job_op("segment", "{id}", "clear"),
     "gate.finish": Op((), (FILM_ARG, Arg("state", "choice", required=True, choices=("pass", "fail", "pending")),
                            Arg("evidence", "file")), lambda v, b, a: f"film:{v['fid']}", run="gate_finish"),
+    "continuity.set": Op(("continuity", P, "set", "{sid}"), (
+        SCENE_ARG, Arg("time", "choice", "--time", choices=fp.continuity.TIMES, clear=True), Arg("cast", "name", "--cast"),
+        *(_text(f, f"--{f}", fp.continuity.TEXT_MAX) for f in fp.continuity.FIELDS),
+        *(_text(f"{f}_why", f"--{f}-why", fp.continuity.TEXT_MAX) for f in ("time", *fp.continuity.FIELDS))), _scene_key),
     "change.revert": Op(("revert", P, "{n}"), (Arg("n", "int", required=True, lo=1, hi=10 ** 9),
                                                Arg("seen", "int", "--seen", required=True, lo=1, hi=10 ** 9)),
                         _changed_item),
@@ -2394,7 +2399,7 @@ class App:
                "step": fp.scene_step(sc), "rungs": {k: ver(k) for k in SCENE_RUNGS},
                "contact": self.file_obj(name, base, str(contact)) if contact else None,
                "structure": beats["structure"], "beats": beats["beats"], "shots": shots, "history": history,
-               "planned_s": fp.scene_planned_s(L, sc)}
+               "planned_s": fp.scene_planned_s(L, sc), "continuity": self.continuity_view(L, sc)}
         if plan_problem:
             out["plan_problem"] = plan_problem
         if beats["beats_problem"]:
@@ -2459,6 +2464,22 @@ class App:
                          "previs": [obj(p) for p in previs], "board": board}
         f["notes"] = [{"text": n.get("text"), "by": n.get("by"), "date": n.get("date"), "t": n.get("t")}
                       for n in (led or {}).get("notes") or [] if isinstance(n, dict)]
+
+    @staticmethod
+    def continuity_view(L: fp.Ledger, sc: dict) -> dict:
+        """What the scene says of its time of day and of each cast member in it, what the film's earlier scenes last said
+        of the same (before) and where the two contradict each other: fp's own reading (continuity.py)."""
+        c = fp.continuity
+        film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
+        found = c.follow(fp.film_scenes(L.data, film) if film else [sc])[sc["id"]]
+        v, book = c.view(sc), L.data["bible"].get("cast") or {}
+        names = [n for sh in sc["shots"] for n in sh.get("cast") or []] + [ln.get("who") for ln in sc.get("lines") or []]
+        names = list(dict.fromkeys([*(n for n in names if n in book), *v["cast"]]))
+        blank = {k: "" for f in c.FIELDS for k in (f, f"{f}_why")}
+        return {"time": v["time"], "time_why": v["time_why"], "times": list(c.TIMES), "before": found["before"].get("time"),
+                "cast": [{"name": n, **blank, **v["cast"].get(n, {}),
+                          "before": {f: found["before"].get(f"{n}/{f}") for f in c.FIELDS}} for n in names],
+                "clashes": [{"key": x["key"], "text": c.sentence(sc, x)} for x in found["clashes"]]}
 
     def storyboard(self, name: str, fid: str | None = None) -> dict:
         L, base = self.load(name)
@@ -3304,7 +3325,7 @@ class App:
         elif kind == "scene":
             sc = self.scene_of(L, ident)
             if sc is not None:
-                flatten({k: sc.get(k) for k in ("name", "purpose", "order", "track", "motion", "film")}, "", out)
+                flatten({k: sc.get(k) for k in ("name", "purpose", "order", "track", "motion", "film", "continuity")}, "", out)
         elif kind == "shot":
             sh = next((x for sc in data["scenes"] for x in sc["shots"] if x["id"] == ident), None)
             if sh is not None:
@@ -4186,7 +4207,14 @@ class App:
                 [f"scene {q(sc['id'])} named {q(sc.get('name') or '')}", f"purpose {q(sc.get('purpose') or '')}",
                  f"track {q(fp.track(sc))}, {fp.scene_step(sc)}", "rungs: " + ", ".join(rungs),
                  f"{plural(len(sc['shots']), 'shot')}, {plural(len(sc['jobs']), 'job')}, "
-                 f"{plural(len(sc.get('audio') or []), 'sound')}"])
+                 f"{plural(len(sc.get('audio') or []), 'sound')}", *self.continuity_lines(L, sc)])
+
+    def continuity_lines(self, L, sc) -> list[str]:
+        c = self.continuity_view(L, sc)
+        said = [f"time of day {q(c['time'])}"] if c["time"] else []
+        said += [f"{q(e['name'])} " + ", ".join(f"{f} {q(e[f])}" for f in fp.continuity.FIELDS if e[f])
+                 for e in c["cast"] if any(e[f] for f in fp.continuity.FIELDS)]
+        return ([f"continuity: {'; '.join(said)}"] if said else []) + [f"contradiction: {q(x['text'])}" for x in c["clashes"]]
 
     def item_rung(self, L, name, base, ident):
         sid, sep, kind = ident.partition("/")
@@ -4998,7 +5026,8 @@ FP_THINGS = {"project": "the world's settings", "bible": "the world's notes", "c
              "location": "the places", "film": "the films", "lock": "the locks", "scene": "the scenes",
              "ref": "the reference library", "learn": "the learnings", "flag": "the flags", "report": "the reports",
              "art": "the versions", "plan": "the plan", "shots": "the shots", "shot": "the shots", "audio": "the sound",
-             "line": "the spoken lines", "job": "the jobs", "take": "the takes", "cost": "the costs"}
+             "line": "the spoken lines", "job": "the jobs", "take": "the takes", "cost": "the costs",
+             "continuity": "the scenes' continuity"}
 FP_READING = {**{k: f"Reading {v}" for k, v in FP_THINGS.items()},
               "status": "Reading where the work stands", "next": "Reading where the work stands",
               "ready": "Checking what each shot still needs", "affected": "Checking what is out of date",

@@ -77,7 +77,8 @@ TOOL_DOCS = {
            "place, library entry or lock, changing one that is locked, replacing the words or picture of a design "
            "marked as from a real game or world (--real, --real-refs) or writing a lock of one are the director's on "
            "the desk and are refused here (what such a design has none of yet may be filled in from its source "
-           "pictures), as are reverting a change and saving or opening a world's archive."),
+           "pictures), as are reverting a change, making a variant of a film, "
+           "saying why a scene's continuity changes and saving or opening a world's archive."),
     "learnings": ("The film platform's learnings inbox, scripts/film_production/learnings.py. args: the command line "
                   "after `learnings`, e.g. [\"add\", \"--text\", \"...\", \"--by\", \"claude\"] or [\"list\"]. A ruling "
                   "is the director's on the desk and is refused here."),
@@ -211,6 +212,8 @@ def director_act(a) -> str | None:
         return "setting a film's budget"
     if a.cmd == "film" and a.op == "fork":
         return f"making a variant of film {a.fid}"
+    if a.cmd == "continuity" and any(getattr(a, k, None) is not None for k in vars(a) if k.endswith("_why")):
+        return "ruling that a change between scenes is meant"
     if a.cmd == "gate":
         state = {"pass": "passed", "fail": "failed"}.get(a.state, a.state)  # fp's panel refusal words
         return f"recording gate {a.name} as {state}"

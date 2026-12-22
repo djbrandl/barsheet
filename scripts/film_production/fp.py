@@ -1968,6 +1968,7 @@ changes = sibling("changes")
 backups = sibling("backups")
 real_designs = sibling("real_designs")
 forks = sibling("forks")
+continuity = sibling("continuity")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -2352,6 +2353,7 @@ def bible_users(data, field: str, name: str) -> list[str]:
                 hits.append(f"shot {sh['id']}")
         if field == "cast":
             hits += [f"line {sc['id']}/{ln['id']}" for ln in sc.get("lines") or [] if ln.get("who") == name]
+            hits += [f"the continuity of {sc['id']}"] if name in continuity.view(sc)["cast"] else []
     key = "cast" if field == "cast" else "locations"
     hits += [f"library {x['id']}" for x in library_of(data) if name in (x.get(key) or [])]
     hits += [f"lock {k['id']}" for k in data.get("locks") or []
@@ -2535,6 +2537,80 @@ def cmd_scene(a):
         existing["film"] = find_film(data, a.film)["id"]
     L.save(f"scene {a.sid} updated")
     print(f"scene {a.sid} updated")
+
+
+def cmd_continuity(a):
+    """What each scene says of its time of day, wardrobe, props and injuries, and where two scenes contradict each other
+    (continuity.py). A contradiction is a notice, never a gate."""
+    L = Ledger(a.project).load()
+    data = L.data
+    given = {k: v for f in ("time", *continuity.FIELDS) for k in (f, f"{f}_why") if (v := getattr(a, k)) is not None}
+    if a.op == "list":
+        if a.sid or a.cast is not None or given:
+            raise refusal("The list takes only a film.", f"fp continuity {L.cli} list [--film FID]")
+        out = []
+        for f in [find_film(data, a.film)] if a.film else films_in_order(data):
+            scenes = film_scenes(data, f)
+            found = continuity.follow(scenes)
+            out += [{"scene": sc["id"], "name": sc.get("name"), "film": f["id"], **continuity.view(sc),
+                     "contradictions": [continuity.sentence(sc, x) for x in found[sc["id"]]["clashes"]]} for sc in scenes]
+        if a.json:
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+            return 0
+        for x in out:
+            why = lambda text: f" (changes here: {text})" if text else ""
+            print(f"{x['scene']} {x['name']}: {x['time'] or 'no time of day'}{why(x['time_why'])}")
+            for who, e in x["cast"].items():
+                print(f"  {who}: " + "; ".join(f"{k} {e[k] or '-'}{why(e[k + '_why'])}" for k in continuity.FIELDS))
+            for text in x["contradictions"]:
+                print(f"  contradiction: {text}")
+        print(f"contradictions: {sum(len(x['contradictions']) for x in out)}")
+        return 0
+    if not a.sid:
+        raise refusal("Name the scene.", f"fp continuity {L.cli} set SID --time T | --cast NAME --wardrobe W --props P --injuries I")
+    if a.film or a.json:
+        raise refusal("A film and the JSON form are for the list only.")
+    sc = find_scene(data, a.sid)
+    its = [k for k in given if not k.startswith("time")]
+    if a.cast is not None and not its:
+        raise refusal(f"Say what {a.cast} wears, carries or suffers in this scene.", "--wardrobe, --props, --injuries")
+    if not given:
+        raise refusal(f"Nothing to change: give scene {sc['id']} at least one value.",
+                      "fields: --time, --time-why; with --cast NAME: --wardrobe, --props, --injuries, each with its -why")
+    if its and a.cast is None:
+        raise refusal("Wardrobe, props and injuries are a cast member's; name who.", "--cast NAME")
+    given = {k: free_text(v, f"the {k.replace('_why', ' reason')}", continuity.TEXT_MAX) for k, v in given.items()}
+    if given.get("time") and given["time"] not in continuity.TIMES:
+        raise refusal(f"The time of day is one of {', '.join(continuity.TIMES)}.", "--time")
+    was = continuity.view(sc)
+    now_ = copy.deepcopy(was)
+    for entry, keys in ((now_, ("time",)), (now_["cast"].setdefault(a.cast, {}) if its else {}, continuity.FIELDS)):
+        for k in keys:
+            if k in given and given[k] != entry.get(k, ""):
+                entry[k] = given[k]
+                entry[f"{k}_why"] = ""  # the reason was for the old value
+            if f"{k}_why" in given:
+                entry[f"{k}_why"] = given[f"{k}_why"]
+                if given[f"{k}_why"] and not entry.get(k):
+                    raise refusal(f"Scene {sc['id']} says nothing of the {k} yet; say what it is before why it changes.")
+            if not entry.get(k):
+                entry[f"{k}_why"] = ""
+    cast = {who: kept for who, e in now_["cast"].items() if (kept := {k: v for k, v in e.items() if v})}
+    if its and any(cast.get(a.cast, {}).get(k) for k in continuity.FIELDS):
+        check_named(data, "cast", [a.cast])
+    new = {**{k: now_[k] for k in ("time", "time_why") if now_[k]}, **({"cast": cast} if cast else {})}
+    if new:
+        sc["continuity"] = new
+    else:
+        sc.pop("continuity", None)
+    said = ", ".join(f"{k.replace('_', ' ')} {v or '(cleared)'}" for k, v in given.items())
+    L.save(f"continuity of {sc['id']} set" + (f" for {a.cast}" if its else "") + f": {said}")
+    print(f"continuity of {sc['id']} set" + (f" for {a.cast}" if its else "") + f": {said}")
+    film = next((f for f in data["films"] if f["id"] == sc.get("film")), None)
+    if film:
+        for x in continuity.follow(film_scenes(data, film))[sc["id"]]["clashes"]:
+            print(f"notice: {continuity.sentence(sc, x)}")
+    return 0
 
 
 def check_quick(L: Ledger, sc: dict) -> None:
@@ -2829,10 +2905,11 @@ def _text_versions(a, kind_type: str, obj: dict, kind: str) -> dict:
 # titled Story) is not the folder of that name. Under any other key it is taken for a folder, so a file is kept rather
 # than deleted. A string with a slash, or one that is the file itself, is a path under every key.
 WORD_KEYS = {"about", "action", "angle", "background", "beat", "beats", "by", "cast", "cause", "colour", "cut_out",
-             "film", "grade", "height", "id", "intent", "item", "kind", "label", "location", "locations", "mode",
-             "model", "move", "name", "note", "owner", "project", "prompt", "purpose", "role", "route", "scenes",
-             "shots", "size", "source", "state", "status", "surface", "tags", "target", "text", "title", "track",
-             "verdict", "what", "who", "words"}
+             "film", "grade", "height", "id", "injuries", "injuries_why", "intent", "item", "kind", "label", "location",
+             "locations", "mode", "model", "move", "name", "note", "owner", "project", "prompt", "props", "props_why",
+             "purpose", "role", "route", "scenes",
+             "shots", "size", "source", "state", "status", "surface", "tags", "target", "text", "time", "time_why", "title",
+             "track", "verdict", "wardrobe", "wardrobe_why", "what", "who", "words"}
 
 
 def _named_paths(L: Ledger, but: dict | None = None) -> tuple[set[str], set[str]]:
@@ -4756,6 +4833,12 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
                 if n.get("t") is not None and float(n["t"]) > length:
                     add(f"timeline:{sid}", "length", f"a {kind} note at {num(n['t'])} s is past {sid}'s "
                         f"{num(length)} s: {n.get('text')}", "note")
+    for f in films_in_order(data):  # what two scenes of one film say of the same thing
+        scenes = film_scenes(data, f)
+        clashes = continuity.follow(scenes)
+        for sc in scenes:
+            for x in clashes[sc["id"]]["clashes"]:
+                add(f"scene:{sc['id']}", "continuity", continuity.sentence(sc, x), x["field"])
     single = len(data.get("films") or []) == 1
     for f in films_in_order(data):  # each film's scenes against its target length (else the format's)
         scenes = film_scenes(data, f)
@@ -5990,6 +6073,8 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         for x in sc["plan"]["versions"]:
             if x.get("verdict") == "approved":
                 rule(("plan", sid, x["v"]), "", check_plan_approval, then, sid, x)
+        for who in continuity.view(sc)["cast"]:
+            rule(("continuity", sid, who), f"the continuity of scene {sid}", check_named, data, "cast", [who])
         for ln in sc.get("lines") or []:
             rule(("speaker", sid, ln["id"], ln.get("who")), f"line {sid}/{ln['id']}", check_speaker, data, ln.get("who"))
         for au in sc.get("audio") or []:
@@ -6612,6 +6697,18 @@ def build_parser() -> Parser:
     s.add_argument("--background-file", help="a text file holding the background")
     s.add_argument("--json", action="store_true")
 
+    s = sub("continuity", cmd_continuity)
+    s.add_argument("op", choices=["set", "list"])
+    s.add_argument("sid", nargs="?", help="set: the scene id")
+    s.add_argument("--time", help=f"the scene's time of day: {', '.join(continuity.TIMES)}; \"\" clears")
+    s.add_argument("--cast", help="the cast member the wardrobe, props and injuries are of")
+    for field in continuity.FIELDS:
+        s.add_argument(f"--{field}", help=f"their {field} in this scene, a few words; \"\" clears")
+    for field in ("time", *continuity.FIELDS):
+        s.add_argument(f"--{field}-why", help=f"why the {field} changes in this scene (the director's); \"\" clears")
+    s.add_argument("--film", help="list: only this film")
+    s.add_argument("--json", action="store_true")
+
     s = sub("background", cmd_background)
     s.add_argument("--film", help="that film's background, not the world's")
     s.add_argument("--json", action="store_true")
@@ -6862,7 +6959,8 @@ def build_parser() -> Parser:
 
 READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
          "archive")  # commands that only read the ledger (archive writes outside the project folder)
-LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock")  # `list`
+LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock",
+            "continuity")  # `list`
 # is a read
 
 
@@ -6907,6 +7005,8 @@ def panel_refusal(a) -> str | None:
         return "opening an archive as a world"
     if a.cmd == "film" and a.budget is not None:
         return "setting a film's budget"
+    if a.cmd == "continuity" and any(getattr(a, f"{f}_why") is not None for f in ("time", *continuity.FIELDS)):
+        return "ruling that a change between scenes is meant"
     if a.cmd == "film" and a.op == "fork":  # the parent's verdicts go along
         return f"making a variant of film {a.fid}"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
