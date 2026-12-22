@@ -1681,6 +1681,12 @@ def lock_notices(L: Ledger, job: dict) -> list[str]:
             if x["state"] == "locked" and x["present"] is False]
 
 
+def real_notices(data, job: dict) -> list[str]:
+    """A design of the job's shots or references that is from a real game or world and has no source picture: a notice,
+    never a gate."""
+    return real_designs.missing(data, *job_cast_places(data, job), [r.get("ref") for r in job.get("refs") or []])
+
+
 def take_route(data, job: dict, take: dict) -> list[dict]:
     """For each symptom of a take: its step and where it points: the cast member, place or lock of the job's shots
     when one can be named, else the table's words."""
@@ -1885,6 +1891,8 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                                            f"wanted {x.get('kind')}" + (f", route {x['route']}" if x.get("route") else "")))
                 cur = current(slot("job", jb, "prompt")) if jb else None
                 notices = (lock_notices(L, jb) + same_failure_notices_job(jb)) if jb else []
+                notices += real_designs.missing(data, sh.get("cast") or [], [loc] if loc else [],
+                                                [r.get("ref") for r in (jb or {}).get("refs") or []])
                 p_need = _need(f"prompt:{jb['id'] if jb else sh['id']}", "prompt", "the prompt", cur, None, None,
                                "no job holds this shot" if jb is None else
                                f"job {jb['id']} prompt {cur['v']} {cur.get('verdict')}" if cur else
@@ -2261,11 +2269,17 @@ def check_source_free(data, rid: str) -> None:
         raise refusal(said)
 
 
-def check_real_kept(kind: str, name: str, was: dict | None, now_: dict | None) -> None:
+def check_real_kept(data, kind: str, name: str, was: dict | None, now_: dict | None) -> None:
     """A conversation turn does not replace a design that belongs to a real game or world; the director may."""
-    said = real_designs.turn_problem(kind, name, was, now_) if PANEL_MARK in os.environ else None
+    said = real_designs.turn_problem(data, kind, name, was, now_) if PANEL_MARK in os.environ else None
     if said:
         raise refusal(said, "The director can change it by hand, in its Edit on Assets.")
+
+
+def check_real_lock(data, *owners) -> None:
+    said = real_designs.lock_problem(data, *owners) if PANEL_MARK in os.environ else None
+    if said:
+        raise refusal(said, "The director can write it by hand, under Locks on Assets.")
 
 
 def set_real(L: Ledger, a, kind: str, name: str, entry: dict) -> list[str]:
@@ -2380,7 +2394,9 @@ def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
     f = need_file(L, a.value)
     if ref_kind(f) != "image":
         raise refusal(f"The {key} of {a.name} is a picture; {f.name} is {ref_kind(f)}.")
+    was = {k: v for k, v in entry.items() if k != key}  # one that is named here is not there
     entry[key] = store_path(L, f)
+    check_real_kept(L.data, what, a.name, was, entry)
     L.save(f"{what} {a.name} {key} filled: {entry[key]}")
     print(f"{what} {a.name} [{state_of(entry)}]: " + entry_fields(entry))
     return 0
@@ -2416,7 +2432,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
                    None if a.op == "remove" else [k for k in path_keys if getattr(a, k) is not None])
     if a.op == "remove":
         check_unnamed(L.data, what, a.name)
-        check_real_kept(what, a.name, entries[a.name], None)
+        check_real_kept(L.data, what, a.name, entries[a.name], None)
         del entries[a.name]
         L.save(f"{what} {a.name} removed")
         print(f"{what} {a.name} removed")
@@ -2444,7 +2460,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         raise refusal(f"Nothing to change: give {what} {a.name} at least one new value.",
                       "fields: " + ", ".join(f"--{k.replace('_', '-')}"
                                              for k in (*path_keys, *text_keys, "about", *real_designs.FIELDS)))
-    check_real_kept(what, a.name, entries.get(a.name), entry)
+    check_real_kept(L.data, what, a.name, entries.get(a.name), entry)
     if what == "location":
         check_plate(L, a.name, entry, entries.get(a.name), f"fp location {L.cli} {a.op} {a.name} --about T | --plate P")
     entries[a.name] = entry
@@ -5096,7 +5112,7 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
         entry["uses"] = int(a.uses) if a.uses.strip() else None
         changed.append("uses")
     changed += set_real(L, a, "library", entry["id"], entry)
-    check_real_kept("library", entry["id"], was, entry)
+    check_real_kept(L.data, "library", entry["id"], was, entry)
     return changed
 
 
@@ -5242,7 +5258,7 @@ def cmd_ref(a):
             raise refusal(f"Library {entry['id']} is sent by job(s) {', '.join(users)}; remove it from those jobs "
                           f"first.", f"fp job {L.cli} SID ref JID remove {entry['id']}")
         check_source_free(L.data, entry["id"])
-        check_real_kept("library", entry["id"], entry, None)
+        check_real_kept(L.data, "library", entry["id"], entry, None)
         L.data["library"] = [x for x in lib if x is not entry]
         L.save(f"library {entry['id']} removed: {entry.get('path') or 'wanted'} (the file stays)")
         print(f"library {entry['id']} removed (the file stays): {entry.get('path') or 'wanted'}")
@@ -5375,6 +5391,7 @@ def cmd_lock(a):
         if not text:
             raise refusal("A lock is its exact words; they are missing.", "--text T | --file F")
         owner = lock_owner(data, a.kind, a.owner)
+        check_real_lock(data, owner)
         kid, n = next_id(locks, "K", data, "locks_seq")
         k = {"id": kid, "kind": a.kind, "owner": owner, "title": free_text(a.title or "", "the title", 120),
              "text": text, "state": "draft", "state_log": [], "history": [], "by": by, "date": now()}
@@ -5401,7 +5418,7 @@ def cmd_lock(a):
         L.save(f"lock {k['id']} removed: {k.get('kind')}" + (f" of {k['owner']}" if k.get("owner") else ""))
         print(f"lock {k['id']} removed")
         return 0
-    changed = []
+    changed, held_by = [], k.get("owner")
     if a.kind is not None or a.owner is not None:
         kind = a.kind or k.get("kind")
         if kind not in LOCK_KINDS:
@@ -5425,6 +5442,8 @@ def cmd_lock(a):
     if not changed:
         raise refusal(f"Nothing to change: give lock {k['id']} at least one new value.",
                       "fields: --kind, --owner, --title, --text, --file")
+    if changed != ["title"]:
+        check_real_lock(data, held_by, k.get("owner"))
     L.save(f"lock {k['id']} set by {by}: {', '.join(changed)}")
     print(f"lock {k['id']} set: {', '.join(changed)}")
     return 0
@@ -6148,7 +6167,7 @@ def cmd_package(a):
         checked = [] if a.write else targets.prompt_notices(targets.prompt_check(L, job, package))
     except Exception:  # the check is a notice: its own failure never takes the package down
         checked = ["The prompt could not be checked against the prompt laws."]
-    for x in lock_notices(L, job) + same_failure_notices_job(job) + checked:
+    for x in lock_notices(L, job) + same_failure_notices_job(job) + real_notices(L.data, job) + checked:
         print(f"notice: {x}")
     if a.write:
         for p in paths:

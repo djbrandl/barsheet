@@ -605,25 +605,46 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
 
 
 # --------------------------------------------------------------------------- the prompt check
+def sent_prompt(L, job: dict, inputs: dict, text: str | None, v: str | None) -> tuple[str | None, str | None]:
+    """(the text of the prompt file a hand-written job.json names, how to call it): the current version when it is that
+    file, else the file by its path in the project (text None: it does not read, or lies outside the project)."""
+    named = inputs.get("prompt_file")
+    f = (job_dir(L, job) / (named if isinstance(named, str) and named else "prompt.txt")).resolve()
+    cur, root = fp.current(fp.slot("job", job, "prompt")), Path(L.dir).resolve()
+    if cur and f == fp.abs_path(L, cur["path"]).resolve():
+        return text, v
+    if not f.is_relative_to(root):
+        return None, "the file job.json names, outside the project"
+    try:
+        return f.read_text(encoding="utf-8"), rel_to(root, f)
+    except (OSError, ValueError):
+        return None, rel_to(root, f)
+
+
 def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
     """The job's current prompt against the grammar of its route and the director's prompt laws (prompt_lint.py holds
     both): {"v", "rows": [{"id", "law", "state": ok | broken | other, "why", "hits": [{"line", "words", "says"}],
     "read", "gate"}], "broken": n}. gate: a paid take is refused while it is broken; every other row is a notice. None:
     no prompt to read. pkg: the job's compiled package (None when it does not compile): what it sends is what the
-    runner checks the prompt with."""
+    runner checks the prompt with. With a hand-written job.json v is the prompt file it names, when that is not the
+    current version's. "gone", with no rows: the prompt is there in the ledger and its file does not read."""
     text, v = fp.prompt_text(L, job)
-    if text is None:
-        return None
     target, seconds, rows, pkg = job_target(job), job.get("duration_s"), [], pkg or {}
     number = lambda x: float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+    inputs = None
     if target == "seedance":
         jj = pkg.get("job_json") or {}
         inputs = (jj.get("spec") or {}).get("inputs")
-        if jj.get("by") == "hand":  # the runner sends a hand-written job.json's own lists
+        if jj.get("by") == "hand":  # the runner sends a hand-written job.json's own lists and its own prompt file
             try:
                 inputs = json.loads((job_dir(L, job) / "job.json").read_text(encoding="utf-8"))["inputs"]
             except (OSError, ValueError, KeyError, TypeError):
                 inputs = None
+            if isinstance(inputs, dict):
+                text, v = sent_prompt(L, job, inputs, text, v)
+    if text is None:
+        return {"v": v, "rows": [], "broken": 0, "gone": True} if v else None
+    if target == "seedance":
         checks = [("the Seedance grammar", None, ["not checked: what the job sends could not be read"])]
         if isinstance(inputs, dict):
             seconds = inputs.get("duration", seconds)
@@ -648,6 +669,8 @@ def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
 
 def prompt_notices(check: dict | None) -> list[str]:
     """The check as sentences: one per broken law and line."""
+    if check and check.get("gone"):
+        return [f"prompt {check['v']} could not be checked: its file is gone or does not read."]
     return [f"prompt {check['v']}, {r['law']}: line {h['line']}, {h['says']}"
             for r in check["rows"] if r["state"] == "broken" for h in r["hits"]] if check else []
 

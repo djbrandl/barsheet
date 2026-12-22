@@ -2859,7 +2859,7 @@ def test_the_story_and_job_reads(pdesk):
     ok(d, {"op": "job.ref.add", "scene": "s01", "id": "j_new", "ref": "r001", "role": "location"})
     status, job, _ = d.get("/api/projects/beta/job?id=j_new")
     assert status == 200 and set(job) == {"job", "scene", "package", "problems", "package_error", "written", "prompt",
-                                          "refs", "takes", "sends", "film", "locks", "lock_notices", "same_failure", "run",
+                                          "refs", "takes", "sends", "film", "locks", "lock_notices", "real_notices", "same_failure", "run",
                                           "prompt_check"}
     assert (job["film"], job["locks"], job["lock_notices"], job["same_failure"]) == ("f01", [], [], [])
     assert job["scene"] == "s01" and job["job"]["id"] == "j_new" and "takes" not in job["job"]

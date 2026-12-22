@@ -95,7 +95,7 @@ GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations,
 GET  /api/projects/<p>/story        {story: {versions, current, text}, script: {...}}
 GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_error, written: {exists, stale}, prompt,
                                     refs, takes, sends (fp.send_facts: what a start would send; null when unreadable),
-                                    prompt_check (targets.prompt_check: {v, rows, broken}; {} with no prompt, null when
+                                    prompt_check (targets.prompt_check: {v, rows, broken, gone?}; {} with no prompt, null when
                                     it could not be run)}
 GET  /api/projects/<p>/affected     {film, affected (fp affected [--film]), flags (the world's), by_item: {key: {affected, flags}}}
 GET  /api/projects/<p>/activity?item=KEY[&before=N]  {item, changes: [{n, at, by, events, fields: [{field, before,
@@ -1274,8 +1274,7 @@ def _locking(kind: str, key: str):
 
 def _real(kind: str, key: str):
     """An edit of a design marked real that a turn may not make (fp.check_real_kept)."""
-    return lambda v, d: any(k == kind and name == v.get(key) and fp.real_designs.touches(k, e, v)
-                            for k, name, e in fp.real_designs.entries(d))
+    return lambda v, d: fp.real_designs.held(d, kind, v.get(key), v)
 
 
 def _going(kind: str, key: str):
@@ -1317,6 +1316,13 @@ DIRECTOR_OPS = {
     **{f"{k}.remove": _going(k, key) for k, key in (("cast", "name"), ("location", "name"), ("ref", "id"),
                                                       ("lock", "id"))},
     "cast.set": _real("cast", "name"), "location.set": _real("location", "name"), "ref.set": _real("library", "id"),
+    "ref.add": _real("library", "id"), "ref.fill": _real("library", "id"),
+    **{f"{kind}.fill": lambda v, d, kind=kind: any(  # a sheet or plate of a real design with no source picture
+        (k, n) == (kind, v.get("name")) and fp.real_designs.source(e) and not fp.real_designs.pictured(d, e)
+        for k, n, e in fp.real_designs.entries(d)) for kind in ("cast", "location")},
+    "lock.add": lambda v, d: fp.real_designs.lock_problem(d, v.get("owner")) is not None,
+    "lock.set": lambda v, d: bool({"kind", "owner", "text"} & set(v)) and fp.real_designs.lock_problem(
+        d, v.get("owner"), next((k.get("owner") for k in d.get("locks") or [] if k.get("id") == v.get("id")), None)) is not None,
 }
 
 
@@ -2586,7 +2592,7 @@ class App:
                     "film": sc.get("film"), "grade": fp.job_grade(jb),
                     "price_route": price_route(jb.get("route")), "target": jb.get("target"),
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
-                    "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
+                    "real_notices": fp.real_notices(L.data, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
                     "guide": self.file_obj(name, base, clip),
                     "prompt": ({"v": cur["v"], "verdict": cur.get("verdict"),
                                 "file": self.file_obj(name, base, cur.get("path"))} if cur else None),
@@ -3594,7 +3600,7 @@ class App:
                 "prompt_check": check, "refs": refs, "takes": takes_out, "sends": sends, "film": sc.get("film"),
                 "run": self.paid.run_view(base.resolve(), L, jb),
                 "locks": fp.locks_for_job(L, jb), "lock_notices": fp.lock_notices(L, jb),
-                "same_failure": fp.same_failure_notices_job(jb)}
+                "real_notices": fp.real_notices(L.data, jb), "same_failure": fp.same_failure_notices_job(jb)}
 
     def reviews(self, name: str, key) -> dict:
         """The reports registered on an item: who, when, whether the reviewed file changed since (stale) and whether

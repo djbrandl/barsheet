@@ -74,9 +74,10 @@ TOOL_DOCS = {
            "project set and film set take --background. "
            "Who changed what: [\"history\", \"<project>\", \"--item\", \"job:j1\"]. "
            "Name the project by its name. Verdicts, changing a job's grade, the director's words, locking a cast member, "
-           "place, library entry or lock, changing one that is locked, and changing the words or picture of a design "
-           "marked as from a real game or world (--real, --real-refs) are the director's on the desk and are "
-           "refused here, as are reverting a change and saving or opening a world's archive."),
+           "place, library entry or lock, changing one that is locked, replacing the words or picture of a design "
+           "marked as from a real game or world (--real, --real-refs) or writing a lock of one are the director's on "
+           "the desk and are refused here (what such a design has none of yet may be filled in from its source "
+           "pictures), as are reverting a change and saving or opening a world's archive."),
     "learnings": ("The film platform's learnings inbox, scripts/film_production/learnings.py. args: the command line "
                   "after `learnings`, e.g. [\"add\", \"--text\", \"...\", \"--by\", \"claude\"] or [\"list\"]. A ruling "
                   "is the director's on the desk and is refused here."),

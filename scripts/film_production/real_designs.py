@@ -12,9 +12,10 @@ NAME_MAX = 120
 REFS_MAX = 40
 FIELDS = ("real", "real_refs")
 BOOKS = (("cast", "cast"), ("location", "locations"))  # kind of entry, its book in the bible
-# what a design looks like, by kind: a conversation turn changes none of it once the design is marked real
-LOOKS = {"cast": ("about", "height", "sheet"), "location": ("about", "plate"), "library": ("about",)}
-WORDS = {"about": "description", "height": "height", "sheet": "sheet", "plate": "plate"}
+# what a design looks like, by kind: a conversation turn replaces none of it once the design is marked real
+LOOKS = {"cast": ("about", "height", "sheet", "lora"), "location": ("about", "plate"), "library": ("about", "prompt")}
+WORDS = {"about": "description", "height": "height", "sheet": "sheet", "plate": "plate", "lora": "LoRA",
+         "prompt": "prompt"}
 
 
 def source(entry) -> str:
@@ -40,10 +41,26 @@ def facts(kind: str, name: str, entry, data, path_of) -> list[str]:
         return []
     lib = {x.get("id"): x for x in data.get("library") or []}
     shown = [f"{rid} {path_of((lib.get(rid) or {}).get('path'))}" for rid in refs(entry)]
-    kept = [WORDS[k] for k in LOOKS[kind]]
-    said = f"{', '.join(kept[:-1])} and {kept[-1]}" if len(kept) > 1 else kept[0]
+    listed = lambda keys: " and ".join(x for x in (", ".join(WORDS[k] for k in keys[:-1]), WORDS[keys[-1]]) if x)
+    empty = [k for k in LOOKS[kind] if not entry.get(k)]
     return [f"a real design, from {json.dumps(source(entry), ensure_ascii=False)}: only the director changes its "
-            f"{said}; never write an invented one", "its source pictures: " + (", ".join(shown) or "none yet, ask for them")]
+            f"{listed(LOOKS[kind])}; never write an invented one"
+            + (f"; it has no {listed(empty)} yet: write what its source pictures show, nothing else"
+               if empty and pictured(data, entry) else ""),
+            "its source pictures: " + (", ".join(shown) or "none yet, ask for them")]
+
+
+def pictured(data, entry) -> bool:
+    """Whether at least one of its source pictures is in the library with its file named."""
+    ids = refs(entry)
+    return any(x.get("id") in ids and x.get("path") for x in data.get("library") or [])
+
+
+def missing(data, cast=(), places=(), library=()) -> list[str]:
+    """A notice for each design of these names and library ids that is from a real source and has no source picture."""
+    named = {"cast": cast, "location": places, "library": library}
+    return [f"{called(kind, name)} is from {source(e)} and has no source picture yet: nothing here shows the real design."
+            for kind, name, e in entries(data) if name in named[kind] and source(e) and not pictured(data, e)]
 
 
 def entries(data) -> list[tuple[str, str, dict]]:
@@ -89,27 +106,59 @@ def free_problem(data, rid: str) -> str | None:
     return f"Library {rid} is a source picture of {', '.join(named)}; take it off there first." if named else None
 
 
-def turn_problem(kind: str, name: str, was: dict | None, now: dict | None) -> str | None:
-    """What a conversation turn may not do to a design marked real; was, now: the entry before and after (None: gone).
-    It may mark a design, add source pictures, and give a missing sheet or plate its file (fp's fill)."""
-    src, who = source(was), called(kind, name)
-    if not src:
-        return None
+def turn_problem(data, kind: str, name: str, was: dict | None, now: dict | None) -> str | None:
+    """What a conversation turn may not do to a design that is marked real, or to a source picture's own words; was,
+    now: the entry before and after (None: gone). It may add source pictures, fill what is empty and mark a design once
+    a source picture is there, and mark one that holds no look of its own without."""
+    src, who, was = source(was), called(kind, name), was or {}
     real = f"{who} is a real design, from {src}."
+    if src:
+        if now is None:
+            return f"{real} Only the director removes it."
+        if source(now) != src:
+            return f"{real} Only the director changes where it is from."
+        gone = [x for x in refs(was) if x not in refs(now)]
+        if gone:
+            return f"{real} Only the director takes a source picture off it ({', '.join(gone)})."
     if now is None:
-        return f"{real} Only the director removes it."
-    if source(now) != src:
-        return f"{real} Only the director changes where it is from."
-    gone = [x for x in refs(was) if x not in refs(now)]
-    if gone:
-        return f"{real} Only the director takes a source picture off it ({', '.join(gone)})."
-    changed = [WORDS[k] for k in LOOKS[kind] if (was.get(k) or "") != (now.get(k) or "")]
-    if changed:
-        return (f"{real} Its {' and its '.join(changed)} {'is' if len(changed) == 1 else 'are'} not changed from a "
-                f"conversation: an invented design would stand in for the real one.")
+        return None
+    shows = source_of(data, name) if kind == "library" else []
+    shown = f"{who} is a source picture of {', '.join(shows)}."
+    if src or shows:
+        said = _its([k for k in LOOKS[kind] if was.get(k) and was.get(k) != now.get(k)])
+        if said:
+            return (f"{real if src else shown} {said} not changed from a "
+                    f"conversation: an invented design would stand in for the real one.")
+    if source(now) and not pictured(data, now):
+        # a wanted picture's description says what to look for, not what the design is
+        said = _its([k for k in LOOKS[kind] if now.get(k) and not (src and was.get(k)) and not (
+            k == "about" and now.get("wanted"))])
+        if said:
+            return (f"{who} is from {source(now)} and has no source picture yet. {said} not taken from a conversation "
+                    f"without one: name a source picture from the library, or leave it to the director.")
     return None
 
 
-def touches(kind: str, entry, given) -> bool:
-    """Whether an edit that gives these fields is one a turn may not make on this entry."""
-    return bool(source(entry)) and bool(set(given) & {*LOOKS[kind], *FIELDS})
+def _its(keys) -> str:
+    said = [WORDS[k] for k in keys]
+    return f"Its {' and its '.join(said)} {'is' if len(said) == 1 else 'are'}" if said else ""
+
+
+def lock_problem(data, *owners) -> str | None:
+    """A lock's words go into every prompt with its owner: a conversation turn writes none for a real design."""
+    for kind, name, e in entries(data):
+        if kind != "library" and name in owners and source(e):
+            return (f"{name} is a real design, from {source(e)}. A conversation writes and changes no lock of it: its "
+                    f"words would stand beside the real design in every prompt.")
+    return None
+
+
+def held(data, kind: str, name, given: dict) -> bool:
+    """Whether an edit that gives these fields may be one a turn may not make (the page asks while a turn runs)."""
+    entry = next((e for k, n, e in entries(data) if (k, n) == (kind, name)), {})
+    looks = set(given) & set(LOOKS[kind])
+    if source(entry):
+        return bool(looks or set(given) & set(FIELDS))
+    if kind == "library" and looks and source_of(data, name):
+        return True
+    return bool(given.get("real")) and not given.get("real_refs") and bool(looks or any(entry.get(k) for k in LOOKS[kind]))

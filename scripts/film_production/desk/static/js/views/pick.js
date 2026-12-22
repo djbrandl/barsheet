@@ -280,7 +280,7 @@ function renderDetail() {
   if (S.jobKey !== job.id) buildJobPane(job);
   const P = S.pane;
   patch(P.head, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.grade, job.prompt && [job.prompt.v, job.prompt.verdict]]), () => jobHeadView(job));
-  patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices]), () => noticesView(job));
+  patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices, job.real_notices]), () => noticesView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countLine(job, S.data.caps));
   patch(P.strip, JSON.stringify([job.takes.map((t) => [t.n, t.verdict]), take && take.n]), () => stripView(job, take));
   renderReview(job, take);

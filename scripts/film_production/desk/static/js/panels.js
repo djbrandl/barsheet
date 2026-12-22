@@ -73,6 +73,7 @@ export function packagePanel(ctx, jid) {
         : h("p", { class: "small faint" }, "This job sends no library entries."),
       h("div", { class: "fm-sub" }, `Problems (${problems.length})`),
       problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, "The compile found none."),
+      arr(d.real_notices).map((x) => h("p", { class: "small amber" }, `Notice: ${x}`)),
       promptCheck(d.prompt_check, checkOpen));
   }
 

@@ -1,14 +1,21 @@
 // barsheet: the prompt check of a job, drawn from GET job's prompt_check: the director's prompt laws and the grammar of
-// the job's route as one checklist. A broken law names each line that breaks it, with the prompt's own words there.
+// the job's route as one checklist, folded to a line with the count. A broken law names each line that breaks it, with
+// the prompt's own words there.
 
 import { h, pill } from "./ui.js";
 
 const STATE = { ok: ["passed", "kept"], broken: ["failed", "broken"], other: ["none", "not judged"] };
 
+/** The state in words: a law that is only looked up in a word list is not known to be kept when nothing is found. */
+function word(r) {
+  if (r.state !== "ok") return STATE[r.state] || STATE.other;
+  return r.gate ? ["passed", "passed"] : r.listed ? ["none", "none found"] : STATE.ok;
+}
+
 function lawRow(r) {
-  const [state, word] = STATE[r.state] || STATE.other;
+  const [state, said] = word(r);
   return h("li", { class: "pc-row", dataset: { law: r.id, state: r.state } },
-    pill(state, word),
+    pill(state, said),
     h("div", { class: "pc-law" },
       h("span", { class: "small" }, r.law),
       r.why ? h("div", { class: "small muted" }, r.why) : null,
@@ -20,8 +27,12 @@ function lawRow(r) {
 
 /** check: null when it could not be run, {} when the job has no prompt to read. open: {[group]: bool}, kept by the caller. */
 export function promptCheck(check, open) {
-  if (!check) return [h("div", { class: "fm-sub" }, "Prompt check"), h("p", { class: "small muted" }, "The prompt could not be checked.")];
-  if (!check.rows) return [h("div", { class: "fm-sub" }, "Prompt check"), h("p", { class: "small muted" }, "No prompt to check yet.")];
+  const plain = (text) => [h("div", { class: "fm-sub" }, "Prompt check"), h("p", { class: "small muted" }, text)];
+  if (!check) return plain("The prompt could not be checked.");
+  if (check.gone) return plain(`Prompt ${check.v} could not be checked: its file is gone or does not read.`);
+  if (!check.rows) return plain("No prompt to check yet.");
+  const fold = (key, title, ...inside) => h("details", { class: "pc-fold", open: !!open[key], dataset: { fold: key }, on: { toggle: (e) => { if (e.target === e.currentTarget) open[key] = e.currentTarget.open; } } },
+    h("summary", { class: "small" }, title), ...inside);
   const group = (key, title, rows) => {
     if (!rows.length) return null;
     const broken = rows.filter((r) => r.state === "broken");
@@ -29,13 +40,10 @@ export function promptCheck(check, open) {
     return h("div", { class: "pc-group", dataset: { group: key } },
       h("div", { class: "small muted" }, title),
       broken.length ? h("ul", { class: "pc-list" }, broken.map(lawRow)) : null,
-      rest.length ? h("details", { open: !!open[key], on: { toggle: (e) => { open[key] = e.currentTarget.open; } } },
-        h("summary", { class: "small" }, broken.length ? `The other ${rest.length}` : `None broken: all ${rest.length}`),
+      rest.length ? fold(key, broken.length ? `The other ${rest.length}` : `None broken: all ${rest.length}`,
         h("ul", { class: "pc-list" }, rest.map(lawRow))) : null);
   };
-  return [
-    h("div", { class: "fm-sub" }, `Prompt check (${check.broken || "none"} broken in ${check.v})`),
+  return [fold("all", h("span", { class: "fm-sub" }, `Prompt check (${check.broken || "none"} broken in ${check.v})`),
     group("laws", "Your prompt laws. Notices: nothing is refused for these.", check.rows.filter((r) => !r.gate)),
-    group("gate", "The Seedance grammar. A paid take is refused while one of these is broken.", check.rows.filter((r) => r.gate)),
-  ];
+    group("gate", "The Seedance grammar. A paid take is refused while one of these is broken.", check.rows.filter((r) => r.gate)))];
 }

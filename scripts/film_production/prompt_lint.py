@@ -545,7 +545,14 @@ FEELINGS = [r"feels?", r"feelings?", r"sad(?:ly|ness)?", r"ang(?:ry|rily|er)", r
             r"joy(?:ful|fully)?", r"nervous(?:ly|ness)?", r"anxious(?:ly)?", r"hopeful(?:ly)?", r"lonel(?:y|iness)",
             r"melanchol(?:y|ic)"]
 AUDIBLE = re.compile(r"(?:\W+\w+){0,3}\W+(?:voice|tone|delivery|drawl)\b", re.I)  # how a line is said is heard, not felt
-NEGATIVES = re.compile(r"\b(?:no|not|never|without|avoid|nothing|nobody|none|cannot|(?:do|does|is|are|was|ca|wo)n't)\b",
+# ... and so is what a voice or a breath sounds like: "her breathing becomes nervous", "a gasp of fear"
+HEARD = re.compile(r"\b(?:voice|tone|delivery|breath(?:s|ing)?|gasps?|laugh(?:s|ter)?|screams?|cry|cries|sobs?|sighs?)"
+                   r"(?: \w+){0,8} $", re.I)
+SHOWN = re.compile(r" (?:in|on|across) (?:his|her|its|their|the) (?:face|smile|eyes|expression|features)\b|"  # on a face
+                   r" (?:[\w-]+ ){0,2}(?:masks?|statues?|dolls?|puppets?|posters?|paintings?|makeup|tattoos?|signs?)\b|"
+                   r" (?:linework|lines?|strokes?|brush\s?strokes?|brushwork|lettering)\b", re.I)  # or a thing drawn so
+TOUCH = re.compile(r" (?:the|an?|his|her|its|their|for|along|around|like (?:an?|the)|physically|real)\b", re.I)
+NEGATIVES = re.compile(r"\b(?:no(?!-(?!one\b)\w)(?!\.? ?\d)|not|never|without|avoid|nothing|nobody|none|cannot|(?:do|does|is|are|was|ca|wo)n't)\b",
                        re.I)
 GUARDS = re.compile(r"\bno (?:dialogue|music|cuts)\b", re.I)  # the long-take runner's own words (its procedure.md)
 # one entry per camera job; the words that would also name something else are held to their camera form
@@ -559,6 +566,17 @@ MOVE = re.compile(r"\b(?:push(?:es|ing)?[- ]in|pull(?:s|ing)?[- ](?:out|back)|zo
                   r"roll(?:s|ing)? (?:clockwise|counter-?clockwise)|shak(?:es|ing) (?:slightly|strongly)|"
                   r"static shot|locked[- ]off)\b", re.I)
 STILL_CAMERA = re.compile(r"static shot|locked", re.I)
+# in a sentence that does not name the camera only its own words count: a person also circles, tracks and pulls back
+SHOT_WORDS = re.compile(r"\b(?:zoom(?:s|ing)?[- ](?:in|out)|whip[- ]pans?|(?<!frying )pan(?:s|ning)? (?:left|right|across|around)|"
+                        r"doll(?:y|ies|ying) (?:in|out|back|left|right|forward|shot)|tracking shot|arc shot|static shot|"
+                        r"locked[- ]off)\b", re.I)
+PLAIN_MOVE = re.compile(r"(?:push|pull|orbit|arc|crane|truck|track|tilt|roll|zoom|pedestal)\b", re.I)
+AS_A_THING = re.compile(r"(?:^\W*|\b(?:an?|one|slow(?:ly)?|fast|quick(?:ly)?|smooth|gentle|steady|subtle|gradual|long|short|"
+                        r"single)\s+)$", re.I)
+NEXT_MOVE = re.compile(r"(?:[,;:]|\bthen|\band|\binto)\s+$", re.I)
+REFUSED_MOVE = re.compile(r"^\W*(?:do not|don't|never|avoid)\b(?:(?!\b(?:but|instead)\b|[;:]).)*", re.I | re.S)
+# a part of the Camera section that says which shot it is of: a heading, "Shot 2", a time, a labelled bullet
+PART = re.compile(r"^\W*(?:shot|phase) \d|^#|\b\d{2}:\d{2}\.\d{3}\b|^(?:[-*•]|\\-) [^.:\n]{1,40}:", re.I)
 # someone else moves from here on: "... as she turns"
 OTHER_SUBJECT = re.compile(r"\b(?:as|while|when|until)\s+(?!\w+ing\b|it\b|the camera\b)", re.I)
 HOLD = re.compile(r"\b(?:(?:holds?|holding)(?= (?:still|there|on|steady|position|"
@@ -568,6 +586,8 @@ HOLD = re.compile(r"\b(?:(?:holds?|holding)(?= (?:still|there|on|steady|position
                   r"remains?(?= (?:still|motionless|frozen|silent|seated|standing|facing|in|on|at|there|where)\b)|"
                   r"waits|pauses|freezes|lingers|stands? (?:still|straight|motionless)|"
                   r"(?:is|are|still) pressed|motionless)\b", re.I)
+A_HOLD = re.compile(r"\b(?:waltz|dance|dancing|ballroom|tango|closed|open|promenade)\s+$|"  # the noun: how two dancers stand
+                    r"\b(?:an?|in|into)\s+(?:(?!they\b|we\b|both\b|and\b)[\w-]+\s+){0,2}$", re.I)
 BOUNDED = re.compile(r"\bfor (?:(?:a|one) (?:third|quarter|half)|half)(?: of)?(?: an?)? second\b|\bfor 0?\.[1-5]\d* ?s(?:ec(?:onds?)?)?\b|"
                      r"\b1/[2-9](?: of)?(?: a)? second\b", re.I)
 LIPS = re.compile(r"\blips?\b|\bmouth\b", re.I)
@@ -674,23 +694,62 @@ def _law_words(p, patterns, spans, keep=None):
 DENIED = re.compile(r"\b(?:no|not|never|without)\b[^,.;]{0,20}$", re.I)
 
 
+def _felt(p, m):
+    """Whether a word of FEELINGS names a feeling here, and not a touch, a thing that is drawn so, or a sound."""
+    said, before = m.group(0).lower(), p.words[p.words.rfind("\n", 0, m.start()) + 1:m.start()]
+    if AUDIBLE.match(p.words, m.end()) or HEARD.search(before) or SHOWN.match(p.words, m.end()):
+        return False
+    return not (said in ("feel", "feels", "feeling") and TOUCH.match(p.words, m.end()))
+
+
+def _camera_moves(s, whole):
+    """The camera moves a sentence asks for. whole: every sentence here is about the camera (the Camera section)."""
+    no, c = REFUSED_MOVE.match(s), re.search(r"\bcamera\b", s, re.I)
+    out, end = [], len(s)
+    for m in MOVE.finditer(s):
+        if (no and m.start() < no.end()) or DENIED.search(s[:m.start()]):
+            continue
+        if not c and not whole:
+            before = s[:m.start()]
+            if not SHOT_WORDS.match(s, m.start()) and not (
+                    PLAIN_MOVE.match(m.group(0)) and (AS_A_THING.search(before) or (out and NEXT_MOVE.search(before)))):
+                continue
+        if not out:  # the camera's own part of the sentence ends where someone else's starts
+            cut = OTHER_SUBJECT.search(s, c.end() if c else m.end())
+            end = cut.start() if cut else end
+        if m.start() < end:
+            out.append(m)
+    return out
+
+
+def _one_move(a, b):
+    """Whether two wordings name one move: "push-in" and "pushes in", "tracking shot" and "trucking right"."""
+    a, b = (re.sub(r"^(\w+?)(?:es|ing|s)?(?=\W|$)", r"\1", x.replace("-", " ")) for x in (a, b))
+    along = [x for x in (a, b) if re.match(r"tr[au]ck", x)]
+    return a == b or (len(along) == 2 and "track shot" in along)
+
+
 def _law_camera(p):
-    """One camera job in a shot; for H3 a move also says how far and how fast."""
+    """One camera job in a shot; for H3 a move also says how far and how fast. A Seedance prompt has its Camera section
+    too: each part of it that says which shot it is of is a shot's, and the rest is read as one."""
     out = []
-    for name, a, b, _, _ in p.shots:
+    spans = [(name, a, b, False) for name, a, b, _, _ in p.shots]
+    if p.target == "seedance":
+        m = re.search(r"^##[ \t]+Camera[ \t]*$(.*?)(?=^##[ \t]|\Z)", p.text, re.M | re.S)
+        spans += [("the Camera section", *m.span(1), True)] if m else []
+    for name, a, b, whole in spans:
         first = None
         for at, s in p.sentences(a, b):
-            c = re.search(r"\bcamera\b", s, re.I)
-            if not c:
-                continue
-            cut = OTHER_SUBJECT.search(s, c.end())
-            jobs = [m for m in MOVE.finditer(s[:cut.start()] if cut else s) if not DENIED.search(s[:m.start()])]
+            if whole and PART.search(s):
+                first = None
+            jobs = _camera_moves(s, whole)
             for m in jobs:
                 said = m.group(0).lower()
                 if first is None:
                     first = said
-                elif not (STILL_CAMERA.search(first) and STILL_CAMERA.search(said)):
-                    out.append((at + m.start(), f"{name} already has “{first}”, and “{said}” is a second camera job"))
+                elif not (STILL_CAMERA.search(first) and STILL_CAMERA.search(said)) and not _one_move(first, said):
+                    out.append((at + m.start(), f"{name} already has “{first}”, and “{said}” is a second camera job"
+                                + (": say which shot each is of" if whole and len(p.shots) > 1 else "")))
             moves = [m for m in jobs if not STILL_CAMERA.search(m.group(0))]
             lacks = [w for w in ("amplitude", "speed") if w not in s.lower()]
             if p.target == "h3" and moves and lacks:
@@ -757,6 +816,8 @@ def _law_dead_time(p):
             action = action[1:]  # a later segment opens on the state the one before it left (the runner's procedure.md)
         for at, s in action:
             for m in HOLD.finditer(s) if not BOUNDED.search(s) else ():
+                if m.group(0).lower() == "hold" and A_HOLD.search(s[:m.start()]):
+                    continue
                 if re.search(r"\b(?:lips?|mouth)\b[^.,;]*$", s[:m.start()], re.I):
                     continue  # the lips of someone who does not speak
                 out.append((at + m.start(), f"“{m.group(0).lower()}”: write the next motion, or give the stillness "
@@ -834,8 +895,9 @@ def _law_speakers(p):
 
 def laws(text, target=None, duration=None, music=False):
     """The director's prompt laws against one prompt: [{"id", "law", "state": ok | broken | other, "why", "hits":
-    [{"line", "words", "says"}], "read"}]. state other: something else decides, and why says what. words: the prompt's
-    own, around the place. read: the part of the law no text check can judge.
+    [{"line", "words", "says"}], "read", "listed"}]. state other: something else decides, and why says what. words: the
+    prompt's own, around the place. read: the part of the law no text check can judge. listed: the law is only looked up
+    in a list of words, so ok means none of them was found and not that the law is kept.
 
     target: h3, seedance or None (only the laws that hold for any prompt); duration: the job's seconds (a chain's: one
     segment's); music: the job sends a music reference, so a score was asked for. Notices only: lint() is the gate."""
@@ -849,35 +911,35 @@ def laws(text, target=None, duration=None, music=False):
         described = [(0, lock.start())] if lock else whole
     rows = []
 
-    def row(key, law, hits=(), other=None, read=None):
+    def row(key, law, hits=(), other=None, read=None, listed=False):
         hits = [{"line": p.line(at), "words": p.words_at(at), "says": s} for at, s in sorted(dict.fromkeys(hits))]
         rows.append({"id": key, "law": law, "state": "other" if other else "broken" if hits else "ok", "why": other,
-                     "hits": [] if other else hits, "read": read})
+                     "hits": [] if other else hits, "read": read, "listed": listed})
 
     def shared(fails):
         return [(p.start(n), str(f)) for f in fails for n in f.lines]
 
-    row("buzzwords", "No buzzwords", _law_words(p, BUZZWORDS, whole))
+    row("buzzwords", "No buzzwords", _law_words(p, BUZZWORDS, whole), listed=True)
     row("seen", "Only what a camera sees: no feelings, no moods",
-        _law_words(p, FEELINGS, described, lambda m: not AUDIBLE.match(p.words, m.end())))
+        _law_words(p, FEELINGS, described, lambda m: _felt(p, m)), listed=True)
     row("camera", "One camera job per shot" + (": the move, how far, how fast, toward what" if target == "h3" else ""),
-        _law_camera(p))
+        _law_camera(p), listed=True)
     if target in ("h3", "seedance"):
         row("anchors", "Wardrobe, props, layout and light locked in Shot 1 and kept to the end", _law_anchors(p),
             read="what Shot 1 locks")
         row("audio", "Audio on purpose: exact sounds, no music unless you asked for a score", _law_audio(p, music),
-            read="whether each sound is exact, and whether the picture shows what makes it")
-    row("dead-time", "No dead time: nothing holds, stays or waits", _law_dead_time(p))
+            read="whether each sound is exact, and whether the picture shows what makes it", listed=target == "seedance")
+    row("dead-time", "No dead time: nothing holds, stays or waits", _law_dead_time(p), listed=True)
     if target != "seedance":  # lint() asks these two of a Seedance prompt, and a paid take is refused for them
-        row("describe", "Describes what to show, tells no story", shared(narration_fails(lines)))
-        row("moves", "Names moves, never poses", shared(pose_fails(lines)))
+        row("describe", "Describes what to show, tells no story", shared(narration_fails(lines)), listed=True)
+        row("moves", "Names moves, never poses", shared(pose_fails(lines)), listed=True)
     if target == "h3":
         row("timing", "Written against the job's exact length, cuts in order", _law_timing(p))
         row("speakers", "Speaker id and language on every spoken line, on nobody else", _law_speakers(p))
         row("lean", f"Lean: {SOFT_LENGTH:,} characters at most, a blank line between fields", _law_lean(p))
         row("positive", "Says what is there, never what is not", [
             (m.start(), f"“{m.group(0).lower()}”: write the positive state")
-            for m in NEGATIVES.finditer(p.words) if not (p.chain and GUARDS.match(p.words, m.start()))])
+            for m in NEGATIVES.finditer(p.words) if not (p.chain and GUARDS.match(p.words, m.start()))], listed=True)
     elif target == "seedance":
         row("lean", "Lean", other=SEEDANCE_OWNS + "no cap on the length")
         row("positive", "Says what is there, never what is not",

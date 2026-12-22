@@ -105,9 +105,9 @@ export function jobsList(jobs, { selKey, openHist, hrefOf, rowExtra, onNav }) {
   }));
 }
 
-/** The job's notices: the same failure twice, and each locked lock its prompt lacks. Never a gate. */
+/** The job's notices: the same failure twice, each locked lock its prompt lacks, and each real design with no source picture. Never a gate. */
 export function noticesView(job) {
-  const lines = [...(job.same_failure || []), ...(job.lock_notices || [])];
+  const lines = [...(job.same_failure || []), ...(job.lock_notices || []), ...(job.real_notices || [])];
   return lines.length ? h("div", { class: "banner amber rev-notices", attrs: { role: "status" } }, lines.map((l) => h("div", {}, l))) : null;
 }
 
@@ -308,7 +308,7 @@ function renderDetail() {
     P.jobFacts = jobKey;
   }
   patch(P.facts, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.shots, job.run, job.duration_s, job.prompt, job.grade, job.guide && [job.guide.name, job.guide.exists], job.takes.length]), () => factsView(job));
-  patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices]), () => noticesView(job));
+  patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices, job.real_notices]), () => noticesView(job));
   patch(P.locks, JSON.stringify(job.locks || []), () => locksView(job));
   if (P.cap) patch(P.cap, JSON.stringify([job.cap, job.spend]), () => capView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countView(job));
