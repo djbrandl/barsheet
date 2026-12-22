@@ -256,16 +256,14 @@ export function runPanel(ctx, it) {
   }
 
   function confirmRow() {
-    const busy = S.phase === "starting";
+    if (S.phase === "starting") return h("div", { class: "muted small", attrs: { role: "status" } }, spinner(), " Starting...");
     if (it.kind === "review") {
       const go = button("Start the review", { kind: "primary small", onClick: () => start() });
       go.dataset.rn = "start";
-      if (busy) go.setAttribute("aria-disabled", "true");
       return h("div", { class: "row wrap" }, go, button("Cancel", { kind: "ghost small", onClick: () => { S.quote = null; S.phase = "idle"; S.error = null; paint(); } }));
     }
     const go = button(K.go(S.quote), { kind: "primary small", onClick: () => start() });
     go.dataset.rn = "start";
-    if (busy) go.setAttribute("aria-disabled", "true");
     const moved = arr(S.quote.changed);
     return h("div", { class: "rn-confirm" },
       moved.length ? h("div", { class: "rn-line amber", attrs: { role: "alert" } }, `Nothing was started, because this is not what was shown: ${moved.join("; ")}. Above is what it is now.`) : null,

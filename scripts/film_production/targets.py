@@ -170,7 +170,7 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
     f = fp.abs_path(L, cur["path"])
     part = {"path": cur["path"], "v": cur.get("v"), "sha1": None}
     if not f.is_file():
-        problems.append(f"prompt {cur.get('v')} is missing on disk: {cur['path']}")
+        problems.append(f"prompt {cur.get('v')} is missing on disk: {cur['path']}. Write a new version")
         return part
     part["sha1"] = fp.facts(f)[0]
     return part  # a file edited since it was saved is sent as it is now; fp.send_facts says so

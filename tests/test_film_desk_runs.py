@@ -10,6 +10,7 @@ import json
 import os
 import math
 import re
+import shutil
 import sys
 import logging
 import threading
@@ -1656,6 +1657,39 @@ def test_a_local_run_lists_its_notices_at_either_grade_and_its_package_is_writte
     touch(lw.alpha / "jobs/j1/prompt.txt", "Words nobody saved.\n")
     assert any("was edited after it was saved" in x for x in lw.mgr.local_prepare("alpha", "j1")["notices"])
     assert lw.calls() == []
+
+
+def test_a_prompt_from_elsewhere_needs_no_folder_first(lw, tmp_path, monkeypatch):
+    """`fp art add` of a file outside jobs/: the folder comes with the package, for a local render and a paid take."""
+    monkeypatch.setenv("FAKE_RUNNER_MARKER", str(tmp_path / "paid.txt"))
+    words = touch(tmp_path / "elsewhere/prompt.txt", "A door opens on image_1.\n")
+    (picture,) = [e["id"] for e in tt.load(lw.alpha)["library"] if e["path"] == "refs/first.png"]
+    for world, jid, target, role in ((lw.alpha, "j_out", "h3", "first"), (lw.alpha, "j_paid", "seedance", "character")):
+        for args in (["job", "s01", "add", jid, "--duration", "5", "--target", target],
+                     ["job", "s01", "ref", jid, "add", picture, "--role", role], ["art", jid, "prompt", "add", words]):
+            assert fp.main([args[0], str(world), *map(str, args[1:])]) in (0, None)
+    assert takes.main(["log", str(lw.alpha), "cap", "--job", "j_paid", "--usd", "10"]) == 0
+    view = lambda jid: lw.mgr.run_view(lw.alpha.resolve(), L := fp.Ledger(str(lw.alpha)).load(),
+                                       next(j for j in L.data["scenes"][0]["jobs"] if j["id"] == jid))["why_not"]
+    assert view("j_out") is None and view("j_paid") is None
+    assert not (lw.alpha / "jobs/j_out").exists()  # a read makes nothing
+    assert lw.mgr.check_facts("alpha", "j_paid")["write"] is True
+    assert lw.mgr.local_prepare("alpha", "j_out")["problems"] == [] and (lw.alpha / "jobs/j_out/package.json").is_file()
+    assert lw.mgr.prepare("alpha", "j_paid")["ok"] is True and lw.mgr.check_facts("alpha", "j_paid")["gate"]["ok"]
+    # another file outside the world is still refused, whatever job.json says
+    jf = lw.alpha / "jobs/j_paid/job.json"
+    spec = json.loads(jf.read_text(encoding="utf-8"))
+    spec.pop("written_by")
+    spec["inputs"]["prompt_file"] = str(touch(tmp_path / "elsewhere/other.txt", "Other words.\n"))
+    jf.write_text(json.dumps(spec), encoding="utf-8")
+    assert "outside the project" in refused(409, lw.mgr.prepare, "alpha", "j_paid").message
+    words.unlink()  # the file is really gone: named, with the way on
+    for jid in ("j_out", "j_paid"):
+        shutil.rmtree(lw.alpha / "jobs" / jid)
+    gone = refused(409, lw.mgr.local_prepare, "alpha", "j_out").message
+    assert view("j_out") == gone and gone.endswith(f"{fp.posix(words)} is not there any more. Write a new version")
+    line = lw.mgr.check_facts("alpha", "j_paid")["gate"]["line"]
+    assert "prompt.txt" in line and line.endswith("Write a new version") and not (lw.alpha / "jobs/j_paid").exists()
 
 
 def test_a_press_sends_only_what_the_page_showed(desk):

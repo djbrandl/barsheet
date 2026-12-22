@@ -174,6 +174,8 @@ DOM = """
     setAttribute(k, v) { this.attrs[k] = v; }
     getAttribute(k) { return this.attrs[k] ?? null; }
     get isConnected() { return this === body || !!(this.parent && this.parent.isConnected); }
+    get firstChild() { return this.kids[0] || null; }
+    removeChild(x) { this.kids = this.kids.filter((k) => k !== x); x.parent = null; return x; }
     get lastElementChild() { return this.kids.at(-1) || null; }
     get textContent() { return this.kids.map((x) => x.textContent).join(''); }
     set textContent(t) { this.kids = [{ textContent: String(t) }]; }
@@ -246,3 +248,32 @@ def test_the_over_budget_line_stands_beside_the_paid_button(tmp_path):
     shots = (REPO / "scripts/film_production/desk/static/js/views/shots.js").read_text(encoding="utf-8")
     for spends in ("Start the paid take: ${money(f.usd)}", "tk.startBtn, h(", "notMadeButton("):  # every press that spends stands in that row
         assert re.search(r"paidRow\([^;]*\.budget, [^;]*" + re.escape(spends), shots), spends
+
+
+@NODE
+def test_a_start_says_so_at_once_and_its_button_is_gone(tmp_path):
+    out = page_code(tmp_path, DOM + """
+      const { runPanel } = await import('./js/runs.js');
+      const waits = [];
+      globalThis.fetch = (url) => new Promise((r) => { if (/prepare/.test(url)) waits.push((data) => r({ ok: true, status: 200, json: async () => data })); });
+      const got = {};
+      for (const [kind, item] of [['local', 'j1'], ['voice', 's01']]) {
+        waits.length = 0;
+        const p = runPanel({ project: 'w' }, { kind, item });
+        body.appendChild(p.el);
+        const named = (words) => p.el.all.find((x) => x.tag === 'button' && x.textContent.startsWith(words));
+        const press = async (words) => { named(words).press('click'); await settle(); };
+        await press('Prepare');
+        const quote = { quote: 'q', job: 'j1', scene: 's01', chars: 5, lines: [], notices: [], changed: [], mark: {} };
+        waits.at(-1)(quote);
+        await settle();
+        const go = kind === 'local' ? 'Start the render' : 'Speak the lines';
+        const before = !!named(go);
+        await press(go);
+        got[kind] = [before, !!named(go), p.el.textContent.includes('Starting...')];
+        p.stop();
+      }
+      out(got);
+      process.exit(0);
+    """)
+    assert out == {"local": [True, False, True], "voice": [True, False, True]}

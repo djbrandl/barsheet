@@ -4191,7 +4191,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
                   "registered_sha1": x.get("sha1"), "sha1_now": sha, "bytes": size, "exists": exists,
                   "matches_registered": (sha == x.get("sha1")) if exists and x.get("sha1") else None}
         if not exists:
-            problems.append(f"prompt {said} of job {jid} is missing on disk: {path}")
+            problems.append(f"prompt {said} of job {jid} is missing on disk: {path}. Write a new version")
         elif not f_.read_bytes().strip():
             problems.append(f"prompt {said} of job {jid} is empty")
         elif x.get("sha1") and sha != x["sha1"]:

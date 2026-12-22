@@ -156,11 +156,20 @@ class RunError(Exception):
         self.lines = list(lines or [])
 
 
-def no_folder(jb: dict) -> str:
-    """A job's folder is made with its first prompt, so a job without one is only waiting for its words."""
-    if not (jb.get("prompt") or {}).get("versions"):
-        return f"job {jb['id']} has no prompt yet: write it first"
-    return f"the folder of job {jb['id']}, with its prompt in it, is gone from the world's jobs folder"
+def job_folder(pdir: Path, L: fp.Ledger, jb: dict) -> Path:
+    """jobs/<id>. It may not be there yet: a prompt can be registered from a file elsewhere, and the folder is made when
+    the job's package is written. RunError(409): no prompt to run on, or a folder that leads out of the world."""
+    jobs_dir = (pdir / "jobs").resolve()
+    jdir = (jobs_dir / jb["id"]).resolve()
+    if jdir.parent != jobs_dir or (jdir.exists() and not jdir.is_dir()):
+        raise RunError(409, f"the folder of job {jb['id']} is not a folder of this world")
+    if not jdir.exists():
+        cur = fp.current(fp.slot("job", jb, "prompt"))
+        if not cur:
+            raise RunError(409, f"job {jb['id']} has no prompt yet: write it first")
+        if not fp.abs_path(L, cur["path"]).is_file():
+            raise RunError(409, f"the prompt of job {jb['id']} is gone: {cur['path']} is not there any more. Write a new version")
+    return jdir
 
 
 def utc() -> str:
@@ -1062,13 +1071,7 @@ class RunManager:
                 break
         if jb is None:
             raise RunError(409, f"there is no job {job} in this project")
-        jobs_dir = pdir / "jobs"
-        try:
-            jdir = (jobs_dir / job).resolve(strict=True)
-        except OSError:
-            raise RunError(409, no_folder(jb))
-        if jdir.parent != jobs_dir.resolve() or not jdir.is_dir():
-            raise RunError(409, no_folder(jb))
+        jdir = job_folder(pdir, L, jb)
         ledger_ns = [t.get("n") for t in jb.get("takes", []) if isinstance(t.get("n"), int)]
         return {"pdir": pdir, "L": L, "scene": sc, "jb": jb, "dir": jdir, "ledger_max": max(ledger_ns, default=0),
                 "ledger_ns": sorted(set(ledger_ns))}
@@ -1100,7 +1103,8 @@ class RunManager:
         guide = secs if isinstance(refs, list) and refs else 0.0
         pf = inp.get("prompt_file") if isinstance(inp.get("prompt_file"), str) and inp.get("prompt_file") else "prompt.txt"
         prompt = (jdir / pf).resolve()
-        if not prompt.is_relative_to(pdir):
+        cur = fp.current(fp.slot("job", at["jb"], "prompt"))  # the director's own file may lie elsewhere; no other may
+        if not prompt.is_relative_to(pdir) and not (cur and prompt == fp.abs_path(at["L"], cur["path"]).resolve()):
             raise RunError(409, f"job {job}'s prompt file is outside the project")
         files = {"job.json": jf, "prompt": prompt}  # every file the runner sends: the quote covers them all
         for kind in MEDIA_KINDS:
@@ -2116,14 +2120,7 @@ class RunManager:
         jb = next((j for s in L.data.get("scenes", []) for j in s.get("jobs", []) if j.get("id") == job), None)
         if jb is None:
             raise RunError(409, f"there is no job {job} in this project")
-        jobs_dir = (pdir / "jobs").resolve()
-        try:
-            jdir = (jobs_dir / job).resolve(strict=True)
-        except OSError:
-            raise RunError(409, no_folder(jb))
-        if jdir.parent != jobs_dir or not jdir.is_dir():
-            raise RunError(409, no_folder(jb))
-        return jdir
+        return job_folder(pdir, L, jb)
 
     @staticmethod
     def _package_facts(jdir: Path) -> dict:
