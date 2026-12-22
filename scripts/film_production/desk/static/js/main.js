@@ -2,7 +2,7 @@
 // tools), the head (the slim strip of the film on every step but Film, which draws its own), the Claude dock and the
 // refresh poll. Views live in ./views/ and follow one shape: export default { mount(el, ctx), update?(ctx), unmount?() }.
 //
-// Addresses: #/ the worlds; #/platform; #/health; #/p/<world> the world page; #/p/<world>/f enters the world (its only
+// Addresses: #/ the worlds; #/waiting; #/platform; #/health; #/p/<world> the world page; #/p/<world>/f enters the world (its only
 // film's strip, else the world page); #/p/<world>/f/<film>[/<step>[/<item>...]] a film's step (no step: its strip; a strip
 // selection is film/<job:jid | scene:sid>). The older addresses (text, refs, story, takes, timeline, editor, film)
 // are sent on to their new homes.
@@ -16,6 +16,7 @@ import film from "./views/film.js";
 import world, { openFilmAdd } from "./views/world.js";
 import platform from "./views/platform.js";
 import health from "./views/health.js";
+import waiting from "./views/waiting.js";
 import idea from "./views/idea.js";
 import script from "./views/script.js";
 import storyboard from "./views/storyboard.js";
@@ -39,6 +40,7 @@ const PAGES = {
 };
 const DOCK_KEY = "film-desk.dock";
 const POLL_MS = 5000;
+const WORLDS_MS = 15000;
 
 const els = {
   top: document.getElementById("topbar"),
@@ -55,7 +57,7 @@ const state = {
   project: null, // the open world's folder name
   film: null, // the open film's id; null on the world page
   data: null, // the last GET /api/projects/<p>[?film=] answer
-  tab: "", // a key of PAGES, "world", "platform", "health" or "board"
+  tab: "", // a key of PAGES, "world", "waiting", "platform", "health" or "board"
   params: [],
   view: null, // the mounted view module
   focus: null,
@@ -80,6 +82,7 @@ function hashParts() {
 function parseHash() {
   const parts = hashParts();
   if (parts[0] === "platform") return { project: null, film: null, tab: "platform", params: [] };
+  if (parts[0] === "waiting") return { project: null, film: null, tab: "waiting", params: [] };
   if (parts[0] === "health") return { project: null, film: null, tab: "health", params: [] };
   if (parts[0] !== "p" || !parts[1]) return { project: null, film: null, tab: "board", params: [] };
   const project = parts[1];
@@ -213,6 +216,7 @@ async function refreshThreads() {
 
 function moduleOf(r) {
   if (r.tab === "platform") return platform;
+  if (r.tab === "waiting") return waiting;
   if (r.tab === "health") return health;
   if (r.tab === "board") return board;
   if (r.tab === "world") return world;
@@ -356,9 +360,29 @@ function discuss(key, label, { mode, text, send = false } = {}) {
 
 // ----------------------------------------------------------------------------- data
 async function refreshProjects() {
+  worldsSeq++;
   state.projects = await api.projects();
   renderTop();
   return state.projects;
+}
+
+/** The worlds read again on a slow beat, so a verdict that comes to wait in any world is counted on every page. */
+let worldsSeq = 0; // a slow read gives way to one a page asked for meanwhile
+async function pollWorlds() {
+  if (document.hidden) return;
+  const seq = worldsSeq;
+  let fresh;
+  try {
+    fresh = await api.projects();
+  } catch {
+    return; // the server is away; the next thing the director does will say so
+  }
+  if (state.tab === "waiting") await updateView(); // it redraws only when its rows changed
+  const sig = (d) => JSON.stringify(((d && d.projects) || []).map((p) => [p.name, p.title, p.waiting, p.updated, p.error]));
+  if (seq !== worldsSeq || sig(fresh) === sig(state.projects) || topMenus.some((m) => m.open)) return;
+  state.projects = fresh;
+  renderTop();
+  if (state.tab === "board") await updateView();
 }
 
 /** Read again what each tool is wired to, so the top bar says what the Health page says. */
@@ -526,7 +550,7 @@ function topMenu(label, ariaLabel, items, { title = "" } = {}) {
 function worldMenu() {
   const list = (state.projects && state.projects.projects) || [];
   const d = state.project ? state.data : null;
-  const label = state.project ? worldTitle() : state.tab === "platform" ? "Platform" : state.tab === "health" ? "Health" : "All worlds";
+  const label = state.project ? worldTitle() : "All worlds";
   return topMenu(label, `${label}: choose a world`, (close) => [
     ...list.map((p) => h("a", { class: `top-menu-item${p.name === state.project ? " on" : ""}`, href: `#/p/${encodeURIComponent(p.name)}/f`, title: p.format_line || p.name, on: { click: close } },
       h("span", {}, p.title || p.name, p.waiting ? h("span", { class: "wait" }, `  ${p.waiting} ${p.waiting === 1 ? "waits" : "wait"}`) : null),
@@ -585,6 +609,13 @@ function stepNav() {
   return h("nav", { class: "top-nav", attrs: { "aria-label": "Steps of the film" } }, ["film", ...STEPS].map(link));
 }
 
+/** The way to Waiting on you, on every page. Its count is of every world, so it is a plain figure: a filled one is a step's. */
+function waitingLink() {
+  const n = ((state.projects && state.projects.projects) || []).reduce((sum, p) => sum + (p.waiting || 0), 0);
+  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Every verdict that waits on you, in every world", attrs: { "aria-label": n ? `Waiting on you, in every world: ${n}` : "Waiting on you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
+    "Waiting on you", n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
+}
+
 let dockToggle = null;
 
 function renderTop() {
@@ -612,6 +643,7 @@ function renderTop() {
       d ? h("span", { class: "top-spend", title: unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced` : "" },
         h("b", {}, fmt.money(spent)), ff ? " spent on this film" : " spent in this world") : null,
       toolLines(),
+      waitingLink(),
       h("a", { class: "top-platform", href: "#/health", title: "What each tool is wired to, what answers, what a key is missing for", attrs: state.tab === "health" ? { "aria-current": "page" } : {} }, "Health"),
       h("a", { class: "top-platform", href: "#/platform", attrs: state.tab === "platform" ? { "aria-current": "page" } : {} }, "Platform"),
       dockToggle));
@@ -817,6 +849,7 @@ async function start() {
   window.addEventListener("hashchange", route);
   await route();
   setInterval(poll, POLL_MS);
+  setInterval(pollWorlds, WORLDS_MS);
 }
 
 window.addEventListener("unhandledrejection", (e) => {

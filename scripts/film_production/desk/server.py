@@ -17,6 +17,9 @@ GET  /api/health                    {ok, app, claude: {found}, rates_date, caps,
 GET  /api/health/tools              {tools: [{id, name, use, wired: live|test|none, reach, key, blocked: [{work, why}]}]}:
                                     looked at now (desk/tool_health.py)
 GET  /api/projects                  {projects: [...], others: [...]}
+GET  /api/waiting                   {worlds: [{name, title, films: [{id, title}], items: [a project's waiting item + scene_name
+                                    + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: every open verdict of every world, worlds by title; only those with one, or
+                                    whose ledger cannot be read
 POST /api/projects                  {name, title, aspect?, fps?, length?}            -> fp init
 GET  /api/projects/<p>              the project: next step, waiting items, scenes with ladders and jobs, cast, log, its
                                     films (fp.film_facts), the seven steps per film, asset counts by state
@@ -150,6 +153,7 @@ import webbrowser
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from types import SimpleNamespace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PureWindowsPath
@@ -615,6 +619,12 @@ def posix(p) -> str:
 
 
 _BEATS_CHECK = None
+
+
+@lru_cache(maxsize=512)
+def file_sha1_at(path: str, mtime_ns: int, size: int) -> str:
+    """A file's sha1, read again only when the file changes: Waiting on you is read every few seconds, a take is large."""
+    return fp.file_sha1(Path(path))
 
 
 def beats_check():
@@ -1675,8 +1685,9 @@ class App:
         return [self.scrub(r, name) for r in rows]
 
     # ---- the board
-    def projects(self) -> dict:
-        out, others = [], []
+    def world_names(self) -> tuple[list[str], list[dict]]:
+        """The folders that hold a film ledger, and the others with why they are none."""
+        names, others = [], []
         for d in sorted(self.root.iterdir(), key=lambda x: x.name.lower()):
             if not d.is_dir() or not fp.ID_RE.fullmatch(d.name):
                 continue
@@ -1692,16 +1703,69 @@ class App:
             if not is_film:
                 others.append({"name": d.name, "ledger": "other"})
                 continue
+            names.append(d.name)
+        return names, others
+
+    @staticmethod
+    def unread(name: str, exc: Exception) -> str:
+        """Why a world is not shown, in a sentence: one broken ledger must not hide the others."""
+        if isinstance(exc, HttpError):
+            return exc.message
+        log.error("could not read the world %s", name, exc_info=exc)
+        return "this ledger could not be read"
+
+    def projects(self) -> dict:
+        out = []
+        names, others = self.world_names()
+        for name in names:
             try:
-                out.append(self.summary(d.name))
-            except Exception as exc:  # one broken ledger must not hide the others
-                if not isinstance(exc, HttpError):
-                    log.exception("could not summarise %s", d.name)
-                out.append({"name": d.name, "title": None, "updated": None, "format_line": None, "scenes": None,
+                out.append(self.summary(name))
+            except Exception as exc:
+                out.append({"name": name, "title": None, "updated": None, "format_line": None, "scenes": None,
                             "next": None, "waiting": None, "spend_usd": None, "takes": None, "thumb": None,
-                            "error": exc.message if isinstance(exc, HttpError) else "this ledger could not be read"})
+                            "error": self.unread(name, exc)})
         out.sort(key=lambda p: p.get("updated") or "", reverse=True)
         return {"projects": out, "others": others}
+
+    def waiting(self) -> dict:
+        """Every verdict waiting on the director, world by world: each world's waiting_view, so the rows are the ones
+        its own pages show and summary counts. By title, so a verdict in one world does not move the list."""
+        out = []
+        for name in self.world_names()[0]:
+            row = {"name": name, "title": name, "films": [], "items": [], "error": None}
+            try:
+                L, base = self.load(name)
+                scenes = {sc["id"]: sc.get("name") for sc in L.data["scenes"]}
+                title = L.data.get("title")
+                row.update(title=title if isinstance(title, str) and title else name,
+                           films=[{"id": f["id"], "title": f.get("title")} for f in fp.films_in_order(L.data)],
+                           items=[{**w, "scene_name": scenes.get(w["scene"]), "gemini": self.take_report(L, w["take"])}
+                                  for w in self.waiting_view(L, name, base)])
+            except Exception as exc:
+                row["error"] = self.unread(name, exc)
+            if row["items"] or row["error"]:
+                out.append(row)
+        out.sort(key=lambda w: (w["title"].casefold(), w["name"]))
+        return {"worlds": out}
+
+    @staticmethod
+    def newest_gemini(reports: list[dict]) -> dict | None:
+        return max((r for r in reports if r.get("by") == "gemini"),
+                   key=lambda r: (str(r.get("date") or ""), str(r.get("id") or "")), default=None)
+
+    def take_report(self, L: fp.Ledger, take: dict | None) -> dict | None:
+        """The newest Gemini report on a take, {id, date, stale: the file it read changed since}, or None."""
+        r = take and self.newest_gemini([x for x in L.data.get("reports") or []
+                                         if x.get("item") == f"take:{take['job']}/{take['n']}"])
+        if not r:
+            return None
+        try:
+            of = fp.abs_path(L, r.get("of") or "")
+            at = of.stat()
+            stale = file_sha1_at(str(of), at.st_mtime_ns, at.st_size) != r.get("of_sha1")
+        except (OSError, ValueError, fp.UserError):
+            stale = True
+        return {"id": r["id"], "date": r.get("date"), "stale": stale}
 
     def summary(self, name: str) -> dict:
         L, base = self.load(name)
@@ -4122,8 +4186,7 @@ class App:
         L, base = self.load(name)
         if not self.visual(L, base, item):
             return ""
-        reps = [r for r in self.reviews(name, item.key)["reports"] if r.get("by") == "gemini"]
-        newest = max(reps, key=lambda r: (str(r.get("date") or ""), str(r.get("id") or "")), default=None)
+        newest = self.newest_gemini(self.reviews(name, item.key)["reports"])
         if newest:
             fact = (f"The newest Gemini report on it: {q(newest['id'])} dated {q(newest['date'])}, path "
                     f"{q(newest['path'])}, file changed since: {'yes' if newest['stale'] else 'no'}, read check "
@@ -4776,6 +4839,8 @@ def make_handler(app: App):
                 return self._json(200, tool_health.tools(app))
             if path == "/api/projects":
                 return self._json(200, app.projects())
+            if path == "/api/waiting":
+                return self._json(200, app.waiting())
             if path == "/api/price":
                 return self._json(200, app.price(q))
             if path == "/api/platform":

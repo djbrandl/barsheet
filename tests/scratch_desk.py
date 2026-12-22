@@ -7,7 +7,8 @@ reach a real runner, a key, the owner's projects folder or the real platform inb
 Seeded: project alpha (the desk tests' fixture) with two films (f01 with a story and script, so its Idea and Script
 steps are done; f02 with neither, so they are skipped), locks in each state, a wanted picture with a prompt on
 route nano-banana-3, two rejected takes sharing a symptom and a draft job with no guide video; project h3demo (the
-target tests' fixture) for the local render.
+target tests' fixture) for the local render. Verdicts wait in both: in alpha a take, a board, stills, texts of its
+films and the song; in h3demo a prompt.
 """
 from __future__ import annotations
 
@@ -101,6 +102,12 @@ def seed_alpha(tfd, tfr, projects: Path) -> Path:
     assert fp.main(["audio", str(alpha), "s01", "add", "audio/s01/l02_take.wav", "--kind", "voice", "--line", "l02",
                     "--at", "4"]) in (0, None)
     tfd.touch(alpha / "refs/_inbox/finished_track.wav", wav)
+    from test_targets import png
+    # verdicts that wait: a third take of j_a, a board, the second film's beats, the song brief
+    run("take", "j_a", "add", tfd.touch(alpha / "jobs/j_a/take_3.mp4", bytes(range(256)) * 3), "--usd", "0.5")
+    run("art", "sh005", "board", "add", tfd.touch(alpha / "boards/sh005_v001.png", png(64, 36)))
+    run("art", "s02", "beats", "add", tfd.touch(alpha / "beats_s02.md", "1. The door is still open.\n"))
+    run("art", "project", "song", "add", tfd.touch(alpha / "song_v001.md", "# Song\n\nslow, brushed drums\n"))
     return alpha
 
 

@@ -5,7 +5,7 @@
 import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, mediaThumb, openFile, spinner, discussButton } from "../ui.js";
 import { activityButton } from "../activity.js";
-import { askVerdict } from "./film.js";
+import { ruleVersion } from "../verdicts.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
@@ -177,11 +177,7 @@ async function decide(L, target, verdict) {
   if (live !== L || L.busy) return;
   L.busy = true;
   try {
-    const project = L.project;
-    const body = { scope: target.scope, kind: target.kind, v: target.v, verdict };
-    const ans = await askVerdict(verdict, target.what, (note) => api.review(project, note ? { ...body, note } : body));
-    if (!ans || live !== L) return;
-    toast(verdict === "approve" ? "Approved." : "Rejected.", "ok");
+    if (!(await ruleVersion(L.project, target, verdict, target.what)) || live !== L) return;
     await afterWrite(L); // success or refusal, show what the ledger now holds
     if (!document.activeElement || document.activeElement === document.body) refocus(L, ...(target.keys || []));
   } finally {
@@ -231,10 +227,10 @@ function head(L, scene) {
       h("span", { class: "muted small" }, Number.isFinite(scene.planned_s) ? `planned ${fmt.tc(scene.planned_s)}` : "no length yet"),
       scene.track ? pill("none", `track ${scene.track}`) : null,
       h("span", { class: "spacer" }),
-      keyed(activityButton(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`), `activity:scene:${scene.id}`),
-      keyed(discussButton(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`), `discuss:scene:${scene.id}`),
       keyed(button("Edit scene", { small: true, onClick: () => openSceneForm(L.ctx, scene.id) }), `edit:scene:${scene.id}`),
-      keyed(button("Add a flag", { small: true, onClick: () => openFlagAdd(L.ctx, `scene:${scene.id}`) }), `flag:scene:${scene.id}`)),
+      keyed(button("Add a flag", { small: true, onClick: () => openFlagAdd(L.ctx, `scene:${scene.id}`) }), `flag:scene:${scene.id}`),
+      keyed(activityButton(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`), `activity:scene:${scene.id}`),
+      keyed(discussButton(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`), `discuss:scene:${scene.id}`)),
     scene.purpose ? h("p", { class: "muted sb-purpose" }, scene.purpose) : null,
     h("div", { class: "sb-rungs" }, RUNGS.map(([key, label]) => rungTile(L, scene, key, label))),
     scene.plan_problem ? h("div", { class: "small faint sb-problem" }, `The plan could not be read here: ${scene.plan_problem}`) : null,

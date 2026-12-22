@@ -74,15 +74,16 @@ function addressFilm() {
 
 /**
  * The step and place of an item key (a thread key). `model` (GET model) says which film a scene, shot, job or take is
- * in; a world item (cast, place, lock, library entry) opens on the film in the address.
+ * in; what it does not say, and a world item (cast, place, lock, library entry), opens on `film`, else on the film in the
+ * address. A page outside a film gives `film`: with none the link can only reach the world page.
  */
-export function itemHref(project, key, model) {
+export function itemHref(project, key, model, film = null) {
   const k = String(key || "");
   const i = k.indexOf(":");
   const kind = i < 0 ? k : k.slice(0, i);
   const id = i < 0 ? "" : k.slice(i + 1);
   const scenes = (model && model.scenes) || [];
-  const here = addressFilm() || ((model && model.films && model.films[0]) || {}).id || null;
+  const here = film || addressFilm() || ((model && model.films && model.films[0]) || {}).id || null;
   const filmOf = (sc) => (sc && sc.film) || here;
   const sceneById = (sid) => scenes.find((s) => s.sid === sid) || null;
   const sceneOfJob = (jid) => scenes.find((s) => (s.jobs || []).some((j) => j.id === jid)) || null;

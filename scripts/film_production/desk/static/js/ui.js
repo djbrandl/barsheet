@@ -241,6 +241,11 @@ export function errorText(e) {
   return e instanceof ApiError ? e.message : "Something went wrong on this page. Reload and try again.";
 }
 
+/** A refusal as one sentence and its further lines, for a dialog's text. */
+export function refusalWords(e) {
+  return [errorText(e), ...(e && Array.isArray(e.lines) ? e.lines.map(String) : [])].join(" ");
+}
+
 // ----------------------------------------------------------------------------- toasts
 export function toast(message, kind = "info") {
   const host = document.getElementById("toasts");
@@ -363,6 +368,7 @@ export function promptDialog({ title = "", text = "", label = "", required = fal
   return new Promise((resolve) => {
     let answer = null;
     let busy = false;
+    let closed = false;
     const control = multiline
       ? h("textarea", { class: "textarea", rows: 4, placeholder })
       : h("input", { class: "input", type, placeholder });
@@ -385,18 +391,25 @@ export function promptDialog({ title = "", text = "", label = "", required = fal
           busy = false;
           add(problem, h("div", {}, errorText(e)),
             e && Array.isArray(e.lines) && e.lines.length ? h("div", { class: "fm-lines" }, e.lines.map((l) => h("div", { class: "fm-line mono small" }, String(l)))) : null);
-          control.focus();
+          if (closed) {
+            toast(refusalWords(e), "error");
+            resolve(null);
+          } else control.focus();
           return;
         }
         busy = false;
       }
       answer = value;
-      close();
+      if (closed) resolve(answer);
+      else close();
     };
     const m = modal({
       title,
       body: [text ? h("p", { class: "muted" }, text) : null, field(label, control), problem],
-      onClose: () => resolve(answer),
+      onClose: () => {
+        closed = true;
+        if (!busy) resolve(answer); // closed while the write is on its way: its answer still comes
+      },
       actions: [{ label: "Cancel", kind: "ghost" }, { label: confirmLabel, kind, onClick: submit }],
     });
     // preventDefault: without it the same key press goes on to press whatever takes focus next (a following dialog's button)

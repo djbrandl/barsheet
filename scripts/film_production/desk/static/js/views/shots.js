@@ -3,12 +3,12 @@
 // starting a run. The takes are watched and judged on Pick.
 
 import { api, ApiError } from "../api.js";
-import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, confirmDialog, promptDialog, errorText, openFile, discussButton } from "../ui.js";
+import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, confirmDialog, promptDialog, errorText, refusalWords, openFile, discussButton } from "../ui.js";
 import { activityButton } from "../activity.js";
 import { openJobForm, openJobAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { packagePanel } from "../panels.js";
 import { opAction, runOp } from "../form.js";
-import { askVerdict } from "./film.js";
+import { ruleVersion } from "../verdicts.js";
 import { runPanel, quoteFacts, listOr, sendsRows, promptWords } from "../runs.js";
 import { stepHref } from "../nav.js";
 
@@ -504,10 +504,8 @@ function approvePromptButton(job, v) {
   return button(`Approve prompt ${v}`, {
     kind: "approve", small: true,
     onClick: async () => {
-      const body = { scope: job.id, kind: "prompt", v, verdict: "approve" };
-      const ans = await askVerdict("approve", `prompt ${v} of ${job.id}`, (note) => api.review(S.project, note ? { ...body, note } : body));
-      if (!ans) return;
-      toast(`Prompt ${v} approved.`, "ok");
+      if (!(await ruleVersion(S.project, { scope: job.id, kind: "prompt", v }, "approve", `prompt ${v} of ${job.id}`))) return;
+      if (!S) return; // the director left Shots while the answer was on its way
       if (S.tk) { S.tk.refused = null; S.tk.facts = null; }
       await afterWrite(S.project);
     },
@@ -599,11 +597,6 @@ async function setCap(job) {
   }
   toast("Cap set.", "ok");
   await afterWrite(project);
-}
-
-/** A refusal as one sentence and its further lines, for a dialog's text. */
-export function refusalWords(e) {
-  return [errorText(e), ...(e && Array.isArray(e.lines) ? e.lines.map(String) : [])].join(" ");
 }
 
 function asText(x) {
@@ -1071,10 +1064,8 @@ function gateFixes(job, sends) {
     out.push(button(`Approve prompt ${p.v}`, {
       kind: "approve", small: true,
       onClick: async () => {
-        const body = { scope: job.id, kind: "prompt", v: p.v, verdict: "approve" };
-        const ans = await askVerdict("approve", `prompt ${p.v} of ${job.id}`, (note) => api.review(S.project, note ? { ...body, note } : body));
-        if (!ans) return;
-        toast(`Prompt ${p.v} approved.`, "ok");
+        if (!(await ruleVersion(S.project, { scope: job.id, kind: "prompt", v: p.v }, "approve", `prompt ${p.v} of ${job.id}`))) return;
+        if (!S) return;
         if (S.tk) { S.tk.refused = null; S.tk.facts = null; }
         await afterWrite(S.project);
       },

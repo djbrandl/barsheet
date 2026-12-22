@@ -57,6 +57,8 @@ export const api = {
   /** Every tool looked at now: {tools: [{id, name, use, wired, reach, key, blocked: [{work, why}]}]}. */
   healthTools: () => request("GET", "/api/health/tools"),
   projects: () => request("GET", "/api/projects"),
+  /** Every verdict waiting on the director: {worlds: [{name, title, films, items, error}]}. */
+  waiting: () => request("GET", "/api/waiting"),
   createProject: (body) => request("POST", "/api/projects", body),
   /** The world, or with `film` that film's scenes, waiting and next step. */
   project: (p, film) => request("GET", pUrl(p, filmQuery(film))),

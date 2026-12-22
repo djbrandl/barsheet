@@ -13,32 +13,11 @@ import { runRoutine } from "../routines.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd } from "../forms.js";
 import { stepHref } from "../nav.js";
+import { ruleVersion } from "../verdicts.js";
 import { openFilmSettings, backgroundSec } from "./world.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, head, project, fid, ctx, film, lay, busy, learn, sel, seq, strip, readSeq}
-
-// ----------------------------------------------------------------------------- shared with the other views
-/**
- * Ask the director for the verdict's note. Reject needs one; Approve takes an optional one.
- * Resolves {note} ("" when left empty) or null when the director backs out. `act(note)` sends the verdict from inside
- * the dialog, so a refusal is shown there and what was typed is kept.
- */
-export async function askVerdict(verdict, what, act = null) {
-  const reject = verdict === "reject";
-  const note = await promptDialog({
-    // with `act`, the dialog sends the verdict itself and stays open, with the note, when it is refused
-    act,
-    title: `${reject ? "Reject" : "Approve"} ${what}`,
-    text: reject ? "Say what is wrong. The note is kept with your verdict." : "",
-    label: reject ? "Note (needed)" : "Note (optional)",
-    required: reject,
-    multiline: true,
-    confirmLabel: reject ? "Reject" : "Approve",
-    kind: reject ? "reject" : "approve",
-  });
-  return note === null ? null : { note };
-}
 
 // ----------------------------------------------------------------------------- words
 const NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
@@ -56,6 +35,14 @@ const TEXT_ROWS = { story: ["Idea", "idea"], script: ["Script", "script"], song:
 const textRow = (w) => !w.scene && !w.take && Object.hasOwn(TEXT_ROWS, w.rung || "");
 /** The page of a film's idea, script or the world's song brief (the song opens on the open film's Idea). */
 export const textRowHref = (p, w, fid) => stepHref(p, w.film || fid, TEXT_ROWS[w.rung][1]);
+/** A waiting item's own name: "Idea v2", "Plan v1", "Board v1 of sh010", "Take 2 of j_a". */
+export function waitTitle(w) {
+  if (w.take) return `Take ${w.take.n} of ${w.take.job}`;
+  if (!w.review) return w.what;
+  if (textRow(w)) return `${TEXT_ROWS[w.rung][0]} ${w.review.v}`;
+  const { scope, kind, v } = w.review;
+  return `${cap((KIND_WORDS[kind] || [kind])[0])} ${v}${scope === w.scene ? "" : ` of ${scope}`}`;
+}
 const kindOf = (w) => (w.take ? "take" : w.review ? w.review.kind : w.rung || "thing");
 // every link of this page stays in the open film (live.fid)
 const fidOf = () => (live ? live.fid : null);
@@ -156,11 +143,8 @@ function lengthFigure(L) {
 async function decide(L, item, verdict) {
   if (!L || L.busy || !item.review) return;
   const r = item.review;
-  const body = { scope: r.scope, kind: r.kind, v: r.v, verdict };
   const what = textRow(item) ? `the ${TEXT_ROWS[item.rung][0].toLowerCase()} ${r.v}` : `${item.rung || r.kind} ${r.v}`;
-  const ans = await askVerdict(verdict, what, (note) => api.review(L.project, note ? { ...body, note } : body));
-  if (!ans) return;
-  toast(verdict === "approve" ? "Approved." : "Rejected.", "ok");
+  if (!(await ruleVersion(L.project, r, verdict, what))) return;
   await L.ctx.refreshAll().catch((e) => toast(errorText(e), "error"));
 }
 
@@ -176,19 +160,22 @@ function waitingThread(item, d) {
   return r.kind === "board" || r.kind === "paint" ? `shot:${r.scope}` : null;
 }
 
-/** Read, Discuss, Reject and Approve for one waiting item (a take goes to Takes, where its verdict is given). */
+/** Look at a waiting item's file; missing: said so. */
+export function lookButton(file, project) {
+  if (!file) return null;
+  if (!file.exists) return h("span", { class: "small muted" }, missingText(file));
+  return button(file.kind === "text" ? "Read" : file.kind === "folder" ? "Open files" : "Look", { small: true, onClick: () => openFile(file, project) });
+}
+
+/** Read, Discuss, Approve and Reject for one waiting item (a take goes to Takes, where its verdict is given). */
 function waitActions(L, item) {
-  const file = item.file;
   const thread = waitingThread(item, L.film.d);
   const title = textRow(item) ? placeWords(L, item) : item.review ? `${item.rung || item.review.kind} ${item.review.v}` : item.take ? `take ${item.take.n} of ${item.take.job}` : item.what;
-  const read = file && file.exists
-    ? button(file.kind === "text" ? "Read" : file.kind === "folder" ? "Open files" : "Look", { small: true, onClick: () => openFile(file, L.project) })
-    : file ? h("span", { class: "small muted" }, missingText(file)) : null;
   return [
-    read,
+    lookButton(item.file, L.project),
     thread ? discussButton(L.ctx, thread, title) : null,
-    item.review ? button("Reject", { small: true, disabled: L.busy, onClick: () => decide(L, item, "reject") }) : null,
     item.review ? button("Approve", { kind: "approve", small: true, disabled: L.busy, onClick: () => decide(L, item, "approve") }) : null,
+    item.review ? button("Reject", { small: true, disabled: L.busy, onClick: () => decide(L, item, "reject") }) : null,
     item.take ? h("a", { class: "btn small approve", href: pickHref(L.project, item.take.job, item.take.n) }, `Watch take ${item.take.n} in Pick`) : null,
   ];
 }
@@ -575,12 +562,12 @@ function piece(L, st) {
       st.lamp ? h("span", { class: st.lamp[0] === "you" || st.lamp[0] === "ring" ? "fl-lamp-line" : "" }, st.lamp[1]) : null,
       h("span", { class: "acts" },
         button("Edit", { onClick: () => (st.kind === "job" ? openJobForm(ctx, st.job.id) : openSceneForm(ctx, st.sid)) }),
+        activityButton(ctx, thread, title, { kind: "ghost" }),
         // one waiting item: its actions in the row; several (two takes, say): one labelled group each, so no two
         // buttons read alike
         waits.length === 1 ? waitActions(L, waits[0])
           : waits.length ? waits.map((w) => h("span", { class: "fl-wait-group", attrs: { role: "group", "aria-label": w.what } }, h("span", { class: "small muted" }, w.take ? `take ${w.take.n}` : w.what), waitActions(L, w)))
           : discussButton(ctx, thread, title, { kind: "" }),
-        activityButton(ctx, thread, title, { kind: "ghost" }),
         button("Close", { kind: "ghost", title: "Back to the whole film (Escape on the strip)", onClick: () => ctx.navigate(filmHref(L.project)) })))),
     h("div", { class: "fl-piece" },
       h("div", {},

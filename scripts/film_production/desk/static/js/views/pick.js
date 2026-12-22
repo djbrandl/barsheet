@@ -5,13 +5,13 @@
 // unchanged.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, section, field, emptyState, spinner, toast, attempt, confirmDialog, promptDialog, modal, errorText, isTyping, discussButton } from "../ui.js";
+import { h, add, clear, fmt, pill, button, section, field, emptyState, spinner, toast, attempt, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
 import { activityButton } from "../activity.js";
 import { reportsBlock } from "../panels.js";
-import { itemHref } from "../form.js";
 import { reviewButton } from "../runs.js";
-import { stepHref, STEP_LABELS } from "../nav.js";
-import { verdictClass, verdictWords, patch, parseItem, jobHref, jobsList, noticesView, countLine, refusalWords } from "./shots.js";
+import { stepHref } from "../nav.js";
+import { approveTake, rejectTake, verdictNotices, routeView } from "../verdicts.js";
+import { verdictClass, verdictWords, patch, parseItem, jobHref, jobsList, noticesView, countLine } from "./shots.js";
 
 const SPEEDS = [0.25, 0.5, 1];
 const DRIFT_S = 0.25; // while playing, the guide is re-seeked only past this; play, pause, seek and rate change resync exactly
@@ -328,31 +328,6 @@ function stripView(job, take) {
   }));
 }
 
-// ----------------------------------------------------------------------------- where a rejected take goes back to
-/** The address of one place a symptom points at (a thread key), else the symptom's step. */
-function routeHref(r, key) {
-  if (key) return itemHref(S.project, key, null);
-  return stepHref(S.project, S.ctx.film || S.film || null, r.step);
-}
-
-/** Each symptom of a rejected take, the step it sends the work back to, the concrete place and a link to it. */
-function routeView(take) {
-  const route = Array.isArray(take.route) ? take.route : [];
-  if (!route.length) return null;
-  return h("div", { class: "rev-route" },
-    h("div", { class: "rev-sub" }, "Where this goes back to"),
-    h("ul", { class: "rev-routelist" }, route.map((r) => {
-      const keys = Array.isArray(r.points_at) && r.points_at.length ? r.points_at : [null];
-      return h("li", {},
-        h("div", { class: "row wrap" },
-          h("span", { class: "card-title" }, r.label),
-          h("span", { class: "small muted" }, `back to ${STEP_LABELS[r.step] || r.step}`)),
-        h("div", { class: "small" }, r.where || r.first),
-        h("div", { class: "row wrap" }, keys.map((k) =>
-          h("a", { class: "btn small", href: routeHref(r, k) }, `Open ${k ? itemWords(k) : STEP_LABELS[r.step] || r.step}`))));
-    })));
-}
-
 // ----------------------------------------------------------------------------- the review
 function renderReview(job, take) {
   const P = S.pane;
@@ -376,7 +351,7 @@ function renderReview(job, take) {
   patch(R.logged, JSON.stringify(take.log), () => loggedView(take.log));
   patch(R.recorded, JSON.stringify(take.log && [take.log.win, take.log.fail, take.log.verdict, take.log.judged, take.log.passed]), () => recordedView(take.log));
   patch(R.notes, JSON.stringify(take.notes || []), () => notesView(take));
-  patch(R.route, JSON.stringify([take.verdict, take.symptoms, take.route]), () => routeView(take));
+  patch(R.route, JSON.stringify([take.verdict, take.symptoms, take.route]), () => routeView(S.project, S.ctx.film || S.film || null, take));
 }
 
 function buildReview(job, take) {
@@ -450,15 +425,6 @@ function buildReview(job, take) {
           button("Reject", { kind: "reject", onClick: () => reject(job, take) })))),
     h("div", { class: "row wrap rev-ask" },
       button("Ask Claude for notes on the next take", { disabled: !claudeFound, title: claudeFound ? undefined : CLAUDE_MISSING, onClick: () => S.ctx.discuss(takeThread(jobId, n), takeLabel(jobId, n), { mode: "do", text: `Write the notes for the next take of ${jobId} from my WIN and FAIL on take ${n}: one or two fixes, the one variable to change.` }) })));
-}
-
-/** An asset key in words: "rung:s01/blockout" -> "s01's blockout", "cast:Fury" -> "Fury", "lock:K001" -> "lock K001". */
-function itemWords(key) {
-  const i = key.indexOf(":");
-  const kind = key.slice(0, i);
-  const id = key.slice(i + 1);
-  if (kind === "rung") { const [sid, rung] = id.split("/"); return `${sid}'s ${rung === "previs" ? "pre-vis" : rung}`; }
-  return kind === "cast" || kind === "place" ? id : `${kind} ${id}`;
 }
 
 const takeThread = (jobId, n) => `take:${jobId}/${n}`;
@@ -576,82 +542,19 @@ async function addNote(job, take) {
 /** The verdict's answer, kept above the review until the take changes: its own line, then each notice fp printed. */
 function showVerdict(res) {
   if (!S || !S.rev || !res) return;
-  const notices = Array.isArray(res.notices) ? res.notices.filter((x) => typeof x === "string" && x.trim()) : [];
-  add(clear(S.rev.said),
-    res.line ? h("div", { class: "rev-line" }, res.line) : null,
-    notices.length ? h("div", { class: "banner amber rev-notices" }, notices.map((l) => h("div", {}, l))) : null);
+  add(clear(S.rev.said), res.line ? h("div", { class: "rev-line" }, res.line) : null, verdictNotices(res));
 }
 
-async function approve(job, take) {
+async function decide(ask) {
   const project = S.project;
-  const jobId = job.id;
-  const n = take.n;
-  const yes = await confirmDialog({
-    title: `Approve take ${take.n}`,
-    text: `Approve take ${take.n} of ${job.id}? The ledger keeps the verdict.`,
-    confirmLabel: "Approve",
-    kind: "approve",
-  });
-  if (yes !== true) return;
-  const res = await attempt(() => api.takeVerdict(project, { job: jobId, take: n, verdict: "approve" }), `Take ${n} approved.`);
+  const res = await ask(project);
   if (!res) return;
   await afterWrite(project);
   showVerdict(res);
 }
 
-/**
- * Reject a take: the note (needed) and its symptoms, one or more, from fp's table. The server keeps both with the
- * verdict; afterwards the take shows where each symptom sends the work.
- */
-function reject(job, take) {
-  const project = S.project;
-  const jobId = job.id;
-  const n = take.n;
-  const note = h("textarea", { class: "textarea", rows: 3 });
-  const boxes = S.symptoms.map((sy) => h("input", { type: "checkbox", value: sy.key }));
-  const list = h("div", { class: "rev-symptoms", attrs: { role: "group", "aria-label": "Symptoms" } },
-    S.symptoms.map((sy, i) => h("label", { class: "rev-symptom" }, boxes[i],
-      h("span", {}, h("span", {}, sy.label), h("span", { class: "small faint" }, ` back to ${STEP_LABELS[sy.step] || sy.step}: ${sy.first}`)))));
-  const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
-  let busy = false;
-  const send = async (close) => {
-    if (busy) return;
-    clear(problem);
-    const text = note.value.trim();
-    if (!text) {
-      problem.textContent = "Say why the take is rejected.";
-      note.focus();
-      return;
-    }
-    const symptoms = boxes.filter((b) => b.checked).map((b) => b.value);
-    busy = true;
-    let res;
-    try {
-      const body = { job: jobId, take: n, verdict: "reject", note: text };
-      if (symptoms.length) body.symptoms = symptoms;
-      res = await api.takeVerdict(project, body);
-    } catch (e) {
-      busy = false;
-      problem.textContent = refusalWords(e);
-      return;
-    }
-    close();
-    toast(`Take ${n} rejected.`, "ok");
-    await afterWrite(project);
-    showVerdict(res);
-  };
-  modal({
-    title: `Reject take ${n} of ${jobId}`,
-    wide: true,
-    body: [
-      h("p", { class: "muted" }, "The ledger keeps the verdict, your note and the symptoms. Each symptom names where the work goes back to."),
-      field(`Why is take ${n} rejected? (needed)`, note),
-      h("div", { class: "field" }, h("span", { class: "label" }, "What went wrong: one or more"), list),
-      problem,
-    ],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Reject", kind: "reject", onClick: send }],
-  });
-}
+const approve = (job, take) => decide((project) => approveTake(project, job.id, take.n));
+const reject = (job, take) => decide((project) => rejectTake(project, job.id, take.n, S.symptoms));
 
 
 // ----------------------------------------------------------------------------- keys

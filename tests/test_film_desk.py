@@ -9,13 +9,15 @@ import http.client
 import importlib.util
 import json
 import os
+import shutil
 import socket
+import subprocess
 import sys
 import textwrap
 import threading
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from types import SimpleNamespace
 
 import pytest
@@ -310,6 +312,103 @@ def test_project_list_shows_film_projects_and_the_other_folders(desk):
     assert a["next"]["where"] == "s01 stills" and a["next"]["waiting_on_director"] is True
     assert "->" not in a["next"]["what"] and a["next"]["step"] == "step 3/7 storyboard"
     assert {o["name"]: o["ledger"] for o in body["others"]} == {"plain": "none", "foreign": "other"}
+
+
+def test_waiting_lists_every_open_verdict_of_every_world_and_a_verdict_takes_its_row_away(desk):
+    assert fp.main(["init", str(desk.projects / "zeta"), "--title", "A Second World"]) in (0, None)
+    zeta = desk.projects / "zeta"
+    touch(zeta / "idea.md", "a hall\n")
+    touch(zeta / "song.md", "slow\n")
+    assert fp.main(["art", str(zeta), "film:f01", "story", "add", str(zeta / "idea.md")]) in (0, None)
+    assert fp.main(["art", str(zeta), "project", "song", "add", str(zeta / "song.md")]) in (0, None)
+    assert fp.main(["init", str(desk.projects / "quiet"), "--title", "Nothing Waits"]) in (0, None)
+    (desk.projects / "broken").mkdir()
+    (desk.projects / "broken" / "production.json").write_text("{not json", encoding="utf-8")
+
+    def waiting() -> list[dict]:
+        status, body, _ = desk.get("/api/waiting")
+        assert status == 200
+        return body["worlds"]
+
+    worlds = waiting()
+    assert [w["name"] for w in worlds] == ["zeta", "alpha", "broken"]              # by title; nothing waits: left out
+    by = {w["name"]: w for w in worlds}
+    assert by["broken"]["error"] and by["broken"]["items"] == [] and by["alpha"]["error"] is None
+    assert [(w["rung"], w["film"], w["scene"]) for w in by["zeta"]["items"]] == [("story", "f01", None), ("song", None, None)]
+    assert [f["id"] for f in by["zeta"]["films"]] == ["f01"]
+    counts = {p["name"]: p["waiting"] for p in desk.get("/api/projects")[1]["projects"]}
+    for name in ("alpha", "zeta"):                                                  # the rows its own page has, no others
+        own = desk.get(f"/api/projects/{name}")[1]["waiting"]
+        assert [{k: v for k, v in w.items() if k not in ("scene_name", "gemini")} for w in by[name]["items"]] == own
+        assert len(own) == counts[name]
+    still, take = by["alpha"]["items"]
+    assert still["scene_name"] == "One" and take["take"] == {"job": "j_a", "n": 1} and take["file"]["exists"]
+    # whether Gemini has reported on a take: its newest report, and whether the file it read is still the one there
+    def gemini():
+        rows = next(w for w in waiting() if w["name"] == "alpha")["items"]
+        assert rows[0]["gemini"] is None
+        return rows[1]["gemini"]
+
+    alpha = desk.projects / "alpha"
+    clip = alpha / fp.find_take(desk.ledger()["scenes"][0]["jobs"][0], "1")["path"]
+    rep = touch(alpha / "reviews" / "r.md", "- read check: matches\n")
+    assert gemini() is None
+    for by in ("claude", "gemini", "gemini"):
+        assert fp.main(["report", str(alpha), "add", "--item", "take:j_a/1", "--by", by, "--file", str(rep),
+                        "--of", str(clip)]) in (0, None)
+    assert (gemini()["id"], gemini()["stale"]) == ("R003", False)
+    clip.write_bytes(clip.read_bytes() + b"more")
+    assert gemini()["stale"] is True
+    # a title that is no text: that world goes by its folder's name, the others stay
+    led = desk.ledger("zeta")
+    (desk.projects / "zeta" / "production.json").write_text(json.dumps({**led, "title": 7}), encoding="utf-8")
+    assert [(w["name"], w["title"]) for w in waiting()] == [("alpha", "Alpha Film"), ("broken", "broken"), ("zeta", "zeta")]
+    (desk.projects / "zeta" / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    # the verdicts the rows send are the ones the item's own page sends
+    assert desk.post("/api/projects/alpha/review", {**still["review"], "verdict": "approve"})[0] == 200
+    assert [w["rung"] for w in next(w for w in waiting() if w["name"] == "alpha")["items"]] == ["take"]
+    status, out, _ = desk.post("/api/projects/alpha/takes/verdict", {"job": "j_a", "take": 1, "verdict": "reject",
+                                                                     "note": "drifts", "symptoms": ["camera"]})
+    assert status == 200 and out["symptoms"] == ["camera"] and out["route"]
+    assert [w["name"] for w in waiting()] == ["zeta", "broken"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's own code; it is not on this machine")
+def test_each_place_a_rejection_points_at_has_an_address_in_the_takes_film_from_a_page_outside_any_film(desk, tmp_path):
+    alpha = desk.projects / "alpha"
+
+    def run(*argv):
+        assert fp.main([argv[0], str(alpha), *argv[1:]]) in (0, None), argv
+
+    run("shot", "s01", "add", "sh010", "--range", "2", "5", "--cast", "Bronson", "--location", "Hall")
+    for kind, owner in (("lens", None), ("light", "Hall"), ("voice", "Bronson"), ("behaviour", "Bronson")):
+        run("lock", "add", "--kind", kind, *(["--owner", owner] if owner else []), "--title", kind, "--text", "words")
+    touch(alpha / "audio" / "a.wav", b"RIFF" + bytes(40))
+    run("audio", "s01", "add", "audio/a.wav", "--kind", "sfx", "--at", "0")
+
+    def rows() -> list[dict]:
+        data = desk.ledger()
+        return fp.take_route(data, data["scenes"][0]["jobs"][0], {"symptoms": list(fp.SYMPTOMS)})
+
+    route = rows()
+    run("scene", "track", "s01", "direct")                                           # no blockout: the job's prompt
+    route += rows()
+    pairs = sorted({(r["step"], k) for r in route for k in r["points_at"] or [None]}, key=str)
+    js = tmp_path / "js"
+    shutil.copytree(REPO / "scripts/film_production/desk/static/js", js)
+    (js / "package.json").write_text('{"type": "module"}', encoding="utf-8")
+    code = ("globalThis.location = { hash: '#/waiting' };"
+            f"const v = await import({json.dumps((js / 'verdicts.js').as_uri())});"
+            f"console.log(JSON.stringify({json.dumps(pairs)}.map(([step, k]) => v.routeHref('alpha', 'f01', {{ step }}, k))));")
+    out = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    got = {k or f"step {step}": unquote(href).removeprefix("#/p/alpha/f/f01/")
+           for (step, k), href in zip(pairs, json.loads(out.stdout))}
+    assert got == {
+        "cast:Bronson": "assets/cast:Bronson", "location:Hall": "assets/place:Hall",
+        "K001": "assets/lock:K001", "K002": "assets/lock:K002", "K003": "assets/lock:K003", "K004": "assets/lock:K004",
+        "rung:s01/blockout": "assets/rung:s01/blockout", "rung:s01/plan": "storyboard/s01", "rung:s01/beats": "storyboard/s01",
+        "job:j_a": "shots/j_a", "timeline:s01": "cut/s01", "step shots": "shots"}
 
 
 def test_project_detail_has_ladders_jobs_waiting_items_and_files(desk):

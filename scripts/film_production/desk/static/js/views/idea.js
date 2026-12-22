@@ -5,7 +5,7 @@
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, spinner, discussButton, versionSelect } from "../ui.js";
 import { activityButton } from "../activity.js";
-import { askVerdict } from "./film.js";
+import { ruleVersion } from "../verdicts.js";
 import { ramifyToggle, runOp } from "../form.js";
 import { routineButton } from "../routines.js";
 
@@ -72,9 +72,9 @@ function paintColumn(L, kind) {
         ? versionSelect([...versions].reverse(), v, block.current, `${label} versions`, (picked) => { L.chosen[kind] = picked; paintColumn(L, kind); })
         : null,
       h("span", { class: "spacer" }),
+      button("Edit as a new version", { small: true, onClick: () => editNew(L, kind, version) }),
       activityButton(L.ctx, threadOf(L, kind), words),
-      discussButton(L.ctx, threadOf(L, kind), words),
-      button("Edit as a new version", { small: true, onClick: () => editNew(L, kind, version) })),
+      discussButton(L.ctx, threadOf(L, kind), words)),
     kind === "song"
       ? h("div", { class: "row wrap" },
           h("span", { class: "small faint" }, "The world's brief for the music you make by hand: style, lyrics or instrumental, length, where the hits fall. Every film of the world shares it."),
@@ -120,10 +120,7 @@ function paintColumn(L, kind) {
 
 async function decide(L, kind, version, verdict) {
   if (L.busy) return;
-  const body = { scope: scopeOf(L, kind), kind, v: version.v, verdict };
-  const ans = await askVerdict(verdict, `${WORDS[kind][1]} ${version.v}`, (note) => api.review(L.project, note ? { ...body, note } : body));
-  if (!ans || live !== L) return;
-  toast(verdict === "approve" ? "Approved." : "Rejected.", "ok");
+  if (!(await ruleVersion(L.project, { scope: scopeOf(L, kind), kind, v: version.v }, verdict, `${WORDS[kind][1]} ${version.v}`)) || live !== L) return;
   await after(L);
 }
 
