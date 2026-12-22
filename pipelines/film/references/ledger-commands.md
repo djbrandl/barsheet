@@ -7,7 +7,7 @@ fp init <p> --title T [--aspect 16:9] [--fps 24] [--length S] [--bpm N] [--meter
 fp project <p> set [init's flags but --title optional; --length ""/--bpm "" clear] [--json]   # bar_s follows; logs who
     # --stills is krea2 or nano-banana-3; --length also moves the only film's target when it equalled the old one
 fp project <p> set --background T | --background-file F               # the world's background: backstory, context; "" clears
-fp project <p> set --bin-days N   # how long what was removed or edited over is kept: 1 to 3650, 0 for good; 30 when never set. The director's
+fp project <p> set --bin-days N   # how long what was removed or edited over is kept: 1 to 3650, 0 for good; 30 when never set. A new time counts from today for what is kept already. The director's
 fp film <p> add --title T [--about T] [--length S] [--order k]   # a new film fNN (never reused)
 fp film <p> set <fid> [--title T] [--about T] [--length S|""] [--order k] | remove <fid> | list [--json]
 fp film <p> fork <fid> [--title T]                        # the director's: the film again as a variant, "<title> (variant)" by default
@@ -62,14 +62,17 @@ fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--out-
     #   (refused with the film list when there are several) | scene: beats stills previs blockout refs (plan via
     #   fp plan) | shot: board paint | job: prompt. review, note and adopt take the same scopes and --film
     # ahead of the recommended path it registers with a note (ledger.md, The order ruling)
+    # <path> may be `-` for a story, script or song: the words come on standard input and fp names and writes the
+    #   version's file. A desk turn gives them as the fp tool's `text`; its file tools cannot write in story/
 fp art <p> <scope> <kind> retire <vN> --note "..."         # history without a verdict
-fp art <p> <scope> <kind> show <vN>                          # a text version: "base SHA1" of its file, then its words
-fp art <p> <scope> <kind> amend <vN> <file> [--base SHA1] [--note "..."] [--film F]
+fp art <p> <scope> <kind> show <vN> [--rest MARK]            # a text version: "base SHA1" of its file, then its words
+    # in a desk turn a text over 20000 characters comes in parts: each names the --rest for the next, the last has the base
+fp art <p> <scope> <kind> amend <vN> <file>|- [--base SHA1] [--note "..."] [--film F]
     # story, script, song only: the file's text (UTF-8, inside the project) is written over the CURRENT version's own
     #   file; sha1, bytes, edited and edited_by are updated. An approved version stays approved, a rejected one goes
     #   back to pending: both are the director's act, a desk turn amends only a pending version. --base: the sha1 of
     #   the version's file when it was read (show prints it); refused when the file changed since, whoever wrote it. A
-    #   desk turn must give it, and its <file> is taken away once the words are in the version. Refused when anything else in the ledger names
+    #   desk turn must give it. <file> itself is read and left as it is. Refused when anything else in the ledger names
     #   the file or a folder that holds it. The log line holds the verdict it had, both sha1s and both sizes
 fp art <p> <scope> <kind> remove <vN>|older|all [--expect v1,v2] [--film F]
     # story, script, song only, the director's act: any version but the current, every one older than it, or all of
@@ -201,7 +204,8 @@ wardrobe, props or injuries, with no reason given).
 one item and what is inside it (KEY: an item key as above). `fp revert <p> <n> [--seen N]` puts back what change n
 changed, as a new change that can itself be reverted. An edit in place and a removed version come back with their words, from the copy
 kept before them. It is refused, with the reason, when: that copy is gone (older than --bin-days, or from before copies were made); an edited file
-was written over since outside the ledger, or its version was approved or rejected since; it brought in a take,
+was written over since outside the ledger, or its version is not the current one any more (it names the change to undo first);
+it brought in a take,
 a cost, a review report or a job that was run, or a prompt version or library entry a take was made with or a run may have
 used (they stay on record); an entry, a verdict, a state or a current version was changed again since (a plain field goes
 back whatever it holds now); the result would break a rule of the commands that holds now (`fp.ledger_problems`: every rule

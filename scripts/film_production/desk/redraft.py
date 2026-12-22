@@ -144,7 +144,7 @@ def words(film: dict, taken: list[tuple[dict, str]], folder: str) -> str:
             "Process for the text that exists, from the current version of what comes before it (the one you have just "
             "written, when it is in this list). Do not put a routine's Asks first question: keep what is on file (length, "
             "track, model, references) and say in the report what you kept. Write each into the new file named "
-            "with it, the only files this turn can write, and register it once, when its text is done; it stays pending, and the next one follows "
+            "with it, the only files this turn can write (a script too: here its words go into its file, not with the call), and register it once, when its text is done; it stays pending, and the next one follows "
             "without waiting for a verdict. Beside reading, the fp tool takes those registrations and nothing else in this "
             "turn: leave out a routine's other steps (a cast entry, a job's fields, its package), notes, flags and "
             "learnings, and name in the report what they would have been. When one cannot be written, say why and "

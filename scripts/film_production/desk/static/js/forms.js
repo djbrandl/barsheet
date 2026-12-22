@@ -1016,7 +1016,7 @@ export function openProjectFacts(ctx) {
           { key: "platform", label: "Platform", kind: "text", says: ["platform route"] },
           { key: "stills", label: "Stills route", kind: "select", options: () => [["", "(none)"], ...vocab(data, "stills_routes").map((r) => [r, ROUTE_WORDS[r] || r])], says: ["stills route"] },
           { key: "previs", label: "Pre-vis route", kind: "text", says: ["previs route"] },
-          { key: "bin_days", label: "Keep removed things for (days)", kind: "int", hint: "What was removed or edited over can be put back for this long, then it goes for good; 0 keeps it for good. A shorter time empties what is older when you save. Archives are never emptied.", says: ["removed things"] },
+          { key: "bin_days", label: "Keep removed things for (days)", kind: "int", hint: "What was removed or edited over can be put back for this long, then it goes for good; 0 keeps it for good. A new time counts from today for what is already kept, so nothing goes at once. Archives are never emptied.", says: ["removed things"] },
         ],
       });
       return {

@@ -10,7 +10,7 @@ const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * The card, or null when nothing is left to settle. `items`: [{line, is, text, under}] of version `v`, whose words are
- * named by `seen`. `onDone` after a save.
+ * named by `seen`: text is all that a strike takes, under how many lines stand under it and stay. `onDone` after a save.
  */
 export function assumedCard(ctx, { scope, kind, v, seen, items, what, onDone }) {
   if (!Array.isArray(items) || !items.length) return null;
@@ -42,7 +42,7 @@ export function assumedCard(ctx, { scope, kind, v, seen, items, what, onDone }) 
     const yes = pick("accept", "Accept");
     const no = pick("strike", "Strike");
     const el = h("li", { class: "asm-row" },
-      h("span", { class: "asm-text" }, x.text, x.under ? h("span", { class: "small faint" }, ` with ${count(x.under, "line", "lines")} under it`) : null),
+      h("span", { class: "asm-text" }, x.text, x.under ? h("span", { class: "small faint" }, ` (what stands under it stays: ${count(x.under, "line", "lines")})`) : null),
       h("span", { class: "row asm-acts", attrs: { role: "group", "aria-label": x.text.slice(0, 80) } }, yes, no));
     const paint = () => {
       const now = picked.get(x.line);
@@ -74,7 +74,7 @@ export function assumedCard(ctx, { scope, kind, v, seen, items, what, onDone }) 
   tell();
   const card = h("details", { class: "asm" },
     h("summary", {}, "What the draft assumed: ", [added.length ? count(added.length, "added line", "added lines") : "", asked.length ? count(asked.length, "open question", "open questions") : ""].filter(Boolean).join(", ")),
-    group("Added lines", "Accept keeps the line, Strike removes it.", added),
+    group("Added lines", "Accept keeps the line, Strike removes it and nothing else.", added),
     group("Open questions", "Accept leaves the question open in the text, Strike removes it.", asked),
     h("div", { class: "row wrap" }, save, said), out);
   card.open = !folded.has(key);

@@ -435,31 +435,31 @@ def test_a_redraft_turn_reads_and_registers_its_own_new_versions_and_nothing_els
     _, _, alpha, projects, inbox = world
     song = touch(alpha / "story/song_v001.md", "one\n")
     assert fp.main(["art", str(alpha), "project", "song", "add", str(song)]) in (0, None)
-    touch(alpha / "new.md", "two\n")
+    touch(alpha / "story/new.md", "two\n")
     touch(alpha / "plan_v9.md", "plan\n")
     made = []
     monkeypatch.setattr(mcp, "serve", lambda cfg, *_: made.append(cfg))
     base = ["--projects", str(projects), "--project", "alpha", "--inbox", str(inbox)]
-    assert mcp.main(base) == mcp.main([*base, "--new-versions", "project song new.md", "s01 plan plan_v9.md"]) == 0
+    assert mcp.main(base) == mcp.main([*base, "--new-versions", "project song story/new.md", "s01 plan plan_v9.md"]) == 0
     assert mcp.main([*base, "--new-versions"]) == 0
     plain, redraft, none = made
     assert (plain.new_versions, none.new_versions) == (None, [])
     before = (alpha / "production.json").read_bytes()
     for args in (["art", "alpha", "s01", "blockout", "retire", "v1", "--note", "old"],                  # an approved one
-                 ["art", "alpha", "project", "song", "amend", "v1", "new.md"],
+                 ["art", "alpha", "project", "song", "amend", "v1", "story/new.md"],
                  ["art", "alpha", "project", "song", "add", "story/song_v001.md"],                      # not its file
-                 ["art", "alpha", "s01", "beats", "add", "plan_v9.md"], ["art", "alpha", "s01", "plan", "add", "new.md"],
-                 ["plan", "alpha", "s01", "add", "new.md"], ["package", "alpha", "j_a", "--write"], ["board", "alpha"],
+                 ["art", "alpha", "s01", "beats", "add", "plan_v9.md"], ["art", "alpha", "s01", "plan", "add", "story/new.md"],
+                 ["plan", "alpha", "s01", "add", "story/new.md"], ["package", "alpha", "j_a", "--write"], ["board", "alpha"],
                  ["cast", "alpha", "set", "Bronson", "--about", "tall"], ["note", "alpha", "s01", "--text", "x"],
                  ["flag", "alpha", "add", "--item", "job:j_a", "--text", "x"], ["learn", "alpha", "add", "--text", "x"],
                  ["scene", "alpha", "add", "s09", "--name", "Nine", "--purpose", "x"],
                  ["adopt", "alpha", "s01", "stills", "stills/s01/v001"]):
         said = refused(redraft, "fp", args)
-        assert "registers its own new files, nothing else: art alpha project song add new.md; " in said, (args, said)
-    assert "nothing else" in refused(none, "fp", ["art", "alpha", "project", "song", "add", "new.md"])
+        assert "registers its own new files, nothing else: art alpha project song add story/new.md; " in said, (args, said)
+    assert "nothing else" in refused(none, "fp", ["art", "alpha", "project", "song", "add", "story/new.md"])
     assert (alpha / "production.json").read_bytes() == before and song.read_text(encoding="utf-8") == "one\n"
     for args in (["status", "alpha"], ["cast", "alpha", "list"], ["background", "alpha"], ["affected", "alpha"],
-                 ["art", "alpha", "project", "song", "add", "new.md"], ["plan", "alpha", "s01", "add", "./plan_v9.md"]):
+                 ["art", "alpha", "project", "song", "add", "story/new.md"], ["plan", "alpha", "s01", "add", "./plan_v9.md"]):
         text, err = call(redraft, "fp", args)
         assert not err, (args, text)
     registered = (alpha / "production.json").read_bytes()
@@ -491,10 +491,66 @@ def test_a_turn_amends_a_text_version_and_never_removes_one(world, monkeypatch, 
     assert "names the words it read" in refused(cfg, "fp", ["art", "alpha", "project", "song", "amend", "v1", "new.md"])
     shown, err = call(cfg, "fp", ["art", "alpha", "project", "song", "show", "v1"])
     assert not err and shown.startswith("base ") and shown.endswith("one"), shown
-    text, err = call(cfg, "fp", ["art", "alpha", "project", "song", "amend", "v1", "new.md", "--base", shown.split()[1]])
+    text, err = say(cfg, ["art", "alpha", "project", "song", "amend", "v1", "-", "--base", shown.split()[1]], "two\r\nlines\n")
     assert not err, text
-    assert (alpha / "story/song_v001.md").read_text(encoding="utf-8") == "two\n"
-    assert not (alpha / "new.md").exists()  # the turn's own file is taken away once its words are in the version
+    assert (alpha / "story/song_v001.md").read_bytes() == b"two\nlines\n"
+    # a file it names is read and left, whoever wrote it: the director's draft, and what the project runs on
+    base = call(cfg, "fp", ["art", "alpha", "project", "song", "show", "v1"])[0].split()[1]
+    text, err = call(cfg, "fp", ["art", "alpha", "project", "song", "amend", "v1", "new.md", "--base", base])
+    assert not err and (alpha / "new.md").read_text(encoding="utf-8") == "two\n", text
+    base = call(cfg, "fp", ["art", "alpha", "project", "song", "show", "v1"])[0].split()[1]
+    call(cfg, "fp", ["art", "alpha", "project", "song", "amend", "v1", "production.json", "--base", base])
+    assert (alpha / "production.json").is_file()
+
+
+def say(cfg, args, words):
+    return mcp.call(cfg, "fp", {"args": args, "text": words})
+
+
+def test_a_turn_gives_the_words_of_a_new_idea_script_or_song_with_the_call(world):
+    cfg, _, alpha, *_ = world
+    for scope, kind, rel in (("film:f01", "story", "story/f01/story_v001.md"), ("film:f01", "script", "story/f01/script_v001.md"),
+                             ("project", "song", "story/song_v001.md")):
+        text, err = say(cfg, ["art", "alpha", scope, kind, "add", "-", "--note", "from the talk"], "Once \u2014 \u201cagain\u201d.\n")
+        assert not err and rel in text, text
+        assert (alpha / rel).read_text(encoding="utf-8") == "Once \u2014 \u201cagain\u201d.\n"
+    before = (alpha / "production.json").read_bytes()
+    add = ["art", "alpha", "film:f01", "script", "add"]
+    touch(alpha / "notes/mine.md", "x\n")
+    assert "with the call itself" in refused(cfg, "fp", [*add, "notes/mine.md"])  # a turn could write over that file later
+    assert "with the call itself" in refused(cfg, "fp", ["adopt", "alpha", "film:f01", "script", "notes/mine.md"])
+    assert "give the words as `text`" in refused(cfg, "fp", [*add, "-"])
+    for args, words, why in ((["status", "alpha"], "x", "`text` goes with"), ([*add, "-"], "a\x00b", "control character"),
+                             ([*add, "-"], "  \n", "empty"), ([*add, "-"], 7, "words themselves"),
+                             (["art", "alpha", "s01", "beats", "add", "-"], "x", "Only the idea")):
+        text, err = say(cfg, args, words)
+        assert err and why in text, text
+    assert (alpha / "production.json").read_bytes() == before
+    by_name = {t["name"]: t["inputSchema"]["properties"] for t in mcp.tools_list()}
+    assert "text" in by_name["fp"] and "text" not in by_name["learnings"]
+
+
+def test_a_long_text_is_shown_in_parts_and_its_base_only_after_the_last(world):
+    cfg, _, alpha, *_ = world
+    words = "".join(f"{i}. The door opens on the hall and nobody is there, again.\n" + "\n" * (i % 3) for i in range(900))
+    f = touch(alpha / "story/song_v001.md", words)
+    assert fp.main(["art", str(alpha), "project", "song", "add", str(f)]) in (0, None)
+    show, got, rest = ["art", "alpha", "project", "song", "show", "v1"], "", []
+    first = None
+    while True:
+        text, err = call(cfg, "fp", [*show, *rest])
+        assert not err and "output cut" not in text, text[-200:]
+        head, body = text.split("\n\n", 1)
+        if head.startswith("base "):
+            break
+        assert fp.file_sha1(f) not in text
+        body, _, foot = body.rpartition("\n(part ")
+        got += body
+        rest = ["--rest", foot.split("--rest ")[1].rstrip(")")]
+        first = first or rest
+    assert (got + body).rstrip() == words.rstrip() and head.split()[1] == fp.file_sha1(f) and len(words) > mcp.MAX_OUT
+    f.write_text(words.replace("nobody", "Mara"), encoding="utf-8")  # the director edits between two parts
+    assert "read it again from the start" in refused(cfg, "fp", [*show, *first])
 
 
 @pytest.mark.parametrize("scope", [["project", "story", "--film", "f01"], ["project", "story", "--film=f01"],

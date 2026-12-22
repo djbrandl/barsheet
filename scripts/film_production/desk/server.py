@@ -32,8 +32,9 @@ GET  /api/backups                   {folder, archives: [{file, world, title, sav
 POST /api/backups/open              {file: one of those, name}                       -> fp open-archive (a new world)
 GET  /api/projects/<p>/backups      {folder, bytes, saving, archives: [this world's], removed: [{id, at, by, n, said, files,
                                     bytes, goes, change, undone}], edits: {count, bytes}, days, now}: days: how long what was
-                                    removed is kept (0 for good); change: the one that puts it back; ?measure=1: now {files, bytes, time}, what an archive would hold and what saving one
-                                    took before
+                                    removed is kept (0 for good); goes: when a copy is past its time (the world's next save empties it and logs that);
+                                    change: the one that puts it back; ?measure=1: now {files, bytes, time}, what an
+                                    archive would hold and what saving one took before
 POST /api/projects/<p>/archive      {} -> {ok, lines}: fp archive; refused while a turn or a run of the world is going
 GET  /api/projects/<p>/edit-list?film=  {name, text, takes, sounds, length_s, gaps, left_out}: the film's cut as an edit
                                     list (edit_list.py), from what the Cut page shows; nothing is written
@@ -121,7 +122,9 @@ GET  /api/projects/<p>/activity?item=KEY[&before=N]  {item, changes: [{n, at, by
                                     stays: why it is never reverted; older: entries logged before changes were kept
 GET  /api/projects/<p>/activity/preview?n=N|last[&item=KEY]  {n, at, by, events, refused: [sentences] | null, seen,
                                     fields: now -> put back, texts: [{path, rows}], notices}; last: the newest change that
-                                    stands (n null: none); the press is the field op change.revert {n, seen}
+                                    stands (n null: none); one that cannot be undone is passed over for the
+                                    newest that can, and named: passed {n, events, why}; the press is the field op
+                                    change.revert {n, seen}
 GET  /api/projects/<p>/reviews?key= {reports: [{id, by, model, date, path, stale, verified, file}]}
 GET  /api/platform                  {inbox (learnings.py list), capabilities (pipelines/film-platform/capabilities.md)}
 POST /api/platform/rule             {id, ruling: accept|decline, words} -> learnings.py rule (Sec-Fetch-Site: same-origin)
@@ -260,7 +263,8 @@ TURN_MODE = "dontAsk"  # anything not allowed by the turn's settings is denied; 
 TOOL_SERVER = "desk"
 TOOL_SERVER_PY = HERE / "fp_mcp.py"
 TURN_MCP_TOOLS = tuple(f"mcp__{TOOL_SERVER}__{t}" for t in ("fp", "learnings", "beats_check"))
-PROJECT_TEXT_GLOBS = ("story/**/*.md", "story/**/*.txt", "scenes/**/*.md", "jobs/**/prompt*.txt", "audio/**/*.md",
+# never story/: the idea, the script and the song brief are written by fp alone, from the words of a turn's call
+PROJECT_TEXT_GLOBS = ("scenes/**/*.md", "jobs/**/prompt*.txt", "audio/**/*.md",
                       "notes.md", "notes/**/*.md")
 PLATFORM_TEXT_GLOBS = ("**/*.md",)  # under pipelines/film-platform only: the platform's own area
 PLATFORM_HOME = "pipelines/film-platform"
@@ -308,7 +312,7 @@ PANEL_PROMPT = (
     "director is typing to you. Project: {name} (projects/{name}/). They are looking at: {looking}. "
     "This panel has no command line: you cannot run programs, scripts or shell commands. Your tools are fp (the "
     "ledger tool, args as its command line), learnings and beats_check, plus reading files and editing the project's "
-    "text files. Your working folder is the project's folder; you can read it and the documentation folders only "
+    "text files (scene texts, prompts, notes; the words of an idea, a script or a song brief go through the fp tool's text). Your working folder is the project's folder; you can read it and the documentation folders only "
     "(pipelines/film/<stage>/, references/, routines/, pipelines/film-platform/, _shared/models/, "
     "_shared/house-rules/), and a workspace path named here is under {ws}/ (_shared/models/ is under {models}/). When state matters, start from the fp tool with args status {name}. Verdicts, changing a job's grade, "
     "rulings and every render, upload, review, voice run and spend are the director's on the desk: hand a run over "
@@ -950,7 +954,7 @@ def safe_words(value, limit: int = 1000) -> str:
 # --------------------------------------------------------------------------- field commands (POST set)
 MAX_VALUE = 300          # a before or after value in a change, as short text
 MAX_CHANGES = 50         # changes kept per project, in memory, for a ramifications turn
-MAX_VERSION_TEXT = 200_000
+MAX_VERSION_TEXT = fp.WORDS_MAX
 MAX_LIST = 100
 MAX_ACTIVITY = 40        # changes in one answer of an item's history
 MAX_VERSIONS = 1000  # versions named in one removal
@@ -958,9 +962,7 @@ AFFECTED_TTL = 30.0      # seconds a read route reuses `fp affected` at the same
 SNAP_NOISE = {"sha1", "bytes", "date", "files", "notes", "of_sha1"}
 TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")
 PROJECT_TEXT = ("story", "script", "song")
-TEXT_FILES = {"story": "story/story_v{n:03d}.md", "script": "story/script_v{n:03d}.md",
-              "song": "story/song_v{n:03d}.md",
-              "beats": "scenes/{owner}/beats_v{n:03d}.md", "plan": "scenes/{owner}/plan_v{n:03d}.md"}
+TEXT_FILES = {"beats": "scenes/{owner}/beats_v{n:03d}.md", "plan": "scenes/{owner}/plan_v{n:03d}.md"}
 TEXT_VERSION_GLOBS = ("story/**/*.md", "scenes/*/*.md", "jobs/*/prompt*.txt")  # where those and the prompts are
 REF_EXTS = tuple(e for exts in fp.REF_KINDS.values() for e in exts)
 SIZE_RE = re.compile(r"\d{1,5}[xX]\d{1,5}")
@@ -1003,8 +1005,8 @@ def text_path(kind: str, owner: str, n: int, film: bool = False) -> str:
     prompt.txt for v1, then prompt_vN.txt; a story or script typed with its film scope goes in story/<film id>/."""
     if kind == "prompt":
         return f"jobs/{owner}/prompt.txt" if n == 1 else f"jobs/{owner}/prompt_v{n}.txt"
-    if film:
-        return f"story/{owner}/{kind}_v{n:03d}.md"
+    if film or kind in PROJECT_TEXT:
+        return fp.words_path(kind, n, owner if film else None)
     return TEXT_FILES[kind].format(owner=owner, n=n)
 
 
@@ -2860,14 +2862,12 @@ class App:
             data = self.load(name)[0].data
         except HttpError:  # the copies are most wanted when the ledger cannot be read: nothing is emptied then
             data = None
-        days = fp.bin_days(data) if data else None
-        if days:
-            fp.backups.empty(world, days)
+        days = fp.bin_days(data) if data else None  # nothing is emptied by looking: the world's next save does, and says so
         archives, removed = fp.backups.archives(place, name), fp.backups.kept(world)
         saves = {(s["n"], s["date"]): s for s in (fp.history(data) if data else ())}
         for r in removed:
             save = saves.get((r["n"], r["at"]))
-            when = fp.backups.goes(r["id"], days) if days else None
+            when = fp.backups.goes(r["id"], days, data.get("bin_since")) if days else None
             r.update(said=[self.scrub(fp.plain_event(x), name) for x in r["said"]], goes=when.isoformat(timespec="seconds") if when else None,
                      change=save["n"] if save else None, undone=bool(save and save["reverted_by"]))
         edits = [r for r in removed if r["edit"]]
@@ -3427,12 +3427,17 @@ class App:
             raise bad(self.scrub(str(exc).splitlines()[0], name))
         if save is None and n == "last":
             return {"n": None}
-        out = {"n": save["n"] if save else int(n), **({"at": save["date"], "by": save["by"], "events": [
-            self.scrub(fp.plain_event(e), name) for e in save["events"]]} if save else {})}
+        said = lambda s: {"at": s["date"], "by": s["by"], "events": [self.scrub(fp.plain_event(e), name) for e in s["events"]]}
+        out = {"n": save["n"] if save else int(n), **(said(save) if save else {})}
         try:
             data, _, notices, writes = fp.revert_plan(L, out["n"])
         except (fp.UserError, fp.LedgerError) as exc:
-            return {**out, "refused": [self.scrub(r, name) for r in str(exc).splitlines() if r.strip()]}
+            why = [self.scrub(r, name) for r in str(exc).splitlines() if r.strip()]
+            found = fp.next_undo(L, item, out["n"]) if n == "last" else None
+            if found is None:
+                return {**out, "refused": why}
+            other, (data, _, notices, writes) = found
+            out = {"n": other["n"], **said(other), "passed": {"n": out["n"], "events": out["events"], "why": why[0]}}
         over = [(p, fp.abs_path(L, p), raw) for p, raw in writes]
         return {**out, "refused": None, "seen": len(L.data["log"]),
                 "notices": [self.scrub(x, name) for x in notices],
@@ -4237,18 +4242,20 @@ class App:
                 deny += [f"Edit({rule_path(home, g)})" for g in CODE_EDIT_DENY]
                 deny += [f"Read({rule_path(home, g)})" for g in KEY_NAME_GLOBS]
             deny += [f"Edit({rule_path(home, g)})" for g in PROJECT_EDIT_DENY]
-            deny += [f"Edit({rule_path(home, f)})" for f in self.edited_in_place(name)]
+            deny += [f"Edit({rule_path(home, f)})" for f in self.kept_from_turns(name)]
         return {"permissions": {"defaultMode": TURN_MODE, "allow": allow, "deny": deny}}
 
-    def edited_in_place(self, name: str) -> list[str]:
-        """The files of the ideas, scripts and song brief as they stand. A turn changes one only through fp (art ...
-        amend), which refuses when the director edited it meanwhile and keeps what it replaces."""
+    def kept_from_turns(self, name: str) -> list[str]:
+        """The files of every version of the ideas, scripts and song brief that lie where a turn writes texts (an older
+        world registered them there). Those in story/, where every new one goes, no rule lets a turn write. A turn changes
+        one only through fp (art ... amend), which refuses when the director edited it meanwhile and keeps what it
+        replaces."""
         try:
             L, base = self.load(name)
         except HttpError:
             return []  # no ledger to read: nothing is registered
         slots = [fp.slot("film", f, k) for f in L.data["films"] for k in fp.FILM_KINDS] + [fp.slot(fp.PROJECT, L.data, "song")]
-        found = (resolve_inside(base.resolve(), str((fp.current(sl) or {}).get("path") or "")) for sl in slots)
+        found = (resolve_inside(base.resolve(), str(x.get("path") or "")) for sl in slots for x in sl["versions"])
         return sorted({f.relative_to(base.resolve()).as_posix() for f in found if f is not None and f.is_file()})
 
     def turn_mcp(self, name: str, only: list[tuple[str, str, str]] | None = None) -> dict:
@@ -5704,7 +5711,8 @@ def make_handler(app: App):
                      "affected": lambda: app.affected_view(name, film),
                      "out-of-date": lambda: app.out_of_date(name, film),
                      "spend": lambda: app.spend_view(name),
-                     "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
+                     "backups": lambda: app.world_backups(name, "measure" in q),
+                     "edit-list": lambda: app.edit_list(name, film),
                      "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
                      "activity": lambda: app.activity(name, (q.get("item") or [""])[0], (q.get("before") or [None])[0]),
                      "activity/preview": lambda: app.revert_preview(name, (q.get("n") or [""])[0], (q.get("item") or [None])[0])}

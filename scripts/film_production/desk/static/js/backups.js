@@ -99,10 +99,13 @@ function archiveRow(ctx, a) {
 
 /** How long what was removed is kept, in words; `days` 0 is for good, null could not be read. */
 function keptWords(days) {
-  const time = days ? `Each copy goes for good ${days} ${days === 1 ? "day" : "days"} after the removal`
+  const time = days ? `Each copy goes for good ${days} ${days === 1 ? "day" : "days"} after the removal, with the first change of the world from then on, and Activity says so`
     : days === 0 ? "The copies are kept for good" : "The set time cannot be read, so nothing is emptied";
   return `${time}; the time is in World settings. Archives are never emptied.`;
 }
+
+/** When a copy goes; one past its time goes with the world's next change, so it can still be put back. */
+const goesWords = (at) => (!at ? "" : new Date(at) > new Date() ? `goes for good ${fmt.datetime(at)}` : "goes for good with the next change of this world");
 
 function removedRow(ctx, r) {
   const kept = arr(r.files).filter((f) => f.kept);
@@ -111,7 +114,7 @@ function removedRow(ctx, r) {
   return h("div", { class: "fl-row" },
     h("div", { class: "fl-row-text" },
       r.said.map((x) => h("span", {}, x)),
-      h("span", { class: "small muted" }, [WHO[r.by], r.at ? fmt.datetime(r.at) : "", kept.length ? `${files(kept.length)} and the ledger, ${fmt.bytes(r.bytes)}` : `the ledger, ${fmt.bytes(r.bytes)}`, r.goes ? `goes for good ${fmt.datetime(r.goes)}` : ""].filter(Boolean).join(" · ")),
+      h("span", { class: "small muted" }, [WHO[r.by], r.at ? fmt.datetime(r.at) : "", kept.length ? `${files(kept.length)} and the ledger, ${fmt.bytes(r.bytes)}` : `the ledger, ${fmt.bytes(r.bytes)}`, goesWords(r.goes)].filter(Boolean).join(" · ")),
       stay.length ? h("span", { class: "small muted" }, `Still in the world's folder: ${stay.map((f) => f.path).join(", ")}`) : null,
       kept.map((f) => leftOut(f.left_out)),
       gone.map((f) => h("span", { class: "small amber" }, `Not kept: ${f.path} (${f.why})`))),

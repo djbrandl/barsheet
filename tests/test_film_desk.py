@@ -2026,8 +2026,9 @@ def test_a_turn_runs_restricted_with_file_tools_its_own_tool_server_and_its_own_
     proj = server.rule_path(desk.alpha, "")
     assert proj.startswith("//") and ":" not in proj
     assert {"mcp__desk__fp", "mcp__desk__learnings", "mcp__desk__beats_check"} <= set(perms["allow"])
-    assert f"Edit({proj}story/**/*.md)" in perms["allow"] and f"Edit({proj}jobs/**/prompt*.txt)" in perms["allow"]
+    assert f"Edit({proj}scenes/**/*.md)" in perms["allow"] and f"Edit({proj}jobs/**/prompt*.txt)" in perms["allow"]
     edits = [r for r in perms["allow"] if r.startswith("Edit(")]
+    assert not any("story" in r for r in edits)  # an idea, a script, a song brief: whichever version, and whenever it came
     assert edits and all(r.startswith(f"Edit({proj}") for r in edits)                  # only its own project
     for rule in ("production.json", "takes/**", "reviews/**", "discussions/**", "jobs/**/package.json", "**/*.lock"):
         assert f"Edit({proj}{rule})" in perms["deny"]
@@ -3065,7 +3066,7 @@ def test_a_turn_runs_for_a_projects_folder_outside_the_workspace_with_a_space_in
         assert Path(info["cwd"]).resolve() == d.alpha.resolve()
         argv = info["argv"]
         rules = json.loads(argv[argv.index("--settings") + 1])["permissions"]
-        assert server.rule_path(d.alpha.resolve(), "story/**/*.md") in " ".join(rules["allow"])
+        assert server.rule_path(d.alpha.resolve(), "scenes/**/*.md") in " ".join(rules["allow"])
         assert "My Films" in server.rule_path(d.alpha.resolve(), "x")
         mcp = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]["desk"]["args"]
         assert mcp[mcp.index("--projects") + 1] == str(d.projects) and mcp[mcp.index("--project") + 1] == "alpha"
@@ -4517,7 +4518,39 @@ def test_an_edit_and_a_removed_version_are_put_back_from_the_page(pdesk):
     ok(d, {"op": "change.revert", "n": p["n"], "seen": p["seen"]})
     assert (d.projects / "beta/story/story_v002.md").read_bytes() == b"Twice.\n"
     assert look("n=last&item=song") == {"n": None}
+    # past what stays on record, the menu's Undo is the newest change that can be undone, with the one passed over named
+    ok(d, {"op": "scene.set", "sid": "s01", "name": "Renamed"})
+    named = look("n=last")["n"]
+    assert fp.main(["cost", str(d.projects / "beta"), "add", "--usd", "1", "--what", "an upscale"]) in (0, None)
+    p = look("n=last")
+    assert p["n"] == named and p["refused"] is None and p["passed"]["n"] == named + 1 and "stays on record" in p["passed"]["why"]
+    ok(d, {"op": "change.revert", "n": p["n"], "seen": p["seen"]})
+    assert "passed" not in look(f"n={amended['n']}")
     assert d.get("/api/projects/beta/activity/preview?n=first")[0] == 400
+
+
+def test_no_version_of_an_idea_a_script_or_a_song_is_open_to_a_turn_wherever_it_lies(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+    for n in (1, 2):
+        assert fp.main(["art", str(beta), "project", "story", "add", str(touch(beta / f"notes/idea{n}.md", f"{n}\n"))]) in (0, None)
+    perms = d.app.turn_settings("beta")["permissions"]
+    for n in (1, 2):  # an older world may hold them where a turn writes notes
+        assert f"Edit({server.rule_path(beta, f'notes/idea{n}.md')})" in perms["deny"]
+
+
+def test_looking_at_the_backups_empties_nothing_and_a_shorter_time_counts_from_today(pdesk):
+    d = pdesk
+    ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Once.\n"})
+    ok(d, {"op": "text.remove", "scope": "project", "kind": "story", "v": "all", "expect": ["v1"]})
+    folder = d.tmp / "backups/beta/removed"
+    (kept,) = folder.iterdir()
+    old = kept.rename(folder / ("2026-01-01_000000" + kept.name[17:]))
+    (row,) = d.get("/api/projects/beta/backups")[1]["removed"]
+    assert old.is_dir() and row["goes"].startswith("2026-01-31")
+    ok(d, {"op": "project.set", "bin_days": 7})
+    (row,) = d.get("/api/projects/beta/backups")[1]["removed"]
+    assert old.is_dir() and row["goes"] > time.strftime("%Y-%m-%dT", time.localtime(time.time() + 6 * 86400))
 
 
 def test_how_long_removed_things_are_kept_is_a_setting_of_the_world(pdesk):

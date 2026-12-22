@@ -105,7 +105,8 @@ world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq
 film `f01` titled as the project, target null.
 
 The world may hold `bin_days`: how many days what was removed or edited over is kept in the backups, 0 for good; absent reads as 30, and a value
-that cannot be read empties nothing (added with no schema bump).
+that cannot be read empties nothing. `bin_since`: when that was last changed; what was kept before then gets the whole new time from there on
+(both added with no schema bump).
 A scene may hold `continuity`: `{"time": "dusk", "time_why": "", "new_day": true, "scene_props": "...", "scene_props_why": "...", "cast": {"Fury": {"wardrobe": "...", "wardrobe_why": "...", "props": "...", "props_why", "injuries", "injuries_why"}}}`, every key optional, at most 200 characters each, the names from the cast (added with no schema bump; `continuity.py`).
 
 The world (top level) and each film may hold `background`: free text, at most 12000 characters; absent reads as empty (added with no schema bump).
