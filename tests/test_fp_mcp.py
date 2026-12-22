@@ -430,3 +430,44 @@ def test_a_turn_reads_and_sets_background_even_when_it_looks_like_a_path(world):
     text, err = call(cfg, "fp", ["background", "alpha", "--film", "f01", "--json"])
     assert not err and json.loads(text)["background"] == worst
     assert "outside" in refused(cfg, "fp", ["project", "alpha", "set", "--background-file", "C:/Windows/win.ini"])
+
+
+def test_a_turn_amends_a_text_version_and_never_removes_one(world, monkeypatch, tmp_path):
+    cfg, _, alpha, *_ = world
+    touch(alpha / "story/song_v001.md", "one\n")
+    assert fp.main(["art", str(alpha), "project", "song", "add", str(alpha / "story/song_v001.md")]) in (0, None)
+    touch(alpha / "new.md", "two\n")
+    out = touch(tmp_path / "out.md", "x\n")
+    assert "outside" in refused(cfg, "fp", ["art", "alpha", "project", "song", "amend", "v1", str(out)])
+    assert refused(cfg, "fp", ["art", "alpha", "project", "song", "remove", "v1"]).startswith(
+        "That is the director's to do on the desk: ")
+    assert refused(cfg, "fp", ["art", "alpha", "project", "song", "remove", "all"]).startswith(
+        "That is the director's to do on the desk: ")
+    text, err = call(cfg, "fp", ["art", "alpha", "project", "song", "amend", "v1", "new.md"])
+    assert not err, text
+    assert (alpha / "story/song_v001.md").read_text(encoding="utf-8") == "two\n"
+
+
+@pytest.mark.parametrize("scope", [["project", "story", "--film", "f01"], ["project", "story", "--film=f01"],
+                                   ["film:f01", "story"]])
+def test_a_turn_neither_removes_nor_edits_a_judged_version_however_the_film_is_named(world, scope):
+    cfg, _, alpha, *_ = world
+    f = touch(alpha / "story/story_v001.md", "one\n")
+    assert fp.main(["art", str(alpha), "film:f01", "story", "add", str(f)]) in (0, None)
+    touch(alpha / "new.md", "two\n")
+    where, kind, *film = scope
+    for which in ("v1", "older", "all"):
+        assert refused(cfg, "fp", ["art", "alpha", where, kind, "remove", which, *film]).startswith(
+            "That is the director's to do on the desk: ")
+    for verdict, said in (("approve", "editing an approved version"), ("reject", "editing a rejected version")):
+        assert fp.main(["review", str(alpha), "film:f01", "story", "v1", verdict]) in (0, None)
+        text = refused(cfg, "fp", ["art", "alpha", where, kind, "amend", "v1", "new.md", *film])
+        assert "the director's to do on the desk" in text and said in text
+    assert f.read_text(encoding="utf-8") == "one\n"
+
+
+def test_a_draft_adds_a_place_in_words(world):
+    cfg, _, alpha, *_ = world
+    text, err = call(cfg, "fp", ["location", "alpha", "add", "Yard", "--about", "a walled yard, wet stone"])
+    assert not err, text
+    assert "plate" not in json.loads((alpha / "production.json").read_text(encoding="utf-8"))["bible"]["locations"]["Yard"]
