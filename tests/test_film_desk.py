@@ -432,7 +432,7 @@ def test_each_place_a_rejection_points_at_has_an_address_in_the_takes_film_from_
 def test_project_detail_has_ladders_jobs_waiting_items_and_files(desk):
     status, d, _ = desk.get("/api/projects/alpha")
     assert status == 200 and d["title"] == "Alpha Film" and d["rev"] and "bpm" in d["format_line"]
-    assert d["spend"] == {"takes_usd": 1.5, "costs_usd": 0, "unpriced": 1}
+    assert d["spend"] == {"takes_usd": 1.5, "costs_usd": 0, "outside_usd": 0, "total_usd": 1.5, "unpriced": 1}
     (sc,) = d["scenes"]
     assert [(r["rung"], r["met"]) for r in sc["ladder"]] == [
         ("beats", True), ("plan", True), ("stills", False), ("previs", False), ("blockout", True), ("refs", False),
@@ -2103,6 +2103,8 @@ def test_the_directors_acts_are_refused_while_a_turn_runs(claude_desk):
                            *(("/api/projects/alpha/set", {"op": "flag.set", "id": "F001", "state": st})
                              for st in ("addressed", "ignored")),
                            ("/api/projects/alpha/set", {"op": "change.revert", "n": 1, "seen": 1}),
+                           ("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "budget": 50}),
+                           ("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "budget": ""}),
                            ("/api/voices/refresh", {}),
                            *((f"/api/projects/alpha/{r}", {}) for r in server.NO_TURN_ROUTES)):
             assert d.post(path, body, headers=SAME)[:2] == (409, {"error": server.TURN_RUNNING}), (path, body)
@@ -3567,6 +3569,11 @@ def test_films_split_every_scene_read_and_an_unknown_film_is_a_plain_refusal(pde
     assert "f09" in refused(d, {"op": "text.new", "scope": "film:f09", "kind": "story", "text": "x"})
     out = ok(d, {"op": "film.set", "fid": "f02", "about": "the platform", "length": 40})
     assert fields(out)["film f02.about"] == ("after the car", "the platform")
+    out = ok(d, {"op": "film.set", "fid": "f02", "budget": 12.5})
+    assert fields(out)["film f02.budget_usd"] == ("", "12.5")
+    refused(d, {"op": "film.set", "fid": "f02", "budget": 0})
+    assert [f["budget_usd"] for f in d.get("/api/projects/beta")[1]["films"]][:2] == [None, 12.5]
+    ok(d, {"op": "film.set", "fid": "f02", "budget": ""})
     assert "s02" in refused(d, {"op": "film.remove", "fid": "f02"})                      # fp: only an empty film goes
     ok(d, {"op": "scene.set", "sid": "s02", "film": "f01"})
     assert [s["id"] for s in d.get("/api/projects/beta?film=f02")[1]["scenes"]] == []
@@ -4087,6 +4094,43 @@ def test_a_prompt_is_written_after_a_job_was_taken_away_and_made_again(desk):
     assert [x["path"] for x in jb["prompt"]["versions"]] == ["jobs/j_again/prompt_v2.txt"]
 
 
+# --------------------------------------------------------------------------- how long a turn takes
+def test_a_conversation_says_what_the_last_turns_in_each_mode_took(claude_desk, tmp_path):
+    d = claude_desk
+    d.app.platform_dir = tmp_path / "platform"  # its discussion is written here, never in the repository
+    d.app.platform_dir.mkdir()
+    times = lambda: d.get("/api/projects/alpha/thread?key=project")[1]["times"]  # noqa: E731
+    assert times() == {m: "no run yet" for m in ("do", "ask", "review", "revise", "apply", "ramify")}
+    assert d.sse({"project": "alpha", "message": "broken", "mode": "ask"})[0] == 200  # it did not end well: no time
+    assert times()["ask"] == "no run yet"
+    assert d.sse({"project": "alpha", "message": "hi", "mode": "ask"})[0] == 200
+    assert times()["ask"].startswith("the last turn took ") and times()["do"] == "no run yet"
+    assert d.get("/api/platform/thread")[1]["times"] == times()  # one PC, one Claude
+    assert d.get("/api/projects/alpha/spend")[1]["runs"]["stand_in"]["turn"]["n"] == 1
+    assert d.sse({"thread": "platform", "message": "hi", "mode": "do"})[0] == 200
+    assert times()["do"].startswith("the last turn took ")
+
+
+# --------------------------------------------------------------------------- the world's spend
+def test_the_spend_page_reads_every_film_its_jobs_and_their_caps(desk):
+    assert desk.post("/api/projects/alpha/takes/cap", {"job": "j_a", "usd": 5}, headers=SAME)[0] == 200
+    assert desk.post("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "budget": 20}, headers=SAME)[0] == 200
+    status, s = desk.get("/api/projects/alpha/spend")[:2]
+    whole = desk.get("/api/projects/alpha")[1]["spend"]
+    assert status == 200 and (round(s["takes"], 2), round(s["costs"], 2)) == (whole["takes_usd"], whole["costs_usd"])
+    (film,) = s["films"]
+    caps = {j["id"]: j["cap_usd"] for j in film["jobs"]}
+    assert film["budget_usd"] == 20 and caps["j_a"] == 5 and set(caps.values()) == {5, None} and s["runs"] == {"real": {}, "stand_in": {}}
+    over = lambda: {j["id"]: j["cap_over"] for j in desk.get("/api/projects/alpha/spend")[1]["films"][0]["jobs"]}["j_a"]  # noqa: E731
+    assert over() is None
+    assert desk.post("/api/projects/alpha/takes/cap", {"job": "j_a", "usd": 1.5}, headers=SAME)[0] == 200
+    assert over() is None  # on the cap is not over it
+    log_add(desk.alpha, "--job", "j_a", "--take", 9, "--label", "test", "--seconds", 5, "--usd", 0.2)
+    assert over() == 0.2   # the cap check counts a take only the log holds, so the cell does
+    assert desk.get("/api/projects/alpha")[1]["spend"]["total_usd"] == 1.7
+    assert desk.get("/api/projects/nobody/spend")[0] == 404
+
+
 # --------------------------------------------------------------------------- backups and the edit list
 def test_a_world_is_saved_as_one_archive_and_opened_again_from_the_page(desk):
     here = {f["file"] for f in desk.get("/api/backups")[1]["archives"]}
@@ -4095,14 +4139,15 @@ def test_a_world_is_saved_as_one_archive_and_opened_again_from_the_page(desk):
     assert status == 200 and (b["folder"], b["archives"], b["removed"], b["saving"]) == ("backups/alpha", [], [], False)
     assert b["now"] is None and b["bytes"] == 0  # the world's folder is walked only when the page asks
     now = desk.get("/api/projects/alpha/backups?measure=1")[1]["now"]
-    assert now["files"] > 10 and now["bytes"] > 0
+    assert now["files"] > 10 and now["bytes"] > 0 and now["time"] == "no run yet"
     touch(desk.alpha / "notes/fal_token.txt", "SECRETVALUE")
     status, out, _ = desk.post("/api/projects/alpha/archive")
     assert status == 200 and str(desk.tmp) not in json.dumps(out) and "SECRETVALUE" not in json.dumps(out)
     assert "notice: not in it: notes/fal_token.txt (its name reads as a key)" in out["lines"]
     (a,) = desk.get("/api/backups")[1]["archives"]
     assert a == desk.get("/api/projects/alpha/backups")[1]["archives"][0] and a["title"] == "Alpha Film" and not a["error"]
-    assert (desk.tmp / "backups" / a["file"]).is_file()
+    assert (desk.tmp / "backups" / a["file"]).is_file() and a["time"] == "no run yet"
+    assert " took " in desk.get("/api/projects/alpha/backups?measure=1")[1]["now"]["time"]
     assert a["left_out"] == [{"path": "notes/fal_token.txt", "why": "its name reads as a key"}]
     assert desk.get("/api/projects/alpha/backups")[1]["bytes"] == a["bytes"] > 0
 
@@ -4114,6 +4159,7 @@ def test_a_world_is_saved_as_one_archive_and_opened_again_from_the_page(desk):
         assert desk.post("/api/backups/open", {"file": bad_file, "name": "beta2"})[0] == 404, bad_file
     status, out, _ = desk.post("/api/backups/open", {"file": a["file"], "name": "alpha_2"})
     assert status == 201 and out["name"] == "alpha_2"
+    assert desk.get("/api/backups")[1]["archives"][0]["time"].startswith("the last run like this took ")
     assert (desk.projects / "alpha_2/production.json").read_bytes() == (desk.alpha / "production.json").read_bytes()
     assert {p["name"] for p in desk.get("/api/projects")[1]["projects"]} == {"alpha", "alpha_2"}
     assert desk.post("/api/backups/open", {"file": a["file"], "name": "alpha_3"}, origin="http://evil.test")[0] == 403

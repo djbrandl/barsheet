@@ -697,6 +697,7 @@ function pictureRow(kind, x, library) {
   const [what, op, names] = cast ? ["sheet", "cast.fill", "cast"] : ["plate", "location.fill", "locations"];
   const lost = x[what];
   const item = `${kind}:${x.name}`;
+  const key = `${cast ? "cast" : "location"}:${x.name}`; // the ledger's name of it, as on its card
   const out = h("div", { class: "fm-out" });
   const named = library.filter((e) => e.kind === "image" && arr(e[names]).includes(x.name));
   return h("div", { class: "as-item", dataset: { item: `wanted:${item}` } },
@@ -704,7 +705,9 @@ function pictureRow(kind, x, library) {
       h("span", { class: "as-kind" }, "wanted image"),
       h("a", { class: "card-title", href: href("assets", item) }, `${x.name}'s ${what}`),
       h("span", { class: "spacer" }),
-      button("Edit", { small: true, kind: "small ghost", title: `Edit ${x.name}`, onClick: () => (cast ? openCastForm : openLocationForm)(formCtx(), x.name) })),
+      button("Edit", { small: true, kind: "small ghost", title: `Edit ${x.name}`, onClick: () => (cast ? openCastForm : openLocationForm)(formCtx(), x.name) }),
+      activityButton(live.ctx, key, x.name),
+      discussButton(live.ctx, key, x.name)),
     lost ? h("p", { class: "small amber" }, `Its ${what} ${lost.path} is ${lost.exists ? "a folder, not a picture" : "not there any more"}.`) : null,
     x.about ? h("p", { class: "small" }, x.about) : h("p", { class: "small faint" }, "Nothing written about it yet. Edit adds it."),
     named.length

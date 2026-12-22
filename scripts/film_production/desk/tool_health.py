@@ -133,10 +133,14 @@ def row(id, name, use, wired, reach, key=NO_KEY, blocked=()) -> dict:
 
 
 # --------------------------------------------------------------------------- the tools
+def claude_wired(cmd: list[str]) -> str:
+    return "none" if not cmd else "test" if any(is_script(c) for c in cmd) else "live"
+
+
 def claude_code(app) -> dict:
     cmd = app.claude_cmd
     ok = bool(cmd) and found(cmd[0])
-    wired = "none" if not cmd else "test" if any(is_script(c) for c in cmd) else "live"
+    wired = claude_wired(cmd)
     reach = here(ok, "whether it is signed in shows at the next message" if ok and wired == "live" else "")
     why = None if ok else "The Claude Code program was not found on this PC."
     if app.claude_batch:

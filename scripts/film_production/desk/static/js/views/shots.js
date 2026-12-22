@@ -9,7 +9,7 @@ import { openJobForm, openJobAdd, openTextForm, openFlagAdd } from "../forms.js"
 import { packagePanel } from "../panels.js";
 import { opAction, runOp } from "../form.js";
 import { ruleVersion } from "../verdicts.js";
-import { runPanel, quoteFacts, listOr, sendsRows, promptWords } from "../runs.js";
+import { runPanel, quoteFacts, listOr, sendsRows, promptWords, timeRow, budgetRow, budgetOver } from "../runs.js";
 import { stepHref } from "../nav.js";
 
 const RESOLUTIONS = ["480p", "720p", "1080p"];
@@ -798,7 +798,7 @@ function renderTake() {
   const showResults = phase !== "none" && phase !== "loading" && phase !== "error" && phase !== "running";
   const unfinished = showResults && st ? (st.unfinished || []).filter((u) => u.job === job.id) : [];
   const resultsSig = showResults
-    ? JSON.stringify([run && [run.id, run.state, run.take, run.usd, run.exit, run.log_refused, run.resume_id, (run.lines || []).length], mine.dismissed.has(run && run.id), unfinished, tk.note, mine.resuming, rs.elsewhere])
+    ? JSON.stringify([run && [run.id, run.state, run.take, run.usd, run.exit, run.log_refused, run.resume_id, (run.lines || []).length], mine.dismissed.has(run && run.id), unfinished, st && st.fetch_time, tk.note, mine.resuming, rs.elsewhere])
     : "off";
   patch(tk.results, resultsSig, () => (showResults ? resultsView(run, unfinished, rs) : null));
 
@@ -898,7 +898,7 @@ function resultsView(run, unfinished, rs) {
         button("Dismiss", { kind: "ghost small", onClick: () => dismissRun(shown.id) })),
       lineBox(shown.lines || [], { redLast: true }),
       h("p", { class: "muted" }, "Nothing was retried."),
-      shown.resume_id ? fetchButton(tk.jobId, shown.resume_id, rs) : null));
+      shown.resume_id ? h("div", { class: "row wrap" }, fetchButton(tk.jobId, shown.resume_id, rs)) : null));
   }
   const failedId = shown && shown.state === "failed" ? shown.resume_id : null;
   const rest = unfinished.filter((u) => u.request_id !== failedId);
@@ -923,12 +923,14 @@ function dismissRun(id) {
 
 function fetchButton(jobId, requestId, rs, onDisk = false) {
   const busy = rs.elsewhere || S.resuming !== null;
-  return button(onDisk ? REGISTER_LABEL : FETCH_LABEL, {
+  const btn = button(onDisk ? REGISTER_LABEL : FETCH_LABEL, {
     small: true,
     disabled: busy,
     title: busy ? "Wait for the run that is going." : undefined,
     onClick: (e) => fetchResult(jobId, requestId, e.currentTarget),
   });
+  const time = S.runStatus && S.runStatus.fetch_time; // a video that is here is only registered: no wait
+  return onDisk || !time ? btn : [h("span", { class: "muted small" }, `Time: ${time}.`), btn];
 }
 
 /** Fetches a result already paid for. One call per press; the page never repeats it. */
@@ -1007,7 +1009,7 @@ function idleView(job, rs, elsewhereLine) {
     return box;
   }
   add(box,
-    h("p", { class: "small muted" }, n ? "This uploads the files and asks the provider for the price. No charge is made by it." : "This asks the provider for the price; nothing is uploaded. No charge is made by it."),
+    h("p", { class: "small muted" }, n ? "This uploads the files and asks the provider for the price. No charge is made by it." : "This asks the provider for the price; nothing is uploaded. No charge is made by it.", ` Time: ${f.check_time}.`),
     elsewhereLine,
     h("div", { class: "row wrap" }, button(n ? `Upload ${n} ${n === 1 ? "file" : "files"} to ${f.route} and get the price` : `Get the price on ${f.route}`, { disabled: rs.elsewhere, onClick: () => doPrepare() })));
   return box;
@@ -1035,6 +1037,9 @@ function sendFactsView(job) {
     ["Prompt", promptWords(f.sends && f.sends.prompt)],
     ["Route", f.route || "not set"],
     ["Grade", f.grade || job.grade || "final"],
+    ["Cost", f.usd === null ? "no price on file: the check below asks the provider for it" : `${fmt.money(f.usd)}, ${PRICE_SOURCE_WORDS[f.usd_source]}; the check below gives the exact price`],
+    timeRow(f.time),
+    budgetRow(f.budget),
     ["Guide", guideWords(f.sends, job)],
     ...sendsRows(f.sends, { notices: f.notices }).filter((r) => r && r[0] !== "Prompt"),
     lockRow(f.lock_notices),
@@ -1097,6 +1102,8 @@ function readyView(job) {
       ["What will run", `take ${q.take} of job ${q.job}, ${prompt}`],
       ["On", files ? `${q.route || "the paid route"}: ${files} ${files === 1 ? "file" : "files"}, ${q.size} uploaded` : `${q.route || "the paid route"}. Nothing is uploaded: this job sends no files`],
       ["Cost", [h("b", {}, money(q.usd)), ` for ${q.seconds} s at ${q.res}${source ? `, ${source}` : ""}; this price holds for `, tk.countEl]],
+      timeRow(q.time),
+      budgetRow(q.budget),
       ["What it writes", `take ${q.take}'s video and its ledger entry, waiting for your read`],
       ["Problems", h("span", { class: "muted" }, "none found")],
       ["Guide", guideWords(q.sends, job)],
@@ -1209,7 +1216,7 @@ async function onStartClick() {
   try {
     yes = await confirmDialog({
       title: `Spend ${total}?`,
-      text: `This starts take ${q.take} of ${q.job} on ${q.route || (job && runOf(job).route) || "its route"}. It is charged when it is sent and cannot be undone.`,
+      text: `This starts take ${q.take} of ${q.job} on ${q.route || (job && runOf(job).route) || "its route"}. It is charged when it is sent and cannot be undone. Time: ${q.time}.${q.budget && q.budget.over ? ` ${budgetOver(q.budget)}` : ""}`,
       confirmLabel: `Spend ${total}`,
       kind: "primary danger",
     });

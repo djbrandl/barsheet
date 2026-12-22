@@ -1,29 +1,29 @@
 # The desk: the director's app
 
-A local browser app over the film pipeline. An agent fills in the world's data model in conversation; the director can change every field of it by hand through forms; the desk runs the model against the tools only on the director's own press. It keeps nothing of its own except the discussions. Reshaped 2026-12-21: a world holds films, a film is walked in seven steps, and the pages are those steps.
+A local browser app over the film pipeline. An agent fills in the world's data model in conversation; the director can change every field of it by hand through forms; the desk runs the model against the tools only on the director's own press. What it keeps of its own: the discussions, who changed what, how long runs took, archives and what was there before a removal. Reshaped 2026-12-21: a world holds films, a film is walked in seven steps, and the pages are those steps.
 
 ## Start
 
 - The director: `start.bat` in the platform's folder (any Python 3.11 or later; local rendering needs `comfy_home` set in `barsheet.local.json`). It opens `http://127.0.0.1:8770/`; closing its window stops the desk, never a run that is going.
 - A Claude session: the preview named `barsheet` in `.claude/launch.json`. It runs with the live tools: never press a check or a start there. Opening Health is safe there: it makes one bare connection per internet service, with no key, no request and no charge.
 - To exercise runs: `python tests/scratch_desk.py --port <n>`. It serves these page files over a throwaway world with two films, wired to stand-in tools; nothing real can be started from it, and it never touches `projects/` or the platform inbox.
-- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
+- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`, `test_backups.py`, `test_edit_list.py`, `test_run_times.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
 
 ## Pages
 
-A **world** is one project folder and one ledger: cast, places, look, locks, library, song, learnings, money. A **film** is one script inside it: idea, script, scenes, shots, takes, cut. The top bar holds the world menu, the film menu ("All films", "New film"), the steps, the spend, what each tool is wired to, and the links to Waiting on you (with its count), Health and Platform. A slim strip of the film stays under it on every step.
+A **world** is one project folder and one ledger: cast, places, look, locks, library, song, learnings, money. A **film** is one script inside it: idea, script, scenes, shots, takes, cut. The top bar holds the world menu, the film menu ("All films", "New film"), the steps, the spend (red when a film is over its budget; it opens the world's Spend section), what each tool is wired to, and the links to Waiting on you (with its count), Health and Platform. A slim strip of the film stays under it on every step.
 
 The steps are the navigation, in the order a film is usually made. The order is a recommendation, never a wall: any step opens at any time, and a draft runs on whatever exists. Each step shows its state for this film (done, current, none yet, or how many things wait on the director). The current step is the step of the film's next work, the same one with the same number in the film menu, on the world page and in the sentence above the strip; an open verdict is always the next work, so a take to judge puts the film at Pick while an earlier step is still open. When scenes stand at different steps the film is at the step of the first scene, in order, with work left, and an earlier step where another scene still has work carries no mark. The world's song sets no film's step: while it waits it is listed under the world's title and in each film's "Waiting on you".
 
 | Page | Shows | The director's writes |
 |---|---|---|
-| World | the films with their step, length and spend; the world's out-of-date list, flags, learnings and settings; its archives and what was kept before each removal | new film, film title, about, length, order, removal; world settings; an archive |
+| World | the films with their step, length and spend; the Spend section; the world's out-of-date list, flags, learnings and settings; its archives and what was kept before each removal | new film, film title, about, length, budget, order, removal; world settings; an archive |
 | Film (the strip) | one strip across the window in the film's own bars: scenes in order, each current job a stretch on its shots' range, each showing the furthest picture made for it. Above it one sentence: what waits on the director, what is running, or the next step; and planned length against the film's target. Below: this film's waiting items, or the selected stretch | verdicts; every Edit and Add below |
 | Idea | the film's idea, by version, and the world's song brief | new versions, verdicts |
 | Script | the film's script, by version, and the spoken lines scene by scene | new versions, verdicts, lines |
 | Storyboard | one scene: rungs, structure, shots, notes, history | scene and shot forms, boards, notes |
 | Assets | first, readiness by shot: what each shot needs, what exists, its state, the earliest missing thing. Then cast, places, look and locks, voices and sound, guides (pre-vis and blockout, each its own job), wanted pictures, the library, the inbox | uploads, tags, descriptions, voices; state (draft, tested, locked); a lock's exact words; a cast member or place in words, its picture later; a wanted picture and the file that fills it |
-| Shots | a job: its prompt, references, lock notices, package, what a run would send, spend against the cap, the run section | job form, references and roles, grade, caps, a run |
+| Shots | a job: its prompt, references, lock notices, package, what a run would send, what a take costs and how long such takes took, spend against the cap and the film's budget, the run section | job form, references and roles, grade, caps, a run |
 | Pick | the takes of the film's jobs: watch, the Gemini review, approve or reject | verdicts; on a rejection, what was wrong |
 | Cut | one scene's cut on a time axis with sound; the film's cut as an edit list; the film's finish gate | sounds, notes, a voice run, the finish gate |
 | Waiting on you | every open verdict of every world and film, by world: each row names the item (the link to its own page), its film, scene and step, opens its file, and says for a take whether Gemini has reviewed it | verdicts, in place, as on the item's own page |
@@ -73,6 +73,10 @@ Every item in the ledger has an Activity button beside Discuss: the world, a fil
 - **Files.** A revert changes the ledger, never a file. A version it takes away keeps its file, and its number is not used again, also when its job or scene is made again.
 - **Not in it:** a text file edited in place by a turn, and what the take log holds (caps, a test take's judgement). Changes made before 2026-12-22 are listed on the world without who made them, and cannot be reverted.
 
+## Spend
+
+The Spend section of the world page (`#/p/<world>/spend`): each film against its budget, its jobs with takes, dollars and cap, the costs that belong to no film's job, and the time spent by the runs the desk has timed (a stand-in's apart). It adds up what is on record, each once: the ledger's takes and costs, and two kinds of take the ledger does not hold, each on its own line. Those are a take only the take log has (a test) and a paid request that was sent and is not in the ledger yet. Both count against the film's budget where the job belongs to a film. A take with no price on record is counted as not priced, never as free; a charge written down nowhere is not in it. "Over" is told to the cent.
+
 ## Backup: archives, and what is kept before a removal
 
 Both are in `backups/<world>/` beside `projects/`, on the same disk and not in the repository. The Backup section of the world page lists them.
@@ -93,7 +97,7 @@ Both are in `backups/<world>/` beside `projects/`, on the same disk and not in t
 Four kinds, each started only by the director on the desk: a paid Seedance take, a local H3 render or chain, a Gemini review of a picture or video, spoken lines through ElevenLabs.
 
 1. **Before any click** the run section says what would be sent: the prompt version and whether it is the approved one, the route, every file with its size (or that nothing is uploaded), and what would be written.
-2. **Check** (free): the tool's dry run and a price or a cost that holds for a few minutes and only while the job's files stay as they were. The paid check uploads the job's reference files to the provider; its button says so.
+2. **Check** (free): the tool's dry run and a price or a cost that holds for a few minutes and only while the job's files stay as they were. The paid check uploads the job's reference files to the provider; its button says so. Cost and Time are shown before Start on every run, and a price already on file before the check.
 3. **Start**: a paid take asks for a second press on a dialog that names the price; a local render, a review and a voice run ask the director to type what the panel names (the job id, the megabytes, the character count). One run at a time per kind.
 4. **After**: the desk confirms the result is in the ledger and shows the outcome sentence.
 
@@ -101,6 +105,8 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 - A **draft** runs on whatever exists, with or without a guide clip, and shows the same facts as notices. It goes through the same check, price and cap as a final.
 - A job's **grade** is the director's in both directions. Marking a job final promotes only the draft takes made with what the final would send; the others stay drafts and are named.
 - No cap, a cap the take would pass, a failed lint: refused. Money rules are the same for drafts.
+- **Time** is what past runs took, never an estimate. Every run that ends with a result while the desk watches adds one line to its world's `takes/runs/times.jsonl`. A panel reads the lines of every world on this PC: runs of the same kind and size first, else the others with their size named, else "no run yet". A failed run and a run that ended while the desk was closed are not timed; a stand-in's times never speak for a real tool. Fetching a result, fetching the voices, saving and opening an archive are timed the same way. A conversation turn too: the line under the mode chips says what the last turns in that mode took, and that a turn uses the Claude plan. What belongs to no world is kept in `projects/.film_desk_turns/`.
+- **A film's budget** is what the director means to spend on it: its takes, those the ledger does not hold yet included, plus the costs that name its jobs. The panel and the last dialog say when a take goes over it. It warns; only a job's cap refuses. A conversation turn cannot set or clear it.
 - A run outlives the desk; a desk started while one is going shows it as running. A request sent and never fetched blocks a new take of that job until it is fetched: no new charge.
 - A provider's own reply text never reaches the page; the desk's log holds it.
 - The runners started by hand still do not check the cap: that ruling waits (`pipelines/film/references/craft/ownership.md`).
@@ -133,6 +139,7 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 - Runs: `scripts/film_production/desk/runs.py`, the only code that starts a tool with `--go`. Same rule.
 - Health: `scripts/film_production/desk/tool_health.py`. A new tool gets a row there; the paid routes' key names and addresses are copied from the runner and a test holds them together.
 - Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`, `waiting`); `forms.js` holds every form; `verdicts.js` the dialogs for a verdict, which every page that takes one opens; `activity.js` the Activity dialog; `backups.js` the Backup section and "Open an archive"; `runs.js` the run section; `claude.js` the conversation, `nextmessage.js` when the message held behind a turn may go. The page never decides whether a job can run or by which route: the server says. An item's buttons come in one order: Edit, Flag, Activity, Discuss.
+- Run times: `scripts/film_production/desk/run_times.py` keeps them and writes the sentence. The money of a world: `fp.spend_facts` and `fp.film_budget`.
 - What is removed: `scripts/film_production/backups.py` is the one store. `Ledger.save` asks it before a save that takes an entry out; a command that deletes files names them in `save(deletes=...)` and deletes them after it.
 - A new ledger field: the command in `fp.py`, the field operation in the server, the form, then the forms audit.
 - After a change: run the tests, then use the page that changed on the scratch desk.

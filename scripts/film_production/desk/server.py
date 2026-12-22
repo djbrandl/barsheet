@@ -21,10 +21,12 @@ GET  /api/waiting                   {worlds: [{name, title, films: [{id, title}]
                                     + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: every open verdict of every world, worlds by title; only those with one, or
                                     whose ledger cannot be read
 POST /api/projects                  {name, title, aspect?, fps?, length?}            -> fp init
-GET  /api/backups                   {folder, archives: [{file, world, title, saved, files, bytes, left_out, error}]}: every one
+GET  /api/backups                   {folder, archives: [{file, world, title, saved, files, bytes, left_out, error, time}]}: every one;
+                                    time: what opening one took before
 POST /api/backups/open              {file: one of those, name}                       -> fp open-archive (a new world)
 GET  /api/projects/<p>/backups      {folder, bytes, saving, archives: [this world's], removed: [{id, at, by, n, said, files,
-                                    bytes}], now}: ?measure=1: now {files, bytes}, what an archive would hold
+                                    bytes}], now}: ?measure=1: now {files, bytes, time}, what an archive would hold and what saving one
+                                    took before
 POST /api/projects/<p>/archive      {} -> {ok, lines}: fp archive; refused while a turn or a run of the world is going
 GET  /api/projects/<p>/edit-list?film=  {name, text, takes, sounds, length_s, gaps, left_out}: the film's cut as an edit
                                     list (edit_list.py), from what the Cut page shows; nothing is written
@@ -58,7 +60,11 @@ POST /api/projects/<p>/takes/judge  {job, take, win?, fail?, verdict?, passed?} 
 POST /api/projects/<p>/takes/cap    {job, usd}                                       -> takes.py log cap
 POST /api/projects/<p>/check        {job, seconds, res?, guide?, assets?, cap_usd?}  -> takes.py check
 GET  /api/price?seconds=&res=&guide=&runs=&route=    {usd_each, usd_total, rates_date}
-GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py)
+GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by film, job by job) + each job's cap_usd,
+                                    cap_over and runs: {real | stand_in: {kind: {n, seconds, took}}}, what the world's timed
+                                    runs took
+GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
+                                    fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, runner_check?} | local/start {quote, confirm} (202)   the local H3 render
 POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc} | review/start {quote} (202)   a Gemini review
 POST /api/projects/<p>/voice/prepare {scene, lines?} | voice/start {quote, confirm_chars} (202)   a voice run
@@ -95,7 +101,8 @@ POST /api/platform/rule             {id, ruling: accept|decline, words} -> learn
 GET  /api/projects/<p>/threads      {threads: [{key, kind, id, label, turns, last_at, last_role, proposal, learning}]}
                                     newest first
 GET  /api/projects/<p>/thread?key=  {key, kind, id, label, exists, turns (the last 200 after the last reset),
-                                    earlier (every turn before those), proposal, learning: {text}|null, contracts}
+                                    earlier (every turn before those), proposal, learning: {text}|null, contracts,
+                                    times: {mode: what the last turns in it took}}
 POST /api/projects/<p>/thread/reset {key}  "New conversation": the next turn starts a fresh session (409 mid-turn)
 POST /api/projects/<p>/thread/learning {key, action: keep|platform|drop} -> {ok, lines, learning: {text, action}}:
                                     the director's answer to a PROPOSED LEARNING (fp learn add --by claude
@@ -239,7 +246,7 @@ KEY_READ_DENY = ("pipelines/film/tools/*.txt",)
 KEY_NAME_GLOBS = tuple(f"**/{n}" for n in fp.KEY_NAMES)  # fp_mcp.check_path refuses the same names
 HOME_READ_DENY = ("~/.claude/.credentials.json", "~/.claude.json", "~/.gemini/**")
 TURN_START_FAILED = "The turn could not be started safely, so it did not start."
-TURN_MARKS = ".film_desk_turns"  # in the projects folder: one file per desk naming its live turn children
+TURN_MARKS = film_runs.DESK_FOLDER  # in the projects folder: one file per desk naming its live turn children
 LIVE_RUNNER = ROOT / "pipelines" / "film" / "tools" / "seedance_http.py"
 UPLOAD_TMP_MAX_AGE = 3600
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
@@ -415,6 +422,7 @@ class Turn:
 
     def __init__(self, item: Item, mode: str):
         self.item, self.mode = item, mode
+        self.began = time.monotonic()
         self.parts: list[str] = []
         self.size = 0
         self.session: str | None = None
@@ -1002,7 +1010,7 @@ def flatten(value, prefix: str, out: dict, skip=()) -> None:
 CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "take", "films": "film", "lines": "line",
                 "locks": "lock", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
                 "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
-                "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "refs": "references",
+                "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
                 "(order)": "order"}
 
 
@@ -1159,6 +1167,7 @@ STATE_ARGS = (Arg("state", "choice", required=True, choices=fp.ASSET_STATES), _t
               _text("note", "--note"))
 FILM_FIELDS = (_text("about", "--about"), _text("background", "--background", fp.BACKGROUND_MAX),
                Arg("length", "num", "--length", above=True, clear=True),
+               Arg("budget", "num", "--budget", hi=1e5, above=True, clear=True),
                Arg("order", "int", "--order", lo=-100000, hi=100000))
 LOCK_FIELDS = (Arg("owner", "name", "--owner"), _text("title", "--title", 200))
 FILM_ARG = Arg("fid", "id", required=True)
@@ -1256,6 +1265,7 @@ def _locked(kind: str, key: str):
 DIRECTOR_OPS = {
     "job.grade": lambda v, d: True,  # either direction: a draft runs on the paid route and loses the final's waiver
     "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
+    **{op: lambda v, d: v.get("budget") is not None for op in ("film.add", "film.set")},  # money, like a job's cap
     "gate.finish": lambda v, d: True,  # every gate write is the director's (fp's panel refusal says the same)
     "change.revert": lambda v, d: True,  # it can put back a verdict, a lock or a grade
     "learn.set": lambda v, d: v.get("state") is not None,
@@ -1792,7 +1802,6 @@ class App:
     def summary(self, name: str) -> dict:
         L, base = self.load(name)
         data = L.data
-        t_usd, c_usd, _ = fp.spend(data)
         waiting = (sum(1 for _ in fp.project_open(L))
                    + sum(1 for sc in fp.scenes_in_order(data) for _ in fp.open_items(L, sc)))
         counts = {"total": 0, "pending": 0, "approved": 0, "rejected": 0}
@@ -1805,7 +1814,7 @@ class App:
         return {"name": name, "title": data.get("title"), "updated": data.get("updated"),
                 "format_line": fp.format_line(data), "scenes": len(data["scenes"]),
                 "next": parse_next(fp.next_step(L), waiting > 0, L.data), "waiting": waiting,
-                "spend_usd": round(t_usd + c_usd, 2), "takes": counts, "thumb": self.thumb(L, name, base)}
+                "spend_usd": fp.world_spend(L)["total"], "takes": counts, "thumb": self.thumb(L, name, base)}
 
     def thumb(self, L: fp.Ledger, name: str, base: Path) -> str | None:
         """The first image (by name) in the newest approved stills version of the first scene that has one."""
@@ -1943,7 +1952,7 @@ class App:
         L, base = self.load(name)
         data = L.data
         film = self.film_of(L, name, fid)
-        t_usd, c_usd, unpriced = fp.spend(data)
+        spent = fp.world_spend(L)
         waiting = self.waiting_view(L, name, base, film)
         scenes = []
         for sc in self.scenes_of(L, film):
@@ -1967,7 +1976,8 @@ class App:
         return {"name": name, "title": data.get("title"), "updated": data.get("updated"), "rev": self.rev(name),
                 "format": data.get("format"), "format_line": fp.format_line(data), "route": data.get("route"),
                 "background": fp.background_of(data),
-                "spend": {"takes_usd": round(t_usd, 2), "costs_usd": round(c_usd, 2), "unpriced": unpriced},
+                "spend": {"takes_usd": spent["takes"], "costs_usd": spent["costs"], "outside_usd": spent["outside"],
+                          "total_usd": spent["total"], "unpriced": spent["unpriced"]},
                 # a film's next line leaves out the world's song (its waiting row names no film)
                 "next": parse_next(fp.next_step(L, film), any(w["film"] for w in waiting) if film else bool(waiting),
                                    L.data),
@@ -2523,6 +2533,16 @@ class App:
                 "tests": [self.log_view(e) for e in merged if e.get("job") not in ledger_jobs],
                 "totals": {"takes": total_takes, "usd": round(total_usd, 2)}}
 
+    def spend_view(self, name: str) -> dict:
+        """The world's spend page: fp.spend_facts, each job's cap from the take log, the time its runs took."""
+        L, base = self.load(name)
+        out, raw = fp.spend_facts(L), self.read_log(base)
+        for jb in (*(jb for f in out["films"] for jb in f["jobs"]), *out["loose"]):
+            cap = takes.cap_record(raw, jb["id"])
+            jb["cap_usd"] = float(cap["usd"]) if cap else None
+            jb["cap_over"] = fp.over_by(jb["usd"] + jb["logged_usd"], jb["cap_usd"])  # the takes the cap check counts
+        return {**out, "runs": film_runs.run_times.totals(base)}
+
     def price(self, q: dict) -> dict:
         def one(key: str, default: str) -> str:
             return (q.get(key) or [default])[0]
@@ -2620,7 +2640,14 @@ class App:
     # ---- backups: a world as one archive, and what was kept before each removal
     def all_backups(self) -> dict:
         place = fp.backups.place(self.root)
-        return {"folder": place.name, "archives": fp.backups.archives(place)}
+        return {"folder": place.name, "archives": self.with_time(fp.backups.archives(place))}
+
+    def with_time(self, archives: list[dict]) -> list[dict]:
+        """Each archive with `time`: what opening one took before."""
+        return [{**a, "time": self.paid.time_said("open", film_runs.size_text(a["bytes"]), "desk")} for a in archives]
+
+    def timed(self, kind: str, world: Path, bytes_: int, seconds: float) -> None:
+        film_runs.run_times.add(world, kind, "desk", uuid.uuid4().hex, film_runs.size_text(bytes_), seconds)
 
     def world_backups(self, name: str, measure: bool) -> dict:
         """`measure` walks the world's whole folder: the page asks for it once, when it is opened."""
@@ -2629,9 +2656,11 @@ class App:
         with self.guard:
             saving = name in self.archiving
         archives, removed = fp.backups.archives(place, name), fp.backups.kept(world)
-        return {"folder": f"{place.name}/{name}", "saving": saving, "archives": archives, "removed": removed,
-                "bytes": sum(x["bytes"] for x in (*archives, *removed)),
-                "now": fp.backups.measure(world, fp.reads_as_key) if measure else None}
+        now = fp.backups.measure(world, fp.reads_as_key) if measure else None
+        if now:
+            now["time"] = self.paid.time_said("archive", film_runs.size_text(now["bytes"]), "desk")
+        return {"folder": f"{place.name}/{name}", "saving": saving, "archives": self.with_time(archives),
+                "removed": removed, "bytes": sum(x["bytes"] for x in (*archives, *removed)), "now": now}
 
     def archive(self, name: str, body: dict) -> dict:
         """Save the world as one archive. No project lock: a long copy must not hold up the world's other saves."""
@@ -2644,7 +2673,9 @@ class App:
             self.archiving.add(name)
         try:
             self.paid.busy(name)  # a run that ended while no desk looked is finished first
+            size, began = fp.backups.measure(world, fp.reads_as_key)["bytes"], time.monotonic()
             out, err = self.run_checked(name, "fp.py", ["archive", str(world)])
+            self.timed("archive", world, size, time.monotonic() - began)
         finally:
             with self.guard:
                 self.archiving.discard(name)
@@ -2657,9 +2688,12 @@ class App:
             raise bad("name must be 1 to 80 letters, digits, _ . or - and start with a letter or digit")
         name = clean_filename(name)
         place = fp.backups.place(self.root)
-        if not isinstance(file, str) or file not in {a["file"] for a in fp.backups.archives(place)}:
+        size = next((a["bytes"] for a in fp.backups.archives(place) if a["file"] == file), None)
+        if not isinstance(file, str) or size is None:
             raise HttpError(404, "There is no such archive.")
+        began = time.monotonic()
         out, err = self.run_checked(name, "fp.py", ["open-archive", str(self.root / name), str(place / file)])
+        self.timed("open", self.root / name, size, time.monotonic() - began)
         return {"ok": True, "name": name, "lines": self.tool_lines(name, out, err)}
 
     def takes_off_the_cut(self, name: str, base: Path, sc: dict, placed: list[dict]) -> list[str]:
@@ -3130,7 +3164,7 @@ class App:
             film = next((f for f in data.get("films") or [] if f.get("id") == fid), None)
             if film is not None and (not sep or k in fp.FILM_KINDS):
                 if not sep:
-                    flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s")}, "", out)
+                    flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s", "budget_usd")}, "", out)
                     flatten({x: (film.get("finish") or {}).get(x) for x in ("state", "evidence")}, "finish", out)
                     out["background"] = background_value(film)
                 for x in ([k] if sep else fp.FILM_KINDS):
@@ -3179,7 +3213,7 @@ class App:
             flatten({k: data.get(k) for k in ("title", "format", "route")}, "", out)
             out["background"] = background_value(data)
             for f in data.get("films") or []:
-                flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s")}, f"film {f['id']}", out)
+                flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd")}, f"film {f['id']}", out)
                 out[f"film {f['id']}.background"] = background_value(f)
             for k in data.get("locks") or []:
                 flatten({x: k.get(x) for x in ("kind", "owner", "title", "text", "state")}, f"lock {k.get('id')}", out)
@@ -4702,8 +4736,14 @@ class App:
         return {"key": item.key, "kind": item.kind, "id": item.id, "label": item.label, "exists": exists,
                 "turns": [turn_view(t) for t in st.turns], "earlier": st.earlier, "proposal": st.proposal,
                 "learning": {"text": st.learning} if st.learning else None, "contracts": item.contracts,
+                "times": self.turn_times(),
                 "ready": self.ready_of(name, st.last_turn.get("text"))
                 if st.last_turn and st.last_turn.get("role") == "claude" and st.last_turn.get("ended") == "done" else []}
+
+    def turn_times(self) -> dict:
+        """What the last turns in each mode took, in every world's conversations: {mode: words}."""
+        rows, wired = self.paid.times(), tool_health.claude_wired(self.claude_cmd)
+        return {m: film_runs.run_times.last_said(rows, "turn", wired, m, "turn") for m in MODES if m != "decline"}
 
     def thread_reset(self, name: str, body: dict) -> dict:
         item = self.thread_item(name, body.get("key"))
@@ -4759,6 +4799,10 @@ class App:
         ended = turn.ended
         if ended is None:
             ended = ("stopped" if run.stopped or turn.gone else "timeout" if run.timed_out else "error")
+        if ended == "done":  # before the line: a page that reads the turn reads its time
+            film_runs.run_times.add(self.root / (TURN_MARKS if name == PLATFORM else name), "turn",
+                                    tool_health.claude_wired(self.claude_cmd), uuid.uuid4().hex, turn.mode,
+                                    time.monotonic() - turn.began, turn.item.key)
         self.record_turn(name, turn, ended)
 
     def record_turn(self, name: str, turn: Turn, ended: str) -> None:
@@ -5127,6 +5171,7 @@ def make_handler(app: App):
                      "assets": lambda: app.assets(name, film),
                      "job": lambda: app.job_view(name, (q.get("id") or [""])[0]),
                      "affected": lambda: app.affected_view(name, film),
+                     "spend": lambda: app.spend_view(name),
                      "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
                      "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
                      "activity": lambda: app.activity(name, (q.get("item") or [""])[0], (q.get("before") or [None])[0]),

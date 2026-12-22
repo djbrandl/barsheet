@@ -175,8 +175,8 @@ def test_quote_fields(desk):
     q = ready(desk.mgr)
     assert set(q) == {"id", "job", "usd", "usd_source", "take", "seconds", "res", "expires_s", "first_take",
                       "check_lines", "dry_lines", "route", "prompt", "files", "bytes", "size", "uploads", "sends",
-                      "gate_line", "notices", "lock_notices"}
-    assert q["lock_notices"] == []
+                      "gate_line", "notices", "lock_notices", "budget", "time"}
+    assert q["time"] == "no run yet" and q["lock_notices"] == []
     assert (q["route"], q["prompt"], q["files"], q["bytes"]) == ("fal-seedance", {"v": "v1", "approved": True}, 1, 200)
     assert q["uploads"] == [{"kind": "video", "path": "jobs/j_a/clip.mp4", "bytes": 200, "size": "200 bytes",
                              "exists": True}]
@@ -433,6 +433,10 @@ def test_a_failed_run_is_not_retried_and_resume_fetches_it(desk, monkeypatch):
     kept = runs.kept_path(desk.alpha, "j_a", 1)
     assert json.loads(kept.read_text(encoding="utf-8"))["request_id"] == rid  # what the director typed, kept
 
+    assert desk.mgr.status("alpha")["fetch_time"] == "no run yet"
+    b = desk.mgr.check_facts("alpha", "j_a")["budget"]
+    assert (b["spent"], b["unpriced"]) == (1.32, 0)  # it was sent: the money is out, fetched or not
+
     monkeypatch.setenv("FAKE_RUNNER_MODE", "ok")
     refused(409, desk.mgr.resume, "alpha", "j_a", "fake-ffffffffffff")  # not one of this job's requests
     r = desk.mgr.resume("alpha", "j_a", rid)
@@ -441,7 +445,11 @@ def test_a_failed_run_is_not_retried_and_resume_fetches_it(desk, monkeypatch):
     assert (run["state"], run["take"], run["usd"], run["logged"]) == ("done", 1, 1.32, True)
     (t,) = job_takes(desk.alpha)
     assert t["request_id"] == rid and t["path"] == "jobs/j_a/take_1.mp4"
-    assert desk.mgr.status("alpha")["unfinished"] == []
+    st = desk.mgr.status("alpha")
+    assert st["unfinished"] == [] and "fetch_time" not in st
+    assert [r["kind"] for r in times(desk.alpha)] == ["check", "fetch"]  # and the next fetch says what this one took
+    assert desk.mgr.time_said("fetch", runs.FETCHED).startswith("the last run like this took ")
+    assert desk.mgr.check_facts("alpha", "j_a")["budget"]["spent"] == 1.32  # once
     (e,) = log_entries(desk.alpha)  # the fetched take is logged with what was typed for it
     assert (e["take"], e["label"], e["changed"], e["usd"], e["route"]) == (1, "test", "first take", 1.32, "fal")
     assert not kept.exists()
@@ -1317,11 +1325,11 @@ def test_a_voice_run_found_after_a_restart_is_finished_from_its_log(vw):
 
 
 def test_voices_refresh_and_the_voices_file(vw, monkeypatch):
-    assert vw.mgr.voices() == {"voices": [], "left": None, "fetched": None}
+    assert vw.mgr.voices() == {"voices": [], "left": None, "fetched": None, "time": "no run yet"}
     assert vw.mgr.voices_refresh() == {"ok": True, "voices": 2, "left": 98800}
     v = vw.mgr.voices()
     assert v["voices"] == [{"id": "VOICEaaa111", "name": "Ava"}, {"id": "VOICEbbb222", "name": "Bram Deep"}]
-    assert v["left"] == 98800 and isinstance(v["fetched"], str)
+    assert v["left"] == 98800 and isinstance(v["fetched"], str) and v["time"].startswith("the last run like this took ")
     assert vw.mgr.voice_prepare("proj", "s01")["left"].startswith("98800 of 100000")
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
     refused(403, vw.mgr.voices_refresh)
@@ -1468,7 +1476,8 @@ def edit_job(p: Path, jid: str, **fields) -> None:
 def test_check_facts_say_what_the_paid_check_uploads_without_running_it(desk):
     f = desk.mgr.check_facts("alpha", "j_a")
     assert set(f) == {"job", "route", "grade", "uploads", "upload_count", "upload_bytes", "upload_size", "sends",
-                      "gate", "notices", "lock_notices"}
+                      "gate", "notices", "lock_notices", "usd", "usd_source", "budget", "time", "check_time"}
+    assert (f["usd"], f["usd_source"], f["time"], f["check_time"]) == (1.32, "job", "no run yet", "no run yet")
     assert (f["job"], f["route"], f["upload_count"], f["upload_bytes"]) == ("j_a", "fal-seedance", 1, 200)
     assert (f["grade"], f["lock_notices"]) == ("final", [])
     assert f["uploads"] == [{"kind": "video", "path": "jobs/j_a/clip.mp4", "bytes": 200, "size": "200 bytes",
@@ -1662,3 +1671,89 @@ def test_how_a_job_runs_is_read_with_the_prepares_own_checks(desk):
     e = refused(409, desk.mgr.local_prepare, "alpha", "j_h3b")
     assert view("j_h3b")["why_not"] == e.message
     assert desk.calls("") == []                                            # nothing ran
+
+
+# --------------------------------------------------------------------------- how long runs took, and the film's budget
+def times(p: Path) -> list[dict]:
+    f = p / "takes" / "runs" / runs.run_times.FILE
+    return [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
+
+
+def test_a_take_that_arrived_says_how_long_the_next_like_it_may_take(desk):
+    q = ready(desk.mgr)
+    assert q["time"] == "no run yet"
+    assert [r["kind"] for r in times(desk.alpha)] == ["check"]  # the check that uploads is timed too
+    desk.mgr.start("alpha", q["id"], 1.32, "test", None)
+    wait_done(desk.mgr)
+    row = times(desk.alpha)[-1]
+    assert (row["kind"], row["runner"], row["item"], row["size"]) == (
+        "paid", "test", "j_a", "5 s at 480p, 5 s of guide clip, fal-seedance")
+    assert 0 <= row["seconds"] < 30
+    f = desk.mgr.check_facts("alpha", "j_a")
+    assert f["time"].startswith("the last run like this took ") and f["check_time"].startswith("the last run like this took ")
+    build(desk.projects, "beta")  # one PC runs every world: its first take reads the same line
+    assert desk.mgr.check_facts("beta", "j_a")["time"] == f["time"]
+    job_json(desk.alpha / "jobs/j_a", resolution="720p")
+    assert desk.mgr.check_facts("alpha", "j_a")["time"].startswith("no run yet like this; the one other (5 s at 480p")
+
+
+def test_a_run_without_its_result_or_its_end_leaves_no_time(desk, monkeypatch):
+    marker(desk.alpha)  # a runner that died while no desk looked: when it ended is not known
+    touch(desk.alpha / "jobs/j_a/take_1.json", json.dumps({"prediction_id": "req-zzzzzz"}))
+    touch(desk.alpha / "jobs/j_a/take_1.mp4", b"video")
+    assert desk.mgr.status("alpha")["run"]["state"] == "done" and times(desk.alpha) == []
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "fail")
+    q = ready(desk.mgr)
+    desk.mgr.start("alpha", q["id"], 1.32, "test", "again")
+    assert wait_done(desk.mgr)["state"] == "failed"
+    assert [r["kind"] for r in times(desk.alpha)] == ["check"]
+
+
+def test_a_local_render_says_what_the_last_one_took(lw):
+    q = lw.mgr.local_prepare("alpha", "j1")
+    assert q["time"] == "no run yet"
+    lw.mgr.local_start("alpha", q["quote"], "j1")
+    assert tool_done(lw.mgr, "alpha", "local")["state"] == "done"
+    (row,) = times(lw.alpha)
+    assert (row["kind"], row["item"]) == ("local", "j1") and "i2v" in row["size"] and "steps" in row["size"]
+    assert lw.mgr.local_prepare("alpha", "j1")["time"].startswith("the last run like this took ")
+    assert lw.mgr.local_prepare("alpha", "c1")["time"].startswith("no run yet like this; the one other (")
+
+
+def test_a_review_says_what_the_last_one_took(rw):
+    q = rw.mgr.review_prepare("proj", "take:j_a/1")
+    assert q["time"] == "no run yet"
+    rw.mgr.review_start("proj", q["quote"])
+    assert tool_done(rw.mgr, "proj", "review")["state"] == "done"
+    assert times(rw.p)[-1]["size"] == q["total_size"]
+    assert rw.mgr.review_prepare("proj", "take:j_a/1")["time"].startswith("the last run like this took ")
+
+
+def test_a_voice_run_says_what_the_last_one_took(vw):
+    q = vw.mgr.voice_prepare("proj", "s01")
+    assert q["time"] == "no run yet"
+    vw.mgr.voice_start("proj", q["quote"], 52)
+    assert tool_done(vw.mgr, "proj", "voice")["state"] == "done"
+    assert times(vw.p)[-1]["size"] == "52 characters"
+
+
+def test_a_quote_carries_the_films_budget_and_going_over_it_refuses_nothing(desk):
+    b = ready(desk.mgr)["budget"]
+    assert (b["film"], b["usd"], b["spent"], b["after"], b["over"]) == ("f01", None, 0, 1.32, None)
+    assert fp.main(["film", str(desk.alpha), "set", "f01", "--budget", "1"]) in (0, None)
+    assert desk.mgr.check_facts("alpha", "j_a")["budget"]["over"] == 0.32
+    q = ready(desk.mgr)
+    assert q["budget"] == {"film": "f01", "title": "Alpha", "usd": 1, "spent": 0, "after": 1.32, "over": 0.32, "unpriced": 0}
+    assert desk.mgr.start("alpha", q["id"], 1.32, "test", None)["ok"]  # the job's cap is what refuses a take
+    wait_done(desk.mgr)
+
+
+@pytest.mark.parametrize("usd", [0, -1.32, 0.001, 2e6])
+def test_a_price_in_the_job_file_that_cannot_be_one_reads_as_no_price(desk, monkeypatch, usd):
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "nobill")  # the runner gives no figure: the job file's is asked
+    p = desk.alpha / "jobs/j_a/job.json"
+    p.write_text(json.dumps({**json.loads(p.read_text(encoding="utf-8")), "price": {"usd": usd}}), encoding="utf-8")
+    f = desk.mgr.check_facts("alpha", "j_a")
+    assert (f["usd"], f["usd_source"], f["budget"]["after"]) == (None, None, 0)
+    r = desk.mgr.prepare("alpha", "j_a")
+    assert (r["ok"], r["stage"]) == (False, "price")

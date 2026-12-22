@@ -21,6 +21,9 @@ export function stepHref(world, film, step, item) {
   return h;
 }
 
+/** The world's spend: the Spend section of its page. */
+export const spendHref = (world) => `${stepHref(world)}/spend`;
+
 export function filmQuery(film) {
   return film ? `?film=${encodeURIComponent(film)}` : "";
 }

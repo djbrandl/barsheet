@@ -1,6 +1,6 @@
 // barsheet desk: one run panel for the three tool runs the director starts from the page: a local H3 render (a job), a
 // Gemini review (an item, with the "review" or "arc" brief) and a voice run (a scene's lines). Two steps, as the server
-// gives them: Prepare shows exactly what would run, and its cost unit (GPU minutes, megabytes sent, characters);
+// gives them: Prepare shows exactly what would run, its cost (megabytes sent, characters) and what past runs took;
 // Start sits behind the confirm its route asks for. Then the running state from GET run, the end sentence, the tool's
 // last line and a link to the result. A refusal is shown as the server's sentence. Nothing starts by itself.
 
@@ -94,6 +94,18 @@ export function sendsRows(sends, { notices = [], plain = false } = {}) {
 export const quoteFacts = (rows) => h("dl", { class: "kv rn-facts" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
 export { listOr };
 
+/** The Time row, the same on every press that runs long: what past runs like it took, or that there is none. */
+export const timeRow = (said, label = "Time") => (said ? [label, said] : null);
+
+/** The film's budget with a take's price added, as a row; the budget informs, the job's cap is what refuses. */
+export function budgetRow(b) {
+  if (!b) return null;
+  if (b.usd === null) return ["Film's budget", `none set; ${fmt.money(b.spent)} spent on ${b.title || b.film} so far`];
+  const words = `${fmt.money(b.after)} of ${fmt.money(b.usd)} with this take (${fmt.money(b.spent)} spent so far${b.unpriced ? `, ${b.unpriced} not priced` : ""})`;
+  return ["Film's budget", b.over ? [words, h("div", { class: "red" }, budgetOver(b))] : words];
+}
+export const budgetOver = (b) => `This take goes ${fmt.money(b.over)} over the budget of ${b.title || b.film}.`;
+
 function quoteView(kind, q) {
   const facts = quoteFacts;
   const writes = typeof q.writes === "string" ? q.writes : many(q.writes).join("; ");
@@ -105,12 +117,13 @@ function quoteView(kind, q) {
   // the tool's whole sentence about what it writes stays with its own lines, folded
   const detail = q.writes_detail ? [`writes: ${q.writes_detail}`] : [];
   if (kind === "local") {
-    const minutes = typeof q.minutes === "number" ? `about ${q.minutes} GPU minutes on this PC` : "GPU time on this PC (the dry run gives no minutes for a single take)";
     return [
       facts([
         ["What will run", `the local H3 render of job ${q.job || ""}${q.mode ? `, ${q.mode}` : ""}${q.grade ? `, graded ${q.grade}` : ""}`],
         ["On", `this PC's ComfyUI${q.target ? ` (target ${q.target})` : ""}`],
-        ["Cost", minutes],
+        ["Cost", "no charge: it runs on this PC's GPU"],
+        timeRow(q.time),
+        q.minutes ? ["The runner's own figure", String(q.minutes).replace(/^GPU budget:\s*/, "")] : null,
         ...tail,
       ]),
       toolLines([...detail, ...arr(q.lines).map(String)]),
@@ -122,7 +135,8 @@ function quoteView(kind, q) {
       facts([
         ["What will run", `a Gemini ${q.brief_kind || q.brief || "review"} of ${q.key || ""}`],
         ["On", files.length ? "Gemini (Google): the files below are uploaded" : "Gemini (Google)"],
-        ["Cost", files.length ? `${q.total_size} uploaded to Google, ${files.length} ${files.length === 1 ? "file" : "files"}` : "Nothing is uploaded: this review sends no files"],
+        ["Cost", `no charge: it uses the plan's allowance. ${files.length ? `${q.total_size} uploaded to Google, ${files.length} ${files.length === 1 ? "file" : "files"}` : "Nothing is uploaded: this review sends no files"}`],
+        timeRow(q.time),
         ["What it writes", writes || "a report registered on the item"],
         files.length ? ["Files sent", listOr(files.map((f) => `${f.name}: ${f.size}${f.proxy ? ", as a proxy" : ""}`), "")] : null,
         ...(q.sends ? [["The job's sends", h("div", { class: "small muted" }, "for reference; a review only uploads the files above")], ...sendsRows(q.sends, { plain: true })] : []),
@@ -136,7 +150,8 @@ function quoteView(kind, q) {
     facts([
       ["What will run", lines.length ? `${lines.length} ${lines.length === 1 ? "line" : "lines"} of scene ${q.scene || ""} spoken` : `no line of scene ${q.scene || ""} is spoken`],
       ["On", `ElevenLabs${q.model ? `, model ${q.model}` : ""}`],
-      ["Cost", q.chars ? `${q.chars} characters${typeof q.left === "number" ? `; ${q.left} left on the account` : ""}` : `Nothing is sent: no characters to speak${typeof q.left === "number" ? `; ${q.left} left on the account` : ""}`],
+      ["Cost", `${q.chars ? `${q.chars} characters of the account's allowance` : "Nothing is sent: no characters to speak"}${q.left ? `; left on it: ${String(q.left).replace(/\s*\([^()]*\)$/, "")}` : ""}`],
+      timeRow(q.time),
       ...tail,
       lines.length ? ["Lines", listOr(lines.map((ln) => [
         h("span", { class: "mono" }, ln.id), ` ${ln.who}: ${ln.voice_name || "no voice"}, ${ln.chars} characters`,
@@ -207,7 +222,7 @@ export function runPanel(ctx, it) {
       const prep = button(S.phase === "idle" ? "Prepare" : "Prepare again", { kind: "primary small", onClick: () => prepare() });
       prep.dataset.rn = "prepare";
       add(body,
-        S.phase === "idle" ? h("p", { class: "small muted" }, "Prepare shows exactly what would run and what it costs. Nothing starts until you press Start and confirm.") : null,
+        S.phase === "idle" ? h("p", { class: "small muted" }, "Prepare shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press Start and confirm.") : null,
         h("div", { class: "row" }, prep));
       if (S.error) refusal(body, S.error);
     }
@@ -279,7 +294,7 @@ export function runPanel(ctx, it) {
     if (it.kind !== "review" && S.typed.trim() !== want) return;
     if (it.kind === "review") {
       const files = arr(S.quote.files);
-      const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a review of ${S.quote.key}?`, confirmLabel: "Send for review" });
+      const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a review of ${S.quote.key}? Time: ${S.quote.time}.`, confirmLabel: "Send for review" });
       if (yes !== true) return;
     }
     S.phase = "starting";

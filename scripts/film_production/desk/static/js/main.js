@@ -10,10 +10,10 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, setThreadLookup, paintDiscussButtons } from "./ui.js";
 import { setRamifyStarter } from "./form.js";
-import { STEPS, STEP_LABELS, stepHref } from "./nav.js";
+import { STEPS, STEP_LABELS, stepHref, spendHref } from "./nav.js";
 import board, { newProject } from "./views/board.js";
 import film from "./views/film.js";
-import world, { openFilmAdd } from "./views/world.js";
+import world, { openFilmAdd, spentWords, overBudget, showSpend } from "./views/world.js";
 import platform from "./views/platform.js";
 import health from "./views/health.js";
 import waiting from "./views/waiting.js";
@@ -86,7 +86,7 @@ function parseHash() {
   if (parts[0] === "health") return { project: null, film: null, tab: "health", params: [] };
   if (parts[0] !== "p" || !parts[1]) return { project: null, film: null, tab: "board", params: [] };
   const project = parts[1];
-  if (parts.length === 2) return { project, film: null, tab: "world", params: [] };
+  if (parts.length === 2 || (parts.length === 3 && parts[2] === "spend")) return { project, film: null, tab: "world", params: parts.slice(2) };
   if (parts[2] !== "f") return { project, legacy: { tab: parts[2], params: parts.slice(3) } };
   if (!parts[3]) return { project, legacy: { tab: "enter", params: [] } };
   const step = parts[4] || "";
@@ -429,6 +429,7 @@ async function poll() {
       // a run started or ended without a ledger write: the strip's lamps read the run again
       state.runChanged = true;
       if (state.data && rev === state.data.rev) {
+        await refreshProject(); // a request that was sent is money spent, before any ledger write
         renderHead(true);
         await updateView();
       }
@@ -623,7 +624,9 @@ function renderTop() {
   clear(els.top);
   const d = state.project ? state.data : null;
   const ff = filmFacts();
-  const spent = ff && ff.spend ? ff.spend.total : d && d.spend ? d.spend.takes_usd + d.spend.costs_usd : 0;
+  const spent = ff ? spentWords(ff) : fmt.money(d && d.spend ? d.spend.total_usd : 0);
+  const budget = ff && ff.budget_usd; // with one, the figure says it all and the words are on hover
+  const spentOn = ff ? "spent on this film" : "spent in this world";
   const unpriced = ff && ff.spend ? ff.spend.unpriced : d && d.spend ? d.spend.unpriced : 0;
   const space = state.project || state.tab === "platform";
   const open = narrow.matches ? document.body.classList.contains("sheet-open") : !document.body.classList.contains("dock-closed");
@@ -641,8 +644,9 @@ function renderTop() {
     h("div", { class: "top-right" },
       panel ? panel.away : null,
       d && state.run ? h("a", { class: "top-running", href: stepHref(d.name, state.film, state.film ? "shots" : "") }, "a take is rendering") : null,
-      d ? h("span", { class: "top-spend", title: unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced` : "" },
-        h("b", {}, fmt.money(spent)), ff ? " spent on this film" : " spent in this world") : null,
+      d ? h("a", { class: "top-spend", href: spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced. ` : ""}Open the world's spend`,
+        attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}` } : {}, on: { click: showSpend } }, // no address changes when it is open already
+        h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,
       toolLines(),
       waitingLink(),
       h("a", { class: "top-platform", href: "#/health", title: "What each tool is wired to, what answers, what a key is missing for", attrs: state.tab === "health" ? { "aria-current": "page" } : {} }, "Health"),

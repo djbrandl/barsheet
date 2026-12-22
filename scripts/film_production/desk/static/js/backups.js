@@ -20,7 +20,7 @@ export function backupBody(ctx) {
   const el = h("div", {}, h("div", { class: "muted small" }, spinner(), " Reading the backups..."));
   let all = false;
   let seq = 0;
-  let now = null; // what an archive would hold: the server walks the whole folder for it, so it is asked once
+  let now = null; // what an archive would hold: the server walks the whole folder for it, so it is asked once, and again after a save
 
   async function reload() {
     const n = ++seq;
@@ -45,7 +45,8 @@ export function backupBody(ctx) {
       h("p", { class: "small muted wd-note" }, `One file with this world's folder in it${now ? `: ${files(now.files)}, ${fmt.bytes(now.bytes)} when this page was opened` : ""}. It is kept in the platform's folder, under ${d.folder}, which holds ${d.bytes ? fmt.bytes(d.bytes) : "nothing"} now. For a second disk, copy it from there.`),
       h("div", { class: "row wrap" },
         button(busy ? "Saving the archive..." : "Save an archive", { kind: "small primary", disabled: busy, onClick: () => run(d) }),
-        busy ? h("span", { class: "small muted" }, spinner(), " A large world takes minutes. You can go on working; a run or a conversation in this world waits.") : null),
+        busy ? h("span", { class: "small muted" }, spinner(), " You can go on working; a run or a conversation in this world waits.") : null),
+      busy || !now ? null : h("p", { class: "small muted wd-note" }, `Time to save one: ${now.time}.`),
       h("div", { class: "fm-out", attrs: { role: "status" } }, busy ? null : said.get(project)),
       arr(d.archives).map((a) => archiveRow(ctx, a)),
       h("h3", { class: "wd-sub" }, "Kept before a removal"),
@@ -62,6 +63,7 @@ export function backupBody(ctx) {
     paint(d);
     try {
       await api.archive(project);
+      now = null; // its time to save, and the folder it measured, are asked again
       toast("The archive is saved.", "ok");
     } catch (e) {
       said.set(project, refusalView(e));
@@ -135,11 +137,12 @@ export async function openArchive(ctx, chosen = null) {
   };
   const pick = h("select", { class: "select" }, good.map((a, i) => h("option", { value: String(i) }, `${a.title || a.world}, saved ${fmt.datetime(a.saved)}, ${fmt.bytes(a.bytes)}`)));
   const name = h("input", { class: "input", type: "text", autocomplete: "off", attrs: { spellcheck: "false" }, value: free(good[0].world) });
-  const missing = h("div", {}, leftOut(good[0].left_out));
+  const time = (a) => h("p", { class: "small muted" }, `Time to open it: ${a.time}.`);
+  const missing = h("div", {}, time(good[0]), leftOut(good[0].left_out));
   pick.addEventListener("change", () => {
     const a = good[Number(pick.value)];
     name.value = free(a.world);
-    add(clear(missing), leftOut(a.left_out));
+    add(clear(missing), time(a), leftOut(a.left_out));
   });
   const out = h("div", {});
   let busy = false;
@@ -151,7 +154,7 @@ export async function openArchive(ctx, chosen = null) {
       return void name.focus();
     }
     busy = true;
-    add(clear(out), h("div", { class: "small muted" }, spinner(), " Opening. A large world takes minutes."));
+    add(clear(out), h("div", { class: "small muted" }, spinner(), " Opening..."));
     try {
       await api.openBackup({ file: good[Number(pick.value)].file, name: nm });
     } catch (e) {

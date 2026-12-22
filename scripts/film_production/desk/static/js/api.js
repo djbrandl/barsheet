@@ -102,6 +102,8 @@ export const api = {
 
   // The paid take. Only runStart spends, and only from the director's confirmed button.
   run: (p) => request("GET", pUrl(p, "/run")),
+  /** The world's money: {total, takes, costs, unpriced, films: [{id, title, budget_usd, spend, jobs}], loose, other, runs}. */
+  spend: (p) => request("GET", pUrl(p, "/spend")),
   runPrepare: (p, body) => request("POST", pUrl(p, "/run/prepare"), body),
   /** What a paid take of a job would send, read offline: {job, route, uploads, upload_count, upload_bytes, sends, gate, notices}. */
   checkFacts: (p, job) => request("GET", pUrl(p, "/takes/check-facts?" + query({ job }))),
@@ -240,7 +242,7 @@ export const api = {
   reviewStart: (p, body) => request("POST", pUrl(p, "/review/start"), body),
   voicePrepare: (p, body) => request("POST", pUrl(p, "/voice/prepare"), body),
   voiceStart: (p, body) => request("POST", pUrl(p, "/voice/start"), body),
-  /** {voices: [{id, name}], left, fetched}. */
+  /** {voices: [{id, name}], left, fetched, time: what past fetches took}. */
   voices: () => request("GET", "/api/voices"),
   /** Contacts ElevenLabs with the owner's key: {ok, voices: n, left}. */
   voicesRefresh: () => request("POST", "/api/voices/refresh", {}),

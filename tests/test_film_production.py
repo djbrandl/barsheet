@@ -2541,6 +2541,7 @@ def test_affected_dates_notes_runtime_and_target(capsys, proj):
     (["job", "{p}", "s01", "add", "j2", "--duration", "3", "--grade", "final"], "making job j2 final"),
     (["learn", "{p}", "set", "L001", "--state", "kept"], "marking learning L001 kept"),
     (["flag", "{p}", "set", "F001", "--state", "ignored"], "marking flag F001 ignored"),
+    (["film", "{p}", "set", "f01", "--budget", "50"], "setting a film's budget"),
     (["flag", "{p}", "set", "F001", "--state", "addressed"], "marking flag F001 addressed"),
 ])
 def test_the_desk_panel_mark_refuses_the_directors_acts(capsys, proj, monkeypatch, args, what):
@@ -2869,7 +2870,104 @@ def test_v4_ledger_migrates_to_v5_with_nothing_lost(capsys, proj):
     for k in ("costs", "library", "bible", "format", "route"):
         assert new[k] == v5[k], k
     assert new["scenes"][0]["jobs"] == v5["scenes"][0]["jobs"]
-    assert fp.film_facts(fp.Ledger(str(proj)).load(), "f01")["spend"] == {"takes": 1.5, "costs": 0.25, "total": 1.75, "unpriced": 0}
+    assert fp.film_facts(fp.Ledger(str(proj)).load(), "f01")["spend"] == {
+        "takes": 1.5, "costs": 0.25, "outside": 0, "total": 1.75, "unpriced": 0}
+
+
+def test_a_films_budget_is_set_shown_and_cleared(capsys, proj):
+    init(capsys, proj)
+    assert "budget" not in ok(capsys, "film", proj, "list")
+    assert "budget $50.00" in ok(capsys, "film", proj, "set", "f01", "--budget", "50")
+    assert ledger(proj)["films"][0]["budget_usd"] == 50 and "| spend $0.00 of $50.00 budget |" in ok(capsys, "film", proj, "list")
+    for wrong in ("0", "-3", "a lot", "nan", "1e9"):
+        code, _, err = run(capsys, "film", proj, "set", "f01", "--budget", wrong)
+        assert code == 1 and "budget" in err, wrong
+    ok(capsys, "film", proj, "add", "--title", "Second", "--budget", "12.5")
+    assert ledger(proj)["films"][1]["budget_usd"] == 12.5
+    ok(capsys, "film", proj, "set", "f01", "--budget", "")
+    assert ledger(proj)["films"][0]["budget_usd"] is None
+
+
+def test_every_dollar_of_a_world_is_in_its_spend_once(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "film", proj, "add", "--title", "Second", "--budget", "2")
+    ok(capsys, "scene", proj, "add", "s02", "--name", "Two", "--film", "f02")
+    ok(capsys, "scene", proj, "add", "s03", "--name", "Three", "--film", "f02")
+    for sid, jid, usd in (("s01", "j1", "1.5"), ("s02", "j2", "2.25"), ("s03", "j3", None)):
+        ok(capsys, "job", proj, sid, "add", jid, "--duration", "3")
+        ok(capsys, "take", proj, jid, "add", touch(proj / f"{jid}.mp4", jid), *(["--usd", usd] if usd else []))
+    ok(capsys, "cost", proj, "add", "--usd", "0.5", "--what", "upscale", "--job", "j2")
+    ok(capsys, "cost", proj, "add", "--usd", "4", "--what", "a plugin")
+    ok(capsys, "cost", proj, "add", "--usd", "1", "--what", "an old try", "--job", "j_gone")
+    L = fp.Ledger(str(proj)).load()
+    L.data["scenes"][2]["film"] = None  # a scene in no film (a hand edit)
+    s = fp.spend_facts(L)
+    assert (s["total"], s["takes"], s["costs"], s["unpriced"]) == (9.25, 3.75, 5.5, 1)
+    assert [(f["id"], f["budget_usd"], f["spend"]["total"]) for f in s["films"]] == [("f01", None, 1.5), ("f02", 2, 2.75)]
+    assert [(j["id"], j["takes"], j["usd"], len(j["costs"])) for j in s["films"][1]["jobs"]] == [("j2", 1, 2.25, 1)]
+    assert [(j["id"], j["unpriced"]) for j in s["loose"]] == [("j3", 1)]
+    assert [c["what"] for c in s["other"]] == ["a plugin", "an old try"]
+    assert s["total"] == (sum(f["spend"]["total"] for f in s["films"]) + sum(c["usd"] for c in s["other"])
+                          + sum(j["usd"] + sum(c["usd"] for c in j["costs"]) for j in s["loose"]))
+    b = fp.film_budget(L, "j2", 0.1)
+    assert (b["film"], b["usd"], b["spent"], b["after"], b["over"]) == ("f02", 2, 2.75, 2.85, 0.85)
+    assert fp.film_budget(L, "j3", 1) is None and fp.film_budget(L, "j1", None)["after"] == 1.5
+
+
+@pytest.mark.parametrize("spent, limit, over", [(0.1 + 0.2, 0.3, None), (1.1 + 2.2, 3.3, None), (3.31, 3.3, 0.01),
+                                                (3.304, 3.3, None), (3, None, None), (2, 3, None)])
+def test_over_a_budget_is_told_to_the_cent(spent, limit, over):
+    assert fp.over_by(spent, limit) == over
+
+
+def test_a_film_on_its_budget_to_the_cent_is_not_over_it(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "job", proj, "s01", "add", "j1", "--duration", "3")
+    for n, usd in enumerate(("0.1", "0.2")):  # 0.1 + 0.2 is a hair past 0.3 as floats
+        ok(capsys, "take", proj, "j1", "add", touch(proj / f"t{n}.mp4", str(n)), "--usd", usd)
+    ok(capsys, "film", proj, "set", "f01", "--budget", "0.3")
+    L = fp.Ledger(str(proj)).load()
+    assert (fp.film_facts(L, "f01")["spend"]["total"], fp.film_facts(L, "f01")["over"]) == (0.3, None)
+    assert fp.spend_facts(L)["films"][0]["over"] is None and fp.film_budget(L, "j1", 0)["over"] is None
+    assert fp.film_budget(L, "j1", 0.01)["over"] == 0.01
+
+
+def test_takes_paid_for_outside_the_ledger_are_spend_once_each(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "film", proj, "set", "f01", "--budget", "4")
+    ok(capsys, "job", proj, "s01", "add", "j1", "--duration", "3")
+    ok(capsys, "take", proj, "j1", "add", touch(proj / "jobs/j1/take_1.mp4", "1"), "--usd", "1", "--request-id", "req-1")
+
+    def sent(n, rid, job="j1", **rec):
+        touch(proj / f"jobs/{job}/take_{n}.json", json.dumps({"prediction_id": rid, **rec}))
+
+    def log(job, take, usd):
+        takes = fp.sibling("takes")
+        assert takes.main(["log", str(proj), "add", "--job", job, "--take", str(take), "--label", "test", "--seconds", "5",
+                           "--usd", str(usd), *(["--changed", "none"] if take > 1 else [])]) == 0
+
+    sent(1, "req-1", price_estimate_usd=1)     # fetched: the ledger has it
+    sent(2, "req-2", price_estimate_usd=2.5)   # sent, not fetched
+    sent(3, "req-3", price_estimate_usd=-1)    # sent, no price that can be one
+    sent(4, "req-4", price_estimate_usd=0.25)
+    touch(proj / "jobs/j1/take_4.mp4", "4")    # its video is here, not registered
+    sent(5, "req-5", price_estimate_usd=9)     # another world's request
+    touch(proj / "takes/runs" / fp.OPENED, json.dumps({"req-5": "elsewhere"}))
+    log("j1", 1, 1)                            # in the ledger too
+    log("j1", 2, 2.5)                          # the sent one again
+    log("j1", 6, 0.5)
+    log("t_look", 1, 0.75)                     # a test of no job the ledger knows
+    capsys.readouterr()
+    L = fp.Ledger(str(proj)).load()
+    s = fp.spend_facts(L)
+    assert sorted((r["job"], r["take"], r["state"], r["usd"]) for r in s["films"][0]["outside"]) == [
+        ("j1", 2, "sent", 2.5), ("j1", 3, "sent", None), ("j1", 4, "here", 0.25), ("j1", 6, "log", 0.5)]
+    assert [(r["job"], r["film"], r["usd"]) for r in s["outside"]] == [("t_look", None, 0.75)]
+    assert (s["total"], s["takes"], s["outside_usd"], s["unpriced"]) == (5, 1, 4, 1)
+    assert (s["films"][0]["spend"]["total"], s["films"][0]["over"], s["films"][0]["jobs"][0]["logged_usd"]) == (4.25, 0.25, 0.5)
+    assert "spend $5.00 to date = takes $1.00 + other costs $0.00 + takes not in the ledger $4.00" in ok(capsys, "status", proj)
+    touch(proj / "takes/log.jsonl", "not json\n")  # a log that does not read breaks no page
+    assert fp.world_spend(fp.Ledger(str(proj)).load())["total"] == 3.75
 
 
 def test_films_hold_their_own_story_scenes_and_finish(capsys, proj):

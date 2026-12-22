@@ -23,6 +23,7 @@ import time
 import unicodedata
 from collections import Counter
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -328,6 +329,7 @@ class Ledger:
         self.data: dict = {}
         self.migrated: list[str] = []
         self.text: str | None = None  # the file as it was read: what a save is compared with
+        self.outside: tuple | None = None  # what off_ledger read beside the ledger, once per load
 
     @property
     def cli(self) -> str:
@@ -347,6 +349,7 @@ class Ledger:
         if self.migrated:  # the ladder changed under the stored status; re-derive it in memory too
             derive_status(data)
         self.data = data
+        self.outside = None
         return self
 
     def save(self, *events: str, reverts: int | None = None, deletes: list[str] = ()) -> None:
@@ -1281,6 +1284,90 @@ def spend(data) -> tuple[float, float, int]:
     return takes_usd, sum(float(c.get("usd") or 0) for c in data["costs"]), unpriced
 
 
+def over_by(spent: float, limit: float | None) -> float | None:
+    """Dollars past a budget or a cap, or None: within it, on it, or none set. The one comparison behind every "over" that
+    is shown: both sides to the cent first, so a sum of floats never puts a film a hair past its budget."""
+    past = 0 if limit is None else round(round(spent, 2) - round(limit, 2), 2)
+    return past if past > 0 else None
+
+
+@lru_cache(maxsize=1)
+def take_log():
+    """takes.py, loaded at need: it imports this file."""
+    return sibling("takes")
+
+
+def off_ledger(L: "Ledger") -> list[dict]:
+    """Takes paid for that the ledger does not hold: [{job, take, film (None: not known), state, usd (None: no price on
+    record), estimated}]. state: log (an entry of takes/log.jsonl whose job and number no ledger take has, as the cap
+    check counts it), sent (a paid request whose result was not fetched), here (its video arrived, not registered). A
+    request another world sent is that world's money. A file that does not read is left out."""
+    if L.outside is None:
+        takes = take_log()
+        try:
+            entries = takes.logged(takes.merged(takes.read_log(L.dir)))
+        except (takes.UserError, OSError, ValueError, AttributeError, TypeError):
+            entries = []
+        try:
+            away = requests_elsewhere(L.dir)
+        except (OSError, ValueError):
+            away = {}
+        asked = []
+        for f in sorted(L.dir.glob("jobs/*/take_*.json")):
+            n = re.fullmatch(r"take_(\d+)", f.stem)
+            try:
+                rec = json.loads(f.read_text(encoding="utf-8")) if n else None
+            except (OSError, ValueError):
+                continue
+            rid = rec.get("prediction_id") if isinstance(rec, dict) else None
+            if not isinstance(rid, str) or not rid:
+                continue
+            mp4 = f.with_suffix(".mp4")
+            here = mp4.is_file()
+            if here or rid not in away:
+                asked.append((f.parent.name, int(n[1]), rid, here, rec.get("price_estimate_usd"),
+                              {os.path.normcase(str(p.resolve())) for p in (f, mp4)}))
+        L.outside = (entries, asked)
+    entries, asked = L.outside
+
+    def dollars(x) -> float | None:
+        return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x <= 1e6 else None
+
+    film, held, rids, paths = {}, set(), set(), set()
+    for sc in L.data["scenes"]:
+        for jb in sc["jobs"]:
+            film[jb["id"]] = sc.get("film")
+            for t in jb["takes"]:
+                held.add((jb["id"], t.get("n")))
+                rids.add(t.get("request_id"))
+                if isinstance(t.get("path"), str):
+                    paths.add(os.path.normcase(str(abs_path(L, t["path"]).resolve())))
+    rows = {(job, n): {"state": "here" if here else "sent", "usd": dollars(usd), "estimated": True}
+            for job, n, rid, here, usd, files in asked if rid not in rids and not files & paths}
+    for e in entries:
+        key = (e.get("job"), e.get("take"))
+        if key not in held and rows.get(key, {}).get("state") != "sent":  # one take, one line
+            rows[key] = {"state": "log", "usd": dollars(e.get("usd")), "estimated": bool(e.get("usd_est"))}
+    return [{"job": job, "take": n, "film": film.get(job), **r} for (job, n), r in rows.items()]
+
+
+def world_spend(L: "Ledger") -> dict:
+    """The world's money to the cent: {takes, costs (spend()), outside (off_ledger), total, unpriced}."""
+    t_usd, c_usd, unpriced = spend(L.data)
+    return money_sum(t_usd, c_usd, unpriced, off_ledger(L))
+
+
+def money_sum(t_usd: float, c_usd: float, unpriced: int, outside: list[dict]) -> dict:
+    o_usd = sum(r["usd"] or 0 for r in outside)
+    return {"takes": round(t_usd, 2), "costs": round(c_usd, 2), "outside": round(o_usd, 2),
+            "total": round(t_usd + c_usd + o_usd, 2), "unpriced": unpriced + sum(1 for r in outside if r["usd"] is None)}
+
+
+def spend_parts(s: dict) -> str:
+    return (f"takes {money(s['takes'])} + other costs {money(s['costs'])}"
+            + (f" + takes not in the ledger {money(s['outside'])}" if s["outside"] else ""))
+
+
 def format_line(data) -> str:
     f, r = data.get("format") or {}, data.get("route") or {}
     bits = [f.get("aspect"), f.get("fps") and f"{f['fps']} fps",
@@ -1334,16 +1421,19 @@ def film_line(L: Ledger, film: dict) -> str:
     return (f"film {film['id']} \"{film.get('title')}\"  [{f['step']} | {len(f['scenes'])} scene(s), "
             f"{num(round(f['planned_s'], 3))} s planned{target} | story {vcell(slot('film', film, 'story'))} | "
             f"script {vcell(slot('film', film, 'script'))} | finish {(film.get('finish') or {}).get('state') or '-'}"
-            f" | spend {money(f['spend']['total'])} | waiting {f['waiting']}]")
+            f" | spend {money(f['spend']['total'])}"
+            + (f" of {money(f['budget_usd'])} budget" if f["budget_usd"] is not None else "")
+            + f" | waiting {f['waiting']}]")
 
 
 def status_lines(L: Ledger, with_next: bool = True, film: dict | None = None) -> list[str]:
     """The world's status grouped by film (film None), or one film's."""
     data = L.data
-    t_usd, c_usd, unpriced = spend(data)
+    spent = world_spend(L)
+    unpriced = spent["unpriced"]
     out = [f"{data.get('title')} [{data.get('project')}]  updated {data.get('updated')}",
            format_line(data),
-           f"spend {money(t_usd + c_usd)} to date = takes {money(t_usd)} + other costs {money(c_usd)} "
+           f"spend {money(spent['total'])} to date = {spend_parts(spent)} "
            f"(take usd is spend; cost entries are extra items, summed once)"
            + (f"; {unpriced} take(s) unpriced" if unpriced else "")]
     bible = data["bible"]
@@ -1436,7 +1526,7 @@ def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
 # --------------------------------------------------------------------------- films, assets, locks, readiness (v5)
 def film_facts(L: Ledger, fid: str) -> dict:
     """What a film adds up to: its scenes in order, planned seconds (the sum of scene_planned_s), spend (takes of its
-    jobs + costs naming its jobs), verdicts waiting on the director, its step."""
+    jobs + costs naming its jobs + its jobs' takes the ledger does not hold), over (dollars past its budget), verdicts waiting on the director, its step."""
     data = L.data
     film = find_film(data, fid)
     scenes = film_scenes(data, film)
@@ -1444,16 +1534,59 @@ def film_facts(L: Ledger, fid: str) -> dict:
     takes = [t for sc in scenes for jb in sc["jobs"] for t in jb["takes"]]
     t_usd = sum(float(t["usd"]) for t in takes if t.get("usd") is not None)
     c_usd = sum(float(c.get("usd") or 0) for c in data["costs"] if c.get("job") in jids)
+    spent = money_sum(t_usd, c_usd, sum(1 for t in takes if t.get("usd") is None),
+                      [r for r in off_ledger(L) if r["film"] == film["id"]])
     waiting = sum(1 for k in FILM_KINDS if (current(slot("film", film, k)) or {}).get("verdict") == "pending")
     waiting += sum(1 for sc in scenes for _ in open_items(None, sc))
     st = film_step(L, film)
     return {"id": film["id"], "title": film.get("title"), "about": film.get("about") or "", "order": film.get("order"),
             "background_characters": len(background_of(film)),
-            "target_length_s": film_target(data, film), "scenes": [sc["id"] for sc in scenes],
+            "target_length_s": film_target(data, film), "budget_usd": film.get("budget_usd"),
+            "over": over_by(spent["total"], film.get("budget_usd")), "scenes": [sc["id"] for sc in scenes],
             "planned_s": num(round(sum(scene_planned_s(L, sc) or 0 for sc in scenes), 3)),
-            "spend": {"takes": t_usd, "costs": c_usd, "total": t_usd + c_usd,
-                      "unpriced": sum(1 for t in takes if t.get("usd") is None)},
+            "spend": spent,
             "waiting": waiting, "step": st, "step_key": step_key(st), "finish": film.get("finish")}
+
+
+def film_budget(L: Ledger, jid: str, adding: float | None) -> dict | None:
+    """A job's film against its budget with `adding` dollars more: {film, title, usd (None: no budget set), spent, after,
+    over: dollars past the budget or None, unpriced}. None: the job's scene is in no film. It informs, it never refuses:
+    the job's cap in the take log is what stops a take."""
+    fid = next((sc.get("film") for sc in L.data["scenes"] for jb in sc["jobs"] if jb["id"] == jid), None)
+    if not fid:
+        return None
+    f = film_facts(L, fid)
+    usd, spent = f["budget_usd"], f["spend"]["total"]
+    after = round(spent + (adding or 0), 2)
+    return {"film": fid, "title": f["title"], "usd": usd, "spent": spent, "after": after, "over": over_by(after, usd),
+            "unpriced": f["spend"]["unpriced"]}
+
+
+def spend_facts(L: Ledger) -> dict:
+    """The world's money, every dollar in one place: {total, takes, costs, outside_usd, unpriced, films: [film_facts' id,
+    title, budget_usd, over, spend + jobs + outside], loose: [jobs of scenes in no film], other: [cost entries that name no
+    film's job], outside: [off_ledger's of no known film]}. A job: {id, scene, takes, unpriced, usd, logged_usd (its takes
+    only the take log holds), costs: [its cost entries]}. total is the films' totals + loose + other + outside."""
+    data = L.data
+    whole, off = world_spend(L), off_ledger(L)
+
+    def jobs(scenes: list[dict]) -> list[dict]:
+        return [{"id": jb["id"], "scene": sc["id"], "takes": len(jb["takes"]),
+                 "unpriced": sum(1 for t in jb["takes"] if t.get("usd") is None),
+                 "usd": round(sum(float(t["usd"]) for t in jb["takes"] if t.get("usd") is not None), 2),
+                 "logged_usd": round(sum(r["usd"] or 0 for r in off if r["job"] == jb["id"] and r["state"] == "log"), 2),
+                 "costs": [c for c in data["costs"] if c.get("job") == jb["id"]]}
+                for sc in scenes for jb in sc["jobs"]]
+
+    films = [{**{k: f[k] for k in ("id", "title", "budget_usd", "over", "spend")},
+              "jobs": jobs(film_scenes(data, find_film(data, f["id"]))), "outside": [r for r in off if r["film"] == f["id"]]}
+             for f in (film_facts(L, x["id"]) for x in films_in_order(data))]
+    loose = jobs(orphan_scenes(data))
+    named = {jb["id"] for group in (*(f["jobs"] for f in films), loose) for jb in group}
+    known = {f["id"] for f in films}
+    return {"total": whole["total"], "takes": whole["takes"], "costs": whole["costs"], "outside_usd": whole["outside"],
+            "unpriced": whole["unpriced"], "films": films, "loose": loose,
+            "outside": [r for r in off if r["film"] not in known], "other": [c for c in data["costs"] if c.get("job") not in named]}
 
 
 def film_target(data, film: dict) -> float | None:
@@ -5025,6 +5158,17 @@ def cmd_film(a):
             raise refusal("The target length must be a number above 0.")
         return num(x)
 
+    def budget(text):
+        if text.strip() == "":
+            return None
+        try:
+            x = float(text)
+        except ValueError:
+            raise refusal(f"The budget '{text}' is not a dollar amount.")
+        if not math.isfinite(x) or not 0.01 <= x <= 1e5:
+            raise refusal("The budget is a dollar amount from 0.01 to 100000.")
+        return num(round(x, 2))
+
     if a.op == "add":
         if a.fid:
             raise UserError(f"unexpected argument '{a.fid}': add numbers the film itself")
@@ -5038,6 +5182,8 @@ def cmd_film(a):
                 "artifacts": {k: empty_slot() for k in FILM_KINDS}, "finish": None, "created": now()}
         if background:
             film["background"] = background
+        if a.budget is not None and budget(a.budget) is not None:
+            film["budget_usd"] = budget(a.budget)
         films.append(film)
         data["films_seq"] = n
         L.save(f"film {fid} added: {title}")
@@ -5047,7 +5193,7 @@ def cmd_film(a):
         raise refusal("Name the film.", f"fp film {L.cli} {a.op} FID")
     film = find_film(data, a.fid)
     if a.op == "remove":
-        if any(x is not None for x in (a.title, a.about, a.length, a.order, background)):
+        if any(x is not None for x in (a.title, a.about, a.length, a.budget, a.order, background)):
             raise refusal("Removing a film takes no field.", f"fp film {L.cli} remove {film['id']}")
         held = [sc["id"] for sc in film_scenes(data, film)]
         if held:
@@ -5080,12 +5226,15 @@ def cmd_film(a):
     if a.length is not None:
         film["target_length_s"] = length(a.length)
         changed.append(f"target length {film['target_length_s'] if film['target_length_s'] is not None else '-'}")
+    if a.budget is not None:
+        film["budget_usd"] = budget(a.budget)
+        changed.append(f"budget {money(film['budget_usd']) if film['budget_usd'] is not None else '-'}")
     if a.order is not None:
         film["order"] = a.order
         changed.append(f"order {a.order}")
     if not changed:
         raise refusal(f"Nothing to change: give film {film['id']} at least one new value.",
-                      "fields: --title, --about, --length, --order, --background, --background-file")
+                      "fields: --title, --about, --length, --budget, --order, --background, --background-file")
     L.save(f"film {film['id']} set: {', '.join(changed)}")
     print(f"film {film['id']} set: {', '.join(changed)}")
     return 0
@@ -5767,12 +5916,13 @@ def cmd_board(a):
     L = Ledger(a.project).load()
     data = L.data
     film = find_film(data, a.film) if a.film else None
-    t_usd, c_usd, unpriced = spend(data)
+    spent = world_spend(L)
+    unpriced = spent["unpriced"]
     out = [f"# {data.get('title')}" + (f" - {film.get('title')}" if film else "") + " - production board", "",
            f"Project `{data.get('project')}`, ledger updated {data.get('updated')}. "
            f"Generated by `fp board` from {LEDGER}; edit the ledger, not this file.", "",
            format_line(data), "",
-           f"Spend to date {money(t_usd + c_usd)} = takes {money(t_usd)} + other costs {money(c_usd)}"
+           f"Spend to date {money(spent['total'])} = {spend_parts(spent)}"
            + (f" ({unpriced} take(s) unpriced)" if unpriced else "") + ".", "",
            project_line(data), "",
            *[x for f in ([film] if film else films_in_order(data)) for x in (film_line(L, f), "")],
@@ -5962,6 +6112,7 @@ def build_parser() -> Parser:
     s.add_argument("--title")
     s.add_argument("--about")
     s.add_argument("--length", help="the film's target length in seconds; \"\" clears")
+    s.add_argument("--budget", help="the film's budget in dollars (the director's; it warns, a job's cap refuses); \"\" clears")
     s.add_argument("--order", type=int)
     s.add_argument("--background", help="the film's backstory and context; \"\" clears")
     s.add_argument("--background-file", help="a text file holding the background")
@@ -6252,6 +6403,8 @@ def panel_refusal(a) -> str | None:
         return "saving an archive of the world"
     if a.cmd == "open-archive":
         return "opening an archive as a world"
+    if a.cmd == "film" and a.budget is not None:
+        return "setting a film's budget"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
         return f"recording gate {a.name} as {a.state}"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:

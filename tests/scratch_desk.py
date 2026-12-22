@@ -6,7 +6,8 @@ reach a real runner, a key, the owner's projects folder or the real platform inb
 
 Seeded: project alpha (the desk tests' fixture) with two films (f01 with a story and script, so its Idea and Script
 steps are done; f02 with neither, so they are skipped), locks in each state, a wanted picture with a prompt on
-route nano-banana-3, two rejected takes sharing a symptom and a draft job with no guide video; project h3demo (the
+route nano-banana-3, two rejected takes sharing a symptom, a draft job with no guide video, a budget and two costs,
+a test only the take log holds, a request of j_d sent and not fetched, a cast member with no picture; project h3demo (the
 target tests' fixture) for the local render. Verdicts wait in both: in alpha a take, a board, stills, texts of its
 films and the song; in h3demo a prompt.
 """
@@ -69,6 +70,14 @@ def seed_alpha(tfd, tfr, projects: Path) -> Path:
     # the shots the jobs name, with cast and place, so readiness by shot has rows
     run("shot", "s01", "add", "sh005", "--range", "0", "2", "--cast", "Zed", "--location", "Hall")
     run("shot", "s01", "add", "sh010", "--range", "2", "5", "--cast", "Bronson", "--location", "Hall")
+    # the money: a budget on f01, a cost of one of its jobs and one of no job
+    run("film", "set", "f01", "--budget", "3")
+    run("cost", "add", "--usd", "0.4", "--what", "an upscale", "--job", "j_a")
+    run("cost", "add", "--usd", "6", "--what", "a sound library")
+    # money the ledger does not hold: a test in the take log only, and a request of j_d sent and never fetched
+    import takes
+    assert takes.main(["log", str(alpha), "add", "--job", "t_look", "--take", "1", "--label", "test", "--seconds", "5",
+                       "--usd", "0.42"]) == 0
     # locks in each state: K001 draft, K002 tested, K003 locked
     run("lock", "add", "--kind", "lens", "--title", "house lens", "--text", "a 35mm lens at eye height")
     run("lock", "add", "--kind", "voice", "--owner", "Bronson", "--title", "his voice", "--text", "low gravel, slow")
@@ -92,6 +101,9 @@ def seed_alpha(tfd, tfr, projects: Path) -> Path:
     tfd.edit_ledger_job(alpha, "j_a", sha1=fp.file_sha1(alpha / "jobs/j_a/prompt.txt"))
     tfd.waive(alpha, "j_a", "scratch desk")
     tfr.add_no_guide_job(alpha, "j_d", "draft")
+    tfd.touch(alpha / "jobs/j_d/take_1.json", json.dumps({"route": "fal-seedance", "prediction_id": "fake-0123456789ab",
+                                                          "price_estimate_usd": 1.1}))
+    run("cast", "add", "Mara", "--about", "the housekeeper, sixty, grey plait")  # no picture yet: under Wanted
     # sound: two lines, Bronson with a voice, a voice sound from line l02, an inbox track
     wav = b"RIFF" + bytes(40)
     run("cast", "set", "Bronson", "--voice-id", "vBronson01", "--voice-name", "Low gravel")

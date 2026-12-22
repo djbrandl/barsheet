@@ -17,13 +17,13 @@ const AUDIO_EXT = /\.(wav|mp3|flac|ogg|m4a)$/i;
 async function loadAll(project, withInbox) {
   const [model, refs, voices] = await Promise.all([api.model(project), withInbox ? api.refs(project) : Promise.resolve(null),
     api.voices().catch(() => null)]);
-  if (voices) VOICES = { list: arr(voices.voices).filter((v) => v && v.id), left: voices.left ?? null, fetched: voices.fetched || null };
+  if (voices) VOICES = { list: arr(voices.voices).filter((v) => v && v.id), left: voices.left ?? null, fetched: voices.fetched || null, time: voices.time || null };
   return { model, inbox: refs ? arr(refs.inbox).filter((f) => f && f.exists) : [] };
 }
 
 // ----------------------------------------------------------------------------- voices
 // GET /api/voices, kept from the last read: the picker's options. An empty list leaves the plain fields.
-let VOICES = { list: [], left: null, fetched: null };
+let VOICES = { list: [], left: null, fetched: null, time: null };
 const voiceOptions = () => [["", "(none)"], ...VOICES.list.map((v) => [v.id, `${v.name || v.id} (${v.id})`])];
 const voiceName = (id) => (VOICES.list.find((v) => v.id === id) || {}).name || "";
 
@@ -43,7 +43,7 @@ function voicesBlock(again) {
     small: true,
     onClick: async () => {
       if (busy) return;
-      const yes = await confirmDialog({ title: "Fetch my voices", text: "This contacts ElevenLabs with the owner's key to read the voices on the account and the characters left. Nothing is spoken and nothing is spent.", confirmLabel: "Fetch" });
+      const yes = await confirmDialog({ title: "Fetch my voices", text: `This contacts ElevenLabs with the owner's key to read the voices on the account and the characters left. Nothing is spoken and nothing is spent.${VOICES.time ? ` Time: ${VOICES.time}.` : ""}`, confirmLabel: "Fetch" });
       if (yes !== true) return;
       busy = true;
       out.textContent = "fetching...";

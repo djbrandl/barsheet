@@ -46,6 +46,9 @@ if str(FP_DIR) not in sys.path:
 import fp  # noqa: E402  (read only, and its FileLock)
 import takes  # noqa: E402  (read only)
 import targets  # noqa: E402  (read only: a target's kind, paid or local)
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import run_times  # noqa: E402
 
 log = logging.getLogger("film-desk.runs")
 
@@ -57,6 +60,9 @@ NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 REQUEST_RE = re.compile(r"[A-Za-z0-9._:-]{6,120}")
 LOG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,200}\.log")
 TAKE_FILE = re.compile(r"take_(\d+)\..+")
+DESK_FOLDER = ".film_desk_turns"  # in the projects folder: what the desk keeps that is of no world
+VOICES_LIST = "the voices list"
+FETCHED = "one result"  # a fetch waits for the provider, whatever the take: every fetch is like every other
 TAKE_JSON = re.compile(r"take_(\d+)\.json")
 RUNNER_TAKE = re.compile(r"take_(\d+)\.(mp4|json)")
 DOLLARS = re.compile(r"\$(\d+(?:\.\d+)?)")
@@ -699,7 +705,8 @@ class RunManager:
             local = self._snapshot(self._local_runs.get(pdir.name))
             review = self._snapshot(self._review_runs.get(pdir.name))
             voice = self._snapshot(self._tool_runs["voice"].get(pdir.name))
-        return {"runner": self.runner, "run": run, "busy": busy, "unfinished": unfinished,
+        fetch = {"fetch_time": self.time_said("fetch", FETCHED)} if unfinished else {}
+        return {"runner": self.runner, "run": run, "busy": busy, "unfinished": unfinished, **fetch,
                 "local": {"run": local, "busy": slot}, "review": {"run": review, "busy": review_busy},
                 "voice": {"run": voice, "busy": voice_busy}}
 
@@ -849,6 +856,35 @@ class RunManager:
         except Exception:
             log.exception("review start %s failed", project)
             raise RunError(500, START_FAILED)
+
+    # ------------------------------------------------------------------ how long runs took
+    def times(self) -> list[dict]:
+        """Every kept time: every world's, and those of no world."""
+        return run_times.read([*self._projects(), self.root / DESK_FOLDER])
+
+    def time_said(self, kind: str, size: str | None, runner: str | None = None) -> str:
+        """What past runs of this kind took, in every world of this desk (run_times.said), for the press ahead."""
+        return run_times.said(self.times(), kind, runner or self.runner, size)
+
+    @staticmethod
+    def _paid_size(v: dict) -> str:
+        """A paid take in words, from the job's facts or a run's marker: runs with the same words are compared."""
+        guide = f", {gnum(float(v['guide']))} s of guide clip" if v.get("guide") else ""
+        return f"{gnum(float(v['seconds']))} s at {v['res']}{guide}, {v.get('route')}"
+
+    def _keep_time(self, run: dict) -> None:
+        """Keep how long a run took, when it gave its result and this desk watched it end: a run finished later from
+        the files on disk has no end time to trust."""
+        m, end = run["_m"], run.get("_ended_at")
+        if end is None or run["state"] != "done":
+            return
+        try:
+            began = datetime.fromisoformat(m["started"].replace("Z", "+00:00")).timestamp()
+            size = {"paid": lambda: self._paid_size(m), "resume": lambda: FETCHED}.get(m["phase"], lambda: m.get("size"))()
+            run_times.add(run["_pdir"], "fetch" if m["phase"] == "resume" else m["phase"], m["runner"], m["run_id"], size if isinstance(size, str) else None,
+                          end - began, m.get("job") or m.get("key") or m.get("scene"))
+        except Exception:
+            log.exception("the time of run %s could not be kept", m["run_id"])
 
     # ------------------------------------------------------------------ lookups
     def _pdir(self, project) -> Path:
@@ -1003,6 +1039,28 @@ class RunManager:
         return out
 
     @staticmethod
+    def _a_price(x) -> float | None:
+        """x as a take's price, to the cent; None for what cannot be one (nothing, under a cent, absurd)."""
+        v = finite_num(x)
+        return round(v, 2) if v is not None and 0 < round(v, 2) and v <= 1e6 else None
+
+    @classmethod
+    def _price_on_file(cls, j: dict) -> tuple[float | None, str | None]:
+        """A take's price without asking the runner: the job file's, else the rates on file. (None, None): neither, or
+        the job file names a figure that is no price."""
+        pr = j["spec"].get("price")
+        v = finite_num(pr.get("usd")) if isinstance(pr, dict) else None
+        if v is not None:
+            v = cls._a_price(v)
+            return v, "job" if v is not None else None
+        if j["route"] in LOG_ROUTE:
+            try:
+                return takes.price(j["seconds"], j["res"], j["guide"], LOG_ROUTE[j["route"]]), "rates"
+            except takes.UserError:
+                pass
+        return None, None
+
+    @staticmethod
     def _lock_notices(j: dict) -> list[str]:
         """fp.lock_notices: a locked lock whose words the job's prompt lacks. A notice, never a gate."""
         try:
@@ -1011,19 +1069,28 @@ class RunManager:
             log.exception("the lock notices of %s could not be read", j["jb"].get("id"))
             return []
 
+    @staticmethod
+    def _check_size(ups: list[dict]) -> str:
+        return f"{size_text(sum(u['bytes'] or 0 for u in ups))} uploaded" if ups else "nothing uploaded"
+
     def _videos(self, j: dict) -> list[Path]:
         return [f for name, f in j["files"].items() if name.startswith("video ")]
 
     def check_facts(self, project: str, job) -> dict:
         """What the paid check (the runner's dry run) of this job would upload, and the job's send facts and gate, read
         offline: nothing runs. {job, route, uploads: [{kind, path, bytes, exists}], upload_count, upload_bytes,
-        sends, gate: {ok, line}, notices}."""
+        sends, gate: {ok, line}, notices; usd, usd_source (the price on file, null with none), budget (fp.film_budget at
+        that price), time and check_time (what past takes and past checks took)}."""
         try:
             pdir = self._pdir(project)
             j = self._job(pdir, job)
             ups = self._uploads(j)
             g = self._job_gate(pdir, j["dir"], self._videos(j))
-            return {"job": j["jb"]["id"], "route": j["route"], "grade": fp.job_grade(j["jb"]), "uploads": ups,
+            usd, source = self._price_on_file(j)
+            return {"usd": usd, "usd_source": source, "budget": fp.film_budget(j["L"], j["jb"]["id"], usd),
+                    "time": self.time_said("paid", self._paid_size(j)),
+                    "check_time": self.time_said("check", self._check_size(ups)),
+                    "job": j["jb"]["id"], "route": j["route"], "grade": fp.job_grade(j["jb"]), "uploads": ups,
                     "upload_count": len(ups), "upload_bytes": sum(u["bytes"] or 0 for u in ups),
                     "upload_size": size_text(sum(u["bytes"] or 0 for u in ups)),
                     "lock_notices": self._lock_notices(j), **g}
@@ -1168,6 +1235,8 @@ class RunManager:
             return {"ok": False, "stage": "cap", "lines": check_lines}
 
         cmd = [*self.runner_cmd, str(j["dir"])]
+        ups = self._uploads(j)
+        began = time.monotonic()
         try:
             r = subprocess.run(cmd, capture_output=True, timeout=DRY_TIMEOUT_S, cwd=str(ROOT),
                                stdin=subprocess.DEVNULL, env=self._env(), creationflags=self._quiet())
@@ -1180,6 +1249,8 @@ class RunManager:
         dry_lines = Cleaner(pdir).text(dry_text)
         if dry_code != 0 or "prompt lint FAILED" in dry_text:
             return {"ok": False, "stage": "dry", "lines": dry_lines}
+        run_times.add(pdir, "check", self.runner, secrets.token_hex(8), self._check_size(ups), time.monotonic() - began,
+                      j["jb"]["id"])
 
         usd, source = None, None
         billed = [ln for ln in dry_text.splitlines() if ln.strip().startswith("Billed")]
@@ -1188,19 +1259,11 @@ class RunManager:
             if found:
                 usd, source = float(found[-1]), "runner"
         if usd is None:
-            pr = j["spec"].get("price")
-            v = finite_num(pr.get("usd")) if isinstance(pr, dict) else None
-            if v is not None:
-                usd, source = v, "job"
-        if usd is None and j["route"] in LOG_ROUTE:
-            try:
-                usd, source = takes.price(j["seconds"], j["res"], j["guide"], LOG_ROUTE[j["route"]]), "rates"
-            except takes.UserError:
-                usd = None
-        if usd is None or not math.isfinite(usd) or usd <= 0 or usd > 1e6:
+            usd, source = self._price_on_file(j)
+        usd = self._a_price(usd)
+        if usd is None:
             return {"ok": False, "stage": "price", "lines": [*dry_lines[-5:], "no price for this take: not the "
                                                              "runner's, not the job file's, not the rates on file"]}
-        usd = round(usd, 2)
         code, check_lines = self._check(j, usd)  # the cap against the price the director will be asked to spend
         if code != 0:
             return {"ok": False, "stage": "cap", "lines": check_lines}
@@ -1216,9 +1279,10 @@ class RunManager:
             self._refuse_if_busy()  # a run began while this one was checking
             with self._guard:
                 self._quotes[pdir.name] = q  # one live quote per project
-        ups = self._uploads(j)
         pr = (g["sends"] or {}).get("prompt")
         return {"ok": True, "quote": {"id": q["id"], "job": q["job"], "usd": usd, "usd_source": source,
+                                      "budget": fp.film_budget(j["L"], q["job"], usd),
+                                      "time": self.time_said("paid", self._paid_size(j)),
                                       "take": q["take"], "seconds": q["seconds"], "res": q["res"],
                                       "expires_s": self.quote_ttl_s, "first_take": first,
                                       "check_lines": check_lines, "dry_lines": dry_lines, "route": j["route"],
@@ -1421,8 +1485,12 @@ class RunManager:
         proc = run["_proc"]
         if proc is not None:
             code = proc.poll()
-            return code is not None, code
-        return not proc_alive(run["_m"].get("pid"), run["_m"].get("created")), None
+            ended = code is not None
+        else:
+            code, ended = None, not proc_alive(run["_m"].get("pid"), run["_m"].get("created"))
+        if ended:
+            run.setdefault("_ended_at", time.time())
+        return ended, code
 
     def _follow(self, run: dict) -> None:
         cleaner = Cleaner(run["_pdir"])
@@ -1729,6 +1797,7 @@ class RunManager:
             run["logged"] = logged
             run["log_refused"] = log_refused
             run["resume_id"] = resume_id
+        self._keep_time(run)
 
     def _take_by_request(self, pdir: Path, jid: str, pid: str | None) -> dict | None:
         if not pid:
@@ -1827,7 +1896,13 @@ class RunManager:
         chain = cont.get("mode") == "chain"
         text = lambda x: x if isinstance(x, str) else None  # noqa: E731
         return {"target": text(pkg.get("target")), "grade": text(pkg.get("grade")),
-                "mode": "chain" if chain else text(h3.get("mode")), "chain": chain}
+                "mode": "chain" if chain else text(h3.get("mode")), "chain": chain,
+                "size": ", ".join(str(x) for x in (
+                    f"{h3['duration_s']} s" if h3.get("duration_s") else None, "chain" if chain else h3.get("mode"),
+                    f"{h3['width']}x{h3['height']}" if h3.get("width") and h3.get("height") else None,
+                    f"{h3['frames']} frames a segment" if chain and h3.get("frames") else None,
+                    f"{len(cont['segments'])} segments" if chain and isinstance(cont.get("segments"), list) else None,
+                    f"{h3['steps']} steps" if h3.get("steps") else None) if x) or "a render"}
 
     def _local_prepare(self, project: str, job, runner_check) -> dict:
         pdir = self._gate_tool(project, LOCAL_IN_PANEL)
@@ -1853,11 +1928,12 @@ class RunManager:
             raise RunError(409, f"{len(problems)} problem(s) block this render", problems)
         out = {"job": job, "target": facts["target"], "grade": facts["grade"], "mode": facts["mode"], "lines": clean,
                "problems": [], **writes_fields(pdir, text, "take"), "sends": g["sends"], "gate_line": g["gate"]["line"],
-               "notices": g["notices"]}
+               "notices": g["notices"], "time": self.time_said("local", facts["size"], self.local_kind())}
         if facts["chain"]:
             out["minutes"] = next((hit.group(0).strip() for x in clean if (hit := re.search(r"GPU budget[^;]*", x))),
                                   None)
         q = {"id": secrets.token_urlsafe(24), "job": job, "dir": jdir, "rev": rev, "pkg": pkg_sha,
+             "size": facts["size"],
              "expires": time.monotonic() + LOCAL_QUOTE_S}
         with self._op:
             self._reconcile()
@@ -1884,7 +1960,7 @@ class RunManager:
             self._refuse_if_busy()
             self._use_quote(self._local_quotes, key, q, gone)
             with self._lock_for(key):
-                m = self._tool_marker(pdir, "local", job=q["job"])
+                m = self._tool_marker(pdir, "local", job=q["job"], size=q["size"])
                 self._reserve(pdir, m)  # the render slot, shared with the paid take
                 run = self._launch_tool(pdir, m, "h3_run.py", [str(q["dir"]), *self._local_args(), "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
@@ -1937,12 +2013,16 @@ class RunManager:
             n = round(float(hit.group(2)) * 1e6) if n is None else n
             files.append({"name": hit.group(1), "bytes": n, "size": size_text(n), "mb": n / 1e6,
                           "proxy": "proxy" in hit.group(4)})
-        q = {"id": secrets.token_urlsafe(24), "key": key, "args": args, "expires": time.monotonic() + REVIEW_QUOTE_S}
+        total = size_text(sum(f["bytes"] for f in files))
+        size = ("read as a story, " if brief == "arc" else "") + (total if files else "no file sent")
+        q = {"id": secrets.token_urlsafe(24), "key": key, "args": args, "size": size,
+             "expires": time.monotonic() + REVIEW_QUOTE_S}
         with self._guard:
             self._review_quotes[pdir.name] = q
         return {"quote": q["id"], "expires_s": REVIEW_QUOTE_S, "key": key, "brief": brief_text, "brief_kind": brief,
                 "files": files, "total_bytes": sum(f["bytes"] for f in files),
-                "total_size": size_text(sum(f["bytes"] for f in files)), **writes_fields(pdir, text, "report"),
+                "total_size": total, "time": self.time_said("review", size, self.reviewer_kind()),
+                **writes_fields(pdir, text, "report"),
                 "sends": sends}
 
     def _review_sends(self, pdir: Path, key: str) -> dict | None:
@@ -1967,7 +2047,7 @@ class RunManager:
             if read_marker(review_marker_path(pdir)) is not None:
                 raise RunError(409, REVIEW_BUSY)
             self._use_quote(self._review_quotes, key, q, gone)
-            m = self._tool_marker(pdir, "review", key=q["key"])
+            m = self._tool_marker(pdir, "review", key=q["key"], size=q["size"])
             self._reserve_slot(pdir, m, REVIEW_BUSY)
             run = self._launch_tool(pdir, m, "review_run.py", [*q["args"], "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
@@ -2015,11 +2095,13 @@ class RunManager:
         skipped = sum(1 for x in clean if re.match(r"  \S+ .+: skipped, current sound ", x))
         left = next((x[len("characters left: "):] for x in clean if x.startswith("characters left: ")), None)
         q = {"id": secrets.token_urlsafe(24), "scene": scene, "lines": list(lines or []), "expect": expect,
-             "chars": total, "expires": time.monotonic() + VOICE_QUOTE_S}
+             "chars": total, "size": f"{total} characters" if total else None,
+             "expires": time.monotonic() + VOICE_QUOTE_S}
         with self._guard:
             self._voice_quotes[pdir.name] = q
         return {"quote": q["id"], "expires_s": VOICE_QUOTE_S, "scene": scene, "lines": speak, "skipped": skipped,
-                "chars": total, "left": None if left is None or left.startswith("not known") else left,
+                "chars": total, "time": self.time_said("voice", q["size"], self.voice_kind()) if total else None,
+                "left": None if left is None or left.startswith("not known") else left,
                 "model": head.group(1), "problems": [], **writes_fields(pdir, text, "sound"),
                 "sends": None}  # a scene's lines name no job: no job gate, no send facts
 
@@ -2034,7 +2116,7 @@ class RunManager:
             if read_marker(slot_path(pdir, "voice")) is not None:
                 raise RunError(409, VOICE_BUSY)
             self._use_quote(self._voice_quotes, key, q, gone)
-            m = self._tool_marker(pdir, "voice", scene=q["scene"])
+            m = self._tool_marker(pdir, "voice", scene=q["scene"], size=q["size"])
             self._reserve_slot(pdir, m, VOICE_BUSY)
             args = [str(pdir), q["scene"], *(["--line", *q["lines"]] if q["lines"] else []), *self._voice_args(),
                     "--go", f"--expect={q['expect']}"]
@@ -2048,6 +2130,7 @@ class RunManager:
             raise RunError(409, "the voices are being fetched already")
         try:
             cmd = [self.python, str(self.tools_dir / "voice_run.py"), "voices", "--go", *self._voice_args()]
+            began = time.monotonic()
             try:
                 r = subprocess.run(cmd, capture_output=True, timeout=VOICES_TIMEOUT_S, cwd=str(ROOT),
                                    stdin=subprocess.DEVNULL, env=self._env(), creationflags=self._quiet())
@@ -2061,6 +2144,8 @@ class RunManager:
                 log.info("voice_run.py voices exited %s: %s", r.returncode, text.strip()[-2000:])
                 said = self._refusal(Cleaner(ROOT).text(text))
                 raise RunError(502 if r.returncode == 4 else 409, said)
+            run_times.add(self.root / DESK_FOLDER, "voices", self.voice_kind(), secrets.token_hex(8), VOICES_LIST,
+                          time.monotonic() - began)
         finally:
             self._voices_lock.release()
         v = self.voices()
@@ -2068,30 +2153,32 @@ class RunManager:
 
     def voices(self) -> dict:
         """The voices file `voice_run.py voices --go` writes ({fetched, voices: [{voice_id, name}], characters: {left,
-        ...}}), as {voices: [{id, name}], left, fetched}; empty when there is none or it does not read."""
+        ...}}), as {voices: [{id, name}], left, fetched}; empty when there is none or it does not read. time: what
+        past fetches of it took."""
+        said = self.time_said("voices", VOICES_LIST, self.voice_kind())
         try:
             obj = json.loads(self._voices_path().read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError):
             obj = None
         if not isinstance(obj, dict):
-            return {"voices": [], "left": None, "fetched": None}
+            return {"voices": [], "left": None, "fetched": None, "time": said}
         voices = [{"id": v["voice_id"], "name": v.get("name") if isinstance(v.get("name"), str) else ""}
                   for v in obj.get("voices") or [] if isinstance(v, dict) and isinstance(v.get("voice_id"), str)]
         ch = obj.get("characters") if isinstance(obj.get("characters"), dict) else {}
         left = ch.get("left") if _int(ch.get("left")) else None
         fetched = obj.get("fetched") if isinstance(obj.get("fetched"), str) else None
-        return {"voices": voices, "left": left, "fetched": fetched}
+        return {"voices": voices, "left": left, "fetched": fetched, "time": said}
 
     # ------------------------------------------------------------------ the local render and the review: runs
     def _tool_marker(self, pdir: Path, phase: str, job: str | None = None, key: str | None = None,
-                     scene: str | None = None) -> dict:
+                     scene: str | None = None, size: str | None = None) -> dict:
         run_id = secrets.token_hex(8)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "_" + run_id[:4]
         name = {"local": f"{job}_local_{stamp}.log", "review": f"review_{stamp}.log",
                 "voice": f"{scene}_desk_voice_{stamp}.log"}[phase]
         runner = {"local": self.local_kind, "review": self.reviewer_kind, "voice": self.voice_kind}[phase]()
         return {"run_id": run_id, "project": pdir.name, "job": job, "key": key, "scene": scene, "phase": phase,
-                "runner": runner, "pid": None, "created": None, "log": name, "started": utc()}
+                "runner": runner, "size": size, "pid": None, "created": None, "log": name, "started": utc()}
 
     def _reserve_slot(self, pdir: Path, m: dict, busy: str) -> None:
         """A review's or a voice run's marker, created exclusively in this project (not the render slot)."""
@@ -2287,6 +2374,7 @@ class RunManager:
             run["outcome"] = TOOL_FAULT if fault else k["end"][state]
             run["said"] = said.removeprefix("error: ") if said else None
             run["report"] = report if run["kind"] == "review" else None
+        self._keep_time(run)
 
     # ------------------------------------------------------------------ snapshots
     @staticmethod

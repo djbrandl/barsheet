@@ -428,6 +428,7 @@ export function mountPanel(el, shell) {
       draft: "",
       proposal: false,
       learning: null, // the waiting PROPOSED LEARNING's text
+      times: null, // what the last turns in each mode took, from the server
       loaded: false,
       loadSeq: 0,
       notice: null, // a refusal of this page's last request, shown under the stored turns until the next one
@@ -617,10 +618,12 @@ export function mountPanel(el, shell) {
     }
     for (const b of modeBtns) b.setAttribute("aria-pressed", b.dataset.mode === t.mode ? "true" : "false");
     const m = MODES.find(([id]) => id === t.mode);
-    modeLine.textContent = m ? m[2] : "";
+    const took = (mode) => (t.times && t.times[mode] ? ` Time: ${t.times[mode]}.` : "");
+    modeLine.textContent = m ? `${m[2]}${took(t.mode)} Uses the Claude plan: no charge per turn.` : "";
     proposalBar.hidden = !(t.proposal && !t.running);
     applyBtn.disabled = declineBtn.disabled = !found || busyHere || t.busy;
-    applyBtn.title = declineBtn.title = !found ? MISSING : busyHere ? BUSY_OTHER : "";
+    declineBtn.title = !found ? MISSING : busyHere ? BUSY_OTHER : "";
+    applyBtn.title = declineBtn.title || took("apply").trim();
     learnBar.hidden = !(t.learning && !t.running);
     learnText.textContent = t.learning || "";
     for (const b of learnBtns) {
@@ -747,6 +750,7 @@ export function mountPanel(el, shell) {
     if (data && typeof data.label === "string" && data.label) t.label = data.label;
     t.proposal = !!(data && data.proposal);
     t.learning = data && data.learning && typeof data.learning.text === "string" && data.learning.text ? data.learning.text : null;
+    t.times = data && data.times;
     t.loaded = true;
     const atEnd = t.stick; // read before the redraw and the bars change the list's height
     paintStored(t, data || {});

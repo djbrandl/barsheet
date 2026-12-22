@@ -1,5 +1,5 @@
 // barsheet: the world page (#/p/<world>). The world's films as rows, each with its small strip, its step, its seconds,
-// its spend and what waits; New film; the world's settings; its cast, places, locks and library counted by state;
+// its spend and what waits; New film; the spend, dollar by dollar (#/p/<world>/spend); the world's settings; its cast, places, locks and library counted by state;
 // what is out of date or flagged on the world's own things; its learnings. Also the film forms (new film, a film's
 // settings and its removal), opened from here, from the film menu and from a film's strip.
 
@@ -14,25 +14,28 @@ import { backupBody } from "../backups.js";
 import { sec, flagRow, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
-let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff}, strips, busy, learn, seq}
+let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, strips, busy, learn, seq}
 
 // ----------------------------------------------------------------------------- the film forms
+const BUDGET = "Budget (dollars)";
 const FILM_FIELDS = (adding) => [
   { key: "title", label: "Title", kind: "text", required: adding, says: ["title"] },
   { key: "about", label: "About", kind: "area", rows: 3, hint: "What this film is, in a sentence or two." },
   { key: "length", label: "Target length (seconds)", kind: "num", clearable: !adding, hint: adding ? "Empty: the world's format length." : "Empty clears it.", says: ["length"] },
+  { key: "budget", label: BUDGET, kind: "num", clearable: !adding, hint: `What you mean to spend on this film. The desk says when a take goes over it; only a job's cap refuses one.${adding ? "" : " Empty clears it."}`, says: ["budget"] },
   { key: "order", label: "Order among the films", kind: "int", says: ["order"] },
 ];
 
-const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", order: f.order ?? "" });
+const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", budget: f.budget_usd ?? "", order: f.order ?? "" });
 
-/** A dialog holding one film form, with the dialog's one "Review ramifications" box in its footer. */
-function filmDialog(title, build) {
+/** A dialog holding one film form, with the dialog's one "Review ramifications" box in its footer; `field`: the label
+    of the field to start on. */
+function filmDialog(title, build, field = null) {
   const ramify = ramifyToggle();
   const body = h("div", { class: "fm-dialog" });
   const m = modal({ title, body, wide: true, foot: [ramify.el] });
   withDialogRamify(ramify, () => add(body, build(m)));
-  const first = body.querySelector("input:not([type=checkbox]), textarea");
+  const first = (field && body.querySelector(`[aria-label="${field}"]`)) || body.querySelector("input:not([type=checkbox]), textarea");
   if (first) first.focus();
   return m;
 }
@@ -40,7 +43,7 @@ function filmDialog(title, build) {
 /** New film (film.add): its title, about, target length and order. The new film's strip opens after the save. */
 export function openFilmAdd(ctx) {
   return filmDialog("New film", (m) => fieldForm({
-    project: ctx.project, op: "film.add", fields: FILM_FIELDS(true), values: { title: "", about: "", length: "", order: "" }, saveLabel: "Add the film",
+    project: ctx.project, op: "film.add", fields: FILM_FIELDS(true), values: { title: "", about: "", length: "", budget: "", order: "" }, saveLabel: "Add the film",
     onSaved: async (res) => {
       const said = arr(res && res.change && res.change.fields).map((f) => /^film (\S+)\./.exec(f.field || "")).find(Boolean);
       m.close();
@@ -52,7 +55,7 @@ export function openFilmAdd(ctx) {
 }
 
 /** A film's settings (film.set) and its removal (film.remove; the ledger refuses a film that holds scenes). */
-export function openFilmSettings(ctx, fid) {
+export function openFilmSettings(ctx, fid, field = null) {
   const f = arr(ctx.data && ctx.data.films).find((x) => x.id === fid);
   if (!f) return toast(`There is no film ${fid} in this world.`, "error");
   return filmDialog(`Film settings: ${f.title || fid}`, (m) => {
@@ -75,7 +78,7 @@ export function openFilmSettings(ctx, fid) {
       },
     });
     return h("div", {}, form.el, h("div", { class: "fm-danger" }, remove.el));
-  });
+  }, field);
 }
 
 // ----------------------------------------------------------------------------- background
@@ -127,7 +130,7 @@ function filmRow(L, f) {
       h("span", {}, f.step ? fmt.step(f.step) : "no step"),
       h("span", { class: "muted" }, secs),
       h("span", { class: "muted" }, `${sids.length} ${sids.length === 1 ? "scene" : "scenes"}`),
-      h("span", { class: "muted" }, `${fmt.money(f.spend ? f.spend.total : 0)} spent`),
+      h("span", { class: "muted" }, `${spentWords(f)} spent`),
       f.finish && f.finish.state ? h("span", {}, `finish ${f.finish.state}`) : null),
     texts.length ? h("p", { class: "small wd-texts" }, "Waiting on you: ", texts.map((w, i) => [i ? ", " : "", textLink(L, w, f.id)])) : null,
     strip.el);
@@ -151,15 +154,67 @@ function worldFacts(L) {
   const d = L.data;
   const f = d.format || {};
   const r = d.route || {};
-  const spent = d.spend ? d.spend.takes_usd + d.spend.costs_usd : 0;
   const row = (k, v) => [h("dt", {}, k), h("dd", {}, v === null || v === undefined || v === "" ? h("span", { class: "faint" }, "not set") : String(v))];
   return sec("World settings", null, [button("Edit", { small: true, onClick: () => openProjectFacts(L.ctx) }), activityButton(L.ctx, "project", d.title || d.name), discussButton(L.ctx, "project", d.title || d.name)],
     h("dl", { class: "fl-facts" },
       row("Title", d.title), row("Folder", d.name),
       row("Aspect", f.aspect), row("Frames per second", f.fps), row("Default target length", f.target_length_s ? `${f.target_length_s} s` : null),
       row("Tempo", f.bpm ? `${f.bpm} bpm` : null), row("Metre", f.meter), row("Bar", f.bar_s ? `${f.bar_s} s` : null),
-      row("Route", [r.video ? `video ${r.video}${r.platform ? ` via ${r.platform}` : ""}` : "", r.stills ? `stills ${r.stills}` : "", r.previs ? `pre-vis ${r.previs}` : ""].filter(Boolean).join(", ")),
-      row("Spent in this world", `${fmt.money(spent)}${d.spend && d.spend.unpriced ? `, ${d.spend.unpriced} ${d.spend.unpriced === 1 ? "take" : "takes"} not priced` : ""}`)));
+      row("Route", [r.video ? `video ${r.video}${r.platform ? ` via ${r.platform}` : ""}` : "", r.stills ? `stills ${r.stills}` : "", r.previs ? `pre-vis ${r.previs}` : ""].filter(Boolean).join(", "))));
+}
+
+/** "$3.20", or "$3.20 of $50.00" when the film has a budget. Whether it is over is the server's word (film.over). */
+export const spentWords = (f) => `${fmt.money(f && f.spend ? f.spend.total : 0)}${f && f.budget_usd ? ` of ${fmt.money(f.budget_usd)}` : ""}`;
+export const overBudget = (f) => !!(f && f.over);
+/** Bring the Spend section up: the top bar's link, pressed while the page is already on /spend. */
+export const showSpend = () => { if (live && live.spendEl) live.spendEl.scrollIntoView({ block: "start" }); };
+
+const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+const RUN_KINDS = { paid: ["paid take"], check: ["price check"], local: ["local render"], review: ["Gemini review"], voice: ["voice run"], fetch: ["fetched result"], turn: ["conversation turn"] };
+const runWords = (runs) => Object.entries(RUN_KINDS).filter(([k]) => runs && runs[k]).map(([k, w]) => `${count(runs[k].n, ...w)}, ${runs[k].took}`).join("; ");
+const OUTSIDE = { sent: "sent, not fetched yet", here: "arrived, not in the ledger yet", log: "in the take log only" };
+/** Takes paid for that the ledger does not hold, each on its own line. */
+const outsideRows = (rows) => arr(rows).map((r) => h("span", { class: "small" },
+  `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${r.job} take ${r.take}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));
+
+/** Every dollar of the world: each film against its budget with its jobs, the takes the ledger does not hold, the costs
+    that belong to no film's job, and what the desk's timed runs took. The parts add up to the total. */
+function spendSec(L) {
+  const S = L.extra.spend;
+  if (!S) return sec("Spend", null, null, h("p", { class: "small faint" }, "The spend could not be read."));
+  const jobRows = (jobs, fid) => h("table", { class: "wd-spend" },
+    h("thead", {}, h("tr", {}, ["Job", "Takes", "Spent", "Cap"].map((x) => h("th", { attrs: { scope: "col" } }, x)))),
+    h("tbody", {}, jobs.map((j) => {
+      const cost = arr(j.costs).reduce((n, c) => n + (Number(c.usd) || 0), 0);
+      return h("tr", {},
+        h("td", {}, fid ? h("a", { href: stepHref(L.project, fid, "shots", j.id) }, j.id) : j.id),
+        h("td", {}, String(j.takes), j.unpriced ? `, ${j.unpriced} not priced` : ""),
+        h("td", {}, fmt.money(j.usd + cost), cost ? ` (${fmt.money(cost)} in other costs)` : ""),
+        h("td", { class: j.cap_over ? "red" : "" }, j.cap_usd === null ? "no cap" : fmt.money(j.cap_usd)));
+    })));
+  const jobsOf = (jobs, fid) => (jobs.length ? h("details", { class: "small", open: L.openJobs.has(fid), on: { toggle: (e) => L.openJobs[e.currentTarget.open ? "add" : "delete"](fid) } }, h("summary", {}, count(jobs.length, "job")), jobRows(jobs, fid)) : null);
+  const filmRowOf = (f) => {
+    const pct = f.budget_usd ? (f.spend.total / f.budget_usd) * 100 : 0;
+    return h("div", { class: "fl-row" },
+      h("div", { class: "fl-row-text" },
+        h("b", {}, f.title || f.id),
+        h("span", { class: overBudget(f) ? "red" : "" }, `${spentWords(f)}${overBudget(f) ? `: ${fmt.money(f.over)} over the budget` : f.budget_usd ? "" : ", no budget set"}`,
+          f.spend.unpriced ? h("span", { class: "muted" }, `, ${count(f.spend.unpriced, "take")} not priced`) : null),
+        f.budget_usd ? h("div", { class: `meter${overBudget(f) ? " over" : pct >= 80 ? " near" : ""}`, attrs: { role: "meter", "aria-valuemin": "0", "aria-valuemax": String(f.budget_usd), "aria-valuenow": String(Math.min(f.spend.total, f.budget_usd)), "aria-label": `Spend of ${f.title || f.id} against its budget` } }, h("span", { style: { width: `${Math.min(100, pct)}%` } })) : null,
+        outsideRows(f.outside),
+        jobsOf(arr(f.jobs), f.id)),
+      h("div", { class: "fl-row-acts" }, button(f.budget_usd ? "Change the budget" : "Set a budget", { small: true, title: `Budget of ${f.title || f.id}`, onClick: () => openFilmSettings(L.ctx, f.id, BUDGET) })));
+  };
+  const [real, standIn] = [runWords(S.runs && S.runs.real), runWords(S.runs && S.runs.stand_in)];
+  return sec("Spend", null, null,
+    h("p", {}, h("b", {}, fmt.money(S.total)), ` in this world: ${fmt.money(S.takes)} in takes, ${fmt.money(S.costs)} in other costs${S.outside_usd ? `, ${fmt.money(S.outside_usd)} in takes the ledger does not hold` : ""}${S.unpriced ? `; ${count(S.unpriced, "take")} not priced` : ""}.`),
+    arr(S.films).map(filmRowOf),
+    arr(S.loose).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Scenes in no film"), jobRows(S.loose, null))) : null,
+    arr(S.outside).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Takes of no film, not in the ledger"), outsideRows(S.outside))) : null,
+    arr(S.other).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Costs that belong to no film's job"),
+      S.other.map((c) => h("span", {}, `${fmt.money(c.usd)}: ${c.what || "no words"}`, h("span", { class: "muted" }, `, ${fmt.date(c.date)}`))))) : null,
+    h("p", { class: "small muted wd-note" }, real ? `Time spent by the runs this desk has timed: ${real}.` : "No run has been timed in this world yet."),
+    standIn ? h("p", { class: "small muted wd-note" }, `Stand-in tools, not counted there: ${standIn}.`) : null);
 }
 
 function assetCounts(L) {
@@ -203,6 +258,7 @@ function draw(L) {
   const d = L.data;
   const films = [...arr(d.films)].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const top = L.el.scrollTop;
+  const spend = L.spendEl = spendSec(L);
   clear(L.el).appendChild(h("div", { class: "fl-work wd" },
     h("div", { class: "wd-head" },
       h("h1", { class: "wd-title" }, d.title || d.name),
@@ -210,24 +266,28 @@ function draw(L) {
       worldWaiting(L, films)),
     sec("Films", films.length, [button("New film", { kind: "primary small", onClick: () => openFilmAdd(L.ctx) })],
       films.length ? h("div", { class: "wd-films" }, films.map((f) => filmRow(L, f))) : h("p", { class: "muted" }, "No films in this world yet.")),
+    spend,
     backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
     assetCounts(L),
     worldAttention(L),
     worldFacts(L),
     sec("Backup", null, null, L.backup.el)));
   L.el.scrollTop = top;
+  if (L.at !== "spend" && arr(L.ctx.params)[0] === "spend") spend.scrollIntoView({ block: "start" }); // #/p/<world>/spend
+  L.at = arr(L.ctx.params)[0] || "";
 }
 
 async function load(L) {
   const mine = ++L.seq;
-  const [model, takes, run, aff] = await Promise.all([
+  const [model, takes, run, aff, spend] = await Promise.all([
     api.model(L.project).catch(() => null),
     api.takes(L.project).catch(() => null),
     api.run(L.project).catch(() => null),
     api.affected(L.project).catch(() => null),
+    api.spend(L.project).catch(() => null),
   ]);
   if (live !== L || mine !== L.seq) return;
-  L.extra = { model, takes, run, aff };
+  L.extra = { model, takes, run, aff, spend };
   // learningRow and flagRow read L.film.model and L.film.aff
   L.film = { model, aff, d: L.data };
   draw(L);
@@ -235,7 +295,7 @@ async function load(L) {
 
 export default {
   async mount(el, ctx) {
-    const L = { el, ctx, project: ctx.project, data: ctx.data, extra: { model: null, takes: null, run: null, aff: null }, film: { model: null, aff: null }, strips: [], busy: false, learn: null, seq: 0 };
+    const L = { el, ctx, project: ctx.project, data: ctx.data, extra: { model: null, takes: null, run: null, aff: null, spend: null }, at: "", openJobs: new Set(), film: { model: null, aff: null }, strips: [], busy: false, learn: null, seq: 0 };
     L.backup = backupBody(() => L.ctx);
     live = L;
     el.appendChild(h("div", { class: "muted" }, spinner(), " Reading the world..."));

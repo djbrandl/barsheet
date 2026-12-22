@@ -9,6 +9,8 @@ fp project <p> set [init's flags but --title optional; --length ""/--bpm "" clea
 fp project <p> set --background T | --background-file F               # the world's background: backstory, context; "" clears
 fp film <p> add --title T [--about T] [--length S] [--order k]   # a new film fNN (never reused)
 fp film <p> set <fid> [--title T] [--about T] [--length S|""] [--order k] | remove <fid> | list [--json]
+    # add and set also take --budget USD (0.01 to 100000, "" clears; what the director means to spend: a desk turn may not
+    #   set it, and going over it refuses nothing)
     # add and set also take --background T | --background-file F (the film's background, at most 12000 characters; "" clears)
 fp background <p> [--film F] [--json]                            # read: the world's background, or with --film that film's
     # remove: only a film with no scene and no story or script version that is not retired (fp art <p> film:<fid>
@@ -106,8 +108,8 @@ Item keys (flags, reports, `affected`): `project`, `story`, `script` (the only f
 ledger-sound.md); `film list` prints `fp.film_facts`; `ready` prints `fp.readiness`; `symptoms` prints `fp.SYMPTOMS`.
 
 **For the desk** (functions the server calls): `fp.film_facts(data, fid)` -> `{id, title, about, order, background_characters,
-target_length_s (its own, else the format's), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
-(entries naming its jobs), total, unpriced}, waiting (pending verdicts), step ("step N/7 name"), step_key, finish}`;
+target_length_s (its own, else the format's), budget_usd (or null), over (dollars past it, or null), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
+(entries naming its jobs), outside (its jobs' takes the ledger does not hold: `fp.off_ledger`), total, unpriced}, waiting (pending verdicts), step ("step N/7 name"), step_key, finish}`;
 `fp.film_step(L, film)` (the step of `fp.next_work(L, film)`); `fp.readiness(L, film=None, scene=None, job=None)` -> `{"films": [{id, title, counts,
 scenes: [{id, name, track, counts, needs, shots: [{shot, range_s, job, needs [{key, kind, label, exists, state,
 own_job, note, optional[, notices]}], draft {ready, why}, final {ready, unmet [{rung, why}], waived, waived_unmet},

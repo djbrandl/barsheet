@@ -14,7 +14,7 @@ import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstri
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { ruleVersion } from "../verdicts.js";
-import { openFilmSettings, backgroundSec } from "./world.js";
+import { openFilmSettings, backgroundSec, spentWords } from "./world.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, head, project, fid, ctx, film, lay, busy, learn, sel, seq, strip, readSeq}
@@ -355,9 +355,10 @@ function filmFactsSec(L) {
       row("Title", f.title), row("About", f.about), row("Film id", f.id),
       row("Target length", f.target_length_s ? `${f.target_length_s} s` : null),
       row("Planned", L.lay && L.lay.planned !== null ? `${L.lay.planned} s` : "no length yet"),
+      row("Budget", f.budget_usd ? fmt.money(f.budget_usd) : null),
       row("Order among the films", f.order),
       row("Scenes", arr(f.scenes).length),
-      row("Spent", `${fmt.money(sp.total || 0)}${sp.unpriced ? `, ${sp.unpriced} ${sp.unpriced === 1 ? "take" : "takes"} not priced` : ""}`),
+      row("Spent", `${spentWords(f)}${sp.unpriced ? `, ${sp.unpriced} ${sp.unpriced === 1 ? "take" : "takes"} not priced` : ""}`),
       row("Finish", f.finish && f.finish.state ? `${f.finish.state}${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}` : "not passed yet (Cut)")));
 }
 
