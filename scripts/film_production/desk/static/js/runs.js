@@ -1,9 +1,9 @@
 // barsheet desk: one run panel for the four tool runs the director starts from the page: a local H3 render (a job), a
 // Gemini review (an item, with the "review" or "arc" brief), a voice run (a scene's lines) and a still (a wanted picture
-// on this PC). Two steps, as the server
-// gives them: Prepare shows exactly what would run, its cost (megabytes sent, characters) and what past runs took;
-// Start sits behind the confirm its route asks for. Then the running state from GET run, the end sentence, the tool's
-// last line and a link to the result. A refusal is shown as the server's sentence. Nothing starts by itself.
+// on this PC). Prepare shows exactly what would run, its cost (megabytes sent, characters) and what past runs took. All
+// but a review are prepared when the panel opens, so Start is the one press, with what is missing or changed beside it;
+// the press that asks for a still starts it too when nothing stands against it. Then the running state from GET run, the
+// end sentence, the tool's last line and a link to the result. A refusal is shown as the server's sentence.
 
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, errorText, modal, confirmDialog, fmt } from "./ui.js";
@@ -17,8 +17,9 @@ const many = (x) => (Array.isArray(x) ? x : typeof x === "string" && x ? [x] : [
 const KIND = {
   local: {
     title: "Check local render",
-    prepare: (p, it) => api.localPrepare(p, { job: it.item }),
-    start: (p, q, typed) => api.localStart(p, { quote: q.quote, confirm: typed }),
+    prepare: (p, it, mark) => api.localPrepare(p, { job: it.item, mark }),
+    start: (p, q) => api.localStart(p, { quote: q.quote, confirm: q.job }),
+    go: () => "Start the render",
     mine: (run, it) => run.job === it.item,
     link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the job on Shots"],
   },
@@ -31,8 +32,9 @@ const KIND = {
   },
   voice: {
     title: "Speak these lines",
-    prepare: (p, it) => api.voicePrepare(p, it.lines ? { scene: it.item, lines: it.lines } : { scene: it.item }),
-    start: (p, q, typed) => api.voiceStart(p, { quote: q.quote, confirm_chars: Number(typed) }),
+    prepare: (p, it, mark) => api.voicePrepare(p, { scene: it.item, lines: it.lines, mark }),
+    start: (p, q) => api.voiceStart(p, { quote: q.quote, confirm_chars: q.chars }),
+    go: (q) => `Speak the lines: ${q.chars} characters`,
     mine: (run, it) => run.scene === it.item,
     link: (p, it, model) => [itemHref(p, `timeline:${it.item}`, model), "Open the scene's cut and its placed sounds"],
   },
@@ -40,6 +42,7 @@ const KIND = {
     title: "Make this picture on this PC",
     prepare: (p, it) => api.stillPrepare(p, { id: it.item, mark: it.mark }),
     start: (p, q) => api.stillStart(p, { quote: q.quote, confirm: q.entry }),
+    go: () => "Make the picture",
     stop: (p, it) => api.stillStop(p, { id: it.item }),
     mine: (run, it) => run.key === `library:${it.item}`,
     link: (p, it, model) => [itemHref(p, `library:${it.item}`, model), "Open the picture"],
@@ -47,7 +50,6 @@ const KIND = {
 };
 
 const RUN_WORDS = { local: "local render", review: "review", voice: "voice run", still: "picture", paid: "paid take" };
-const ONE_PRESS = { review: "Start the review", still: "Make the picture" }; // started by a press; the others by typing
 
 function refusal(host, e) {
   add(host, h("div", { class: "rn-refused", attrs: { role: "alert" } },
@@ -67,24 +69,23 @@ const toolLines = (lines) => (lines.length
  * What prepare quoted, the same for every kind and in the same order: what will run, on what, what it costs, what it
  * writes, any problems; then the details; then the tool's own lines, folded.
  */
-/** "prompt v2, approved" / "prompt v2, not the approved version" / "no prompt yet", from a job's send facts. */
+const promptName = (p) => (p.v ? `prompt ${p.v}` : `the file ${p.path}`); // a file that is no version of the job's
+/** "prompt v2" / "prompt v2, kept" / "no prompt yet", from a job's send facts. */
 export function promptWords(prompt) {
   if (!prompt) return "no prompt yet";
-  const ok = prompt.approved && prompt.matches_registered !== false;
-  return `prompt ${prompt.v}, ${ok ? "approved" : "not the approved version"}${prompt.exists === false ? " (the file is missing)" : ""}`;
+  return `${promptName(prompt)}${prompt.kept ? ", kept" : ""}${prompt.exists === false ? " (the file is missing)" : prompt.matches_registered === false ? " (its file was edited after it was saved)" : ""}`;
 }
 
 /**
- * The rows of what a run sends, from fp's send facts: the prompt (approved or not) and every file with its size, a
- * file changed or added after the last approval marked. `notices` (a draft's problems) are plain rows, not alarms.
- * `plain`: facts only (a review never refuses on them).
+ * The rows of what a run sends, from fp's send facts: the prompt and every file with its size, a file added or changed
+ * since the last take (or since the prompt was written) marked. `plain`: facts only (a review sends its own files).
  */
-export function sendsRows(sends, { notices = [], plain = false } = {}) {
+export function sendsRows(sends, { plain = false } = {}) {
   if (!sends) return [];
   const files = arr(sends.files);
   const total = files.reduce((n, f) => n + (Number(f.bytes) || 0), 0);
   const fileRow = (f) => {
-    const mark = plain ? "" : f.after_approval === true ? "added or changed after the approval"
+    const mark = plain ? "" : f.changed_since === true ? `added or changed since ${(sends.since && sends.since.what) || "the last take"}`
       : f.changed === true ? (f.exists === false ? "missing on disk" : "differs from the file as registered") : "";
     return [
       `${f.role}${f.ref ? ` ${f.ref}` : ""}: ${f.path || "no file"}${f.bytes !== null && f.bytes !== undefined ? `, ${fmt.bytes(f.bytes)}` : ""}`,
@@ -92,17 +93,25 @@ export function sendsRows(sends, { notices = [], plain = false } = {}) {
     ];
   };
   return [
-    ["Prompt", promptWords(sends.prompt)],
+    ["Prompt", plain && sends.prompt ? promptName(sends.prompt) : promptWords(sends.prompt)],
     ["What will be sent", files.length
       ? [listOr(files.map(fileRow), ""), h("div", { class: "small muted" }, `${files.length} ${files.length === 1 ? "file" : "files"}, ${fmt.bytes(total)} in all`)]
       : h("span", { class: "faint" }, "nothing: this run sends no files")],
-    !plain && arr(notices).length ? ["Notices", listOr(arr(notices).map(String), "")] : null,
   ];
+}
+
+/** What is missing or changed before a run, beside the button that starts it: said, never in the way. */
+export function missingView(notices) {
+  return arr(notices).length ? h("div", { class: "rn-missing small" }, h("b", {}, "Missing or changed (the run starts all the same)"), listOr(arr(notices).map(String), "")) : null;
 }
 
 /** The facts of a quote, as rows [label, value]; a null row is left out. Shared with the paid take on Shots. */
 export const quoteFacts = (rows) => h("dl", { class: "kv rn-facts" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
 export { listOr };
+
+const ROUTE_WORDS = { "fal-seedance": "fal", replicate: "Replicate", wavespeed: "WaveSpeed" };
+/** The provider a paid route goes to, by its name. */
+export const routeWords = (route) => ROUTE_WORDS[route] || route || "the provider";
 
 /** The Time row, the same on every press that runs long: what past runs like it took, or that there is none. */
 export const timeRow = (said, label = "Time") => (said ? [label, said] : null);
@@ -112,8 +121,11 @@ export function budgetRow(b) {
   if (!b) return null;
   if (b.usd === null) return ["Film's budget", `none set; ${fmt.money(b.spent)} spent on ${b.title || b.film} so far`];
   const words = `${fmt.money(b.after)} of ${fmt.money(b.usd)} with this take (${fmt.money(b.spent)} spent so far${b.unpriced ? `, ${b.unpriced} not priced` : ""})`;
-  return ["Film's budget", b.over ? [words, h("div", { class: "red" }, budgetOver(b))] : words];
+  return ["Film's budget", words];
 }
+/** The row of the press that spends, under the line that says the take goes over the film's budget: in sight, never folded. */
+export const paidRow = (b, ...press) => [b && b.over ? h("div", { class: "rev-line red", attrs: { role: "status" } }, budgetOver(b)) : null,
+  h("div", { class: "row wrap" }, press)];
 export const budgetOver = (b) => `This take goes ${fmt.money(b.over)} over the budget of ${b.title || b.film}.`;
 
 /** A look in words: its id and name, and where it comes from. */
@@ -136,14 +148,14 @@ function quoteView(kind, q) {
   const tail = [
     ["What it writes", writes || h("span", { class: "faint" }, "nothing listed")],
     ["Problems", many(q.problems).length ? h("div", { class: "amber" }, listOr(many(q.problems).map(String), "")) : h("span", { class: "muted" }, "none found")],
-    ...sendsRows(q.sends, { notices: q.notices }),
+    ...sendsRows(q.sends),
   ];
   // the tool's whole sentence about what it writes stays with its own lines, folded
   const detail = q.writes_detail ? [`writes: ${q.writes_detail}`] : [];
   if (kind === "local") {
     return [
       facts([
-        ["What will run", `the local H3 render of job ${q.job || ""}${q.mode ? `, ${q.mode}` : ""}${q.grade ? `, graded ${q.grade}` : ""}`],
+        ["What will run", `the local H3 render of job ${q.job || ""}${q.mode ? `, ${q.mode}` : ""}${q.grade ? `, meant as a ${q.grade}` : ""}`],
         ["On", `this PC's ComfyUI${q.target ? ` (target ${q.target})` : ""}`],
         ["Cost", "no charge: it runs on this PC's GPU"],
         timeRow(q.time),
@@ -196,7 +208,7 @@ function quoteView(kind, q) {
       timeRow(q.time),
       ...tail,
       lines.length ? ["Lines", listOr(lines.map((ln) => [
-        h("span", { class: "mono" }, ln.id), ` ${ln.who}: ${ln.voice_name || "no voice"}, ${ln.chars} characters`,
+        h("span", { class: "mono" }, ln.id), ` ${ln.who}: "${ln.text || ""}", ${ln.voice_name || "no voice"}, ${ln.chars} characters`,
         ln.at_s !== null && ln.at_s !== undefined ? ` at ${fmt.tc(ln.at_s)}` : "", ln.file ? `, to ${ln.file}` : ""]), "")] : null,
       skipped.length ? ["Skipped", listOr(skipped, "")] : null,
     ]),
@@ -206,19 +218,20 @@ function quoteView(kind, q) {
 
 /**
  * runPanel(ctx, {kind: local|review|voice|still, item: job id | item key | scene id | library id, brief?, lines?, label?}) ->
- * {el, stop()}. The panel opens at its Prepare step; nothing runs until the director presses Start and confirms. `press`
- * (a still): the panel was opened by the press that makes it, so it prepares at once, and starts when the server says one
- * press is enough (nothing to warn of, what the card showed still holds, and none like it took over five minutes).
+ * {el, stop()}. Nothing runs until the director presses Start. `press` (a still): the panel was opened by the press that
+ * makes it, so it starts when the server says one press is enough (one_press in desk/runs.py).
  */
 export function runPanel(ctx, it) {
   const K = KIND[it.kind];
   const project = ctx.project;
   const body = h("div", { class: "rn-body" });
   const el = h("div", { class: "rn" }, body);
-  const S = { phase: "idle", quote: null, run: null, error: null, timer: 0, tick: 0, elapsedEl: null, other: null, typed: "", model: null, stopping: false };
+  const S = { phase: "idle", quote: null, run: null, error: null, timer: 0, tick: 0, elapsedEl: null, other: null, model: null, stopping: false };
 
   const alive = () => el.isConnected || S.phase === "idle"; // before it is placed, it is still alive
 
+  /** Whether the picture this panel is for is made: one entry, one picture. */
+  const filled = () => it.kind === "still" && S.phase === "ended" && !!S.run && S.run.state === "done";
   /** "02:31" since the run started (by the server's start time), or "" when it gave none. */
   function elapsedText() {
     const t0 = S.run && S.run.started ? Date.parse(S.run.started) : NaN;
@@ -246,6 +259,7 @@ export function runPanel(ctx, it) {
     const keepFocus = document.activeElement && body.contains(document.activeElement) ? document.activeElement.dataset.rn : null;
     clear(body);
     if (S.other) add(body, h("p", { class: "small amber" }, S.other));
+    if (S.earlier && S.run && S.phase !== "ended") add(body, h("p", { class: "small muted" }, `The last ${RUN_WORDS[it.kind]} here${S.run.ended ? `, ended ${fmt.datetime(S.run.ended)}` : ""}: ${S.run.outcome || S.run.state}`));
     if (S.phase === "running") {
       const since = elapsedText();
       S.elapsedEl = since ? h("span", { class: "mono" }, since) : null;
@@ -265,12 +279,11 @@ export function runPanel(ctx, it) {
         href && (it.kind !== "still" || r.state === "done") ? h("div", {}, h("a", { class: "btn small", href }, words)) : null, // no picture, nothing to open
         toolLines(own));
     }
-    const filled = it.kind === "still" && S.phase === "ended" && S.run && S.run.state === "done"; // one entry, one picture
-    if ((S.phase === "idle" || S.phase === "ended" || S.phase === "refused") && !filled && !S.opening) {
+    if ((S.phase === "idle" || S.phase === "ended" || S.phase === "refused") && !filled() && !S.opening) {
       const prep = button(S.phase === "idle" ? "Prepare" : "Prepare again", { kind: "primary small", onClick: () => prepare() });
       prep.dataset.rn = "prepare";
       add(body,
-        S.phase === "idle" ? h("p", { class: "small muted" }, `Prepare shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press ${it.kind === "still" ? "Make the picture" : "Start and confirm"}.`) : null,
+        S.phase === "idle" ? h("p", { class: "small muted" }, `Prepare shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press ${it.kind === "review" ? "Start and confirm" : "the button that starts it"}.`) : null,
         h("div", { class: "row" }, prep));
       if (S.error) refusal(body, S.error);
     }
@@ -278,7 +291,7 @@ export function runPanel(ctx, it) {
     if ((S.phase === "ready" || S.phase === "starting") && S.quote) {
       const q = S.quote;
       add(body, quoteView(it.kind, q));
-      if (q.expires_s && it.kind !== "still") add(body, h("p", { class: "small faint" }, `This quote holds for ${Math.round(q.expires_s / 60)} minutes.`));
+      if (q.expires_s && it.kind === "review") add(body, h("p", { class: "small faint" }, `This quote holds for ${Math.round(q.expires_s / 60)} minutes.`));
       add(body, confirmRow());
       if (S.error) refusal(body, S.error);
     }
@@ -309,33 +322,19 @@ export function runPanel(ctx, it) {
   }
 
   function confirmRow() {
-    const busy = S.phase === "starting";
-    if (ONE_PRESS[it.kind]) {
-      const go = button(ONE_PRESS[it.kind], { kind: "primary small", onClick: () => start() });
+    if (S.phase === "starting") return h("div", { class: "muted small", attrs: { role: "status" } }, spinner(), " Starting...");
+    if (it.kind === "review") {
+      const go = button("Start the review", { kind: "primary small", onClick: () => start() });
       go.dataset.rn = "start";
-      if (busy) go.setAttribute("aria-disabled", "true");
       return h("div", { class: "row wrap" }, go, button("Cancel", { kind: "ghost small", onClick: () => { S.quote = null; S.phase = "idle"; S.error = null; paint(); } }));
     }
-    const want = it.kind === "local" ? S.quote.job || it.item : String(S.quote.chars);
-    const label = it.kind === "local" ? `Type the job id to start: ${want}` : `Type the character count to start: ${want}`;
-    const why = it.kind === "local" ? "Typing it confirms this job is the one that takes the GPU." : "Typing it confirms the characters this spends from the account.";
-    const inputId = `rn-confirm-${Math.random().toString(36).slice(2, 8)}`;
-    const input = h("input", { class: "input narrow", type: "text", id: inputId, value: S.typed, attrs: { autocomplete: "off" } });
-    input.dataset.rn = "confirm";
-    const go = button(it.kind === "local" ? "Start the render" : "Speak the lines", { kind: "primary small", onClick: () => start() });
+    const go = button(K.go(S.quote), { kind: "primary run-go", onClick: () => start() });
     go.dataset.rn = "start";
-    const sync = () => {
-      S.typed = input.value;
-      go.setAttribute("aria-disabled", busy || input.value.trim() !== want ? "true" : "false");
-    };
-    input.addEventListener("input", sync);
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); start(); } });
-    sync();
+    const moved = arr(S.quote.changed);
     return h("div", { class: "rn-confirm" },
-      h("label", { class: "rn-confirm-label", htmlFor: inputId }, label),
-      h("div", { class: "small muted" }, why),
-      h("div", { class: "row wrap" }, input, go,
-        button("Cancel", { kind: "ghost small", onClick: () => { S.quote = null; S.typed = ""; S.phase = "idle"; S.error = null; paint(); } })));
+      moved.length ? h("div", { class: "rn-line amber", attrs: { role: "alert" } }, `Nothing was started, because this is not what was shown: ${moved.join("; ")}. Above is what it is now.`) : null,
+      missingView(S.quote.notices),
+      h("div", { class: "row wrap" }, go));
   }
 
   /** `press`: the press that opened the panel, which starts it too when nothing stands first; no later press does. */
@@ -343,7 +342,6 @@ export function runPanel(ctx, it) {
     if (S.phase === "preparing" || S.phase === "starting" || S.phase === "running") return;
     S.phase = "preparing";
     S.error = null;
-    S.typed = "";
     paint();
     try {
       S.quote = await K.prepare(project, it);
@@ -359,8 +357,6 @@ export function runPanel(ctx, it) {
 
   async function start() {
     if (S.phase !== "ready" || !S.quote) return;
-    const want = it.kind === "local" ? S.quote.job || it.item : String(S.quote.chars);
-    if (!ONE_PRESS[it.kind] && S.typed.trim() !== want) return;
     if (it.kind === "review") {
       const files = arr(S.quote.files);
       const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a review of ${S.quote.key}? Time: ${S.quote.time}.`, confirmLabel: "Send for review" });
@@ -371,7 +367,15 @@ export function runPanel(ctx, it) {
     S.error = null;
     paint();
     try {
-      const res = await K.start(project, S.quote, S.typed.trim());
+      // the check again, against what this panel shows; a still's start does it itself, and keeps the seed that was shown
+      if (it.kind === "local" || it.kind === "voice") {
+        S.quote = await K.prepare(project, it, S.quote.mark);
+        if (S.quote.changed.length) {
+          S.phase = "ready";
+          return paint();
+        }
+      }
+      const res = await K.start(project, S.quote);
       S.run = res && res.run ? res.run : null;
       S.quote = null;
       S.phase = "running";
@@ -380,7 +384,7 @@ export function runPanel(ctx, it) {
       poll();
     } catch (e) {
       S.error = e;
-      S.phase = it.kind === "still" ? "refused" : "ready"; // a picture has nothing typed to keep: it is prepared again
+      S.phase = it.kind === "review" ? "ready" : "refused"; // its check is spent: "Prepare again" is the way on
       paint();
     }
   }
@@ -422,13 +426,13 @@ export function runPanel(ctx, it) {
     try { S.model = await api.model(project); } catch { S.model = null; }
     await poll();
     S.opening = false;
-    if (it.press && S.phase !== "running" && el.isConnected) prepare(true);
+    if (it.kind !== "review" && !S.other && el.isConnected && !filled() && (S.phase === "idle" || S.earlier)) prepare(!!it.press);
+    else if (it.press) paint();
   });
   return { el, stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
 }
 
-/** A dialog holding one run panel. `title` defaults to the kind's own words. */
-/** The run panel in a dialog; `it.closed()` when it closes. */
+/** A dialog holding one run panel. `title` defaults to the kind's own words; `it.closed()` when it closes. */
 export function openRun(ctx, it) {
   const K = KIND[it.kind];
   const panel = runPanel(ctx, it);

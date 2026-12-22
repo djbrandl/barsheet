@@ -46,6 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, targets  # noqa: E402
+from film_production.core import files as files_  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED = range(8)
 DEFAULT_MAX_MB = 20.0
@@ -314,14 +315,14 @@ def resolve(L, key: str) -> Item:
                                    f"{'animatic_vNNN.mp4' if what == 'animatic' else 'guide'}: name one with --file")
         else:
             files = pictures_of(root)
-        return Item(key, what, f"{sid} {rung} {cur['v']} ({cur.get('verdict')})", root, files, sc=sc, version=cur)
+        return Item(key, what, f"{sid} {rung} {fp.version_words(cur)}", root, files, sc=sc, version=cur)
     if kind == "shot":
         shot, sc = find_shot(L, ident)
         for art in ("board", "paint"):
             cur = fp.current(fp.slot("shot", shot, art))
             if cur:
                 root = need_media(fp.abs_path(L, cur["path"]), f"shot {ident} {art} {cur['v']}")
-                return Item(key, "board", f"shot {ident} {art} {cur['v']} ({cur.get('verdict')})", root,
+                return Item(key, "board", f"shot {ident} {art} {fp.version_words(cur)}", root,
                             pictures_of(root), sc=sc, shot=shot, version=cur)
         raise fp.UserError(f"shot {ident} has no board or paint version")
     if kind == "library":
@@ -447,14 +448,15 @@ def prompt_text(L, job: dict, take: dict | None) -> tuple[str, str]:
     v = v or (fp.current(sl) if versions else None)
     if v is None:
         return "no prompt version", ""
-    f = fp.abs_path(L, v["path"])
     try:
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = files_.text(files_.named(L.dir, v["path"]), "replace")
+    except files_.Outside:  # never uploaded: a world from an archive can name any file of this PC
+        return f"prompt {v['v']} (outside this world, not sent)", ""
     except OSError:
         return f"prompt {v['v']} (missing on disk: {v['path']})", ""
     if len(text) > PROMPT_MAX:
         text = text[:PROMPT_MAX] + f"\n[cut at {PROMPT_MAX} characters]"
-    return f"prompt {v['v']} ({v.get('verdict')})", text
+    return f"prompt {fp.version_words(v)}", text
 
 
 def brief_take(L, item: Item, sends) -> list[str]:
@@ -649,39 +651,6 @@ def slug(key: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-")[:80] or "item"
 
 
-class RunLog:
-    """reviews/<slug>_<stamp>[_k].log: a new name per run (created exclusively); its stem is the report's."""
-
-    def __init__(self, reviews: Path, key: str):
-        reviews.mkdir(parents=True, exist_ok=True)
-        base = f"{slug(key)}_{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
-        k = 0
-        while True:
-            stem = base if k == 0 else f"{base}_{k}"
-            self.path = reviews / f"{stem}.log"
-            self.report = reviews / f"{stem}.md"
-            if not self.report.exists():
-                try:
-                    os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-                    break
-                except FileExistsError:
-                    pass
-            k += 1
-        self.lines: list[str] = []
-
-    def add(self, text: str) -> None:
-        self.lines += str(text).rstrip("\n").splitlines() or [""]
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text("\n".join(self.lines) + "\n", encoding="utf-8")
-        os.replace(tmp, self.path)
-
-
-def write_beside(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def kill_tree(proc: subprocess.Popen) -> None:
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
@@ -723,7 +692,7 @@ def remove_folder(d: Path) -> bool:
     return False
 
 
-def report_text(L, item: Item, sends, of: Path, model, brief: str, answer: str, log: RunLog, cap: int,
+def report_text(L, item: Item, sends, of: Path, model, brief: str, answer: str, log: files_.RunLog, cap: int,
                 check: str, brief_name: str = "review") -> str:
     rel = lambda p: fp.store_path(L, Path(p))  # noqa: E731
     head = [f"# Gemini review: {item.key}", "", f"- item: {item.key} ({item.label})", f"- brief: {brief_name}",
@@ -812,7 +781,8 @@ def run(argv=None) -> int:
 
 
 def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, ffmpeg, ffprobe) -> int:
-    log = RunLog(L.dir / REVIEWS, item.key)
+    log = files_.RunLog(L.dir / REVIEWS, f"{slug(item.key)}_{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}", but=".md")
+    report = log.path.with_suffix(".md")  # its stem is the report's
     tmp = Path(tempfile.mkdtemp(prefix="film_review_"))
     log.add(f"{fp.now()} review {item.key}; temp folder {fp.posix(tmp)}")
     try:
@@ -829,7 +799,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
                           f"{fp.posix(log.path)}")
                     return EXIT_FAILED
             else:
-                shutil.copyfile(s["src"], out)
+                files_.copy_new(s["src"], out)
             s["sent_bytes"] = out.stat().st_size
             s["probe"] = probe(ffprobe, out)
             log.add(f"file {s['name']}: {fp.posix(s['src'])} sha1 {s['sha1']} {s['bytes']} bytes; sent "
@@ -881,10 +851,10 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         verified, check = read_check(text, sends)
         log.add(f"read check: {check}")
         model = a.model
-        write_beside(log.report, report_text(L, item, sends, of, model, brief, text, log, cap, check, a.brief))
-        log.add(f"{fp.now()} report {fp.posix(log.report)}")
+        files_.swap_in(report, files_.as_text(report_text(L, item, sends, of, model, brief, text, log, cap, check, a.brief)))
+        log.add(f"{fp.now()} report {fp.posix(report)}")
         reg = [*tool_cmd(a.fp), "report", a.project, "add", "--item", item.key, "--by", "gemini", "--file",
-               str(log.report), "--of", str(of)] + (["--model", model] if model else [])
+               str(report), "--of", str(of)] + (["--model", model] if model else [])
         log.add(f"register: {subprocess.list2cmdline(reg)}")
         try:
             r = subprocess.run(reg, cwd=str(fp.ROOT), capture_output=True, text=True, encoding="utf-8",
@@ -893,7 +863,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         except (OSError, subprocess.TimeoutExpired):
             rcode, rout = None, "fp could not be run or did not finish"
         log.add(f"fp exit {rcode}\n{rout}")
-        print(f"report: {fp.posix(log.report)}")
+        print(f"report: {fp.posix(report)}")
         if not verified:
             print("note: the report is marked not verified as having read the file")
         print(f"log: {fp.posix(log.path)}")

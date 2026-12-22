@@ -9,7 +9,7 @@ import subprocess
 import pytest
 
 from test_find import NODE, REPO
-from test_film_desk import ok, pdesk  # noqa: F401  (pdesk is a fixture)
+from test_film_desk import ok, pdesk, touch  # noqa: F401  (pdesk is a fixture)
 
 pytestmark = NODE
 
@@ -222,10 +222,9 @@ def test_only_the_press_on_the_card_starts_by_itself(page, first):
       document.body.appendChild(p.el);
       const opening = text(p.el);
       await settle(60);
-      const cancel = find(p.el, 'Cancel');
-      if (cancel) cancel.click();
+      if (find(p.el, 'Make the picture')) { find(p.el, 'Make the picture').click(); await settle(60); }
       const at = calls.length;
-      (find(p.el, 'Prepare') || find(p.el, 'Prepare again')).click();
+      find(p.el, 'Prepare again').click();
       await settle(60);
       out({ opening, later: calls.slice(at), mark: calls[0], make: !!find(p.el, 'Make the picture') });
     """, {"quote": QUOTE, "first": first})
@@ -277,11 +276,11 @@ FORMS = """
   const field = (words) => document.body.querySelectorAll('.fm-row').find((x) => text(x).startsWith(words));
   const ctx = { project: 'beta', refreshAll: async () => {}, navigate: (to) => went.push(to) };
   const went = [], sent = [];
-  document.body.appendChild(Object.assign(document.createElement("div"), { id: "overlays" }));
+  for (const id of ['overlays', 'toasts']) document.body.appendChild(Object.assign(document.createElement('div'), { id }));
 """
 
 
-def test_a_saved_prompt_says_saved_and_what_the_guide_misses_and_nothing_else(pdesk, page):  # noqa: F811
+def test_a_saved_prompt_closes_and_says_what_the_guide_misses_and_nothing_else(pdesk, page):  # noqa: F811
     d = pdesk
     wanted(d, 1)
     data = answers(d)
@@ -302,14 +301,15 @@ def test_a_saved_prompt_says_saved_and_what_the_guide_misses_and_nothing_else(pd
       boxes[7].value = 'a lamp above'; boxes[7].fire('input');
       find(document.body, 'Save the prompt').click();
       await settle();
-      out({ before, said: text(document.body.querySelector('.fm-result')), sent, unedited });
+      out({ before, said: text(document.getElementById('toasts')), open: document.body.querySelectorAll('.modal').length, sent, unedited });
     """, data)
     assert got["unedited"] == "Nothing changed." and len(got["sent"]) == 1
     assert got["sent"][0]["of"] == next(x for x in data["assets"]["library"])["write"]["of"] and len(got["sent"][0]["fields"]) == 9
     assert "puts its own words in front when the picture is made: misty style." in got["before"] and "ramifications" not in got["before"]
-    assert got["said"].startswith("Saved.") and "Light: it says nothing about the shadows." in got["said"]
-    assert "library r001 is older" in got["said"]  # its own row, and no other's
-    assert not any(x in got["said"] for x in ("j_a", "wanted)", "fails", "prompting.md")) and got["sent"][0]["op"] == "ref.set"
+    misses = sum(not x.get("note") for x in data["said"]["check"])
+    assert misses > 1 and f"The prompt of r001 is saved. The Krea guide misses {misses} things in it: they stand on its card." in got["said"]
+    assert "1 thing does not agree with the rest now" in got["said"]  # its own row, and no other's
+    assert "j_a" not in got["said"] and got["sent"][0]["op"] == "ref.set" and got["open"] == 0
 
 
 @pytest.mark.parametrize("made, prepared, went", [
@@ -412,12 +412,34 @@ def test_words_typed_in_the_nine_fields_while_they_are_saved_are_saved_next(pdes
       const status = text(document.body.querySelector('.fm-foot'));
       find(document.body, 'Save the prompt').click();
       await settle();
+      const open = document.body.querySelectorAll('.modal').length;
       done();
       await settle();
-      out({ hair: boxes[2].value, status, second: sent[1], after: text(document.body.querySelector('.fm-foot')) });
+      out({ hair: boxes[2].value, status, second: sent[1], open, left: document.body.querySelectorAll('.modal').length });
     """, answers(d))
-    assert got["hair"] == "red hair" and "1 unsaved change" in got["status"] and "unsaved" not in got["after"]
+    assert got["hair"] == "red hair" and "1 unsaved change" in got["status"] and (got["open"], got["left"]) == (1, 0)
     assert got["second"] == {"op": "ref.set", "id": "r001", "fields": {"hair": "red hair"}}
+
+
+def test_add_to_library_on_a_card_and_the_library_are_one_thing(pdesk, page):  # noqa: F811
+    d = pdesk
+    touch(d.projects / "beta/refs/ana.png", b"\x89PNG\r\n\x1a\nana")
+    ok(d, {"op": "cast.set", "name": "Ana", "sheet": "refs/ana.png"})
+    sheet = d.get("/api/projects/beta/assets")[1]["cast"][0]
+    before = answers(d)
+    ok(d, {"op": "ref.add", "file": sheet["sheet"]["path"], "tags": ["character"], "cast": [sheet["name"]]})
+    after = answers(d)
+    rid = next(x["id"] for x in after["assets"]["library"] if x["path"] == sheet["sheet"]["path"])
+    got = page(PAGE + """
+      const card = () => el.querySelectorAll('.lib-ref').find((x) => x.dataset.item === `cast:${DATA.name}`);
+      await page.mount(el, ctx(null));
+      const first = text(card());
+      DATA.assets = DATA.after.assets;
+      await page.update({ ...ctx(null), arrival: 2 });
+      out({ first, then: text(card()), to: card().querySelectorAll('a').map((x) => x.getAttribute('href') || x.href) });
+    """, {**before, "after": after, "name": sheet["name"]})
+    assert "Add to library" in got["first"] and "Add to library" not in got["then"] and f"In the library as {rid}" in got["then"]
+    assert f"#/p/beta/f/f01/assets/library%3A{rid}" in got["to"]  # which opens its row on Pictures
 
 
 def test_words_typed_in_any_form_while_it_is_saved_stay_unsaved(pdesk, page):  # noqa: F811

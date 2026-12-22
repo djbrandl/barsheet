@@ -376,14 +376,14 @@ def test_a_prompt_changed_after_it_was_laid_out_is_said(hand):
 
 def test_a_copy_that_fails_halfway_leaves_nothing_the_next_press_does_not_take_away(hand, monkeypatch):
     d, p = hand, hand.projects / "beta"
-    folder, real = p / "by_hand" / d.rid, shutil.copyfile
+    folder, real = p / "by_hand" / d.rid, fp.files_.swap_in
 
-    def full(src, dst):
-        if str(dst).endswith("02_Mara_sheet.png"):
+    def full(f, data, *more):
+        if f.name == "02_Mara_sheet.png":
             raise OSError("the disk is full")
-        return real(src, dst)
+        return real(f, data, *more)
     L = fp.Ledger(str(p)).load()
-    monkeypatch.setattr(fp.shutil, "copyfile", full)
+    monkeypatch.setattr(fp.files_, "swap_in", full)
     with pytest.raises(fp.UserError, match="could not be written"):
         fp.prepare_by_hand(L, fp.find_ref(L.data, d.rid))
     monkeypatch.undo()

@@ -11,10 +11,6 @@ export class ApiError extends Error {
 
 import { filmQuery } from "./nav.js";
 
-const seenMarks = new Map(); // a text file's address -> the mark of the words last read from it here
-/** The mark of the words last read at a file's `text_url` on this page, or undefined. */
-export const seenAt = (url) => seenMarks.get(url);
-
 const GENERIC = "The desk could not do that. The server log has the reason.";
 
 async function request(method, path, body) {
@@ -61,7 +57,7 @@ export const api = {
   /** Every tool looked at now: {tools: [{id, name, use, wired, reach, key, blocked: [{work, why}]}]}. */
   healthTools: () => request("GET", "/api/health/tools"),
   projects: () => request("GET", "/api/projects"),
-  /** Every verdict waiting on the director: {worlds: [{name, title, films, items, error}]}. */
+  /** Takes to pick and runs that failed or are not fetched: {worlds: [{name, title, films, items, error}]}. */
   waiting: () => request("GET", "/api/waiting"),
   /** {going: [...], rows: [...], unread, broken, total}: the run queue of every world (desk/run_queue.py view). */
   queue: () => request("GET", "/api/queue"),
@@ -90,8 +86,8 @@ export const api = {
   refs: (p, film) => request("GET", pUrl(p, "/refs" + filmQuery(film))),
   takes: (p, film) => request("GET", pUrl(p, "/takes" + filmQuery(film))),
   files: (p, rel) => request("GET", pUrl(p, "/files?" + query({ path: rel }))),
-  /** `url` is a file's `text_url`. What was read is remembered: a verdict is on those words (seenAt). */
-  text: (url) => request("GET", url).then((d) => { if (d && d.seen) seenMarks.set(url, d.seen); return d; }),
+  /** `url` is a file's `text_url`. */
+  text: (url) => request("GET", url),
 
   review: (p, body) => request("POST", pUrl(p, "/review"), body),
   castAdd: (p, body) => request("POST", pUrl(p, "/cast"), body),
@@ -124,6 +120,7 @@ export const api = {
   /** body: {quote, confirm_usd, label, changed?} */
   runStart: (p, body) => request("POST", pUrl(p, "/run/start"), body),
   /** body: {job, request_id}; fetches a result already paid for. */
+  runNotMade: (p, body) => request("POST", pUrl(p, "/run/not-made"), body),
   runResume: (p, body) => request("POST", pUrl(p, "/run/resume"), body),
   /** params: {seconds, res, guide, runs, route} */
   price: (params) => request("GET", "/api/price?" + query(params)),
@@ -164,7 +161,7 @@ export const api = {
   job: (p, id) => request("GET", pUrl(p, "/job?" + query({ id }))),
   /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */
   affected: (p) => request("GET", pUrl(p, "/affected")),
-  /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s, idea_waits}|null}], world}: what is out of date and what follows. */
+  /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s}|null}], world}: what is out of date and what follows. */
   outOfDate: (p, film) => request("GET", pUrl(p, "/out-of-date") + filmQuery(film)),
   /** The reports registered on an item: {reports: [{id, by, model, date, path, stale, verified, file}]}. */
   reviews: (p, key) => request("GET", pUrl(p, "/reviews?" + query({ key }))),

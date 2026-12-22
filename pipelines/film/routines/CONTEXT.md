@@ -24,8 +24,8 @@ Every routine: ask its one question first, with a recommendation and the reason;
 The desk's Draft buttons on an empty step send `Draft the routine <name> for <id>.` (the open film, the scene, or the wanted picture). It is the same routine without its question:
 
 - Do not ask. Take the recommendation the `Asks first` line names, and say in the report which one you took.
-- Work from the current version of what came before, approved or not. The ledger records work that is ahead of an approval; it never refuses for order.
+- Work from the version in use of what came before. Nothing waits for an approval, and the ledger never refuses for order.
 - The number NNN in a new file's name is the one `fp status` gives as "next is vN", else one more than the highest version; the number of a removed version is not given again. A text version needs no name from you: you write no file for one. Its whole words (idea, script, song brief, beats, plan, prompt) go with the `fp` call as `text`, `-` in place of the file, and fp names and writes the file.
 - Nothing is settled for the director: a line they did not state is marked `[added]`, an open question stays open and is named in the report.
-- What you write is registered pending. Never a verdict, a render, an upload or a spend.
+- What you write is registered and is then the version in use. Never over a version the director kept, never a pick, a render, an upload or a spend.
 - With nothing to work from (no story for a script, no beats for a plan), write nothing and say what is missing.

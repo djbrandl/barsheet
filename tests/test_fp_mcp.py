@@ -20,7 +20,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 from film_production import fp  # noqa: E402
-from test_film_desk import build_alpha, touch, waive  # noqa: E402
+from test_film_desk import build_alpha, touch  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("film_desk_fp_mcp", REPO / "scripts/film_production/desk/fp_mcp.py")
 mcp = importlib.util.module_from_spec(_spec)
@@ -64,15 +64,15 @@ def refused(cfg, tool, args) -> str:
 
 # --------------------------------------------------------------------------- the director's acts
 @pytest.mark.parametrize("args", [
-    ["review", "alpha", "s01", "stills", "v1", "approve"],
-    ["review", "alpha", "s01", "stills", "v1", "reject", "--note", "no"],
+    ["review", "alpha", "s01", "stills", "v1", "keep"],
+    ["review", "alpha", "s01", "stills", "v1", "unkeep"],
+    ["review", "alpha", "s01", "stills", "v1", "use", "--note", "no"],
     ["take", "alpha", "j_a", "1", "approve"],
     ["take", "alpha", "j_a", "1", "reject"],
     ["take", "alpha", "j_a", "add", "jobs/j_a/take_1.mp4", "--verdict", "approved"],
     ["adopt", "alpha", "s01", "stills", "stills/s01/v001", "--verdict", "approved"],
     ["job", "alpha", "s01", "grade", "j_a", "final"],
     ["project", "alpha", "set", "--bin-days", "1"],
-    ["job", "alpha", "s01", "grade", "j_a", "draft", "--as-is", "my words"],
     ["job", "alpha", "s01", "grade", "j_a", "draft"],
     ["job", "alpha", "s01", "grade", "j_old", "final"],
     ["job", "alpha", "s01", "add", "j_new", "--grade", "final"],
@@ -349,13 +349,12 @@ def test_a_turn_saves_and_opens_no_archive(world, monkeypatch):
     assert not (projects.parent / "backups").exists()
 
 
-def test_a_turn_cannot_loosen_a_finals_gate_by_grading_it_draft(world, monkeypatch):
+def test_a_turn_does_not_change_a_finals_grade(world, monkeypatch):
     cfg, _, alpha, *_ = world
     led = json.loads((alpha / "production.json").read_text(encoding="utf-8"))
     jb = led["scenes"][0]["jobs"][0]
     jb["grade"] = "final"
     (alpha / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
-    waive(alpha, "j_a", "run it")
     touch(alpha / "jobs/j_a/prompt.txt", "A door opens. The turn rewrote this.\n")     # the turn's own file edit
     before = (alpha / "production.json").read_bytes()
     with monkeypatch.context() as m:                                                 # fp_mcp's own check
@@ -366,12 +365,12 @@ def test_a_turn_cannot_loosen_a_finals_gate_by_grading_it_draft(world, monkeypat
     text, err = call(cfg, "fp", ["job", "alpha", "s01", "add", "j_a", "--grade", "draft"])  # add cannot change it
     assert err, text
     jb = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]
-    assert jb["grade"] == "final" and jb["waiver"]["words"] == "run it"
+    assert jb["grade"] == "final"
     monkeypatch.setattr(mcp, "director_act", lambda a: None)                         # fp's panel refusal (exit 3)
     text, err = call(cfg, "fp", ["job", "alpha", "s01", "grade", "j_a", "draft"])
     assert err and "director's to do on the desk" in text, text                      # waits on fp.py (model-fix)
     jb = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]
-    assert jb["grade"] == "final" and jb["waiver"]["words"] == "run it"
+    assert jb["grade"] == "final"
 
 
 def test_a_turn_runs_the_reshapes_commands(world):
@@ -601,7 +600,7 @@ def test_a_long_text_is_shown_in_parts_and_its_base_only_after_the_last(world):
 
 @pytest.mark.parametrize("scope", [["project", "story", "--film", "f01"], ["project", "story", "--film=f01"],
                                    ["film:f01", "story"]])
-def test_a_turn_neither_removes_nor_edits_a_judged_version_however_the_film_is_named(world, scope):
+def test_a_turn_neither_removes_a_version_nor_writes_over_a_kept_one_however_the_film_is_named(world, scope):
     cfg, _, alpha, *_ = world
     f = touch(alpha / "story/story_v001.md", "one\n")
     assert fp.main(["art", str(alpha), "film:f01", "story", "add", str(f)]) in (0, None)
@@ -610,10 +609,9 @@ def test_a_turn_neither_removes_nor_edits_a_judged_version_however_the_film_is_n
     for which in ("v1", "older", "all"):
         assert refused(cfg, "fp", ["art", "alpha", where, kind, "remove", which, *film]).startswith(
             "That is the director's to do on the desk: ")
-    for verdict, said in (("approve", "editing an approved version"), ("reject", "editing a rejected version")):
-        assert fp.main(["review", str(alpha), "film:f01", "story", "v1", verdict]) in (0, None)
-        text = refused(cfg, "fp", ["art", "alpha", where, kind, "amend", "v1", "new.md", *film])
-        assert "the director's to do on the desk" in text and said in text
+    assert fp.main(["review", str(alpha), "film:f01", "story", "v1", "keep"]) in (0, None)
+    text = refused(cfg, "fp", ["art", "alpha", where, kind, "amend", "v1", "new.md", *film])
+    assert "the director's to do on the desk" in text and "writing over a version they kept" in text
     assert f.read_text(encoding="utf-8") == "one\n"
 
 

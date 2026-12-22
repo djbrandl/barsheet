@@ -4,6 +4,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, button, moreMenu, discussButton, field, emptyState, errorText, modal, spinner } from "../ui.js";
+import { titled } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { ROUTE_WORDS, openSameLook, openKreaPrompt } from "../forms.js";
 import { runOp } from "../form.js";
@@ -184,7 +185,7 @@ export function looksSection(ctx, looks, use, { href, model }) {
   const out = h("div", { class: "fm-out" });
   const menu = (label, now, blank, body) => field(label, lookMenu(ctx, { looks, now, blank, label, body, out, model }));
   return h("div", { class: "section", dataset: { item: "section:looks" } },
-    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, "Looks"), h("span", { class: "count" }, looks.length),
+    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, titled("Looks")), h("span", { class: "count" }, looks.length),
       h("div", { class: "row right" }, button("New look", { small: true, title: "Starts from the Krea guide's settings", onClick: () => saveLook(ctx, { title: "New look" }, { href, model, out }) }),
         button("Open a recipe as a look", { small: true, onClick: () => openRecipes(ctx, model, href) }))),
     h("p", { class: "small muted as-lede" }, "A look is a saved recipe for pictures made on this PC: the Krea build, the LoRAs with their strengths, the sampler settings, the size. It has no prompt and no seed; those belong to each picture. A film may have its own in place of the world's, and a wanted picture its own in place of both."),

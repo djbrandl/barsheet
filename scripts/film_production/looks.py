@@ -13,6 +13,8 @@ import json
 import re
 from pathlib import Path
 
+from film_production.core import files as files_
+
 SCHEMA = "comfyui_recipe/v1"
 ROUTE = "krea2"  # the library route these recipes render on: this PC's ComfyUI
 # The Krea 2 guide's Turbo settings (_shared/models/krea under comfy_home): what applies where no look is chosen.
@@ -99,9 +101,8 @@ def find_recipes(home: Path, words: str, limit: int = FOUND_MAX) -> dict:
 
 def read_recipe(home: Path, name: str) -> dict:
     """One recipe by its name in the workspace's recipe folder. ValueError: a sentence for the director."""
-    root = (Path(home) / RECIPES).resolve()
-    f = (root / (name.strip().replace("\\", "/").removesuffix(".json") + ".json")).resolve()
-    if not f.is_relative_to(root) or not f.is_file():
+    f = files_.resolve_inside(Path(home) / RECIPES, name.strip().replace("\\", "/").removesuffix(".json") + ".json")
+    if f is None or not f.is_file():
         raise ValueError(f"There is no recipe '{name}' in the ComfyUI workspace.")
     r = _recipe(f)
     if r is None:
@@ -368,15 +369,19 @@ def film_of(data: dict, entry: dict) -> dict | None:
     ids = {sc.get("film") for sc in data["scenes"] if sc["id"] in named} if named else set(films)
 
     def line(fid) -> list:
-        """The film and those it was made from, the nearest first."""
-        out = []
-        while fid in films and fid not in out:
+        """The film and those it was made from, the nearest first; one in between may be gone from the world."""
+        out, next_ = [], [fid]
+        while next_:
+            fid = next_.pop(0)
+            if fid in out:
+                continue
             out.append(fid)
-            fid = as_dict(films[fid].get("forked_from")).get("film")
+            was = as_dict(as_dict(films.get(fid)).get("forked_from"))
+            next_ += [x for x in (was.get("film"), *(was.get("films") if isinstance(was.get("films"), list) else [])) if isinstance(x, str)]
         return out
 
     lines = [line(fid) for fid in ids]
-    return next((films[fid] for fid in (lines or [[]])[0] if all(fid in x for x in lines)), None)
+    return next((films[fid] for fid in (lines or [[]])[0] if fid in films and all(fid in x for x in lines)), None)
 
 
 def resolve(data: dict, entry: dict) -> dict:

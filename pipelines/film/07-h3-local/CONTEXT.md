@@ -24,12 +24,12 @@ Fill one job's fields so the platform can render it on MiniMax H3 here. The dire
 1. `fp status <p>`, then `fp package <p> <jid>`: read the problems first.
 2. Continuity, per scene: `none` (each job stands alone), `context` (a job starts from the frames before it), `chain` (one action longer than a single job). Say which and why in one line; the director decides.
 3. Fill the fields: target `h3`, mode, size, duration, references with roles (two or three character pictures a job at most).
-4. Write the prompt as a new version; register it pending. `fp package <p> <jid>` names each prompt law it breaks, with its line: fix those lines.
+4. Write the prompt as a new version and register it: it is then the one in use. `fp package <p> <jid>` names each prompt law it breaks, with its line: fix those lines.
 5. `fp package <p> <jid> --write`; report the package and any problem left.
 
 ## Outputs
 
-`jobs/<jid>/prompt.txt` (a pending version), `jobs/<jid>/package.json`.
+`jobs/<jid>/prompt.txt` (a new version), `jobs/<jid>/package.json`.
 
 ## Check
 

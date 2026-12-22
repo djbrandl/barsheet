@@ -74,10 +74,12 @@ per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may
        "context_from": "j1/2 or null", "segments": [{"panel": "r004", "seed": 7}], "frames_per_segment": 209,
        "steps": 20} or null
 ```
-and per take `grade`, `target` (copied from the job when registered) and `made_with`: the snapshot of
-`jobs/<jid>/package.json` at registration, `{"package_sha1", "prompt": {"v", "sha1"}, "refs": [{"id", "sha1",
-"role"}], "guide_sha1", "duration_s", "segments": [{"panel", "sha1", "seed"}], "compiled"}`, or `null` when there
-was none or it did not parse; a take promoted with its job also holds `promoted: {"from": "draft", "date", "by",
+(`waiver` is kept from older ledgers as it stands and stops nothing); and per take `grade`, `target` (a paid take's as its run was sent, else the job's when registered) and `made_with`: for a
+local take the snapshot of `jobs/<jid>/package.json` at registration, for a paid one the prompt, files and length its run
+sent, `{"package_sha1", "prompt": {"v", "sha1"}, "refs": [{"id", "sha1", "role"}], "guide_sha1", "duration_s",
+"segments": [{"panel", "sha1", "seed"}], "compiled", "shots": [{"id", "length_s"}]}` (its shots in the order they lie in
+the file; `length_s` null where a shot had no time; a take without `shots` is laid by its job's until they change: the save that changes them keeps them as they were in the take's `filmed`), a paid one with `"resolution"`, `"draft"` and `"sent": "job"` (a
+job.json the platform wrote) or `"hand"`, or `null` when that is not known (a note on the take says so); a take promoted with its job also holds `promoted: {"from": "draft", "date", "by",
 "waiver"}`. A version note written from the desk panel has `note_by: "claude"`. A take made before v4 has no
 `made_with` key. Ids `rNNN`, `LNNN`, `FNNN`, `RNNN` are never reused (`library_seq`, `learnings_seq`,
 `flags_seq`, `reports_seq`). A missing `grade` reads as `final`. Platform learnings (`PNNNN`) are not in the ledger:
@@ -100,7 +102,7 @@ no film"; one naming a film the world does not hold, or a film without a title o
 makes the ledger corrupt, exit 2); per cast member, place and library entry the optional `state` (absent reads as `draft`) and
 `state_log: [{"state", "by": "claude|director", "date", "evidence", "note"}]`; a library entry may be `"wanted": true`
 with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`), and a library picture may hold `made_with` (written by `still_run.py`, or by `fp ref fill` on a picture `fp ref prepare` laid out: then `by: "hand"`, `route`, `prompt`, `references` and `prepared`, the date, and no recipe; by the run: `route`, the whole `recipe` as sent with its prompt and seed, `prompt` as written, `look: {id, title, source, of}`, `references`, `graph`: whether the file carries its ComfyUI graph), `prompt_fields` (a Krea 2 prompt as its nine fields, `krea_prompt.FIELDS`, the empty ones left out; they count only while they join to `prompt`, and go when the prompt is set as one text) and `like` (`of`: the picture it was asked for after, with a copy of its `recipe` and `look` when recorded); the world's `looks: [{"id": "LK001", "title", "recipe", "source", "by", "date"}]` (`looks_seq`, never reused; `recipe` is `comfyui_recipe/v1` with an empty positive prompt and no seed, a LoRA row may hold `trigger`, the words that go first in the prompt; absent reads as none) and `look`, the id of the one chosen for the world, a film or a wanted entry (first of entry, `like`, film, world; absent: the Krea guide's settings); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
-(`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means the format's. `finish` is the film's gate (`gates` keeps the
+(`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means the format's. `finish` is the director's word on the film's cut (`gates` keeps the
 world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `fp init` writes one
 film `f01` titled as the project, target null.
 
@@ -111,7 +113,7 @@ A scene may hold `continuity`: `{"time": "dusk", "time_why": "", "new_day": true
 
 The world (top level) and each film may hold `background`: free text, at most 12000 characters; absent reads as empty (added with no schema bump).
 
-Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). A variant holds `forked_from: {"film": "f01", "title": "..."}` (the parent, its title then), its scenes `forked_from: {"film": "f02", "scenes": ["s03", "s01"]}` (the variant it was copied for; the scenes it comes from, the nearest first; added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
+Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). A variant holds `forked_from: {"film": "f01", "title": "...", "films": ["f01"]}` (the parent, its title then; the films it comes from, the nearest first, absent in one made before they were kept), its scenes `forked_from: {"film": "f02", "scenes": ["s03", "s01"]}` (the variant it was copied for; the scenes it comes from, the nearest first; added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
 
 Spoken lines, cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
 
@@ -125,11 +127,12 @@ entry per file, `{"id": "a01", "kind": "song|voice|sfx", "path", "label", "at_s"
 "bytes", "date"}`. `at_s` is where the file starts on the scene's clock, `in_s` the seconds skipped at its head.
 Written by `fp audio`, checked by `fp verify`, placed on the desk's timeline.
 
-`verdict` is `pending | approved | rejected | superseded | retired`; approving a version supersedes the earlier
-approved one of the same kind (two approved blockouts never coexist). `retired` is history without a verdict: set by
-`fp art ... retire vN --note`, the previous verdict kept in `retired_from`, never an open verdict, still verified; a
-retired current version hands `current` to the approved version of that kind, or to none. A later review of a retired
-version brings it back. `notes[].t` is the time in seconds inside the artifact; the frame
+A slot's `current` names the version in use: the newest as it is registered, or the one the director went back to.
+A text's or picture's `verdict` is a mark: `approved` means kept (several may be), anything else no mark. `rejected` and
+`superseded` come from older ledgers and are history; they refuse nothing. A take's `verdict` is `pending | approved |
+rejected`: that is picking. `retired` is history: set by `fp art ... retire vN --note`, the previous mark kept in
+`retired_from`, still verified; retiring the version in use hands `current` to the newest one left, or to none. `use` on a
+retired version brings it back. `notes[].t` is the time in seconds inside the artifact; the frame
 is `round(t x fps)`, derived, not stored.
 
 ## Kinds
@@ -138,14 +141,14 @@ is `round(t x fps)`, derived, not stored.
 | film | `story`, `script` | one markdown file each (`fp art <p> film:f01 story add story.md`; `project story` means `--film F` or the only film); not rungs, never held; `bible.story` stays as it was |
 | project | `song` | one markdown file (`fp art <p> project song add song.md`); the world's, not a rung |
 | scene | `beats` | one markdown file (the purpose card + beats list); a folder is refused |
-| scene | `plan` | the Director's Plan file (a folder is refused); its `Track:` line is recorded on the version; approving it runs `beats_check` and refuses a failing plan or a quick plan over the limits |
-| scene | `stills` | a folder, `stills/<sid>/vNNN` (a file is refused): the approved shot stills/boards `<shot id>_*.png` (at least one), an optional `CONTACT_*.jpg`, an optional `SHOTLIST.md`, flat. Any other file or a subfolder is refused with its name, so the version holds only what the director approved. Rendered with `render_recipes.py --out stills/<sid>/vNNN`, iterated with the director one note at a time; the location look is decided here |
+| scene | `plan` | the Director's Plan file (a folder is refused); its `Track:` line is recorded on the version; when it comes into use the scene's track follows it, and `beats_check` and the quick limits are read as notices |
+| scene | `stills` | a folder, `stills/<sid>/vNNN` (a file is refused): the shot stills/boards `<shot id>_*.png` (at least one), an optional `CONTACT_*.jpg`, an optional `SHOTLIST.md`, flat. Any other file or a subfolder is refused with its name, so the version holds only the pictures. Rendered with `render_recipes.py --out stills/<sid>/vNNN`, iterated with the director one note at a time; the location look is decided here |
 | scene | `previs` | a blender-previs version folder; one holding `match_frame.json` (the set was built from a location still) records `inputs: {"reference_image": <its "image_resolved", stored like every ledger path: project-relative inside the project folder, absolute outside>}` on the version, shown as `ref: <path>` under the kind in `fp status` and in the scene's section of production.md for the current version (`fp art add` and `fp adopt` alike). A `match_frame.json` that does not parse, or names no `image_resolved`, is refused with that reason; a folder without one registers as before |
 | scene | `blockout` | the version's `guide_vNNN.mp4`; a folder is refused (files land beside the guide later) |
 | scene | `refs` | a refs folder (or one file) |
-| shot | `board`, `paint` | a still per shot; `paint` = a painted blockout frame (kept for history: painted frames are not a Seedance input since 2026-11-04, plates are). Not rungs; a pending one is still an open verdict |
+| shot | `board`, `paint` | a still per shot; `paint` = a painted blockout frame (kept for history: painted frames are not a Seedance input since 2026-11-04, plates are). Not rungs |
 | job | `prompt` | `prompt.txt` |
-| scene (history) | `legacy_boards` | the retired v1 scene rung `boards`: listed under History, never on the ladder, never an open verdict, still verified |
+| scene (history) | `legacy_boards` | the retired v1 scene rung `boards`: listed under History, never on the ladder, still verified |
 
 ## Migrations
 Every older ledger is migrated in memory on every load, chained (v1 -> v2 -> v3 -> v4 -> v5 in one load). Read-only

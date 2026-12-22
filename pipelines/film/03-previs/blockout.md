@@ -4,7 +4,7 @@ The guide clip is the one input Seedance copies motion from. It copies the camer
 cut points, shot lengths, the position and scale of every mass, facing and every trajectory. It invents everything
 else: materials, faces, wardrobe, sound, and any event the clip does not show. So this stage has full authority over
 motion and layout and none over look. A director's pre-vis (blender-previs) is judged for idea and rhythm; this clip
-is a different artifact, built after that approval, and is never shown to the model as an animatic.
+is a different artifact, built after it, and is never shown to the model as an animatic.
 
 Depth: the vendored Scenario toolkit (MIT, read-only) at
 `scripts/blender/vendor/scenario-skills/skills/dcc/blender/scenario-blender-blockout/`: `SKILL.md`,
@@ -15,14 +15,14 @@ shapes: [pipelines/film/03-previs/references/blockout-rules.md](pipelines/film/0
 
 ## Where it sits
 
-cinematic-director (beats, plan) -> inspiration images (the approved stills folder, with each location's golden set
-image) -> blender-previs (pre-vis stills, animatic; approved) -> **blender-blockout** (guide clip, sheet, job clips;
-approved) -> refs (character figures; one plate per shot camera from `krea/krea2_blockout_plate.json`; any conform
-version) -> seedance-prompt-writing -> take -> side-by-side review. Steps and gates: film-production.
+cinematic-director (beats, plan) -> inspiration images (the stills folder, with each location's golden set
+image) -> blender-previs (pre-vis stills, animatic) -> **blender-blockout** (guide clip, sheet, job
+clips) -> refs (character figures; one plate per shot camera from `krea/krea2_blockout_plate.json`; any conform
+version) -> seedance-prompt-writing -> take -> side-by-side review. Steps: film-production.
 
 ## Inputs
 
-- **Shots.** Full track: the approved pre-vis version folder (its `shots.json`: the plan cells, subjects, and every
+- **Shots.** Full track: the pre-vis version folder (its `shots.json`: the plan cells, subjects, and every
   camera's location, aim and lens as placed). Quick track: the plan `.md` with the shot table
   `| id | beats | size | lens | height | move | dur | intent | cut |`. `dur` is whole seconds (bar lines). Each
   row's `cut` cell is the cut out of that shot; `match` in it makes the next cut a match cut.

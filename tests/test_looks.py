@@ -467,5 +467,9 @@ def test_a_variant_changes_no_pictures_look(pdesk, home):  # noqa: F811
     of = lambda fid: next(s["id"] for s in d.ledger("beta")["scenes"] if s["film"] == fid)  # noqa: E731
     assert now_(new(scenes=[of(v1)])) == ("LK002", v1)       # the film it is made in
     assert now_(new(scenes=[of(v1), of(v2)])) == ("LK002", v1)  # the one the other was made from
+    both = new(scenes=[of(ids[0]), of(v2)])
+    assert now_(both) == now_(free) == ("LK001", ids[0])
+    assert fp.main(["film", p, "remove", v1]) == 0           # the one in between goes: the line to the first stays
+    assert now_(both) == now_(free) == ("LK001", ids[0])
     ok(d, {"op": "film.add", "title": "Another film"})
     assert now_(free) == (None, None) and now_(tied) == ("LK001", ids[0])  # two films: neither is meant

@@ -313,7 +313,7 @@ def run(argv=None) -> int:
             print("failed: what ComfyUI handed over is not a picture that reads.")
             return EXIT_FAILED
         out = picture_path(L, rid, seed)
-        os.replace(part, out)
+        fp.files_.move_new(part, out)
     finally:
         part.unlink(missing_ok=True)
         if a.stop_file:

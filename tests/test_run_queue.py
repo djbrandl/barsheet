@@ -90,7 +90,7 @@ def test_what_cannot_be_queued_is_refused_with_the_reason(q):
     (q.beta / "jobs/j_a/job.json").unlink()
     with pytest.raises(server.HttpError) as e:
         q.add("beta", "j_a")
-    assert e.value.code == 409 and "job.json" in e.value.message
+    assert e.value.code == 409 and "are not written yet: open it on Shots" in e.value.message
     assert refused(409, lambda: q.app.queue_remove({"id": "0" * 16})).message == run_queue.GONE
     for past in ({}, {"before": None}, {"after": 7}, {"before": "../x"}):
         with pytest.raises(server.HttpError):
@@ -206,6 +206,16 @@ def test_a_row_whose_run_gave_no_take_stays_with_the_reason_and_can_wait_again(q
     assert (row["state"], row["said"]) == ("waits", None)
 
 
+def test_a_failed_run_keeps_its_row_when_the_queue_is_full(q, monkeypatch):
+    monkeypatch.setattr(run_queue, "MAX", 1)
+    q.add("alpha", "j_a")
+    monkeypatch.setenv("STUB_FAIL", "1")
+    q.app.paid.local_start("h3", q.app.paid.local_prepare("h3", "j1")["quote"], "j1")
+    until(lambda: not q.app.paid.busy())
+    assert [x["job"] for x in q.app.queue.failed("h3")] == ["j1"]
+    assert "holds 1 jobs at most" in refused(409, q.add, "beta", "j_a").message
+
+
 def test_a_paid_take_that_was_sent_and_not_fetched_says_so_and_leaves_when_it_is_fetched(q, monkeypatch):
     q.add("alpha", "j_a")
     monkeypatch.setenv("FAKE_RUNNER_MODE", "fail")
@@ -230,8 +240,9 @@ def test_a_job_is_not_queued_while_its_take_is_being_fetched(q, monkeypatch):
     (u,) = q.app.paid.status("alpha")["unfinished"]
     q.app.paid.resume("alpha", "j_a", u["request_id"])
     assert [g["kind"] for g in q.app.paid.going()] == ["fetch"]
-    assert "is going now" in refused(409, q.add, "alpha", "j_a").message and q.view()["rows"] == []
-    assert order(q.add("beta", "j_a")) == [("beta", "j_a")]
+    assert "is going now" in refused(409, q.add, "alpha", "j_a").message
+    assert [x["state"] for x in q.view()["rows"]] == ["ended"]                          # the failed run, no job in line
+    assert order(q.add("beta", "j_a")) == [("alpha", "j_a"), ("beta", "j_a")]
     until(lambda: not q.app.paid.busy())
     assert order(q.add("alpha", "j_a")) == [("beta", "j_a"), ("alpha", "j_a")]
 
@@ -251,7 +262,9 @@ def test_a_conversation_and_an_archive_are_shown_and_hold_the_checks(q):
     q.app.archiving.add("alpha")
     v = q.view()
     assert {(g["kind"], g["world"]) for g in v["going"]} == {("turn", "beta"), ("archive", "alpha")}
-    assert "conversation" in v["rows"][0]["blocked"]
+    assert v["rows"][0]["blocked"] == fp.ARCHIVING  # a conversation in another world holds nothing up
+    q.app.runs["alpha"] = SimpleNamespace(proc=None)
+    assert "Claude is working in this world" in q.view()["rows"][0]["blocked"]
     q.app.runs.clear()
     assert q.view()["rows"][0]["blocked"] == fp.ARCHIVING
     q.app.archiving.clear()

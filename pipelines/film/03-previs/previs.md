@@ -34,15 +34,14 @@ edit the vendored files; adapt in `previs_lib.py`.
 
 | Input | Source | Contract |
 |---|---|---|
-| Director's Plan | cinematic-director stage 2, `Track: full`, approved | `## Beats` + `## Shots` table; `beats_check.py` must pass |
+| Director's Plan | cinematic-director stage 2, `Track: full` | `## Beats` + `## Shots` table; `beats_check.py` must pass |
 | cast.json | project-wide, once | `{"name": {"height_m": 2.03, "colour": [r, g, b]}}`, colours 0-1 |
 | set.json | per scene (or a ```json block under `## Set` in the plan) | boxes, marks, optional line, travel, blocking, per-shot camera overrides, optional `reference` |
-| location still (required: from the approved stills version) | the scene's approved location reference | named by set.json's `reference` block; the set is built from it |
+| location still (required: from the stills version) | the scene's location reference | named by set.json's `reference` block; the set is built from it |
 | song | the project's track | the scene's section start in seconds via `--song-start` |
 
-The approved `stills` version (`stills/<sid>/vNNN/`, the director's inspiration images) is an input too: a pre-vis may
-not start without it, the ledger refuses `previs add` while it is unmet, and the set is drafted from the location
-still in it.
+The `stills` version (`stills/<sid>/vNNN/`, the director's inspiration images) is an input too: the set is drafted from
+the location still in it. The ledger records a pre-vis made before it all the same.
 
 The exact shapes, the house palette and every default are in `pipelines/film/03-previs/references/previs-rules.md`.
 
@@ -73,7 +72,7 @@ walking up.
 
 ## Handoff to blender-blockout
 
-The approved version folder is the blockout's input. `shots.json` gives the machine-readable shot table: beats,
+The version folder is the blockout's input. `shots.json` gives the machine-readable shot table: beats,
 size, lens, measured height, subjects, edit in and out, and seconds. It also gives each camera's location,
 rotation, lens and aim. `shotlist.md` is the human copy and `previs_v001.blend` holds the cameras and marks. The
 blockout keeps the cast colours (same values, see house-rules) and adds what this stage leaves out: animated

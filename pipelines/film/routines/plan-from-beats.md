@@ -19,13 +19,13 @@ Turns one scene's current beats into its plan: the shot table, the runtime and t
 2. Ask the one question.
 3. Write the plan as the plan stage gives it, for the calls below (no file of your own): the beats file's header, structure and beats copied in unchanged, the shot table grouping consecutive beats (none dropped, duplicated or reordered), the runtime line, the `Track:` line, a "because" on each shot note. The registered beats file is never edited.
 4. The `beats_check` tool, args `-`, with the plan as the call's `text`; fix until it passes.
-5. `fp plan <p> <sid> add - --note "from beats vN"`, with the whole text as the call's `text` (fp names and writes the file). Beats with no approval: the ledger records the plan as ahead of them; nothing more is needed.
-6. Report: the shots, the runtime against the scene's length, the track, anything added. The shots are created from the plan after the director approves it: name that step, do not run it.
+5. `fp plan <p> <sid> add - --note "from beats vN"`, with the whole text as the call's `text` (fp names and writes the file). It prints what the check finds; nothing waits.
+6. Report: the shots, the runtime against the scene's length, the track, anything added. The shots come from the plan with `fp shots <p> <sid> import <the registered file>`.
 
 ## Outputs
 
-- `scenes/<sid>/plan_vNNN.md`, registered, pending, with the scene's track set from it.
+- `scenes/<sid>/plan_vNNN.md`, registered and in use, with the scene's track set from it.
 
 ## Check
 
-`beats_check` passes on the plan and `fp status <p>` shows it pending.
+`beats_check` passes on the plan and `fp status <p>` shows it.

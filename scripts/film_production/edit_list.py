@@ -1,8 +1,8 @@
 """A film's cut as an edit list: CMX 3600 text, the plain list a video editor reads to lay the same files on a timeline.
 Pure: the desk hands over what its Cut page shows and gets the text back. Nothing is rendered, copied or written.
 
-The film's scenes follow one another from 01:00:00:00. In a scene each approved take starts where its job starts; an
-earlier job wins an overlap, as on the page; a span with no approved take stays empty and is named. A take with sound
+The film's scenes follow one another from 01:00:00:00. A scene's takes come as pieces already laid shot by shot (core/cut.py lay),
+in order, as the page plays them; a span with no approved take stays empty and is named. A take with sound
 goes on the picture track and on A1; the laid sounds go on A2, A3 and A4, cut at the scene's ends."""
 from __future__ import annotations
 
@@ -26,16 +26,17 @@ def _s(x: float) -> str:
 
 
 def build(title: str, fps: float, scenes: list[dict]) -> dict:
-    """scenes: [{"id", "length_s", "takes": [{"job", "n", "start_s", "end_s", "file", "dur_s", "sound"}], "sounds":
-    [{"id", "label", "at_s", "in_s", "gain_db", "mute", "file", "dur_s"}]}], times on the scene's own clock, dur_s None
-    when a file's length is not known, file None when it is not there; sound is
-    whether a take has any.
+    """scenes: [{"id", "length_s", "takes": [{"job", "n", "start_s", "end_s", "in_s", "shots", "file", "dur_s", "sound"}], "sounds":
+    [{"id", "label", "at_s", "in_s", "gain_db", "mute", "file", "dur_s"}]}], times on the scene's own clock, in_s where a
+    piece starts in its file, shots the names of those it shows, dur_s None when a file's length is not known, file None
+    when it is not there; sound is whether a take has any.
     -> {"text", "takes", "sounds", "length_s", "gaps": [sentence], "left_out": [sentence]}."""
     fps = max(1, round(fps))
     at = lambda s: int(s * fps + 0.5)
     events, gaps, left, reels = [], [], [], {}
     busy = dict.fromkeys(SOUND_TRACKS, 0)
-    off = count = laid = 0
+    off = laid = 0
+    shown = set()  # (job, take): one take in two pieces is one take
 
     def event(kind: str, channel: str, x: dict, src: int, rec: int, n: int, name: str, extra=()) -> None:
         reel = reels.setdefault(x["file"], f"{kind}{len(reels) + 1:03d}")
@@ -55,20 +56,21 @@ def build(title: str, fps: float, scenes: list[dict]) -> dict:
             if b - a > 1:  # a single frame is rounding
                 gaps.append(f"{sid}, {_s(a / fps)} to {_s(b / fps)} s")
 
-        for t in sorted(sc["takes"], key=lambda t: (t["start_s"], t["job"])):
+        for t in sc["takes"]:
             if not t["file"]:
                 left.append(f"{sid}: take {t['n']} of {t['job']}: its file is not there.")
                 continue
             a, b = max(at(t["start_s"]), cur), min(at(t["end_s"]), end)
-            src = a - at(t["start_s"])
+            src = at(t["in_s"]) + a - at(t["start_s"])
             if t["dur_s"] is not None:
                 b = min(b, a + int(t["dur_s"] * fps + 0.5) - src)  # a take shorter than its span ends where it ends
             if b <= a:
-                left.append(f"{sid}: take {t['n']} of {t['job']} has nothing to show in its span.")
+                left.append(f"{sid}, {', '.join(t['shots'])}: take {t['n']} of {t['job']} has nothing to show there.")
                 continue
             gap(cur, a)
             event("T", "B" if t["sound"] else "V", t, src, off + a, b - a, f"{sid}, take {t['n']} of {t['job']}")
-            cur, count = b, count + 1
+            cur = b
+            shown.add((t["job"], t["n"]))
         gap(cur, end)
         for x in sorted(sc["sounds"], key=lambda x: (x["at_s"], str(x["id"]))):
             name = f"{sid}: sound {x['id']}" + (f" ({_line(x['label'])})" if x["label"] else "")
@@ -94,5 +96,5 @@ def build(title: str, fps: float, scenes: list[dict]) -> dict:
             busy[track], laid = off + b, laid + 1
         off += end
     head = f"TITLE: {_line(title)[:70]}\nFCM: NON-DROP FRAME\n"
-    return {"text": head + "".join(f"\n{e}\n" for e in events), "takes": count, "sounds": laid,
-            "length_s": round(off / fps, 3), "gaps": gaps, "left_out": left}
+    return {"text": head + "".join(f"\n{e}\n" for e in events), "takes": len(shown), "sounds": laid,
+            "length_s": round(off / fps, 3), "gaps": gaps, "left_out": list(dict.fromkeys(left))}
