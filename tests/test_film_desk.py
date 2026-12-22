@@ -286,6 +286,19 @@ def test_health_names_the_caps_and_whether_claude_was_found(desk):
     assert hdrs["cache-control"] == "no-store" and hdrs["x-content-type-options"] == "nosniff"
 
 
+def test_a_whole_page_load_can_wait_while_the_pc_is_busy(tmp_path):
+    (tmp_path / "projects").mkdir()
+    httpd = server.make_server(server.App(tmp_path / "projects", 0, claude_cmd=[]))  # it listens, and answers nobody yet
+    waiting = []
+    try:
+        for _ in range(60):  # one page asks for about this many files
+            waiting.append(socket.create_connection(httpd.server_address, timeout=5))
+    finally:
+        for s in waiting:
+            s.close()
+        httpd.server_close()
+
+
 def test_a_wrong_host_is_refused(desk):
     assert desk.get("/api/health", headers={"Host": "evil.example"})[0] == 403
     assert desk.get("/api/health", headers={"Host": f"localhost:{desk.port}"})[0] == 200
