@@ -116,11 +116,14 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
     "signin": "The reviewer tool has no sign-in on this PC; the owner signs in to it once.",
     "quota": "The plan's quota is used up for now; try the review again later.",
     "unregistered": "The report was written but not registered; the run log says how to register it by hand.",
+    "credits": "The reviewer tool reports that it used AI credits, which cost money past the plan. Turn off Use AI Credits "
+               "in agy's settings before the next review.",
     "error": "review_run could not read the item or the ledger; nothing was sent.",
     "unknown": "The review ended without a final line; the run log says what happened.",
 }
 LOCAL_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "unregistered"}
-REVIEW_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "signin", 6: "quota", 7: "unregistered"}
+REVIEW_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "signin", 6: "quota", 7: "unregistered",
+               8: "credits"}
 # The voice run (voice_run.py: ElevenLabs, paid per character): its own slot per project, never the render slot.
 VOICE_MARKER, VOICE_LOCK = "voice.json", "voice.lock"
 VOICE_QUOTE_S = 600
@@ -508,6 +511,8 @@ def tool_end_local(lines: list[str]) -> tuple[str, str | None]:
 def tool_end_review(lines: list[str]) -> tuple[str, str | None]:
     """review_run.py's end state and its own final line, read from its output."""
     for x in reversed(lines):  # from the end: the first decisive line wins
+        if x.startswith("credits: "):
+            return "credits", x
         if x.startswith("report: "):
             return "done", lines[-1]
         if x.startswith("refused:"):

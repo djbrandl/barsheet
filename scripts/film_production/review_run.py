@@ -35,7 +35,11 @@ environment, even empty) --go is always refused: a review starts only from the d
 Exit codes: 0 done (dry run printed, or report written and registered); 1 bad input; 2 ledger missing or corrupt;
 3 refused (nothing was sent); 4 the review failed (no report, or the reviewer could not open the file); 5 the tool
 has no sign-in (`agy login`); 6 the plan's quota is used up; 7 the report was written but not registered (the line
-says how to register it by hand).
+says how to register it by hand); 8 the tool reported that it used AI credits, which cost money past the plan (a report
+it gave is kept and registered).
+
+The tool never spends past the plan: SETTINGS turn its credits and its API-key mode off for the run (`--settings`, never
+saved), and only the variables in ENV_KEEP reach it, so none can sign it in to a paid cloud account.
 """
 from __future__ import annotations
 
@@ -54,7 +58,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, review_flags, targets  # noqa: E402
 
-EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED = range(8)
+EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS = range(9)
+# agy's own settings for one run: no AI credits when the plan's quota is used up, no API key in place of the plan's login,
+# and no shared server, which would run on its own settings
+SETTINGS = {"useG1Credits": False, "modelProvider": "", "sharedServer": "off"}
+# what agy needs to start, to find its login and to write a temp file; nothing else of this environment reaches it
+ENV_KEEP = {"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE",
+            "HOMEPATH", "HOME", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "USERNAME", "USER", "LANG"}
 DEFAULT_MAX_MB = 20.0
 DEFAULT_TIMEOUT_S = 600
 PROXY_TIMEOUT_S = 900
@@ -76,9 +86,14 @@ ANIMATIC = re.compile(r"animatic_v\d+\.mp4", re.I)
 RUNG_KINDS = {"blockout": "guide", "previs": "animatic", "stills": "stills", "refs": "refs"}
 KEY_USAGE = ("take:<jid>/<n>, rung:<sid>/blockout|previs|stills|refs, shot:<id>, library:<rNNN>, cast:<name> or "
              "location:<name>")
-QUOTA = re.compile(r"quota|\b429\b|resource[_ ]exhausted|rate[ -]?limit|too many requests", re.I)
+QUOTA = re.compile(r"credits? balance|out of credits|quota|\b429\b|resource[_ ]exhausted|rate[ -]?limit|too many requests", re.I)
 SIGNIN = re.compile(r"authentication required|not (?:signed|logged) in|sign[ -]?in|log[ -]?in|unauthenticated|"
                     r"credential|\b401\b", re.I)
+CREDIT_USE = re.compile(r"us(?:e|ed|age)(?![a-z])|spen[dt]|cost|consum|charg|enabled", re.I)  # in a name beside "credit"
+CREDIT_LEFT = re.compile(r"remain|availab|balance|left", re.I)
+CREDITS_SAID = re.compile(r"(?:us(?:ed|ing)|spen[dt]\w*|consum\w+|charg\w+)\b.{0,40}\b(?:AI|G1) credits?\b|"
+                          r"\b(?:AI|G1) credits are (?:on\b|now |paying)", re.I)
+CREDITS = "the agy tool reports that it used AI credits, which cost money past the plan"
 DENIED = re.compile(r"den(?:y|ied)|not approved|approval|permission", re.I)
 READING = re.compile(r"read|view|open|file|media|video|image", re.I)
 PANEL_REFUSAL = "a review is started by the director, from the item's Review with Gemini button"
@@ -138,27 +153,54 @@ def file_line(names: list[str], beside: list[str] = ()) -> str:
 
 def reviewer_command(tool: list[str], prompt: str, model: str | None, timeout_s: float) -> list[str]:
     """Google's Antigravity CLI, headless, from its docs (antigravity.google/docs/cli/reference and /headless):
-    `agy -p "<prompt>" --output-format json --print-timeout <N>m [--model <slug>]`, started in the run's folder
+    `agy -p "<prompt>" --output-format json --print-timeout <N>m --settings <SETTINGS> [--model <slug>]`, started in the run's folder
     (there is no --cwd flag). Never --dangerously-skip-permissions: an action it cannot get approval for is denied."""
     minutes = max(1, int(-(-timeout_s // 60)))
-    cmd = [*tool, "-p", prompt, "--output-format", "json", "--print-timeout", f"{minutes}m"]
+    cmd = [*tool, "-p", prompt, "--output-format", "json", "--print-timeout", f"{minutes}m", "--settings",
+           json.dumps(SETTINGS)]
     if model:
         cmd += ["--model", model]
     return cmd
 
 
-def parse_answer(out: str) -> tuple[str, str | None, str | None]:
-    """(report text, status, error text) from agy's JSON envelope {conversation_id, status, response, error, ...}.
-    Only status SUCCESS with a non-empty response is a report; output that is not the envelope is no report."""
+def environment(env) -> dict:
+    """What agy is started with: ENV_KEEP, and the STUB_ variables a test's stand-in reads (agy knows none of that name)."""
+    return {k: v for k, v in env.items() if k.upper() in ENV_KEEP or k.upper().startswith("STUB_")}
+
+
+def envelope(out: str) -> dict | None:
+    """agy's JSON envelope {conversation_id, status, response, error, ...}, or None."""
     s = (out or "").strip()
-    obj = None
     start = s.find("{")
-    if start >= 0:
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(s[start:]) if start >= 0 else (None, 0)
+    except (ValueError, RecursionError):
+        return None
+    return obj if isinstance(obj, dict) and "status" in obj else None
+
+
+def credits_used(out: str, err: str) -> bool:
+    """Whether agy says it spent credits or has them on: a field of its envelope named for that, or a line of its notices.
+    The answer's own words are never read for it."""
+    def spent(x, path: str) -> bool:
+        if isinstance(x, dict):
+            return any(spent(v, f"{path} {k}") for k, v in x.items() if k != "response")
+        if isinstance(x, list):
+            return any(spent(v, path) for v in x)
+        if "credit" not in path.lower() or not CREDIT_USE.search(path) or CREDIT_LEFT.search(path):
+            return False
         try:
-            obj, _ = json.JSONDecoder().raw_decode(s[start:])
-        except ValueError:
-            obj = None
-    if not isinstance(obj, dict) or "status" not in obj:
+            return float(x) > 0  # True counts as 1: the setting is on
+        except (TypeError, ValueError):
+            return False
+    return spent(envelope(out) or {}, "") or bool(CREDITS_SAID.search(err or ""))
+
+
+def parse_answer(out: str) -> tuple[str, str | None, str | None]:
+    """(report text, status, error text) from agy's envelope. Only status SUCCESS with a non-empty response is a report;
+    output that is not the envelope is no report."""
+    obj = envelope(out)
+    if obj is None:
         return "", None, None
     text = obj.get("response")
     err = obj.get("error")
@@ -813,10 +855,10 @@ def kill_tree(proc: subprocess.Popen) -> None:
         pass
 
 
-def run_tool(cmd: list[str], cwd: Path, stdin: str | None, timeout: float) -> tuple[int | None, str, str]:
+def run_tool(cmd: list[str], cwd: Path, stdin: str | None, timeout: float, env: dict | None = None) -> tuple[int | None, str, str]:
     """(exit code or None on timeout, stdout, stderr)."""
     kw = {"start_new_session": True} if os.name != "nt" else {}
-    proc = subprocess.Popen(cmd, cwd=str(cwd), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+    proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                             errors="replace", **kw)
     try:
@@ -901,6 +943,8 @@ def run(argv=None) -> int:
         s["sha1"] = fp.facts(s["src"])[0]
     if tool is None:
         blockers.append("the agy command-line tool is not installed on this PC (or give --reviewer-tool)")
+    elif tool.lower().endswith((".cmd", ".bat")):  # cmd.exe reads the settings' quotes again: credits might stay on
+        blockers.append("the agy tool here is a batch file, which cannot be given its settings safely: install agy itself")
     if any(s["proxy"] for s in sends) and not ffmpeg:
         blockers.append("a proxy is needed and ffmpeg is not on this PC's PATH (or give --ffmpeg)")
     brief = compile_brief(L, item, sends, a.brief)
@@ -987,7 +1031,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             return EXIT_REFUSED
         log.add(f"{fp.now()} start: {subprocess.list2cmdline(cmd)}")
         try:
-            code, out, err = run_tool(cmd, tmp, None, a.timeout)
+            code, out, err = run_tool(cmd, tmp, None, a.timeout, environment(os.environ))
         except OSError:
             log.add("failed: the agy tool could not be started")
             print(f"failed: the agy tool could not be started; log {fp.posix(log.path)}")
@@ -998,7 +1042,13 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         if code is None:
             print(f"failed: the agy tool did not answer within {fp.num(a.timeout)} s; log {fp.posix(log.path)}")
             return EXIT_FAILED
+        paid = credits_used(out, err)
+        if paid:
+            log.add(CREDITS)
         text, status, err_text = parse_answer(out)
+        if paid and (code != 0 or status != "SUCCESS" or not text.strip()):
+            print(f"credits: {CREDITS}; it gave no report; log {fp.posix(log.path)}")
+            return EXIT_CREDITS
         if code != 0 or status != "SUCCESS" or not text.strip():
             why = trouble("\n".join(x for x in (err_text or "", err, out) if x))
             if why == "signin":
@@ -1050,6 +1100,9 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             print("not registered: the report is written; register it with " + subprocess.list2cmdline(reg))
             return EXIT_UNREGISTERED
         print(rout.strip().splitlines()[-1] if rout.strip() else f"registered on {item.key}")
+        if paid:
+            print(f"credits: {CREDITS}; the report is kept")
+            return EXIT_CREDITS
         return EXIT_OK
     finally:
         removed = remove_folder(tmp)

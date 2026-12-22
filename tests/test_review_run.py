@@ -24,7 +24,7 @@ AGY = r'''import json, os, sys, time
 args = sys.argv[1:]
 cwd = os.getcwd()
 rec = {"args": args, "cwd": cwd,
-       "files": sorted([n, os.path.getsize(os.path.join(cwd, n))] for n in os.listdir(cwd))}
+       "env": sorted(os.environ), "files": sorted([n, os.path.getsize(os.path.join(cwd, n))] for n in os.listdir(cwd))}
 with open(os.environ["STUB_MARKER"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps(rec) + "\n")
 mode = os.environ.get("STUB_MODE", "ok")
@@ -40,6 +40,15 @@ elif mode == "signin":
     sys.exit(1)
 elif mode == "quota":
     print(json.dumps({"status": "ERROR", "response": "", "error": "RESOURCE_EXHAUSTED: quota exceeded"}))
+    sys.exit(1)
+elif mode == "credits":
+    print(json.dumps({"status": "SUCCESS", "response": body, "usage": {"consumed_credits": [{"amount": 3}]}}))
+elif mode == "credits-low":
+    print(json.dumps({"status": "ERROR", "response": "", "error": "Your AI credits balance is too low to continue."}))
+    sys.exit(1)
+elif mode == "credits-spent":
+    sys.stderr.write("notice: using AI credits, the plan's quota is used up\n")
+    print(json.dumps({"status": "ERROR", "response": "", "error": "internal"}))
     sys.exit(1)
 elif mode == "denied":
     sys.stderr.write("notice: tool read_file was denied: no approval in headless mode\n")
@@ -326,7 +335,8 @@ def test_two_runs_never_share_a_file(env, capsys):
 
 @pytest.mark.parametrize("mode,code,words", [
     ("signin", 5, "has no sign-in on this PC; the owner runs agy login once"),
-    ("quota", 6, "quota is used up for now"),
+    ("quota", 6, "quota is used up for now"), ("credits-low", 6, "quota is used up for now"),
+    ("credits-spent", 8, "used AI credits, which cost money past the plan; it gave no report"),
     ("error", 4, "gave no report (exit 1, status ERROR)"),
     ("canceled", 4, "status CANCELED"),
     ("denied", 4, "not allowed to open the file"),
@@ -341,6 +351,45 @@ def test_trouble_is_one_generic_sentence_and_raw_text_only_in_the_log(env, capsy
     [log] = list((env.p / "reviews").glob("*.log"))
     assert "stdout:" in log.read_text(encoding="utf-8")
     assert not Path(env.calls()[0]["cwd"]).exists()
+
+
+def test_the_tool_gets_no_credits_no_api_key_and_no_paid_login(env, capsys, monkeypatch):
+    names = ("AGY_ADC_AUTH", "AGY_LLM_GATEWAY_URL", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY",
+             "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "CLOUD_CODE_URL", "SOME_NEW_VARIABLE")
+    for n in names:
+        monkeypatch.setenv(n, "1")
+    assert run(env, "take:j_a/1", "--go", capsys=capsys)[0] == 0
+    [call] = env.calls()
+    assert json.loads(call["args"][call["args"].index("--settings") + 1]) == {
+        "useG1Credits": False, "modelProvider": "", "sharedServer": "off"}
+    got = {k.upper() for k in call["env"]}
+    assert not got & set(names) and "PATH" in got
+    kept = {k for k in review_run.environment({**dict.fromkeys(names, "1"), "Path": "x", "UserProfile": "y", "STUB_MODE": "ok"})}
+    assert kept == {"Path", "UserProfile", "STUB_MODE"}
+
+
+def test_a_report_that_cost_credits_is_kept_and_the_run_says_so(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_MODE", "credits")
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 8 and out.splitlines()[-1].startswith("credits: ") and "the report is kept" in out
+    assert len(reports(env)) == 1 and len(env.fp_calls()) == 1
+
+
+@pytest.mark.parametrize("fields, err, spent", [
+    ({"usage": {"credits": 2}}, "", True), ({"credit_cost": 1.5}, "", True), ({"use_ai_credits": True}, "", True),
+    ({"credit_usage": {"items": [{"amount": "4"}]}}, "", True), ({}, "AI credits are on, so the model keeps running", True),
+    ({"usage": {"credits": 0}}, "", False), ({"use_ai_credits": False}, "", False), ({"remaining_credits": 50}, "", False),
+    ({"credit_usage": {"available_credits": 50}}, "", False), ({"usage": {"tokens": 900}}, "", False),
+    ({"response": "At 00:07 the end credits roll; she used AI credits."}, "", False)])
+def test_what_counts_as_the_tool_reporting_credit_use(fields, err, spent):
+    out = json.dumps({"status": "SUCCESS", "response": "x", **fields})
+    assert review_run.credits_used(out, err) is spent
+
+
+def test_a_batch_file_in_place_of_the_tool_is_never_run(env, capsys):
+    bat = touch(env.agy.with_name("agy.cmd"), "@echo off\n")
+    code, out = run(env, "take:j_a/1", "--reviewer-tool", str(bat), "--go", capsys=capsys)
+    assert code == 3 and "batch file" in out and env.calls() == [] and not reports(env)
 
 
 def test_a_hang_is_stopped_at_the_timeout(env, capsys, monkeypatch):

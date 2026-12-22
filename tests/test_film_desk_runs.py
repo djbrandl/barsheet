@@ -1200,7 +1200,8 @@ def test_review_start_sends_once_and_keeps_the_report(rw):
     assert not (rw.p / "takes/runs/review.json").exists()
 
 
-@pytest.mark.parametrize("mode,state,code", [("signin", "signin", 5), ("quota", "quota", 6), ("error", "failed", 4)])
+@pytest.mark.parametrize("mode,state,code", [("signin", "signin", 5), ("quota", "quota", 6), ("error", "failed", 4),
+                                             ("credits-spent", "credits", 8)])
 def test_each_end_of_a_review_is_one_sentence(rw, monkeypatch, mode, state, code):
     monkeypatch.setenv("STUB_MODE", mode)
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
