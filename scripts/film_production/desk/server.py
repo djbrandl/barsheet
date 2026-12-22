@@ -2496,7 +2496,9 @@ class App:
         film = self.film_of(L, name, fid)
         scenes = self.scenes_of(L, film)
         if scene is None:
-            sc = scenes[0] if scenes else None
+            if not scenes:
+                return {"scene": None}  # the page says that there is nothing to cut yet
+            sc = scenes[0]
         else:
             sc = next((s for s in scenes if s["id"] == scene), None)
         if sc is None:

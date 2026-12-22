@@ -802,7 +802,18 @@ async function load(mine, scene) {
   const seq = ++mine.seq;
   const raw = await api.timeline(mine.project, scene || undefined, mine.film);
   if (T !== mine || seq !== mine.seq) return; // the director has moved on: drop it
-  apply(mine, normalize(raw));
+  if (raw && raw.scene === null) noScene(mine);
+  else apply(mine, normalize(raw));
+}
+
+/** A film with no scene, one whose last scene was just removed included: there is nothing to cut, and the way on. */
+function noScene(mine) {
+  if (mine.D) resetForScene(mine);
+  mine.D = null;
+  mine.built = false; // the first scene builds the page
+  add(clear(mine.root),
+    emptyState("This film has no scenes yet, so there is nothing to cut. Scenes are made on the Storyboard step."),
+    h("a", { href: stepHref(mine.project, mine.film, "storyboard") }, "Open Storyboard"));
 }
 
 function resetForScene(mine) {
@@ -1558,7 +1569,7 @@ async function loadInbox(mine) {
   } catch {
     return; // the inbox list is a convenience; the drop zone still works
   }
-  if (T !== mine || seq !== mine.inboxSeq) return;
+  if (T !== mine || seq !== mine.inboxSeq || !mine.built) return;
   mine.inbox = objs(d && d.inbox).filter((f) => f.kind === "audio" && f.exists && f.path);
   renderSound(mine);
 }

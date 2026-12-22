@@ -1631,7 +1631,7 @@ def test_timeline_without_a_plan_uses_the_ledger_and_the_film_length(desk):
     assert desk.get("/api/projects/alpha/timeline?scene=..%2Fx")[0] == 404
     assert desk.get("/api/projects/nope/timeline")[0] == 404
     assert desk.post("/api/projects", {"name": "empty", "title": "Empty"})[0] == 201
-    assert desk.get("/api/projects/empty/timeline")[0] == 404
+    assert desk.get("/api/projects/empty/timeline")[:2] == (200, {"scene": None})  # no scene yet: said on the page
     assert desk.get("/api/projects/empty/storyboard")[1] == {"film": None, "scenes": []}
 
 
