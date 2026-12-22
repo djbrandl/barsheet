@@ -43,7 +43,7 @@ PAID = (
      "env": "FAL_KEY", "key": TOOLS_DIR / "fal_token.txt", "host": "queue.fal.run"},
     {"id": "replicate", "route": "replicate", "name": "Replicate", "use": "Only a job that names this paid route",
      "work": "a job that names the Replicate route", "env": "REPLICATE_API_TOKEN",
-     "key": ROOT / "custom_nodes" / "comfyui_replicate_video" / "replicate_token.txt", "host": "api.replicate.com"},
+     "key": TOOLS_DIR / "replicate_token.txt", "host": "api.replicate.com"},
     {"id": "wavespeed", "route": "wavespeed", "name": "WaveSpeed", "use": "Only a job that names this paid route",
      "work": "a job that names the WaveSpeed route", "env": "WAVESPEED_API_KEY",
      "key": TOOLS_DIR / "wavespeed_token.txt", "host": "api.wavespeed.ai"},
