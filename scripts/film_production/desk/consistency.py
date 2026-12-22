@@ -43,7 +43,7 @@ def sources(L, base) -> tuple[list[dict], list[str]]:
     """([{item, label, text, script, first}], what is not there to read, in words). Small texts first, so a long script is
     what is cut when the room runs out. `first`: the line of its file or field the text begins on; None for a text the desk
     itself puts together, whose lines nobody can look up."""
-    data = L.data
+    data = gemini_turn.outgoing(L).data
     out, missing = [], []
 
     def add(item: str, label: str, text: str, script: bool = False, own: bool = True, more: bool = False) -> None:

@@ -24,6 +24,7 @@ tries, by the director's hand; `proven` reads what it wrote down.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -205,6 +206,13 @@ _FILE = re.compile(rf"(?:(?={_NAME}){_WORD}(?: {_WORD}){{0,5}}(?<! and)(?<! or)(
                    rf"(?={_WORD}(?: {_WORD}){{0,5}}?\.[A-Za-z][A-Za-z0-9]{{1,4}}(?!\w))")
 
 
+def _there(start: str, rest: str) -> int:
+    """How much of `rest` is folders of this PC, whatever they are called: the longest run of them that is there. A network
+    share is not asked."""
+    ends = [] if start[:2] in ("//", "\\\\") else [m.end() for m in re.finditer(r"[\\/]+", rest[:300])]
+    return next((e for e in reversed(ends) if os.path.isdir(start + rest[:e])), 0)
+
+
 def _starts() -> re.Pattern:
     """_AT, and this PC's own home folder first, which can hold a space."""
     home = r"[\\/]+".join(map(re.escape, Path.home().as_posix().rstrip("/").split("/")))
@@ -224,7 +232,7 @@ def named_only(text: str) -> str:
         elif "\\" in m.group(0):
             cut = _BACK.match(rest).end()
         else:
-            cut = max(_FWD.match(rest).end(), (f.end() if (f := _FILE.match(rest)) else 0))
+            cut = max(_FWD.match(rest).end(), (f.end() if (f := _FILE.match(rest)) else 0), _there(m.group(0), rest))
         out.append(text[at:m.start()])
         at = m.end() + cut
     return "".join(out) + text[at:]
@@ -321,10 +329,28 @@ def where(app, name: str, L, base: Path, item, focus: dict) -> tuple[dict | None
     return next((f for f in fp.films_in_order(L.data) if f["id"] == fid), None), scene, job
 
 
+def own_words(entry: dict, field: str):
+    """The value of a field of a ledger entry as it may go to Google. Whatever a turn or a contradictions read is given of the
+    ledger passes here first, field by field (outgoing): what may not leave this PC is held back here and nowhere else."""
+    return entry[field]
+
+
+def outgoing(L):
+    """The ledger as Google may read it: a copy, never saved, each entry's fields by own_words."""
+    def copied(x):
+        if isinstance(x, dict):
+            return {k: own_words(x, k) if isinstance(v, str) else copied(v) for k, v in x.items()}
+        return [copied(v) for v in x] if isinstance(x, list) else x
+    out = copy.copy(L)
+    out.data = copied(L.data)
+    return out
+
+
 def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
     """The world's text for a turn about `item`: its facts, the film's idea and script, the scene's texts, the cast and
     places in words, the locks and the backgrounds. Every film's idea and script when no film is meant."""
     L, base = app.load(name)
+    L = outgoing(L)
     data = L.data
     film, scene, job = where(app, name, L, base, item, focus)
     films = [film] if film else fp.films_in_order(data)
@@ -335,14 +361,13 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
         if found:
             facts.append(f"{found[0]}: " + "; ".join(x for x in found[1] if x))
 
-    if item.context:
-        facts.append(f"The conversation is about {item.label}: {item.context}")
+    about = app.thread_item(name, item.key, L)
+    if about.context:
+        facts.append(f"The conversation is about {about.label}: {about.context}")
     for f in films:
-        now = app.project(name, f["id"])
-        step = now.get("next") or {}
         fact("item_film", f["id"])
-        facts.append(f"What is next in film {f['id']}: {step.get('what') or 'nothing'}; "
-                     f"{len(now.get('waiting') or [])} waiting on the director")
+        facts.append(f"What is next in film {f['id']}: {fp.next_work(L, f)[1] or 'nothing'}; "
+                     f"{len(app.waiting_view(L, name, base, f))} waiting on the director")
         for s in fp.film_scenes(data, f):
             fact("item_scene", s["id"])
     if scene:
@@ -367,7 +392,7 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
     def current(owner_kind: str, owner: dict, kind: str, title: str) -> None:
         cur = fp.current(fp.slot(owner_kind, owner, kind))
         if cur:
-            p.file(L, base, cur.get("path"), f"{title} ({cur.get('v')}, {cur.get('verdict')})")
+            p.file(L, base, cur.get("path"), f"{title} ({fp.version_words(cur)})")
 
     if scene:  # what the question is most likely about goes first: the room is shared
         for kind in ("beats", "plan"):

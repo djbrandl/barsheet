@@ -4751,8 +4751,9 @@ class App:
         return True
 
     # ---- discussions: items
-    def thread_item(self, name: str, key) -> Item:
-        """The item a thread key names, or 404 `no such item`. The project folder is already known to exist."""
+    def thread_item(self, name: str, key, given: fp.Ledger | None = None) -> Item:
+        """The item a thread key names, or 404 `no such item`. The project folder is already known to exist. given: the ledger
+        to tell it from, else the world's own as it is now."""
         if (not isinstance(key, str) or not key or len(key) > MAX_KEY
                 or any(unicodedata.category(c) in ("Cc", "Cf") for c in key)):
             raise HttpError(404, NO_ITEM)
@@ -4763,14 +4764,14 @@ class App:
         if key == "project":
             return Item("project", "project", "", f"Project {name}"[:MAX_LABEL])
         if key in BARE_KEYS:
-            L, base = self.load(name)
+            L, base = (given, given.dir) if given else self.load(name)
             label, lines = self.item_text(L, name, base, key)
             return Item(key, key, "", label, context_block(lines), [*stage("01-premise"), PREMISE_STORY])
         kind, sep, ident = key.partition(":")
         row = THREAD_KINDS.get(kind) if sep and ident else None
         if row is None:
             raise HttpError(404, NO_ITEM)
-        L, base = self.load(name)
+        L, base = (given, given.dir) if given else self.load(name)
         found = getattr(self, row[0])(L, name, base, ident)
         if found is None:
             raise HttpError(404, NO_ITEM)
