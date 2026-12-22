@@ -3,11 +3,9 @@
 // the file and written only on their press.
 
 import { api } from "./api.js";
-import { h, add, clear, fmt, button, field, modal, moreMenu, spinner, errorText, reader, toast } from "./ui.js";
+import { h, add, clear, fmt, button, field, modal, moreMenu, promptDialog, spinner, errorText, reader, toast } from "./ui.js";
 import { runOp, refusalView } from "./form.js";
-import { openProjectFacts } from "./forms.js";
-import { activityButton } from "./activity.js";
-import { draftButton } from "./routines.js";
+import { activityButton, toastUndo } from "./activity.js";
 import { textRows } from "./compare.js";
 import { pickCard } from "./pickcard.js";
 import { stepHref } from "./nav.js";
@@ -16,6 +14,29 @@ const arr = (x) => (Array.isArray(x) ? x : []);
 const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const typed = new Map(); // world -> {title, text}: notes typed and not yet added, kept when the dialog is closed
 const SHOWN = 3; // sessions listed before "Show all"
+
+/**
+ * What the director asks Claude for, in words the server reads (NOTES_ASK there): "films", "campaign" or "both". The
+ * notes go by their title; by their id too when another session has the same one.
+ */
+function notesAsk(ctx, s, what, sessions) {
+  const from = `from the session notes "${s.title}"${arr(sessions).some((x) => x.id !== s.id && x.title === s.title) ? ` (${s.id})` : ""}`;
+  const text = what === "campaign" ? `Draft the change to the campaign file ${from}.`
+    : `Draft the films and scenes ${from}${what === "both" ? ", then the change to the campaign file" : ""}.`;
+  ctx.discuss("project", "The world's conversation", { mode: "do", text, send: true });
+}
+
+const askButton = (ctx, s, what, sessions, words, first = true) => button(words, { kind: first ? "primary" : "", small: true,
+  title: "Claude drafts it without asking first; nothing is made or written until you press", onClick: () => notesAsk(ctx(), s, what, sessions) });
+
+/** The world's campaign file, in one field: the same setting as in World settings. */
+function setCampaignFile(ctx, now) {
+  promptDialog({
+    title: "Campaign file", label: "Campaign file", initial: now || "", placeholder: "C:\\Notes\\campaign.md", required: !now,
+    text: "The full path of your own campaign file on this PC, a .md or .txt outside this platform. Claude drafts on a copy; the file is written only when you press Write.",
+    act: (v) => api.set(ctx().project, { op: "project.set", campaign_file: v }),
+  }).then((v) => (v === null ? null : ctx().refreshAll().catch(() => {})));
+}
 
 /** The body of the section: {el, reload}; it reads itself, so a long campaign file does not hold up the page. */
 export function sessionsBody(ctx) {
@@ -44,7 +65,7 @@ export function sessionsBody(ctx) {
 
   function paint(d) {
     const list = arr(d.sessions);
-    add(clear(el),
+    add(clear(el), cutShort(ctx, d, reload),
       list.length ? null : h("p", { class: "muted" }, "No session notes yet. Paste what happened at the table: Claude looks for films and scenes in it and drafts the change to your campaign file. Nothing is made or written until you press."),
       (all ? list : list.slice(0, SHOWN)).map((s) => session(ctx, d, s, reload)),
       list.length > SHOWN && !all ? button(`Show all ${list.length}`, { small: true, onClick: () => { all = true; paint(d); } }) : null);
@@ -54,6 +75,21 @@ export function sessionsBody(ctx) {
   return { el, reload };
 }
 
+/** A write of the campaign file that did not end: what is known, and the two ways on. */
+function cutShort(ctx, d, reload) {
+  if (!d.cut_short) return null;
+  const out = h("div", { class: "fm-out" });
+  const press = async (how, words) => {
+    back.disabled = leave.disabled = true;
+    const c = ctx();
+    if (!await finish(c, await runOp(c.project, { op: "session.mend", how }, { host: out }), reload, words, out, false)) back.disabled = leave.disabled = false;
+  };
+  const back = button("Put the text from before back", { kind: "primary small", onClick: () => press("back", "The campaign file is as it was before.") });
+  const leave = button("Leave it as it is", { small: true, onClick: () => press("leave", "The campaign file is left as it is.") });
+  return h("div", { class: "banner amber", attrs: { role: "alert" } }, h("p", {}, d.cut_short),
+    h("div", { class: "row wrap" }, back, leave, h("span", { class: "small" }, "What the file holds now is kept too.")), out);
+}
+
 function session(ctx, d, s, reload) {
   const c = ctx();
   return h("article", { class: "ses", attrs: { "aria-label": `Session notes ${s.title}` } },
@@ -61,17 +97,17 @@ function session(ctx, d, s, reload) {
       h("h3", {}, s.title), h("span", { class: "small muted" }, `added ${fmt.datetime(s.date)}`),
       h("span", { class: "fl-row-acts" },
         s.notes && s.notes.text_url ? button("Read the notes", { small: true, onClick: () => reader({ title: s.title, textUrl: s.notes.text_url }) })
-          : h("span", { class: "small amber" }, "The notes' file is not there."),
+          : h("span", { class: "small amber" }, "The text of these notes is missing from the world's folder."),
         activityButton(c, `session:${s.id}`, s.title),
         moreMenu(`the notes ${s.title}`, [["Remove these notes", () => removeNotes(ctx(), s)]]))),
-    h("h4", { class: "ses-sub" }, "Films and scenes"), found(ctx, s, reload),
+    h("h4", { class: "ses-sub" }, "Films and scenes"), found(ctx, d, s, reload),
     h("h4", { class: "ses-sub" }, "Campaign file"), campaign(ctx, d, s, reload));
 }
 
 async function removeNotes(ctx, s) {
   try {
-    await api.set(ctx.project, { op: "session.remove", id: s.id });
-    toast("The notes are removed. Films and scenes made from them stay. Put back is under Backup.", "ok");
+    const res = await api.set(ctx.project, { op: "session.remove", id: s.id });
+    toastUndo(ctx, "The notes are removed. Films and scenes made from them stay.", res.n);
   } catch (e) {
     toast(errorText(e), "error");
   }
@@ -79,7 +115,7 @@ async function removeNotes(ctx, s) {
 }
 
 // ----------------------------------------------------------------------------- films and scenes
-function found(ctx, s, reload) {
+function found(ctx, d, s, reload) {
   const c = ctx();
   const list = arr(s.candidates);
   const wait = list.filter((x) => x.state === "waiting");
@@ -95,48 +131,72 @@ function found(ctx, s, reload) {
       h("span", { class: "small muted" }, x.gone ? " made, and removed since" : x.is === "scene" ? ` made, in ${place(x)}` : " made")))) : null,
     struck.length ? h("details", { class: "small" }, h("summary", {}, `${struck.length} left out`),
       h("ul", { class: "ses-made" }, struck.map((x) => h("li", {}, `${x.is === "film" ? "Film" : "Scene"}: ${x.title}`)))) : null,
-    wait.length ? null : h("div", { class: "row wrap" }, list.length
-      ? h("span", { class: "small muted" }, "Nothing waits here.")
-      : h("span", { class: "muted" }, "Nothing drafted yet."), draftButton(c, "films-from-notes", s.id, "Draft films and scenes")));
+    wait.length ? null : h("div", { class: "row wrap" }, list.length ? null : h("span", { class: "muted" }, "Nothing drafted yet."),
+      askButton(ctx, s, "films", d.sessions, list.length ? "Draft films and scenes again" : "Draft films and scenes", !list.length)));
 }
 
-/** What was found, all of it ticked: one Save makes what is ticked and leaves the rest out. */
+/** What was found: what Claude calls strong is ticked, the weaker stands below it. One Save makes what is ticked and leaves
+    the rest out; "Make all" takes everything. */
 function waitingCard(ctx, s, wait, place, reload) {
   const films = wait.filter((x) => x.is === "film");
   const inFilm = (x) => films.find((f) => f.id === x.of);
   const words = (list) => [["film", "film"], ["scene", "scene"]].map(([is, one]) => [list.filter((x) => x.is === is).length, one])
     .filter(([n]) => n).map(([n, one]) => count(n, one)).join(" and ");
-  const ticked = () => wait.filter((x) => !off.has(x.id));
-  const { picked: off, paints, paint, foot } = pickCard({ // it holds only what lost its tick
-    key: `${ctx().project}/${s.id}/${wait.map((x) => x.id).join()}`, none: true, save: settle,
-    tell: () => `${ticked().length ? `Makes ${words(ticked())}` : "Makes nothing"}${off.size ? `, leaves ${off.size} out` : ""}. One Undo takes it back.`,
+  const isOn = (x) => (picked.has(x.id) ? picked.get(x.id) === "accept" : x.strong);
+  const withAdded = (x) => picked.get(`${x.id}+`) !== "strike"; // the lines Claude added go along unless their tick is taken
+  const ticked = () => wait.filter(isOn);
+  const all = button(`Make all ${wait.length}`, { small: true, onClick: () => {
+    for (const x of wait) picked.set(x.id, "accept");
+    press();
+  } });
+  const { picked, paints, paint, press, foot } = pickCard({ // it holds only the ticks the director moved
+    key: `${ctx().project}/${s.id}/${wait.map((x) => x.id).join()}`, none: true, save: settle, more: all,
+    tell: () => {
+      const out = wait.length - ticked().length;
+      all.hidden = !out;
+      return `${ticked().length ? `Makes ${words(ticked())}` : "Makes nothing"}${out ? `, leaves ${out} out` : ""}.`;
+    },
   });
   const row = (x) => {
     const box = h("input", { type: "checkbox", id: `ses-${s.id}-${x.id}` });
     box.addEventListener("change", () => {
-      const move = (id) => (box.checked ? off.delete(id) : off.set(id, "strike"));
+      const move = (id) => picked.set(id, box.checked ? "accept" : "strike");
       move(x.id);
       for (const y of wait) if (y.of === x.id) move(y.id); // a film's scenes go with it,
-      if (box.checked && inFilm(x)) off.delete(x.of); // and a scene brings its film
+      if (box.checked && inFilm(x)) picked.set(x.of, "accept"); // and a scene brings its film
       paint();
     });
     const el = h("li", { class: inFilm(x) ? "under" : "" }, box, h("div", {},
       h("label", { attrs: { for: box.id } }, `${x.is === "film" ? "Film" : "Scene"}: ${x.title}`),
       x.is === "scene" && !inFilm(x) ? h("span", { class: "small muted" }, ` in ${place(x)}`) : null,
       h("div", {}, x.about),
-      x.said ? h("details", { class: "small" }, h("summary", {}, "What the notes say"), h("p", { class: "ses-said" }, x.said)) : null));
-    paints.push(() => { box.checked = !off.has(x.id); el.classList.toggle("off", off.has(x.id)); });
+      x.why ? h("div", { class: "small muted" }, `Why: ${x.why}`) : null,
+      x.said ? h("details", { class: "small" }, h("summary", {}, "What the notes say"), h("p", { class: "ses-said" }, x.said)) : null,
+      x.added ? added(x) : null));
+    paints.push(() => { box.checked = isOn(x); el.classList.toggle("off", !isOn(x)); });
     return el;
   };
+  function added(x) {
+    const box = h("input", { type: "checkbox", id: `ses-${s.id}-${x.id}-added` });
+    box.addEventListener("change", () => { picked.set(`${x.id}+`, box.checked ? "accept" : "strike"); paint(); });
+    paints.push(() => { box.checked = isOn(x) && withAdded(x); box.disabled = !isOn(x); });
+    return h("div", { class: "ses-added small" }, box, h("div", {},
+      h("label", { attrs: { for: box.id } }, "Added by Claude, not in the notes"), h("span", { class: "muted" }, ` (kept as a note on the ${x.is})`),
+      h("p", { class: "ses-said" }, x.added)));
+  }
   async function settle(out) {
     const c = ctx();
     const on = ticked();
-    const res = await runOp(c.project, { op: "session.settle", id: s.id, accept: on.map((x) => x.id), strike: [...off.keys()] }, { host: out });
+    const res = await runOp(c.project, { op: "session.settle", id: s.id, accept: on.map((x) => x.id), strike: wait.filter((x) => !isOn(x)).map((x) => x.id),
+      added: on.filter((x) => x.added && withAdded(x)).map((x) => x.id) }, { host: out });
     return finish(c, res, reload, on.length ? `Made: ${words(on)}.` : "Nothing was made.", out);
   }
+  const rows = (strong) => [...films.filter((f) => f.strong === strong).flatMap((f) => [row(f), ...wait.filter((x) => x.of === f.id).map(row)]),
+    ...wait.filter((x) => x.is === "scene" && !inFilm(x) && x.strong === strong).map(row)];
+  const weaker = rows(false);
   const card = h("div", { class: "ses-found" },
-    h("ul", { class: "ses-list" }, films.flatMap((f) => [row(f), ...wait.filter((x) => x.of === f.id).map(row)]),
-      wait.filter((x) => x.is === "scene" && !inFilm(x)).map(row)),
+    h("ul", { class: "ses-list" }, rows(true)),
+    weaker.length ? [h("h5", { class: "ses-weaker" }, "Weaker, in Claude's reading"), h("ul", { class: "ses-list" }, weaker)] : null,
     foot);
   paint();
   return card;
@@ -144,17 +204,18 @@ function waitingCard(ctx, s, wait, place, reload) {
 
 // ----------------------------------------------------------------------------- the campaign file
 function campaign(ctx, d, s, reload) {
-  const c = ctx();
   const x = s.campaign;
-  const settings = button("Set its place", { small: true, onClick: () => openProjectFacts(ctx()) });
-  const draft = () => draftButton(c, "campaign-from-notes", s.id, "Draft the campaign change");
+  const settings = button("Set the campaign file", { small: true, onClick: () => setCampaignFile(ctx, d.campaign_file) });
+  const draft = (words = "Draft the campaign change") => askButton(ctx, s, "campaign", d.sessions, words, !past);
   const line = (words, kind, ...more) => h("div", { class: "row wrap" }, h("span", { class: kind }, words), more);
   const past = !x ? null : x.state === "written" ? h("p", { class: "small muted" }, `Written to the campaign file ${fmt.datetime(x.at)}.`)
     : x.state === "struck" ? h("p", { class: "small muted" }, `The drafted change was struck ${fmt.datetime(x.at)}.`) : null;
+  if (d.cut_short) return h("p", { class: "small muted" }, "Waits until the campaign file is put right, above.");
   if (x && (x.state === "ready" || x.state === "blocked")) return change(ctx, s, x, draft, reload);
-  if (!d.campaign_file) return h("div", {}, past, line("This world has no campaign file yet.", "muted", settings));
+  if (!d.campaign_file) return h("div", {}, past, line("No campaign file is set for this world.", "muted", settings));
   if (d.file_problem) return h("div", {}, past, line(d.file_problem, "small amber", settings));
-  return h("div", {}, past, line(x && x.state === "drafting" ? "A change was started and is not handed in." : x ? "No change waits here." : "No change drafted yet.", x ? "small muted" : "muted", draft()));
+  return h("div", {}, past, x && x.state !== "drafting" ? h("div", { class: "row" }, draft("Draft another change"))
+    : line(x ? "Claude started on a change and has not finished it." : "Nothing drafted yet.", "muted", draft()));
 }
 
 function change(ctx, s, x, draft, reload) {
@@ -180,14 +241,14 @@ function change(ctx, s, x, draft, reload) {
 }
 
 /** After a press: the news and a fresh page; after a refusal, which stands in `out`, what holds now. */
-async function finish(ctx, res, reload, words, out) {
+async function finish(ctx, res, reload, words, out, undo = true) {
   if (!res) {
     const why = out.innerText.trim();
     await reload();
     if (!out.isConnected && why) toast(why, "error"); // what waits here was drawn anew, and the reason went with it
     return false;
   }
-  toast(words, "ok");
+  toastUndo(ctx, words, undo ? res.n : null);
   await reload();
   ctx.refreshAll().catch(() => {});
   return true;
@@ -203,6 +264,7 @@ export function openSessionAdd(ctx) {
   const title = h("input", { class: "input", type: "text", value: was.title, attrs: { maxlength: "200" } });
   const area = h("textarea", { class: "textarea", rows: 16, attrs: { spellcheck: "true" } });
   area.value = was.text;
+  const now = h("input", { type: "checkbox", checked: true });
   const out = h("div", {});
   let busy = false;
   const keep = () => typed.set(project, { title: title.value, text: area.value });
@@ -216,8 +278,9 @@ export function openSessionAdd(ctx) {
     if (!body.text.trim()) return void say(area, "Paste the notes first.");
     busy = true;
     add(clear(out), h("div", { class: "small muted" }, spinner(), " Saving..."));
+    let res;
     try {
-      await api.set(project, { op: "session.add", ...body });
+      res = await api.set(project, { op: "session.add", ...body });
     } catch (e) {
       busy = false;
       add(clear(out), refusalView(e));
@@ -226,13 +289,22 @@ export function openSessionAdd(ctx) {
     typed.delete(project);
     m.close();
     toast("The notes are added.", "ok");
-    await ctx.refreshAll().catch(() => {});
+    ctx.refreshAll().catch(() => {});
+    if (!now.checked) return;
+    try { // the campaign file's change is drafted too when that file can be read
+      const d = await api.sessions(project);
+      const s = arr(d.sessions).find((x) => `session:${x.id}` === res.change.item);
+      if (s) notesAsk(ctx, s, d.campaign_file && !d.file_problem ? "both" : "films", d.sessions);
+    } catch (e) {
+      toast(`Nothing is being drafted. ${errorText(e)}`, "error");
+    }
   };
   const m = modal({
     title: "Add session notes", wide: true,
     body: [
       field("Title", title, "Such as the date, or what the table called the night."),
-      field("Notes", area, "They stay in this world's folder. What is typed here is kept until it is added."), out],
+      field("Notes", area, "They stay in this world's folder. What is typed here is kept until it is added."),
+      h("label", { class: "ses-now" }, now, h("span", {}, "Draft from them now", h("span", { class: "small muted" }, ": the films and scenes, then the change to the campaign file when that is set"))), out],
     actions: [{ label: "Cancel", kind: "ghost" }, { label: "Add the notes", kind: "primary", onClick: () => submit() }],
   });
 }

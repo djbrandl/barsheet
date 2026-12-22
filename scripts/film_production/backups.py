@@ -188,17 +188,18 @@ def goes(name: str, days: int, since: str | None = None) -> datetime | None:
         return None
 
 
-def due(world: Path, days: int, since: str | None = None) -> list[dict]:
-    """The rows of kept() whose copy was made more than `days` days ago (goes), oldest first. Never an archive."""
+def due(world: Path, days: int, since: str | None = None, spare: str | None = None) -> list[dict]:
+    """The rows of kept() whose copy was made more than `days` days ago (goes), oldest first; never `spare`, the one a write
+    that was cut short still needs. Never an archive."""
     now = datetime.now()
-    return [r for r in reversed(kept(world)) if (when := goes(r["id"], days, since)) and when < now]
+    return [r for r in reversed(kept(world)) if r["id"] != spare and (when := goes(r["id"], days, since)) and when < now]
 
 
-def take(world: Path, days: int, since: str | None = None) -> list[tuple[dict, Path, Path]]:
+def take(world: Path, days: int, since: str | None = None, spare: str | None = None) -> list[tuple[dict, Path, Path]]:
     """Set aside what is due, so it is listed no more: [(its row, where it was, where it is)], for the caller to drop or
     to give back. What cannot be moved now is left for the next time."""
     folder, out = home(world) / "removed", []
-    for r in due(world, days, since):
+    for r in due(world, days, since, spare):
         d, gone = folder / r["id"], folder / f"{PART}{uuid.uuid4().hex}"
         try:
             os.rename(d, gone)

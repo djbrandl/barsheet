@@ -22,7 +22,7 @@ Every routine: ask its one question first, with a recommendation and the reason;
 
 ## A first draft
 
-The desk's Draft buttons on an empty step send `Draft the routine <name> for <id>.` (the open film, the scene, or the session notes). It is the same routine without its question:
+The desk's Draft buttons on an empty step send `Draft the routine <name> for <id>.` (the open film or the scene); those under Session notes ask in words, by the notes' title. It is the same routine without its question:
 
 - Do not ask. Take the recommendation the `Asks first` line names, and say in the report which one you took.
 - Work from the current version of what came before, approved or not. The ledger records work that is ahead of an approval; it never refuses for order.

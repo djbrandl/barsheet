@@ -104,7 +104,7 @@ POST /api/projects/<p>/set         {op, ...args, ramify?} -> {ok, lines, rev, ch
                                     its answer holds kept: [{v, path, reason}] when a file was not deleted
 GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations, library, learnings, flags, reports, vocab
 GET  /api/projects/<p>/sessions     {campaign_file, file_problem, sessions: [{id, title, date, notes: a file, candidates: [{id, is:
-                                    film|scene, title, about, said, state, made, made_film, gone, of, film}], campaign:
+                                    film|scene, title, about, why, strong, said, added, state, made, made_film, gone, of, film}], campaign:
                                     {id, state, why, at, mark, rows (desk/compare.py)}|null}]}: session notes and what was
                                     drafted from them (sessions.py), newest first; the ops session.* of /set settle them
 GET  /api/projects/<p>/story        {story: {versions, current, text, assumed?}, script: {...}}; assumed: what the
@@ -389,6 +389,8 @@ COMMAND_MAX = 32767  # characters of one Windows command line, its closing zero 
 REDRAFT_TOO_LONG = ("The house rules, the background and the last run's report leave no room for even one text in what Claude is "
                     "told in one turn. Shorten the background, or redraft the text on its own page.")
 REDRAFTS_A_LIMIT = 6  # a turn that redrafts many texts gets the time limit once for every so many (turn_limits)
+NOTES_ASK = re.compile(r'Draft (?P<what>the films and scenes|the change to the campaign file) from the session notes '  # sessions.js, notesAsk
+                       r'"(?P<title>.{1,200})"(?: \((?P<id>n\d{1,6})\))?(?P<both>, then the change to the campaign file)?\.')
 ROUTINE_DRAFT = re.compile(r"Draft the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63}) for (\S{1,120})\.")
 MAX_ROUTINES = 200
 TURN_EXTRAS = {"changes": lambda v: isinstance(v, list), "changed": lambda v: isinstance(v, bool),
@@ -964,7 +966,7 @@ MAX_LIST = 100
 MAX_ACTIVITY = 40        # changes in one answer of an item's history
 MAX_VERSIONS = 1000  # versions named in one removal
 AFFECTED_TTL = 30.0      # seconds a read route reuses `fp affected` at the same rev (it hashes every registered file)
-SNAP_NOISE = {"sha1", "bytes", "date", "files", "notes", "of_sha1"}
+SNAP_NOISE = {"sha1", "bytes", "date", "files", "notes", "of_sha1", "from_notes"}
 TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")
 PROJECT_TEXT = ("story", "script", "song")
 TEXT_FILES = {"beats": "scenes/{owner}/beats_v{n:03d}.md", "plan": "scenes/{owner}/plan_v{n:03d}.md"}
@@ -1089,7 +1091,7 @@ CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "tak
                 "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
                 "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
                 "(order)": "order", "bin_days": "days removed things are kept", "campaign_file": "campaign file",
-                "sessions": "session notes", "candidates": "", "campaign": "campaign file change", "said": "notes"}
+                "sessions": "session notes"}
 
 
 def change_label(path: list, depth: int = 0) -> str:
@@ -1097,10 +1099,43 @@ def change_label(path: list, depth: int = 0) -> str:
     words = []
     for i, k in enumerate(path):
         named = i > 0 and (path[i - 1] in ("scenes", "shots", "jobs", "takes", "films", "lines", "audio", "locks", "library",
-                                           "learnings", "flags", "reports", "versions", "cast", "locations",
-                                           "sessions", "candidates", "campaign"))
+                                           "learnings", "flags", "reports", "versions", "cast", "locations", "sessions"))
         words.append(k if named and k != "(order)" else CHANGE_WORDS.get(k, k.replace("_", " ")))
     return " ".join(w for w in words[depth:] if w) or "the whole entry"
+
+
+FOUND_WORDS = {"waiting": "found", "accepted": "made", "struck": "left out"}  # a film or scene from session notes
+
+
+def session_row(c: dict, titles: dict) -> dict | None:
+    """A change inside session notes as {field, before, after} in plain words; None for what another row says already.
+    titles: {(session, candidate): "Film \"T\""}, of the notes as they are."""
+    p, was, now = c["path"], c.get("before"), c.get("after")
+    side = lambda word: tuple(word(x) for x in (was, now))
+    if len(p) == 2:
+        field, sides = "Session notes", side(lambda x: x.get("title", "") if isinstance(x, dict) else "")
+    elif p[2] == "candidates" and len(p) in (4, 5) and p[3] != fp.changes.ORDER:
+        whole = next((x for x in (was, now) if isinstance(x, dict)), None)
+        if len(p) == 5 and p[4] != "state":
+            return None
+        field = (f"{str(whole.get('is')).capitalize()} \"{whole.get('title')}\"" if whole
+                 else titles.get((p[1], p[3]), "A film or scene drafted before"))
+        sides = side(lambda x: FOUND_WORDS.get(x.get("state") if isinstance(x, dict) else x, ""))
+    elif p[2] == "campaign" and len(p) >= 4 and p[3] != fp.changes.ORDER:
+        field, tail = "Change to the campaign file", p[4:]
+        if not tail:
+            sides = side(lambda x: "" if not isinstance(x, dict) else "written" if x.get("written") else "struck" if x.get("struck")
+                         else "drafted" if (x.get("new") or {}).get("sha1") else "started")
+        elif tail in (["written"], ["struck"]):
+            sides = side(lambda x: tail[0] if x else "drafted")
+        elif tail == ["new", "sha1"]:
+            sides = side(lambda x: "drafted" if x else "started")
+            sides = ("drafted", "drafted again") if sides[0] == sides[1] else sides
+        else:
+            return None
+    else:
+        return None
+    return {"field": field, "before": cap_value(sides[0]), "after": cap_value(sides[1])}
 
 
 def check_arg(a, raw):
@@ -1533,9 +1568,11 @@ FIELD_OPS = {
     "session.add": Op((), (_text("title", "--title", 200, required=True),
                            Arg("text", "body", required=True, limit=fp.sessions.NOTES_MAX)), _added_session, run="session_add"),
     "session.settle": Op(("session", P, "settle", "{id}"), (JOB_ID, Arg("accept", "ids", "--accept"),
-                                                            Arg("strike", "ids", "--strike")), _session_key),
+                                                            Arg("strike", "ids", "--strike"),
+                                                            Arg("added", "ids", "--added")), _session_key),
     **{f"session.{op}": Op(("session", P, op, "{id}"), (JOB_ID, Arg("seen", "id", "--seen", required=True)), _session_key)
        for op in ("write", "strike")},  # the change to the campaign file that was on screen
+    "session.mend": Op(("session", P, "mend"), (Arg("how", "choice", "--how", required=True, choices=("back", "leave")),), _world),
     "session.remove": Op(("session", P, "remove", "{id}"), (JOB_ID,), _session_key),
     "line.add": Op(("line", P, "{scene}", "add"),
                    (JOB_SCENE, Arg("who", "name", "--who", required=True),
@@ -2139,6 +2176,7 @@ class App:
             facts = fp.film_facts(L, f["id"])
             facts["finish_file"] = self.file_obj(name, base, (facts.get("finish") or {}).get("evidence"))
             facts["background"] = fp.background_of(f)  # the whole text, for the film's page and its form
+            facts["notes"] = f.get("notes") or []
             for kind in fp.FILM_KINDS:  # whether there is something to draft the next step from
                 facts[f"has_{kind}"] = bool(fp.current(fp.slot("film", f, kind)))
             out.append(facts)
@@ -2901,7 +2939,8 @@ class App:
         saves = {(s["n"], s["date"]): s for s in (fp.history(data) if data else ())}
         for r in removed:
             save = saves.get((r["n"], r["at"]))
-            when = fp.backups.goes(r["id"], days, data.get("bin_since")) if days else None
+            when = (fp.backups.goes(r["id"], days, data.get("bin_since"))
+                    if days and r["id"] != fp.sessions.needed(data) else None)
             r.update(said=[self.scrub(fp.plain_event(x), name) for x in r["said"]], goes=when.isoformat(timespec="seconds") if when else None,
                      change=save["n"] if save else None, undone=bool(save and save["reverted_by"]))
         edits = [r for r in removed if r["edit"]]
@@ -3211,7 +3250,9 @@ class App:
             self.changes.setdefault(name, deque(maxlen=MAX_CHANGES)).append({**change, "op": op_name, "at": stamp()})
         kept = [{"v": m[1], "path": self.scrub(m[3], name), "reason": m[2]}
                 for m in map(fp.KEPT_LINE.fullmatch, out.splitlines()) if m] if op_name == "text.remove" else []
+        was, log = len(before_l.data["log"]), after_l.data["log"]  # n: the change's number in Activity, for an Undo beside the news
         return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "change": change,
+                "n": next((e["n"] for e in reversed(log[was:]) if e.get("n")), None),
                 "affected": affected, **({"kept": kept} if kept else {})}
 
     def find_change(self, name: str, change_id) -> dict | None:
@@ -3353,8 +3394,15 @@ class App:
         """The world's session notes, newest first, with what was drafted from them. Read only: the campaign file is
         read to say whether a drafted change may still be written."""
         L, base = self.load(name)
+        cut = fp.sessions.cut(fp, L)
+        if fp.sessions.OPEN in L.data and not cut:  # a write that ended before it could say so (fp.sessions.mend)
+            try:
+                self.write(name, "fp.py", ["session", str(base), "mend"])
+                L, base = self.load(name)
+            except HttpError:
+                log.warning("the open write of the campaign file of %s could not be settled now", name)
         why = None
-        if fp.campaign_file(L.data):
+        if fp.campaign_file(L.data) and not cut:
             try:
                 fp.sessions.read_campaign(fp, L)
             except fp.UserError as exc:
@@ -3367,7 +3415,7 @@ class App:
                 texts = c.pop("texts", None)
                 c["rows"] = compare_rows(*texts) if texts else []
             out.append({**f, "notes": self.file_obj(name, base, f.pop("path"))})
-        return {"campaign_file": fp.campaign_file(L.data), "file_problem": why, "sessions": out}
+        return {"campaign_file": fp.campaign_file(L.data), "file_problem": why, "cut_short": cut, "sessions": out}
 
     def text_remove(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """Remove one version of the idea, script or song brief, every one older than the current (`older`), or every
@@ -3432,15 +3480,21 @@ class App:
         return said + (f", edited {entry['edited']}" if entry.get("edited") else "")  # an edit of equal length shows
 
     # ---- the history of changes
-    def change_rows(self, name: str, found: list[dict], depths: list | None = None) -> list[dict]:
-        """Changes as {field, before, after} in short words; depths: how much of each path the page already names (None:
-        a change elsewhere, left out)."""
+    def change_rows(self, name: str, data: dict, found: list[dict], depths: list | None = None) -> list[dict]:
+        """Changes as {field, before, after} in short words; data: the ledger, for names; depths: how much of each path the
+        page already names (None: a change elsewhere, left out)."""
         rows = []
+        titles = {(s["id"], c["id"]): f"{c['is'].capitalize()} \"{c['title']}\"" for s in data.get("sessions") or []
+                  for c in fp.sessions.candidates(s)}
         for c, depth in zip(found, depths or [0] * len(found)):
             if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited", "edited_by")):
                 continue  # of an edit in place the logged words say it: who and when
-            if c["path"][0] == "sessions" and c["path"][-1] in ("sha1", "bytes"):
-                continue  # so do those of a change handed in for the campaign file
+            if c["path"][-1] == "from_notes":
+                continue
+            if c["path"][0] == "sessions" and len(c["path"]) > 1:
+                row = session_row(c, titles)
+                rows += [{**row, **{k: self.scrub(row[k], name) for k in ("before", "after")}}] if row else []
+                continue
             # a field is hidden by its own name, an entry by what is in it
             before, after = (hide_replies({c["path"][-1]: c.get(k)})[c["path"][-1]] for k in ("before", "after"))
             b, a = change_value(before), change_value(after)
@@ -3470,7 +3524,7 @@ class App:
         for s in kept[:MAX_ACTIVITY]:
             why = fp.on_record(L, s, used)
             out.append({"n": s["n"], "at": s["date"], "by": s["by"], "events": [self.scrub(fp.plain_event(e), name) for e in s["events"]],
-                        "fields": self.change_rows(name, s["changes"], s["depth"]),
+                        "fields": self.change_rows(name, L.data, s["changes"], s["depth"]),
                         "elsewhere": sum(1 for d in s["depth"] if d is None),
                         "reverts": s["reverts"], "reverted_by": s["reverted_by"], "stays": why})
         if len(kept) <= MAX_ACTIVITY:  # the end of the list: what was logged before changes were kept
@@ -3498,18 +3552,18 @@ class App:
         said = lambda s: {"at": s["date"], "by": s["by"], "events": [self.scrub(fp.plain_event(e), name) for e in s["events"]]}
         out = {"n": save["n"] if save else int(n), **(said(save) if save else {})}
         try:
-            data, _, notices, writes = fp.revert_plan(L, out["n"])
+            data, _, notices, writes, outside = fp.revert_plan(L, out["n"])
         except (fp.UserError, fp.LedgerError) as exc:
             why = [self.scrub(r, name) for r in str(exc).splitlines() if r.strip()]
             found = fp.next_undo(L, item, out["n"]) if n == "last" else None
             if found is None:
                 return {**out, "refused": why}
-            other, (data, _, notices, writes) = found
+            other, (data, _, notices, writes, outside) = found
             out = {"n": other["n"], **said(other), "passed": {"n": out["n"], "events": out["events"], "why": why[0]}}
-        over = [(p, fp.abs_path(L, p), raw) for p, raw in writes]
+        over = [(p, fp.abs_path(L, p), raw) for p, raw in (*writes, *([(outside.path, outside.new)] if outside else []))]
         return {**out, "refused": None, "seen": len(L.data["log"]),
                 "notices": [self.scrub(x, name) for x in notices],
-                "fields": self.change_rows(name, fp.changes.diff(L.data, data)),
+                "fields": self.change_rows(name, L.data, fp.changes.diff(L.data, data)),
                 "texts": [{"path": p, "rows": compare_rows(*(x.decode("utf-8", "replace") for x in (f.read_bytes(), raw)))}
                           for p, f, raw in over if f.is_file()]}
 
@@ -4102,7 +4156,11 @@ class App:
 
     def routine_line(self, name: str, message: str) -> str:
         """For a turn that is exactly 'Run the routine <name>.' or 'Draft the routine <name> for <id>.': the file it
-        reads first (404 for an unknown routine, or a draft for an id that is no film or scene of the world)."""
+        reads first (404 for an unknown routine, or a draft for an id that is no film or scene of the world). A first
+        draft from session notes is asked for in words (NOTES_ASK)."""
+        notes = NOTES_ASK.fullmatch(message.strip())
+        if notes:
+            return self.notes_line(name, notes)
         run = ROUTINE_ASK.fullmatch(message.strip())
         m = run or ROUTINE_DRAFT.fullmatch(message.strip())
         if not m:
@@ -4114,16 +4172,11 @@ class App:
         if not run:
             L = self.load(name)[0] if name != PLATFORM else None
             data = L.data if L else {}
-            from_notes = m[1] in fp.sessions.ROUTINES  # these draft from session notes, the others for a film or a scene
-            what = next((w for w, rows in ((("session notes", data.get("sessions")),) if from_notes else
-                                           (("film", data.get("films")), ("scene", data.get("scenes"))))
+            what = next((w for w, rows in (("film", data.get("films")), ("scene", data.get("scenes")))
                          if any(x.get("id") == m[2] for x in rows or [])), None)
             if what is None:
-                raise HttpError(404, "no such session notes" if from_notes else "no such film or scene")
-            why = fp.sessions.not_now(fp, L, next(x for x in data["sessions"] if x["id"] == m[2]), m[1]) if from_notes else None
-            if why:
-                raise HttpError(409, f"{why} No first draft was started.")
-            filled = draft_filled(data, m[1], what, m[2]) if not from_notes else None
+                raise HttpError(404, "no such film or scene")
+            filled = draft_filled(data, m[1], what, m[2])
             if filled:  # a second press, or a press held until the first draft was written
                 raise HttpError(409, f"There {filled} already, so no first draft was started. Ask for a change in your "
                                      "own words.")
@@ -4133,6 +4186,30 @@ class App:
                               "report what you assumed.", 900)
         return safe_words(f"The director chose the routine {m[1]}: read {rel} first and follow it; its Asks first "
                           "line is a question you put to the director before acting.", 600)
+
+    def notes_line(self, name: str, m: re.Match) -> str:
+        """The first drafts the director asks for from session notes, named by their title (the newest of that title when
+        no id is given): films and scenes, the change to the campaign file, or the one and then the other."""
+        L = self.load(name)[0] if name != PLATFORM else None
+        s = next((x for x in reversed((L.data.get("sessions") if L else None) or []) if x.get("title") == m["title"]
+                  and m["id"] in (None, x["id"])), None)
+        if s is None:
+            raise HttpError(404, "There are no session notes with that title in this world.")
+        films, campaign = fp.sessions.ROUTINES
+        asked = [films, campaign] if m["both"] else [films if m["what"].endswith("scenes") else campaign]
+        why = {r: fp.sessions.not_now(fp, L, s, r) for r in asked}
+        go = [r for r in asked if not why[r]]
+        if not go:
+            raise HttpError(409, f"{why[asked[0]]} No first draft was started.")
+        files = " and ".join(posix(f.relative_to(ROOT)) if f.is_relative_to(ROOT) else posix(f)
+                             for f in (self.routine_file(r) for r in go) if f)
+        return safe_words(f"The director asked for a first draft from the session notes {s['id']} with "
+                          + (f"the routine {go[0]}" if len(go) == 1 else f"the routines {go[0]} and then {go[1]}, the first "
+                             "whole and handed in before the second begins")
+                          + f": read {files} and pipelines/film/routines/CONTEXT.md (A first draft) first; do not put a "
+                            "routine's Asks first question: take the recommendation it names, act, and say in the report what "
+                            "you assumed."
+                          + "".join(f" Not drafted now, say so in the report: {why[r]}" for r in asked if why[r]), 1200)
 
     # ---- the last run (10.5) and READY lines
     def last_run_line(self, name: str, item: Item) -> str:

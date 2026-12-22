@@ -352,7 +352,7 @@ def test_a_turn_hands_in_what_it_drafts_from_session_notes_and_settles_nothing(w
     assert fp.main(["project", str(alpha), "set", "--campaign-file", str(camp)]) in (0, None)
     assert "outside the project" in refused(cfg, "fp", ["session", "alpha", "add", "--title", "T", "--file", str(camp)])
     touch(alpha / "pasted.txt", "They crossed the marsh.")
-    touch(alpha / "sessions/n001/candidates.md", "## Film: Salt\nAbout: The marsh.\n")
+    touch(alpha / "sessions/n001/candidates.md", "## Film: Salt\nStrength: strong\nWhy: It gives back what it took.\nAbout: The marsh.\n")
     for args in (["add", "--title", "Night one", "--file", "pasted.txt"], ["candidates", "n001", "sessions/n001/candidates.md"],
                  ["campaign", "n001"]):
         text, err = call(cfg, "fp", ["session", "alpha", *args])

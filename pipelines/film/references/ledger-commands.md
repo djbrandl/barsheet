@@ -218,8 +218,9 @@ cost. A version whose slot has another current one by now comes back beside it. 
 **Session notes** (`sessions.py`; desk.md, Session notes): `fp session <p> add --title T --file F`, `list [--json]`;
 `candidates <nid> FILE` takes a draft of films and scenes in (the form: `pipelines/film/routines/films-from-notes.md`), in
 place of those that still wait; `campaign <nid>` copies the campaign file into the world and names the copy to edit;
-`propose <nid>` hands it in. The director's: `settle <nid> --accept c01,c02 --strike c03` makes films and scenes and leaves
-others out; `write|strike <nid> --seen MARK` for the change that was shown; `remove <nid>`.
+`propose <nid>` hands it in. The director's: `settle <nid> --accept c01,c02 --strike c03 [--added c01]` makes films and scenes and
+leaves others out (`--added`: those that keep what the writer added, as a note); `write|strike <nid> --seen MARK` for the change that was shown; `remove <nid>`;
+`mend --how back|leave` after a write of the campaign file that was cut short (without `--how`: settle what needs nobody).
 
 **Backups** (`backups.py`; `backups/<world>/` beside `projects/`): every save that takes an entry out first copies the
 ledger as it was to `removed/<when>_<change>/` (`removed.json` names the entry's files), with the files the command

@@ -14,6 +14,11 @@
 .ses-list label { font-weight: 600; cursor: pointer; }
 .ses-made { list-style: none; margin: 0 0 8px; padding: 0; }
 .ses-made li { padding: 2px 0; overflow-wrap: anywhere; }
+.ses-added { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; }
+.ses-added label { font-weight: 400; }
+.ses-weaker { margin: 12px 0 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.ses-now { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; cursor: pointer; }
+.ses-now input { margin: 3px 0 0; flex: none; }
 .ses-said { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 80ch; }
 .ses-acts { margin-top: 10px; }
 .ses .cmp { max-height: 60vh; overflow-y: auto; }

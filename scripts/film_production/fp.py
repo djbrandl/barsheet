@@ -365,16 +365,19 @@ class Ledger:
         return copy_ if copy_ is not None and copy_.is_file() else None
 
     def save(self, *events: str, reverts: int | None = None, deletes: list[str] = (),
-             writes: list[tuple[str, bytes]] = ()) -> None:
+             writes: list[tuple[str, bytes]] = (), outside: "sessions.Outside | None" = None) -> None:
         """Write the ledger with its events. The events of one save share its number n and who made it; the first one
         holds what the save changed (changes.py), which is what fp history shows and fp revert undoes. deletes: the files
         the caller deletes once this is saved; they are copied to the backups first. writes: files of the world written
         with it, (path as the ledger has it, what it holds): one that is there is copied to the backups first too, and
-        put back as it was when the ledger cannot be saved. The one file outside the world is the campaign file
-        (sessions.py)."""
+        put back as it was when the ledger cannot be saved. outside: the write of the campaign file, the one file outside the
+        world (sessions.Outside): the ledger is saved with the write marked as open, then the file is written, then the
+        mark goes, so a write that is cut short is seen at the next look (sessions.mend)."""
         if os.path.normcase(str((self.dir / (LEDGER + ".lock")).resolve())) not in HELD:
             # a read runs without the lock (main: READS), so a write that reached here unlocked is a bug in fp itself
             raise UserError(f"internal: a save of {posix(self.path)} without the ledger lock; nothing written")
+        here = sys.modules[__name__]
+        ledger_was = sessions.ready(here, self, outside) if outside else None
         stamp = now()
         self.data["updated"] = stamp
         log = self.data["log"]
@@ -393,51 +396,83 @@ class Ledger:
             entries[0]["reverts"] = reverts
         log += entries
         self.dir.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(LEDGER + ".tmp")
+        tmp = self.path.with_name(LEDGER + ".tmp")  # what _write writes beside the ledger
         gone = changes.removed(was, self.data) if entries and was is not None else []
         written = [(p, abs_path(self, p).resolve(), raw) for p, raw in writes]
         was_there = {f: f.read_bytes() if f.is_file() else None for _, f, _ in written}
-        over = [p for p, f, _ in written if was_there[f] is not None]
+        over = [p for p, f, _ in written if was_there[f] is not None] + ([outside.path] if outside else [])
         kept = self._keep_removed(gone, deletes, over, entries) if gone or deletes or over else None
-        days, emptied, done = bin_days(self.data), [], []
+        days, emptied, done, marked = bin_days(self.data), [], [], False
         try:
+            if outside:
+                sessions.open_mark(here, self, outside, kept, entries[0]["n"])
             if entries and days:  # what is past its time goes with this save, which says so
-                emptied = backups.take(self.dir, days, self.data.get("bin_since"))
+                emptied = backups.take(self.dir, days, self.data.get("bin_since"), sessions.needed(self.data))
             if emptied:
                 log.append({"date": stamp, "event": f"emptied after {days} {'day' if days == 1 else 'days'}: "
                             + _kept_names([r for r, *_ in emptied]), "n": entries[0]["n"], "by": entries[0]["by"]})
             text = json.dumps(self.data, indent=2, ensure_ascii=False) + "\n"
             for _, f, raw in written:
-                _put(self, f, raw, done, new=was_there[f] is None)
-            tmp.write_text(text, encoding="utf-8")
-            _retry(lambda: os.replace(tmp, self.path), 10.0)  # written beside, then swapped whole
+                f.parent.mkdir(parents=True, exist_ok=True)
+                _swap(f, raw, new=was_there[f] is None)
+                done.append((f, was_there[f], raw))
+            self._write(text)
+            if outside:
+                marked = True
+                sessions.write_over(here, self, outside, ledger_was)
+        except sessions.CutShort as exc:  # the ledger keeps the open mark and the copy it names
+            self.text = text
+            for _, _, d in emptied:
+                backups.drop(d)
+            raise refusal(str(exc)) from exc
         except BaseException as exc:
-            left = self._take_back(tmp, {f: was_there[f] for f in done}, emptied)
-            if kept and not left:
+            if marked and not isinstance(exc, UserError):
+                raise  # ended in the middle of the write: the open mark and the copy it names stay
+            left, newer = self._take_back(tmp, done, emptied)
+            if kept and not left and not newer:
                 backups.drop(kept)  # nothing was removed
-            if left:
-                raise refusal(f"This could not be saved, and the words before could not be put back into {', '.join(left)}, "
-                              "which holds the new ones now. The disk may be full. The words before are kept in "
-                              f"{backups.PLACE}/{self.dir.resolve().name}/removed/{kept.name}.") from exc
+            if left or newer:
+                raise refusal("This could not be saved" + (
+                    f", and the words before could not be put back into {', '.join(left)}, which holds the new ones now. The disk "
+                    "may be full" if left else "") + "." + (
+                    f" Another program saved {', '.join(newer)} meanwhile, so that is left as it is." if newer else "")
+                    + (f" The words before are kept in {backups.PLACE}/{self.dir.resolve().name}/removed/{kept.name}."
+                       if kept else "")) from exc
+            if outside and isinstance(exc, OSError):
+                raise refusal(sessions.NOT_SAVED) from exc
             raise
         self.text = text
+        if outside:
+            self.data.pop(sessions.OPEN, None)
+            with contextlib.suppress(OSError):  # what the file holds says it was written: the next look takes the mark away
+                self._write(done_text := json.dumps(self.data, indent=2, ensure_ascii=False) + "\n")
+                self.text = done_text
         for _, _, d in emptied:
             backups.drop(d)
 
-    def _take_back(self, tmp: Path, wrote: dict, emptied: list) -> list[str]:
-        """After a save that failed: the files are what the ledger on disk says again. The half-written ledger goes first:
-        on a full disk its room is what the words before need. The files that still hold the new words."""
-        left = []
+    def _write(self, text: str) -> None:
+        tmp = self.path.with_name(LEDGER + ".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        _retry(lambda: os.replace(tmp, self.path), 10.0)  # written beside, then swapped whole
+
+    def _take_back(self, tmp: Path, wrote: list, emptied: list) -> tuple[list[str], list[str]]:
+        """After a save that failed: the files, wrote as [(which, its words before or None, what this save wrote)], are what
+        the ledger on disk says again. The half-written ledger goes first: on a full disk its room is what the words before
+        need. (The files that still hold the new words, those another program saved since and that are left to it)."""
+        left, newer = [], []
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
         backups.give_back(emptied)
-        for f, raw in wrote.items():
+        for f, raw, mine in wrote:
             try:
-                f.unlink(missing_ok=True) if raw is None else _put(self, f, raw, [])
+                if f.exists() and f.read_bytes() != mine:
+                    newer.append(store_path(self, f))
+                    continue
+                f.unlink(missing_ok=True) if raw is None else _swap(f, raw)
             except OSError:
                 if raw is not None:
                     left.append(store_path(self, f))
-        return left
+        return left, newer
 
     def _keep_removed(self, gone: list[tuple], deletes: list[str], over: list[str], entries: list[dict]) -> Path:
         """Before a save that takes entries out or writes over a file: the ledger as it is, the names of the entries'
@@ -2238,18 +2273,61 @@ def campaign_file(data) -> str:
     return v.strip() if isinstance(v, str) else ""
 
 
+def _far_drive(anchor: str) -> bool:
+    """Whether a drive is a network one, asked of Windows without going there."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    return ctypes.windll.kernel32.GetDriveTypeW(anchor.replace("/", "\\")) == 4  # DRIVE_REMOTE
+
+
+def near_path(p: Path) -> Path | None:
+    """The path with its links followed one by one, or None when it leads to the network: no step touches the place a link
+    points at before it is known to be on this PC."""
+    todo, at = list(p.parts[1:]), Path(p.anchor)
+    for _ in range(64):  # links followed, so a ring of them ends
+        if str(at).startswith(("\\\\", "//")) or _far_drive(at.anchor):
+            return None
+        while todo:
+            step = todo.pop(0)
+            if step == "..":
+                at = at.parent
+                continue
+            try:
+                to = os.readlink(at / step)
+            except (OSError, ValueError):  # no link, or not there
+                at = at / step
+                continue
+            to = to.removeprefix("\\\\?\\")
+            if to.lower().startswith("volume{"):  # a disk of this PC that is reached by a folder
+                at = at / step
+                continue
+            if to.upper().startswith("UNC\\"):
+                return None
+            whole = at / to  # a link that names a whole path stands for all before it
+            todo = [*whole.parts[1:], *todo]
+            at = Path(whole.anchor)
+            break
+        else:
+            return at
+    return None
+
+
 def check_campaign_file(L: Ledger, value: str) -> Path:
     """The campaign file a value names, or a refusal: a whole path to a text file that is there, outside the platform."""
     p = Path(value)
-    if not p.is_absolute() or value.startswith(("//", "\\\\")):  # a network path is never touched: it can hang the desk
-        raise refusal("Give the campaign file's whole path on this PC, from the drive on.")
+    if not p.is_absolute() or value.startswith(("//", "\\\\")):
+        raise refusal("Give the campaign file's full path, starting with the drive letter, such as C:\\Notes\\campaign.md.")
+    near = near_path(p)  # a network place is never touched: it can hang the desk
+    if near is None:
+        raise refusal("The campaign file must be on this PC. This path leads to a network drive.")
     try:
-        f = p.resolve()
+        f = near.resolve()
         there, size = f.is_file(), f.stat().st_size if f.is_file() else 0
     except (OSError, ValueError):
         there, size, f = False, 0, p
     if not there:
-        raise refusal("The campaign file is not there: no file is found at its place.")
+        raise refusal("There is no file at the path set as Campaign file.")
     if {p.suffix.lower(), f.suffix.lower()} - set(sessions.CAMPAIGN_EXT) or reads_as_key(p.name) or reads_as_key(f.name):
         raise refusal("The campaign file must be a text file, .md or .txt, and not one that reads as a key.")
     if f.is_relative_to(L.dir.resolve()) or f.is_relative_to(ROOT):
@@ -2688,6 +2766,7 @@ def cmd_scene(a):
         return 0
     for key in ("name", "purpose", "order"):
         if getattr(a, key) is not None:
+            sessions.by_hand(existing, key, getattr(a, key), actor())
             existing[key] = getattr(a, key)
     if a.film is not None:
         existing["film"] = find_film(data, a.film)["id"]
@@ -2827,6 +2906,7 @@ def _set_scene(L: Ledger, a, sc: dict):
             value = free_text(value, f"the {key}", ABOUT_MAX)
             if key == "name" and not value:
                 raise refusal("The scene's name is empty.")
+            sessions.by_hand(sc, key, value, actor())
             sc[key] = value
             events.append(f"{key} \"{value}\"")
     if a.order is not None:
@@ -3230,43 +3310,6 @@ def check_turn_file(L: Ledger, kind_type: str, kind: str, f: Path) -> None:
             and not f.is_relative_to((L.dir / "story").resolve())):
         raise refusal(f"A turn gives the words of a new {TEXT_WORDS[kind].lower()} with the call itself, not as a file "
                       "outside the story folder.", f"fp art {L.cli} SCOPE {kind} add {WORDS_FROM_CALL}   (the words in `text`)")
-
-
-def _put(L: Ledger, f: Path, raw: bytes, done: list, new: bool = False) -> None:
-    """Write a file of a save, and name it in done once it may hold other words than before. One outside the world is
-    written in place, so nothing is ever made beside it and it stays the same file to whatever else holds it; it must be
-    there already."""
-    if f.is_relative_to(L.dir.resolve()):
-        f.parent.mkdir(parents=True, exist_ok=True)
-        _swap(f, raw, new=new)
-        return done.append(f)
-    if f.read_bytes() == raw:  # a save that failed before it touched the file puts nothing back
-        return
-    with open(f, "r+b") as h:
-        done.append(f)
-        h.write(raw)
-        h.truncate()
-
-
-NOT_WRITTEN = ("The campaign file cannot be written now: it is read only, open in another program, or the disk is full. "
-               "Nothing was changed.")
-
-
-@contextlib.contextmanager
-def outside_write(L: Ledger, path: Path, was: bytes):
-    """Around a save that writes the campaign file: a failure is one plain sentence, and a true one."""
-    try:
-        yield
-    except (OSError, UserError) as e:
-        try:
-            whole = path.read_bytes() == was
-        except OSError:
-            whole = False
-        if whole and isinstance(e, UserError):
-            raise  # the save says itself why it was refused
-        raise refusal(NOT_WRITTEN if whole else
-                      "The campaign file could not be written whole, and its text from before could not be put back. A copy "
-                      f"of that text is in the platform's folder {backups.PLACE}/{L.dir.name}/removed, the newest one there.")
 
 
 def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
@@ -5331,7 +5374,8 @@ def check_item(L: Ledger, key: str) -> str:
 
 def next_id(items: list[dict], prefix: str, data: dict, seq_key: str, width: int = 3) -> tuple[str, int]:
     issued = [int(m.group(1)) for x in items if (m := re.fullmatch(prefix + r"(\d+)", x["id"]))]
-    n = max([data.get(seq_key) or 0, *issued]) + 1  # a removed id is never reused
+    given = data.get(seq_key)
+    n = max([given if type(given) is int else 0, *issued]) + 1  # a removed id is never reused
     return f"{prefix}{n:0{width}d}", n
 
 
@@ -6132,9 +6176,12 @@ def cmd_film(a):
         film["title"] = title
         changed.append(f"title \"{title}\"")
     if a.about is not None:
-        film["about"] = free_text(a.about, "the description", ABOUT_MAX)
+        about = free_text(a.about, "the description", ABOUT_MAX)
+        sessions.by_hand(film, "about", about, actor())
+        film["about"] = about
         changed.append("about")
     if background is not None:
+        sessions.by_hand(film, "background", background, actor())
         film["background"] = background
         changed.append(f"background ({len(background)} characters)")
     if a.length is not None:
@@ -6626,9 +6673,9 @@ def _unruled(L: Ledger, found: list[dict], said: list[str]) -> list[dict]:
     return out
 
 
-def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[str, bytes]]]:
-    """(the ledger's data with change n put back, the change, its notices, the files to write with it as Ledger.save
-    takes them), or a UserError saying why it cannot be. Nothing is written here. A version comes back only with the
+def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[str, bytes]], "sessions.Outside | None"]:
+    """(the ledger's data with change n put back, the change, its notices, the files to write with it and the write of
+    the campaign file, as Ledger.save takes them), or a UserError saying why it cannot be. Nothing is written here. A version comes back only with the
     file it registered: still there, or kept when an edit in place or a removal took it."""
     save = next((s for s in history(L.data) if s["n"] == n), None)
     if save is None:
@@ -6645,7 +6692,10 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
                 check_unlocked(kind, name, entry, c["path"][depth:depth + 1] or None)
     found, said = _beside_current(L, save)
     found = _unruled(L, found, said)
-    data, writes = copy.deepcopy(L.data), []
+    data, writes, outside = copy.deepcopy(L.data), [], None
+    here = sys.modules[__name__]
+    if any(c["path"][0] == "sessions" for c in found):
+        sessions.check_whole(here, L)
     try:
         changes.put_back(data, found)
     except changes.ChangedSince as e:
@@ -6656,9 +6706,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
             if later else "."))
     for c in found:
         p = c["path"]
-        outside = sessions.undo_write(sys.modules[__name__], L, save, c)
-        if outside:
-            writes.append(outside)
+        outside = outside or sessions.undo_write(here, L, save, c)
         edit = p[-3:-2] == ["versions"] and p[-1] == "sha1"
         if edit and changes.at(L.data, [*p[:-3], "current"]) != p[-2]:
             later = next((s for s in history(L.data) if s["n"] and s["n"] > n and s["reverts"] is None and not s["reverted_by"]
@@ -6678,6 +6726,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
                 writes.append((x["path"], kept.read_bytes()))
             elif not f.exists() or facts(f)[0] != x["sha1"]:
                 raise refusal(f"The file {x['path']} is gone or has changed since, so this cannot be put back.")
+    writes += sessions.files_back(here, L, data, save, {p for p, _ in writes})
     if any(c["path"][0] == "format" for c in save["changes"]):
         data["format"]["bar_s"] = bar_seconds(data["format"].get("bpm"), data["format"].get("meter"))
     there = ledger_problems(L, L.data)
@@ -6685,7 +6734,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
     if new:
         raise refusal(f"This cannot be put back as things stand: {new[0]}", " | ".join(new[1:6]) or None)
     check_shape(data, L.path)
-    return data, save, [*said, *revert_notices(L, save)], writes
+    return data, save, [*said, *revert_notices(L, save)], writes, outside
 
 
 def cmd_history(a):
@@ -6707,11 +6756,14 @@ def cmd_revert(a):
     L = Ledger(a.project).load()
     if a.seen is not None and a.seen != len(L.data["log"]):
         raise refusal("The world changed since this was shown. Look again.")
-    L.data, save, notices, writes = revert_plan(L, a.n)
+    here = sys.modules[__name__]
+    sessions.mend(here, L)
+    data, save, notices, writes, outside = revert_plan(L, a.n)
+    away = sessions.files_gone(here, L, data)
+    L.data = data
     said = f"reverted change {a.n}: " + (f"the revert of change {save['reverts']}" if save["reverts"] else save["events"][0])
-    outside = [p for p in (abs_path(L, w[0]).resolve() for w in writes) if not p.is_relative_to(L.dir.resolve())]
-    with outside_write(L, outside[0], outside[0].read_bytes()) if outside else contextlib.nullcontext():
-        L.save(said, reverts=a.n, writes=writes)
+    L.save(said, reverts=a.n, writes=writes, deletes=away, outside=outside)
+    sessions.take_away(here, L, away)
     print(said)
     for x in notices:
         print(f"notice: {x}")
@@ -7162,13 +7214,16 @@ def build_parser() -> Parser:
     s.add_argument("--note")
 
     s = sub("session", lambda a: sessions.command(sys.modules[__name__], a))
-    s.add_argument("op", choices=["add", "list", "candidates", "settle", "campaign", "propose", "strike", "write", "remove"])
+    s.add_argument("op", choices=["add", "list", "candidates", "settle", "campaign", "propose", "strike", "write", "remove", "mend"])
     s.add_argument("nid", nargs="?", help="the session notes, nNNN")
     s.add_argument("path", nargs="?", help=f"candidates: the drafted films and scenes, a file of the form {sessions.FORM}")
     s.add_argument("--title")
     s.add_argument("--file", help="add: the notes, a text file")
     s.add_argument("--accept", help="settle: the candidates to make films and scenes of, c01,c02 (the director's)")
     s.add_argument("--strike", help="settle: the candidates to leave out (the director's)")
+    s.add_argument("--added", help="settle: of those made, the ones that keep what the writer added, as a note (the director's)")
+    s.add_argument("--how", choices=["back", "leave"], help="mend: after a write of the campaign file that was cut short, put the "
+                   "text from before back or leave the file as it is (the director's)")
     s.add_argument("--seen", help="strike, write: the mark of the change that was shown (the director's)")
     s.add_argument("--json", action="store_true")
 
