@@ -194,12 +194,12 @@ export function layFilm(F) {
     const bsc = bScenes.get(sc.id);
     const msc = mScenes.get(sc.id);
     const mJobs = new Map(arr(msc && msc.jobs).map((j) => [j.id, j]));
-    const jobs = arr(sc.jobs).filter((j) => j.on_ladder); // the jobs that carry its shots
+    const jobs = arr(sc.jobs).filter((j) => j.on_ladder && !j.replaces); // the jobs that carry its shots
     // the scene's length is the server's planned_s (null: no length yet)
     const len = num(sc.planned_s);
     const durOf = (j) => num(j.duration_s) ?? num((mJobs.get(j.id) || {}).duration);
     const fallback = scenePicture(sc, bsc, msc, model);
-    // what waits on an earlier job (history) waits on the scene itself
+    // what waits on another job (history, an open replacement) waits on the scene itself
     const sceneWaits = [...arr(sc.jobs).filter((j) => !jobs.includes(j)).flatMap((j) => byJob.get(j.id) || [])];
     const sceneLamp = (() => {
       if (sceneWaits.length) return waitLamp(sceneWaits);

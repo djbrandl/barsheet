@@ -1600,6 +1600,9 @@ def test_job_draft_by_default_set_and_refs(capsys, proj):
     assert h3 == {"mode": "fl2v", "width": 1280, "height": 720, "final": True, "continuity": "none",
                   "context_from": None, "segments": None, "frames_per_segment": None, "steps": 12}
     assert scene(proj)["jobs"][0]["shots"] == ["s01_01"] and out.startswith("job d1 set: shots s01_01")
+    ok(capsys, "job", proj, "s01", "set", "d1", "--h3-mode", "")  # back to "from its pictures"; the rest stays
+    assert scene(proj)["jobs"][0]["h3"] == {**h3, "mode": None}
+    ok(capsys, "job", proj, "s01", "set", "d1", "--h3-mode", "fl2v")
     ok(capsys, "take", proj, "d1", "add", touch(proj / "take_1.mp4"))
     out = ok(capsys, "job", proj, "s01", "set", "d1", "--context-from", "d1/1", "--continuity", "context")
     assert scene(proj)["jobs"][0]["h3"]["context_from"] == "d1/1"
@@ -1806,8 +1809,8 @@ def test_a_take_remembers_its_package_and_goes_stale(capsys, proj):
     pkg = json.loads((proj / "jobs" / "d1" / "package.json").read_text(encoding="utf-8"))
     ok(capsys, "take", proj, "d1", "add", touch(proj / "jobs" / "d1" / "take_1.mp4", "t1"))
     mw = scene(proj)["jobs"][0]["takes"][0]["made_with"]
-    assert set(mw) == {"package_sha1", "prompt", "refs", "guide_sha1", "duration_s", "segments", "compiled"}
-    assert mw["segments"] == []  # not a chain
+    assert set(mw) == {"package_sha1", "prompt", "refs", "guide_sha1", "duration_s", "segments", "compiled", "shots"}
+    assert mw["segments"] == [] and mw["shots"] == [{"id": "d1_sh", "length_s": 3}]  # not a chain
     assert mw["prompt"] == {"v": "v1", "sha1": pkg["prompt"]["sha1"]} and mw["compiled"] == pkg["compiled"]
     assert mw["refs"] == [{"id": rid, "sha1": pkg["refs"][0]["sha1"], "role": "first"}]
     assert (mw["guide_sha1"], mw["duration_s"]) == (None, 3) and len(mw["package_sha1"]) == 40
@@ -1924,9 +1927,10 @@ def test_chained_h3_job_segments(capsys, proj):
     for name in ("p1.png", "p2.png", "p3.png"):
         ok(capsys, "ref", proj, "add", touch(proj / "refs" / name, name))
     ok(capsys, "ref", proj, "add", touch(proj / "audio" / "m.wav", "m"))
-    code, _, err = run(capsys, "job", proj, "s01", "segment", "c1", "add", "--panel", "r001")
-    assert code == 1 and "a chain is an H3 job" in err
-    ok(capsys, "job", proj, "s01", "set", "c1", "--h3-mode", "i2v", "--continuity", "chain")
+    ok(capsys, "job", proj, "s01", "add", "p1", "--target", "seedance", "--duration", "15")
+    code, _, err = run(capsys, "job", proj, "s01", "segment", "p1", "add", "--panel", "r001")
+    assert code == 1 and "is not an H3 job" in err
+    # no settings first: a segment makes the job a chain, at the runner's defaults
     out = ok(capsys, "job", proj, "s01", "segment", "c1", "add", "--panel", "r001", "--seed", "7")
     assert out.strip() == "job c1 segment added at 1: 1. r001 seed 7"
     ok(capsys, "job", proj, "s01", "segment", "c1", "add", "--panel", "r003")
@@ -1934,7 +1938,7 @@ def test_chained_h3_job_segments(capsys, proj):
     h3 = scene(proj)["jobs"][0]["h3"]
     assert h3["segments"] == [{"panel": "r001", "seed": 7}, {"panel": "r002", "seed": None},
                               {"panel": "r003", "seed": None}]
-    assert (h3["frames_per_segment"], h3["steps"]) == (209, 20)
+    assert (h3["frames_per_segment"], h3["steps"], h3["continuity"], h3["mode"]) == (209, 20, "chain", None)
     ok(capsys, "job", proj, "s01", "set", "c1", "--frames-per-segment", "161", "--steps", "16")
     ok(capsys, "job", proj, "s01", "segment", "c1", "set", "3", "--seed", "11", "--panel", "r001")
     ok(capsys, "job", proj, "s01", "segment", "c1", "remove", "2")
@@ -2191,7 +2195,11 @@ def test_a_picked_take_counts_whatever_quality_it_was_made_at(capsys, proj):
     ok(capsys, "job", proj, "s01", "add", "j2", "--shots", TAVERN_SHOTS, "--duration", "5", "--target", "h3",
        "--grade", "final")
     assert [jb["id"] for jb in fp.ladder_jobs(scene(proj))] == ["j1"] and scene(proj)["status"] == "final"
-    assert "job j2" in ok(capsys, "status", proj) and "(its shots are carried by another job)" in ok(capsys, "status", proj)
+    # and is not history: it stands open beside it, and does not take the scene back
+    assert [jb["id"] for jb in fp.standing_jobs(scene(proj))] == ["j1", "j2"]
+    said = next(x for x in ok(capsys, "status", proj).splitlines() if "job j2" in x)
+    assert "once a take of it is approved)" in said and "(replaces " in said and "carried by another job" not in said
+    assert "(all scenes) finish" in ok(capsys, "next", proj)
 
 
 def test_job_target_switch_moves_a_default_route_only(capsys, proj):
@@ -3843,8 +3851,10 @@ def test_each_shot_is_carried_by_the_newest_job_with_a_picked_take_of_it():
 
 def test_pieces_across_a_gap_an_overlap_and_shots_the_plan_dropped():
     gap = [("sh1", [0, 3]), ("sh3", [5, 9])]
-    assert laid(gap, {"j1": (ALL, "approved")}) == [("j1", 1, 0, 9, 0)]                        # no shot lies in the gap: the take runs on
-    assert laid(THREE, {"j1": ("s01_sh1,s01_sh3", "approved")}) == [("j1", 1, 0, 3, 0), ("j1", 1, 6, 9, 6)]  # sh2 is nobody's
+    assert laid(gap, {"j1": (ALL, "approved")}) == [("j1", 1, 0, 3, 0), ("j1", 1, 5, 9, 3)]    # the file holds them end to end
+    assert laid(THREE, {"j1": ("s01_sh1,s01_sh3", "approved")}) == [("j1", 1, 0, 3, 0), ("j1", 1, 6, 9, 3)]  # sh2 is nobody's
+    assert laid(THREE, {"w": ("s01_sh1,s01_sh3", "approved"), "m": ("s01_sh2", "approved")}) == [
+        ("w", 1, 0, 3, 0), ("m", 1, 3, 6, 0), ("w", 1, 6, 9, 3)]
     over = [("sh1", [0, 4]), ("sh2", [3, 6])]
     assert laid(over, {"a": ("s01_sh1", "approved"), "b": ("s01_sh2", "approved")}) == [("a", 1, 0, 4, 0), ("b", 1, 4, 6, 1)]
     assert laid([("sh1", [0, 9]), ("sh2", [3, 6])], {"b": ("s01_sh2", "approved"), "a": ("s01_sh1", "approved")}) == [("a", 1, 0, 9, 0)]
@@ -3853,6 +3863,80 @@ def test_pieces_across_a_gap_an_overlap_and_shots_the_plan_dropped():
     assert laid(THREE, {"o": ("s01_sh8", "approved"), "n": ("s01_sh1", "pending")}, old) == [("o", 1, 0, 5, 0)]
     assert laid(THREE, {"o": ("s01_sh8", "approved,approved"), "n": ("s01_sh1", "approved")}, old) == [("n", 1, 0, 3, 0), ("o", 2, 3, 5, 3)]
     assert laid([("sh1", None), ("sh2", [3]), ("sh3", [4, 4])], {"j1": (ALL, "approved")}) == []  # no times
+
+
+def test_a_take_is_laid_as_it_was_made_whatever_became_of_its_shots(capsys, proj):
+    """Its file holds the shots it was made with, in that order and at those lengths; Out of date says what changed."""
+    init(capsys, proj)
+    names = ("sh010", "sh020", "sh030")
+    for k, n in enumerate(names):
+        ok(capsys, "shot", proj, "s01", "add", n, "--range", 3 * k, 3 * k + 3)
+    ok(capsys, "job", proj, "s01", "add", "w", "--shots", ",".join(names), "--duration", "9", "--target", "h3")
+    ok(capsys, "art", proj, "w", "prompt", "add", touch(proj / "jobs/w/prompt.txt"))
+    ok(capsys, "package", proj, "w", "--write")
+    ok(capsys, "take", proj, "w", "add", touch(proj / "jobs/w/take_1.mp4", "w1"))
+    ok(capsys, "take", proj, "w", "1", "approve")
+    before = (proj / "production.json").read_bytes()
+
+    def times(**ranges):
+        (proj / "production.json").write_bytes(before)
+        for n, r in ranges.items():
+            ok(capsys, "shot", proj, "s01", "set", n, "--range", *r)
+
+    def cut():
+        sc = scene(proj)
+        return [([fp.short_id(sc, s) for s in x["shots"]], x["start_s"], x["end_s"], x["in_s"]) for x in fp.lay_shots(sc, sc["shots"])]
+
+    said = lambda: [x["text"] for x in affected(capsys, proj) if x["item"] == "take:w/1"]
+    times()
+    assert cut() == [(list(names), 0, 9, 0)] and said() == []
+    times(sh010=(10, 13), sh020=(13, 16), sh030=(16, 19))  # all of them later: nothing of the take changed
+    assert cut() == [(list(names), 10, 19, 0)] and said() == []
+    times(sh030=(0, 3), sh010=(3, 6), sh020=(6, 9))  # another order
+    assert cut() == [(["sh030"], 0, 3, 6), (["sh010", "sh020"], 3, 9, 0)]
+    assert said() == ["take 1 of w was made as sh010 3 s, sh020 3 s, sh030 3 s; its shots are now sh030 3 s, sh010 3 s, sh020 3 s"]
+    times(sh020=(3, 5), sh030=(5, 8))  # one is shorter now: the next still starts at its own place in the file
+    assert cut() == [(["sh010", "sh020"], 0, 5, 0), (["sh030"], 5, 8, 6)]
+    assert said() == ["take 1 of w was made as sh010 3 s, sh020 3 s, sh030 3 s; its shots are now sh010 3 s, sh020 2 s, sh030 3 s"]
+    times()
+    ok(capsys, "job", proj, "s01", "set", "w", "--shots", "sh010,sh030")  # one taken out
+    assert cut() == [(["sh010"], 0, 3, 0), (["sh030"], 6, 9, 6)]
+    assert said() == ["take 1 of w was made as sh010 3 s, sh020 3 s, sh030 3 s; its shots are now sh010 3 s, sh030 3 s"]
+    times()  # one added after the take: its file does not hold it, and an older job's picked take does
+    ok(capsys, "shot", proj, "s01", "add", "sh040", "--range", 9, 12)
+    ok(capsys, "job", proj, "s01", "set", "w", "--shots", ",".join((*names, "sh040")))
+    assert cut() == [(list(names), 0, 9, 0)] and len(said()) == 1
+    led = ledger(proj)
+    led["scenes"][0]["jobs"].insert(0, {**led["scenes"][0]["jobs"][0], "id": "o", "shots": ["sh040"], "takes": [
+        {**led["scenes"][0]["jobs"][0]["takes"][0], "made_with": None}]})
+    assert [(x["job"]["id"], x["start_s"], x["in_s"]) for x in fp.lay_shots(led["scenes"][0], led["scenes"][0]["shots"])] == [
+        ("w", 0, 0), ("o", 9, 0)]
+
+
+def test_a_shot_with_no_time_of_its_own_takes_the_plans(proj, capsys):
+    init(capsys, proj)
+    ok(capsys, "plan", proj, "s01", "add", touch(proj / "plan_quick.md", QUICK_PLAN))
+    L = fp.Ledger(str(proj)).load()
+    sc = L.data["scenes"][0]
+    jb = {"id": "j", "shots": ["sh020", "s01_sh010", "sh099"], "takes": []}
+    want = [("sh010", 3), ("sh020", 3)]
+    for shots in ([], [{"id": "s01_sh010"}, {"id": "sh020", "range_s": None}], [{"id": "s01_sh010", "range_s": [0, 3]}]):
+        sc["shots"], sc["jobs"] = shots, [jb]
+        got = [(fp.short_id(sc, x["id"]), x["length_s"]) for x in fp.filmed_now(L, sc, jb)]
+        assert got == want
+        assert [(fp.short_id(sc, x["id"]), x["length_s"]) for x in fp.shots_made(L, jb)] == [*want, ("sh099", None)]
+
+
+def test_an_open_replacement_is_not_history(capsys, proj):
+    sc = {"id": "s01", "shots": [{"id": f"s01_sh{n}"} for n in (1, 2, 3)], "jobs": [
+        {"id": "o", "shots": ["sh2"], "takes": []},
+        {"id": "w", "shots": ["s01_sh1", "s01_sh2", "s01_sh3"], "takes": [{"n": 1, "verdict": "approved"}]},
+        {"id": "m", "shots": ["sh2"], "takes": []}, {"id": "n", "shots": ["s01_sh2", "sh3"], "takes": [{"n": 1, "verdict": "pending"}]}]}
+    assert {jb["id"]: fp.replacing(sc, jb) for jb in sc["jobs"]} == {"o": [], "w": [], "m": ["sh2"], "n": ["sh2", "sh3"]}
+    assert [jb["id"] for jb in fp.standing_jobs(sc)] == ["w", "m", "n"] and [jb["id"] for jb in fp.ladder_jobs(sc)] == ["w"]
+    assert fp.rung_met(sc, "final")  # the scene keeps its place at Pick and Cut
+    sc["jobs"][3]["takes"][0]["verdict"] = "approved"
+    assert fp.replacing(sc, sc["jobs"][2]) == [] and [jb["id"] for jb in fp.ladder_jobs(sc)] == ["w", "n"]
 
 
 def test_status_and_next_stand_on_the_same_job_as_the_cut(capsys, proj):
@@ -3870,6 +3954,6 @@ def test_status_and_next_stand_on_the_same_job_as_the_cut(capsys, proj):
     assert [(x["job"]["id"], x["start_s"], x["end_s"], x["in_s"]) for x in fp.lay_shots(sc, sc["shots"])] == [("j3", 0, 3, 0), ("j1", 3, 6, 3)]
     assert [jb["id"] for jb in fp.ladder_jobs(sc)] == ["j1", "j3"]
     said = ok(capsys, "status", proj)
-    assert said.count("(its shots are carried by another job)") == 2
+    assert said.count("(its shots are carried by another job)") == 1 and "(replaces sh010 once a take of it is approved)" in said
     ok(capsys, "take", proj, "j3", "1", "reject")  # the next newest picked one takes its place
     assert [jb["id"] for jb in fp.ladder_jobs(scene(proj))] == ["j1", "j2"]

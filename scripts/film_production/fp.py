@@ -1023,16 +1023,32 @@ def job_grade(jb: dict) -> str:
     return jb.get("grade") or "final"
 
 
+def short_id(sc: dict, shot_id: str) -> str:
+    """sh010 for s01_sh010: a job may name a shot either way."""
+    return str(shot_id).removeprefix(f"{sc['id']}_")
+
+
 def holds(sc: dict, jb: dict, shot_id: str) -> bool:
-    """Whether a job names a shot, by its id or by its short one (sh010 for s01_sh010)."""
-    short = str(shot_id).removeprefix(f"{sc['id']}_")
-    return any(x in (shot_id, short, f"{sc['id']}_{short}") for x in jb.get("shots") or [])
+    return any(short_id(sc, x) == short_id(sc, shot_id) for x in jb.get("shots") or [])
 
 
 def shot_job(sc: dict, shot_id: str) -> dict | None:
-    """The job that carries a shot: the newest that holds it and has a picked take, else the newest that holds it."""
+    """The job that carries a shot: the newest whose picked take shows it, else the newest that holds it."""
     holding = [jb for jb in reversed(sc["jobs"]) if holds(sc, jb, shot_id)]
-    return next((jb for jb in holding if picked(jb)), holding[0] if holding else None)
+    return next((jb for jb in holding if shows(sc, picked_take(jb), shot_id)), holding[0] if holding else None)
+
+
+def replacing(sc: dict, jb: dict) -> list[str]:
+    """The shots (short ids) an open replacement would take over: it is newer than the job that carries them, and no take
+    of it is picked yet."""
+    if picked(jb):
+        return []
+    older = {x["id"] for x in sc["jobs"][:next(i for i, x in enumerate(sc["jobs"]) if x is jb)]}
+    return [short_id(sc, s) for s in jb.get("shots") or [] if (on := on_the_cut(sc, s)) and on[0]["id"] in older]
+
+
+def replaces_words(shots: list[str]) -> str:
+    return f"replaces {', '.join(shots)} once a take of it is approved"
 
 
 def picked_take(jb: dict) -> dict | None:
@@ -1048,38 +1064,88 @@ def on_the_cut(sc: dict, shot_id: str) -> tuple[dict, dict] | None:
     """(job, take) of the take the film shows for a shot: its job's picked take. None: no take of it is picked."""
     jb = shot_job(sc, shot_id)
     t = picked_take(jb) if jb else None
-    return (jb, t) if t else None
+    return (jb, t) if shows(sc, t, shot_id) else None
+
+
+def range_of(shot: dict) -> tuple[float, float] | None:
+    """A shot's (start, end) on the scene's clock; None without a time or with no length."""
+    r = shot.get("range_s")
+    ok = isinstance(r, list) and len(r) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in r)
+    return (float(r[0]), float(r[1])) if ok and r[1] > r[0] else None
+
+
+def filmed(sc: dict, jb: dict, shots: list[dict]) -> list[dict]:
+    """The job's shots as a take of it holds them, one after the other: [{id, length_s}] in the clock's order. A shot
+    with no time comes last, its length None."""
+    rows = sorted(((s["id"], range_of(s)) for s in shots if holds(sc, jb, s["id"])), key=lambda x: x[1] or (float("inf"),))
+    return [{"id": sid, "length_s": num(round(r[1] - r[0], 6)) if r else None} for sid, r in rows]
+
+
+def filmed_now(L: Ledger, sc: dict, jb: dict) -> list[dict]:
+    """filmed, from the ledger's shots and, where they have no time, the current plan's."""
+    shots, plan = {short_id(sc, s["id"]): s for s in sc["shots"]}, current(slot("scene", sc, "plan"))
+    untimed = lambda s: range_of(shots.get(short_id(sc, s)) or {}) is None
+    if plan and any(untimed(s) for s in jb.get("shots") or []):
+        try:
+            rows, _ = parse_plan_shots(abs_path(L, plan["path"]).read_text(encoding="utf-8"))
+        except (UserError, OSError, ValueError, KeyError):  # no plan to read: the ledger's own shots
+            rows = []
+        for r in rows:
+            if untimed(r["nn"]):
+                sid = (shots.get(short_id(sc, r["nn"])) or {}).get("id") or f"{sc['id']}_{r['nn']}"
+                shots[short_id(sc, r["nn"])] = {"id": sid, "range_s": r["fields"]["range_s"]}
+    return filmed(sc, jb, list(shots.values()))
+
+
+def shots_made(L: Ledger, job: dict) -> list[dict]:
+    """What a take of the job made now keeps of its shots (made_with's shots): their order and lengths."""
+    sc = next(sc for sc in L.data["scenes"] if any(jb["id"] == job["id"] for jb in sc["jobs"]))
+    known = filmed_now(L, sc, job)
+    ids = {short_id(sc, x["id"]) for x in known}
+    return known + [{"id": s, "length_s": None} for s in job.get("shots") or [] if short_id(sc, s) not in ids]
+
+
+def shots_in(t: dict | None) -> list[dict]:
+    """The shots a take's file holds, as they were kept when it was made; [] when they were not."""
+    rows = ((t or {}).get("made_with") or {}).get("shots")
+    return [x for x in rows if isinstance(x, dict) and x.get("id")] if isinstance(rows, list) else []
+
+
+def shows(sc: dict, t: dict | None, shot_id: str) -> bool:
+    """Whether a take shows a shot of its job: one added to the job after the take was made is not in its file."""
+    return bool(t) and (not (rows := shots_in(t)) or any(short_id(sc, x["id"]) == short_id(sc, shot_id) for x in rows))
 
 
 def lay_shots(sc: dict, shots: list[dict], older: list[dict] = (), carrier=on_the_cut) -> list[dict]:
     """The scene's picture, laid per shot: [{job, take, start_s, end_s, in_s, shots}] in order, on the scene's clock, none
     over another. The one answer to which take is where: Cut, the edit list, the timeline and the strip read it.
     shots: {id, range_s} of the plan (else the ledger's own); older: shots the plan no longer names, laid only where
-    no shot of the plan is carried. carrier(sc, shot id) -> (job, take) | None. A piece starts in its take's file where
-    it starts on the clock after the job's first shot (in_s); neighbouring shots of one take are one piece. Where two
-    shots share a time, the one that starts first has it."""
-    def timed(group):
-        rows = [(s["id"], *map(float, s["range_s"])) for s in group if isinstance(s.get("range_s"), list) and
-                len(s["range_s"]) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in s["range_s"])]
-        return sorted((r for r in rows if r[2] > r[1]), key=lambda r: r[1])
-
-    groups, laid = (timed(shots), timed(older)), []
-    for group in groups:
-        for sid, a, b in group:
+    no shot of the plan is carried. carrier(sc, shot id) -> (job, take) | None. A take's file holds its shots one after
+    the other, so a shot starts in it (in_s) after those before it: as kept with the take, else as the job's shots stand.
+    Neighbouring shots that also follow each other in the file are one piece. Where two shots share a time, the one that
+    starts first has it."""
+    laid = []
+    for group in (shots, older):
+        for (a, b), sid in sorted((r, s["id"]) for s in group if (r := range_of(s))):
             if not (got := carrier(sc, sid)):
+                continue
+            starts, at = {}, 0.0
+            for x in shots_in(got[1]) or filmed(sc, got[0], [*shots, *older]):
+                starts[short_id(sc, x["id"])] = at
+                at += x.get("length_s") or 0
+            if short_id(sc, sid) not in starts:
                 continue
             free = [(a, b)]
             for x in laid:
                 free = [(s, e) for lo, hi in free for s, e in ((lo, min(hi, x["start_s"])), (max(lo, x["end_s"]), hi))
                         if e - s > 1e-6]
-            first = min(r[1] for g in groups for r in g if holds(sc, got[0], r[0]))
-            laid += [{"job": got[0], "take": got[1], "start_s": s, "end_s": e, "in_s": s - first, "shots": [sid]}
-                     for s, e in free]
+            laid += [{"job": got[0], "take": got[1], "start_s": s, "end_s": e, "in_s": starts[short_id(sc, sid)] + s - a,
+                      "shots": [sid]} for s, e in free]
     out = []
     for x in sorted(laid, key=lambda x: x["start_s"]):
         last = out[-1] if out else None
-        if last and last["job"] is x["job"] and last["take"] is x["take"] and not any(
-                last["end_s"] - 1e-6 <= a and b <= x["start_s"] + 1e-6 for _, a, b in groups[0]):
+        if last and last["job"] is x["job"] and last["take"] is x["take"] and abs(last["end_s"] - x["start_s"]) < 1e-3 \
+                and abs(last["in_s"] + x["start_s"] - last["start_s"] - x["in_s"]) < 1e-3:
             last["end_s"] = x["end_s"]
             last["shots"] += [s for s in x["shots"] if s not in last["shots"]]
         else:
@@ -1098,9 +1164,10 @@ def ladder_jobs(sc: dict) -> list[dict]:
 
 
 def standing_jobs(sc: dict) -> list[dict]:
-    """What is out of date is asked of these: the jobs the scene stands on, and those that name no shot."""
+    """What is out of date is asked of these, none of them history: the jobs the scene stands on, the open replacements,
+    and those that name no shot."""
     live = {jb["id"] for jb in ladder_jobs(sc)}
-    return [jb for jb in sc["jobs"] if jb["id"] in live or not jb.get("shots")]
+    return [jb for jb in sc["jobs"] if jb["id"] in live or not jb.get("shots") or replacing(sc, jb)]
 
 
 def shots_without_job(sc: dict) -> list[str]:
@@ -1546,7 +1613,8 @@ def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
                        + ("" if track(sc) == "direct" else clip_cell(sc, jb) + "  ")
                        + f"refs {len(jb['refs']) if isinstance(jb.get('refs'), list) else 0}  prompt {vcell(slot('job', jb, 'prompt'))}  "
                        f"takes {len(jb['takes'])}" + (f": {take_summary(jb)}" if jb["takes"] else "")
-                       + ("" if jb["id"] in live else "  (its shots are carried by another job)" if jb.get("shots")
+                       + ("" if jb["id"] in live else f"  ({replaces_words(open_)})" if (open_ := replacing(sc, jb))
+                          else "  (its shots are carried by another job)" if jb.get("shots")
                           else "  (names no shots)"))
         for jb in sc["jobs"]:
             out += [f"  notice: {x}" for x in same_failure_notices_job(jb)]
@@ -3587,6 +3655,12 @@ def check_clip_change(job: dict, how: str | None = None) -> None:
                       f"the old job stays as history.", how)
 
 
+def no_h3(continuity: str) -> dict:
+    """H3 settings with nothing set yet: the runner's defaults stand."""
+    return {"mode": None, "width": None, "height": None, "final": False, "continuity": continuity, "context_from": None,
+            "segments": None, "frames_per_segment": None, "steps": None}
+
+
 def check_h3(job: dict, how: str | None = None) -> None:
     if job.get("target") != "h3":
         raise refusal(f"Job {job['id']} targets {job.get('target') or 'nothing'}; the H3 settings apply only to a "
@@ -3731,11 +3805,9 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
         check_h3(job, f"fp job {L.cli} SID set {job['id']} --target h3")
         h3 = job.get("h3")
         if h3 is None:
-            h3 = {"mode": a.h3_mode, "width": None, "height": None, "final": False,
-                  "continuity": motion(sc)["mode"], "context_from": None, "segments": None,
-                  "frames_per_segment": None, "steps": None}
+            h3 = no_h3(motion(sc)["mode"])
         if a.h3_mode is not None:
-            h3["mode"] = a.h3_mode
+            h3["mode"] = a.h3_mode or None  # "" clears it: the mode is told from the job's pictures
         if a.h3_size is not None:
             m = re.fullmatch(r"(\d+)[xX](\d+)", a.h3_size.strip())
             if not m or not all(0 < int(x) <= 8192 for x in m.groups()):
@@ -3921,10 +3993,10 @@ def _job_segment(L: Ledger, a, sc: dict, job: dict):
     the panels of a chained H3 job (one continuous run through the long-take runner), in order. The first segment
     sets frames_per_segment and steps to the runner's defaults when they are unset."""
     jid = job["id"]
-    if job.get("target") != "h3" or not job.get("h3"):
-        raise refusal(f"Job {jid} has no H3 settings; a chain is an H3 job.",
-                      f"fp job {L.cli} {sc['id']} set {jid} --target h3 --h3-mode M --continuity chain")
-    h3 = job["h3"]
+    if job.get("target") != "h3":
+        raise refusal(f"Job {jid} is not an H3 job, and a chain is one.",
+                      f"fp job {L.cli} {sc['id']} set {jid} --target h3 --continuity chain")
+    h3 = job.get("h3") or no_h3("chain")  # a segment is a part of a chain
     segs = list(h3.get("segments") or [])
     sub = a.rest[0] if a.rest else None
     if sub == "clear" and len(a.rest) == 1:
@@ -3963,6 +4035,7 @@ def _job_segment(L: Ledger, a, sc: dict, job: dict):
     if a.seed is not None and a.seed < 0:
         raise refusal("The seed cannot be below 0.")
     h3["segments"] = segs or None
+    job["h3"] = h3
     if segs:
         h3["frames_per_segment"] = h3.get("frames_per_segment") or CHAIN_FRAMES
         h3["steps"] = h3.get("steps") or CHAIN_STEPS
@@ -4368,7 +4441,8 @@ def sent_facts(L: Ledger, job: dict, spec: dict, files: dict[str, tuple[Path, st
         refs = [{"id": i, "sha1": h, "role": roles.get(i)} for i, h in ids]
     return {**base, "prompt": {"v": v, "sha1": prompt[1]}, "refs": refs, "guide_sha1": sha.get(guide),
             "duration_s": spec["inputs"].get("duration"), "resolution": spec["inputs"].get("resolution"),
-            "draft": bool(spec["inputs"].get("draft")), "segments": [], "sent": "hand" if hand else "job"}
+            "draft": bool(spec["inputs"].get("draft")), "segments": [], "sent": "hand" if hand else "job",
+            "shots": shots_made(L, job)}
 
 
 def sent_record(job_dir, spec: dict, files: dict, package: bytes | None) -> dict | None:
@@ -4732,8 +4806,9 @@ def made_with(L: Ledger, job: dict) -> dict | None:
         pkg = json.loads(f.read_text(encoding="utf-8"))
         if not isinstance(pkg, dict):
             return None
-        return {"package_sha1": file_sha1(f), **package_facts(pkg), "compiled": pkg.get("compiled")}
-    except (OSError, ValueError, TypeError, AttributeError):
+        return {"package_sha1": file_sha1(f), **package_facts(pkg), "compiled": pkg.get("compiled"),
+                "shots": shots_made(L, job)}
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, StopIteration):
         return None
 
 
@@ -4881,6 +4956,18 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
         targets = load_targets()
     except UserError:
         targets = None
+    for sc, jb in jobs:  # takes whose shots were reordered, re-timed, added or taken out since
+        said = lambda rows: ", ".join(f"{sid} {f'{num(s)} s' if s is not None else '(no time)'}" for sid, s in rows)
+        rows = None
+        for t in jb["takes"]:
+            if not (then := [(short_id(sc, x["id"]), x.get("length_s")) for x in shots_in(t)]):
+                continue
+            rows = filmed_now(L, sc, jb) if rows is None else rows
+            now_ = [(short_id(sc, x["id"]), x["length_s"]) for x in rows]
+            then = [x for x in then if x[1] is not None or x[0] in {sid for sid, _ in now_}]
+            if then != now_:
+                add(f"take:{jb['id']}/{t['n']}", "stale-take", f"take {t['n']} of {jb['id']} was made as {said(then)}; "
+                    f"its shots are now {said(now_) or 'none'}", "shots")
     for sc, jb in jobs:  # stale takes and packages, against what the model compiles to now
         jid, jdir = jb["id"], L.dir / "jobs" / jb["id"]
         if targets is None:
@@ -5648,9 +5735,9 @@ def cmd_lock(a):
 
 
 def _current_jobs(sc: dict) -> list[dict]:
-    """The scene's current jobs: those on the ladder and the drafts. Any other final job is history."""
+    """The scene's current jobs: those on the ladder, the open replacements and the drafts. Any other final job is history."""
     on = [jb["id"] for jb in ladder_jobs(sc)]
-    return [jb for jb in sc["jobs"] if jb["id"] in on or job_grade(jb) == "draft"]
+    return [jb for jb in sc["jobs"] if jb["id"] in on or job_grade(jb) == "draft" or replacing(sc, jb)]
 
 
 def _taken_ids(L: Ledger) -> set[str]:
@@ -7063,7 +7150,7 @@ def build_parser() -> Parser:
     s.add_argument("--blockout", help="the blockout version the clip was cut from (inferred from jobs.json)")
     s.add_argument("--images", type=int)
     s.add_argument("--audio", type=int)
-    s.add_argument("--h3-mode", choices=H3_MODES)
+    s.add_argument("--h3-mode", choices=(*H3_MODES, ""))
     s.add_argument("--h3-size", metavar="WxH")
     s.add_argument("--h3-final", choices=["on", "off"])
     s.add_argument("--continuity", choices=MOTIONS)

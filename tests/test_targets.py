@@ -561,8 +561,9 @@ def test_chain_without_a_prompt_or_h3(proj):
     led["scenes"][0]["motion"] = {"mode": "chain", "note": ""}
     led["scenes"][0]["jobs"][0]["h3"] = None
     save(proj, led)
-    _, problems = comp(proj, "c1")
-    assert has(problems, "this job has no H3 settings")
+    pkg, problems = comp(proj, "c1")  # no settings: the runner's defaults, and only the segments are asked for
+    assert not has(problems, "H3 settings") and has(problems, "each with a panel and a seed: this job has 0")
+    assert (pkg["h3"]["width"], pkg["h3"]["height"], pkg["h3"]["frames"], pkg["h3"]["steps"]) == (512, 1024, 209, 20)
 
 
 def test_write_package_rewrites_the_generated_spec(proj):

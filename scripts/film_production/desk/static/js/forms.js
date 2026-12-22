@@ -815,7 +815,7 @@ export function openJobForm(ctx, jid) {
           { key: "video", label: "Guide video (a file in the project)", kind: "text", placeholder: "jobs/j1/clip.mp4", hint: "Empty clears it." },
           { key: "images", label: "Reference pictures sent", kind: "int" },
           { key: "audio", label: "Sound files sent", kind: "int" },
-          { key: "h3_mode", label: "Mode", kind: "select", options: () => [...(jb.h3 && jb.h3.mode ? [] : [["", "from its pictures"]]), ...vocab(cur, "h3_modes")] },
+          { key: "h3_mode", label: "Mode", kind: "select", options: () => [["", "from its pictures"], ...vocab(cur, "h3_modes")] },
           { key: "h3_size", label: "Size (WxH)", kind: "text", placeholder: "1280x720" },
           { key: "h3_final", label: "Final quality", kind: "bool", boxText: "final" },
           { key: "continuity", label: "Continuity", kind: "select", options: () => vocab(cur, "continuity") },
@@ -828,7 +828,7 @@ export function openJobForm(ctx, jid) {
       const refs = refsBlock(ctx, data, sc, jb, again);
       const segs = segmentsBlock(ctx, data, sc, jb, again);
       const h3host = h("div", {}, h3form.el, segs.el);
-      const showH3 = (job) => { h3host.hidden = job.target !== "h3"; segs.el.hidden = !(job.h3 && job.h3.continuity === "chain"); };
+      const showH3 = (job) => { h3host.hidden = job.target !== "h3"; segs.el.hidden = (job.h3 ? job.h3.continuity : sc.motion && sc.motion.mode) !== "chain"; };
       showH3(jb);
       return {
         el: h("div", { class: "fm-job" },

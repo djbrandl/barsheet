@@ -26,11 +26,10 @@ def _s(x: float) -> str:
 
 
 def build(title: str, fps: float, scenes: list[dict]) -> dict:
-    """scenes: [{"id", "length_s", "takes": [{"job", "n", "start_s", "end_s", "in_s", "file", "dur_s", "sound"}], "sounds":
+    """scenes: [{"id", "length_s", "takes": [{"job", "n", "start_s", "end_s", "in_s", "shots", "file", "dur_s", "sound"}], "sounds":
     [{"id", "label", "at_s", "in_s", "gain_db", "mute", "file", "dur_s"}]}], times on the scene's own clock, in_s where a
-    piece starts in its file, dur_s None
-    when a file's length is not known, file None when it is not there; sound is
-    whether a take has any.
+    piece starts in its file, shots the names of those it shows, dur_s None when a file's length is not known, file None
+    when it is not there; sound is whether a take has any.
     -> {"text", "takes", "sounds", "length_s", "gaps": [sentence], "left_out": [sentence]}."""
     fps = max(1, round(fps))
     at = lambda s: int(s * fps + 0.5)
@@ -66,7 +65,7 @@ def build(title: str, fps: float, scenes: list[dict]) -> dict:
             if t["dur_s"] is not None:
                 b = min(b, a + int(t["dur_s"] * fps + 0.5) - src)  # a take shorter than its span ends where it ends
             if b <= a:
-                left.append(f"{sid}: take {t['n']} of {t['job']} has nothing to show in its span.")
+                left.append(f"{sid}, {', '.join(t['shots'])}: take {t['n']} of {t['job']} has nothing to show there.")
                 continue
             gap(cur, a)
             event("T", "B" if t["sound"] else "V", t, src, off + a, b - a, f"{sid}, take {t['n']} of {t['job']}")

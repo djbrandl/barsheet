@@ -1241,7 +1241,7 @@ JOB_FIELDS = (Arg("shots", "ids", "--shots"), Arg("duration", "num", "--duration
               Arg("target", "choice", "--target", choices=fp.TARGETS), _text("route", "--route", 120))
 H3_FIELDS = (Arg("video", "file", "--video", exts=tuple(VIDEO_EXT), to=None, clear=True),
              Arg("images", "int", "--images", hi=1000), Arg("audio", "int", "--audio", hi=1000),
-             Arg("h3_mode", "choice", "--h3-mode", choices=fp.H3_MODES), Arg("h3_size", "size", "--h3-size"),
+             Arg("h3_mode", "choice", "--h3-mode", choices=fp.H3_MODES, clear=True), Arg("h3_size", "size", "--h3-size"),
              Arg("h3_final", "bool", "--h3-final"), Arg("continuity", "choice", "--continuity", choices=fp.MOTIONS),
              Arg("context_from", "context", "--context-from"),
              Arg("frames_per_segment", "int", "--frames-per-segment", lo=1, hi=100000),
@@ -1969,6 +1969,7 @@ class App:
     def job_brief(self, sc: dict, jb: dict, on_ladder: bool) -> dict:
         return {"id": jb["id"], "shots": jb.get("shots", []), "route": jb.get("route"),
                 "duration_s": jb.get("duration_s"), "on_ladder": on_ladder,
+                "replaces": fp.replaces_words(shots) if (shots := fp.replacing(sc, jb)) else None,
                 "history": None if on_ladder else "Another job carries its shots now."}
 
     @staticmethod
@@ -2028,7 +2029,7 @@ class App:
         scenes = []
         for sc in self.scenes_of(L, film):
             ladder_ids = {jb["id"] for jb in fp.standing_jobs(sc)}
-            carried = lambda sc_, shot: (jb, None) if (jb := fp.shot_job(sc_, shot)) else None
+            carried = lambda sc_, shot: (jb, fp.picked_take(jb)) if (jb := fp.shot_job(sc_, shot)) else None
             laid = [{"job": x["job"]["id"], **{k: x[k] for k in ("start_s", "end_s", "in_s")}}
                     for x in (fp.lay_shots(sc, *self.scene_shots(base, sc)[:2], carrier=carried) if sc["jobs"] else [])]
             jobs = []
@@ -2531,7 +2532,7 @@ class App:
         newest_of = lambda jb: next((t for t, o in made[jb["id"]] if o), None)
 
         def newest(sc_, shot):
-            jb = next((x for x in reversed(sc_["jobs"]) if fp.holds(sc_, x, shot) and newest_of(x)), None)
+            jb = next((x for x in reversed(sc_["jobs"]) if fp.holds(sc_, x, shot) and fp.shows(sc_, newest_of(x), shot)), None)
             return (jb, newest_of(jb)) if jb else None
 
         def carried(sc_, shot):
@@ -2591,20 +2592,28 @@ class App:
                 "scenes": [{"id": s["id"], "name": s.get("name"), "film": s.get("film")} for s in scenes],
                 "fps": fmt.get("fps") or 24, "aspect": fmt.get("aspect"), "bar_s": bar_s, "bpm": fmt.get("bpm"),
                 "meter": fmt.get("meter"), "length_s": length, "structure": structure, "shots": shots,
-                "guide": guide, "animatic": animatic, "jobs": jobs, "cut": lay(fp.on_the_cut), "newest": lay(newest),
-                "said": self.cut_said(name, base, sc, story["shots"]), "audio": audio, "notes": notes}
+                "guide": guide, "animatic": animatic, "jobs": jobs, "cut": (cut_ := lay(fp.on_the_cut)), "newest": lay(newest),
+                "said": self.cut_said(sc, cut_), "audio": audio, "notes": notes}
 
-    def cut_said(self, name: str, base: Path, sc: dict, shots: list[dict]) -> list[str]:
-        """A line for the shots that several jobs hold an approved take of: the one on the cut, and the others."""
+    def cut_said(self, sc: dict, cut: list[dict]) -> list[str]:
+        """A line for the shots of the cut that several jobs hold an approved take of: the one that plays, and the others."""
         said = {}
-        for s in shots:
-            if on := fp.on_the_cut(sc, s["id"]):
-                others = tuple(f"take {t.get('n')} of {jb['id']}" for jb in reversed(sc["jobs"])
-                               if jb is not on[0] and fp.holds(sc, jb, s["id"]) and (t := fp.picked_take(jb)))
+        for p in cut:
+            if not self.plays(p):
+                continue
+            for s in p["shots"]:
+                others = tuple(f"take {t.get('n')} of {jb['id']}" for jb in reversed(sc["jobs"]) if jb["id"] != p["job"]
+                               and fp.holds(sc, jb, s) and fp.shows(sc, t := fp.picked_take(jb), s))
                 if others:
-                    said.setdefault((f"take {on[1].get('n')} of {on[0]['id']}", others), []).append(s["short"])
-        return [f"{', '.join(ids)}: {used} is on the cut, the newest. Also approved: {', '.join(others)}."
+                    said.setdefault((f"take {p['take']['n']} of {p['job']}", others), {})[fp.short_id(sc, s)] = 1
+        return [f"{', '.join(ids)}: {used} is on the cut. Also approved: {', '.join(others)}."
                 for (used, others), ids in said.items()]
+
+    @staticmethod
+    def plays(piece: dict) -> bool:
+        """Whether a piece of the cut has a video to play."""
+        f = piece["take"] and piece["take"]["file"]
+        return bool(f and f["exists"] and f["kind"] == "video")
 
     # ---- takes
     def log_view(self, e: dict) -> dict:
@@ -2826,8 +2835,7 @@ class App:
 
     def takes_off_the_cut(self, name: str, base: Path, sc: dict, cut: list[dict]) -> list[str]:
         """The scene's approved takes that its cut (timeline's) does not hold, each with the reason."""
-        on = {(x["job"], x["take"]["n"]) for x in cut if x["take"]["file"] and x["take"]["file"]["exists"]
-              and x["take"]["file"]["kind"] == "video"}
+        on = {(x["job"], x["take"]["n"]) for x in cut if self.plays(x)}
         carry = {fp.shot_job(sc, s)["id"] for jb in sc["jobs"] for s in jb.get("shots") or []}
         laid = {x["job"] for x in cut}
         out = []
@@ -2865,8 +2873,8 @@ class App:
             off += self.takes_off_the_cut(name, base, sc, t["cut"])
             full = lambda f: posix(fp.abs_path(L, f["path"]).resolve()) if f and f["exists"] else None
             takes_ = [{"job": x["job"], "n": x["take"]["n"], **{k: x[k] for k in ("start_s", "end_s", "in_s")},
-                       "file": full(x["take"]["file"])} for x in t["cut"]
-                      if x["take"]["file"] and x["take"]["file"]["exists"] and x["take"]["file"]["kind"] == "video"]
+                       "shots": [fp.short_id(sc, s) for s in x["shots"]], "file": full(x["take"]["file"])}
+                      for x in t["cut"] if self.plays(x)]
             scenes.append({"id": sc["id"], "length_s": t["length_s"] if t["shots"] or t["jobs"] else 0,
                            "takes": takes_,
                            "sounds": [{**{k: x[k] for k in ("id", "label", "at_s", "in_s", "gain_db", "mute")},
@@ -4439,7 +4447,8 @@ class App:
         sl = fp.slot("job", jb, "prompt")
         cur = fp.current(sl)
         inputs = jb.get("inputs") or {}
-        lines = [f"job {q(jb['id'])} in scene {q(sc['id'])}, " + ("it carries its shots" if on else "another job carries its shots"),
+        lines = [f"job {q(jb['id'])} in scene {q(sc['id'])}, " + (f"it {fp.replaces_words(new)}" if (new := fp.replacing(sc, jb)) else
+                                                                      "it carries its shots" if on else "another job carries its shots"),
                  "shots " + ", ".join(q(s) for s in jb.get("shots") or []),
                  f"route {q(jb.get('route'))}, duration {q(jb.get('duration_s'))} s",
                  (f"prompt {q(fp.version_words(cur))}, {self.path_of(name, base, cur.get('path'))}, "

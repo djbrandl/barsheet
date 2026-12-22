@@ -65,8 +65,12 @@ a kept one. Several versions may be kept.
 
 The **ladder jobs** are the ones that carry the scene's shots: per shot the newest job (order of adding) that holds it
 and has a picked take, else the newest that holds it; the grade counts for nothing. The film's picture is laid by the
-same rule, shot by shot, by one function (`fp.lay_shots`): Cut, the edit list, the timeline and the strip read it. A job whose shots all have another carrier is history: it stays in the ledger, its
-spend counts, its takes can still be picked, it never holds the scene up. A job that already has a prompt or takes
+same rule, shot by shot, by one function (`fp.lay_shots`): Cut, the edit list, the timeline and the strip read it. A take's
+file holds its shots one after the other, so a shot starts in it after the lengths of those before it, as the take keeps
+them (`made_with.shots`: the clock's order and the lengths when it was made), else as the job's shots stand. A job newer
+than the carrier with no picked take is an **open replacement**: it stands with the live jobs ("replaces sh020 once a take
+of it is approved") and takes nothing back by itself. Any other job whose shots all have another carrier is history: it
+stays in the ledger, its spend counts, its takes can still be picked, it never holds the scene up. A job that already has a prompt or takes
 cannot take a different clip: add a new job.
 
 `fp next` prints the takes to pick first, then goes film by film: the story and script while no scene has beats, a first

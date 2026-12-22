@@ -216,7 +216,7 @@ function renderList() {
   const selKey = sel.kind === "job" ? `job:${sel.job.id}` : sel.kind === "test" ? `test:${sel.log.job}:${sel.log.take}` : "";
   if (sel.kind === "job" && !sel.job.on_ladder) S.openHist.add(sel.job.scene);
   const withTakes = jobs.filter((j) => j.takes.length || (sel.kind === "job" && sel.job.id === j.id));
-  const sig = JSON.stringify([selKey, withTakes.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.history, j.spend && j.spend.usd, j.same_failure, j.takes.map((t) => [t.n, t.verdict])]), tests.map((t) => [t.job, t.take, t.passed])]);
+  const sig = JSON.stringify([selKey, withTakes.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.history, j.replaces, j.spend && j.spend.usd, j.same_failure, j.takes.map((t) => [t.n, t.verdict])]), tests.map((t) => [t.job, t.take, t.passed])]);
   patch(S.listEl, sig, () => {
     const noTakes = jobs.length - jobs.filter((j) => j.takes.length).length;
     return h("div", {},
@@ -279,7 +279,7 @@ function renderDetail() {
   const { job, take } = sel;
   if (S.jobKey !== job.id) buildJobPane(job);
   const P = S.pane;
-  patch(P.head, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.grade, job.prompt && job.prompt.v]), () => jobHeadView(job));
+  patch(P.head, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.replaces, job.grade, job.prompt && job.prompt.v]), () => jobHeadView(job));
   patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices, job.real_notices]), () => noticesView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countLine(job, S.data.caps));
   patch(P.strip, JSON.stringify([job.takes.map((t) => [t.n, t.verdict]), take && take.n]), () => stripView(job, take));
@@ -319,7 +319,7 @@ function jobHeadView(job) {
       h("a", { class: "btn small", href: jobHref(S.ctx, "shots", job) }, "The job on Shots"),
       activityButton(S.ctx, `job:${job.id}`, `the job ${job.id}`),
       discussButton(S.ctx, `job:${job.id}`, `the job ${job.id}`)),
-    job.history ? h("p", { class: "muted small" }, job.history) : null);
+    job.replaces || job.history ? h("p", { class: "muted small" }, job.replaces ? `It ${job.replaces}.` : job.history) : null);
 }
 
 function testView(log) {

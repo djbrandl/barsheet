@@ -11,7 +11,7 @@ EVENT = re.compile(r"^(\d{3})  (\S{1,8}) +(V|A|A2|B|NONE) +C {8}((?:\d\d:\d\d:\d
 
 
 def take(job, start, end, dur=20.0, sound=True, n=1, file=None, in_s=0):
-    return {"job": job, "n": n, "start_s": start, "end_s": end, "in_s": in_s, "file": file or f"C:/w/{job}.mp4", "dur_s": dur,
+    return {"job": job, "n": n, "start_s": start, "end_s": end, "in_s": in_s, "shots": [f"sh_{job}"], "file": file or f"C:/w/{job}.mp4", "dur_s": dur,
             "sound": sound}
 
 
@@ -67,7 +67,7 @@ def test_an_overlap_goes_to_the_earlier_piece_and_a_short_take_ends_where_it_end
     assert out["gaps"] == ["s01, 9 to 10 s"]
     out = edit_list.build("F", 24, [scene("s01", 10, [take("j1", 0, 6), take("j2", 1, 5), take("j3", 6, 10, file=None)])])
     out2 = edit_list.build("F", 24, [scene("s01", 5, [{**take("j1", 0, 5), "file": None}])])
-    assert out["left_out"] == ["s01: take 1 of j2 has nothing to show in its span."]
+    assert out["left_out"] == ["s01, sh_j2: take 1 of j2 has nothing to show there."]
     assert out2["left_out"] == ["s01: take 1 of j1: its file is not there."] and out2["gaps"] == ["s01, 0 to 5 s"]
 
 

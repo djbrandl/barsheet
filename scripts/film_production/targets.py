@@ -358,11 +358,8 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
     pipelines/long-take/procedure.md's spec rules check it, so the runner never refuses what compiled clean."""
     jid, sid = job["id"], sc["id"]
     setp, segp = f"fp job {L.cli} {sid} set {jid}", f"fp job {L.cli} {sid} segment {jid}"
-    h3 = job.get("h3")
+    h3 = job.get("h3") or {}  # nothing set: the runner's defaults
     cont = pkg["continuity"]
-    if h3 is None:
-        problems.append(f"this job has no H3 settings: {setp} --continuity chain")
-        return
     for e in refs:
         problems.append(f"a chained job sends only its segments' panels: {e['id']} ({e['role']}) is not sent; remove it "
                         f"(fp job {L.cli} {sid} ref {jid} remove {e['id']})")

@@ -403,7 +403,7 @@ function parts(L, st) {
   const jobs = arr(msc.jobs);
   const dsc = L.film.d.scenes.find((s) => s.id === st.sid);
   const current = currentJobs(L);
-  const history = new Set(arr(dsc && dsc.jobs).filter((j) => !current.has(j.id)).map((j) => j.id));
+  const history = new Set(arr(dsc && dsc.jobs).filter((j) => !current.has(j.id) && !j.replaces).map((j) => j.id));
   const lines = arr(msc.lines);
   const sounds = arr(msc.audio);
   const keys = st.kind === "job" ? [`job:${st.job.id}`, ...arr(st.job.takes).map((t) => `take:${st.job.id}/${t.n}`)] : [`scene:${st.sid}`, ...SCENE_RUNGS.map((k) => `rung:${st.sid}/${k}`), ...shots.map((s) => `shot:${s.id}`)];
@@ -438,6 +438,10 @@ function parts(L, st) {
 }
 
 /** The ids of the jobs the strip draws (the current ones); the rest of a scene's jobs are earlier tries. */
+/** The scene's open replacements, each with the shots it takes over once a take of it is approved. */
+const openJobs = (L, sc) => arr(sc && sc.jobs).filter((x) => x.replaces)
+  .map((x) => h("div", {}, h("a", { href: shotsHref(L.project, x.id) }, x.id), ` ${x.replaces}`));
+
 const currentJobs = (L) => new Set(L.lay.scenes.flatMap((s) => s.stretches).filter((x) => x.kind === "job").map((x) => x.job.id));
 
 function factsOf(L, st) {
@@ -460,8 +464,9 @@ function factsOf(L, st) {
     row("Runs as", runWords(tj.run));
     const mine = aff.filter((x) => x.item === `job:${j.id}` || String(x.item).startsWith(`take:${j.id}/`));
     row("Out of date", mine.length ? mine.map((x, i) => [i ? ", " : "", h("a", { href: itemHref(L.project, x.item, model) }, `${itemLabel(x.item, model)}: ${x.text || x.kind}`)]) : "nothing");
+    if (openJobs(L, sc).length) row("Open jobs", openJobs(L, sc));
     const current = currentJobs(L);
-    const earlier = arr(sc && sc.jobs).filter((x) => !current.has(x.id));
+    const earlier = arr(sc && sc.jobs).filter((x) => !current.has(x.id) && !x.replaces);
     const tJobs = new Map(arr(L.film.takes && L.film.takes.jobs).map((x) => [x.id, x]));
     // one try per row: the job, its takes, what they cost, what it ran on
     const mJobs = new Map(arr((arr(model.scenes).find((m) => m.sid === st.sid) || {}).jobs).map((m) => [m.id, m]));
@@ -483,6 +488,7 @@ function factsOf(L, st) {
     row("Lacks", ladder.filter((r) => !r.current && r.rung !== "refs").map((r) => r.rung).join(", ") || "nothing");
     const mine = aff.filter((x) => x.item === `scene:${st.sid}` || String(x.item).startsWith(`rung:${st.sid}/`));
     row("Out of date", mine.length ? mine.map((x, i) => [i ? ", " : "", h("a", { href: itemHref(L.project, x.item, model) }, `${itemLabel(x.item, model)}: ${x.text || x.kind}`)]) : "nothing");
+    if (openJobs(L, sc).length) row("Open jobs", openJobs(L, sc));
   }
   return h("dl", { class: "fl-facts" }, out);
 }

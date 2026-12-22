@@ -82,13 +82,14 @@ fp job <p> <sid> add <jid> --duration S [--shots a,b] [--target seedance|h3] [--
     # a draft unless --grade final; --route defaults from the target (h3-local, else
     #   fal-seedance); --clip: the slice_jobs clip, blockout version from jobs.json beside it, --blockout overrides
 fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R] [--video P] [--images N] [--audio N]
-    [--h3-mode t2v|i2v|fl2v|ref2v] [--h3-size WxH] [--h3-final on|off] [--continuity none|context|chain]
-    [--context-from JID/N|none] [--frames-per-segment N] [--steps N]   # h3 settings need target h3; no --h3-mode: it follows from the pictures
+    [--h3-mode t2v|i2v|fl2v|ref2v|""] [--h3-size WxH] [--h3-final on|off] [--continuity none|context|chain]
+    [--context-from JID/N|none] [--frames-per-segment N] [--steps N]   # h3 settings need target h3; no --h3-mode, or "": it follows from the pictures
 fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear   # --at: anchors only
 fp job <p> <sid> ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|""] [--pos k]   # one entry; --role when it has several
 fp job <p> <sid> grade <jid> draft|final              # a label: what its takes are meant for
 fp job <p> <sid> segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel rNNN] [--seed N] | remove <k> | clear
     # a chained H3 job's panels (2 to 6, pictures from the library); the first sets frames_per_segment 209, steps 20
+    # and, on a job with no H3 settings yet, continuity chain
 fp ref <p> add <file> [--tags a,b] [--about T] [--cast a,b] [--location a,b] [--scene s01,s02] [--route R] [--surface T] [--prompt T | --prompt-file F] [--uses N]
     # library entry rNNN; --route krea2|nano-banana-3|blender|elevenlabs|by-hand|other
 fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [--location N] [--scene S] [--route R] [--prompt T | --prompt-file F]
@@ -181,7 +182,7 @@ when none) on the quick and full tracks, at `job:<jid>` (its prompt) on direct; 
 identity, place, look and voice at the cast, place and locks of the job's shots; acting and artefact at the prompt.
 
 **What `fp affected` reports** (read-only facts, `{"item", "kind", "text", "cause"}`): `stale-take` (a take's
-`made_with` (prompt, reference sha1 or role, chain panel, sha1 or seed, guide, duration) differs from the compile now);
+`made_with` (prompt, reference sha1 or role, chain panel, sha1 or seed, guide, duration) differs from the compile now, or its shots were reordered, re-timed, added or taken out since);
 `stale-package` (`fp.package_drift`: package.json against the whole compile bar `compiled`, `written_by`,
 `generated_by`; unparsable; or missing while the job has v4 takes); `changed-file` (`fp verify`, naming its users); `length` (a job against its shots' span, over 0.5 s; a scene's ladder jobs against the plan's
 runtime; a sound or timed note past the scene; a film's scenes over its target length (its own, else the format's),

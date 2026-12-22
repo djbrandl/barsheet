@@ -156,7 +156,15 @@ def live(tmp_path, monkeypatch):
 
 def test_what_was_confirmed_is_sent_once_and_the_take_is_made_with_it_whatever_changes_meanwhile(live):
     words, picture = (live.jd / "prompt.txt").read_bytes(), live.picture.read_bytes()
-    live.net.meanwhile = live.change
+    for n, r in (("sh1", (0, 2)), ("sh2", (2, 5))):
+        assert do(live.p, "shot", "s01", "add", n, "--range", *r) == 0
+    assert do(live.p, "job", "s01", "set", "j", "--shots", "sh1,sh2") == 0
+
+    def change():
+        live.change()
+        assert do(live.p, "shot", "s01", "set", "sh1", "--range", 5, 9) == 0
+
+    live.net.meanwhile = change
     assert live.go("--go", live.confirmed()) == ""
     assert live.net.uploads == [picture] and len(live.net.sent) == 1
     assert (live.net.sent[0]["prompt"], live.net.sent[0]["duration"]) == (words.decode().strip(), "5")
@@ -165,6 +173,7 @@ def test_what_was_confirmed_is_sent_once_and_the_take_is_made_with_it_whatever_c
     made = take["made_with"]
     assert (made["prompt"], made["duration_s"]) == ({"v": "v1", "sha1": hashlib.sha1(words).hexdigest()}, 5)
     assert made["refs"] == [{"id": "r002", "sha1": hashlib.sha1(picture).hexdigest(), "role": "character"}]
+    assert made["shots"] == [{"id": "sh1", "length_s": 2}, {"id": "sh2", "length_s": 3}]  # as they were when it was sent
     rec = json.loads((live.jd / "take_1.json").read_text(encoding="utf-8"))
     assert list(rec["local_files"]) == ["../../" + live.picture.relative_to(live.p).as_posix()]  # the job's file, not the copy
 

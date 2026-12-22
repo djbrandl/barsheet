@@ -4362,12 +4362,36 @@ def test_cut_the_edit_list_and_the_strip_hold_the_same_take_for_each_shot(desk, 
     one, two = ["s01_sh010", "sh020"], ["s01_sh010"]
     cut, said, out = read(("j_long", one, "draft"), ("j_new", two, "final"))
     assert cut == [("j_new", 1, 0, 4, 0), ("j_long", 1, 4, 8, 4)] and out["left_out"] == []
-    assert said == ["sh010: take 1 of j_new is on the cut, the newest. Also approved: take 1 of j_long."]
+    assert said == ["sh010: take 1 of j_new is on the cut. Also approved: take 1 of j_long."]
     assert "00:00:04:00 00:00:08:00 01:00:04:00 01:00:08:00" in out["text"]  # its place in its own file
     cut, said, out = read(("z_draft", one, "draft"), ("a_final", one, "final"))
     assert cut == [("a_final", 1, 0, 8, 0)] and out["left_out"] == ["s01: take 1 of z_draft: a newer job carries its shots."]
-    assert said == ["sh010, sh020: take 1 of a_final is on the cut, the newest. Also approved: take 1 of z_draft."]
+    assert said == ["sh010, sh020: take 1 of a_final is on the cut. Also approved: take 1 of z_draft."]
     assert read(("a_final", one, "final"))[1] == []
+    # nothing is said of a shot that does not play: one with no time, one whose file is gone
+    sc["shots"] = [{**x, "range_s": None} if x["id"].endswith("sh020") else x for x in sc["shots"]]
+    sc["plan"] = {"current": None, "versions": []}
+    assert read(("j_long", one, "draft"), ("j_new", ["sh020"], "final"))[1] == []
+    (beta / "jobs/j_new/take_1.mp4").unlink()
+    led["scenes"][0]["jobs"][1]["shots"] = two
+    (beta / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+    t = desk.get("/api/projects/beta/timeline?scene=s01")[1]
+    assert [x["job"] for x in t["cut"]] == ["j_new"] and t["said"] == []
+
+
+def test_an_open_replacement_stands_with_the_live_jobs(desk, beta):
+    led = json.loads((beta / "production.json").read_text(encoding="utf-8"))
+    sc = led["scenes"][0]
+    base = next(j for j in sc["jobs"] if j["id"] == "j_b")
+    sc["jobs"] = [{**base, "shots": ["s01_sh010", "sh020"]}, {**base, "id": "j_try", "shots": ["sh020"], "takes": []}]
+    (beta / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+    words = "replaces sh020 once a take of it is approved"
+    jobs = {j["id"]: j for j in desk.get("/api/projects/beta/takes?film=f01")[1]["jobs"]}
+    assert (jobs["j_try"]["on_ladder"], jobs["j_try"]["history"], jobs["j_try"]["replaces"]) == (True, None, words)
+    assert jobs["j_b"]["replaces"] is None
+    (row,) = desk.get("/api/projects/beta?film=f01")[1]["scenes"]
+    assert [(j["id"], j["replaces"]) for j in row["jobs"]] == [("j_b", None), ("j_try", words)]
+    assert {x["job"] for x in row["laid"]} == {"j_b"}
 
 
 def test_a_removal_from_the_page_is_kept_first(desk):

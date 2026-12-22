@@ -64,7 +64,7 @@ export function jobHref(ctx, step, job, n) {
   return n !== undefined && n !== null ? `${base}/${enc(n)}` : base;
 }
 
-/** The jobs by scene: those that carry its shots, then the scene's history. */
+/** The jobs by scene: those that carry its shots and the open replacements, then the scene's history. */
 function byScene(jobs) {
   const scenes = new Map();
   for (const j of jobs) {
@@ -79,8 +79,8 @@ function byScene(jobs) {
 export const listedJobs = (jobs, openHist) => byScene(jobs).flatMap((s) => [...s.ladder, ...(openHist.has(s.id) ? s.history : [])]);
 
 /**
- * The jobs of the film as a list, grouped by scene: the jobs that carry its shots, then the scene's history (those
- * whose shots another job carries now) folded.
+ * The jobs of the film as a list, grouped by scene: the jobs that carry its shots and the open replacements (each with
+ * what it replaces), then the scene's history (those whose shots another job carries now) folded.
  * opts: {selKey ("job:<id>"), openHist (Set of scene ids), hrefOf(job), rowExtra(job) -> nodes, onNav(hash)}.
  */
 export function jobsList(jobs, { selKey, openHist, hrefOf, rowExtra, onNav }) {
@@ -95,7 +95,7 @@ export function jobsList(jobs, { selKey, openHist, hrefOf, rowExtra, onNav }) {
     },
       h("span", { class: "rev-job-id mono truncate", title: j.id }, j.id),
       h("span", { class: "rev-job-meta" }, rowExtra(j)),
-      j.history ? h("span", { class: "rev-job-why" }, j.history) : null);
+      j.replaces || j.history ? h("span", { class: "rev-job-why" }, j.replaces || j.history) : null);
   };
   return h("div", {}, byScene(jobs).map((s) => {
     const fold = s.history.length ? h("details", { class: "rev-fold", open: openHist.has(s.id) },
@@ -260,7 +260,7 @@ function renderList() {
   const sel = S.sel;
   const selKey = sel.kind === "job" ? `job:${sel.job.id}` : "";
   if (sel.kind === "job" && !sel.job.on_ladder) S.openHist.add(sel.job.scene);
-  const sig = JSON.stringify([selKey, jobs.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.duration_s, j.history, j.grade, j.prompt && j.prompt.v, j.takes.length])]);
+  const sig = JSON.stringify([selKey, jobs.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.duration_s, j.history, j.replaces, j.grade, j.prompt && j.prompt.v, j.takes.length])]);
   patch(S.listEl, sig, () => {
     const addJob = h("div", { class: "row" }, button("Add a job", {
       small: true,
@@ -309,7 +309,7 @@ function renderDetail() {
     if (P.jobFacts !== undefined && S.tk) S.tk.facts = null;
     P.jobFacts = jobKey;
   }
-  patch(P.facts, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.shots, job.run, job.duration_s, job.prompt, job.continuity, job.carries_on, job.grade, job.guide && [job.guide.name, job.guide.exists], job.takes.length]), () => factsView(job));
+  patch(P.facts, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.replaces, job.shots, job.run, job.duration_s, job.prompt, job.continuity, job.carries_on, job.grade, job.guide && [job.guide.name, job.guide.exists], job.takes.length]), () => factsView(job));
   patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices, job.real_notices]), () => noticesView(job));
   patch(P.locks, JSON.stringify(job.locks || []), () => locksView(job));
   if (P.cap) patch(P.cap, JSON.stringify([job.cap, job.spend]), () => capView(job));
@@ -500,7 +500,7 @@ function factsView(job) {
       button("Add a flag", { small: true, onClick: () => openFlagAdd(S.ctx, `job:${job.id}`) }),
       activityButton(S.ctx, `job:${job.id}`, `the job ${job.id}`),
       discussButton(S.ctx, `job:${job.id}`, `the job ${job.id}`)),
-    job.history ? h("p", { class: "muted small" }, job.history) : null,
+    job.replaces || job.history ? h("p", { class: "muted small" }, job.replaces ? `It ${job.replaces}.` : job.history) : null,
     h("dl", { class: "kv" },
       h("dt", {}, "Shots"), h("dd", {}, job.shots && job.shots.length ? job.shots.join(", ") : "none"),
       h("dt", {}, "Route"), h("dd", {}, runOf(job).route || h("span", { class: "faint" }, "none: this job cannot run")),
@@ -907,6 +907,7 @@ function renderEarlier() {
 }
 
 function notMadeButton(jobId, u, again, rs) {
+  if (S.clearing && again && again.usd !== null) return h("span", { class: "muted" }, spinner(), " Starting...");
   const label = !again ? "It was not made" : again.usd === null ? "It was not made: run again" : `It was not made: run again for ${money(again.usd)}`;
   return button(label, { kind: again && again.usd !== null ? "primary danger rev-spend" : "", disabled: rs.elsewhere || S.clearing, onClick: () => notMade(jobId, u, again) });
 }
@@ -1029,10 +1030,10 @@ function belowView(phase, job, rs, open) {
     ? h("div", { class: "rev-line amber" }, `A run is going for ${rs.other.job}.${rs.other.project && rs.other.project !== S.project ? ` (project ${rs.other.project})` : ""}`)
     : null;
   if (phase === "preparing") {
-    return h("div", { class: "row wrap" }, spinner(), h("span", { class: "muted" }, tk.upTo === null ? "Asking for the price. Nothing is charged." : `Asking for the exact price. The take starts when it is ${money(tk.upTo)} or less.`));
+    return h("div", { class: "row wrap" }, spinner(), h("span", { class: "muted" }, tk.upTo === null ? "Asking for the price. Nothing is charged." : `Starting... It goes out when the exact price is ${money(tk.upTo)} or less.`));
   }
   if (phase === "starting") {
-    return h("div", { class: "row wrap" }, spinner(), h("span", { class: "muted" }, "Sending the take."));
+    return h("div", { class: "row wrap" }, spinner(), h("span", { class: "muted" }, "Starting... The take is being sent."));
   }
   if (phase === "refused") {
     const r = tk.refused;
