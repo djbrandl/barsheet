@@ -639,6 +639,7 @@ function renderTop() {
       d ? [h("span", { class: "top-sep", attrs: { "aria-hidden": "true" } }, "/"), filmMenu()] : null),
     d && state.film ? stepNav() : null,
     h("div", { class: "top-right" },
+      panel ? panel.away : null,
       d && state.run ? h("a", { class: "top-running", href: stepHref(d.name, state.film, state.film ? "shots" : "") }, "a take is rendering") : null,
       d ? h("span", { class: "top-spend", title: unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced` : "" },
         h("b", {}, fmt.money(spent)), ff ? " spent on this film" : " spent in this world") : null,
@@ -647,6 +648,7 @@ function renderTop() {
       h("a", { class: "top-platform", href: "#/health", title: "What each tool is wired to, what answers, what a key is missing for", attrs: state.tab === "health" ? { "aria-current": "page" } : {} }, "Health"),
       h("a", { class: "top-platform", href: "#/platform", attrs: state.tab === "platform" ? { "aria-current": "page" } : {} }, "Platform"),
       dockToggle));
+  if (panel) panel.repaint(); // the panel may have come or gone
 }
 
 // ----------------------------------------------------------------------------- the slim strip
@@ -691,6 +693,12 @@ async function renderHead(fresh = false) {
     },
   });
   clear(els.head).appendChild(headStrip.el);
+}
+
+/** Whether the conversation is on screen: not on a page of no world, not while it is hidden or its sheet is closed. */
+function panelShown() {
+  const on = document.body.classList;
+  return !!state.space && (narrow.matches ? on.contains("sheet-open") : !on.contains("dock-closed"));
 }
 
 function setDock(open) {
@@ -816,9 +824,9 @@ async function start() {
   }
   setThreadLookup(threadInfo);
   mountDockEdge();
-  panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, navMark, follow: followTo, changed, viewCtx: () => ctx() });
-  // a save made with "Review ramifications" ticked starts the review in the changed item's discussion
-  setRamifyStarter((change) => (change && change.item ? ramify(change.item, null, { change: change.id, fields: change.fields }) : "no change"));
+  panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, viewCtx: () => ctx() });
+  // a save made with "Review ramifications" ticked starts the review in the changed item's discussion, unopened
+  setRamifyStarter((change) => (change && change.item ? panel.ramifySaved(change.item, { change: change.id, fields: change.fields }) : "no change"));
   // one key to the composer: "/" outside a field, or Ctrl+/ anywhere
   document.addEventListener("keydown", (e) => {
     if (e.key !== "/" || e.altKey || e.metaKey || overlayOpen() || !state.space) return;

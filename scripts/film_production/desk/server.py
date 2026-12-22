@@ -97,16 +97,18 @@ GET  /api/platform/thread           the platform conversation (pipelines/film-pl
 POST /api/platform/thread/reset     (no body)
 POST /api/platform/thread/learning  {action: platform|drop} -> learnings.py add --by claude; same-origin
 POST /api/claude                    {project, message, thread?, mode?, model?, focus?}: a server-sent event stream of
-                                    session, text, tool, denied, change, done and error events from one `claude -p` turn
-                                    in one thread (`project`, `story`, `script`, `song` or `<kind>:<id>`, see
+                                    session, doing, text, tool, denied, change, done and error events from one
+                                    `claude -p` turn in one thread (`project`, `story`, `script`, `song` or `<kind>:<id>`, see
                                     THREAD_KINDS) and mode (do, ask, review, revise, apply, ramify; decline answers {ok}
                                     as JSON and runs no Claude). The platform thread: {thread: "platform", message} with
                                     no project. Ramify: {project, thread, mode: "ramify", change: <change id>} (the
                                     thread is the change's item) or {..., note: <300 characters>}; the server writes the
                                     director line. A project turn's `change` events {item, label, link, fields} follow
-                                    the ledger; its done event adds {changed, changes, flags, affected}. The server keeps
+                                    the ledger; its done event adds {changed, changes, flags, affected}. A tool event's
+                                    and a doing event's `says` is what Claude is doing in plain words. The server keeps
                                     the session: it resumes the thread's last one after its last reset.
-POST /api/claude/stop               {project} ({thread: "platform"} for the platform conversation)
+POST /api/claude/stop               {project} ({thread: "platform"} for the platform conversation); the turn's stream then
+                                    ends, once the project is free for the next turn
 
 Discussions are kept in projects/<p>/discussions/<kind>__<slug>-<hash8>.jsonl (project.jsonl for the general one):
 JSON lines appended under a per-project lock, never rewritten: the thread line, a director line when a turn starts, a
@@ -326,7 +328,7 @@ MAX_ROUTINES = 200
 TURN_EXTRAS = {"changes": lambda v: isinstance(v, list), "changed": lambda v: isinstance(v, bool),
                "flags": lambda v: isinstance(v, list), "affected": lambda v: v is None or isinstance(v, int),
                "ready": lambda v: isinstance(v, list)}
-TURN_RUNNING = "a conversation turn is running: wait for it to finish, then start this yourself"
+TURN_RUNNING = "Claude is still working in a conversation. Wait until it ends, or press Stop, then do this again."
 # routes that spend, upload or start a run: refused while any Claude turn runs on this desk, so a turn cannot script its
 # own request to one. run/prepare is here too: the paid runner's dry run uploads to the provider (fal's CDN, a WaveSpeed
 # quote). The other prepare routes only read and stay open.
@@ -4641,6 +4643,77 @@ def summary_of(inp) -> str:
     return next((v[:160] for v in inp.values() if isinstance(v, str)), "")
 
 
+# what a turn is doing, in plain words, for the status line of the conversation panel
+THINKING = "Thinking"
+# by command: what one that only reads does, and one that writes (fp.is_read tells them apart); the rest is "Using the ledger"
+FP_THINGS = {"project": "the world's settings", "bible": "the world's notes", "cast": "the cast",
+             "location": "the places", "film": "the films", "lock": "the locks", "scene": "the scenes",
+             "ref": "the reference library", "learn": "the learnings", "flag": "the flags", "report": "the reports",
+             "art": "the versions", "plan": "the plan", "shots": "the shots", "shot": "the shots", "audio": "the sound",
+             "line": "the spoken lines", "job": "the jobs", "take": "the takes", "cost": "the costs"}
+FP_READING = {**{k: f"Reading {v}" for k, v in FP_THINGS.items()},
+              "status": "Reading where the work stands", "next": "Reading where the work stands",
+              "ready": "Checking what each shot still needs", "affected": "Checking what is out of date",
+              "background": "Reading the background", "history": "Reading who changed what",
+              "symptoms": "Reading what can be wrong with a take", "sends": "Checking what a job would send",
+              "verify": "Checking the files the ledger names", "package": "Checking a job's package"}
+FP_WRITING = {**{k: f"Updating {v}" for k, v in FP_THINGS.items()},
+              "note": "Writing a note", "board": "Writing the production board", "handoff": "Writing a handoff note",
+              "package": "Writing a job's package", "adopt": "Filing a version"}
+
+
+@lru_cache(maxsize=1)
+def fp_parser():
+    return fp.build_parser()
+
+
+def fp_words(args: list) -> str:
+    """One ledger command in plain words, read or write as fp itself tells them apart."""
+    if not args or not all(isinstance(a, str) for a in args) or {"-h", "--help"} & set(args):
+        return "Using the ledger"
+    try:
+        a = fp_parser().parse_args(args)
+    except (Exception, SystemExit):  # not a command fp takes: the tool refuses it
+        return "Using the ledger"
+    return (FP_READING if fp.is_read(a) else FP_WRITING).get(a.cmd, "Using the ledger")
+
+
+def file_words(value, home: Path | None) -> str:
+    """A file a turn's tool names: its name inside the turn's own folder, else the documentation (all it may read)."""
+    if not isinstance(value, str) or not value.strip():
+        return "a file"
+    path = PureWindowsPath(value) if os.name == "nt" else Path(value)
+    parts = path.parts
+    if path.is_absolute():
+        if home is None or not path.is_relative_to(home):
+            return "the documentation"
+        parts = path.relative_to(home).parts
+    name = " ".join((parts or ("a file",))[-1].split())[:80]
+    if name == "production.json":
+        return "the ledger"
+    if len(parts) == 3 and parts[0] == "jobs" and name.startswith("prompt"):
+        return f"the prompt of {parts[1][:80]}"
+    return name
+
+
+def doing_words(name, inp, home: Path | None = None) -> str:
+    """One tool call of a turn in plain words. An unknown tool or command is only "using" something."""
+    name, inp = name if isinstance(name, str) else "", inp if isinstance(inp, dict) else {}
+    if name in ("Glob", "Grep"):
+        return "Searching the files"
+    verb = {"Read": "Reading", "Edit": "Editing", "Write": "Writing"}.get(name)
+    if verb:
+        return f"{verb} {file_words(inp.get('file_path'), home)}"
+    args = inp.get("args") if isinstance(inp.get("args"), list) else []
+    if name == f"mcp__{TOOL_SERVER}__fp":
+        return fp_words(args)
+    if name == f"mcp__{TOOL_SERVER}__learnings":
+        return ("Using" if not args else "Reading" if args[0] == "list" else "Updating") + " the learnings"
+    if name == f"mcp__{TOOL_SERVER}__beats_check":
+        return "Checking the beats and the plan"
+    return "Using a tool"
+
+
 def denied_event(d) -> tuple[str | None, dict]:
     if not isinstance(d, dict):
         return None, {}
@@ -4652,9 +4725,18 @@ def denied_event(d) -> tuple[str | None, dict]:
 class Translator:
     """Claude's stream-json lines -> the desk's events."""
 
-    def __init__(self):
+    def __init__(self, home: Path | None = None):
+        self.home = home  # the turn's own folder: a file in it is said by its name
         self.finished = False
         self.seen_denied: set = set()
+        self.open: dict = {}  # the tool calls not answered yet: id -> what each does in plain words
+
+    def tool(self, block: dict) -> dict:
+        says = doing_words(block.get("name"), block.get("input"), self.home)
+        if isinstance(block.get("id"), str):
+            self.open[block["id"]] = says
+        return {"type": "tool", "name": block.get("name") or "tool", "summary": summary_of(block.get("input")),
+                "says": says}
 
     def denial(self, d) -> list[dict]:
         ident, ev = denied_event(d)
@@ -4679,13 +4761,24 @@ class Translator:
                 return self.denial(obj)
         elif kind == "stream_event":
             ev = obj.get("event")
+            block = ev.get("content_block") if isinstance(ev, dict) and ev.get("type") == "content_block_start" else None
+            if isinstance(block, dict) and block.get("type") in ("thinking", "redacted_thinking"):
+                return [{"type": "doing", "says": THINKING}]
+            if isinstance(block, dict) and block.get("type") == "tool_use":  # its input is still being written
+                return [{"type": "doing", "says": doing_words(block.get("name"), None)}]
             delta = ev.get("delta") if isinstance(ev, dict) and ev.get("type") == "content_block_delta" else None
             if isinstance(delta, dict) and delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
                 return [{"type": "text", "delta": delta["text"]}]
         elif kind == "assistant":
             content = (obj.get("message") or {}).get("content") if isinstance(obj.get("message"), dict) else None
-            return [{"type": "tool", "name": b.get("name") or "tool", "summary": summary_of(b.get("input"))}
-                    for b in content or [] if isinstance(b, dict) and b.get("type") == "tool_use"]
+            return [self.tool(b) for b in content or [] if isinstance(b, dict) and b.get("type") == "tool_use"]
+        elif kind == "user":  # a tool answered: what still runs, else Claude reads the answer
+            content = (obj.get("message") or {}).get("content") if isinstance(obj.get("message"), dict) else None
+            done = [b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] \
+                if isinstance(content, list) else []
+            self.open = {ident: says for ident, says in self.open.items() if ident not in done}
+            if done:
+                return [{"type": "doing", "says": next(reversed(self.open.values()), THINKING)}]
         elif kind == "result":
             self.finished = True
             events = []
@@ -5074,7 +5167,7 @@ def make_handler(app: App):
         def _pump(self, run: ClaudeRun, turn: Turn, name: str) -> None:
             """Relay the child's lines as events (each one also recorded on the turn). While it is silent, send a
             comment line every few seconds: the write fails once the browser has gone, which stops the child."""
-            tr = Translator()
+            tr = Translator(app.turn_cwd(name))
             lines: queue.Queue = queue.Queue()
 
             def read() -> None:

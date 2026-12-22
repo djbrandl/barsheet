@@ -146,7 +146,6 @@
 .rev-cl-line { font-size: 12px; overflow-wrap: anywhere; }
 .rev-cl-line.quiet { color: var(--faint); }
 .rev-cl-line.red { color: var(--red); }
-.rev-cl-working { display: flex; align-items: center; gap: 6px; }
 .rev-cl-mode { padding: 1px 6px; border: 1px solid var(--line); border-radius: 3px; font-size: 11px; font-weight: 400; color: var(--muted); }
 /* a turn's tool activity: one closed disclosure; blocked commands neutral unless the turn failed */
 .rev-cl-steps { font-size: 12px; color: var(--muted); }
@@ -188,7 +187,16 @@ a.rev-cl-change-label:hover { text-decoration: underline; }
 .rev-cl-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .rev-cl-chip[aria-pressed="true"] { background: var(--hover); border-color: var(--text); font-weight: 600; }
 .rev-cl-modeline { font-size: 12px; color: var(--muted); }
-.rev-cl-busy { display: flex; align-items: center; gap: 6px; padding: 8px 14px 0; font-size: 12px; color: var(--muted); min-width: 0; }
+/* what Claude is doing: one line per running turn, under the messages */
+.rev-cl-statuses { display: flex; flex-direction: column; gap: 6px; padding: 8px 14px; border-top: 1px solid var(--line-soft); }
+.rev-cl-status { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
+.rev-cl-status .spinner, .rev-cl-status .btn { flex: none; }
+.rev-cl-status-words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rev-cl-status-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* the message held until the turn ends */
+.rev-cl-next { display: flex; flex-direction: column; gap: 4px; margin: 8px 14px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--raised); font-size: 13px; }
+.rev-cl-next-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); }
+.rev-cl-next-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6em; overflow-y: auto; }
 .rev-cl-threads { display: flex; flex-direction: column; gap: 4px; }
 .rev-cl-thread { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; padding: 8px 10px; text-align: left; border: 1px solid var(--line-soft); border-radius: var(--radius-s); background: transparent; color: var(--text); cursor: pointer; font: inherit; }
 .rev-cl-thread:hover { background: var(--hover); }

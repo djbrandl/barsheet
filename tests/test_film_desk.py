@@ -48,6 +48,24 @@ FAKE_CLAUDE = textwrap.dedent('''
             with open(os.environ["FAKE_HEARTBEAT"], "a") as fh:
                 fh.write("x")
             time.sleep(0.1)
+    if msg.startswith("slowly"):    # a turn with the real tool's stream shapes, a pause after each: FAKE_STEP_S seconds
+        def step(o):
+            out(o)
+            time.sleep(float(os.environ.get("FAKE_STEP_S", "0")))
+        block = lambda b: {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": b}}
+        use = lambda i, n, inp: {"type": "tool_use", "id": i, "name": n, "input": inp}
+        reply = lambda i: {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i}]}}
+        step(block({"type": "thinking", "thinking": ""}))
+        step({"type": "assistant", "message": {"content": [
+            use("s1", "Read", {"file_path": os.path.join(os.getcwd(), "story", "f01", "script_v001.md")}),
+            use("s2", "mcp__desk__fp", {"args": ["shot", os.path.basename(os.getcwd()), "s01", "set", "sh010"]})]}})
+        step(reply("s1"))
+        step(reply("s2"))
+        step(block(use("s3", "Write", {})))
+        step({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {
+            "type": "text_delta", "text": "The slow answer." + ("\\nPROPOSED CHANGE\\n- a door" if "offer" in msg else "")}}})
+        out({"type": "result", "subtype": "success", "is_error": "fail" in msg, "duration_ms": 1})
+        sys.exit(0)
     if msg.startswith("grand"):
         import subprocess
         subprocess.Popen([sys.executable, "-c", "import os, time\\nwhile True:\\n"
@@ -776,7 +794,7 @@ def test_claude_streams_session_text_tool_denied_and_done(claude_desk):
     assert info["stdin"] == "héllo there"
     assert events[3]["name"] == "Bash" and events[3]["summary"].startswith("python fp.py status ")
     assert len(events[3]["summary"]) == 160
-    assert events[4] == {"type": "tool", "name": "Read", "summary": "projects/a/b.md"}
+    assert events[4] == {"type": "tool", "name": "Read", "summary": "projects/a/b.md", "says": "Reading b.md"}
     assert events[5] == {"type": "denied", "name": "Bash", "summary": "python runner.py --go"}      # t1 sent once
     assert events[6] == {"type": "denied", "name": "PowerShell", "summary": "x --go"}
     assert events[7] == {"type": "done", "ok": True, "duration_ms": 1234, "changed": False, "changes": [],
@@ -796,6 +814,127 @@ def test_claude_streams_session_text_tool_denied_and_done(claude_desk):
     status, events = d.sse({"project": "alpha", "message": "again", "session": session})
     argv = json.loads(events[2]["delta"])["argv"]
     assert argv[argv.index("--resume") + 1] == "11111111-2222-3333-4444-555555555555"   # the thread's own session
+
+
+def test_a_turn_says_what_it_is_doing_in_plain_words(claude_desk):
+    status, events = claude_desk.sse({"project": "alpha", "message": "slowly"})
+    assert status == 200
+    assert [e.get("says") or e["type"] for e in events] == [
+        "session", "Thinking", "Reading script_v001.md", "Updating the shots",
+        "Updating the shots",                                         # the file is read, the ledger call still runs
+        "Thinking", "Writing a file", "text", "done"]
+
+
+def test_every_tool_call_has_plain_words_and_no_path_or_command(tmp_path):
+    home = tmp_path / "alpha"
+    fp_tool, says = f"mcp__{server.TOOL_SERVER}__fp", server.doing_words
+    assert says("Read", {"file_path": str(home / "production.json")}, home) == "Reading the ledger"
+    assert says("Edit", {"file_path": str(home / "jobs" / "j1" / "prompt_v2.txt")}, home) == "Editing the prompt of j1"
+    assert says("Read", {"file_path": str(tmp_path / "docs" / "rules.md")}, home) == "Reading the documentation"
+    assert says("Grep", {"pattern": "secret words"}, home) == "Searching the files"
+    for name, inp in ((None, None), ([], []), ("Read", {"file_path": 5}), ("Read", {"file_path": ""}), (fp_tool, {"args": [5]}),
+                      (fp_tool, {"args": "status"}), (fp_tool, {}), ("Else", {"x": "y"}), (fp_tool, {"args": ["status", "-h"]}),
+                      (fp_tool, {"args": ["review", "alpha", "s01", "beats", "v1", "approve"]}), (fp_tool, {"args": ["cast"]})):
+        assert says(name, inp, home) in ("Using a tool", "Using the ledger", "Reading a file"), (name, inp)
+
+
+def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, monkeypatch, capsys):
+    """Every worded command, run: its words say reading or checking exactly when the project folder stays as it was."""
+    p = build_alpha(tmp_path)
+    monkeypatch.chdir(p)                                              # as a turn's tool runs it
+    touch(p / "shots.md", "| # | time | size / angle / move | where | who | what | cut-out |\n|---|---|---|---|---|---|---|\n"
+                          "| 90 | 0-3 s | medium / eye level / push in | hall | Zed | Zed waits | cut |\n")
+    touch(p / "track.wav", b"RIFF" + bytes(40))
+    touch(p / "report.md", "facts\n")
+    lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "scene", "ref", "learn", "flag", "report")]
+    lists += [["audio", "s01", "list"], ["line", "s01", "list"]]
+    reads = [["status"], ["next"], ["ready"], ["affected"], ["background"], ["history"], ["symptoms"], ["sends", "j_a"],
+             ["verify"], ["package", "j_a"], *lists]
+    writes = [["project", "set", "--title", "New"], ["bible", "set", "style", "dry"], ["cast", "add", "list", "--colour", "red"],
+              ["location", "add", "Yard", "--plate", "refs/hall.png"], ["film", "add", "--title", "Two"],
+              ["lock", "add", "--kind", "lens", "--title", "lens", "--text", "35mm"], ["scene", "add", "s02", "--name", "Two", "--film", "f02"],
+              ["ref", "want", "--kind", "image", "--about", "a hall", "--route", "nano-banana-3", "--prompt", "a hall"],
+              ["learn", "add", "--text", "doors open inward"], ["flag", "add", "--item", "scene:s01", "--text", "two doors"],
+              ["report", "add", "--item", "take:j_a/1", "--by", "gemini", "--file", "report.md", "--of", "beats.md"],
+              ["art", "s01", "beats", "add", "beats.md"], ["plan", "s01", "add", "beats.md"], ["shots", "s01", "import", "shots.md"],
+              ["shot", "s01", "add", "sh020", "--range", "0", "2"], ["note", "s01", "--text", "slower"],
+              ["audio", "s01", "add", "track.wav", "--kind", "sfx", "--at", "0"],
+              ["line", "s01", "add", "--who", "Bronson", "--text", "Shut it."],
+              ["job", "s01", "add", "j_n", "--shots", "sh020", "--duration", "5"], ["take", "j_a", "1", "price", "--usd", "2"],
+              ["cost", "add", "--what", "track", "--usd", "1"], ["adopt", "s01", "beats", "beats.md"],
+              ["board"], ["handoff"], ["package", "j_a", "--write"]]
+    sub = next(a for a in fp.build_parser()._actions if isinstance(a.choices, dict))
+    worded = {c for c in sub.choices if c in server.FP_READING or c in server.FP_WRITING}
+    assert worded == {c[0] for c in reads + writes} and set(sub.choices) - worded == {"init", "review", "gate", "revert"}
+
+    def tree() -> dict:
+        return {f.relative_to(p).as_posix(): f.read_bytes() for f in p.rglob("*") if f.is_file() and f.suffix != ".lock"}
+
+    for cmd in reads + writes:
+        argv = cmd if cmd[0] == "symptoms" else [cmd[0], str(p), *cmd[1:]]
+        before = tree()
+        code = fp.main(argv)
+        said = capsys.readouterr()
+        assert code in (0, None), (cmd, said.err)
+        words = server.doing_words(f"mcp__{server.TOOL_SERVER}__fp", {"args": argv})
+        assert words != "Using the ledger", cmd
+        assert (tree() == before) == words.startswith(("Reading ", "Checking ")) == (cmd in reads), (cmd, words)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's own code; it is not on this machine")
+def test_the_next_message_goes_when_the_turn_ends_and_waits_when_something_waits_on_the_director():
+    js = REPO / "scripts/film_production/desk/static/js/nextmessage.js"
+    code = """
+      const src = await (await import('node:fs')).promises.readFile(PATH, 'utf-8');
+      const { nextMessages, WHY } = await import('data:text/javascript,' + encodeURIComponent(src));
+      const out = {};
+      async function run(name, steps, thread = {}, message = {}) {
+        const w = { thread, running: true, sent: [], fails: false };
+        const n = nextMessages({
+          read: async () => { if (w.fails) throw new Error('away'); if (w.during) w.during(n); return w.thread; },
+          free: () => !w.running, send: (m) => w.sent.push(m.text), changed: () => {} });
+        n.hold('a', { text: 'one', ...message });
+        w.second = n.hold('a', { text: 'two' });
+        w.running = false;
+        await steps(n, w);
+        const left = n.of('a');
+        out[name] = [w.sent, left && left.text, left && left.why, w.second];
+      }
+      const end = (n) => n.next('a');
+      await run('finished', end);
+      await run('another world ended', (n) => n.next('b'));
+      await run('stopped', async (n) => { n.halt('a', 'stopped'); await end(n); });
+      await run('error', async (n) => { n.halt('a', 'error'); await end(n); });
+      await run('proposal', end, { proposal: true });
+      await run('proposal answered', async (n, w) => { await end(n); w.thread = {}; await end(n); }, { proposal: true });
+      await run('learning', end, { learning: { text: 'x' } });
+      await run('written over a proposal', end, { proposal: true }, { overOffer: true });
+      await run('unread', async (n, w) => { w.fails = true; await end(n); });
+      await run('another turn began', async (n, w) => { w.during = () => { w.running = true; }; await end(n); });
+      await run('taken back', async (n, w) => { w.during = () => n.take('a'); await end(n); });
+      await run('refused', async (n) => { const m = n.take('a'); n.hold('a', { text: m.text }, 'refused'); await end(n); });
+      await run('on its way again', async (n, w) => {
+        await end(n);
+        w.thread = {};
+        w.during = () => { out['why while it is read'] = n.of('a').why; };   // null: what is typed now waits behind it
+        await end(n);
+      }, { proposal: true });
+      out.words = Object.keys(WHY).sort();
+      console.log(JSON.stringify(out));
+    """.replace("PATH", json.dumps(str(js)))
+    got = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == {
+        "finished": [["one"], None, None, False],                     # one is held: a second is refused
+        "another world ended": [[], "one", None, False],
+        "stopped": [[], "one", "stopped", False], "error": [[], "one", "error", False],
+        "proposal": [[], "one", "proposal", False], "proposal answered": [["one"], None, None, False],
+        "learning": [[], "one", "learning", False], "written over a proposal": [["one"], None, None, False],
+        "unread": [[], "one", "unread", False], "another turn began": [[], "one", None, False],
+        "refused": [[], "one", "refused", False],
+        "on its way again": [["one"], None, None, False], "why while it is read": None,
+        "taken back": [[], None, None, False],
+        "words": ["error", "learning", "proposal", "refused", "stopped", "unread"]}
 
 
 def test_claude_leaves_out_resume_and_model_when_not_given_and_checks_the_request(claude_desk):
@@ -839,6 +978,7 @@ def test_a_second_claude_call_while_one_runs_is_409_and_stop_kills_it(claude_des
     assert not t.is_alive()
     status, events = result["out"]
     assert status == 200 and events[-1]["type"] == "error" and events[-1]["message"] == "Stopped."
+    assert "alpha" not in d.app.runs                                  # the stream ends once the project is free
     time.sleep(0.5)
     size = beat.stat().st_size
     time.sleep(0.6)

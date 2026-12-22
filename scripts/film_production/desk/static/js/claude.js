@@ -4,12 +4,16 @@
 // opened and after each turn, and keeps nothing in storage but the model choice. A turn that is still running for
 // another thread or project keeps writing into its own transcript. Claude's text is turned into DOM nodes by a small
 // safe renderer: nothing from the stream or the stored turns is ever parsed as HTML.
+// While a turn runs, one line says what Claude is doing, for how long, with Stop; a message written meanwhile is held
+// as the next one (nextmessage.js).
 
 import { api } from "./api.js";
 import { h, clear, button, spinner, errorText, fmt, modal, toast } from "./ui.js";
 import { itemLabel, ramifyToggle } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
+import { stepHref } from "./nav.js";
+import { nextMessages, WHY } from "./nextmessage.js";
 
 const MODEL_KEY = "film-desk.model";
 const FOLLOW_KEY = "film-desk.follow";
@@ -30,6 +34,7 @@ const STICK_PX = 40;
 const MISSING = "Claude Code was not found on this PC.";
 const BUSY_OTHER = "A turn is still running in another conversation of this project.";
 const REREAD_MS = 1500;
+const STOP_MS = 5000; // a stopped turn's stream that has not ended by then is closed from here
 // [mode, chip, what it does]; the order of the chips
 const MODES = [
   ["ask", "Ask", "Answers. Changes nothing."],
@@ -170,6 +175,11 @@ export function richText(container, text) {
 // ----------------------------------------------------------------------------- turns as nodes
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const lineNode = (cls, text) => h("div", { class: `rev-cl-line ${cls}` }, text);
+/** Milliseconds as "0:07", "12:40". */
+const clock = (ms) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 
 function directorNode(text, mode) {
   return h("div", { class: "rev-cl-msg user" },
@@ -296,35 +306,41 @@ export function mountPanel(el, shell) {
     moreSummary.focus();
   });
   document.addEventListener("mousedown", (e) => { if (more.open && !more.contains(e.target)) closeMore(); });
-  // Send, or Stop while any turn of this project runs (shown from any of its threads; it stops that turn)
-  const sendBtn = button("Send", {
-    kind: "primary",
-    onClick: () => {
-      const r = runningT(project);
-      if (r) stop(r);
-      else send();
-    },
-  });
+  // Send, or Send next while a turn of this project runs: the message is held until that turn ends
+  const sendBtn = button("Send", { kind: "primary", onClick: () => send() });
 
   box.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      if (!runningT(project)) send();
+      send();
     }
   });
 
-  const busyName = h("span", { class: "truncate" });
-  const busyJump = button("Go to it", {
-    kind: "small ghost",
-    onClick: () => {
-      const r = runningT(project);
-      if (!r || r === cur()) return;
-      leave();
-      show(r.key, r.label);
-      focusBox();
-    },
-  });
-  const busyLine = h("div", { class: "rev-cl-busy", hidden: true, attrs: { role: "status" } }, busyName, busyJump);
+  // one line per running turn: the open project's first, then any other world's
+  const unsentWords = h("span", { class: "rev-cl-status-words", attrs: { role: "status" } });
+  const unsentLine = h("div", { class: "rev-cl-status", hidden: true }, unsentWords, button("Go to it", { kind: "small ghost", onClick: () => { const m = unsentElsewhere(); if (m) goTo(m.t); } }));
+  const statusHost = h("div", { class: "rev-cl-statuses", hidden: true }, unsentLine);
+  let ticking = 0;
+  // the same in the top bar while the panel is not on screen; nothing there otherwise
+  let awayTurn = null;
+  let awayTo = null;
+  const awayGo = button("", { kind: "ghost small top-turn-go", onClick: () => { if (awayTo) goTo(awayTo); } });
+  const awayStop = button("Stop", { kind: "small", onClick: () => stop(awayTurn) });
+  const away = h("span", { class: "top-turn", hidden: true }, awayGo, awayStop);
+
+  // the held next message of the open project, shown from any of its threads
+  const nextHead = h("div", { class: "rev-cl-next-head small" });
+  const nextText = h("div", { class: "rev-cl-next-text" });
+  const nextWhy = h("div", { class: "small muted", attrs: { role: "status" } });
+  const nextSend = button("Send now", { kind: "small", onClick: () => sendHeld() });
+  const nextBar = h("div", { class: "rev-cl-next", hidden: true, attrs: { role: "group", "aria-label": "Next message" } },
+    nextHead,
+    nextText,
+    nextWhy,
+    h("div", { class: "row wrap" },
+      nextSend,
+      button("Edit", { kind: "small", title: "Back into the box", onClick: () => editHeld() }),
+      button("Remove", { kind: "small ghost", onClick: () => { next.take(project); focusBox(); } })));
 
   const applyBtn = button("Apply this change", { kind: "small primary", onClick: () => applyProposal() });
   const declineBtn = button("Do not apply", { kind: "small", onClick: () => declineProposal() });
@@ -362,6 +378,7 @@ export function mountPanel(el, shell) {
       more),
     h("div", { class: "rev-cl-missing banner amber", hidden: claudeFound() }, "Claude Code was not found on this PC, so this panel cannot answer."),
     slot,
+    statusHost,
     proposalBar,
     learnBar,
     quick,
@@ -371,7 +388,7 @@ export function mountPanel(el, shell) {
         h("span", { class: "spacer" }),
         h("span", { class: "rev-cl-opts" }, followLabel, ramify.el)),
       modeLine),
-    busyLine,
+    nextBar,
     h("div", { class: "rev-cl-input" }, box, sendBtn));
   el.appendChild(root);
 
@@ -384,6 +401,13 @@ export function mountPanel(el, shell) {
     learning: (t, action) => (isPlat(t.project) ? api.platformLearning(action) : api.threadLearning(t.project, t.key, action)),
   };
 
+  const next = nextMessages({
+    read: (m) => io.read(m.t),
+    free: (m) => !destroyed && claudeFound() && !m.t.busy && !projectRunning(m.t.project),
+    send: (m) => runTurn(m.t, m.text, m.mode, {}, { ...m, auto: true }),
+    changed: () => { if (!destroyed) updateControls(); },
+  });
+
   // ---- transcripts
   function makeTranscript(p, key, label) {
     const general = key === generalKey(p);
@@ -395,6 +419,7 @@ export function mountPanel(el, shell) {
       msgs: h("div", { class: "rev-cl-msgs", attrs: { "aria-live": "polite" } }),
       hint: h("p", { class: "rev-cl-hint" }, isPlat(p) ? HINT_PLATFORM : HINT_PROJECT),
       running: false,
+      status: null, // the running turn's line: {el, says, ...}
       ctrl: null,
       stopping: false,
       busy: false, // a reset, a decline or a learning answer is out
@@ -427,6 +452,8 @@ export function mountPanel(el, shell) {
   /** The transcript whose turn is running in project `p` (one at a time per project), or null. */
   const runningT = (p) => (p ? [...transcripts.values()].find((t) => t.project === p && t.running) || null : null);
   const projectRunning = (p) => !!runningT(p);
+  /** The turn has ended and the held message is about to go: nothing typed now goes before it. */
+  const goingNext = (p) => { const m = next.of(p); return !!m && !m.why && !projectRunning(p); };
 
   function follow(t) {
     if (t.stick) t.msgs.scrollTop = t.msgs.scrollHeight;
@@ -444,15 +471,123 @@ export function mountPanel(el, shell) {
     box.setSelectionRange(box.value.length, box.value.length);
   }
 
+  /** After an answer came back: the bar went away under his button, so the box takes the focus, unless he moved on. */
+  function focusBack() {
+    const a = document.activeElement;
+    if (!a || a === document.body || (root.contains(a) && a.tagName === "BUTTON")) focusBox();
+  }
+
+  // ---- what Claude is doing
+  /** The line of `t`'s running turn. */
+  function statusLine(t) {
+    const words = h("span", { attrs: { role: "status" } });
+    const time = h("span", { class: "rev-cl-status-time", title: "How long this turn has run", attrs: { "aria-hidden": "true" } });
+    const go = button("Go to it", { kind: "small ghost", onClick: () => goTo(t) });
+    const stopBtn = button("Stop", { kind: "small", onClick: () => stop(t) });
+    const mark = spinner();
+    mark.removeAttribute("role"); // the words beside it are the status
+    mark.setAttribute("aria-hidden", "true");
+    return { el: h("div", { class: "rev-cl-status" }, mark, h("div", { class: "rev-cl-status-words" }, words, " ", time), go, stopBtn), words, time, go, stopBtn, says: "Starting", since: Date.now() };
+  }
+
+  function worldTitle(p) {
+    const all = shell.viewCtx ? shell.viewCtx().projects : null;
+    const w = ((all && all.projects) || []).find((x) => x.name === p);
+    return (w && w.title) || p;
+  }
+
+  /** A conversation in words; a world's general one is stored under the world's name. */
+  const threadName = (t) => (t.key === GENERAL ? GENERAL_LABEL : t.label);
+
+  /** Where `t`'s turn runs, seen from the shown conversation; "" when it is this one. */
+  function whereabouts(t) {
+    if (t === cur()) return "";
+    if (isPlat(t.project)) return PLATFORM_LABEL;
+    if (t.project === project) return threadName(t);
+    return t.key === GENERAL ? worldTitle(t.project) : `${worldTitle(t.project)}, ${t.label}`;
+  }
+
+  /** Open `t`'s conversation, in its world, with the panel on screen. */
+  function goTo(t) {
+    if (t.project !== project) {
+      openKey.set(t.project, t.key);
+      shell.viewCtx().navigate(isPlat(t.project) ? "#/platform" : stepHref(t.project));
+    } else if (t !== cur()) {
+      leave();
+      show(t.key, t.label);
+    }
+    if (!shell.panelShown()) shell.setDock(true);
+    focusBox();
+  }
+
+  /** A held message of another world that did not go: the open world's own is above the box. */
+  const unsentElsewhere = () => next.all().find((m) => m.why && m.t.project !== project) || null;
+
+  function paintAway(running) {
+    const t = running[0] || null;
+    const m = t ? null : next.all().find((x) => x.why);
+    awayTurn = t;
+    awayTo = t || (m ? m.t : null);
+    away.hidden = !awayTo || shell.panelShown();
+    if (away.hidden) return;
+    const at = whereabouts(awayTo);
+    const more = running.length > 1 ? ` (and ${running.length - 1} more)` : "";
+    const text = t ? `Claude${at ? ` in ${at}` : ""}: ${t.stopping ? "Stopping" : t.status.says}${more}` : `Next message not sent${at ? ` in ${at}` : ""}`;
+    if (awayGo.textContent !== text) awayGo.textContent = text;
+    awayGo.title = t ? `${text}. Open its conversation` : `${WHY[m.why]} Open its conversation`;
+    awayStop.hidden = !t;
+    away.classList.toggle("running", !!t);
+    awayStop.disabled = !!t && t.stopping;
+  }
+
+  function paintStatus() {
+    const here = cur();
+    const running = [...transcripts.values()].filter((t) => t.running).sort((a, b) => (b.project === project) - (a.project === project));
+    running.forEach((t, i) => {
+      const s = t.status;
+      if (statusHost.children[i] !== s.el) statusHost.insertBefore(s.el, statusHost.children[i] || null);
+      const where = whereabouts(t);
+      const text = `${where ? `${where}: ` : ""}${t.stopping ? "Stopping" : s.says}`;
+      if (s.words.textContent !== text) s.words.textContent = text;
+      s.time.textContent = clock(Date.now() - s.since);
+      s.go.hidden = t === here;
+      s.stopBtn.disabled = t.stopping;
+    });
+    const unsent = unsentElsewhere();
+    unsentLine.hidden = !unsent;
+    const words = unsent ? `${whereabouts(unsent.t)}: the next message was not sent` : "";
+    if (unsentWords.textContent !== words) unsentWords.textContent = words;
+    statusHost.hidden = !running.length && !unsent;
+    paintAway(running);
+    if (running.length && !ticking) ticking = setInterval(paintStatus, 1000);
+    if (!running.length && ticking) {
+      clearInterval(ticking);
+      ticking = 0;
+    }
+  }
+
+  function paintNext(t) {
+    const m = next.of(t.project);
+    nextBar.hidden = !m;
+    if (!m) return;
+    clear(nextHead).append("Next message", h("span", { class: "rev-cl-mode" }, MODE_TAG[m.mode]), m.t === t ? "" : `in ${threadName(m.t)}`);
+    nextText.textContent = m.text;
+    const why = m.why ? WHY[m.why] : "Sent when the turn ends.";
+    if (nextWhy.textContent !== why) nextWhy.textContent = why;
+    nextSend.hidden = projectRunning(t.project);
+    nextSend.disabled = m.t.busy || !claudeFound();
+  }
+
   function updateControls() {
     const t = cur();
     const found = claudeFound();
+    paintStatus();
     root.hidden = !t;
     if (!t) return;
+    paintNext(t);
     const plat = isPlat(t.project);
     const general = t.key === generalKey(t.project);
     const busyHere = projectRunning(t.project);
-    const otherRunning = busyHere && !t.running;
     // the project's own conversation is named by the project's title; its id stays in the title attribute
     const v = shell.viewCtx ? shell.viewCtx() : null;
     const title = general && !plat && v && v.project === t.project && v.data && v.data.title ? v.data.title : null;
@@ -461,18 +596,18 @@ export function mountPanel(el, shell) {
     threadsBtn.hidden = plat;
     noteBtn.hidden = plat;
     routinesBtn.hidden = plat;
-    routinesBtn.disabled = !found || busyHere;
+    const going = goingNext(t.project);
+    routinesBtn.disabled = !found || busyHere || going;
     ramify.el.hidden = plat;
     followLabel.hidden = plat;
     box.disabled = !found;
     box.title = found ? "" : MISSING;
     box.placeholder = `${plat ? "Ask the platform specialist" : general ? "Ask Claude about this world" : `Ask Claude about ${t.label}`}  ( / to write here)`;
     const r = runningT(t.project);
-    sendBtn.textContent = r ? "Stop" : "Send";
-    sendBtn.disabled = !found || !!(r && r.stopping);
-    sendBtn.title = !found ? MISSING : otherRunning ? `Stops the turn running in ${r.label}` : "";
-    busyLine.hidden = !otherRunning;
-    busyName.textContent = otherRunning ? `Claude is answering in ${r.label}.` : "";
+    const full = going || (!!r && !!next.of(t.project));
+    sendBtn.textContent = r || going ? "Send next" : "Send";
+    sendBtn.disabled = !found || full || !!(r && r.stopping);
+    sendBtn.title = !found ? MISSING : full ? "One next message is held already: edit it, or remove it." : r ? "Held until the running turn ends, then sent" : "";
     newBtn.disabled = !found || busyHere || t.busy;
     newBtn.title = !found ? MISSING : t.running ? "Claude is answering in this conversation." : busyHere ? BUSY_OTHER : "The next message starts a fresh session. Earlier turns stay in the world's file.";
     quick.hidden = !general || plat;
@@ -492,6 +627,7 @@ export function mountPanel(el, shell) {
       b.hidden = plat && b.dataset.action === "keep"; // the platform thread has no project to keep it in
       b.disabled = t.busy || t.running;
     }
+    follow(t); // a line or a bar that came or went resized the list: a reader at its foot stays there
   }
 
   function setMode(id) {
@@ -651,12 +787,64 @@ export function mountPanel(el, shell) {
   // ---- one turn
   async function send(textOverride) {
     const t = cur();
-    if (!t || t.running || t.busy || !claudeFound() || projectRunning(t.project)) return;
-    const message = (textOverride !== undefined ? textOverride : box.value).trim();
+    if (!t || t.busy || !claudeFound()) return;
+    const typed = textOverride === undefined;
+    const message = (typed ? box.value : textOverride).trim();
     if (!message) return;
-    if (textOverride === undefined) box.value = "";
+    const r = runningT(t.project);
+    if (goingNext(t.project)) return; // it stays in the box: the held one goes first
+    // while a turn runs, what he typed is held; a full hold or a turn on its way out leaves it in the box
+    if (r && (!typed || r.stopping || !next.hold(t.project, { t, text: message, typed, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t) }))) return;
+    if (typed) box.value = "";
     t.draft = "";
-    await runTurn(t, message, t.mode);
+    if (!r) await runTurn(t, message, t.mode, {}, { typed, ...asked(t) });
+  }
+
+  /** How a message of `t` is asked, as chosen now: the mode, the model and the page he looks at. */
+  const asked = (t) => ({ mode: t.mode, model: modelSel.value, focus: t.project === project && !isPlat(t.project) ? focus : null });
+
+  /** Send the held message now: his press, whatever it was waiting for. */
+  function sendHeld() {
+    const m = next.of(project);
+    if (!m || m.t.busy || projectRunning(project) || !claudeFound()) return;
+    next.take(project);
+    focusBox(); // the bar goes away under the button
+    runTurn(m.t, m.text, m.mode, {}, m);
+  }
+
+  /** The held message back into the box of its own conversation. */
+  function editHeld() {
+    const m = next.take(project);
+    if (!m) return;
+    if (m.t !== cur()) {
+      leave();
+      show(m.t.key, m.t.label);
+    }
+    m.t.mode = m.mode;
+    updateControls();
+    putText(m.text);
+  }
+
+  /**
+   * A typed message whose turn never started goes back into its box with its mode. When he is writing something else
+   * there, that is left as it is and the message is held, for his press.
+   */
+  function giveBack(t, text, mode, { model, focus: page }) {
+    const here = t === cur();
+    const old = here ? box.value : t.draft;
+    if (old.trim()) {
+      if (next.hold(t.project, { t, text, typed: true, mode, model, focus: page }, "refused")) return;
+      const at = [box.selectionStart, box.selectionEnd];
+      if (here) {
+        box.value = `${old}\n${text}`; // another is held already: after his words, the cursor where it was
+        box.setSelectionRange(...at);
+      } else t.draft = `${old}\n${text}`;
+      return;
+    }
+    if (here) box.value = text;
+    else t.draft = text;
+    t.mode = mode;
+    updateControls();
   }
 
   /** A change as a card: the item (its link), each field before (struck) and after, Discuss, Review ramifications. */
@@ -783,9 +971,10 @@ export function mountPanel(el, shell) {
 
   /**
    * One turn. `extra`: for mode "ramify", {change} or {note} (the server writes the director line; `message` is only
-   * what this page shows until the reread).
+   * what this page shows until the reread). `how`: {model, focus, typed, auto} as they were when it was asked; typed: he wrote
+   * the message in the box; auto: the desk sends it by itself, so nothing he reads or writes may move.
    */
-  async function runTurn(t, message, mode, extra = {}) {
+  async function runTurn(t, message, mode, extra = {}, how = asked(t)) {
     t.notice = null;
     t.loadSeq++; // a read still out would draw over this turn: drop it
     t.proposal = false; // any director turn closes a waiting proposal
@@ -794,17 +983,23 @@ export function mountPanel(el, shell) {
       t.readNote.remove();
       t.readNote = null;
     }
-    t.stick = true;
+    if (!how.auto) t.stick = true;
     addToList(t, directorNode(message, mode));
 
-    const working = h("div", { class: "rev-cl-working muted small" }, spinner(), " working");
     const steps = stepsFold();
-    const msgEl = h("div", { class: "rev-cl-msg claude" }, h("div", { class: "rev-cl-who" }, "Claude"), working);
+    const msgEl = h("div", { class: "rev-cl-msg claude" }, h("div", { class: "rev-cl-who" }, "Claude"));
     addToList(t, msgEl);
     const add = (node) => {
-      msgEl.insertBefore(node, working);
+      msgEl.appendChild(node);
       follow(t);
     };
+    const doing = (says) => {
+      if (typeof says !== "string" || !says || t.status.says === says) return;
+      t.status.says = says;
+      paintStatus();
+    };
+    let begun = false; // the server took the message
+    let refused = false;
     const line = (cls, text) => add(lineNode(cls, text));
     let run = null; // the current text run: {text, el}
     // what the turn changed: kept after the stored turns once the turn is read back
@@ -821,18 +1016,27 @@ export function mountPanel(el, shell) {
       : mode === "ramify"
         ? { project: t.project, thread: t.key, mode, ...extra }
         : { project: t.project, thread: t.key, mode, message };
-    if (modelSel.value !== "") body.model = modelSel.value;
-    if (focus && t.project === project && !isPlat(t.project)) body.focus = focus;
+    if (how.model) body.model = how.model;
+    if (how.focus) body.focus = how.focus;
 
     t.running = true;
+    t.status = statusLine(t);
     t.stopping = false;
     t.ctrl = new AbortController();
     updateControls();
 
     const onEvent = (ev) => {
+      begun = true;
       switch (ev.type) {
+        case "session":
+          doing("Thinking"); // the server keeps the session itself
+          break;
+        case "doing":
+          doing(ev.says);
+          break;
         case "text":
           if (typeof ev.delta !== "string" || !ev.delta) break;
+          doing("Writing the answer");
           if (!run) {
             run = { text: "", el: h("div", { class: "rev-cl-run" }), state: { blocks: [] } };
             add(run.el);
@@ -845,8 +1049,10 @@ export function mountPanel(el, shell) {
         case "denied":
           // tool activity folds into the turn's one disclosure (a tool line is sent when it starts, so not "ran")
           run = null;
+          doing(ev.says);
           if (!steps.el.parentNode) add(steps.el);
           steps.add(ev.type, ev.summary || ev.name || "");
+          follow(t); // the fold shows itself with its first step
           break;
         case "change": {
           if (!ev.item) break;
@@ -869,6 +1075,10 @@ export function mountPanel(el, shell) {
         }
         case "error":
           run = null;
+          if (t.stopping) {
+            line("quiet", "stopped");
+            break;
+          }
           t.notice = typeof ev.message === "string" && ev.message ? ev.message : "Claude could not answer.";
           steps.fail();
           line("red", t.notice);
@@ -882,7 +1092,7 @@ export function mountPanel(el, shell) {
           }
           break;
         default:
-          break; // "session": the server keeps it
+          break;
       }
     };
 
@@ -895,20 +1105,26 @@ export function mountPanel(el, shell) {
         steps.fail();
         t.notice = errorText(e);
         line("red", t.notice);
+        refused = !begun && !!how.typed;
       }
     } finally {
-      working.remove();
+      const halted = t.stopping ? "stopped" : !doneEv || doneEv.ok === false ? "error" : null;
       t.running = false;
       t.ctrl = null;
+      t.status.el.remove();
+      t.status = null;
       if (doneEv && !isPlat(t.project)) {
         doneSummary(t, doneEv, changesBox, mode);
         if (changesBox.firstChild && !changesBox.parentNode) addToList(t, changesBox);
       }
       if (!changesBox.firstChild) t.extras = t.extras.filter((x) => x !== extraRec);
       follow(t);
+      let drawn = null;
       if (!destroyed) {
+        if (halted) next.halt(t.project, halted);
+        if (refused) giveBack(t, message, mode, how);
         updateControls();
-        reread(t);
+        drawn = reread(t);
       }
       try {
         Promise.resolve(shell.onTurnDone()).catch(() => {});
@@ -917,39 +1133,57 @@ export function mountPanel(el, shell) {
       }
       // the panel's "Review ramifications" wish: a turn that changed the model is reviewed in the same thread
       const changes = doneEv && Array.isArray(doneEv.changes) ? doneEv.changes : [];
-      if (!destroyed && doneEv && doneEv.changed && changes.length && ["revise", "apply", "do"].includes(mode) && !isPlat(t.project) && ramify.checked()) {
+      if (!destroyed && !halted && doneEv.changed && changes.length && ["revise", "apply", "do"].includes(mode) && !isPlat(t.project) && ramify.checked()) {
         const note = changeNote(changes.length === 1 ? changes[0].label : `${changes.length} changes`, changes.flatMap((c) => (Array.isArray(c.fields) ? c.fields : [])));
-        setTimeout(() => startRamify(t.key, t.label, { note }), 0);
-      }
+        // the review belongs to this turn, so the next message goes after it
+        setTimeout(() => {
+          if (reviewIn(t, { note }) !== "started") next.next(t.project);
+        }, 0);
+      } else if (drawn && !halted) drawn.then(() => next.next(t.project));
     }
   }
 
-  /**
-   * A ramifications review in `item`'s discussion: {change: id, fields} (a save's change) or {note}. Opens that
-   * thread without taking focus. Resolves "started", or a sentence saying why it did not start.
-   */
-  function startRamify(item, label, { change, fields, note } = {}) {
+  /** The review he pressed for: opens the item's discussion, then runs there. -> "started", or why it did not start. */
+  function startRamify(item, label, what = {}) {
     if (destroyed || !project || isPlat(project)) return "There is no project open.";
-    if (!claudeFound()) return MISSING;
-    const r = runningT(project);
-    if (r) return `Claude is answering in ${r.label}; the review was not started.`;
+    const no = noReview(project);
+    if (no) return no;
     if (shell.setDock) shell.setDock(true);
     if (item !== (openKey.get(project) || generalKey(project))) {
       leave();
       show(item, label || undefined);
     }
-    const t = cur();
-    if (!t || t.busy) return "The conversation is busy.";
-    const words = change
-      ? `Review the ramifications of this change: ${fieldsText(fields)}`
-      : `Review the ramifications of this change: '${String(note || "").replace(/['"]/g, "")}'`;
-    runTurn(t, words, "ramify", change ? { change } : { note });
+    return reviewIn(cur(), what, false);
+  }
+
+  /** The review a ticked box asks for after a save: in the item's discussion, which is not opened. */
+  function ramifySaved(item, what) {
+    if (destroyed || !project || isPlat(project)) return "There is no project open.";
+    return reviewIn(getT(project, item, item === GENERAL ? undefined : itemLabel(item)), what);
+  }
+
+  function noReview(p) {
+    if (!claudeFound()) return MISSING;
+    const r = runningT(p);
+    return r ? `Claude is answering in ${threadName(r)}; the review was not started.` : null;
+  }
+
+  /**
+   * A ramifications review in the conversation `t`: {change: id, fields} (a save's change) or {note}. By itself it
+   * opens nothing: the status line says where it runs. -> "started", or a sentence saying why it did not start.
+   */
+  function reviewIn(t, { change, fields, note }, auto = true) {
+    const no = destroyed ? "The page is closing." : noReview(t.project);
+    if (no) return no;
+    if (t.busy) return "The conversation is busy.";
+    const words = change ? fieldsText(fields) : `'${String(note || "").replace(/['"]/g, "")}'`;
+    runTurn(t, `Review the ramifications of this change: ${words}`, "ramify", change ? { change } : { note }, { ...asked(t), auto });
     return "started";
   }
 
   /** A routine: the project's general conversation, a Do turn whose message is exactly "Run the routine <name>." */
   function runRoutineHere(name) {
-    if (!project || isPlat(project) || !claudeFound() || projectRunning(project)) return;
+    if (!project || isPlat(project) || !claudeFound() || projectRunning(project) || goingNext(project)) return;
     if ((openKey.get(project) || GENERAL) !== GENERAL) {
       leave();
       show(GENERAL);
@@ -961,13 +1195,19 @@ export function mountPanel(el, shell) {
     runTurn(t, routineMessage(name), "do");
   }
 
-  /** Stop the running turn `t` (the shown thread's, or another thread's of the same project). */
+  /**
+   * Stop the running turn `t`, of any thread or world. The server ends its stream once the world is free for the next
+   * turn. When it found no turn to stop (one still starting), or does not end the stream in time, the stream is closed
+   * from here, which ends the turn too.
+   */
   function stop(t) {
     if (!t || !t.running || t.stopping) return;
+    const { ctrl } = t;
     t.stopping = true;
-    if (t.ctrl) t.ctrl.abort();
-    io.stop(t).catch(() => {});
     updateControls();
+    if (t === cur()) focusBox(); // the button goes away
+    setTimeout(() => ctrl.abort(), STOP_MS);
+    io.stop(t).then((r) => { if (!r || !r.stopped) ctrl.abort(); }, () => ctrl.abort());
   }
 
   // ---- a waiting proposal
@@ -991,7 +1231,7 @@ export function mountPanel(el, shell) {
     }
     t.busy = false;
     if (destroyed) return;
-    if (cur() === t) focusBox();
+    if (cur() === t) focusBack();
     afterHeadWrite(t, await load(t));
   }
 
@@ -1012,7 +1252,7 @@ export function mountPanel(el, shell) {
     }
     t.busy = false;
     if (destroyed) return;
-    if (cur() === t) focusBox(); // the bar goes away under the button
+    if (cur() === t) focusBack();
     afterHeadWrite(t, await load(t));
   }
 
@@ -1077,6 +1317,7 @@ export function mountPanel(el, shell) {
     if (!data && t.notice) t.msgs.appendChild(lineNode("red", t.notice));
     updateControls();
     refreshThreads();
+    next.next(t.project);
   }
 
   // ---- the thread's head
@@ -1195,7 +1436,7 @@ export function mountPanel(el, shell) {
     if (mode && MODES.some(([m]) => m === mode)) t.mode = mode;
     updateControls();
     if (typeof text === "string" && text) {
-      if (sendNow && claudeFound() && !t.running && !t.busy && !projectRunning(t.project)) {
+      if (sendNow && claudeFound() && !t.running && !t.busy && !projectRunning(t.project) && !goingNext(t.project)) {
         send(text);
         return;
       }
@@ -1205,10 +1446,21 @@ export function mountPanel(el, shell) {
     focusBox();
   }
 
+  // the page asks before it closes or loads again over a held message, which goes with it
+  const beforeLeaving = (e) => {
+    if (!next.all().length) return;
+    e.preventDefault();
+    e.returnValue = "";
+  };
+  window.addEventListener("beforeunload", beforeLeaving);
+
   updateControls();
 
   return {
     setProject,
+    /** The running turn, or a message that did not go, for the top bar; hidden while the panel is on screen. */
+    away,
+    repaint: () => paintStatus(),
     /** The project's data arrived or changed: the header names the project by its title. */
     retitle: () => updateControls(),
     setFocus(f) {
@@ -1216,10 +1468,13 @@ export function mountPanel(el, shell) {
     },
     discuss,
     ramify: startRamify,
+    ramifySaved,
     focusComposer: focusBox,
     threadsChanged,
     destroy() {
       destroyed = true;
+      clearInterval(ticking);
+      window.removeEventListener("beforeunload", beforeLeaving);
       for (const t of transcripts.values()) if (t.ctrl) t.ctrl.abort();
       root.remove();
     },

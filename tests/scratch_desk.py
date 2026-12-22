@@ -149,6 +149,7 @@ def main() -> int:
     os.environ["LT_OUT"] = str(root / "lt_out")
     os.environ["STUB_SLEEP"] = "4"
     os.environ["FAKE_HEARTBEAT"] = str(root / "heartbeat.txt")  # a stand-in turn that starts with "sleep" runs on
+    os.environ["FAKE_STEP_S"] = "3"  # one that starts with "slowly" pauses this long at each step ("offer": it proposes a change)
     os.environ["FAKE_RUNNER_MARKER"] = str(root / "runner_marker.txt")
     os.environ["FAKE_RUNNER_SECONDS"] = "4"
     comfy = Comfy()

@@ -108,6 +108,11 @@ body.no-project #dock, body.dock-closed #dock { display: none; }
 .top-spend { color: var(--muted); white-space: nowrap; }
 .top-spend b { color: var(--text); font-weight: 600; }
 .top-running { color: var(--machine); font-weight: 600; white-space: nowrap; }
+/* a turn that runs, or a message that did not go, while the conversation is not on screen */
+.top-turn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+/* one width whatever it says, so the bar never changes rows while the words change */
+.top-turn .btn.top-turn-go { display: block; width: 250px; text-align: right; color: var(--machine); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.top-turn.running:not([hidden]) ~ .top-tools { display: none; } /* makes room: no run can start during a turn */
 .top-tools { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 12px; color: var(--faint); }
 .top-tool { white-space: nowrap; }
 /* the state word carries the weight: live in ink, stand-in in reading grey, not set up quiet */

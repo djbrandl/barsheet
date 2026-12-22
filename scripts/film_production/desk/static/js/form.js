@@ -222,7 +222,7 @@ export async function runOp(project, body, { host, ramify, model, place } = {}) 
     const res = await api.set(project, send);
     if (host) add(host, resultView(project, res, model));
     if (res && res.change && res.change.ramify) {
-      // the box was ticked: Claude reviews the change in the changed item's discussion, in the dock
+      // the box was ticked: Claude reviews the change in the changed item's discussion
       const said = ramifyStarter ? ramifyStarter(res.change) : "The review could not be started from here.";
       if (host) add(host, h("div", { class: `small ${said === "started" ? "muted" : "amber"}` },
         said === "started" ? `Claude is reviewing the ramifications in the discussion of ${itemLabel(res.change.item, model)}.` : said));
