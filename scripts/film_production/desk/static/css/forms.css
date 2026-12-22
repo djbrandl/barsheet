@@ -119,6 +119,7 @@
 .rn-refused { display: flex; flex-direction: column; gap: 4px; }
 .fm-voices { gap: 8px; align-items: center; margin-top: 6px; }
 .st-routines { gap: 6px; margin-top: 6px; }
+.st-tidy { gap: 6px; }
 /* the routines list */
 .rt-list { display: flex; flex-direction: column; gap: 4px; }
 .rt-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 8px 10px; text-align: left; border: 1px solid var(--line-soft); border-radius: var(--radius-s); background: transparent; color: var(--text); cursor: pointer; font: inherit; }

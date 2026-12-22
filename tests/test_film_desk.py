@@ -2851,7 +2851,8 @@ def test_the_story_and_job_reads(pdesk):
     story = d.get("/api/projects/beta/story")[1]["story"]
     assert story["current"] == "v1" and story["text"] == "Once.\n"
     assert story["versions"] == [{"v": "v1", "path": "story/story_v001.md", "date": story["versions"][0]["date"],
-                                  "verdict": "pending", "note": "first"}]
+                                  "verdict": "pending", "note": "first",
+                                  "sha1": fp.file_sha1(d.projects / "beta/story/story_v001.md")}]
     touch(d.projects / "beta/refs/plate.png", b"\x89PNG\r\n\x1a\n" + bytes(64))
     ok(d, {"op": "ref.add", "file": "refs/plate.png", "about": "the car"})
     ok(d, {"op": "job.add", "scene": "s01", "id": "j_new", "duration": 4, "shots": ["s01_sh010"], "target": "h3"})
@@ -3340,6 +3341,31 @@ def test_routines_are_listed_and_a_routine_turn_reads_its_file(tmp_path, monkeyp
         assert status == 404 and events[0]["error"] == "no such routine"
         assert "chose the routine" not in prompt_in(d.sse({"project": "beta", "message": "Run the routine story-from-idea.",
                                                             "mode": "ask"})[1])
+    finally:
+        d.close()
+
+
+def test_a_draft_turn_reads_the_routine_and_does_not_ask(tmp_path):
+    fake = tmp_path / "fake_claude.py"
+    fake.write_text(FAKE_CLAUDE, encoding="utf-8")
+    rdir = tmp_path / "routines"
+    touch(rdir / "beats-from-script.md", "# Beats from the script\n\nAsks first: which scene\n")
+    d = Desk(tmp_path, claude_cmd=[sys.executable, str(fake)], routines_dir=rdir)
+    try:
+        build_beta(d.projects)
+        send = lambda message, **kw: d.sse({"project": "beta", "message": message, **kw})
+        for ident, what in (("s01", "scene"), ("f01", "film")):
+            prompt = prompt_in(send(f"Draft the routine beats-from-script for {ident}.")[1])
+            assert f"a first draft with the routine beats-from-script for {what} {ident}: read " in prompt
+            assert "routines/beats-from-script.md and pipelines/film/routines/CONTEXT.md (A first draft) first" in prompt
+            assert "do not put the routine's Asks first question" in prompt and "chose the routine" not in prompt
+            assert prompt.index("first draft with") < prompt.index("Desk rules")
+        for message, error in (("Draft the routine nope for s01.", "no such routine"),
+                               ("Draft the routine beats-from-script for s99.", "no such film or scene"),
+                               ("Draft the routine beats-from-script for j_a.", "no such film or scene")):
+            status, events = send(message)
+            assert status == 404 and events[0]["error"] == error, message
+        assert "first draft with" not in prompt_in(send("Draft the routine beats-from-script for s01.", mode="ask")[1])
     finally:
         d.close()
 
@@ -4304,3 +4330,131 @@ def test_the_cut_as_an_edit_list_is_the_cut_the_page_shows(desk, beta, monkeypat
     status, out, _ = desk.get("/api/projects/alpha/edit-list?film=f01")
     assert status == 400 and "No take of this film is approved yet" in out["error"]
     assert desk.get("/api/projects/beta/edit-list?film=f09")[0] == 404
+
+
+def sha(d, kind, v, proj="beta") -> str:
+    """The sha1 the page was given for a version, as it sends it back with an edit in place."""
+    return next(x["sha1"] for x in d.get(f"/api/projects/{proj}/story")[1][kind]["versions"] if x["v"] == v)
+
+
+def test_text_amend_and_remove_round_trip(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+    ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Once.\n"})
+    ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Twice.\n"})
+    target = beta / "story/story_v002.md"
+    target.write_bytes(b"Twice.\r\n")  # a file with Windows line ends keeps them
+    out = ok(d, {"op": "text.amend", "scope": "film:f01", "kind": "story", "v": "v2", "text": "Thrice\n", "note": "n",
+                "base": sha(d, "story", "v2")})
+    assert out["change"]["item"] == "story" and "story" in fields(out)
+    assert target.read_bytes() == b"Thrice\r\n"
+    story = d.get("/api/projects/beta/story")[1]["story"]
+    assert story["text"] == "Thrice\r\n" and story["versions"][1]["edited_by"] == "director"
+    assert story["versions"][1]["edited"] and "edited" not in story["versions"][0]
+    assert "current version" in refused(d, {"op": "text.amend", "scope": "project", "kind": "story", "v": "v1", "text": "x",
+                                            "base": sha(d, "story", "v1")})
+    assert "kind must be" in refused(d, {"op": "text.amend", "scope": "s01", "kind": "beats", "v": "v1", "text": "x",
+                                         "base": "0" * 40})
+    assert "kind must be" in refused(d, {"op": "text.remove", "scope": "s01", "kind": "beats", "v": "v1", "expect": ["v1"]})
+    assert "like v2" in refused(d, {"op": "text.remove", "scope": "project", "kind": "story", "v": "--x", "expect": ["v1"]})
+    assert [p.name for p in (beta / "story").iterdir() if p.name.startswith(".")] == []
+    out = ok(d, {"op": "text.remove", "scope": "project", "kind": "story", "v": "older", "expect": ["v1"]})
+    assert out["change"]["item"] == "story" and not (beta / "story/story_v001.md").exists()
+    assert "nothing to remove" in refused(d, {"op": "text.remove", "scope": "project", "kind": "story", "v": "older",
+                                              "expect": ["v1"]})
+    ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Again.\n"})
+    ok(d, {"op": "text.remove", "scope": "project", "kind": "story", "v": "v2", "expect": ["v2"]})
+    assert [x["v"] for x in d.get("/api/projects/beta/story")[1]["story"]["versions"]] == ["v3"]
+
+
+def test_the_wipe_the_dated_notes_and_what_there_is_to_draft_from(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+    film = lambda: d.get("/api/projects/beta")[1]["films"][0]
+    assert (film()["has_story"], film()["has_script"]) == (False, False)
+    ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Once.\n"})
+    ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Twice.\n"})
+    assert film()["has_story"] and not film()["has_script"]
+    story = lambda: d.get("/api/projects/beta/story")[1]["story"]
+    assert "notes" not in story()["versions"][1]
+    ok(d, {"op": "text.amend", "scope": "project", "kind": "story", "v": "v2", "text": "Thrice.\n", "note": "cut it",
+           "base": sha(d, "story", "v2")})
+    notes = story()["versions"][1]["notes"]
+    assert [n["text"] for n in notes] == ["cut it"] and notes[0]["date"]
+    out = ok(d, {"op": "text.remove", "scope": "project", "kind": "story", "v": "all", "expect": ["v1", "v2"]})
+    assert out["change"]["item"] == "story"
+    empty = story()
+    assert (empty["versions"], empty["current"], empty["text"], empty["next"]) == ([], None, None, 3)
+    assert not list((beta / "story").iterdir()) and not film()["has_story"]
+    assert "nothing to remove" in refused(d, {"op": "text.remove", "scope": "project", "kind": "story", "v": "all",
+                                              "expect": ["v1", "v2"]})
+
+
+def test_an_edit_in_place_and_a_removal_name_what_the_page_showed(pdesk):
+    d = pdesk
+    for text in ("Once.\n", "Twice.\n"):
+        ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": text})
+    amend = {"op": "text.amend", "scope": "film:f01", "kind": "story", "v": "v2", "text": "Mine.\n"}
+    assert refused(d, amend) == "base is required"
+    opened = sha(d, "story", "v2")
+    ok(d, {**amend, "text": "Theirs.\n", "base": opened})  # another window saved first
+    assert refused(d, {**amend, "base": opened}) == "This version changed since you opened it; reopen it."
+    assert d.get("/api/projects/beta/story")[1]["story"]["text"] == "Theirs.\n"
+    wipe = {"op": "text.remove", "scope": "film:f01", "kind": "story", "v": "all"}
+    assert refused(d, wipe) == "expect is required"
+    assert "list of versions" in refused(d, {**wipe, "expect": []}) and "like v2" in refused(d, {**wipe, "expect": ["x"]})
+    ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Since then.\n"})
+    for body in ({**wipe, "expect": ["v1", "v2"]}, {**wipe, "v": "older", "expect": ["v1"]},
+                 {**wipe, "v": "v1", "expect": ["v2"]}):
+        assert refused(d, body) == "The versions changed since this was shown; look again.", body
+    assert len(list((d.projects / "beta/story").glob("story_v*.md"))) == 3
+    assert "kept" not in ok(d, {**wipe, "expect": ["v1", "v2", "v3"]})
+
+
+def test_a_file_kept_at_a_removal_is_in_the_answer(pdesk):
+    d = pdesk
+    for text in ("Once.\n", "Twice.\n", "Thrice.\n"):
+        ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": text})
+    assert fp.main(["bible", str(d.projects / "beta"), "set", "story", str(d.projects / "beta/story/story_v001.md")]) in (0, None)
+    status, out = put(d, {"op": "text.remove", "scope": "project", "kind": "story", "v": "older", "expect": ["v1", "v2"]})
+    assert status == 200 and out["kept"] == [
+        {"v": "v1", "path": "story/story_v001.md", "reason": "still used elsewhere"}]
+    assert sorted(p.name for p in (d.projects / "beta/story").iterdir()) == ["story_v001.md", "story_v003.md"]
+
+
+def test_a_turn_holds_back_removal_and_edits_of_approved_text(claude_desk):
+    d = claude_desk
+    post = lambda body: d.post("/api/projects/alpha/set", body, headers=SAME)[:2]
+    for text in ("Once.\n", "Twice.\n"):
+        assert post({"op": "text.new", "scope": "project", "kind": "song", "text": text})[0] == 200
+    assert fp.main(["review", str(d.alpha), "project", "song", "v2", "approve"]) in (0, None)
+    d.app.start_claude("alpha", "sleep", None, "", {})
+    try:
+        amend = {"op": "text.amend", "scope": "project", "kind": "song", "v": "v2", "text": "x",
+                 "base": sha(d, "song", "v2", "alpha")}
+        for body in (amend, {"op": "text.remove", "scope": "project", "kind": "song", "v": "v1", "expect": ["v1"]},
+                     {"op": "text.remove", "scope": "project", "kind": "song", "v": "all", "expect": ["v1", "v2"]}):
+            assert post(body) == (409, {"error": server.TURN_RUNNING}), body
+        assert fp.main(["review", str(d.alpha), "project", "song", "v2", "reject"]) in (0, None)
+        assert post(amend) == (409, {"error": server.TURN_RUNNING})  # a rejection is the director's too
+        assert post({"op": "text.new", "scope": "project", "kind": "song", "text": "Thrice.\n"})[0] == 200
+        assert post({**amend, "v": "v3", "base": sha(d, "song", "v3", "alpha")})[0] == 200  # a pending one is not held
+    finally:
+        d.app.stop_claude("alpha")
+
+
+def test_a_removed_version_is_kept_and_neither_it_nor_an_edit_is_put_back_from_the_page(pdesk):
+    d = pdesk
+    for text in ("Once.\n", "Twice.\n"):
+        ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": text})
+    ok(d, {"op": "text.amend", "scope": "film:f01", "kind": "story", "v": "v2", "text": "Mine.\n", "base": sha(d, "story", "v2")})
+    ok(d, {"op": "text.remove", "scope": "film:f01", "kind": "story", "v": "v1", "expect": ["v1"]})
+    (row,) = d.get("/api/projects/beta/backups")[1]["removed"]
+    assert row["by"] == "director" and [f["path"] for f in row["files"]] == ["story/story_v001.md"]
+    kept = d.tmp / "backups/beta/removed" / row["id"] / row["files"][0]["kept"]
+    assert kept.read_text(encoding="utf-8") == "Once.\n"
+    removed, amended = d.get("/api/projects/beta/activity?item=film:f01/story")[1]["changes"][:2]
+    assert "v1 removed by director" in removed["events"][0] and "put back here yet" in removed["stays"]
+    assert "v2 amended by director" in amended["events"][0] and "undone here yet" in amended["stays"]
+    assert "put back here yet" in refused(d, {"op": "change.revert", "n": removed["n"],
+                                              "seen": len(d.ledger("beta")["log"])})

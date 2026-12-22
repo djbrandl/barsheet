@@ -821,3 +821,44 @@ def test_no_revert_leaves_what_a_command_would_refuse(capsys, world, seed):
         assert kept <= used_by_takes(d), out
         before = after
     assert reverted > 5
+
+
+# --------------------------------------------------------------------------- an edit in place, and a removal
+def test_an_edit_in_place_and_a_removal_are_in_the_history_and_are_not_put_back_yet(capsys, world, monkeypatch):
+    story = lambda: ledger(world)["films"][0]["artifacts"]["story"]
+    approved = last(world)["n"]
+    monkeypatch.setenv("CLAUDECODE", "1")  # a session at the terminal: the entry, its note and the history agree on who
+    ok(capsys, "art", world, "project", "story", "amend", "v1", touch(world / "new.md", "other words"), "--note", "shorter")
+    monkeypatch.delenv("CLAUDECODE")
+    amended = last(world)
+    assert amended["by"] == "claude" and "story v1 amended by claude (was approved" in amended["event"]
+    assert story()["versions"][0]["edited_by"] == story()["versions"][0]["notes"][-1]["by"] == "claude"
+    assert "edit in place cannot be undone here yet" in refused(capsys, world, amended["n"])
+    ok(capsys, "art", world, "project", "story", "add", touch(world / "story/story_v002.md", "two"))
+    ok(capsys, "art", world, "project", "story", "remove", "v1")
+    removed = last(world)
+    assert removed["by"] == "director" and "story v1 removed by director (was approved)" in removed["event"]
+    err = refused(capsys, world, removed["n"])
+    assert "removed version cannot be put back here yet" in err and "Backup" in err
+    err = refused(capsys, world, approved)  # what stands in the way cannot be reverted either: that is said, not advised
+    assert f"by change {removed['n']}" in err and "cannot be put back here yet" in err and "Revert that one first" not in err
+    ok(capsys, "art", world, "project", "story", "remove", "all")
+    assert "cannot be put back here yet" in refused(capsys, world)
+    seen = [s["n"] for s in fp.history(ledger(world), "film:f01/story")]
+    assert {amended["n"], removed["n"], last(world)["n"]} <= set(seen)
+    ok(capsys, "art", world, "project", "story", "add", touch(world / "story/story_v003.md", "three"))
+    assert story()["current"] == "v3"
+    undo(capsys, world)  # taking an added version off the list is still a revert like any other, and so is its own revert
+    undo(capsys, world)
+    assert story()["current"] == "v3" and (world / "story/story_v003.md").is_file()
+
+
+def test_what_an_edit_in_place_is_refused_for_is_one_of_the_ledgers_rules(capsys, world):
+    ok(capsys, "art", world, "project", "story", "add", touch(world / "story/story_v002.md", "two"))
+    L = fp.Ledger(str(world)).load()
+    data = copy.deepcopy(L.data)
+    for x in data["films"][0]["artifacts"]["story"]["versions"]:
+        x["sha1"] = "0" * 40
+    said = [text for key, text in fp.ledger_problems(L, data).items() if key[0] == "amend"]
+    assert len(said) == 1 and "only the current version is edited in place" in said[0]  # v1; v2 may be
+    assert not [k for k in fp.ledger_problems(L, L.data) if k[0] == "amend"]
