@@ -91,11 +91,15 @@ POST /api/projects/<p>/set         {op, ...args, ramify?} -> {ok, lines, rev, ch
                                     before, after}], ramify}, affected}: one field op (FIELD_OPS) -> one fp command;
                                     text.new writes the next version file (never over one) and registers it;
                                     text.amend rewrites the current idea, script or song version's own file, when it
-                                    still has the sha1 `base`; text.remove {v: vN|older|all, expect: [vN]} drops
+                                    still has the sha1 `base`; text.settle {v, base, accept, strike: [line]} accepts
+                                    and strikes what a draft assumed (an idea or script in place, beats as a new
+                                    version); text.remove {v: vN|older|all, expect: [vN]} drops
                                     versions and their files (the director's) when they are exactly the ones expected;
                                     its answer holds kept: [{v, path, reason}] when a file was not deleted
 GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations, library, learnings, flags, reports, vocab
-GET  /api/projects/<p>/story        {story: {versions, current, text}, script: {...}}
+GET  /api/projects/<p>/story        {story: {versions, current, text, assumed?}, script: {...}}; assumed: what the
+                                    current version's draft assumed, while it waits (assumed.py; also per scene of
+                                    /storyboard, of its beats)
 GET  /api/projects/<p>/compare?scope=&kind=&a=&b=  two versions of an idea, script, song brief, beats list, plan or
                                     prompt: {scope, kind, current, versions, a, b: {v, error}, rows (desk/compare.py)};
                                     with no b the current one, with no a the one before it
@@ -204,6 +208,7 @@ import runs as film_runs  # noqa: E402  (the only code that may start a paid run
 import tool_health  # noqa: E402  (looks only: starts nothing, opens no key)
 import edit_list  # noqa: E402  (pure)
 import compare  # noqa: E402  (pure)
+import assumed  # noqa: E402  (pure)
 import finder  # noqa: E402  (reads a loaded ledger)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
 
@@ -1120,6 +1125,10 @@ def check_arg(a, raw):
         if not isinstance(raw, str) or not CONTEXT_RE.fullmatch(raw):
             raise bad(f"{what} must be <job id>/<take number> or none")
         return raw
+    if k == "lines":
+        if not isinstance(raw, list) or len(raw) > MAX_VERSIONS or not all(type(x) is int and 0 < x < 10 ** 7 for x in raw):
+            raise bad(f"{what} must be a list of line numbers")
+        return raw
     if k == "version":
         if isinstance(raw, int) and not isinstance(raw, bool):
             raw = str(raw)
@@ -1420,6 +1429,10 @@ FIELD_OPS = {
                           Arg("v", "version", required=True), Arg("base", "id", required=True),
                           Arg("text", "body", required=True, limit=MAX_VERSION_TEXT), _text("note", "--note")),
                      _text_item, run="text_amend"),
+    "text.settle": Op((), (Arg("scope", "key", required=True, limit=120),  # what a first draft assumed (assumed.py)
+                           Arg("kind", "choice", required=True, choices=("story", "script", "beats")),
+                           Arg("v", "version", required=True), Arg("base", "id", required=True),
+                           Arg("accept", "lines"), Arg("strike", "lines")), _text_item, run="text_settle"),
     "text.remove": Op((), (Arg("scope", "key", required=True, limit=120),
                            Arg("kind", "choice", required=True, choices=PROJECT_TEXT),
                            Arg("v", "key", required=True, limit=20),
@@ -2286,6 +2299,8 @@ class App:
             con = bc.conceit("\n".join(plan.head))
             tag_re = re.compile(r"\s*\[\s*(added|" + (re.escape(con["key"]) if con else "(?!)") + r")\s*(?::\s*([^\]]*?))?\s*\]",
                                 re.I)
+            if cur.get("verdict") == "pending":
+                out["assumed"] = assumed.find(text)
             for n, line in plan.beats:
                 tags = [f"{m.group(1).lower()}: {m.group(2)}" if m.group(2) else m.group(1).lower()
                         for m in tag_re.finditer(line)]
@@ -2398,6 +2413,8 @@ class App:
                "contact": self.file_obj(name, base, str(contact)) if contact else None,
                "structure": beats["structure"], "beats": beats["beats"], "shots": shots, "history": history,
                "planned_s": fp.scene_planned_s(L, sc)}
+        if beats.get("assumed"):
+            out["assumed"] = beats["assumed"]
         if plan_problem:
             out["plan_problem"] = plan_problem
         if beats["beats_problem"]:
@@ -3163,6 +3180,29 @@ class App:
         finally:
             tmp.unlink(missing_ok=True)
 
+    def text_settle(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        """Accept and strike what a first draft assumed, on the version that waits for a verdict: an idea or a script
+        is edited in place, a beats list gets a new version. No verdict: the version still waits."""
+        kind, scope = v["kind"], v["scope"]
+        _, _, sl = self.text_slot(name, L, kind, scope)
+        entry = fp.current(sl)
+        if entry is None or entry["v"] != v["v"] or fp.words_mark(base, entry) != v["base"]:
+            raise bad(fp.CHANGED_SINCE)
+        if entry.get("verdict") != "pending":
+            raise bad(f"{entry['v']} has your verdict, so it stays as it is. Edit it, or write a new version.")
+        text, why = self.read_project_text(base, entry.get("path"))
+        if text is None:
+            raise bad(f"{entry['v']} cannot be changed: {why}.")
+        accept, strike = set(v.get("accept") or ()), set(v.get("strike") or ())
+        try:
+            text = assumed.settle(text, kind, accept, strike, beats_check() if kind == "beats" else None)
+        except ValueError as exc:  # assumed.py's own sentences
+            raise bad(str(exc))
+        if kind != "beats":
+            return self.text_amend(name, base, L, {**v, "text": text})
+        said = ", ".join(f"{len(x)} {word}" for x, word in ((accept, "accepted"), (strike, "struck")) if x)
+        return self.text_new(name, base, L, {**v, "text": text, "note": f"From {entry['v']}: {said}", "parent": entry["v"]})
+
     def text_remove(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """Remove one version of the idea, script or song brief, every one older than the current (`older`), or every
         one there is (`all`): exactly the versions the page showed (`expect`), else fp refuses."""
@@ -3582,6 +3622,10 @@ class App:
                                       for x in sl["versions"]],
                          "current": sl.get("current"),
                          "text": self.read_project_text(base, cur.get("path"))[0] if cur else None}
+            if kind in fp.FILM_KINDS and cur and cur.get("verdict") == "pending" and out[kind]["text"]:
+                found = assumed.find(out[kind]["text"])
+                if found:
+                    out[kind]["assumed"] = found
             if sl.get("removed_max"):  # removed numbers are not given again: the next one is not the highest + 1
                 out[kind]["next"] = fp.next_vnum(sl)
         return out

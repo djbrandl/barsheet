@@ -4471,6 +4471,50 @@ def test_how_long_removed_things_are_kept_is_a_setting_of_the_world(pdesk):
     assert status == 200 and out["days"] is None
 
 
+ASSUMED = "# Hall\n\n1. A lamp.\n2. A knock. [added]\n3. A dog. [added]\n\n## Open questions\n\n- Whose dog?\n"
+
+
+def test_what_a_draft_assumed_is_accepted_or_struck_in_place_and_is_no_verdict(pdesk):
+    d = pdesk
+    ok(d, {"op": "text.new", "scope": "film:f01", "kind": "story", "text": ASSUMED})
+    story = lambda: d.get("/api/projects/beta/story")[1]["story"]
+    assert [(x["line"], x["is"], x["text"]) for x in story()["assumed"]] == [
+        (4, "added", "A knock."), (5, "added", "A dog."), (9, "question", "Whose dog?")]
+    body = {"op": "text.settle", "scope": "film:f01", "kind": "story", "v": "v1", "base": sha(d, "story", "v1")}
+    assert "Look again" in refused(d, {**body, "strike": [3]})
+    assert "Look again" in refused(d, body)
+    assert "list of line numbers" in refused(d, {**body, "strike": ["4"]})
+    ok(d, {**body, "strike": [4], "accept": [9]})
+    now = story()
+    assert now["text"] == "# Hall\n\n1. A lamp.\n2. A dog. [added]\n\n## Open questions\n\n- Whose dog? [left open]\n"
+    assert [x["text"] for x in now["assumed"]] == ["A dog."] and now["versions"][0]["verdict"] == "pending"
+    assert "changed since you opened it" in refused(d, {**body, "accept": [4]})  # the lines are of other words by now
+    out = d.get("/api/projects/beta/activity/preview?n=last&item=film:f01/story")[1]
+    ok(d, {"op": "change.revert", "n": out["n"], "seen": out["seen"]})  # and it goes back like any edit in place
+    assert story()["text"] == ASSUMED
+    assert d.post("/api/projects/beta/review", {"scope": "film:f01", "kind": "story", "v": "v1", "verdict": "approve",
+                                                "seen": sha(d, "story", "v1")})[0] == 200
+    assert "assumed" not in story()
+    assert "has your verdict" in refused(d, {**body, "base": sha(d, "story", "v1"), "accept": [4]})
+
+
+def test_what_a_beats_draft_assumed_becomes_a_new_version(pdesk):
+    d = pdesk
+    example = (REPO / "pipelines/film/01-premise/references/example-tavern.md").read_text(encoding="utf-8")
+    text = example[example.index("SCENE 1"):example.index("\n## Shots\n") + 1].replace("Track: full\n\n", "")
+    ok(d, {"op": "text.new", "scope": "s01", "kind": "beats", "text": text})
+    scene = lambda: d.get("/api/projects/beta/storyboard")[1]["scenes"][0]
+    was = scene()
+    first, *_, last = was["assumed"]
+    body = {"op": "text.settle", "scope": "s01", "kind": "beats", "v": was["rungs"]["beats"]["v"], "base": was["rungs"]["beats"]["seen"]}
+    assert "D1 of the structure" in refused(d, {**body, "strike": [x["line"] for x in was["assumed"][:2]]})
+    ok(d, {**body, "strike": [first["line"]], "accept": [last["line"]]})
+    now = scene()
+    assert now["rungs"]["beats"]["v"] == "v3" and now["rungs"]["beats"]["pending"] and len(now["beats"]) == 10
+    assert [x["text"] for x in now["assumed"]] == [x["text"] for x in was["assumed"][1:-1]]
+    assert (d.projects / "beta/scenes/s01/beats_v002.md").read_text(encoding="utf-8") == text
+
+
 def test_a_verdict_is_on_the_words_that_were_read(pdesk):
     d, url = pdesk, "/api/projects/beta/review"
     beta, stale = d.projects / "beta", (400, {"error": "This version changed since you opened it; reopen it."})

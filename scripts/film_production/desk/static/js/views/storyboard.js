@@ -6,6 +6,7 @@ import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, moreMenu, mediaThumb, openFile, spinner, discussButton } from "../ui.js";
 import { activityButton, undoItem } from "../activity.js";
 import { compareItem } from "../compare.js";
+import { assumedCard } from "../assumed.js";
 import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey, ruleThere, pageDialog } from "../keys.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, openFlagAdd } from "../forms.js";
@@ -89,6 +90,7 @@ function normalize(data) {
     ...sc,
     id: String(sc.id),
     rungs: sc.rungs || {},
+    assumed: arr(sc.assumed),
     structure: arr(sc.structure).filter(Boolean),
     beats: arr(sc.beats).filter((b) => b && Number.isFinite(b.n)).map((b) => ({ ...b, shots: arr(b.shots), tags: arr(b.tags) })),
     shots: arr(sc.shots).filter((s) => s && s.id).map(normShot),
@@ -242,6 +244,7 @@ function head(L, scene) {
     scene.purpose ? h("p", { class: "muted sb-purpose" }, scene.purpose) : null,
     h("div", { class: "sb-rungs" }, RUNGS.map(([key, label]) => rungTile(L, scene, key, label))),
     scene.plan_problem ? h("div", { class: "small faint sb-problem" }, `The plan could not be read here: ${scene.plan_problem}`) : null,
+    isPending(scene.rungs.beats) ? assumedCard(L.ctx, { scope: scene.id, kind: "beats", v: scene.rungs.beats.v, seen: scene.rungs.beats.seen, items: scene.assumed, what: `the beats of ${scene.id}`, onDone: () => afterWrite(L) }) : null,
     scene.beats_problem ? h("div", { class: "small faint sb-problem" }, `The beats could not be read here: ${scene.beats_problem}`) : null,
     h("div", { class: "row wrap sb-toolbar" },
       h("div", { class: "sb-toggle", attrs: { role: "group", "aria-label": "Layout" } }, [["boards", "Boards"], ["beats", "Beats"]].map(([k, l]) =>

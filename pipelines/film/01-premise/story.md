@@ -17,7 +17,7 @@ A story file holds, in this order:
 4. **Cast**: who appears, one line each (what they want here). Names as the ledger's cast spells them.
 5. **Places**: each place once, one line.
 6. **Fixed inputs**: length, song or sound that is already decided, canon the story must not break (`bible.canon`).
-7. **Open questions**: what the director has not decided. Never filled in by me.
+7. **Open questions**: what the director has not decided. Never filled in by me. `[left open]` after one: the director saw it on the desk and leaves it open for now.
 
 - **Out:** `story/story_vNNN.md`, registered `fp art <p> project story add <file>`; verdict `fp review <p> project story vN approve|reject --note "<their words>"`.
 - A change is a new version file by default. The current idea, script or song brief may be edited in place (`fp art <p> <scope> <kind> amend vN <file> --base SHA1`) when the director asks for it: `fp art ... show vN` first, its first line is the base; write the whole new text to a file beside the version, never over the version's own file (the tool takes yours away once its words are in); older versions may be removed, by the director only.

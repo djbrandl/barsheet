@@ -7,7 +7,7 @@ A local browser app over the film pipeline. An agent fills in the world's data m
 - The director: `start.bat` in the platform's folder (any Python 3.11 or later; local rendering needs `comfy_home` set in `barsheet.local.json`). It opens `http://127.0.0.1:8770/`; closing its window stops the desk, never a run that is going.
 - A Claude session: the preview named `barsheet` in `.claude/launch.json`. It runs with the live tools: never press a check or a start there. Opening Health is safe there: it makes one bare connection per internet service, with no key, no request and no charge.
 - To exercise runs: `python tests/scratch_desk.py --port <n>`. It serves these page files over a throwaway world with two films, wired to stand-in tools; nothing real can be started from it, and it never touches `projects/` or the platform inbox.
-- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`, `test_find.py`, `test_backups.py`, `test_edit_list.py`, `test_compare.py`, `test_undo.py`, `test_run_times.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
+- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`, `test_find.py`, `test_backups.py`, `test_edit_list.py`, `test_compare.py`, `test_undo.py`, `test_assumed.py`, `test_run_times.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
 
 ## Pages
 
@@ -69,6 +69,12 @@ The top bar's "Waiting on you" counts the open verdicts of every world and opens
 ## Comparing two versions
 
 "Compare versions", under "More" on the idea, the script, the song brief, a scene's beats and plan, and a job's prompt, once there are two. The version before the current one stands left of the current one, or the version on screen when that is an older one; either side can be any version. A changed line has its changed words underlined, an added or removed one stands alone, a sign between the columns says which, and a long run of unchanged lines folds to one line that opens. A list that was renumbered keeps its lines together. A version whose file is gone says so. It reads only.
+
+## What the draft assumed
+
+While the current idea, script or beats list waits on a verdict, a card above it lists each line its draft marked `[added]` and each open question, with Accept and Strike. Nothing changes before Save, and what is left unpicked stays marked. An accepted line loses its mark. An accepted question stays in the text as open, marked `[left open]`, and is not asked again. A struck line goes with what is under it (a scene's heading with its scene), and the list it was in is numbered again. Save changes the idea or the script itself, so Undo takes it back; for beats it writes a new version, with the count and the structure's beat numbers following. It is refused when the text changed meanwhile, or when a part of the structure would hold no beat.
+
+These are not verdicts: the version still waits, and the lines are not in the "Waiting on you" count. A plan and a prompt have no card: a plan copies the marks of its beats, which are settled there, and a prompt holds none.
 
 ## Draft buttons on an empty step
 
@@ -172,6 +178,7 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 - Runs: `scripts/film_production/desk/runs.py`, the only code that starts a tool with `--go`. Same rule.
 - Health: `scripts/film_production/desk/tool_health.py`. A new tool gets a row there; the paid routes' key names and addresses are copied from the runner and a test holds them together.
 - What the jump box finds: `scripts/film_production/desk/finder.py`.
+- What a draft assumed: `scripts/film_production/desk/assumed.py` (finds and settles the lines), `static/js/assumed.js` (the card). The marks are the first-draft routines' own.
 - Two texts side by side: `scripts/film_production/desk/compare.py` (the lines), `static/js/compare.js` (the page).
 - Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`, `waiting`); `forms.js` holds every form; `verdicts.js` the dialogs for a verdict, which every page that takes one opens; `keys.js` the keys and the marks a page puts on what they act on; `jump.js` the jump box; `activity.js` the Activity dialog; `backups.js` the Backup section and "Open an archive"; `runs.js` the run section; `claude.js` the conversation, `nextmessage.js` when the message held behind a turn may go. The page never decides whether a job can run or by which route: the server says. An item's buttons come in one order: Edit, Flag, Activity, Discuss.
 - Run times: `scripts/film_production/desk/run_times.py` keeps them and writes the sentence. The money of a world: `fp.spend_facts` and `fp.film_budget`.

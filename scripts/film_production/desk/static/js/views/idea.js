@@ -7,6 +7,7 @@ import { api } from "../api.js";
 import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, moreMenu, spinner, discussButton, versionSelect } from "../ui.js";
 import { activityButton, undoItem } from "../activity.js";
 import { compareItem } from "../compare.js";
+import { assumedCard } from "../assumed.js";
 import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
 import { ramifyToggle, runOp } from "../form.js";
@@ -152,6 +153,7 @@ function paintColumn(L, kind) {
       : null,
     version && version.note ? h("div", { class: "small muted" }, version.note) : null,
     version ? arr(version.notes).map((n) => h("div", { class: "small faint" }, [n.date ? fmt.date(n.date) : "", n.text || ""].filter(Boolean).join(" · "))) : null,
+    waits ? assumedCard(L.ctx, { scope: scopeOf(L, kind), kind, v: version.v, seen: version.seen, items: block.assumed, what: words, onDone: () => after(L) }) : null,
     version ? textBox : null);
   if (version) {
     textBox.appendChild(h("div", { class: "muted small" }, spinner(), " Reading..."));
