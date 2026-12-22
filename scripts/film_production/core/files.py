@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
+import re
 import shutil
+import stat
 import tempfile
 import threading
 import time
@@ -109,12 +112,19 @@ def resolve_inside(world: Path, rel: str) -> Path | None:
     return at.file if isinstance(at, WorldPath) else None
 
 
+def _is_link(path: Path) -> bool:
+    """A link or a junction (os.path.isjunction is not there on Python 3.11)."""
+    try:
+        at = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(at.st_mode) or getattr(at, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1)
+
+
 def stays_inside(path: Path, world: Path) -> bool:
     """Not a link or junction, and resolving to somewhere in `world`."""
     try:
-        if os.path.islink(path) or (hasattr(os.path, "isjunction") and os.path.isjunction(path)):
-            return False
-        return inside(world, path)
+        return not _is_link(path) and inside(world, path)
     except (OSError, ValueError):
         return False
 
@@ -138,10 +148,14 @@ class _Shown:
 
     def __init__(self, f: Path):
         self.f, self.known, self.new = f, {}, False
-        with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):  # none, damaged or held: the files are read
+        with contextlib.suppress(OSError, ValueError, AttributeError, TypeError, RecursionError):  # none, damaged or held: the files are read
             mark, _, rows = f.read_bytes().partition(b"\n")
             if hashlib.sha1(rows).hexdigest().encode() == mark:
-                self.known = dict(json.loads(rows))
+                self.known = {k: v for k, v in json.loads(rows).items() if self._is_row(v)}
+
+    @staticmethod
+    def _is_row(v) -> bool:
+        return isinstance(v, list) and [type(x) for x in v] == [int, int, str] and bool(re.fullmatch(r"[0-9a-f]{40}", v[2]))
 
     def sha1(self, f: Path) -> str:
         at = os.path.realpath(f)
@@ -162,8 +176,17 @@ class _Shown:
         with contextlib.suppress(OSError):  # held by another reader: the next one keeps it
             self.f.parent.mkdir(parents=True, exist_ok=True)
             swap_in(self.f, hashlib.sha1(rows).hexdigest().encode() + b"\n" + rows, wait_s=0, sync=False)
-            for f in self.f.parent.iterdir():  # those of worlds that are gone, or not looked at for long
-                if time.time() - f.stat().st_mtime > KEPT_S:
+            self._sweep()
+
+    def _sweep(self) -> None:
+        """Those of worlds that are gone, or not looked at for long, go: only files of this kind, and only in a folder of its own."""
+        if _is_link(self.f.parent):
+            return
+        for f in self.f.parent.iterdir():
+            with contextlib.suppress(OSError):  # one that is held goes another time
+                at = os.lstat(f)
+                if re.fullmatch(r"[0-9a-f]{16}\.json", f.name) and stat.S_ISREG(at.st_mode) and not _is_link(f) \
+                        and time.time() - at.st_mtime > KEPT_S:
                     f.unlink()
 
 
@@ -273,7 +296,21 @@ def new(f: Path, data: bytes) -> None:
     """`data` as the new file `f`, never over one that is there: FileExistsError."""
     with _part(f) as tmp:
         pour(tmp, [data])
-        os.link(tmp, f)
+        try:
+            os.link(tmp, f)
+            return
+        except OSError as e:  # any other: a disk without hard links (exFAT)
+            if isinstance(e, FileExistsError) or e.errno == errno.ENOSPC:
+                raise
+    fh = f.open("xb")  # its name is taken in one step all the same
+    try:
+        with fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except BaseException:
+        f.unlink(missing_ok=True)
+        raise
 
 
 def new_named(folder: Path, stem: str, ext: str, data: bytes, nth: int = 1) -> Path:

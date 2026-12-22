@@ -833,3 +833,109 @@ def test_the_record_of_a_run_holds_the_bytes_sent_whatever_the_package_beside_it
     assert fp.sent_record(jd, {}, files, pkg) is None and fp.sent_record(tmp_path, spec, files, pkg) is None
     for bad in ({}, {"sent": 1}, {"sent": {"made_with": {"prompt": {}, "refs": [1], "segments": [], "sent": "job"}}}):
         assert fp.sent_of(bad) == (None, None)
+
+
+# --------------------------------------------------------------------------- nothing of a key in the output
+SECRET = "sk-made-up-7f3a9c"
+
+
+@pytest.mark.parametrize("key", [SECRET + "\nsecond line", SECRET + " x", SECRET + "\x07x", SECRET + "\u00e9", SECRET + "\u200b"])
+@pytest.mark.parametrize("args", [(), ("--go",), ("--resume", "r1")])
+def test_a_key_that_cannot_be_one_is_refused_and_not_shown(live, monkeypatch, capsys, key, args):
+    if args[:1] == ("--resume",):
+        touch(live.jd / "take_1.json", json.dumps({"route": "fal-seedance", "prediction_id": "r1"}))
+    monkeypatch.setenv("FAL_KEY", key)
+    said = live.go(*args)
+    assert said.startswith("NOT READY: env FAL_KEY holds a space") and live.net.sent == live.net.keyed == []
+    assert SECRET not in said + "".join(capsys.readouterr())
+
+
+def test_a_key_file_is_held_to_the_same(live, monkeypatch, tmp_path):
+    monkeypatch.delenv("NO_SUCH_KEY", raising=False)
+    read = lambda data: live.mod.sends.read_key("NO_SUCH_KEY", touch(tmp_path / "k.txt", data))
+    assert read(f" {SECRET}\r\n") == (SECRET, "k.txt") and read(" \n") == (None, None)
+    for bad in (f"{SECRET}\nmore", b"\xff\xfe" + SECRET.encode("utf-16-le")):
+        with pytest.raises(SystemExit) as e:
+            read(bad)
+        assert "k.txt holds" in str(e.value) and SECRET not in str(e.value) and e.value.__context__ is None
+
+
+@pytest.mark.parametrize("args", [("--go",), ("--resume", "r1")])
+def test_what_the_library_says_of_a_failed_call_never_reaches_the_output(live, capsys, monkeypatch, args):
+    """Every call of the run fails once, with a text that holds the header."""
+    touch(live.jd / "take_1.json", json.dumps({"route": "fal-seedance", "prediction_id": "r1", "status_url": "https://queue.fal.run/x/requests/r1/status",
+                                               "response_url": "https://queue.fal.run/x/requests/r1"}))
+    monkeypatch.setattr(live.mod, "POLL_S", 0)
+    monkeypatch.setattr(live.mod.time, "sleep", lambda s: None)
+    record, real, ends = (live.jd / "take_1.json").read_bytes(), (live.net.get, live.net.post), []
+    gcs = Answer({"upload_url": "https://gcs.test/up", "file_url": "https://gcs.test/hero.png"})
+    post = lambda url, *a, **k: gcs if "upload/initiate" in url else real[1](url, *a, **k)  # where the CDN fails
+    for n in range(12):
+        for f in live.jd.glob("take_*"):
+            f.unlink()
+        if args[0] == "--resume":
+            touch(live.jd / "take_1.json", record)
+        led = load(live.p)
+        led["scenes"][0]["jobs"][0]["takes"] = []
+        save(live.p, led)
+        count = [0]
+
+        def failing(call):
+            def run(*a, **k):
+                count[0] += 1
+                if count[0] == n + 1:
+                    raise live.net.RequestException(f"Invalid header value 'Key {SECRET}'")
+                return call(*a, **k)
+            return run
+        monkeypatch.setattr(live.net, "get", failing(real[0]))
+        monkeypatch.setattr(live.net, "post", failing(post))
+        monkeypatch.setattr(live.net, "request", failing(lambda *a, **k: Answer({})), raising=False)
+        ends.append(live.go(*args))  # any other exception than SystemExit would fail here
+        if count[0] <= n:
+            break
+    assert count[0] <= n and any("(RequestException)" in x for x in ends)
+    assert SECRET not in "".join(ends) + "".join(capsys.readouterr())
+
+
+# --------------------------------------------------------------------------- the ledger, the lock and the number
+@pytest.mark.parametrize("answers", [True, False])
+def test_a_request_after_a_deleted_take_of_its_name_is_its_own(live, answers):
+    f = touch(live.jd / "take_1.mp4", b"by hand")
+    assert do(live.p, "take", "j", "add", f) == 0
+    f.unlink()
+    if not answers:
+        live.net.answer = live.net.RequestException("cut")
+    said = live.go("--go", live.confirmed())
+    if answers:
+        assert said == "" and [(t["n"], t["request_id"], Path(t["path"]).name) for t in job_of(live.p)["takes"]] == [(1, None, "take_1.mp4"), (2, "r1", "take_2.mp4")]
+    else:
+        assert said.startswith("submit outcome unknown") and [u["take"] for u in fp.unanswered(live.jd)] == [2]
+        assert fp.world_spend(fp.Ledger(str(live.p)).load())["total"] > 0
+        assert live.go("--go", live.confirmed()).startswith("NOT SENT") and len(live.net.sent) == 1
+
+
+def test_a_send_lock_that_cannot_be_opened_sends_nothing(live):
+    (live.jd / "send.lock").mkdir()
+    assert live.go("--go", live.confirmed()).startswith("NOT SENT: another run of this job still waits") and live.net.sent == []
+
+
+@pytest.mark.parametrize("when", ["answer", "keep", "done", "result"])
+def test_a_record_held_during_a_step_says_its_new_number_and_the_take_goes_with_it(live, monkeypatch, capsys, when):
+    store, real, n = live.mod.store, live.mod.store._read, [0]
+    at = {"answer": 1, "keep": 2, "done": 3, "result": 4}[when]
+    monkeypatch.setattr(store.base, "retry", lambda fn, wait_s: fn())
+
+    def read(folder, take, *a, wait_s=0.5, **k):
+        if wait_s == 10.0 and take == 1:  # a step of the run that paid
+            n[0] += 1
+            if n[0] == at:
+                return store.PaidRequest(folder, take, store.HELD, unread="held")
+        return real(folder, take, *a, wait_s=wait_s, **k)
+    monkeypatch.setattr(store, "_read", read)
+    assert live.go("--go", live.confirmed()) == ""
+    assert "  the record of this request is take_2.json from here on\n" in capsys.readouterr().out
+    [t] = job_of(live.p)["takes"]
+    assert (t["request_id"], Path(t["path"]).name) == ("r1", "take_2.mp4") and not (live.jd / "take_1.mp4").exists()
+    rec = json.loads((live.jd / "take_2.json").read_text(encoding="utf-8"))
+    assert rec["prediction_id"] == "r1" and rec["result"]["width"] == 640
+    assert fp.unanswered(live.jd) == [] and fp.off_ledger(fp.Ledger(str(live.p)).load()) == []

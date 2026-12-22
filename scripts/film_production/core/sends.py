@@ -105,13 +105,26 @@ def in_path(pid):
     return urllib.parse.quote(str(pid), safe="")
 
 
+def can_be_a_key(key):
+    """Whether it can stand in a request: one word of plain signs. Any other text is refused before it is used, because the
+    libraries below say what they cannot send."""
+    return re.fullmatch(r"[!-~]+", key) is not None
+
+
+NO_KEY = ("holds a space, a line break or another sign that no key has. Nothing was sent. Leave the key in it and nothing else.")
+
+
 def read_key(env, path):
-    """(a provider's key, where it was found), (None, None) without one: from the environment, else from its file."""
-    if os.environ.get(env, "").strip():
-        return os.environ[env].strip(), f"env {env}"
-    if path.exists() and path.read_text(encoding="utf-8").strip():
-        return path.read_text(encoding="utf-8").strip(), path.name
-    return None, None
+    """(a provider's key, where it was found), (None, None) without one: from the environment, else from its file. Ends the run,
+    without showing it, when what is there cannot be a key."""
+    key, where = os.environ.get(env, "").strip(), f"env {env}"
+    if not key and path.exists():
+        key, where = path.read_bytes().decode("utf-8", "replace").strip(), path.name
+    if not key:
+        return None, None
+    if not can_be_a_key(key):
+        sys.exit(f"NOT READY: {where} {NO_KEY}")
+    return key, where
 
 
 # ---------------------------------------------------------------- the files that are uploaded
@@ -420,8 +433,10 @@ def fal_upload(rq, s, key, p):
             url = r.json()["access_url"]
         else:
             why = f"CDN upload HTTP {r.status_code} {r.text[:200]}"
-    except (rq.RequestException, ValueError, KeyError) as e:
-        why = why or f"{type(e).__name__}: {e}"[:200]
+    except rq.RequestException as e:  # its text can hold the header with the key
+        why = type(e).__name__
+    except (ValueError, KeyError) as e:
+        why = f"{type(e).__name__}: {e}"[:200]
     if url is None:
         print(f"  fal CDN upload failed for {p.name} ({why}); using the GCS upload")
         r = key_post(s, f"{FAL_REST}/storage/upload/initiate?storage_type=gcs", FAL_REST, fal_auth(key), 60,
@@ -768,6 +783,8 @@ def voice_call(api: str, key_file: Path, method: str, path: str, query: dict | N
         raise Refused(f"the key file {str(key_file).replace(chr(92), '/')} could not be read") from None
     if not key:
         raise Refused(f"the key file {str(key_file).replace(chr(92), '/')} is empty")
+    if not can_be_a_key(key):
+        raise Refused(f"the key file {str(key_file).replace(chr(92), '/')} {NO_KEY}")
     url = api + path + (("?" + urllib.parse.urlencode(query)) if query else "")
     headers = {"xi-api-key": key, "Accept": accept}
     data = None

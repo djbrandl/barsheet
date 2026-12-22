@@ -6,12 +6,14 @@
 
 What it sends is read, held to --confirmed and kept in take_N.json with the live runner's own functions.
 FAKE_RUNNER_MODE: ok (default) | notready | lint | nobill | crash (dry run) | fail | noledger | notake | refused | noanswer |
-unwritten (--go: the id is said and not written) | unknown (--resume: the provider does not know the id).
+unwritten (--go: the id is said and not written) |
+moved (another program holds the record while a step of the run is written, so it goes under the next number) | unknown (--resume: the provider does not know the id).
 FAKE_RUNNER_SECONDS: the wait of --go and --resume after take_N.json (default 2); FAKE_RUNNER_PRE_SECONDS: the wait of
 --go before it (default 0), as the live runner uploads and submits first. FAKE_RUNNER_MARKER: a file that gets one line per
 invocation (its arguments), so a test can count them.
 """
 import argparse
+import contextlib
 import importlib.util
 import json
 import os
@@ -61,6 +63,20 @@ def finish(job_dir: Path, job: dict, r, register: bool) -> None:
     print("  ledger: " + ((r.stdout or r.stderr).strip().splitlines() or ["?"])[-1], flush=True)
 
 
+@contextlib.contextmanager
+def held(real, r, on: bool):
+    """The record of `r` cannot be opened meanwhile, as when another program holds it."""
+    if on:
+        was, retry = r.file.read_bytes(), real.store.base.retry
+        real.store.base.retry = lambda fn, wait_s: retry(fn, min(wait_s, 0.2))
+        r.file.unlink()
+        r.file.mkdir()
+    yield
+    if on:
+        r.file.rmdir()
+        r.file.write_bytes(was)
+
+
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(allow_abbrev=False)
@@ -95,6 +111,9 @@ def main() -> None:
         r = real.store.find(job_dir, n, args.resume) if opened else r
         if r is None:
             sys.exit(f"NOT FETCHED: the request of take {n} is not open any more. Look again.")
+        if mode == "moved":
+            with held(real, r, True):
+                r = real.moved(r, real.store.keep(r, {"status": "completed"}))
         finish(job_dir, {}, r, register=True)
         return
     job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
@@ -129,7 +148,8 @@ def main() -> None:
             print(f"  request {pid} submitted -> take_{r.take}.json (resume with --resume {pid})", flush=True)
             if mode == "unwritten":
                 sys.exit(1)
-            r = real.store.answer(r, pid, {})
+            with held(real, r, mode == "moved"):
+                r = real.moved(r, real.store.answer(r, pid, {}))
         time.sleep(wait)
         if mode == "fail":
             sys.exit(f"poll stopped: fake provider error; the job may still be running; resume with --resume {pid}")

@@ -20,7 +20,7 @@ import re
 import secrets
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import base, files
@@ -71,6 +71,15 @@ def step(state: str, name: str) -> str:
     if name not in STEPS[state]:
         raise StepRefused(f"a request cannot take the step '{name}' now: {state}")
     return STEPS[state][name]
+
+
+def _when(text) -> datetime | None:
+    """A moment as a record or the ledger holds it; a day alone is its last moment. None: it is none."""
+    try:
+        at = datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone()
+        return at + timedelta(days=1) if len(text) == 10 else at
+    except (ValueError, TypeError, AttributeError, OSError, OverflowError):
+        return None
 
 
 def _word(x) -> str | None:
@@ -142,12 +151,9 @@ class PaidRequest:
             return (f"Take {n} was paid for, and it cannot be told whether another world sent it: takes/runs/{ELSEWHERE} does not "
                     "read. No paid run of this job starts until it does.")
         a, usd = self.asked, base.dollars(self.asked.get("usd"))
-        try:
-            at = datetime.fromisoformat(a["at"].replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
-        except (KeyError, ValueError, TypeError, AttributeError, OSError):
-            at = None
+        at = _when(a.get("at"))
         told = ", ".join(x for x in (str(a["what"]) if a.get("what") else "", "" if usd is None else base.money(usd),
-                                     f"asked for on {at}" if at else "") if x)
+                                     f"asked for on {at:%Y-%m-%d %H:%M}" if at else "") if x)
         told = f"Take {n} ({told})" if told else f"Take {n}"
         if self.state == ASKED:
             return f"{told} is still running: its run waits for the provider's answer."
@@ -160,10 +166,30 @@ class PaidRequest:
 @dataclass(frozen=True)
 class Ledgered:
     ids: frozenset = frozenset()  # the provider's request ids of its takes
-    files: frozenset = frozenset()  # their files
+    files: dict[str, list[dict]] = field(default_factory=dict)  # its takes by their file
+    last: dict[str, int] = field(default_factory=dict)  # job folder -> the highest number of a take of that job, or of a take_N in it
 
     def holds(self, r: PaidRequest) -> bool:
-        return r.id in self.ids or bool(self.files) and not self.files.isdisjoint((_norm(r.file), _norm(r.video)))
+        """Whether a take of it is this request's: it has the request's id, or, where no id says so, it is of the request's own
+        file. A number is used again when its files are gone, so the file alone is not enough: the take has no other id, its file
+        is there as it was registered, and it was not added before the request was asked for."""
+        if r.id in self.ids:
+            return True
+        asked = _when(r.asked.get("at"))
+        for f in (r.file, r.video) if self.files else ():
+            for t in self.files.get(_norm(f), ()):
+                rid, added = _word(t.get("request_id")), _when(t.get("date"))
+                if (rid is None or r.unread or rid in (r.id, r.seen_id)) and _is_there(f, t.get("bytes") if f == r.video else None) \
+                        and not (asked and added and asked > added):
+                    return True
+        return False
+
+
+def _is_there(f: Path, size) -> bool:
+    try:
+        return f.is_file() and (not isinstance(size, int) or f.stat().st_size == size)
+    except OSError:
+        return False
 
 
 def _norm(p: Path) -> str:
@@ -172,13 +198,21 @@ def _norm(p: Path) -> str:
 
 def ledgered(data, world: Path) -> Ledgered:
     """The takes of the ledger `data`, of any schema."""
-    ids, files_ = set(), set()
-    for t in (t for sc in data["scenes"] for jb in sc.get("jobs") or [] for t in jb.get("takes") or []):
-        if _word(t.get("request_id")):
-            ids.add(t["request_id"])
-        if _word(t.get("path")):
-            files_.add(_norm(Path(world) / t["path"]))
-    return Ledgered(frozenset(ids), frozenset(files_))
+    ids, by_file, last = set(), {}, {}
+    for jb in (jb for sc in data["scenes"] for jb in sc.get("jobs") or [] if jb.get("takes")):
+        folder = _norm(Path(world) / "jobs" / str(jb.get("id")))
+        for t in jb["takes"]:
+            if _word(t.get("request_id")):
+                ids.add(t["request_id"])
+            if isinstance(t.get("n"), int):
+                last[folder] = max(last.get(folder, 0), t["n"])
+            if _word(t.get("path")):
+                file = _norm(Path(world) / t["path"])
+                by_file.setdefault(file, []).append(t)
+                parent, name = os.path.split(file)
+                if m := TAKE_FILE.fullmatch(name):
+                    last[parent] = max(last.get(parent, 0), int(m[2]))
+    return Ledgered(frozenset(ids), by_file, last)
 
 
 def _look_up(world: Path | None) -> Ledgered:
@@ -227,11 +261,19 @@ def send_lock(folder: Path) -> base.FileLock:
     return base.FileLock(Path(folder) / "send.lock")
 
 
+def got(lock: base.FileLock, wait_s: float) -> bool:
+    """Whether the lock is this process's now. One that cannot be opened may be held."""
+    try:
+        return lock.acquire(wait_s)
+    except OSError:
+        return False
+
+
 def sending(folder: Path) -> bool:
     lock = send_lock(folder)
     if not lock.path.is_file():
         return False
-    if not lock.acquire(0.2):
+    if not got(lock, 0.2):
         return True
     lock.release()
     return False
@@ -253,7 +295,7 @@ def _load(f: Path, wait_s: float) -> tuple[bytes | None, dict, str | None]:
         return None, {}, "held"
     try:
         rec = json.loads(raw.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         rec = None
     return (raw, rec, None) if isinstance(rec, dict) else (raw, {}, "damaged")
 
@@ -292,13 +334,14 @@ def _elsewhere(world: Path | None) -> dict | None:
 
 
 def _once(rows: list[PaidRequest]) -> list[PaidRequest]:
-    """`rows` without a record that another one of the same asking replaced: an answer that found its file held went under
-    the next number (_go_on), and the file it left still says that nobody answered."""
+    """`rows` without a record that another one of the same request replaced: a step that found its file held went under the
+    next number (_go_on), and the file it left still says what was known before."""
+    key = lambda r: _word(r.asked.get("id")) or r.id
     best: dict[str, PaidRequest] = {}
     for r in rows:
-        if key := _word(r.asked.get("id")):
-            best[key] = max(best.get(key, r), r, key=lambda x: (bool(x.id), bool(x.seen_id), x.take))
-    return [r for r in rows if best.get(_word(r.asked.get("id")) or "", r) is r]
+        if k := key(r):
+            best[k] = max(best.get(k, r), r, key=lambda x: (bool(x.id), bool(x.seen_id), x.take))
+    return [r for r in rows if best.get(key(r) or "", r) is r]
 
 
 def of_job(folder: Path, known: Ledgered | None = None, away: dict | None = None, waits: bool | None = None) -> list[PaidRequest]:
@@ -342,11 +385,13 @@ def numbers(folder: Path) -> set[int]:
     return {int(m[2]) for f in folder.iterdir() if (m := TAKE_FILE.fullmatch(f.name))} if folder.is_dir() else set()
 
 
-def next_take(folder: Path) -> int:
-    """The number of the next request: after every record and video."""
+def next_take(folder: Path, known: Ledgered | None = None) -> int:
+    """The number of the next request: after every record and video of the job, and after its takes in the ledger, whose files may
+    be gone. While the ledger does not read, only the files tell."""
     folder = Path(folder)
-    return max((int(m[1]) for f in (folder.iterdir() if folder.is_dir() else ())
-                if (m := re.fullmatch(r"take_(\d+)\.(mp4|json)", f.name))), default=0) + 1
+    known = _look_up(base.world_of(folder)) if known is None else known
+    here = [int(m[1]) for f in (folder.iterdir() if folder.is_dir() else ()) if (m := re.fullmatch(r"take_(\d+)\.(mp4|json)", f.name))]
+    return max([known.last.get(_norm(folder), 0), *here]) + 1
 
 
 def by_id(requests: Iterable[PaidRequest], rid: str) -> PaidRequest | None:
@@ -394,21 +439,28 @@ def ask(folder: Path, route: str, what: str, usd: float | None, sent: dict | Non
 
 def _go_on(r: PaidRequest, name: str, change: Callable[[dict], object]) -> PaidRequest:
     """A step of the run that holds `r`. The run paid for it, so it is never dropped: where its file is gone or damaged it is
-    written again, and where the file holds another request by now, or cannot be opened, under the next free number."""
+    written again, and where the file holds another request by now, or cannot be opened or written over, under the next free number. What the
+    ledger holds stops nothing here: it only says, in the answer, whether the take is in it."""
     with _write_lock(r.folder):
-        waits = base.is_held(send_lock(r.folder).path)
-        now_ = _read(r.folder, r.take, _look_up(base.world_of(r.folder)), {}, waits, wait_s=10.0)
+        waits, known = base.is_held(send_lock(r.folder).path), _look_up(base.world_of(r.folder))
+        now_ = _read(r.folder, r.take, Ledgered(), {}, waits, wait_s=10.0)
         if now_.keys & r.keys:
             r = replace(now_, state=ASKED) if name == "answer" and waits and now_.state == NOT_MADE else now_
         elif now_.state == NOTHING or now_.unread == "damaged":
             r = replace(r, raw=now_.raw)
         else:
-            r = replace(r, take=next_take(r.folder), raw=None)
+            r = replace(r, take=next_take(r.folder, known), raw=None)
         to, rec = step(r.state, name), copy.deepcopy(r.record)
         change(rec)
-        if not files.swap_in(r.file, files.as_json(rec), r.raw):
+        try:
+            written = files.swap_in(r.file, files.as_json(rec), r.raw)
+        except PermissionError:  # another program lets it be read, and not written over
+            r = replace(r, take=next_take(r.folder, known), raw=None)
+            written = files.swap_in(r.file, files.as_json(rec), None)
+        if not written:
             raise base.Unreadable(f"the record of take {r.take} was changed by another program at this moment")
-        return replace(r, state=to, record=rec, raw=files.as_json(rec), unread=None)
+        r = replace(r, state=to, record=rec, raw=files.as_json(rec), unread=None)
+        return replace(r, state=REGISTERED) if known.holds(r) else r
 
 
 def answer(r: PaidRequest, rid: str, more: dict) -> PaidRequest:
@@ -486,7 +538,7 @@ def _close(folder: Path, n: int, name: str, change: Callable[[dict], object]) ->
     if was.state in (ASKED, HELD, WHOSE):
         raise StepRefused(was.said)
     lock = send_lock(folder)
-    if not lock.acquire(1):
+    if not got(lock, 1):
         raise StepRefused("A run of this job still waits for the provider's answer. Look again when it has ended.")
     try:
         with _write_lock(folder):

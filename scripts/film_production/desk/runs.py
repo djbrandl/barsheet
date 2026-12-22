@@ -81,6 +81,8 @@ UNFETCHED = "this job has a request whose result was never fetched: fetch it fir
 NOT_MADE = "If it was not made, say so on the job: it runs again then."
 NOT_OPEN = "that request is not open any more"
 SUBMITTED = re.compile(rb"request (\S+) submitted -> take_(\d+)\.json")  # the runner's line, in a run's log
+# the number a run's record has: as it was asked, and after a step that found its file held (the runner's moved())
+NUMBER = re.compile(rb"^  (?:request \S+ submitted -> take_(\d+)\.json \(resume|the record of this request is take_(\d+)\.json from here on\r?$)", re.M)
 ON_DISK = "this job has a take on disk that the ledger does not hold: register it first (no new charge)"
 NO_TAKE = "desk: the runner finished but no take arrived"
 IN_PANEL = "a paid take cannot be started from the Claude panel: the director starts it on the desk"
@@ -1754,6 +1756,8 @@ class RunManager:
                     buf += chunk
                     *done, buf = buf.split(b"\n")
                     self._add(run, cleaner, [d.decode("utf-8", "replace") for d in done])
+                    if any(NUMBER.match(d) for d in done) and self._follow_number(run):
+                        self._mark_number(run)
                     continue
                 if ended:
                     break
@@ -1778,6 +1782,30 @@ class RunManager:
                     self._watching.discard(run["id"])
                 return
         self._complete(run, code)
+
+    @staticmethod
+    def _follow_number(run: dict) -> bool:
+        """The run's record can be under another number than the one it was started for, and its video with it: the run's own log
+        says so, and from here on the desk goes by it. Whether it changed."""
+        m, pdir = run["_m"], run["_pdir"]
+        try:
+            said = [int(x[1] or x[2]) for x in NUMBER.finditer(run["_log"].read_bytes())]
+        except OSError:
+            return False
+        if not said or said[-1] == m.get("file_n") or store.one(pdir / "jobs" / m["job"], said[-1]).state == store.NOTHING:
+            return False
+        m["file_n"] = said[-1]
+        return True
+
+    def _mark_number(self, run: dict) -> None:
+        """For everyone who asks the marker which take is being made."""
+        path = marker_path(run["_pdir"])
+        try:
+            now = read_marker(path)
+            if usable(now) and now["run_id"] == run["id"]:
+                write_marker(path, run["_m"], exclusive=False)
+        except OSError:
+            log.exception("the run marker of %s could not record take %s", run["project"], run["_m"]["file_n"])
 
     def _add(self, run: dict, cleaner: Cleaner | None, lines: list[str]) -> None:
         out: list[str] = []
@@ -1917,6 +1945,7 @@ class RunManager:
                 self._watching.discard(run["id"])
 
     def _take_of(self, run: dict) -> dict | None:
+        self._follow_number(run)
         m, pdir = run["_m"], run["_pdir"]
         jdir = pdir / "jobs" / m["job"]
         return self._new_take(pdir, m["job"], set(m.get("before") or []), jdir / f"take_{m['file_n']}.mp4",
@@ -1942,6 +1971,7 @@ class RunManager:
     def _finish_locked(self, run: dict, code: int | None) -> None:
         """Ledger check and registration, the take-log entry of a paid run, then the marker goes, last. Runs once per
         run, with the finish lock held. `code` None: the exit code is unknown (a run another desk started)."""
+        self._follow_number(run)
         m, pdir = run["_m"], run["_pdir"]
         jid, n = m["job"], m["file_n"]
         jdir = pdir / "jobs" / jid
@@ -1974,12 +2004,13 @@ class RunManager:
             if arrived and code in (0, None) and m["phase"] == "paid":
                 logged, log_refused = self._log_take(pdir, jid, take, m, notes)
             elif arrived and code in (0, None):  # fetched or registered later: the values its paid run kept
-                kept = read_kept(pdir, jid, n, pid)
+                was = m.get("take") or n  # kept under the number it was fetched for, which can have moved since
+                kept = read_kept(pdir, jid, was, pid)
                 if kept is None:
                     notes.append(NOT_KEPT)
                 else:
                     logged, log_refused = self._log_take(pdir, jid, take, kept, notes)
-                kp = kept_path(pdir, jid, n)
+                kp = kept_path(pdir, jid, was)
                 if kp.exists():
                     remove_marker(kp)  # used once, or not to be trusted: either way it goes
             elif not arrived and m["phase"] == "paid" and (pid or mp4.is_file() or r.open):

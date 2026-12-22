@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import sys
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -177,6 +178,60 @@ def test_a_damaged_missing_or_held_memory_changes_no_answer(tmp_path, read, dama
     assert say() == want
     f.is_dir() or f.write_bytes(whole.replace(b'": [', b'": ["', 1))  # a change of one letter
     assert say() == want
+
+
+def test_a_memory_with_rows_of_another_shape_loses_those_rows_only(tmp_path, read):
+    p = build(tmp_path)
+    for f in p.rglob("*"):
+        if f.is_file():
+            old(f)
+    say = lambda: fp.affected(fp.Ledger(str(p)).load())
+    want, f = say(), files.shown_file(p)
+    good = json.loads(f.read_bytes().partition(b"\n")[2])
+    first, row = next(iter(good.items()))
+    assert len(good) > 1
+    rows = [{**good, first: x} for x in (5, row[:2], [*row[:2], 7], [*row[:2], "x" * 40], ["1", *row[1:]], [True, *row[1:]], None, {"a": 1})]
+    for body in (*(json.dumps(r).encode() for r in rows), b"[1, 2]", b"7", b"[" * 200000):
+        f.write_bytes(files.hashlib.sha1(body).hexdigest().encode() + b"\n" + body)
+        del read[:]
+        assert say() == want
+        assert set(read) == {Path(first).name} or not body.startswith(b"{")  # the others are still remembered
+
+
+def test_only_the_memorys_own_files_are_swept(world, read, tmp_path):
+    f = old(touch(world / "a.png", "a"))
+    shown(world, f)
+    seen, late = files.shown_file(world).parent, 31 * 86400
+    keep = [old(touch(seen / n, "x"), late) for n in ("notes.txt", "0123456789abcdef.txt", "0123456789ABCDEE.json", "0123.json", "a0123456789abcdef.json")]
+    folder = seen / "0123456789abcded.json"
+    folder.mkdir(), old(folder, late)
+    goes = old(touch(seen / "0123456789abcdef.json", "x"), late)
+    f.write_text("b"), old(f, 50)
+    shown(world, f)
+    assert all(x.exists() for x in keep) and folder.is_dir() and not goes.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a thing of Windows")
+def test_nothing_is_swept_through_a_junction(world, read, tmp_path):
+    seen, theirs = files.shown_file(world).parent, tmp_path / "theirs"
+    f = old(touch(theirs / "0123456789abcdef.json", "x"), 31 * 86400)
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(seen), str(theirs)], capture_output=True, check=True)
+    shown(world, old(touch(world / "a.png", "a")))
+    assert f.exists() and not files.stays_inside(seen, tmp_path) and files.stays_inside(theirs, tmp_path)
+
+
+def test_a_new_file_on_a_disk_without_hard_links(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "link", lambda *a: (_ for _ in ()).throw(OSError(1, "no links here")))
+    f = tmp_path / "a.txt"
+    files.new(f, b"one")
+    with pytest.raises(FileExistsError):
+        files.new(f, b"two")
+    assert f.read_bytes() == b"one" and files.new_named(tmp_path, "a", ".txt", b"three").read_bytes() == b"three"
+    sync = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: sync(fd) if not (tmp_path / "b.txt").exists() else (_ for _ in ()).throw(OSError(28, "full")))
+    with pytest.raises(OSError, match="full"):
+        files.new(tmp_path / "b.txt", b"half")
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["a.txt", "a_1.txt"]
 
 
 def test_affected_reads_no_file_twice_that_did_not_change(tmp_path, read):

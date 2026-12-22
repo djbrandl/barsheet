@@ -476,21 +476,41 @@ def send(route, job_dir, args, job, inp, prompt, media, read, rq, s, key):
                 left = unwritten(lambda: store.refuse(r))
                 raise NotMade(f"{e}\n  note: the record of take {r.take} could not be removed ({left})") if left else e
             except NoAnswer as e:
-                left = unwritten(lambda: store.lose(r, e.pid))
+                left = unwritten(lambda: moved(r, store.lose(r, e.pid)))
                 raise NoAnswer(f"{e}\n  note: its id {e.pid} could not be written to take {r.take} ({left})") if left else e
             pid, lint_kept = store.id_of(extra), {"prompt_lint": prompt_lint} if prompt_lint else {}
             try:
-                r = store.answer(r, pid, {**extra, **lint_kept})  # the id first, before anything else
+                r = moved(r, store.answer(r, pid, {**extra, **lint_kept}))  # the id first, before anything else
             finally:  # into the run's log whatever became of the record; an output that is closed costs neither
                 with contextlib.suppress(OSError, ValueError):
                     print(f"  request {pid} submitted -> take_{r.take}.json (resume with --resume {pid})", flush=True)
-        return store.keep(r, {
+        return moved(r, store.keep(r, {
             "inputs": {k: v for k, v in body.items() if k != "prompt"},
             "local_files": {os.path.relpath(origin[Path(k)], job_dir).replace("\\", "/"): v for k, v in urls.items()},
             "prompt_file": inp.get("prompt_file") or "prompt.txt", "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
             "sent_prompt_sha256": hashlib.sha256(ctx["text"].encode("utf-8")).hexdigest(),
             "prompt_words": len(ctx["text"].split()), "prompt_chars": len(ctx["text"]),
-            "quote": q, **({"prepared": prep} if prep else {})})
+            "quote": q, **({"prepared": prep} if prep else {})}))
+
+
+def moved(was, r):
+    """`r`, what a step made of the request `was`. When its file was held by another program it is kept under another number
+    by now; the desk goes by this line."""
+    if r.take != was.take:
+        with contextlib.suppress(OSError, ValueError):
+            print(f"  the record of this request is take_{r.take}.json from here on", flush=True)
+    return r
+
+
+@contextlib.contextmanager
+def only_its_kind():
+    """A connection that fails ends the run with the kind of the error alone: its text can hold the key or a signed address."""
+    import requests
+    try:
+        yield
+    except requests.RequestException as e:
+        sys.exit(f"STOPPED: the connection to the provider failed ({type(e).__name__}). A request that was submitted is not lost: "
+                 f"--resume <its request id> fetches it, no new charge.")
 
 
 def unwritten(step):
@@ -506,7 +526,7 @@ def asking(job_dir):
     """Held (store.send_lock) from before the paid request goes out until its answer is written: everyone else sees that this
     run still waits, two runs never ask at once, and the system lets go of it when the run is killed."""
     lock = store.send_lock(job_dir)
-    if not lock.acquire(2):
+    if not store.got(lock, 2):
         sys.exit("NOT SENT: another run of this job still waits for the provider's answer. Nothing was billed.")
     try:
         no_open_request(job_dir, mine=True)  # one may have been asked for while this run checked and uploaded
@@ -594,13 +614,13 @@ def run(route, job_dir, args, loaded=(), found=None):
                 sys.exit(f"NOT FETCHED: the request of take {n} is not open any more. Look again.")
             opened = False
         if state in ("done", "failed"):  # with the address it was fetched at
-            r = store.adopt(job_dir, rec) if r is None else r if rec == r.record else store.keep(r, rec)
+            r = store.adopt(job_dir, rec) if r is None else r if rec == r.record else moved(r, store.keep(r, rec))
         if state == "done":
             url, data = info
             break
         if state == "failed":
             status, error, data = info
-            r = store.fail(r, status, error, data)
+            r = moved(r, store.fail(r, status, error, data))
             ledger_take(r, r.file, route, error=f"{status}: {str(error)[:300]}")
             sys.exit(f"request {pid} {status}: {error}")
         if state == "stop":
@@ -616,18 +636,18 @@ def run(route, job_dir, args, loaded=(), found=None):
             print(f"  {info}  {time.time() - t0:.0f} s")
         time.sleep(POLL_S)
 
-    r = store.done(r, url, data)  # a failed download can be retried with --resume
-    dst = r.video
-    part = dst.with_suffix(".mp4.part")
+    r = moved(r, store.done(r, url, data))  # a failed download can be retried with --resume
+    part = r.video.with_suffix(".mp4.part")
     sends.download(requests, url, part)
-    r = store.fetch(r, part)
-    info = probe(dst) or {}
+    info = probe(part) or {}
     v = next((st for st in info.get("streams", []) if st.get("codec_type") == "video"), {})
     aus = [st for st in info.get("streams", []) if st.get("codec_type") == "audio"]
     res = {"duration_s": float(info.get("format", {}).get("duration", 0)), "width": v.get("width"),
            "height": v.get("height"), "fps": fps(v.get("r_frame_rate", "0/1")),
            "audio_streams": [f"{a['codec_name']} {a.get('channels', '?')}ch" for a in aus]}
-    r = store.keep(r, {"result": res})
+    r = moved(r, store.keep(r, {"result": res}))  # the last word of the record: its number is the video's
+    r = store.fetch(r, part)
+    dst = r.video
     print(f"done in {time.time() - t0:.0f} s -> {dst}")
     print(f"  {res['duration_s']:.2f} s  {res['width']}x{res['height']}  {res['fps']:g} fps  "
           f"audio: {', '.join(res['audio_streams']) or 'none'}")
@@ -674,7 +694,8 @@ def main():
                  f'("fal-seedance" for Seedance 2.5) or pass --route. Known: {", ".join(sorted(ROUTES))}')
     route = ROUTES[name]
     if args.go or args.resume:
-        run(route, job_dir, args, loaded, found)
+        with only_its_kind():
+            run(route, job_dir, args, loaded, found)
         return
     with copies_folder() as folder:  # what is checked and uploaded is one private copy, as when it is sent
         media, origin, read = private_copy(media, folder, read)
@@ -693,7 +714,8 @@ def dry_run(route, job_dir, job, inp, prompt, media, origin, read):
     if route.dry_quote:
         if key:
             import requests
-            print("  " + route.dry_quote(route, requests, requests.Session(), key, job_dir, inp, ctx))
+            with only_its_kind():
+                print("  " + route.dry_quote(route, requests, requests.Session(), key, job_dir, inp, ctx))
         else:
             print(f"  {route.name} quote: skipped, no {route.name} key yet")
     print("dry run OK - no job submitted" + ("" if ctx.get("lint_ok", True) else

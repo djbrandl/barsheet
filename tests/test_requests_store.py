@@ -220,6 +220,14 @@ def test_one_asking_in_two_files_is_one_request(world, jd, lock, seen):
     assert store.open_of(jd) == []
 
 
+def test_an_answer_whose_file_can_be_read_and_not_written_over_goes_under_the_next_number(jd, lock, monkeypatch):
+    lock.acquire(0)
+    r, real = store.ask(jd, "fal-seedance", "5 s", 2.5, None), os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: real(a, b) if Path(b).name != "take_1.json" else (_ for _ in ()).throw(PermissionError()))
+    r = store.answer(r, "req-1", {})
+    assert (r.take, r.state) == (2, store.ANSWERED) and [(x.take, x.id) for x in store.of_job(jd)] == [(2, "req-1")]
+
+
 def test_a_write_reaches_the_disk_and_a_leftover_is_no_failure(tmp_path, monkeypatch):
     f, synced, real = tmp_path / "a.json", [], os.fsync
     monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(f.exists()), real(fd)))
@@ -307,3 +315,114 @@ def test_one_take_stands_in_the_ledger_once_whatever_it_is_registered_by(world, 
     assert fp.main(["take", str(world), "j", "add", str(video)]) in (0, None)
     assert store.one(jd, 1).state == store.REGISTERED and store.open_of(jd) == []
     assert fp.main(["take", str(world), "j", "add", str(video)]) == 1 and len(takes(world)) == 1
+
+
+# --------------------------------------------------------------------------- a number used again, and the ledger's word
+def by_hand(world: Path, name: str = "take_1.mp4", *args) -> Path:
+    """A video the director put in the job's folder and added, with no request."""
+    f = touch(world / "jobs/j" / name, b"by hand")
+    assert fp.main(["take", str(world), "j", "add", str(f), *args]) in (0, None)
+    return f
+
+
+ASK = {"asked": {"id": "a", "usd": 2}}
+
+
+@pytest.mark.parametrize("record, take, video, held", [
+    (ASK, {}, b"video", True),  # added by hand for a request that got no answer
+    (ASK, {}, None, False),  # its video is gone: the number was used again
+    (ASK, {"request_id": "req-0"}, b"video", False),  # another request's
+    ({"asked": {"id": "a", "request_id": "seen-1"}}, {"request_id": "seen-1"}, b"video", True),
+    ({"asked": {"id": "a", "request_id": "seen-1"}}, {"request_id": "seen-2"}, b"video", False),
+    ({"prediction_id": "req-1"}, {"request_id": "req-0"}, b"video", False),
+    ({"prediction_id": "req-1"}, {"request_id": "req-1"}, None, True),  # the id alone is enough
+    ("{", {"request_id": "req-1"}, b"video", True),  # a damaged record contradicts nothing
+    ("{", {"request_id": "req-1"}, None, False),
+    (ASK, {"bytes": 5}, b"video", True),
+    (ASK, {"bytes": 6}, b"video", False),  # another file than the one that was registered
+    ({"asked": {"id": "a", "at": "2026-12-20T10:00:00Z"}}, {"date": "2026-12-20T09:59:59Z"}, b"video", False),
+    ({"asked": {"id": "a", "at": "2026-12-20T10:00:00Z"}}, {"date": "2026-12-20T10:00:00Z"}, b"video", True),
+    ({"asked": {"id": "a", "at": "2026-12-20T10:00:00Z"}}, {"date": "2026-12-20"}, b"video", True),  # some time that day
+    ({"asked": {"id": "a", "at": "2026-12-20T10:00:00Z"}}, {"date": "2026-12-18"}, b"video", False),
+    ({"asked": {"id": "a", "at": "long ago"}}, {"date": 7}, b"video", True)])
+def test_a_take_settles_a_request_only_when_it_can_be_its_own(world, jd, record, take, video, held):
+    touch(jd / "take_1.json", record if isinstance(record, str) else json.dumps(record))
+    if video:
+        touch(jd / "take_1.mp4", video)
+    data = {"scenes": [{"jobs": [{"id": "j", "takes": [{"n": 1, "path": "jobs/j/take_1.mp4", **take}]}]}]}
+    [r] = store.of_job(jd, store.ledgered(data, world))
+    assert (r.state == store.REGISTERED) == held
+
+
+@pytest.mark.parametrize("name, args, n", [("take_1.mp4", (), 2), ("take_7.mp4", (), 8), ("other.mp4", (), 2)])
+def test_a_new_request_is_numbered_after_the_takes_of_the_ledger(world, jd, lock, name, args, n):
+    by_hand(world, name, *args).unlink()
+    assert store.next_take(jd) == n
+    lock.acquire(0)
+    r = store.ask(jd, "fal-seedance", "x", 1, None)
+    assert r.take == n
+    r = store.answer(r, "req-1", {})
+    assert (r.take, store.adopt(jd, {"prediction_id": "req-2"}).take, store.note(jd, {"route": "x"})) == (n, n + 1, n + 2)
+
+
+def test_while_the_ledger_does_not_read_the_files_alone_number_a_request(world, jd):
+    by_hand(world, "take_3.mp4").unlink()
+    touch(jd / "take_1.mp4")
+    assert store.next_take(jd) == 4
+    touch(world / "production.json", "{")
+    assert store.next_take(jd) == 2
+
+
+@pytest.mark.parametrize("name", ["answer", "lose", "keep", "done", "fail", "fetch"])
+def test_what_the_ledger_holds_never_stops_the_run_that_paid(jd, lock, monkeypatch, name):
+    lock.acquire(0)
+    r = store.ask(jd, "fal-seedance", "5 s", 2.5, None)
+    if name not in ("answer", "lose"):
+        r = store.answer(r, "req-1", {})
+
+    class Everything(store.Ledgered):
+        holds = lambda self, r: True
+    monkeypatch.setattr(store, "_look_up", lambda world: Everything())
+    r = DOORS[name](jd, r)
+    if name == "fetch":
+        assert r.video.read_bytes() == b"again"
+        return
+    rec = json.loads(r.file.read_text(encoding="utf-8"))
+    assert r.take == 1 and {"answer": rec.get("prediction_id") == "req-9", "lose": rec["asked"].get("request_id") == "seen-1",
+                            "keep": rec.get("result") == 1, "done": rec.get("output_url") == "https://y",
+                            "fail": rec.get("error") == "no"}[name]
+
+
+def test_a_request_after_a_deleted_take_of_the_same_name_stays_open_and_counted(world, jd, lock):
+    by_hand(world, "take_1.mp4").unlink()
+    touch(jd / "take_1.json", json.dumps({"price_estimate_usd": 2.5, "asked": {"id": "a", "at": base.now(), "usd": 2.5}}))
+    assert [r.take for r in store.open_of(jd)] == [1]
+    assert [(x["take"], x["state"], x["usd"]) for x in fp.off_ledger(fp.Ledger(str(world)).load())] == [(1, "asked", 2.5)]
+    lock.acquire(0)
+    with pytest.raises(store.StepRefused):
+        store.ask(jd, "fal-seedance", "x", 1, None)
+
+
+def test_a_send_lock_that_cannot_be_opened_is_a_run_that_may_still_wait(world, jd, lock, monkeypatch):
+    put(jd, lock, store.UNCLEAR)
+    monkeypatch.setattr(base.FileLock, "acquire", lambda self, *a: (_ for _ in ()).throw(PermissionError("secret path"))
+                        if self.path.name == "send.lock" else True)
+    monkeypatch.setattr(base.FileLock, "release", lambda self: None)
+    assert store.sending(jd) and store.one(jd, 1).state == store.ASKED
+    with pytest.raises(store.StepRefused, match="still running"):
+        store.clear(jd, 1)
+    assert fp.main(["status", str(world)]) in (0, None)
+
+
+def test_a_read_only_send_lock_breaks_no_page(world, jd, lock):
+    put(jd, lock, store.UNCLEAR)
+    lock.path.chmod(0o444)
+    try:
+        assert len(store.open_of(jd)) == 1 and fp.main(["status", str(world)]) in (0, None)
+    finally:
+        lock.path.chmod(0o666)
+
+
+def test_a_record_nested_too_deep_is_damaged(jd):
+    touch(jd / "take_1.json", b"[" * 200000)
+    assert store.one(jd, 1).state == store.DAMAGED

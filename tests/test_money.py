@@ -96,3 +96,40 @@ def test_the_spend_page_and_the_cap_check_say_the_same_of_a_job(world, jd, lock)
     L = fp.Ledger(str(world)).load()
     [jb] = fp.spend_facts(L)["films"][0]["jobs"]
     assert jb["cap_spent"] == 4.5 == money.cap_total(money.against_cap(L.data, L.outside, "j"))
+
+
+@pytest.mark.parametrize("line", ['{"job": ["a"], "take": 1, "usd": 1}', '{"job": "j", "take": {"a": 1}, "usd": 1}',
+                                  '{"kind": "judge", "job": {}, "take": 1}', "[" * 200000],
+                         ids=["job", "take", "judge", "deep"])
+def test_a_line_of_a_shape_no_command_writes_does_not_read(world, capsys, line):  # noqa: F811
+    add_log(world, line, {"job": "j", "take": 1, "usd": 0.5})
+    assert outside(world) == [("j", 1, "log", 0.5), (money.THE_LOG, None, "unread", None)] and spent(world) == (0.5, 1)
+    capsys.readouterr()
+    assert fp.main(["status", str(world)]) in (0, None)
+    assert "not known, because it cannot be read: the take log" in capsys.readouterr().out
+    with pytest.raises(takes.UserError, match="line 1 is"):
+        takes.read_log(world)
+
+
+def test_lines_without_a_number_are_each_a_take(world):  # noqa: F811
+    add_log(world, {"job": "j", "usd": 0.5}, {"job": "j", "usd": 0.25}, {"job": "j", "usd": "?"}, {"job": "j", "take": 1, "usd": None})
+    assert spent(world) == (0.75, 2)
+    L = fp.Ledger(str(world)).load()
+    assert money.cap_total(money.against_cap(L.data, money.read(L.data, world), "j")) == 0.75
+    assert takes.main(["check", str(world), "--job", "j", "--seconds", "5", "--cap-usd", "3", "--price-usd", "1"]) == 0
+
+
+def test_a_request_with_the_number_of_another_take_counts_beside_it(world, jd, lock, capsys):  # noqa: F811
+    """Takes 1 and 2 of the ledger came from elsewhere; the request that was never fetched is file no. 1."""
+    for n in (1, 2):
+        assert fp.main(["take", str(world), "j", "add", str(touch(world / f"other/x{n}.mp4", b"%d" % n)), "--usd", "1"]) in (0, None)
+    touch(jd / "take_1.json", json.dumps({"price_estimate_usd": 2.36, "asked": {"id": "a", "usd": 2.36}}))
+    add_log(world, {"job": "j", "take": 1, "usd": 1.5})  # the log goes by the ledger's numbers
+    L = fp.Ledger(str(world)).load()
+    rows = money.against_cap(L.data, money.read(L.data, world), "j")
+    assert sorted((r["take"], r["where"], r["usd"]) for r in rows) == [(1, "asked", 2.36), (1, "log", 1.5), (2, "ledger", 1.0)]
+    [jb] = fp.spend_facts(L)["films"][0]["jobs"]
+    assert jb["cap_spent"] == pytest.approx(4.86)
+    capsys.readouterr()
+    assert takes.main(["check", str(world), "--job", "j", "--seconds", "5", "--cap-usd", "5", "--price-usd", "1"]) == 1
+    assert "$4.86 spent + $1.00 is over the $5.00 cap" in capsys.readouterr().out

@@ -712,6 +712,31 @@ def test_a_corrupt_kept_record_means_no_entry_and_the_take_still_registers(desk,
     assert runs.read_marker(runs.marker_path(desk.alpha)) is None
 
 
+def test_the_desk_follows_a_record_that_went_under_another_number(desk, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "moved")
+    q = ready(desk.mgr)
+    desk.mgr.start("alpha", q["id"], 1.32, "action", None)
+    until(lambda: runs.read_marker(runs.marker_path(desk.alpha))["file_n"] == 2)
+    st = desk.mgr.status("alpha")  # while it goes on, its request is the run's own
+    assert st["run"]["state"] == "running" and st["unfinished"] == st["unanswered"] == []
+    run = wait_done(desk.mgr)
+    assert (run["state"], run["take"], run["usd"], run["logged"], run["resume_id"], run["unanswered"]) == ("done", 1, 1.32, True, None, False)
+    [t] = job_takes(desk.alpha)
+    assert Path(t["path"]).name == "take_2.mp4" and [e["take"] for e in log_entries(desk.alpha)] == [1]
+    st = desk.mgr.status("alpha")
+    assert st["unfinished"] == st["unanswered"] == [] and desk.mgr.prepare("alpha", "j_a")["ok"]
+
+
+def test_a_fetched_take_whose_record_moved_is_logged_with_its_kept_values(desk, monkeypatch):
+    rid = fail_a_take(desk, monkeypatch)
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "moved")
+    desk.mgr.resume("alpha", "j_a", rid)
+    run = wait_done(desk.mgr)
+    assert (run["state"], run["take"], run["logged"]) == ("done", 1, True)
+    assert log_entries(desk.alpha)[0]["label"] == "action" and not runs.kept_path(desk.alpha, "j_a", 1).exists()
+    assert [Path(t["path"]).name for t in job_takes(desk.alpha)] == ["take_2.mp4"]
+
+
 def test_resume_refuses_bad_request_ids(desk):
     touch(desk.alpha / "jobs/j_a/take_1.json", json.dumps({"prediction_id": "req-123456"}))
     for bad in ("../../etc/passwd", "a/b/c/d/e", "short", "x" * 121, "req 123456", None, 12345678, "--go-123"):
@@ -889,6 +914,18 @@ def marker(p: Path, **over) -> Path:
          "log": "j_a_take1_20261220T000000.log", "started": "2026-12-20T00:00:00Z", **over}
     touch(p / "takes/runs" / m["log"], "  uploading\nTraceback (most recent call last):\n  x\nBoom: no\n")
     return touch(p / "takes/runs/going.json", json.dumps(m))
+
+
+def test_a_dead_runner_whose_record_moved_is_finished_from_its_log(desk):
+    jd = desk.alpha / "jobs/j_a"
+    touch(jd / "take_2.json", json.dumps({"prediction_id": "req-zzzzzz", "price_estimate_usd": 1.32}))
+    touch(jd / "take_2.mp4", b"video")
+    f = marker(desk.alpha)
+    touch(desk.alpha / "takes/runs/j_a_take1_20261220T000000.log", "  the record of this request is take_2.json from here on\r\n"
+          "  request req-zzzzzz submitted -> take_2.json (resume with --resume req-zzzzzz)\r\n")
+    run = desk.mgr.status("alpha")["run"]
+    assert (run["state"], run["take"], run["usd"], f.exists()) == ("done", 1, 1.32, False)
+    assert [t["request_id"] for t in job_takes(desk.alpha)] == ["req-zzzzzz"]
 
 
 def test_a_dead_runner_with_its_take_on_disk_is_finished_from_the_files(desk):

@@ -458,3 +458,12 @@ def test_voices_failure_writes_nothing(env, capsys, monkeypatch):
         voice_run.Failed("ElevenLabs did not accept the key (401)", 401, "invalid_api_key")))
     code, out = run("voices", "--go", capsys=capsys)
     assert code == 4 and "did not accept the key" in out and not env.voices.exists()
+
+
+@pytest.mark.parametrize("key", [f"{KEY}\nsecond", f"{KEY} x", f"{KEY}\x07x", f"{KEY}\u00e9"])
+def test_a_key_that_cannot_be_one_is_refused_without_showing_it(env, capsys, key):
+    h = expect_of(run(env.p, "s01", capsys=capsys)[1])
+    env.key.write_text(key, encoding="utf-8")
+    code, out = run(env.p, "s01", "--go", "--expect", h, capsys=capsys)
+    assert code == 3 and "no key has" in out and env.srv.calls == []
+    no_leak(env, out)

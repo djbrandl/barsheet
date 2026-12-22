@@ -45,11 +45,14 @@ def read_log(world: Path) -> Log:
             continue
         try:
             e = json.loads(line.decode("utf-8"))
-            why = None if isinstance(e, dict) else "not an entry"
+            why = "not an entry" if not isinstance(e, dict) else \
+                "of no job or take" if any(isinstance(e.get(k), (list, dict)) for k in ("job", "take")) else None
         except json.JSONDecodeError as x:
             why = f"not JSON ({x.msg})"
         except UnicodeDecodeError:
             why = "not text"
+        except RecursionError:
+            why = "not an entry"
         if why:
             bad = bad or f"{path}: line {i} is {why}"
         else:
@@ -91,14 +94,17 @@ def outside(data, at: Beside) -> list[dict]:
             held.add((jb["id"], t.get("n")))
     rows = {(r.folder.name, r.take): {"state": ROW[r.state], "usd": None if r.unread else r.usd, "estimated": True}
             for r in at.requests if r.state in ROW and r.away is None}
+    unnumbered = []
     for e in at.log.takes:
         key = (e.get("job"), e.get("take"))
-        if key not in held and rows.get(key, {}).get("state") not in ("asked", "sent"):  # one take, one line
+        if key[1] is None:  # each of these is a take of its own
+            unnumbered.append((key, {"state": "log", "usd": base.dollars(e.get("usd")), "estimated": bool(e.get("usd_est"))}))
+        elif key not in held and rows.get(key, {}).get("state") not in ("asked", "sent"):  # one take, one line
             rows[key] = {"state": "log", "usd": base.dollars(e.get("usd")), "estimated": bool(e.get("usd_est"))}
     for what, bad in ((THE_LOG, at.log.bad), (WHOSE, not at.whose)):
         if bad:
             rows[(what, None)] = {"state": "unread", "usd": None, "estimated": True}
-    return [{"job": job, "take": n, "film": film.get(job), **r} for (job, n), r in rows.items()]
+    return [{"job": job, "take": n, "film": film.get(job), **r} for (job, n), r in [*rows.items(), *unnumbered]]
 
 
 def _takes(data):
@@ -134,18 +140,17 @@ def unread(rows: list[dict]) -> list[str]:
 
 def against_cap(data, at: Beside, job: str) -> list[dict]:
     """Every generation of a job as its cap counts it, each once: [{take, where: log | ledger | asked | sent | here | unread,
-    usd}]. For a take in both the take log's charge stands, as the cap was always held to; cost entries are no takes."""
-    logged = {e.get("take"): base.dollars(e.get("usd")) for e in at.log.takes if e.get("job") == job}
-    out = {}
-    for _, jb, t in _takes(data):
-        if jb["id"] == job and t:
-            n, usd = t.get("n"), base.dollars(t.get("usd"), HAND)
-            out[n] = {"take": n, "where": "ledger", "usd": usd}
-    out |= {r["take"]: {"take": r["take"], "where": r["state"], "usd": r["usd"]} for r in outside(data, at)
-            if r["job"] == job and r["take"] not in out}
-    for n in logged.keys() & out.keys():
-        out[n] |= {"where": "log"} if logged[n] is None else {"where": "log", "usd": logged[n]}
-    return list(out.values())
+    usd}]. The take of a request is the number of its file, so it can be that of another take of the ledger: both count. For a
+    take in both the take log's charge stands, as the cap was always held to; cost entries are no takes."""
+    logged = {e["take"]: base.dollars(e.get("usd")) for e in at.log.takes if e.get("job") == job and e.get("take") is not None}
+    held = [{"take": t.get("n"), "where": "ledger", "usd": base.dollars(t.get("usd"), HAND)}
+            for _, jb, t in _takes(data) if jb["id"] == job and t]
+    beside = [{"take": r["take"], "where": r["state"], "usd": r["usd"]} for r in outside(data, at) if r["job"] == job]
+    of_ledger = {r["take"] for r in held}  # the log goes by these numbers
+    for r in [*held, *(r for r in beside if r["take"] not in of_ledger)]:
+        if r["take"] in logged:
+            r |= {"where": "log"} if logged[r["take"]] is None else {"where": "log", "usd": logged[r["take"]]}
+    return held + beside
 
 
 def cap_total(rows: list[dict]) -> float:

@@ -432,7 +432,7 @@ def cmd_check(a) -> int:
     sent = [r for r in rows if r["where"] not in ("log", "ledger")]
     count = len(rows) - len([r for r in sent if r["where"] != "here"])  # the takes in hand
     done = money_.cap_total(rows)
-    unpriced = sorted(r["take"] for r in rows if r["usd"] is None)
+    unpriced = sorted((r["take"] for r in rows if r["usd"] is None), key=lambda n: (not isinstance(n, int), str(n).zfill(6)))
     only_ledger = sum(r["where"] == "ledger" for r in rows)
     where = (f"{sum(r['where'] == 'log' for r in rows)} logged" + (f", {only_ledger} in the ledger only" if only_ledger else "")
              + (f", {len(sent)} paid for and not in the ledger" if sent else ""))
