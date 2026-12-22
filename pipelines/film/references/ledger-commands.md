@@ -9,6 +9,11 @@ fp project <p> set [init's flags but --title optional; --length ""/--bpm "" clea
 fp project <p> set --background T | --background-file F               # the world's background: backstory, context; "" clears
 fp film <p> add --title T [--about T] [--length S] [--order k]   # a new film fNN (never reused)
 fp film <p> set <fid> [--title T] [--about T] [--length S|""] [--order k] | remove <fid> | list [--json]
+fp film <p> fork <fid> [--title T]                        # the director's: the film again as a variant, "<title> (variant)" by default
+    # new ids for its scenes, shots and current jobs, and an own file for each text (idea, script, beats, plan, prompts);
+    #   versions keep their verdict, jobs start as drafts with their prompt pending. Pictures, guides, clips and sounds
+    #   are named, not copied; cast, places, locks and library are shared. Takes, costs, caps, budget, flags, reports,
+    #   the finish gate and history jobs stay with the parent. It can be reverted until one of its jobs was run
     # add and set also take --budget USD (0.01 to 100000, "" clears; what the director means to spend: a desk turn may not
     #   set it, and going over it refuses nothing)
     # add and set also take --background T | --background-file F (the film's background, at most 12000 characters; "" clears)
@@ -20,7 +25,8 @@ fp cast <p> add|set <Name> [--sheet P] [--voice P] [--height "6'8\""] [--colour 
 fp cast <p> remove <Name>                                   # refused while a shot, line, library entry or lock names it
 fp location <p> add|set <name> [--plate P] [--about T]      # add needs one of them; also: list, remove <name>
     # cast, location and ref add|set (ref want too): [--real "<real game or world>"] [--real-refs r004,r007]; "" clears.
-    #   A desk turn does not change such a design's words, height, sheet or plate, nor remove it
+    #   A desk turn replaces no words, height, sheet, plate, LoRA or prompt of such a design, writes no lock of it and does
+    #   not remove it; with a source picture named it fills what is empty (ledger.md)
 fp cast|location <p> fill <name> <file>                     # the sheet or plate it has none of (or whose file is gone); never replaces one
 fp cast|location <p> state <name> draft|tested|locked [--evidence E] [--note T]   # tested needs --evidence; a place whose plate is not there stays draft
     # locked, and leaving locked, are the director's; while locked --sheet/--voice/--plate and remove are refused
@@ -126,7 +132,7 @@ ledger-sound.md); `film list` prints `fp.film_facts`; `ready` prints `fp.readine
 
 **For the desk** (functions the server calls): `fp.film_facts(data, fid)` -> `{id, title, about, order, background_characters,
 target_length_s (its own, else the format's), budget_usd (or null), over (dollars past it, or null), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
-(entries naming its jobs), outside (its jobs' takes the ledger does not hold: `fp.off_ledger`), total, unpriced}, waiting (pending verdicts), step ("step N/7 name"), step_key, finish}`;
+(entries naming its jobs), outside (its jobs' takes the ledger does not hold: `fp.off_ledger`), total, unpriced}, waiting (pending verdicts), step ("step N/7 name"), step_key, finish, forked_from {film, title, gone} or null}`;
 `fp.film_step(L, film)` (the step of `fp.next_work(L, film)`); `fp.readiness(L, film=None, scene=None, job=None)` -> `{"films": [{id, title, counts,
 scenes: [{id, name, track, counts, needs, shots: [{shot, range_s, job, needs [{key, kind, label, exists, state,
 own_job, note, optional[, notices]}], draft {ready, why}, final {ready, unmet [{rung, why}], waived, waived_unmet},

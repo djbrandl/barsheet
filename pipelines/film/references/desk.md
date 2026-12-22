@@ -7,7 +7,7 @@ A local browser app over the film pipeline. An agent fills in the world's data m
 - The director: `start.bat` in the platform's folder (any Python 3.11 or later; local rendering needs `comfy_home` set in `barsheet.local.json`). It opens `http://127.0.0.1:8770/`; closing its window stops the desk, never a run that is going.
 - A Claude session: the preview named `barsheet` in `.claude/launch.json`. It runs with the live tools: never press a check or a start there. Opening Health is safe there: it makes one bare connection per internet service, with no key, no request and no charge.
 - To exercise runs: `python tests/scratch_desk.py --port <n>`. It serves these page files over a throwaway world with two films, wired to stand-in tools; nothing real can be started from it, and it never touches `projects/` or the platform inbox.
-- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`, `test_find.py`, `test_backups.py`, `test_edit_list.py`, `test_run_times.py`, `test_prompt_check.py`, `test_real_designs.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
+- Tests: `tests/test_film_desk.py`, `test_film_desk_runs.py`, `test_fp_mcp.py`, `test_film_production.py`, `test_changes.py`, `test_takes.py`, `test_targets.py`, `test_h3_run.py`, `test_review_run.py`, `test_voice_run.py`, `test_learnings.py`, `test_tool_health.py`, `test_find.py`, `test_backups.py`, `test_edit_list.py`, `test_run_times.py`, `test_prompt_check.py`, `test_real_designs.py`, `test_forks.py`. `tests/probe_desk_turn.py` is run by hand: it tries a real Claude turn against the turn's limits, on decoys.
 
 ## Pages
 
@@ -17,7 +17,7 @@ The steps are the navigation, in the order a film is usually made. The order is 
 
 | Page | Shows | The director's writes |
 |---|---|---|
-| World | the films with their step, length and spend; the Spend section; the real games and worlds its designs belong to; the world's out-of-date list, flags, learnings and settings; its archives and what was kept before each removal | new film, film title, about, length, budget, order, removal; world settings; an archive |
+| World | the films with their step, length and spend; the Spend section; the real games and worlds its designs belong to; the world's out-of-date list, flags, learnings and settings; its archives and what was kept before each removal | new film, a variant of a film, film title, about, length, budget, order, removal; world settings; an archive |
 | Film (the strip) | one strip across the window in the film's own bars: scenes in order, each current job a stretch on its shots' range, each showing the furthest picture made for it. Above it one sentence: what waits on the director, what is running, or the next step; and planned length against the film's target. Below: this film's waiting items, or the selected stretch | verdicts; every Edit and Add below |
 | Idea | the film's idea, by version, and the world's song brief | new versions, an edit in place, removals, verdicts |
 | Script | the film's script, by version, and the spoken lines scene by scene | new versions, an edit in place, removals, verdicts, lines |
@@ -35,6 +35,10 @@ Addresses are `#/p/<world>/f/<film>/<step>[/<item>]`; `#/p/<world>` is the world
 Colour means one thing each: filled amber waits on the director; a hollow amber ring is worth a look (out of date, an open flag); cyan is the machine running; red is refused, failed or over a limit. Approved work carries no colour. The ground is neutral grey because takes are judged on it.
 
 Background (backstory and context, the director's words) is a section of the world page for the world and of a film's home, above "This film", for the film; "Edit background" opens it as one text.
+
+## A variant of a film
+
+A film's Settings has "Make a variant": a second film that starts as the first one is and says "variant of <title>" on the world page and on its own. Its idea, script, scenes, shots, lines and current jobs come along with their versions and verdicts, and changing one film never changes the other. The cast, places, locks and library stay shared. Takes, spend, the budget, flags, reports and jobs that are history stay with the parent; each copied job starts as a draft and its prompt waits on the director again, because an approval covers what that one job sends. Making one is the director's press, never a turn's. Revert, in the variant's Activity, takes it away whole until one of its jobs was run; the copied files stay in their folders.
 
 ## Waiting on you
 

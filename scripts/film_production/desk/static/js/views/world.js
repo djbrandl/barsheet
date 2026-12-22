@@ -12,6 +12,7 @@ import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
 import { sourcesBody } from "../sources.js";
+import { variantOf, variantForm } from "../forks.js";
 import { sec, flagRow, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -78,7 +79,7 @@ export function openFilmSettings(ctx, fid, field = null) {
         await ctx.refreshAll().catch(() => {});
       },
     });
-    return h("div", {}, form.el, h("div", { class: "fm-danger" }, remove.el));
+    return h("div", {}, form.el, variantForm(ctx, f, () => m.close(), form), h("div", { class: "fm-danger" }, remove.el));
   }, field);
 }
 
@@ -122,6 +123,7 @@ function filmRow(L, f) {
     h("div", { class: "wd-film-head" },
       h("a", { class: "wd-film-title", href }, f.title || f.id),
       h("span", { class: "small faint mono" }, f.id),
+      f.forked_from ? h("span", { class: "small muted" }, variantOf(L.project, f)) : null,
       f.waiting ? h("span", { class: "wd-wait" }, `${f.waiting} ${f.waiting === 1 ? "waits" : "wait"} on you`) : null,
       h("span", { class: "spacer" }),
       button("Settings", { small: true, title: `Settings of ${f.title || f.id}`, onClick: () => openFilmSettings(L.ctx, f.id) }),

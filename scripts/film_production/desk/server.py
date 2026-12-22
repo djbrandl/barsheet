@@ -1305,6 +1305,7 @@ DIRECTOR_OPS = {
     "job.grade": lambda v, d: True,  # either direction: a draft runs on the paid route and loses the final's waiver
     "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
     **{op: lambda v, d: v.get("budget") is not None for op in ("film.add", "film.set")},  # money, like a job's cap
+    "film.fork": lambda v, d: True,  # the parent's verdicts go along; and a turn may be writing the files it copies
     "text.remove": lambda v, d: True,  # removing versions deletes their files
     "text.amend": lambda v, d: text_verdict(d, v) not in (None, "pending"),  # a turn edits only a pending version
     "gate.finish": lambda v, d: True,  # every gate write is the director's (fp's panel refusal says the same)
@@ -1336,6 +1337,7 @@ FIELD_OPS = {
         lambda v, b, a: "project"),
     "film.add": Op(("film", P, "add"), (_text("title", "--title", 200, required=True), *FILM_FIELDS), _world),
     "film.set": Op(("film", P, "set", "{fid}"), (FILM_ARG, _text("title", "--title", 200), *FILM_FIELDS), _world),
+    "film.fork": Op(("film", P, "fork", "{fid}"), (FILM_ARG, _text("title", "--title", 200, required=True)), _world),
     "film.remove": Op(("film", P, "remove", "{fid}"), (FILM_ARG,), _world),
     "scene.add": Op(("scene", P, "add", "{sid}"), (SCENE_ARG, _text("name", "--name", required=True),
                                                   _text("purpose", "--purpose"), SCENE_FIELDS[0],
@@ -2424,7 +2426,8 @@ class App:
             f["job"] = {"id": jb["id"], "on_ladder": jb["id"] in ladder_ids,
                         "takes": [{"n": t.get("n"), "verdict": t.get("verdict")} for t in jb["takes"]],
                         "prompt": {"v": cur["v"], "verdict": cur.get("verdict")} if cur else None}
-        still = next((p for p in stills if p.name.lower().startswith((short + "_", full + "_"))), None)
+        was = f"{sc.get('forked_from')}_{short}_".lower()  # a variant's scene shares the stills made for the parent's
+        still = next((p for p in stills if p.name.lower().startswith((short + "_", full + "_", was))), None)
         plate = None
         if jb is not None:
             if jb["id"] not in refs_cache:
@@ -4401,6 +4404,9 @@ class App:
         facts = fp.film_facts(L, fid)
         lines = [f"film {q(fid)} titled {q(film.get('title'))}, about {q(film.get('about') or '')}, "
                  f"{facts['step']}, {plural(len(facts['scenes']), 'scene')}"]
+        if up := facts["forked_from"]:
+            lines.append(f"a variant of film {q(up['film'])} {q(up['title'])}" + (", which is gone" if up["gone"] else "")
+                         + ": a change here never changes that film")
         for k in ([kind] if sep else fp.FILM_KINDS):
             sl = fp.slot("film", film, k)
             cur = fp.current(sl)

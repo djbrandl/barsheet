@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 import time
 import unicodedata
@@ -1546,7 +1547,7 @@ def film_facts(L: Ledger, fid: str) -> dict:
     waiting += sum(1 for sc in scenes for _ in open_items(None, sc))
     st = film_step(L, film)
     return {"id": film["id"], "title": film.get("title"), "about": film.get("about") or "", "order": film.get("order"),
-            "background_characters": len(background_of(film)),
+            "background_characters": len(background_of(film)), "forked_from": forks.parent(data, film),
             "target_length_s": film_target(data, film), "budget_usd": film.get("budget_usd"),
             "over": over_by(spent["total"], film.get("budget_usd")), "scenes": [sc["id"] for sc in scenes],
             "planned_s": num(round(sum(scene_planned_s(L, sc) or 0 for sc in scenes), 3)),
@@ -1966,6 +1967,7 @@ def sibling(name: str):
 changes = sibling("changes")
 backups = sibling("backups")
 real_designs = sibling("real_designs")
+forks = sibling("forks")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -5449,6 +5451,143 @@ def cmd_lock(a):
     return 0
 
 
+def _current_jobs(sc: dict) -> list[dict]:
+    """The scene's current jobs: those on the ladder and the drafts. Any other final job is history."""
+    on = [jb["id"] for jb in ladder_jobs(sc)]
+    return [jb for jb in sc["jobs"] if jb["id"] in on or job_grade(jb) == "draft"]
+
+
+def _fresh_scene_id(L: Ledger, taken: set[str]) -> str:
+    """The next sNN that no scene, shot or job has, had, or left files under."""
+    kept = {key.split("/")[0] for key in L.data.get("removed_max") or {}}
+    known = {sc["id"] for sc in L.data["scenes"]} | taken
+    n = max([int(m.group(1)) for x in known | kept if (m := re.fullmatch(r"s([0-9]{1,6})", x))], default=0) + 1
+    while (sid := f"s{n:02d}") in known | kept or any(id_owners(L.data, sid)) or any(
+            (L.dir / folder / sid).exists() for folder in ("scenes", "stills", "previs", "blockout", "refs")):
+        n += 1
+    return sid
+
+
+def _fresh_job_id(L: Ledger, fid: str, jid: str, taken: set[str]) -> str:
+    kept = {key.split("/")[0] for key in L.data.get("removed_max") or {}}
+    base = new = forks.job_name(fid, jid)
+    n = 1
+    while new in kept | taken or any(id_owners(L.data, new)) or (L.dir / "jobs" / new).exists():
+        n += 1
+        new = f"{base}_{n}"
+    return new
+
+
+def _copy_job_json(L: Ledger, old: str, new: str, copied: dict[Path, Path], made: list[Path]) -> None:
+    """A job.json written by hand goes along, its files named from the new folder and its prompt copied; one written from
+    the ledger is written again (fp package --write)."""
+    was, now_ = L.dir / "jobs" / old, L.dir / "jobs" / new
+    try:
+        spec = json.loads((was / "job.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(spec, dict) or spec.get("written_by") == load_targets().WRITTEN_BY:
+        return
+
+    def moved(rel):
+        if not isinstance(rel, str) or not rel.strip():
+            return rel
+        f = (was / rel).resolve()
+        try:
+            return posix(os.path.relpath(copied.get(f, f), now_.resolve()))
+        except ValueError:  # another drive
+            return posix(copied.get(f, f))
+
+    inputs = spec.get("inputs")
+    if isinstance(inputs, dict):
+        words = inputs.get("prompt_file") or "prompt.txt"
+        if isinstance(words, str):
+            _copy_text(L, {"path": posix(was / words)}, f"jobs/{new}", copied, made)
+        inputs["prompt_file"] = moved(words)
+        for key in ("reference_images", "reference_videos", "reference_audios"):
+            if isinstance(inputs.get(key), list):
+                inputs[key] = [moved(x) for x in inputs[key]]
+    now_.mkdir(parents=True, exist_ok=True)
+    made.append(now_ / "job.json")
+    made[-1].write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _copy_text(L: Ledger, entry: dict, folder: str, copied: dict[Path, Path], made: list[Path]) -> None:
+    """The variant's own copy of a text version's file; the entry then names it. A file that is gone, or whose name reads
+    as a key, is not copied and the entry keeps naming the parent's. copied: what this folder has already; made: every
+    file written."""
+    f = abs_path(L, entry.get("path") or "").resolve()
+    if not entry.get("path") or not f.is_file() or reads_as_key(f.name):
+        return
+    if f not in copied:
+        target = L.dir / folder / f.name
+        n = 1
+        while target.exists():
+            n += 1
+            target = L.dir / folder / f"{f.stem}_{n}{f.suffix}"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        made.append(target)
+        shutil.copyfile(f, target)
+        copied[f] = target.resolve()
+    entry["path"] = store_path(L, copied[f])
+
+
+def _fork_film(L: Ledger, a, film: dict) -> int:
+    """fp film fork: the film again as a variant (forks.py says what goes along). The files first, then one save; a fork that
+    cannot be saved leaves no file behind."""
+    if any(x is not None for x in (a.about, a.length, a.budget, a.order, a.background, a.background_file)):
+        raise refusal("A variant starts as its parent is; only its title is given. Change the rest on the variant.",
+                      f"fp film {L.cli} fork {film['id']} --title T")
+    data, films = L.data, L.data["films"]
+    title = free_text(a.title if a.title is not None else f"{str(film.get('title'))[:180]} (variant)", "the title", 200)
+    if not title:
+        raise refusal("The variant needs a title.", f"fp film {L.cli} fork {film['id']} --title T")
+    fid, seq = next_id(films, "f", data, "films_seq", 2)
+    new = copy.deepcopy({k: v for k, v in film.items() if k not in ("budget_usd", "finish", "created", "forked_from")})
+    new.update(id=fid, title=title, order=max((f.get("order", 0) for f in films), default=0) + 1, finish=None,
+               created=now(), forked_from={"film": film["id"], "title": film.get("title")})
+    order = max((sc.get("order", 0) for sc in data["scenes"]), default=0)
+    scenes, sids, jids, history_jobs = [], {}, {}, 0
+    for i, sc in enumerate(film_scenes(data, film), 1):
+        sids[sc["id"]] = _fresh_scene_id(L, set(sids.values()))
+        jobs = _current_jobs(sc)
+        history_jobs += len(sc["jobs"]) - len(jobs)
+        for jb in jobs:
+            jids[jb["id"]] = _fresh_job_id(L, fid, jb["id"], set(jids.values()))
+        scenes.append({**forks.copy_scene(sc, sids[sc["id"]], fid, jobs, jids), "order": order + i})
+    made: list[Path] = []
+    try:
+        copied: dict[str, dict[Path, Path]] = {}  # by folder: a file two owners name is copied for each
+        for entry, folder in forks.texts(new, fid, scenes):
+            _copy_text(L, entry, folder, copied.setdefault(folder, {}), made)
+        for old, jid in jids.items():
+            _copy_job_json(L, old, jid, copied.setdefault(f"jobs/{jid}", {}), made)
+        for x in library_of(data):  # a picture kept for a scene is kept for its copy too
+            named = [sids[s] for s in x.get("scenes") or [] if s in sids]
+            if named:
+                x["scenes"] = [*x["scenes"], *named]
+        films.append(new)
+        data["scenes"] += scenes
+        data["films_seq"] = seq
+        L.save(f"film {fid} added as a variant of {film['id']}: {title} (" + (", ".join(
+            f"{x} from {was}" for was, x in [*sids.items(), *jids.items()]) or "no scenes yet") + ")")
+    except BaseException as e:
+        for f in made:
+            f.unlink(missing_ok=True)
+            for d in (f.parent, f.parent.parent):
+                if d != L.dir and d.is_dir() and not any(d.iterdir()):
+                    d.rmdir()
+        if isinstance(e, OSError):
+            raise refusal("The variant's files could not be written, so no variant was made. The disk may be full, or a "
+                          "file may be open in another program.")
+        raise
+    print(f"film {fid} added (order {new['order']}): {title}, a variant of {film['id']}")
+    print(f"copied: {len(scenes)} scene(s), {len(jids)} job(s) as drafts, {len(made)} file(s)")
+    if history_jobs:
+        print(f"note: {history_jobs} job(s) that are history stay with {film['id']}")
+    return 0
+
+
 def cmd_film(a):
     """The world's films: each one script with its own idea, scenes, shots, takes and cut. An id is never reused."""
     L = Ledger(a.project).load()
@@ -5515,6 +5654,8 @@ def cmd_film(a):
     if not a.fid:
         raise refusal("Name the film.", f"fp film {L.cli} {a.op} FID")
     film = find_film(data, a.fid)
+    if a.op == "fork":
+        return _fork_film(L, a, film)
     if a.op == "remove":
         if any(x is not None for x in (a.title, a.about, a.length, a.budget, a.order, background)):
             raise refusal("Removing a film takes no field.", f"fp film {L.cli} remove {film['id']}")
@@ -5727,6 +5868,11 @@ def on_record(L: Ledger, save: dict, used: dict | None = None) -> str | None:
             return "This learning is also in the platform's inbox, where a revert does not reach."
         if p[0] == "scenes" and len(p) == 4 and p[2] == "jobs" and "before" not in c and job_was_run(L, p[3]):
             return f"Job {p[3]} was run or is running, so it stays."
+        if p[0] == "scenes" and len(p) == 2 and "before" not in c and (c.get("after") or {}).get("forked_from"):
+            ran = next((jb["id"] for jb in c["after"].get("jobs") or [] if job_was_run(L, jb["id"])), None)
+            if ran:
+                return f"Job {ran} was run or is running, so it stays."
+            continue  # its files are the parent's: what the parent's runs used stays on record there
         what, keys = "", []
         if p[0] == "library" and len(p) > 1 and ("before" not in c if len(p) == 2 else p[2] in ("path", "sha1", "wanted")):
             what, keys = f"Library {p[1]}", [("library", p[1])]
@@ -6455,8 +6601,8 @@ def build_parser() -> Parser:
     s.add_argument("--note")
 
     s = sub("film", cmd_film)
-    s.add_argument("op", choices=["add", "set", "remove", "list"])
-    s.add_argument("fid", nargs="?", help="set, remove: the film id fNN")
+    s.add_argument("op", choices=["add", "set", "fork", "remove", "list"])
+    s.add_argument("fid", nargs="?", help="set, fork, remove: the film id fNN")
     s.add_argument("--title")
     s.add_argument("--about")
     s.add_argument("--length", help="the film's target length in seconds; \"\" clears")
@@ -6761,6 +6907,8 @@ def panel_refusal(a) -> str | None:
         return "opening an archive as a world"
     if a.cmd == "film" and a.budget is not None:
         return "setting a film's budget"
+    if a.cmd == "film" and a.op == "fork":  # the parent's verdicts go along
+        return f"making a variant of film {a.fid}"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
         return f"recording gate {a.name} as {a.state}"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:

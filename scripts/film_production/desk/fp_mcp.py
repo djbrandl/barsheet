@@ -209,6 +209,8 @@ def director_act(a) -> str | None:
         return "opening an archive as a world"
     if a.cmd == "film" and a.budget is not None:
         return "setting a film's budget"
+    if a.cmd == "film" and a.op == "fork":
+        return f"making a variant of film {a.fid}"
     if a.cmd == "gate":
         state = {"pass": "passed", "fail": "failed"}.get(a.state, a.state)  # fp's panel refusal words
         return f"recording gate {a.name} as {state}"
