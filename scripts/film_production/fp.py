@@ -368,7 +368,8 @@ class Ledger:
         holds what the save changed (changes.py), which is what fp history shows and fp revert undoes. deletes: the files
         the caller deletes once this is saved; they are copied to the backups first. writes: files of the world written
         with it, (path as the ledger has it, what it holds): one that is there is copied to the backups first too, and
-        put back as it was when the ledger cannot be saved."""
+        put back as it was when the ledger cannot be saved. The one file outside the world is the campaign file
+        (sessions.py)."""
         if os.path.normcase(str((self.dir / (LEDGER + ".lock")).resolve())) not in HELD:
             # a read runs without the lock (main: READS), so a write that reached here unlocked is a bug in fp itself
             raise UserError(f"internal: a save of {posix(self.path)} without the ledger lock; nothing written")
@@ -397,13 +398,12 @@ class Ledger:
         kept = self._keep_removed(gone, deletes, over, entries) if gone or deletes or over else None
         try:
             for _, f, raw in written:
-                f.parent.mkdir(parents=True, exist_ok=True)
-                _swap(f, raw)
+                _put(self, f, raw)
             tmp.write_text(text, encoding="utf-8")
             _retry(lambda: os.replace(tmp, self.path), 10.0)  # written beside, then swapped whole
         except BaseException:
             for f, raw in was_there.items():  # the ledger still holds what these were
-                f.unlink(missing_ok=True) if raw is None else _swap(f, raw)
+                f.unlink(missing_ok=True) if raw is None else _put(self, f, raw)
             if kept:
                 backups.drop(kept)  # nothing was removed
             raise
@@ -461,10 +461,10 @@ def check_shape(data, path: Path) -> None:
         if not isinstance(data[key], typ):
             bad(f"'{key}' is not a {typ.__name__}")
     for key, typ in (("artifacts", dict), ("library", list), ("learnings", list), ("flags", list), ("reports", list),
-                     ("films", list), ("locks", list)):  # v4 and v5; absent on older schemas
+                     ("films", list), ("locks", list), ("sessions", list)):  # v4 and v5; absent on older schemas
         if key in data and not isinstance(data[key], typ):
             bad(f"'{key}' is not a {typ.__name__}")
-    for key in ("library", "learnings", "flags", "reports", "films", "locks"):
+    for key in ("library", "learnings", "flags", "reports", "films", "locks", "sessions"):
         if not all(isinstance(x, dict) and isinstance(x.get("id"), str) for x in data.get(key) or []):
             bad(f"'{key}' entries need an id")
     film_ids = {f["id"] for f in data.get("films") or []}
@@ -2017,6 +2017,7 @@ def sibling(name: str):
 
 changes = sibling("changes")
 backups = sibling("backups")
+sessions = sibling("sessions")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -2184,6 +2185,33 @@ def background_of(owner: dict) -> str:
     return v if isinstance(v, str) else ""
 
 
+def campaign_file(data) -> str:
+    """The director's campaign file, outside the world ("" when they have not set one)."""
+    v = data.get("campaign_file")
+    return v.strip() if isinstance(v, str) else ""
+
+
+def check_campaign_file(L: Ledger, value: str) -> Path:
+    """The campaign file a value names, or a refusal: a whole path to a text file that is there, outside the platform."""
+    p = Path(value)
+    try:
+        f = p.resolve()
+        there, size = f.is_file(), f.stat().st_size if f.is_file() else 0
+    except (OSError, ValueError):
+        there, size, f = False, 0, p
+    if not p.is_absolute():
+        raise refusal("Give the campaign file's whole path, from the drive on.")
+    if not there:
+        raise refusal("The campaign file is not there: no file is found at its place.")
+    if {p.suffix.lower(), f.suffix.lower()} - set(sessions.CAMPAIGN_EXT) or reads_as_key(p.name) or reads_as_key(f.name):
+        raise refusal("The campaign file must be a text file, .md or .txt, and not one that reads as a key.")
+    if f.is_relative_to(L.dir.resolve()) or f.is_relative_to(ROOT):
+        raise refusal("The campaign file must be one outside this platform's folder and this world's.")
+    if size > sessions.CAMPAIGN_BYTES:
+        raise refusal("The campaign file is longer than 1 MB, which is the most that can be read here.")
+    return f
+
+
 def project_view(data: dict) -> dict:
     f, r = data.get("format") or {}, data.get("route") or {}
     return {"title": data.get("title"), "format": {k: f.get(k) for k in (*PROJECT_FORMAT, "bar_s")},
@@ -2222,6 +2250,12 @@ def cmd_project(a):
         stills_route(pf["route"]["stills"])
     if a.bin_days is not None and not 0 <= a.bin_days <= BIN_MOST:
         raise UserError(f"Removed things are kept 1 to {BIN_MOST} days, or 0 for good.")
+    campaign = campaign_file(L.data)
+    if a.campaign_file is not None:
+        campaign = a.campaign_file.strip().strip('"').strip()  # Windows copies a path in quotes
+        if campaign:
+            campaign = posix(check_campaign_file(L, campaign))
+            sessions.read_file(sys.modules[__name__], Path(campaign))
     background = text_or_file(L, a.background, a.background_file, "the background", BACKGROUND_MAX)
     after = {"title": pf["title"], "format": pf["format"], "route": pf["route"]}
     bg0 = background_of(L.data)
@@ -2233,13 +2267,16 @@ def cmd_project(a):
         changed.append(("background", bg0, bg1))
     if a.bin_days is not None and a.bin_days != bin_days(L.data):
         changed.append(("days removed things are kept", bin_days(L.data), a.bin_days))
+    if campaign != campaign_file(L.data):
+        changed.append(("campaign file", campaign_file(L.data) or "none", campaign or "none"))
     given = [k for k in ("title", "aspect", "fps", "length", "bpm", "meter", *PROJECT_ROUTE, "background", "background_file",
-                         "bin_days")
+                         "bin_days", "campaign_file")
              if getattr(a, k) is not None]
     if not given:
         raise UserError("Nothing to change: name at least one field of the project.\n"
                         "fp project <p> set [--title T] [--aspect W:H] [--fps N] [--length S] [--bpm N] [--meter B/U] "
-                        "[--video V] [--platform P] [--stills S] [--previs P] [--background T | --background-file F] [--bin-days N]")
+                        "[--video V] [--platform P] [--stills S] [--previs P] [--background T | --background-file F] [--bin-days N] "
+                        "[--campaign-file F]")
     by = actor()
     # the background is counted, never quoted, in the log and the printed line
     said = ", ".join(f"background ({len(v1)} characters)" if k == "background" else f"{k} {v0} -> {v1}" for k, v0, v1 in changed)
@@ -2251,6 +2288,8 @@ def cmd_project(a):
             L.data["background"] = bg1
         if a.bin_days is not None:
             L.data["bin_days"] = a.bin_days
+        if campaign != campaign_file(L.data):
+            L.data["campaign_file"] = campaign
         films = L.data.get("films") or []
         if len(films) == 1 and films[0].get("target_length_s") == f.get("target_length_s"):
             films[0]["target_length_s"] = after["format"]["target_length_s"]  # one film keeps the project's length
@@ -2474,6 +2513,17 @@ def cmd_location(a):
     return _bible_entry(L, a, "locations", "location", ("plate",), ())
 
 
+def new_scene(data, sid: str, name: str, purpose: str, film: str, order: int | None = None) -> dict:
+    """A scene of a film, added to the ledger: last in order unless order says."""
+    if order is None:
+        order = max((sc.get("order", 0) for sc in data["scenes"]), default=0) + 1
+    data["scenes"].append({"id": sid, "name": name, "order": order, "purpose": purpose, "film": film,
+                           "track": None, "motion": {"mode": "none", "note": ""}, "plan": empty_slot(),
+                           "artifacts": {k: empty_slot() for k in KINDS["scene"] if k != "plan"},
+                           "shots": [], "jobs": [], "status": "setup"})
+    return data["scenes"][-1]
+
+
 def cmd_scene(a):
     L = Ledger(a.project).load()
     data = L.data
@@ -2509,11 +2559,7 @@ def cmd_scene(a):
         if not a.name:
             raise refusal(f"A new scene needs a name.", f"fp scene {L.cli} add {a.sid} --name N")
         film = pick_film(data, a.film)["id"]
-        order = a.order if a.order is not None else max((sc.get("order", 0) for sc in data["scenes"]), default=0) + 1
-        data["scenes"].append({"id": a.sid, "name": a.name, "order": order, "purpose": a.purpose or "", "film": film,
-                               "track": None, "motion": {"mode": "none", "note": ""}, "plan": empty_slot(),
-                               "artifacts": {k: empty_slot() for k in KINDS["scene"] if k != "plan"},
-                               "shots": [], "jobs": [], "status": "setup"})
+        order = new_scene(data, a.sid, a.name, a.purpose or "", film, a.order)["order"]
         L.save(f"scene {a.sid} added to film {film}: {a.name}")
         print(f"scene {a.sid} added (order {order}, film {film})")
         return 0
@@ -2904,6 +2950,17 @@ def _swap(target: Path, raw: bytes) -> None:
         _retry(lambda: os.replace(tmp, target), 10.0)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _put(L: Ledger, f: Path, raw: bytes) -> None:
+    """Write a file of a save. One outside the world is written in place, so nothing is ever made beside it and it stays
+    the same file to whatever else holds it; it must be there already."""
+    if f.is_relative_to(L.dir.resolve()):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        return _swap(f, raw)
+    with open(f, "r+b") as h:
+        h.write(raw)
+        h.truncate()
 
 
 def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
@@ -5451,6 +5508,17 @@ def cmd_lock(a):
     return 0
 
 
+def new_film(data, title: str, about: str, order: int | None = None, length_s=None) -> dict:
+    """A film of the world, added to the ledger: last in order unless order says."""
+    films = data.setdefault("films", [])
+    fid, data["films_seq"] = next_id(films, "f", data, "films_seq", 2)
+    films.append({"id": fid, "title": title, "about": about,
+                  "order": order if order is not None else max((f.get("order", 0) for f in films), default=0) + 1,
+                  "target_length_s": length_s, "artifacts": {k: empty_slot() for k in FILM_KINDS}, "finish": None,
+                  "created": now()})
+    return films[-1]
+
+
 def cmd_film(a):
     """The world's films: each one script with its own idea, scenes, shots, takes and cut. An id is never reused."""
     L = Ledger(a.project).load()
@@ -5500,17 +5568,13 @@ def cmd_film(a):
         title = free_text(a.title or "", "the title", 200)
         if not title:
             raise refusal("A new film needs a title.", f"fp film {L.cli} add --title T")
-        fid, n = next_id(films, "f", data, "films_seq", 2)
-        film = {"id": fid, "title": title, "about": free_text(a.about or "", "the description", ABOUT_MAX),
-                "order": a.order if a.order is not None else max((f.get("order", 0) for f in films), default=0) + 1,
-                "target_length_s": length(a.length) if a.length is not None else None,
-                "artifacts": {k: empty_slot() for k in FILM_KINDS}, "finish": None, "created": now()}
+        film = new_film(data, title, free_text(a.about or "", "the description", ABOUT_MAX), a.order,
+                        length(a.length) if a.length is not None else None)
+        fid = film["id"]
         if background:
             film["background"] = background
         if a.budget is not None and budget(a.budget) is not None:
             film["budget_usd"] = budget(a.budget)
-        films.append(film)
-        data["films_seq"] = n
         L.save(f"film {fid} added: {title}")
         print(f"film {fid} added (order {film['order']}): {title}")
         return 0
@@ -5878,6 +5942,8 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         rule((who, "state"), "", check_filled, x, state_of(x))
     for k in data.get("locks") or []:
         rule(("lock", k["id"], k.get("owner")), f"lock {k['id']}", lock_owner, data, k.get("kind"), k.get("owner"))
+    if campaign_file(data) and campaign_file(data) != campaign_file(L.data):
+        rule(("campaign_file",), "", check_campaign_file, L, campaign_file(data))
     scenes = {sc["id"] for sc in data["scenes"]}
     for x in [*(data.get("flags") or []), *(data.get("reports") or [])]:
         sid = item_scene(x.get("item"))
@@ -5928,7 +5994,7 @@ def _files_of(x):
         yield from _files_of(y)
 
 
-FILE_FIELDS = ("sheet", "voice", "plate", "video")  # a path kept as typed, with no sha1: a command warns, never refuses
+FILE_FIELDS = ("sheet", "voice", "plate", "video", "campaign_file")  # a path kept as typed, with no sha1: a command warns, never refuses
 
 
 def _typed_files(key, x):
@@ -6024,6 +6090,9 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
             if later else "."))
     for c in found:
         p = c["path"]
+        outside = sessions.undo_write(sys.modules[__name__], L, save, c)
+        if outside:
+            writes.append(outside)
         edit = p[-3:-2] == ["versions"] and p[-1] == "sha1"
         if edit and (ruled := _ruled_since(L, n, p[:-1])):
             raise refusal(f"{p[-2]} was {changes.at(L.data, [*p[:-1], 'verdict'])} since, on the words it has now, by change "
@@ -6071,7 +6140,11 @@ def cmd_revert(a):
         raise refusal("The world changed since this was shown. Look again.")
     L.data, save, notices, writes = revert_plan(L, a.n)
     said = f"reverted change {a.n}: " + (f"the revert of change {save['reverts']}" if save["reverts"] else save["events"][0])
-    L.save(said, reverts=a.n, writes=writes)
+    try:
+        L.save(said, reverts=a.n, writes=writes)
+    except PermissionError:
+        raise refusal("A file this puts back cannot be written now: it is read only, or open in another program. Nothing "
+                      "was changed.")
     print(said)
     for x in notices:
         print(f"notice: {x}")
@@ -6485,6 +6558,7 @@ def build_parser() -> Parser:
     s.add_argument("--background-file", help="a text file holding the background")
     s.add_argument("--bin-days", type=int, help=f"how long what was removed or edited over is kept, 1 to {BIN_MOST} "
                                                 f"days, 0 for good (default {BIN_DAYS}); the director's")
+    s.add_argument("--campaign-file", help="the campaign file outside the world, its whole path; \"\" clears; the director's")
     s.add_argument("--json", action="store_true")
 
     s = sub("bible", cmd_bible)
@@ -6508,6 +6582,17 @@ def build_parser() -> Parser:
     s.add_argument("--about")
     s.add_argument("--evidence", help="state tested: what was run (a take jid/n, or words)")
     s.add_argument("--note")
+
+    s = sub("session", lambda a: sessions.command(sys.modules[__name__], a))
+    s.add_argument("op", choices=["add", "list", "candidates", "settle", "campaign", "propose", "strike", "write", "remove"])
+    s.add_argument("nid", nargs="?", help="the session notes, nNNN")
+    s.add_argument("path", nargs="?", help=f"candidates: the drafted films and scenes, a file of the form {sessions.FORM}")
+    s.add_argument("--title")
+    s.add_argument("--file", help="add: the notes, a text file")
+    s.add_argument("--accept", help="settle: the candidates to make films and scenes of, c01,c02 (the director's)")
+    s.add_argument("--strike", help="settle: the candidates to leave out (the director's)")
+    s.add_argument("--seen", help="strike, write: the mark of the change that was shown (the director's)")
+    s.add_argument("--json", action="store_true")
 
     s = sub("film", cmd_film)
     s.add_argument("op", choices=["add", "set", "remove", "list"])
@@ -6772,7 +6857,8 @@ def build_parser() -> Parser:
 
 READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
          "archive")  # commands that only read the ledger (archive writes outside the project folder)
-LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock")  # `list`
+LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock",
+            "session")  # `list`
 # is a read
 
 
@@ -6819,6 +6905,10 @@ def panel_refusal(a) -> str | None:
         return "setting a film's budget"
     if a.cmd == "project" and a.bin_days is not None:
         return "setting how long removed things are kept"
+    if a.cmd == "project" and a.campaign_file is not None:
+        return "setting the campaign file"
+    if a.cmd == "session" and a.op in sessions.DIRECTORS:
+        return sessions.DIRECTORS[a.op]
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
         return f"recording gate {a.name} as {a.state}"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:
