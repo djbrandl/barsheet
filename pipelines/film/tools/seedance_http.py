@@ -130,12 +130,12 @@ def load_fp():
     return fp
 
 
-def ledger_gate(job_dir, videos):
-    """(ok, line): fp.run_gate, whether a final can be what it says (its files are there, its prompt has words, job.json
-    is the job's); what is missing before it is in the line. A ledger tool that does not load refuses --go: nothing has
+def ledger_gate(job_dir):
+    """(ok, line): fp.run_gate, whether the job can run (its files are there, its prompt has words, its package is the
+    job's); what is missing before it is in the line. A ledger tool that does not load refuses --go: nothing has
     been spent yet."""
     try:
-        return load_fp().run_gate(job_dir, videos)
+        return load_fp().run_gate(job_dir)
     except Exception as e:  # report, do not crash the dry run; --go waits
         return False, f"ledger: {type(e).__name__}: {e}; --go waits until the ledger reads"
 
@@ -369,7 +369,7 @@ def run(route, job_dir, args, job, inp, prompt, media):
         rec = rec if rec and route.can_poll(rec) else {**(rec or {}), **route.rec_for_id(args.resume, job)}
     else:
         problems, ctx = preflight(route, job, inp, prompt, media, job_dir)
-        gate_ok, gate_line = ledger_gate(job_dir, ctx["videos"])
+        gate_ok, gate_line = ledger_gate(job_dir)
         print("  " + gate_line)
         if not gate_ok:  # the run cannot be what it says; nothing uploaded or billed
             problems.append(gate_line)
@@ -962,7 +962,7 @@ def main():
         run(route, job_dir, args, job, inp, prompt, media)
         return
     problems, ctx = preflight(route, job, inp, prompt, media, job_dir)
-    gate_ok, gate_line = ledger_gate(job_dir, ctx["videos"])
+    gate_ok, gate_line = ledger_gate(job_dir)
     print("  " + gate_line + ("" if gate_ok else " (--go will be refused)"))  # informational on a dry run
     key, src = read_key(route.key_env, route.key_file)
     print(f"  key      " + (f"{route.name} key found ({src}, value not shown)" if key else f"no {route.name} key yet"))

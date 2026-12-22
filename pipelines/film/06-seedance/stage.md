@@ -21,11 +21,10 @@
 - **Work (main session or a Sonnet packet, on the go-word only):** the route's runner. fal:
   `python pipelines/film/tools/seedance_http.py projects/<p>/jobs/<jid>` (dry run) then `... --go`; a lost poll resumes with
   `--resume <request id>` at no new charge. Replicate through the ComfyUI node:
-  `python pipelines/film/tools/seedance_comfy.py projects/<p>/jobs/<jid> [--go]`. Both refuse `--go` when the lint fails
-  unless `--lint-override "<reason>"` (director's word only). For a ledger job a
-  final is refused when it could not be what it says: no prompt, a prompt file edited after it was registered, a file
-  that is gone, a `job.json` that leaves out the guide clip, a package that no longer matches the job
-  (`fp.run_gate`; a dry run prints the same lines, and what changed as notices). `--resume` starts no new charge and is never refused. The two
+  `python pipelines/film/tools/seedance_comfy.py projects/<p>/jobs/<jid> [--go]`. By hand both refuse `--go` when the lint fails
+  unless `--lint-override "<reason>"` (director's word only; the desk's Start carries it). A ledger job is refused when it
+  cannot run: no prompt, a file that is gone, a `job.json` that does not parse, a package that no longer matches the job
+  (`fp.run_gate`; a dry run prints the same lines, and what changed or is left out as notices). `--resume` starts no new charge and is never refused. The two
   runners in `pipelines/film/tools/` serve every project.
 - **The runner writes the ledger:** after the download it registers `take_N.mp4` as a pending take with usd = the
   price estimate, the request id, and the lint or override facts in the note. A request the provider failed after
@@ -48,7 +47,7 @@
 - **In:** a picked take for every job of every scene.
 - **Work:** the song and dialogue regenerated to the grid; assembly (FilmCraft or ffmpeg) of the picked takes in cut
   order; local upscale (SeedVR2) if wanted.
-- **The director's word on the cut:** `fp gate <p> finish pass --film <fid> --evidence <final.mp4>` (`--film` may be left out in a world with one film).
+- **The director's word on the cut:** "This film is finished" on Cut, with a note if they want one, and Undo beside it (`fp gate <p> finish pass --film <fid>`; `--film` may be left out in a world with one film).
 - **Audit:** `fp verify <p>` before any handoff claims completeness.
 - **Every session end:** `fp board` (writes `production.md`), `fp handoff --note "..."` (writes `HANDOFF_<date>.md`),
   lessons for every correction the same session, memory for canon changes.

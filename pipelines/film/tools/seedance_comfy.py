@@ -57,12 +57,12 @@ def load_fp():
     return fp
 
 
-def ledger_gate(job_dir, videos):
-    """(ok, line): fp.run_gate, whether a final can be what it says (its files are there, its prompt has words, job.json
-    is the job's); what is missing before it is in the line. A ledger tool that does not load refuses --go: nothing has
+def ledger_gate(job_dir):
+    """(ok, line): fp.run_gate, whether the job can run (its files are there, its prompt has words, its package is the
+    job's); what is missing before it is in the line. A ledger tool that does not load refuses --go: nothing has
     been spent yet."""
     try:
-        return load_fp().run_gate(job_dir, videos)
+        return load_fp().run_gate(job_dir)
     except Exception as e:  # report, do not crash the dry run; --go waits
         return False, f"ledger: {type(e).__name__}: {e}; --go waits until the ledger reads"
 
@@ -157,7 +157,7 @@ def main():
     lint_res = lint_mod.lint(prompt, len(images), len(videos), len(audios), job["duration"],
                              conceit=lint_mod.job_conceit(job_dir))  # job.json `handoff` + jobs.json shots
     print(*lint_mod.summary_lines(lint_res), sep="\n")  # the dry run prints it with the price line; --go is gated on it
-    gate_ok, gate_line = ledger_gate(job_dir, videos)
+    gate_ok, gate_line = ledger_gate(job_dir)
     print("  " + gate_line + ("" if gate_ok or args.go else " (--go will be refused)"))  # informational on a dry run
     if args.go and not gate_ok:  # the run cannot be what it says; nothing is sent
         problems.append(gate_line)

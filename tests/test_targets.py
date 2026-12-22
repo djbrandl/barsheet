@@ -240,11 +240,11 @@ def test_h3_problem_sentences(proj, kw, text):
     assert pkg["problems"] == problems
 
 
-def test_prompt_changed_on_disk(proj):
+def test_a_prompt_changed_on_disk_is_sent_as_it_is_now(proj):
     add_job(proj, "j1", refs=[("r001", "first")])
-    touch(proj / "jobs/j1/prompt.txt", "A door closes.\n")
-    _, problems = comp(proj, "j1")
-    assert has(problems, "prompt v1 (jobs/j1/prompt.txt) changed on disk since it was registered")
+    f = touch(proj / "jobs/j1/prompt.txt", "A door closes.\n")
+    pkg, problems = comp(proj, "j1")
+    assert problems == [] and pkg["prompt"]["sha1"] == fp.file_sha1(f)  # fp.send_facts says that it was edited
 
 
 def test_missing_library_file(proj):

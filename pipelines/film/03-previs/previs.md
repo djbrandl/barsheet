@@ -40,9 +40,8 @@ edit the vendored files; adapt in `previs_lib.py`.
 | location still (required: from the stills version) | the scene's location reference | named by set.json's `reference` block; the set is built from it |
 | song | the project's track | the scene's section start in seconds via `--song-start` |
 
-The `stills` version (`stills/<sid>/vNNN/`, the director's inspiration images) is an input too: a pre-vis may
-not start without it, the ledger refuses `previs add` while it is unmet, and the set is drafted from the location
-still in it.
+The `stills` version (`stills/<sid>/vNNN/`, the director's inspiration images) is an input too: the set is drafted from
+the location still in it. The ledger records a pre-vis made before it all the same.
 
 The exact shapes, the house palette and every default are in `pipelines/film/03-previs/references/previs-rules.md`.
 

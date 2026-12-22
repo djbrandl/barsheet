@@ -357,7 +357,7 @@ def test_the_job_says_the_take_it_carries_on_from_is_not_there_yet(pdesk):
 def test_nothing_moves_while_a_turn_runs(pdesk, monkeypatch):
     d = pdesk
 
-    def busy():
+    def busy(name):
         raise type(d.app).__init__.__globals__["HttpError"](409, "A turn is running.")
     monkeypatch.setattr(d.app, "refuse_during_turn", busy)
     assert put(d, {"op": "film.fork", "fid": "f01", "title": "x"})[0] == 409

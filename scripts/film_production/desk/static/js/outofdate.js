@@ -28,7 +28,7 @@ function stepRow(L, f, s) {
     s.follows ? `${s.since ? "and " : ""}comes after ${s.follows}` : ""].filter(Boolean).join(", ");
   return h("li", {},
     h("a", { href: itemHref(L.project, s.key, L.film.model, f.id) }, h("b", {}, cap(s.label))), `: ${why}. `,
-    h("span", { class: "small muted" }, `It stands at ${versionWords(s.current)}.`),
+    h("span", { class: "small muted" }, `It stands at ${versionWords(s.current)}.${s.current.said ? ` ${cap(s.current.said)}.` : ""}`),
     s.can ? null : h("div", { class: "small amber" }, s.why_not));
 }
 

@@ -305,11 +305,10 @@ function needView(n, shot) {
     arr(n.notices).length ? h("div", { class: "small amber" }, arr(n.notices).join(" ")) : null);
 }
 
-/** A shot's draft or final line: whether it can run, what stops it, and for a final what is missing or changed (it runs all the same). */
-function readyWord(r, what) {
-  if (what === "draft") return r.ready ? h("div", {}, "draft: ready") : h("div", { class: "faint" }, h("div", {}, "draft: not yet"), r.why ? h("div", { class: "small" }, r.why) : null);
+/** Whether a shot's job can run, what stops it, and what is missing or changed (it runs all the same). */
+function readyWord(r) {
   const list = (lines) => (arr(lines).length ? h("ul", { class: "as-unmet" }, lines.map((x) => h("li", { class: "small" }, x))) : null);
-  return h("div", {}, h("div", { class: r.ready ? "" : "faint" }, r.ready ? "final: can run" : "final: not yet"),
+  return h("div", {}, h("div", { class: r.ready ? "" : "faint" }, r.ready ? "can run" : "not yet"),
     list(r.unmet), arr(r.notices).length ? h("div", { class: "small muted" }, "Missing or changed:") : null, list(r.notices));
 }
 
@@ -327,13 +326,13 @@ function shotRow(shot) {
     h("div", { attrs: { role: "cell" } },
       e ? h("a", { class: "red", href: needHref(e, shot) || undefined }, e.label) : h("span", { class: "faint" }, "nothing missing"),
       arr(shot.cautions).length ? h("div", { class: "small amber" }, `${shot.cautions.length} not locked`) : null),
-    h("div", { class: "small", attrs: { role: "cell" } }, readyWord(shot.draft || {}, "draft"), readyWord(shot.final || {}, "final")),
+    h("div", { class: "small", attrs: { role: "cell" } }, readyWord(shot.run || {})),
     h("ul", { class: "as-needs", attrs: { role: "cell" } }, ordered.map((n) => needView(n, shot))));
 }
 
 function countsLine(c) {
   if (!c) return "";
-  return [`${c.shots} ${c.shots === 1 ? "shot" : "shots"}`, `${c.draft_ready} draft ready`, `${c.final_ready} final ready`,
+  return [`${c.shots} ${c.shots === 1 ? "shot" : "shots"}`, `${c.ready} can run`,
     `${c.missing} missing`, `${c.cautions} not locked`].join(" · ");
 }
 
@@ -344,7 +343,7 @@ function readinessSection(d) {
   const fc = films.length === 1 ? films[0].counts : null;
   return h("div", { class: "section", dataset: { item: "section:readiness" } },
     h("div", { class: "section-head" }, h("h2", { class: "section-title" }, "Readiness by shot"), fc ? h("span", { class: "count" }, countsLine(fc)) : null),
-    h("p", { class: "small muted as-lede" }, "What each shot needs, whether it exists and its state, the first missing thing first. A lock that does not exist reads none yet and is never missing. A draft runs on whatever exists."),
+    h("p", { class: "small muted as-lede" }, "What each shot needs, whether it exists and its state, the first missing thing first. A lock that does not exist reads none yet and is never missing. A job runs on whatever exists."),
     scenes.length
       ? scenes.map((sc) => h("div", { class: "as-ready-scene" },
           h("div", { class: "row wrap as-ready-scenehead" },
@@ -359,7 +358,7 @@ function readinessSection(d) {
           arr(sc.shots).length
             ? h("div", { class: "as-ready", attrs: { role: "table", "aria-label": `Readiness of the shots of ${sc.name || sc.id}` } },
                 h("div", { class: "as-ready-row as-ready-headrow", attrs: { role: "row" } },
-                  ["Shot", "First missing", "Draft and final", "What it needs"].map((t) => h("div", { class: "small muted", attrs: { role: "columnheader" } }, t))),
+                  ["Shot", "First missing", "Can it run", "What it needs"].map((t) => h("div", { class: "small muted", attrs: { role: "columnheader" } }, t))),
                 sc.shots.map(shotRow))
             : h("p", { class: "small faint" }, "No shots in this scene yet.")))
       : emptyState("No scenes yet."));

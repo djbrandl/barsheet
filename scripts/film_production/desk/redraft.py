@@ -18,8 +18,8 @@ HOLD = {"stale-take": "take", "stale-package": "package", "stale-voice": "voice"
 
 
 def version(sl: dict) -> dict | None:
-    c = fp.current(sl)
-    return {"v": c.get("v"), "date": c.get("date"), "kept": c.get("verdict") in fp.KEEP_MARKS} if c else None
+    c, said = fp.chosen(sl)
+    return {"v": c.get("v"), "date": c.get("date"), "kept": c.get("verdict") in fp.KEEP_MARKS, "said": said} if c else None
 
 
 def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:

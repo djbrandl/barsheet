@@ -56,7 +56,7 @@ GET  /api/projects/<p>/storyboard   per scene: rungs, contact sheet, structure, 
                                     and job, earlier (history) shots
 GET  /api/projects/<p>/timeline?scene=  one scene's cut: shots, structure, guide, animatic, ladder jobs with takes,
                                     audio, timed notes
-POST /api/projects/<p>/note         {scope, text, t?}                                -> fp note (scene, shot or job)
+POST /api/projects/<p>/note         {scope, text, kind?, v?, t?}                     -> fp note (scene, shot, job, or a version)
 POST /api/projects/<p>/board        {shot, file}                                     -> fp art ... board add
 POST /api/projects/<p>/audio        {scene, file, kind, label?, at?}                 -> fp audio add
 POST /api/projects/<p>/audio/set    {scene, id, label?, at?, in?, gain?, mute?}      -> fp audio set
@@ -72,14 +72,14 @@ GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by f
                                     runs took
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
-POST /api/projects/<p>/local/prepare {job, runner_check?} | local/start {quote, confirm} (202)   the local H3 render
+POST /api/projects/<p>/local/prepare {job, runner_check?, mark?} | local/start {quote, confirm} (202)   the local H3 render
 POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc} | review/start {quote} (202)   a Gemini review
-POST /api/projects/<p>/voice/prepare {scene, lines?} | voice/start {quote, confirm_chars} (202)   a voice run
+POST /api/projects/<p>/voice/prepare {scene, lines?, mark?} | voice/start {quote, confirm_chars} (202)   a voice run
 POST /api/voices/refresh            the voices list from the provider (the director's click); GET /api/voices
 GET  /api/routines                  {routines: [{name, title, asks}]} from pipelines/film/routines/*.md
                                     (every run POST needs Sec-Fetch-Site: same-origin and is refused when encoded;
                                     each is runs.py's: checks, quotes, refusals, slots)
-POST /api/projects/<p>/run/prepare  {job}                                            cap check + the runner's dry run, a quote
+POST /api/projects/<p>/run/prepare  {job, mark}                                      cap check + the runner's dry run, a quote
 POST /api/projects/<p>/run/start    {quote, confirm_usd, label?, changed?} (202)     the one place a paid job begins
 POST /api/projects/<p>/run/resume   {job, request_id}  (202)                         fetch an unfinished request, no new charge
                                     (the three POSTs also need `Sec-Fetch-Site: same-origin`; a refusal is
@@ -371,14 +371,13 @@ MAX_ROUTINES = 200
 TURN_EXTRAS = {"changes": lambda v: isinstance(v, list), "changed": lambda v: isinstance(v, bool),
                "flags": lambda v: isinstance(v, list), "affected": lambda v: v is None or isinstance(v, int),
                "ready": lambda v: isinstance(v, list)}
-TURN_RUNNING = "Claude is still working in a conversation. Wait until it ends, or press Stop, then do this again."
-# routes that spend, upload or start a run: refused while any Claude turn runs on this desk, so a turn cannot script its
-# own request to one. run/prepare is here too: the paid runner's dry run uploads to the provider (fal's CDN, a WaveSpeed
-# quote). The other prepare routes only read and stay open.
-NO_TURN_ROUTES = ("run/prepare", "run/start", "run/resume", "local/start", "review/start", "voice/start")
-# the director's acts, refused the same way: keeping a version or going back to one, picking a take, a take's judgment, a spend cap (and, in POST set, job.grade in
-# either direction and a new job added final; the ruling and learning-answer routes check it themselves)
-NO_TURN_WRITES = ("review", "takes/verdict", "takes/judge", "takes/cap", "archive")
+TURN_RUNNING = "Claude is still working in this world. Wait until it ends, or press Stop, then do this again."
+# What waits while Claude works in the same world: what costs money or uploads a file, and a cap, so that what goes out
+# is what was shown, not a text Claude is writing at that moment. A turn cannot reach these routes itself: it has no
+# tool that opens a connection (TURN_TOOLS, desk/fp_mcp.py). run/prepare uploads (the paid runner's dry run). Nothing
+# else of the director's waits for a turn, and no turn in another world holds anything up.
+NO_TURN_ROUTES = ("run/prepare", "run/start", "review/start", "voice/start")
+RUN_STARTS = (*NO_TURN_ROUTES, "run/resume", "local/start")  # not while the world is being saved as an archive
 ARCHIVE_TIMEOUT = 4 * 3600  # seconds: a world can hold many gigabytes, on a slow disk
 MAX_RAMIFY_NOTE = 300
 MAX_RAMIFY_LIST = 80
@@ -900,7 +899,7 @@ def label_text(value, limit: int = 120) -> str:
     return re.sub(r"[^A-Za-z0-9 _.,:;/#()'+-]", "", value)[:limit].strip()
 
 
-PROVIDER_REFUSED = "the provider refused this take; the desk's log has its reply"
+PROVIDER_REFUSED = "the provider did not make this take"
 
 
 def hide_provider_reply(rec):
@@ -1287,83 +1286,6 @@ def _world(v, b, a):
     return "project"  # films and locks belong to the world: its thread, its snapshot
 
 
-def asset_state(data, kind: str, ident) -> str | None:
-    """The state the ledger holds for a cast member, place, library entry or lock (None: no such entry)."""
-    if kind in ("cast", "location"):
-        entry = (data["bible"].get("cast" if kind == "cast" else "locations") or {}).get(ident)
-    else:
-        entry = next((x for x in (fp.library_of(data) if kind == "ref" else data.get("locks") or [])
-                      if x.get("id") == ident), None)
-    return fp.state_of(entry)
-
-
-def _locking(kind: str, key: str):
-    """A state op is the director's when it sets `locked` or moves a thing that is locked now."""
-    return lambda v, d: v.get("state") == "locked" or asset_state(d, kind, v.get(key)) == "locked"
-
-
-def _real(kind: str, key: str):
-    """An edit of a design marked real that a turn may not make (fp.check_real_kept)."""
-    return lambda v, d: fp.real_designs.held(d, kind, v.get(key), v)
-
-
-def _going(kind: str, key: str):
-    """The removal of a thing that is locked, or of a design marked real."""
-    return lambda v, d: asset_state(d, kind, v.get(key)) == "locked" or any(
-        k == ("library" if kind == "ref" else kind) and name == v.get(key) and fp.real_designs.source(e)
-        for k, name, e in fp.real_designs.entries(d))
-
-
-def text_kept(data, v) -> bool:
-    """Whether the director kept the idea, script or song version a text op names (False when it names none: the op
-    says why)."""
-    try:
-        if v["kind"] in fp.FILM_KINDS:
-            scope = v["scope"]
-            film = (fp.find_film(data, scope[len(fp.FILM_SCOPE):]) if scope.startswith(fp.FILM_SCOPE)
-                    else fp.pick_film(data))
-            sl = fp.slot("film", film, v["kind"])
-        else:
-            sl = fp.slot(fp.PROJECT, data, v["kind"])
-        return fp.get_version(sl, v["v"]).get("verdict") in fp.KEEP_MARKS
-    except fp.UserError:
-        return False
-
-
-# the field ops fp treats as the director's under the panel mark (fp.panel_refusal, fp.check_real_kept), and the
-# removal of a locked thing: refused while any turn runs. Each reads the values and the ledger as it is before the op.
-DIRECTOR_OPS = {
-    "job.grade": lambda v, d: True,  # either direction: it is the quality and the price of a run
-    "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
-    **{op: lambda v, d: v.get("budget") is not None for op in ("film.add", "film.set")},  # money, like a job's cap
-    "continuity.set": lambda v, d: any(k.endswith("_why") for k in v)  # that a change between scenes is meant
-    or ("wardrobe" in v and fp.real_designs.held(d, "cast", v.get("cast"), {"about": v["wardrobe"]})),
-    "film.fork": lambda v, d: True,  # the parent's marks go along; and a turn may be writing the files it copies
-    "film.remove": lambda v, d: any(f["id"] == v.get("fid") and fp.forks.parent(d, f)  # a variant goes with its scenes
-                                    for f in d.get("films") or []),
-    "text.remove": lambda v, d: True,  # removing versions deletes their files
-    "text.amend": lambda v, d: text_kept(d, v),  # a turn never writes over a kept version
-    "gate.finish": lambda v, d: True,  # every gate write is the director's (fp's panel refusal says the same)
-    "change.revert": lambda v, d: True,  # it can put back a verdict, a lock or a grade
-    "learn.set": lambda v, d: v.get("state") is not None,
-    "flag.set": lambda v, d: v.get("state") in ("addressed", "ignored"),
-    **{f"{k}.state": _locking(k, key) for k, key in (("cast", "name"), ("location", "name"), ("ref", "id"),
-                                                       ("lock", "id"))},
-    **{f"{k}.remove": _going(k, key) for k, key in (("cast", "name"), ("location", "name"), ("ref", "id"),
-                                                      ("lock", "id"))},
-    "cast.set": _real("cast", "name"), "location.set": _real("location", "name"), "ref.set": _real("library", "id"),
-    "ref.add": _real("library", "id"), "ref.fill": _real("library", "id"),
-    **{f"{kind}.fill": lambda v, d, kind=kind: any(  # a sheet or plate of a real design with no source picture
-        (k, n) == (kind, v.get("name")) and fp.real_designs.source(e) and not fp.real_designs.pictured(d, e)
-        for k, n, e in fp.real_designs.entries(d)) for kind in ("cast", "location")},
-    "lock.add": lambda v, d: fp.real_designs.lock_problem(d, v.get("owner")) is not None,
-    "lock.set": lambda v, d: bool({"kind", "owner", "text"} & set(v)) and fp.real_designs.lock_problem(
-        d, v.get("owner"), next((k.get("owner") for k in d.get("locks") or [] if k.get("id") == v.get("id")), None)) is not None,
-    "lock.remove": lambda v, d: _going("lock", "id")(v, d) or fp.real_designs.lock_problem(
-        d, next((k.get("owner") for k in d.get("locks") or [] if k.get("id") == v.get("id")), None)) is not None,
-}
-
-
 # op -> fp command. A new field is one row here.
 FIELD_OPS = {
     "project.set": Op(("project", P, "set"), (  # fp checks each value (fp.project_fields); "" clears length or bpm
@@ -1446,8 +1368,8 @@ FIELD_OPS = {
     "job.segment.set": _job_op("segment", "{id}", "set", "{k}", args=(SEG_K, *SEG_FIELDS)),
     "job.segment.remove": _job_op("segment", "{id}", "remove", "{k}", args=(SEG_K,)),
     "job.segment.clear": _job_op("segment", "{id}", "clear"),
-    "gate.finish": Op((), (FILM_ARG, Arg("state", "choice", required=True, choices=("pass", "fail", "pending")),
-                           Arg("evidence", "file")), lambda v, b, a: f"film:{v['fid']}", run="gate_finish"),
+    "gate.finish": Op(("gate", P, "finish", "{state}", "--film", "{fid}"), (FILM_ARG, Arg("state", "choice", required=True, choices=("pass", "pending")),
+                           _text("note", "--evidence")), lambda v, b, a: f"film:{v['fid']}"),
     "continuity.set": Op(("continuity", P, "set", "{sid}"), (
         SCENE_ARG, Arg("time", "choice", "--time", choices=fp.continuity.TIMES, clear=True), Arg("cast", "name", "--cast"),
         Arg("new_day", "bool", "--new-day"), _text("scene_props", "--scene-props", fp.continuity.TEXT_MAX),
@@ -1957,12 +1879,14 @@ class App:
     # ---- one project
     def version_view(self, name: str, base: Path, entry: dict) -> dict:
         return {"v": entry.get("v"), "mark": fp.mark_of(entry), "date": entry.get("date"),
-                "note": entry.get("note"), "file": self.file_obj(name, base, entry.get("path"))}
+                "note": fp.version_note(entry),
+                "notes": [str(n.get("text") or "") for n in entry.get("notes") or []],
+                "file": self.file_obj(name, base, entry.get("path"))}
 
     def menu_view(self, name: str, base: Path, sl: dict) -> dict | None:
         """The version in use, and every version for its version menu, the newest first (None: there is none in use)."""
-        cur = fp.current(sl)
-        return {**self.version_view(name, base, cur),
+        cur, said = fp.chosen(sl)
+        return {**self.version_view(name, base, cur), "mark": fp.mark_of(cur, True), "said": said,
                 "versions": [self.version_view(name, base, x) for x in reversed(sl["versions"])]} if cur else None
 
     def rung_view(self, L: fp.Ledger, name: str, base: Path, sc: dict, rung: str) -> dict:
@@ -2054,12 +1978,14 @@ class App:
 
     def films_view(self, L: fp.Ledger, name: str, base: Path, waiting: list[dict]) -> list[dict]:
         """fp.film_facts per film, its count of what waits taken from waiting_view's rows, plus `finish_file`: the
-        finish gate's evidence as a file (None: no evidence)."""
+        file an older finish named as its evidence (None: there is none; the finish's `evidence` is then a note)."""
         out = []
         for f in fp.films_in_order(L.data):
             facts = fp.film_facts(L, f["id"])
             facts["waiting"] = sum(1 for w in waiting if w["film"] == f["id"])
-            facts["finish_file"] = self.file_obj(name, base, (facts.get("finish") or {}).get("evidence"))
+            said = (facts.get("finish") or {}).get("evidence")
+            file = resolve_inside(base, said) if isinstance(said, str) and said else None
+            facts["finish_file"] = self.file_obj(name, base, said) if file and file.is_file() else None
             facts["background"] = fp.background_of(f)  # the whole text, for the film's page and its form
             for kind in fp.FILM_KINDS:  # whether there is something to draft the next step from
                 facts[f"has_{kind}"] = bool(fp.current(fp.slot("film", f, kind)))
@@ -2080,7 +2006,7 @@ class App:
             for jb in sc["jobs"]:
                 cur = fp.current(fp.slot("job", jb, "prompt"))
                 jobs.append({**self.job_brief(sc, jb, jb["id"] in ladder_ids),
-                             "prompt": {"v": cur["v"], "mark": fp.mark_of(cur)} if cur else None,
+                             "prompt": {"v": cur["v"], "mark": fp.mark_of(cur, True)} if cur else None,
                              "takes": [{"n": t.get("n"), "verdict": t.get("verdict"), "usd": t.get("usd")}
                                        for t in jb["takes"]]})
             scenes.append({"id": sc["id"], "film": sc.get("film"), "name": sc.get("name"),
@@ -2464,7 +2390,7 @@ class App:
             cur = fp.current(fp.slot("job", jb, "prompt"))
             f["job"] = {"id": jb["id"], "on_ladder": jb["id"] in ladder_ids,
                         "takes": [{"n": t.get("n"), "verdict": t.get("verdict")} for t in jb["takes"]],
-                        "prompt": {"v": cur["v"], "mark": fp.mark_of(cur)} if cur else None}
+                        "prompt": {"v": cur["v"], "mark": fp.mark_of(cur, True)} if cur else None}
         came = fp.forks.line(sc)  # a variant's scene shares the pictures made for its parents', the nearest first
         still = next((p for starts in ((short + "_", full + "_"), *(f"{x}_{short}_".lower() for x in came))
                       for p in stills if p.name.lower().startswith(starts)), None)
@@ -2988,7 +2914,13 @@ class App:
 
     def note_add(self, name: str, body: dict) -> dict:
         d = self.proj_dir(name).resolve()
-        args = ["note", str(d), self.need_scope(name, body), f"--text={need_text(body, 'text', MAX_FREE_TEXT)}",
+        on = []
+        if body.get("kind") is not None:  # a note on one version, else on the scene, shot or job itself
+            on = [body["kind"], body.get("v")]
+            if not isinstance(on[0], str) or not KIND_RE.fullmatch(on[0]) or not isinstance(on[1], str) \
+                    or not VERSION_RE.fullmatch(on[1]):
+                raise bad("a note on a version names its kind and its version, like v2")
+        args = ["note", str(d), self.need_scope(name, body), *on, f"--text={need_text(body, 'text', MAX_FREE_TEXT)}",
                 "--by=director"]
         if opt_t(body):
             args.append(opt_t(body))
@@ -3074,8 +3006,8 @@ class App:
         base = self.proj_dir(name).resolve()
         with self.project_lock(name):
             before_l, _ = self.load(name)
-            if DIRECTOR_OPS.get(op_name, lambda v, d: False)(v, before_l.data):
-                self.refuse_during_turn()  # the director's click, never a turn's scripted request
+            if op_name == "film.fork" or v.get("budget") is not None:  # the files it copies; money, like a cap
+                self.refuse_during_turn(name)
             key_before = op.item(v, before_l, None)
             before = self.snapshot(before_l, base, key_before)
             if op.run:
@@ -3135,22 +3067,6 @@ class App:
             else:
                 argv.append(f"{a.flag}={val}")
         return argv
-
-    def gate_finish(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
-        """A film's finish gate (fp gate finish pass|fail|pending --film F --evidence PATH): pass and fail name the
-        evidence, a file of this project, stored by its project path; pending clears the gate and takes none."""
-        film = self.film_of(L, name, v["fid"])
-        args = ["gate", str(base), "finish", v["state"], f"--film={film['id']}"]
-        if v["state"] == "pending":
-            if v.get("evidence"):
-                raise bad("pending clears the finish gate: it takes no evidence")
-        else:
-            res = resolve_inside(base, v.get("evidence") or "")
-            if (not v.get("evidence") or res is None or not res.is_file()
-                    or any(is_hidden_part(s) for s in res.relative_to(base).parts)):
-                raise bad("evidence must be a file of this project: the cut the gate was judged on")
-            args.append(f"--evidence={posix(res.relative_to(base))}")
-        return self.run_checked(name, "fp.py", args)
 
     def text_slot(self, name: str, L: fp.Ledger, kind: str, scope: str) -> tuple[str, str, dict]:
         """(kind type, owner, slot) of a text kind's versions at a scope as the page names it."""
@@ -3601,8 +3517,9 @@ class App:
         out = {"film": film["id"], "scope": fp.FILM_SCOPE + film["id"]}
         for kind in PROJECT_TEXT:
             sl = fp.slot("film", film, kind) if kind in fp.FILM_KINDS else fp.slot(fp.PROJECT, L.data, kind)
-            cur = fp.current(sl)
-            out[kind] = {"versions": [{**{k: x.get(k) for k in ("v", "path", "date", "note", "sha1")}, "mark": fp.mark_of(x),
+            cur, said = fp.chosen(sl)
+            out[kind] = {"said": said, "versions": [{**{k: x.get(k) for k in ("v", "path", "date", "sha1")}, "note": fp.version_note(x),
+                                       "mark": fp.mark_of(x, x is cur),
                                        **{k: x[k] for k in ("edited", "edited_by") if x.get(k)},
                                        **({"notes": [{"date": n.get("date"), "text": n.get("text")} for n in x["notes"]]}
                                           if x.get("notes") else {})}
@@ -3728,7 +3645,10 @@ class App:
 
     # ---- the paid take (all of it is film_runs: this only checks the shape of the request)
     def run_prepare(self, name: str, body: dict) -> dict:
-        return self.paid.prepare(name, need_id(body, "job"))
+        job = need_id(body, "job")
+        if not isinstance(body.get("mark"), dict):  # this uploads: only what the page showed
+            raise bad("this page does not say what it shows: reload it")
+        return self.paid.prepare(name, job, body["mark"])
 
     def run_start(self, name: str, body: dict) -> dict:
         changed = need_text(body, "changed", 300, required=False)
@@ -3743,7 +3663,7 @@ class App:
         check = body.get("runner_check", False)
         if not isinstance(check, bool):
             raise bad("runner_check must be true or false")
-        return self.paid.local_prepare(name, body.get("job"), check)
+        return self.paid.local_prepare(name, body.get("job"), check, body.get("mark"))
 
     def local_start(self, name: str, body: dict) -> dict:
         return self.paid.local_start(name, body.get("quote"), body.get("confirm"))
@@ -3755,7 +3675,7 @@ class App:
         return self.paid.review_start(name, body.get("quote"))
 
     def voice_prepare(self, name: str, body: dict) -> dict:
-        return self.paid.voice_prepare(name, body.get("scene"), body.get("lines"))
+        return self.paid.voice_prepare(name, body.get("scene"), body.get("lines"), body.get("mark"))
 
     def voice_start(self, name: str, body: dict) -> dict:
         return self.paid.voice_start(name, body.get("quote"), body.get("confirm_chars"))
@@ -3980,11 +3900,12 @@ class App:
             args += [f"--symptom={k}" for k in dict.fromkeys(symptoms)]
         with self.project_lock(name):
             out, _ = self.run_checked(name, "fp.py", args)
+            L, _ = self.load(name)  # where each symptom sends the work, and the job's same-failure notice, as fp reads them
         line, notices = last_line(out), [self.scrub(x, name) for x in asides(out, "notice:")]
-        L, _ = self.load(name)  # where each symptom sends the work, and the job's same-failure notice, as fp reads them
         found = self.find_job(L, jid)
         t = next((x for x in found[1]["takes"] if x.get("n") == n), None) if found else None
-        return {"ok": True, "line": line, "notices": notices, "symptoms": list((t or {}).get("symptoms") or []),
+        return {"ok": True, "line": line, "notices": notices, "change": fp.history(L.data)[0]["n"],  # what Undo takes back
+                "symptoms": list((t or {}).get("symptoms") or []),
                 "route": fp.take_route(L.data, found[1], t) if t else [],
                 "same_failure": fp.same_failure_notices_job(found[1]) if found else []}
 
@@ -4256,10 +4177,10 @@ class App:
         except (OSError, ValueError):
             pass
 
-    def refuse_during_turn(self) -> None:
-        """409 while any Claude turn runs on this desk (any project or the platform)."""
+    def refuse_during_turn(self, name: str) -> None:
+        """409 while Claude works in this world (NO_TURN_ROUTES says why)."""
         with self.guard:
-            if self.runs:
+            if name in self.runs:
                 raise HttpError(409, TURN_RUNNING)
 
     def refuse_while_archiving(self, name: str) -> None:
@@ -5539,19 +5460,16 @@ def make_handler(app: App):
             if path == "/api/platform/rule":  # a ruling is the director's click on this page only
                 if self.headers.get("Sec-Fetch-Site", "").lower() != "same-origin":
                     raise HttpError(403, "a ruling is made from the desk's own page only")
-                app.refuse_during_turn()
                 return self._json(200, app.platform_rule(self._body()))
             if path == "/api/voices/refresh":  # the director's click: a request to the voice provider
                 if "%" in self._raw_path:
                     raise HttpError(404, "no such endpoint")
                 self._same_origin("the voices are fetched from the desk's own page only")
-                app.refuse_during_turn()
                 return self._json(200, app.paid.voices_refresh())
             if path == "/api/platform/thread/reset":
                 return self._json(200, app.thread_reset(PLATFORM, {"key": PLATFORM_KEY}))
             if path == "/api/platform/thread/learning":
                 self._same_origin("a learning is answered from the desk's own page only")
-                app.refuse_during_turn()
                 return self._json(200, app.thread_learning(PLATFORM, self._body()))
             m = re.fullmatch(r"/api/projects/([^/]+)/(.+)", path)
             if not m:
@@ -5572,7 +5490,8 @@ def make_handler(app: App):
                                     if not sub.startswith("run/") else "a paid take is started from the desk's own page only")
                 app.proj_dir(name)
                 if sub in NO_TURN_ROUTES:
-                    app.refuse_during_turn()
+                    app.refuse_during_turn(name)
+                if sub in RUN_STARTS:
                     app.refuse_while_archiving(name)  # before a quote is used up; runs.py asks again at its marker
                 fn, code = paid[sub]
                 return self._json(code, fn(name, self._body()))
@@ -5585,13 +5504,12 @@ def make_handler(app: App):
             if sub == "thread/learning":
                 app.proj_dir(name)
                 self._same_origin("a learning is answered from the desk's own page only")
-                app.refuse_during_turn()
                 return self._json(200, app.thread_learning(name, self._body()))
             if sub not in routes:
                 raise HttpError(404, "no such endpoint")
             app.proj_dir(name)
-            if sub in NO_TURN_WRITES:
-                app.refuse_during_turn()
+            if sub == "takes/cap":
+                app.refuse_during_turn(name)
             self._json(200, routes[sub](name, self._body()))
 
         def _same_origin(self, words: str) -> None:

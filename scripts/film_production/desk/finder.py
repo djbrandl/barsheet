@@ -31,7 +31,7 @@ def rows(L: fp.Ledger, file_of) -> list[dict]:
             is_current = x.get("v") == sl["current"]
             on_page = shown == "every" or (shown == "current" and is_current)
             out.append({"kind": "version", "rung": kind, "review": {"scope": scope, "kind": kind, "v": x.get("v")},
-                        "mark": fp.mark_of(x), "current": is_current,
+                        "mark": fp.mark_of(x, is_current), "current": is_current,
                         "file": None if on_page else file_of(x.get("path")), **at})
 
     for f in fp.films_in_order(data):

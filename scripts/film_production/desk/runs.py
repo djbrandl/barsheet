@@ -22,6 +22,7 @@ subprocess.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -92,6 +93,7 @@ LOCAL_MAX_S, REVIEW_MAX_S = 6 * 3600, 3600
 KEY_RE = re.compile(r"(take|rung|shot|library|cast|location):[^\x00-\x1f\x7f]{1,150}")  # review_run resolves it
 FILE_LINE = re.compile(r"^  (.+) \((\d+(?:\.\d+)?) MB\) as (.+?), (.+)$")  # review_run's "would send:" lines
 REVIEW_BUSY = "a review is going for this project"
+LINT_PRESS = "the director pressed Start with the prompt check's findings on the page"  # the runner's typed reason
 BRIEF_KINDS = ("review", "arc")  # review_run.py --brief
 NO_ITEM = "there is no such item in this project: "
 # review_run.py's bad-input lines for an item the ledger does not hold (its resolve() and fp's find_* sentences)
@@ -101,7 +103,7 @@ FILE_ARG_MAX = 300
 LOCAL_IN_PANEL = "a local render cannot be started from the Claude panel: the director starts it on the desk"
 REVIEW_IN_PANEL = "a review is started by the director, from the item's Review with Gemini button"
 LOCAL_END = {  # h3_run.py's exit meanings, one sentence each
-    "done": "The render finished and the take is registered as pending.",
+    "done": "The render finished. The take waits on Pick.",
     "refused": "h3_run refused the render; nothing was started.",
     "failed": "The render failed or handed over no take; nothing was registered.",
     "unregistered": "The take was rendered but the ledger did not register it; the run log says how to register it "
@@ -162,6 +164,10 @@ def sha1(path: Path | None) -> str | None:
         return fp.file_sha1(path) if path is not None and path.is_file() else None
     except OSError:
         return None
+
+
+def digest(x) -> str:
+    return hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
 
 
 def finite_num(x) -> float | None:
@@ -762,9 +768,11 @@ class RunManager:
             return "none"
         return "test" if str(found).lower().endswith(".py") else "live"
 
-    def prepare(self, project: str, job: str) -> dict:
+    def prepare(self, project: str, job: str, mark=None) -> dict:
+        """mark, on every prepare: what the page shows of the run (_mark). When it is not that any more, a paid take's
+        check does not begin (it would upload), and the others' answers name it in `changed`."""
         try:
-            return self._prepare(project, job)
+            return self._prepare(project, job, mark)
         except RunError:
             raise
         except Exception:
@@ -789,9 +797,9 @@ class RunManager:
             log.exception("resume %s %s failed", project, job)
             raise RunError(500, START_FAILED)
 
-    def local_prepare(self, project: str, job, runner_check=False) -> dict:
+    def local_prepare(self, project: str, job, runner_check=False, mark=None) -> dict:
         try:
-            return self._local_prepare(project, job, runner_check)
+            return self._local_prepare(project, job, runner_check, mark)
         except RunError:
             raise
         except Exception:
@@ -816,9 +824,9 @@ class RunManager:
             log.exception("review prepare %s %s failed", project, key)
             raise RunError(500, "the review could not be prepared")
 
-    def voice_prepare(self, project: str, scene, lines=None) -> dict:
+    def voice_prepare(self, project: str, scene, lines=None, mark=None) -> dict:
         try:
-            return self._voice_prepare(project, scene, lines)
+            return self._voice_prepare(project, scene, lines, mark)
         except RunError:
             raise
         except Exception:
@@ -868,10 +876,10 @@ class RunManager:
         if v["kind"] == "local":
             size = self._package_facts(self._local_dir(pdir, job, L))["size"]
             return {**out, "time": self.time_said("local", size, self.local_kind())}
-        j = self._job(pdir, job, L)
-        usd, source = self._price_on_file(j)
-        out.update(usd=usd, usd_source=source, time=self.time_said("paid", self._paid_size(j)))
         try:
+            j = self._job(pdir, job, L)
+            usd, source = self._price_on_file(j)
+            out.update(usd=usd, usd_source=source, time=self.time_said("paid", self._paid_size(j)))
             self._no_unfinished(j)
         except RunError as exc:
             out["cannot"] = exc.message
@@ -987,7 +995,9 @@ class RunManager:
         if kind not in ("paid", "local"):
             return {"kind": None, "route": None, "why_not": f"job {jid} names no target the desk runs"}
         try:
-            if kind == "paid":
+            if kind == "paid" and not (pdir / "jobs" / str(jid) / "job.json").exists():
+                route = jb.get("route")  # the desk writes it when the job is opened (check_facts)
+            elif kind == "paid":
                 route = self._job(pdir, jid, L)["route"]
             else:
                 self._local_dir(pdir, jid, L)
@@ -1022,6 +1032,8 @@ class RunManager:
         jf = jdir / "job.json"
         try:
             spec = json.loads(jf.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise RunError(409, f"the files job {job} runs on are not written yet: open it on Shots")
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             raise RunError(409, f"job {job} has no job.json that reads")
         if not isinstance(spec, dict):
@@ -1058,20 +1070,52 @@ class RunManager:
                 "runner_max": max(runner_ns, default=0), "ledger_ns": sorted(set(ledger_ns))}
 
     # ------------------------------------------------------------------ the job's send facts
-    def _job_gate(self, pdir: Path, jdir: Path, videos=()) -> dict:
-        """fp.send_facts and fp.run_gate for the job in `jdir`, offline: {sends, gate: {ok, line}, notices}. A final that
-        cannot be what it says (gate not ok) is refused by the caller with `line`; whatever else is missing or changed is
-        in notices, a draft's problems too, and stops nothing."""
-        sends = None
+    @staticmethod
+    def _package_state(pdir: Path, job) -> tuple[list[str], bool]:
+        """(why the job's generated job.json cannot be written, whether its generated files are to be written: they no
+        longer match the job, or were never written). A job.json written by hand is never one of them."""
+        try:
+            L = fp.Ledger(str(pdir)).load()
+            _, jb, sc = fp.resolve_scope(L.data, job if isinstance(job, str) else "")
+            if targets.job_target(jb) not in targets.TARGETS:
+                return [], False
+            pkg, problems = targets.compile(L, sc, jb)
+            drift = fp.package_drift(L, sc, jb, pkg)
+        except Exception:  # not a job, or it does not compile: the checks after this one say so
+            log.info("the package of %s/%s was not looked at", pdir.name, job, exc_info=True)
+            return [], False
+        paid = targets.job_target(jb) == "seedance"
+        if paid and (pkg.get("job_json") or {}).get("by") == "hand":
+            return [], bool(drift)
+        if paid and problems:  # a job.json still in the folder is an older one: nothing runs on it
+            return [re.sub(r" \((?:fp|pipelines/|seedance_http)[^()]*\)", "", x) for x in Cleaner(pdir).text("\n".join(problems))], False
+        return [], drift != [] or (paid and not (pdir / "jobs" / jb["id"] / "job.json").is_file())
+
+    def _write_package(self, pdir: Path, job) -> list[str]:
+        """The job's generated files written again when they are out of date (fp package --write). The answer: why
+        nothing can run, or nothing."""
+        stuck, write = self._package_state(pdir, job)
+        if write and self._tool("fp.py", ["package", str(pdir), job, "--write"])[0] != 0:
+            return ["The job's generated files could not be written again. The desk's log says why."]
+        return stuck
+
+    def _job_gate(self, pdir: Path, jdir: Path) -> dict:
+        """fp.send_facts and fp.run_gate for the job in `jdir`, offline: {sends, gate: {ok, line}, notices}. A run that
+        cannot be made (gate not ok) is refused by the caller with `line`. notices stop nothing: first what the prompt
+        check of a paid take finds, then what is missing or changed."""
+        sends, found = None, []
         try:
             L, jb, sc = fp.job_ledger(jdir)
             if L is not None and jb is not None:
                 sends = fp.send_facts(L, sc, jb)
+                check = targets.prompt_check(L, jb, targets.compile(L, sc, jb)[0]) or {"rows": []}
+                found = targets.prompt_notices({**check, "rows": [r for r in check["rows"] if r["gate"]]}) \
+                    if not check.get("gone") else []
         except Exception:
             log.exception("the send facts of %s/%s could not be read", pdir.name, jdir.name)
-        ok, line = fp.run_gate(jdir, list(videos))
+        ok, line = fp.run_gate(jdir)
         line = " ".join(Cleaner(pdir).text(line)).removeprefix("ledger: ") or "the job's files could not be checked"
-        notices = [*(sends["problems"] if ok else []), *sends["notices"]] if sends else []
+        notices = [*found, *(sends["notices"] if sends else [])]
         return {"sends": sends, "gate": {"ok": bool(ok), "line": line}, "notices": notices}
 
     @staticmethod
@@ -1125,19 +1169,20 @@ class RunManager:
     def _check_size(ups: list[dict]) -> str:
         return f"{size_text(sum(u['bytes'] or 0 for u in ups))} uploaded" if ups else "nothing uploaded"
 
-    def _videos(self, j: dict) -> list[Path]:
-        return [f for name, f in j["files"].items() if name.startswith("video ")]
-
     def check_facts(self, project: str, job) -> dict:
         """What the paid check (the runner's dry run) of this job would upload, and the job's send facts and gate, read
         offline: nothing runs. {job, route, uploads: [{kind, path, bytes, exists}], upload_count, upload_bytes,
-        sends, gate: {ok, line}, notices; usd, usd_source (the price on file, null with none), budget (fp.film_budget at
-        that price), time and check_time (what past takes and past checks took)}."""
+        sends, gate: {ok, line}, notices; mark (_mark: the press sends it back); usd, usd_source (the price on file, null with none), budget (fp.film_budget at
+        that price), time and check_time (what past takes and past checks took)}. {job, write, gate} alone when the
+        job's generated files are out of date (write: true) or cannot be written (gate.line says why)."""
         try:
             pdir = self._pdir(project)
+            stuck, write = self._package_state(pdir, job)
+            if stuck or write:  # the page writes them (package.write) and asks again
+                return {"job": job, "write": write, "gate": {"ok": not stuck, "line": "; ".join(stuck)}}
             j = self._job(pdir, job)
             ups = self._uploads(j)
-            g = self._job_gate(pdir, j["dir"], self._videos(j))
+            g = self._job_gate(pdir, j["dir"])
             usd, source = self._price_on_file(j)
             return {"usd": usd, "usd_source": source, "budget": fp.film_budget(j["L"], j["jb"]["id"], usd),
                     "time": self.time_said("paid", self._paid_size(j)),
@@ -1145,7 +1190,7 @@ class RunManager:
                     "job": j["jb"]["id"], "route": j["route"], "grade": fp.job_grade(j["jb"]), "uploads": ups,
                     "upload_count": len(ups), "upload_bytes": sum(u["bytes"] or 0 for u in ups),
                     "upload_size": size_text(sum(u["bytes"] or 0 for u in ups)),
-                    "lock_notices": self._lock_notices(j), **g}
+                    "mark": self._mark(j), "lock_notices": self._lock_notices(j), **g}
         except RunError:
             raise
         except Exception:
@@ -1155,6 +1200,30 @@ class RunManager:
     @staticmethod
     def _hashes(j: dict) -> dict:
         return {k: sha1(p) for k, p in j["files"].items()}
+
+    # ------------------------------------------------------------------ what a press was shown
+    @classmethod
+    def _mark(cls, j: dict) -> dict:
+        """Everything a paid take of the job sends: {what it is: a hash}. The page gets it with what it shows, and the
+        press sends it back: _moved names what is not as shown."""
+        inp = j["spec"].get("inputs") if isinstance(j["spec"].get("inputs"), dict) else {}
+        lists = {"prompt_file", *(f"reference_{k}s" for k in MEDIA_KINDS)}
+        shas, where = cls._hashes(j), {n: f for n, f in j["files"].items() if n not in ("job.json", "prompt")}
+        rel = lambda f: fp.posix(f.relative_to(j["pdir"])) if f.is_relative_to(j["pdir"]) else f.name  # noqa: E731
+        return {"the prompt": str(shas["prompt"]),
+                "the run's settings": digest([j["route"], {k: v for k, v in inp.items() if k not in lists}]),
+                **{f"{n}, {rel(f)}": str(shas[n]) for n, f in where.items()}}
+
+    @staticmethod
+    def _moved(mark, now: dict) -> list[str]:
+        """What is not as the page showed it (mark: the one it got), in words; mark None: the page has shown nothing yet."""
+        if mark is None:
+            return []
+        if not isinstance(mark, dict) or len(mark) > 300 or not all(
+                isinstance(k, str) and len(k) <= 400 and isinstance(v, str) for k, v in mark.items()):
+            raise RunError(400, "what this page shows could not be read: reload the page")
+        return [f"{k} {'changed' if k in mark else 'was added'}" for k, v in now.items() if mark.get(k) != v] + [
+            f"{k} is no longer sent" for k in mark if k not in now]
 
     def _has_take(self, j: dict) -> bool:
         if j["jb"].get("takes"):
@@ -1269,16 +1338,22 @@ class RunManager:
         return self._pdir(project)
 
     # ------------------------------------------------------------------ prepare
-    def _prepare(self, project: str, job: str) -> dict:
+    def _prepare(self, project: str, job: str, mark=None) -> dict:
         pdir = self._gate(project)
         with self._op:
             with self._guard:
                 self._quotes.pop(pdir.name, None)  # a new prepare ends the old quote, whatever it finds
             self._reconcile()
             self._refuse_if_busy()
+        stuck = self._write_package(pdir, job)
+        if stuck:
+            return {"ok": False, "stage": "gate", "lines": stuck}
         j = self._job(pdir, job)
         self._no_unfinished(j)
-        g = self._job_gate(pdir, j["dir"], self._videos(j))  # before the dry run: a refused final uploads nothing
+        hashes, sent = self._hashes(j), self._mark(j)
+        if changed := self._moved(mark, sent):  # not what the page showed: nothing is uploaded
+            return {"ok": False, "stage": "changed", "lines": changed}
+        g = self._job_gate(pdir, j["dir"])  # before the dry run: a refused run uploads nothing
         if not g["gate"]["ok"]:
             return {"ok": False, "stage": "gate", "lines": [g["gate"]["line"]], "sends": g["sends"]}
 
@@ -1299,8 +1374,12 @@ class RunManager:
         if "Traceback (most recent call last)" in dry_text:
             log.error("dry run of %s/%s: %s", pdir.name, job, dry_text.strip()[-2000:])
         dry_lines = Cleaner(pdir).text(dry_text)
-        if dry_code != 0 or "prompt lint FAILED" in dry_text:
+        if dry_code != 0:
             return {"ok": False, "stage": "dry", "lines": dry_lines}
+        lint = "prompt lint FAILED" in dry_text  # said first beside Start; the press goes on past it (LINT_PRESS)
+        said = [re.sub(r" \(line \d+\)$", "", x.strip()[len("[FAIL] "):]) for x in dry_lines if x.strip().startswith("[FAIL] ")]
+        extra = [x for x in said if not any(x in n for n in g["notices"])] if lint else []
+        notices = [*extra, *g["notices"]] or (["The prompt check found something to mend in this prompt."] if lint else [])
         run_times.add(pdir, "check", self.runner, secrets.token_hex(8), self._check_size(ups), time.monotonic() - began,
                       j["jb"]["id"])
 
@@ -1323,8 +1402,8 @@ class RunManager:
         first = not self._has_take(j)
         q = {"id": secrets.token_urlsafe(24), "project": pdir.name, "job": j["jb"]["id"], "usd": usd,
              "usd_source": source, "take": max(j["ledger_max"], j["file_max"]) + 1, "seconds": j["seconds"],
-             "res": j["res"], "guide": j["guide"], "first_take": first, "hashes": self._hashes(j),
-             "ledger_max": j["ledger_max"], "file_max": j["file_max"],
+             "res": j["res"], "guide": j["guide"], "first_take": first, "hashes": hashes, "mark": sent,
+             "ledger_max": j["ledger_max"], "file_max": j["file_max"], "lint": lint,
              "expires": time.monotonic() + self.quote_ttl_s}
         with self._op:
             self._reconcile()
@@ -1342,7 +1421,7 @@ class RunManager:
                                       "files": len(ups), "bytes": sum(u["bytes"] or 0 for u in ups),
                                       "size": size_text(sum(u["bytes"] or 0 for u in ups)),
                                       "uploads": ups, "sends": g["sends"], "gate_line": g["gate"]["line"],
-                                      "notices": g["notices"], "lock_notices": self._lock_notices(j)}}
+                                      "notices": notices, "lock_notices": self._lock_notices(j)}}
 
     # ------------------------------------------------------------------ start
     def _live_quote(self, key: str, quote) -> dict:
@@ -1397,12 +1476,14 @@ class RunManager:
                 del self._quotes[key]  # single use: consumed here, before anything can spend
             with self._lock_for(key):
                 j = self._job(pdir, q["job"])
-                if (self._hashes(j) != q["hashes"]
+                if (self._hashes(j) != q["hashes"] or self._mark(j) != q["mark"]
                         or j["ledger_max"] != q["ledger_max"] or j["file_max"] != q["file_max"]
                         or j["seconds"] != q["seconds"] or j["res"] != q["res"] or j["guide"] != q["guide"]):
-                    raise RunError(409, "the job changed after the check: prepare again")
+                    raise RunError(409, "the job changed after the check: prepare again", self._moved(q["mark"], self._mark(j)))
                 self._no_unfinished(j)
-                g = self._job_gate(pdir, j["dir"], self._videos(j))
+                g = self._job_gate(pdir, j["dir"])
+                if (g["sends"] or {}).get("package_drift"):
+                    raise RunError(409, "the job changed after the check: prepare again")
                 if not g["gate"]["ok"]:
                     raise RunError(409, g["gate"]["line"])
                 code, lines = self._check(j, q["usd"])
@@ -1410,7 +1491,7 @@ class RunManager:
                     raise RunError(409, "the cap check refuses this take now", lines)
                 changed = changed or ("" if q["first_take"] else self._changed_words(g["sends"]))
                 m = self._new_marker(j, "paid", j["runner_max"] + 1, q["take"], q["usd"], label, changed)
-                run = self._launch(pdir, m, ["--go"])
+                run = self._launch(pdir, m, ["--go", *([f"--lint-override={LINT_PRESS}"] if q["lint"] else [])])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
     # ------------------------------------------------------------------ resume
@@ -1970,7 +2051,16 @@ class RunManager:
                     f"{len(cont['segments'])} segments" if chain and isinstance(cont.get("segments"), list) else None,
                     f"{h3['steps']} steps" if h3.get("steps") else None) if x) or "a render"}
 
-    def _local_prepare(self, project: str, job, runner_check) -> dict:
+    @staticmethod
+    def _package_settings(jdir: Path) -> str:
+        """A hash of what package.json sets beside its files and the words that change with every compile."""
+        try:
+            pkg = json.loads((jdir / "package.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return "none"
+        return digest({k: pkg.get(k) for k in ("target", "duration_s", "h3", "continuity")}) if isinstance(pkg, dict) else "none"
+
+    def _local_prepare(self, project: str, job, runner_check, mark) -> dict:
         pdir = self._gate_tool(project, LOCAL_IN_PANEL)
         with self._op:
             with self._guard:
@@ -1978,6 +2068,9 @@ class RunManager:
             self._reconcile()
             self._refuse_if_busy()
         jdir = self._local_dir(pdir, job)
+        stuck = self._write_package(pdir, job)
+        if stuck:
+            raise RunError(409, stuck[0], stuck)
         g = self._job_gate(pdir, jdir)  # h3_run's own gate reads the same: fp.run_gate(job_dir)
         if not g["gate"]["ok"]:
             raise RunError(409, g["gate"]["line"])
@@ -1999,6 +2092,12 @@ class RunManager:
         if facts["chain"]:
             out["minutes"] = next((hit.group(0).strip() for x in clean if (hit := re.search(r"GPU budget[^;]*", x))),
                                   None)
+        s = g["sends"] or {"prompt": None, "files": []}
+        pr = s["prompt"] or {}
+        sent = {"the prompt": str(pr.get("sha1_now")), "the render's settings": self._package_settings(jdir),
+                "what ComfyUI holds": digest([canvas["id"], canvas["holds"], canvas["lines"]]),
+                **{f"{x['role']} {i}, {x['path']}": str(x["sha1_now"]) for i, x in enumerate(s["files"], 1)}}
+        out |= {"mark": sent, "changed": self._moved(mark, sent)}
         q = {"id": secrets.token_urlsafe(24), "job": job, "dir": jdir, "rev": rev, "pkg": pkg_sha,
              "size": facts["size"], "canvas": canvas["id"], "unread": canvas["holds"] is None,
              "expires": time.monotonic() + LOCAL_QUOTE_S}
@@ -2136,7 +2235,7 @@ class RunManager:
         return [f"{flag}={v}" for flag, v in (("--api", self.voice_api), ("--key-file", self.voice_key_file),
                                               ("--voices-file", self.voices_file)) if v]
 
-    def _voice_prepare(self, project: str, scene, lines) -> dict:
+    def _voice_prepare(self, project: str, scene, lines, mark) -> dict:
         pdir = self._gate_tool(project, VOICE_IN_PANEL)
         if not isinstance(scene, str) or not NAME_RE.fullmatch(scene):
             raise RunError(409, "that is not a scene of this project")
@@ -2171,6 +2270,13 @@ class RunManager:
                               "voice_name": None if name in (None, "name not known") else name,
                               "voice_id": hit.group(4), "chars": int(hit.group(5)),
                               "at_s": float(hit.group(6)) if hit.group(6) else None, "file": hit.group(7)})
+        data = self._ledger(pdir).data
+        words = {ln["id"]: ln for sc in data["scenes"] if sc["id"] == scene for ln in sc.get("lines") or []}
+        sent = {f"line {x['id']} ({x['who']})": digest([words.get(x["id"], {}).get("text"), x["voice_id"], x["at_s"]]) for x in speak}
+        for x in speak:
+            x["text"] = words.get(x["id"], {}).get("text")
+        changed = self._moved(mark, {**sent, "the voice model": head.group(1), "what is spoken": expect})
+        changed = [x for x in changed if not x.startswith("what is spoken")] or changed  # said only when nothing else says it
         skipped = sum(1 for x in clean if re.match(r"  \S+ .+: skipped, current sound ", x))
         left = next((x[len("characters left: "):] for x in clean if x.startswith("characters left: ")), None)
         q = {"id": secrets.token_urlsafe(24), "scene": scene, "lines": list(lines or []), "expect": expect,
@@ -2181,6 +2287,7 @@ class RunManager:
         return {"quote": q["id"], "expires_s": VOICE_QUOTE_S, "scene": scene, "lines": speak, "skipped": skipped,
                 "chars": total, "time": self.time_said("voice", q["size"], self.voice_kind()) if total else None,
                 "left": None if left is None or left.startswith("not known") else left,
+                "mark": {**sent, "the voice model": head.group(1), "what is spoken": expect}, "changed": changed,
                 "model": head.group(1), "problems": [], **writes_fields(pdir, text, "sound"),
                 "sends": None}  # a scene's lines name no job: no job gate, no send facts
 

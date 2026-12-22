@@ -10,7 +10,7 @@ import { activityButton } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
 import { stepHref } from "../nav.js";
-import { approveTake, rejectTake, verdictNotices, routeView } from "../verdicts.js";
+import { approveTake, rejectTake, undoVerdict, verdictNotices, routeView } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
 import { verdictClass, verdictWords, patch, parseItem, jobHref, jobsList, listedJobs, noticesView, countLine } from "./shots.js";
 
@@ -559,7 +559,9 @@ async function addNote(job, take) {
 /** The verdict's answer, kept above the review until the take changes: its own line, then each notice fp printed. */
 function showVerdict(res) {
   if (!S || !S.rev || !res) return;
-  add(clear(S.rev.said), res.line ? h("div", { class: "rev-line" }, res.line) : null, verdictNotices(res));
+  const project = S.project;
+  const said = S.rev.said;
+  add(clear(said), res.line ? h("div", { class: "rev-line row wrap" }, res.line, undoVerdict(project, res, async () => { clear(said); await afterWrite(project); })) : null, verdictNotices(res));
 }
 
 async function decide(ask) {

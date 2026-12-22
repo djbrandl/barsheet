@@ -14,7 +14,7 @@ prompt is written from the plan and the references, and the runner sends no vide
    the project folder) and `jobs.json` sits in the job folder or beside the clip; put the `handoff` key in every new job.json. A sheet with a
    Conceit table that cannot be matched to the clip's shots fails the lint: it is never read as nothing to check.
    Fix genuine prompt defects; if a lint check false-fires on legitimate wording (e.g., a valid colour/material
-   descriptor), pass `--lint-override "<reason>"` with the director's approval rather than distorting the prompt. Lint
+   descriptor), leave the prompt as it is: the finding is a notice beside the desk's Start and refuses nothing. Lint
    names the line of each failure, and lists the director's prompt laws it breaks as notices (they refuse nothing). It
    checks form; it cannot see whether each Action line is something the blockout shows—read that against the contact sheet.
 4. Build `projects/<p>/jobs/<jid>/job.json`. Dry-run the route's runner for the price line:
@@ -23,10 +23,10 @@ prompt is written from the plan and the references, and the runner sends no vide
    Replicate. Both print the lint result too.
 5. Hand over the output contract. The paid run is the director's press on the price.
 
-**The lint guards the spend.** On a Seedance route both runners refuse `--go` when the lint fails: the failure lines
-print and nothing is uploaded or billed. The only way past it is `--lint-override "<reason>"` with a non-empty reason,
-which the runner writes into `projects/<p>/jobs/<jid>/take_N.json` (`prompt_lint.override`). Only the director's word
-justifies an override. The dry run always prints the result.
+**The lint is read before the spend.** On the desk its findings stand first in the list beside Start, and the director's
+press goes on past them. A runner started by hand refuses `--go` on them, before any upload, unless it is given
+`--lint-override "<reason>"` (the director's word; the desk gives its own press as the reason). The reason is written into
+`projects/<p>/jobs/<jid>/take_N.json` (`prompt_lint.override`). The dry run always prints the result.
 
 ## Verify on the first paid job
 Bare labels (`image_1`) are proven on ByteDance's own node only. The first fal job confirms them; if fal ignores them,

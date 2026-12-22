@@ -134,6 +134,7 @@ function paintColumn(L, kind) {
           h("span", { class: "spacer" }),
           versionActs(L.project, { scope: scopeOf(L, kind), kind, what: words }, version, version.v === block.current, () => after(L)))
       : null,
+    version && block.said ? h("div", { class: "small muted" }, `${block.said}.`) : null,
     version && version.note ? h("div", { class: "small muted" }, version.note) : null,
     version ? arr(version.notes).map((n) => h("div", { class: "small faint" }, [n.date ? fmt.date(n.date) : "", n.text || ""].filter(Boolean).join(" · "))) : null,
     version ? textBox : null,

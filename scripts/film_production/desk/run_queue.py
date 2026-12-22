@@ -152,7 +152,7 @@ class RunQueue:
             return [{**x, "ended": said} if x["run"] == run["id"] else x for x in rows], None
         row = {"id": secrets.token_hex(8), "world": run["project"], "job": run["job"], "at": run["started"], "run": run["id"],
                "ended": said}
-        return ([*rows, row] if len(rows) < MAX else rows), None
+        return [*rows, row], None  # past MAX too: that is how many jobs may be queued, and no failure is lost
 
     def failed(self, world: str) -> list[dict]:
         """The runs of a world that gave no take, until the director clears the row or the job runs again."""
@@ -195,7 +195,7 @@ def view(app) -> dict:
         if all(x["ended"] or x["run"] is None or x["run"] in live for x in entries):
             break
     slot = next((g for g in going if g["kind"] in ("paid", "local", "fetch", None)), None)
-    turn = any(g["kind"] == "turn" for g in going)
+    turns = {g["world"] for g in going if g["kind"] == "turn"}
     saving = {g["world"] for g in going if g["kind"] == "archive"}
     ledgers, titles, ahead, rows = {}, {}, {}, []  # ahead: {(world, film): dollars that will be spent before a row}
 
@@ -247,7 +247,7 @@ def view(app) -> dict:
         except Exception:  # one odd value of a ledger stays with its row
             log.exception("the job %s of %s could not be read for the run queue", x["job"], x["world"])
             row["cannot"] = "the desk could not read this job, or its film's money"
-        row["blocked"] = ("Claude is working in a conversation: a check waits until that ends." if turn else
+        row["blocked"] = ("Claude is working in this world: a check waits until that ends." if row["world"] in turns else
                           f"A run is going for {slot.get('what') or 'another job'}: one paid take or render at a time."
                           if slot else fp.ARCHIVING if row["world"] in saving else None)
         rows.append(row)

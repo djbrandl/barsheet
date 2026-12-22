@@ -544,12 +544,12 @@ def test_next_quick_track_skips_previs(capsys, proj):
     for bad in (["track", "s01", "fast"], ["track", "s01"], ["add", "s02", "quick", "--name", "x"]):
         code, _, err = run(capsys, "scene", proj, *bad)
         assert code == 1 and "Traceback" not in err
-    # going back to a plan restores that plan's track
+    # the track the director chose stays, whichever plan is in use
     touch(proj / "plan_full.md", QUICK_PLAN.replace("Track: quick", "Track: full"))
     ok(capsys, "plan", proj, "s01", "add", proj / "plan_full.md")
     assert scene(proj)["track"] == "full"
-    ok(capsys, "review", proj, "s01", "plan", "v1", "use")
-    assert scene(proj)["track"] == "quick" and scene(proj)["status"] == "blockout"
+    out = ok(capsys, "review", proj, "s01", "plan", "v1", "use")
+    assert scene(proj)["track"] == "full" and "names the track quick; the scene stays on full, the track you chose" in out
 
 
 def test_beats_and_blockout_kinds(capsys, proj):
@@ -579,13 +579,12 @@ def test_retire_takes_versions_off_the_ladder(capsys, proj):
     for name in ("A", "B", "C"):
         ok(capsys, "plan", proj, "s01", "add", touch(proj / f"plan_{name}.md", name), "--note", f"concept {name}")
     ok(capsys, "art", proj, "s01", "previs", "add", touch(proj / "clay_A.mp4", "A"))
-    code, _, err = run(capsys, "art", proj, "s01", "plan", "retire", "v3")
-    assert code == 1 and "Retiring a version needs a note" in err
     reason = "2026-11-01 process reset: concept material, kept as history; restart at beats"
     for v in ("v1", "v2", "v3"):
         ok(capsys, "art", proj, "s01", "plan", "retire", v, "--note", reason)
-    ok(capsys, "art", proj, "s01", "previs", "retire", "v1", "--note", reason)
+    ok(capsys, "art", proj, "s01", "previs", "retire", "v1")  # a reason is optional
     sc = scene(proj)
+    assert not sc["artifacts"]["previs"]["versions"][0].get("notes")
     assert [x["verdict"] for x in sc["plan"]["versions"]] == ["retired"] * 3 and sc["plan"]["current"] is None
     assert sc["plan"]["versions"][0]["retired_from"] == "pending"
     assert sc["plan"]["versions"][0]["notes"][-1] == {"text": reason, "by": "claude",
@@ -635,42 +634,43 @@ def test_run_gate_for_runners(capsys, proj):
     assert fp.run_gate(proj.parent / "nowhere")[0] is True  # no ledger: not a ledger job
     okay, line = fp.run_gate(proj / "jobs" / "not_listed")
     assert okay and "nothing to check" in line
-    okay, line = fp.run_gate(proj / "jobs" / "j0")
-    assert okay and line.startswith("ledger: job j0 is a draft; notices: job j0 has no prompt yet")
-    # a final with nothing before it: no step refuses it, only the missing prompt does
-    ok(capsys, "job", proj, "s01", "grade", "j0", "final")
-    okay, line = fp.run_gate(proj / "jobs" / "j0")
-    assert not okay and line.startswith("ledger: job j0 cannot run: job j0 has no prompt yet")
+    for grade in ("draft", "final"):  # nothing before it: no step refuses it, only the missing prompt does, at either grade
+        ok(capsys, "job", proj, "s01", "grade", "j0", grade)
+        okay, line = fp.run_gate(proj / "jobs" / "j0")
+        assert not okay and line.startswith("ledger: job j0 cannot run: job j0 has no prompt yet")
     ok(capsys, "art", proj, "j0", "prompt", "add", touch(proj / "jobs" / "j0" / "prompt.txt", "words"))
     okay, line = fp.run_gate(proj / "jobs" / "j0")
     assert okay and line.startswith("ledger: job j0 is a final; notices: ")
-    for kind in ("beats", "plan", "stills", "previs", "blockout", "refs"):
-        assert f"s01 has no {kind} (step " in line, line
-    assert "job j0 has no guide clip cut from a blockout" in line and "pending" not in line and "approv" not in line
+    for kind in ("beats list", "plan", "stills", "pre-vis", "blockout", "reference pictures"):
+        assert f"the scene One dance has no {kind} yet" in line, line
+    assert "this job has no guide clip" in line and "(step" not in line and "pending" not in line and "approv" not in line
 
     clip = met_ladder(capsys, proj)
     ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_sh010", "--route", "fal-seedance", "--duration", "4",
        "--clip", clip, "--grade", "final")
     jd = proj / "jobs" / "j1"
     ok(capsys, "art", proj, "j1", "prompt", "add", touch(jd / "prompt.txt", "words"))
-    assert fp.run_gate(jd, [clip], strict=True) == (True, "ledger: job j1 is a final")  # nothing missing: no notices
-    # a job.json that does not send the job's guide clip is another run than the job says
-    for videos in ([], (), [proj / "other.mp4"]):
-        okay, line = fp.run_gate(jd, videos)
-        assert not okay and "job.json does not send the job's guide clip jobs/s01_v001/guide_v001_job01.mp4" in line, line
+    assert fp.run_gate(jd, strict=True) == (True, "ledger: job j1 is a final")  # nothing missing: no notices
+    # a job.json written by hand is never rewritten: what it leaves out is said, and it runs
+    touch(proj / "other.mp4", "another clip")
+    for videos in ([], ["../../other.mp4"]):
+        touch(jd / "job.json", json.dumps({"inputs": {"reference_videos": videos}}))
+        okay, line = fp.run_gate(jd)
+        assert okay and "the job's inputs were written by hand and leave out the guide clip: the run does not send it" in line, line
+    (jd / "job.json").unlink()
     clip.write_text("re-encoded", encoding="utf-8")
-    okay, line = fp.run_gate(jd, [clip])
+    okay, line = fp.run_gate(jd)
     assert okay and "notices: " in line and "guide_v001_job01.mp4" in line  # changed on disk: said
     clip.unlink()
-    okay, line = fp.run_gate(jd, [clip])
+    okay, line = fp.run_gate(jd)
     assert not okay and "guide_v001_job01.mp4" in line and "missing" in line  # gone: it cannot be sent
     touch(clip, "clip v001")
     g2, _ = blockout_out(proj, "v002")
     ok(capsys, "art", proj, "s01", "blockout", "add", g2)
-    okay, line = fp.run_gate(jd, [clip])
+    okay, line = fp.run_gate(jd)
     assert okay and "the guide clip was cut from blockout v1; v2 is the one in use" in line
     ok(capsys, "review", proj, "s01", "blockout", "v1", "use")
-    assert fp.run_gate(jd, [clip]) == (True, "ledger: job j1 is a final")
+    assert fp.run_gate(jd) == (True, "ledger: job j1 is a final")
 
 
 # --------------------------------------------------------------------------- new shots parser
@@ -1000,7 +1000,7 @@ def test_record_take_runner_hook(capsys, proj):
     assert (t1["path"], t1["usd"], t1["request_id"], t1["verdict"]) == ("jobs/story_poc/take_1.mp4", 5.11, "req-1", "pending")
     note = t1["notes"][0]
     assert note["by"] == "claude" and "runner fal-seedance, request req-1" in note["text"]
-    assert 'prompt lint: FAILED (2 failures), --lint-override "director said go"' in note["text"]
+    assert 'prompt lint: 2 finding(s), gone on with: director said go' in note["text"]
     assert fp.record_take(jd, take, usd=5.11, request_id="req-1", route="fal-seedance") == \
         "ledger: request req-1 is already take 1 of story_poc; nothing added"
 
@@ -1449,7 +1449,7 @@ def test_project_story_and_script_are_versioned_kinds(capsys, proj):
     (proj / "production.json").write_text(json.dumps(d), encoding="utf-8")
     assert d["films"][0]["artifacts"]["story"]["versions"][0]["verdict"] == "approved"
     assert d["films"][0]["artifacts"]["story"]["versions"][0]["notes"][0]["text"] == "the turn holds"
-    assert "project: story v1 kept | script v1 rejected | song -" in ok(capsys, "status", proj)
+    assert "project: story v1 kept | script v1 | song -" in ok(capsys, "status", proj)
     assert next_line(capsys, proj).startswith("NEXT: s01 beats:")  # both slots hold a version
     assert "all 2 registered files present and unchanged" in ok(capsys, "verify", proj)
     (proj / "story_v001.md").write_text("changed", encoding="utf-8")
@@ -1680,14 +1680,17 @@ def test_an_old_waiver_and_old_verdicts_load_and_stop_nothing(capsys, proj):
     promoted = {"from": "draft", "date": "2026-12-02T00:00:00Z", "by": "director", "waiver": "ship it"}
     sc["jobs"][0]["takes"][0].update(grade="final", promoted=promoted)
     (proj / "production.json").write_text(json.dumps(d), encoding="utf-8")
-    assert re.search(r"beats +current v2 rejected +versions 2: kept earlier 1, rejected 1", ok(capsys, "status", proj))
+    said = ok(capsys, "status", proj)  # the last version that was not rejected is the one in use; no waiver is shown
+    assert re.search(r"beats +current v1 kept earlier +versions 2: kept earlier 1, rejected 1", said) and "waiver 20" not in said
     okay, line = fp.run_gate(proj / "jobs" / "j1")
-    assert okay and "s01's beats v2 was rejected earlier and is the one in use" in line and "s01 has no plan" in line
+    assert okay and "the scene One dance has no plan yet" in line
+    said = "v2 is newer and was rejected earlier, so v1 is the one in use"
+    assert f"the beats list of the scene One dance: {said}" in line and "no beats list" not in line
+    assert f"notice: the beats list of s01: {said}" in ok(capsys, "next", proj)
     ok(capsys, "job", proj, "s01", "set", "j1", "--duration", "3")
-    ok(capsys, "review", proj, "s01", "beats", "v1", "use")
     after = scene(proj)
     assert after["jobs"][0]["waiver"] == waiver and after["jobs"][0]["takes"][0]["promoted"] == promoted
-    assert [x["verdict"] for x in after["artifacts"]["beats"]["versions"]] == ["approved", "rejected"]
+    assert [x["verdict"] for x in after["artifacts"]["beats"]["versions"]] == ["superseded", "rejected"]
 
 
 def test_direct_track_has_no_guide_rungs(capsys, proj):
@@ -1982,16 +1985,18 @@ def test_the_direct_track_survives_a_plan(capsys, proj):
     assert "track direct" in out and scene(proj)["track"] == "direct"
     sc = scene(proj)
     assert (sc["track"], sc["status"]) == ("direct", "plan") and fp.ladder(sc)[:3] == ("beats", "plan", "refs")
-    # the director's own switch holds until another plan comes into use
+    # a track that came from a plan follows the next plan; the director's own switch holds
     ok(capsys, "plan", proj, "s01", "add", touch(proj / "plan_f.md", QUICK_PLAN.replace("Track: quick", "Track: full")))
     assert scene(proj)["track"] == "full"  # registering a plan sets its track
     ok(capsys, "scene", proj, "track", "s01", "direct")
     ok(capsys, "review", proj, "s01", "plan", "v2", "keep")
     assert scene(proj)["track"] == "direct"
     ok(capsys, "plan", proj, "s01", "add", TAVERN)
-    assert scene(proj)["track"] == "full"
-    ok(capsys, "review", proj, "s01", "plan", "v1", "use")
     assert scene(proj)["track"] == "direct"
+    d = ledger(proj)
+    d["scenes"][0]["track_by"] = "plan"
+    (proj / "production.json").write_text(json.dumps(d), encoding="utf-8")
+    ok(capsys, "review", proj, "s01", "plan", "v1", "use")
     ok(capsys, "art", proj, "s01", "plan", "retire", "v1", "--note", "no")  # v3 comes into use, and its track with it
     assert scene(proj)["plan"]["current"] == "v3" and scene(proj)["track"] == "full"
 
@@ -2426,9 +2431,12 @@ def test_a_run_says_what_changed_and_stops_only_on_what_it_cannot_send(capsys, p
     # the prompt file edited behind the ledger's back: the take would name words it was not made with
     p = jd / "prompt_v1.txt"
     p.write_text("words two", encoding="utf-8")
+    assert "jobs/d1/package.json differs" in fp.run_gate(jd)[1]  # a run by hand would send what the job was
+    ok(capsys, "package", proj, "d1", "--write")
     okay, line = fp.run_gate(jd)
-    assert not okay and "the prompt file" in line and "v1" in line
+    assert okay and "the prompt's file was edited after it was saved as v1: the run sends the edited words" in line
     p.write_text("words one", encoding="utf-8")
+    ok(capsys, "package", proj, "d1", "--write")
     # a reference file changed on disk is said; one that is gone cannot be sent
     first = proj / "refs" / "d1_first.png"
     first.write_text("other", encoding="utf-8")
@@ -2535,9 +2543,8 @@ def test_missing_range_and_shots_are_plain_sentences(capsys, proj):
                                   "be added." and "--" not in first
     ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "3")
     ok(capsys, "job", proj, "s01", "add", "j1", "--duration", "3", "--grade", "final")  # said beside its button instead
-    assert "job j1 names no shots, so its take has no place in the cut" in fp.run_gate(proj / "jobs" / "j1")[1] or \
-        "job j1 names no shots, so its take has no place in the cut" in fp.final_notices(
-            fp.Ledger(str(proj)).load(), scene(proj), scene(proj)["jobs"][0])
+    assert "this job names no shots, so its take has no place in the cut" in fp.missing_before(
+        fp.Ledger(str(proj)).load(), scene(proj), scene(proj)["jobs"][0])
 
 
 def test_field_refusals_open_with_a_plain_sentence(capsys, proj):
@@ -2787,7 +2794,7 @@ def test_films_hold_their_own_story_scenes_and_finish(capsys, proj):
     code, _, err = run(capsys, "film", proj, "remove", "f01")
     assert code == 1 and err.splitlines() == [
         "error: Film f01 still has a script with versions; removing the film would drop them. Retire them first.",
-        f'fp art {proj} film:f01 script retire vN --note "..."']
+        f'fp art {proj} film:f01 script retire vN']
     ok(capsys, "film", proj, "set", "f01", "--title", "First", "--order", "3", "--length", "")
     facts_ = json.loads(ok(capsys, "film", proj, "list", "--json"))
     assert [f["id"] for f in facts_] == ["f02", "f01"] and facts_[1]["title"] == "First"
@@ -2977,18 +2984,18 @@ def test_readiness_lists_each_shots_needs(capsys, proj):
     assert need["place:Tavern"]["state"] == "locked" and need["wanted:r001"]["own_job"] == "picture"
     assert not need["line:s01/l01"]["exists"] and need["voice:Fury"]["exists"]
     assert sh["earliest"]["key"] == "stills:s01"  # storyboard work comes before asset work
-    assert sh["draft"] == {"ready": False, "why": "no job holds this shot"} and sh["final"]["ready"] is False
+    assert sh["run"] == {"ready": False, "unmet": ["no job holds this shot"], "notices": []}
     assert sh["cautions"] == [{"key": "cast:Fury", "label": "Fury's sheet", "state": "draft"}]
     assert [x["key"] for x in sc["needs"]] == ["voice:Fury", "line:s01/l02"]  # a line with no time: the scene's
     ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "4")
     ok(capsys, "art", proj, "j1", "prompt", "add", touch(proj / "jobs" / "j1" / "prompt.txt", "p"))
     out = ok(capsys, "ready", proj, "--job", "j1")
-    assert "s01_01 [job j1] draft ready | final can run | earliest missing: " in out
-    assert "      notice  s01 has no beats (step 3/7 storyboard)" in out
+    assert "s01_01 [job j1] can run | earliest missing: " in out
+    assert "      notice  the scene One dance has no beats list yet" in out
     assert "      none    the lens lock (optional)" in out and "MISSING the lens lock" not in out
     assert out.index("have    the prompt") < out.index("none    Fury's behaviour lock (optional)")
     r = json.loads(ok(capsys, "ready", proj, "--scene", "s01", "--json"))
-    assert r["films"][0]["counts"]["draft_ready"] == 1
+    assert r["films"][0]["counts"]["ready"] == 1
     # a lock that exists keeps its state; locked and absent from the prompt is a notice, never a missing need
     ok(capsys, "lock", proj, "add", "--kind", "lens", "--text", "35mm, soft")
     ok(capsys, "lock", proj, "state", "K001", "locked")
@@ -3119,7 +3126,7 @@ def test_the_same_failure_notice_counts_since_the_last_approved_take(capsys, pro
     assert notices() == []
 
 
-def test_readiness_final_is_the_gates_own_judgement(capsys, proj):
+def test_readiness_is_the_gates_own_judgement(capsys, proj):
     init(capsys, proj)
     ok(capsys, "scene", proj, "track", "s01", "direct")
     ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "4")
@@ -3127,12 +3134,11 @@ def test_readiness_final_is_the_gates_own_judgement(capsys, proj):
     jd = proj / "jobs" / "j1"
 
     def final():
-        return fp.readiness(fp.Ledger(str(proj)).load())["films"][0]["scenes"][0]["shots"][0]["final"]
+        return fp.readiness(fp.Ledger(str(proj)).load())["films"][0]["scenes"][0]["shots"][0]["run"]
 
     f = final()  # no prompt is the one thing that stops it; the steps before it are notices
     assert (f["ready"], f["unmet"]) == (False, ["job j1 has no prompt yet"]) and not fp.run_gate(jd)[0]
-    assert f["notices"] == [f"s01 has no {k} (step {n})" for k, n in (
-        ("beats", "3/7 storyboard"), ("plan", "3/7 storyboard"), ("refs", "4/7 assets"))]
+    assert f["notices"] == [f"the scene One dance has no {k} yet" for k in ("beats list", "plan", "reference pictures")]
     ok(capsys, "art", proj, "j1", "prompt", "add", touch(jd / "prompt.txt", "p"))
     f = final()
     assert (f["ready"], f["unmet"], len(f["notices"])) == (True, [], 3)
@@ -3162,8 +3168,7 @@ def test_a_film_with_live_idea_or_script_versions_is_kept_until_they_are_retired
     code, _, err = run(capsys, "film", proj, "remove", "f02")
     assert code == 1 and err.splitlines() == [
         "error: Film f02 still has an idea and a script with versions; removing the film would drop them. Retire them "
-        "first.", f'fp art {proj} film:f02 story retire vN --note "..." | fp art {proj} film:f02 script retire vN '
-                  '--note "..."']
+        "first.", f'fp art {proj} film:f02 story retire vN | fp art {proj} film:f02 script retire vN']
     ok(capsys, "art", proj, "film:f02", "story", "retire", "v1", "--note", "not this film")
     code, _, err = run(capsys, "film", proj, "remove", "f02")
     assert code == 1 and err.splitlines()[0].startswith("error: Film f02 still has a script with versions")
@@ -3477,11 +3482,99 @@ def test_amend_rewrites_the_current_version_in_place(capsys, proj, monkeypatch):
     raw = (proj / "production.json").read_bytes()
     code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v2", new)
     assert code == 1 and "nothing changed" in err and (proj / "production.json").read_bytes() == raw
+
+
+def test_a_version_rejected_under_the_old_rule_hands_over_and_is_said(capsys, proj):
+    texts(capsys, proj, 3)
+
+    def reject(*vs):  # as an older ledger holds it
+        d = ledger(proj)
+        for x in d["films"][0]["artifacts"]["story"]["versions"]:
+            x["verdict"] = "rejected" if x["v"] in vs else x["verdict"]
+        (proj / "production.json").write_text(json.dumps(d), encoding="utf-8")
+
+    def used():
+        cur, said = fp.chosen(fp.Ledger(str(proj)).load().data["films"][0]["artifacts"]["story"])
+        return cur["v"], said
+
+    assert used() == ("v3", "")
+    reject("v2", "v3")
+    assert used() == ("v1", "v2, v3 are newer and were rejected earlier, so v1 is the one in use")
+    ok(capsys, "review", proj, "project", "story", "v2", "use")  # the director goes back to one: it stays
+    assert used() == ("v2", "v3 is newer and was rejected earlier, so v2 is the one in use")
+    reject("v1", "v2")
     d = ledger(proj)
-    d["films"][0]["artifacts"]["story"]["versions"][1]["verdict"] = "rejected"  # given before 2026-12-22
+    d["films"][0]["artifacts"]["story"]["current"] = "v3"
     (proj / "production.json").write_text(json.dumps(d), encoding="utf-8")
-    ok(capsys, "art", proj, "project", "story", "amend", "v2", touch(proj / "new.md", "third\n"))
-    assert story(proj)["versions"][1]["verdict"] == "pending"  # the rejection was of the old words
+    assert used() == ("v3", "v3 is the one in use, though it was rejected earlier: no other version is left")
+    assert "notice: the idea: v3 is the one in use" in ok(capsys, "next", proj)
+    assert fp.version_words(story(proj)["versions"][2]) == "v3"
+    ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story/story_v004.md", "four\n"))
+    assert used() == ("v4", "")  # a new version is in use as always
+
+
+def test_a_plan_keeps_the_track_the_director_chose_and_says_so(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "scene", proj, "set", "s01", "--track", "direct")
+    plan = touch(proj / "plan.md", "# Plan\n\nTrack: quick\n")
+    out = ok(capsys, "plan", proj, "s01", "add", plan)
+    assert scene(proj)["track"] == "direct"
+    assert "notice: plan v1 of s01 names the track quick; the scene stays on direct, the track you chose" in out
+    d = ledger(proj)
+    d["scenes"][0]["track_by"] = "plan"  # a track that came from a plan follows the next one
+    (proj / "production.json").write_text(json.dumps(d), encoding="utf-8")
+    ok(capsys, "plan", proj, "s01", "add", touch(proj / "plan2.md", "# Plan 2\n\nTrack: quick\n"))
+    assert scene(proj)["track"] == "quick"
+
+
+def test_a_run_says_which_prompt_it_sends_and_leaves_a_guide_clip_out_on_any_track(capsys, proj):
+    init(capsys, proj)
+    clip = met_ladder(capsys, proj)
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_sh010", "--route", "fal-seedance", "--duration", "4",
+       "--clip", clip, "--grade", "final")
+    jd = proj / "jobs/j1"
+    for n in (1, 2):
+        ok(capsys, "art", proj, "j1", "prompt", "add", touch(jd / f"prompt_v{n}.txt", f"words {n}"))
+    touch(jd / "job.json", json.dumps({"inputs": {"prompt_file": "prompt_v1.txt", "reference_videos": []}}))
+    for tr in ("full", "direct"):
+        ok(capsys, "scene", proj, "set", "s01", "--track", tr)
+        okay, line = fp.run_gate(jd)
+        assert okay and "leave out the guide clip: the run does not send it" in line, tr
+    f = json.loads(ok(capsys, "sends", proj, "j1", "--json"))
+    assert (f["prompt"]["v"], f["prompt"]["path"]) == ("v1", "jobs/j1/prompt_v1.txt")
+    assert "the job's inputs name prompt v1: the run sends that, not v2, the one in use" in f["notices"]
+    assert len(f["notices"]) == len(set(f["notices"]))
+    out = ok(capsys, "sends", proj, "j1")
+    assert out.count("the run does not send it") == 1
+    touch(jd / "prompt_v1.txt", " \n")
+    assert fp.run_gate(jd) == (False, "ledger: job j1 cannot run: prompt v1 of job j1 is empty")
+
+
+def test_a_ledger_with_odd_entries_still_reads(capsys, proj):
+    init(capsys, proj)
+    clip = met_ladder(capsys, proj)
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_sh010", "--route", "fal-seedance", "--duration", "4",
+       "--clip", clip)
+    ok(capsys, "art", proj, "j1", "prompt", "add", touch(proj / "jobs/j1/prompt.txt", "words"))
+    ok(capsys, "take", proj, "j1", "add", touch(proj / "jobs/j1/take_1.mp4"))
+    good = json.dumps(ledger(proj))
+
+    def edits():
+        yield lambda sc: sc["shots"][0].setdefault("artifacts", {}).update(board={"current": None, "versions": None})
+        yield lambda sc: sc["jobs"][0]["takes"][0].pop("n")
+        for odd in (None, "", [], {}, 0, True, "v9", [None], [{}]):
+            yield lambda sc, o=odd: sc["artifacts"].update(beats=o)
+            yield lambda sc, o=odd: sc["artifacts"]["beats"].update(versions=o)
+            yield lambda sc, o=odd: sc["shots"][0].update(artifacts=o)
+            yield lambda sc, o=odd: sc["jobs"][0]["prompt"]["versions"][0].update(v=o)
+
+    for i, edit in enumerate(edits()):
+        d = json.loads(good)
+        edit(d["scenes"][0])
+        (proj / "production.json").write_text(json.dumps(d), encoding="utf-8")
+        L = fp.Ledger(str(proj)).load()
+        fp.send_facts(L, L.data["scenes"][0], L.data["scenes"][0]["jobs"][0])
+        assert isinstance(fp.run_gate(proj / "jobs/j1")[0], bool), i
 
 
 def test_amend_and_remove_refuse_when_the_versions_are_not_what_was_shown(capsys, proj):

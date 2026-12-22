@@ -315,12 +315,10 @@ def run(argv=None) -> int:
     print("  " + subprocess.list2cmdline(cmd))
     if chain:
         print(f"writes: the runner's take and its QC report under output/video/longtake/, its chain folder under "
-              f"output/h3_chains/; then the HANDOVER's deliverable copied to {fp.posix(take)} (its 24 fps take and QC "
-              f"report beside it), a run log h3_run_<stamp>_<pid>.log in {fp.posix(job_dir)}, and that copy as a "
-              f"pending take in the ledger (usd 0, route {ROUTE})")
+              f"output/h3_chains/; then the finished take copied to {fp.posix(take)} (its 24 fps take and QC report "
+              f"beside it, and the run's log), which waits on Pick")
     else:
-        print(f"writes: {fp.posix(take)}, a run log h3_run_<stamp>_<pid>.log in {fp.posix(job_dir)}, and a pending "
-              f"take in the ledger (usd 0, route {ROUTE})")
+        print(f"writes: {fp.posix(take)}, which waits on Pick, and the run's log beside it")
     for b in blockers:
         print(f"  blocked: {b}")
     if not a.go:

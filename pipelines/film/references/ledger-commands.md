@@ -86,7 +86,7 @@ fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R]
     [--context-from JID/N|none] [--frames-per-segment N] [--steps N]   # h3 settings need target h3; the first one needs --h3-mode
 fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear   # --at: anchors only
 fp job <p> <sid> ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|""] [--pos k]   # one entry; --role when it has several
-fp job <p> <sid> grade <jid> draft|final              # the quality and price of the next run
+fp job <p> <sid> grade <jid> draft|final              # a label: what its takes are meant for
 fp job <p> <sid> segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel rNNN] [--seed N] | remove <k> | clear
     # a chained H3 job's panels (2 to 6, pictures from the library); the first sets frames_per_segment 209, steps 20
 fp ref <p> add <file> [--tags a,b] [--about T] [--cast a,b] [--location a,b] [--scene s01,s02] [--route R] [--surface T] [--prompt T | --prompt-file F] [--uses N]
@@ -102,7 +102,7 @@ fp package <p> <jid> [--write]    # targets.py compiles the job for its target; 
 fp learn <p> add --text T [--source S] [--by director|claude] [--platform]   # --platform also files it as PNNNN
 fp learn <p> set <LNNN> [--state kept|dropped] [--note T] | list
 fp affected <p> [--film F] [--json]   # read-only: everything that no longer agrees (ledger.md, What a change touches)
-fp ready <p> [--film F] [--scene S] [--job J] [--json]   # read-only: each shot's needs, draft and final readiness
+fp ready <p> [--film F] [--scene S] [--job J] [--json]   # read-only: each shot's needs, and whether its job can run
 fp symptoms [--json]              # the symptom table (no project)
 fp sends <p> <jid> [--json]       # read-only: what a run of the job would send, what stops it, what is missing or changed
 fp flag <p> add --item KEY --text T [--cause C] [--by claude|director|gemini|platform]
@@ -119,7 +119,7 @@ fp line <p> <sid> set <lNN> [same flags] | remove <lNN> [--keep-audio] | list [-
 fp audio <p> <sid> set <aNN> [--label T] [--at SEC] [--in SEC] [--gain DB] [--mute on|off]
 fp audio <p> <sid> remove <aNN>                              # the entry goes, the file stays; an id is never reused
 fp cost <p> add --usd X --what "..." [--route R] [--job J]
-fp gate <p> <name> pass|fail|pending [--evidence "..."] [--film F]   # finish: the film's (--film or the only film); others the world's
+fp gate <p> <name> pass|fail|pending [--evidence "..."] [--film F]   # finish: the film's; --evidence is a note, optional (--film or the only film); others the world's
 fp adopt <p> <scope> <kind> <path-or-dir> [--v N] [--note "..."] [--verdict approved|rejected|pending] [--date ISO]
 fp verify <p>                     # every registered file, folder and job clip exists and matches its sha1 (wanted entries have none)
 fp status <p> [--film F] [--json]   # one screen: asset states, per film its line, per scene step + status + track,
@@ -143,11 +143,11 @@ target_length_s (its own, else the format's), budget_usd (or null), over (dollar
 (entries naming its jobs), outside (its jobs' takes the ledger does not hold: `fp.off_ledger`), total, unpriced}, waiting (takes to pick), step ("step N/7 name"), step_key, finish, forked_from {film, title, gone} or null}`;
 `fp.film_step(L, film)` (the step of `fp.next_work(L, film)`); `fp.readiness(L, film=None, scene=None, job=None)` -> `{"films": [{id, title, counts,
 scenes: [{id, name, track, counts, needs, shots: [{shot, range_s, job, needs [{key, kind, label, exists, state,
-own_job, note, optional[, notices]}], draft {ready, why}, final {ready, unmet [sentence], notices [sentence]},
+own_job, note, optional[, notices]}], run {ready, unmet [sentence], notices [sentence]},
 earliest, cautions [{key, label,
-state}]}]}]}]}`, counts `{shots, draft_ready, final_ready, missing, cautions}`; a lock need (behaviour, voice, light, lens
+state}]}]}]}]}`, counts `{shots, ready, missing, cautions}`; a lock need (behaviour, voice, light, lens
 lock) is `optional: true`: an absent one is listed last, note "none yet", never counted missing, never `earliest`;
-`final` is `fp.send_facts` as a final would be judged (run_gate's own, less the videos job.json sends): `unmet` what
+`run` is `fp.send_facts`' own judgement (run_gate's too): `unmet` what
 stops it, `notices` what is missing or changed; `fp.locks_for_job(L, job)` -> `[{id,
 kind, owner, title, state, present}]`, `fp.lock_notices(L, job)`; `fp.take_route(data, job, take)` -> `[{key, label,
 step, first, where, points_at}]`; `fp.same_failures(job)`, `fp.same_failure_notices_job(job)` (rejected takes since
@@ -218,8 +218,9 @@ note is Claude's (`note_by: claude`).
 
 **`fp sends`** (`fp.send_facts`): `{job, scene, target, route, grade, duration_s, prompt{path, v, kept,
 registered_sha1, sha1_now, bytes, exists, matches_registered}, since{date, what}, files[{role, ref, path, bytes, exists,
-registered_sha1, sha1_now, changed, changed_since}], package_drift, problems, notices, cannot_know}`. `problems` stop a
-final (`run_gate`) and are notices for a draft; `notices` stop nothing. `since` is the last take, or the writing or mark
+registered_sha1, sha1_now, changed, changed_since}], package_drift, problems, notices, cannot_know}`. `prompt` is the file the
+run sends: the one a job.json written by hand names, with a notice when that is not the version in use. `problems` stop a
+run (`run_gate`), and so does `package_drift` by hand; `notices` stop nothing. `since` is the last take, or the writing or mark
 of the prompt in use when that is later: a reference, target, length or H3 setting (segments included) changed or
 reverted after it is the notice "the length changed since take 2".
 

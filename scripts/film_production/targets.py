@@ -173,10 +173,7 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
         problems.append(f"prompt {cur.get('v')} is missing on disk: {cur['path']}")
         return part
     part["sha1"] = fp.facts(f)[0]
-    if cur.get("sha1") and part["sha1"] != cur["sha1"]:
-        problems.append(f"prompt {cur.get('v')} ({cur['path']}) changed on disk since it was registered: register the "
-                        f"file as a new version (fp art {L.cli} {jid} prompt add {cur['path']})")
-    return part
+    return part  # a file edited since it was saved is sent as it is now; fp.send_facts says so
 
 
 def ref_entries(L, job: dict, problems: list[str]) -> list[dict]:

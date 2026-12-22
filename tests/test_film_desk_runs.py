@@ -151,13 +151,29 @@ def test_over_the_cap_is_refused(desk):
     assert any("over the $1.00 cap" in ln for ln in r["lines"])
 
 
-@pytest.mark.parametrize("mode, word", [("notready", "NOT READY"), ("lint", "prompt lint FAILED")])
-def test_the_runners_check_refuses(desk, monkeypatch, mode, word):
-    monkeypatch.setenv("FAKE_RUNNER_MODE", mode)
+def test_the_runners_check_refuses(desk, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "notready")
     r = desk.mgr.prepare("alpha", "j_a")
     assert not r["ok"] and r["stage"] == "dry"
-    assert any(word in ln for ln in r["lines"])
+    assert any("NOT READY" in ln for ln in r["lines"])
     refused(410, desk.mgr.start, "alpha", "anything", 1.32, "test", None)  # no quote was stored
+
+
+def test_the_prompt_check_is_said_first_and_the_press_goes_past_it(desk, monkeypatch):
+    f = desk.mgr.check_facts("alpha", "j_a")  # "A door opens." has none of the grammar's sections
+    first = f["notices"][0]
+    assert f["gate"]["ok"] and first.startswith("prompt v1, ") and "line 1, " in first
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "lint")
+    q = ready(desk.mgr)
+    assert q["notices"] == f["notices"]  # nothing the page had not listed
+    desk.mgr.start("alpha", q["id"], 1.32, "test", None)
+    assert wait_done(desk.mgr)["state"] == "done"
+    (go,) = desk.calls("--go")
+    assert go == f"--go --lint-override={runs.LINT_PRESS}"
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "ok")  # a prompt that passes: no reason is given for it
+    desk.mgr.start("alpha", ready(desk.mgr)["id"], 1.32, "test", None)
+    wait_done(desk.mgr)
+    assert desk.calls("--go")[-1] == "--go"
 
 
 def test_a_crash_shows_no_traceback_and_no_absolute_path(desk, monkeypatch):
@@ -178,8 +194,8 @@ def test_quote_fields(desk):
     assert (q["route"], q["prompt"], q["files"], q["bytes"]) == ("fal-seedance", {"v": "v1"}, 1, 200)
     assert q["uploads"] == [{"kind": "video", "path": "jobs/j_a/clip.mp4", "bytes": 200, "size": "200 bytes",
                              "exists": True}]
-    assert q["sends"]["job"] == "j_a" and q["sends"]["problems"] == [] and q["notices"][0] == "s01 has no beats (step 3/7 storyboard)"
-    assert "is a final; notices: s01 has no beats" in q["gate_line"] and str(desk.tmp) not in json.dumps(q)
+    assert q["sends"]["job"] == "j_a" and q["sends"]["problems"] == [] and "the scene One has no beats list yet" in q["notices"]
+    assert "is a final; notices: the scene One has no beats list yet" in q["gate_line"] and str(desk.tmp) not in json.dumps(q)
     assert (q["job"], q["usd"], q["usd_source"], q["take"], q["seconds"], q["res"], q["expires_s"], q["first_take"]) \
         == ("j_a", 1.32, "runner", 1, 5, "480p", 300, True)
     assert len(q["id"]) >= 30
@@ -300,8 +316,7 @@ def test_a_job_edited_after_prepare_is_refused(desk):
     touch(desk.alpha / "jobs/j_a/prompt.txt", "A door slams.\n")
     e = refused(409, desk.mgr.start, "alpha", q["id"], 1.32, "test", None)
     assert e.message == "the job changed after the check: prepare again"
-    r = desk.mgr.prepare("alpha", "j_a")  # a final whose prompt file is not the version in use: no check
-    assert (r["ok"], r["stage"]) == (False, "gate") and "was edited after it was saved as v1" in r["lines"][0]
+    assert any("was edited after it was saved as v1" in x for x in ready(desk.mgr)["notices"])  # said; it can run
     touch(desk.alpha / "jobs/j_a/prompt.txt", "A door opens.\n")
     q = ready(desk.mgr)
     job_json(desk.alpha / "jobs/j_a", price=1.32, resolution="480p", duration=5, aspect_ratio="16:9")
@@ -1286,9 +1301,9 @@ def test_voice_prepare_lists_the_lines_and_the_characters_and_sends_nothing(vw):
     assert isinstance(q["quote"], str) and q["expires_s"] == 600 and q["scene"] == "s01"
     assert q["lines"] == [
         {"id": "l01", "who": "Ana", "voice_name": "Ava", "voice_id": "VOICEana123", "chars": 15, "at_s": 2.5,
-         "file": "audio/voice/s01_l01_<stamp>.mp3"},
+         "file": "audio/voice/s01_l01_<stamp>.mp3", "text": "Is anyone here?"},
         {"id": "l02", "who": "narrator", "voice_name": None, "voice_id": "VOICEnar999", "chars": 37, "at_s": None,
-         "file": "audio/voice/s01_l02_<stamp>.mp3"}]
+         "file": "audio/voice/s01_l02_<stamp>.mp3", "text": "Nobody had come to the hall in years."}]
     assert (q["skipped"], q["chars"], q["left"], q["model"], q["problems"]) == (0, 52, None,
                                                                                "eleven_multilingual_v2", [])
     assert "audio/voice" in q["writes"]
@@ -1493,23 +1508,24 @@ def edit_job(p: Path, jid: str, **fields) -> None:
 def test_check_facts_say_what_the_paid_check_uploads_without_running_it(desk):
     f = desk.mgr.check_facts("alpha", "j_a")
     assert set(f) == {"job", "route", "grade", "uploads", "upload_count", "upload_bytes", "upload_size", "sends",
-                      "gate", "notices", "lock_notices", "usd", "usd_source", "budget", "time", "check_time"}
+                      "mark", "gate", "notices", "lock_notices", "usd", "usd_source", "budget", "time", "check_time"}
     assert (f["usd"], f["usd_source"], f["time"], f["check_time"]) == (1.32, "job", "no run yet", "no run yet")
     assert (f["job"], f["route"], f["upload_count"], f["upload_bytes"]) == ("j_a", "fal-seedance", 1, 200)
     assert (f["grade"], f["lock_notices"]) == ("final", [])
     assert f["uploads"] == [{"kind": "video", "path": "jobs/j_a/clip.mp4", "bytes": 200, "size": "200 bytes",
                              "exists": True}]
     assert f["gate"]["ok"] and f["sends"]["prompt"]["v"] == "v1"
-    assert f["notices"] == [f"s01 has no {r} (step {n}/7 {w})" for r, n, w in (
-        ("beats", 3, "storyboard"), ("plan", 3, "storyboard"), ("stills", 3, "storyboard"), ("previs", 4, "assets"),
-        ("refs", 4, "assets"))] + [
-        "job j_a names no shots, so its take has no place in the cut"]
+    found = [x.startswith("prompt v1, ") for x in f["notices"]]  # what the prompt check finds stands first
+    assert found[0] and found == sorted(found, reverse=True)
+    assert [x for x in f["notices"] if not x.startswith("prompt v1, ")] == [f"the scene One has no {r} yet" for r in (
+        "beats list", "plan", "stills", "pre-vis", "reference pictures")] + [
+        "this job names no shots, so its take has no place in the cut"]
     assert desk.calls("") == []  # nothing ran: not the runner, not its check
     refused(409, desk.mgr.check_facts, "alpha", "nope")
     refused(404, desk.mgr.check_facts, "nobody", "j_a")
 
 
-def test_a_final_that_cannot_be_what_it_says_uploads_nothing_and_never_starts(desk):
+def test_a_run_that_cannot_be_made_uploads_nothing_and_never_starts(desk):
     q = ready(desk.mgr)
     edit_job(desk.alpha, "j_a", prompt={"current": None, "versions": []})
     refused(409, desk.mgr.start, "alpha", q["id"], 1.32, "test", None)
@@ -1521,16 +1537,81 @@ def test_a_final_that_cannot_be_what_it_says_uploads_nothing_and_never_starts(de
     assert desk.calls("--go") == []
 
 
-def test_a_local_draft_shows_its_notices_and_a_failing_final_is_refused(lw):
+def test_a_local_run_lists_its_notices_at_either_grade_and_its_package_is_written_again(lw):
+    pkg = lw.alpha / "jobs/j1/package.json"
+    for grade in ("draft", "final"):
+        edit_job(lw.alpha, "j1", grade=grade)
+        q = lw.mgr.local_prepare("alpha", "j1")
+        assert q["sends"]["grade"] == grade and grade in q["gate_line"] and q["notices"] == q["sends"]["notices"]
+    pkg.write_text("{}", encoding="utf-8")  # out of date: the desk writes it, then checks what it wrote
+    refused(409, lw.mgr.local_start, "alpha", q["quote"], "j1")
     q = lw.mgr.local_prepare("alpha", "j1")
-    assert q["sends"]["job"] == "j1" and q["sends"]["grade"] == "draft" and "draft" in q["gate_line"]
-    assert q["notices"] == [*q["sends"]["problems"], *q["sends"]["notices"]]
-    edit_job(lw.alpha, "j1", grade="final")
-    refused(409, lw.mgr.local_start, "alpha", q["quote"], "j1")  # the ledger changed: prepare again
+    assert q["sends"]["package_drift"] == [] and json.loads(pkg.read_text(encoding="utf-8"))["job"] == "j1"
     touch(lw.alpha / "jobs/j1/prompt.txt", "Words nobody saved.\n")
-    e = refused(409, lw.mgr.local_prepare, "alpha", "j1")
-    assert "j1 cannot run: the prompt file" in e.message
+    assert any("was edited after it was saved" in x for x in lw.mgr.local_prepare("alpha", "j1")["notices"])
     assert lw.calls() == []
+
+
+def test_a_press_sends_only_what_the_page_showed(desk):
+    mark = desk.mgr.check_facts("alpha", "j_a")["mark"]
+    assert set(mark) == {"the prompt", "the run's settings", "video 1, jobs/j_a/clip.mp4"}
+    p = desk.alpha
+    touch(p / "jobs/j_a/prompt_b.txt", "Another scene.\n")
+    touch(p / "refs/x.png", b"x")
+    job_json(p / "jobs/j_a", prompt_file="prompt_b.txt", reference_images=["../../refs/x.png"], aspect_ratio="9:16")
+    r = desk.mgr.prepare("alpha", "j_a", mark)  # the price is the same: $1.32
+    assert r == {"ok": False, "stage": "changed", "lines": [
+        "the prompt changed", "the run's settings changed", "image 1, refs/x.png was added"]}
+    assert desk.calls("") == []  # the check, which uploads, never ran
+    refused(410, desk.mgr.start, "alpha", "x", 1.32, "test", None)
+    mark = desk.mgr.check_facts("alpha", "j_a")["mark"]  # the page reads it again and shows it: the next press goes
+    q = desk.mgr.prepare("alpha", "j_a", mark)["quote"]
+    touch(p / "refs/x.png", b"y")
+    e = refused(409, desk.mgr.start, "alpha", q["id"], 1.32, "test", None)
+    assert e.lines == ["image 1, refs/x.png changed"] and desk.calls("--go") == []
+    job_json(p / "jobs/j_a", prompt_file="prompt_b.txt", aspect_ratio="9:16")
+    assert desk.mgr.prepare("alpha", "j_a", mark)["lines"] == ["image 1, refs/x.png is no longer sent"]
+    refused(400, desk.mgr.prepare, "alpha", "j_a", "x")
+
+
+def test_a_local_or_voice_press_names_what_is_not_as_shown(lw, vw):
+    q = lw.mgr.local_prepare("alpha", "j1")
+    again = lw.mgr.local_prepare("alpha", "j1", mark=q["mark"])
+    assert q["changed"] == again["changed"] == [] and again["mark"] == q["mark"]
+    touch(lw.alpha / "jobs/j1/prompt.txt", "Other words.\n")
+    assert lw.mgr.local_prepare("alpha", "j1", mark=q["mark"])["changed"] == ["the prompt changed"]
+    v = vw.mgr.voice_prepare("proj", "s01")
+    assert v["changed"] == [] and vw.mgr.voice_prepare("proj", "s01", None, v["mark"])["changed"] == []
+    led = json.loads((vw.p / "production.json").read_text(encoding="utf-8"))
+    line = next(ln for ln in led["scenes"][0]["lines"] if ln["id"] == v["lines"][0]["id"])
+    assert v["lines"][0]["text"] == line["text"]
+    line["text"] = line["text"][::-1]  # as many characters
+    (vw.p / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    now = vw.mgr.voice_prepare("proj", "s01", None, v["mark"])
+    assert now["chars"] == v["chars"] and now["changed"] == [f"line {line['id']} ({line['who']}) changed"]
+
+
+def test_a_generated_job_file_is_written_again_and_a_hand_written_one_never(desk):
+    p, jf = desk.alpha, desk.alpha / "jobs/j_a/job.json"
+    hand = jf.read_bytes()
+    edit_job(p, "j_a", clip={"path": "jobs/j_old/clip.mp4", "blockout": "v1"})
+    f = desk.mgr.check_facts("alpha", "j_a")
+    assert any("were written by hand and leave out the guide clip" in x for x in f["notices"]) and f["gate"]["ok"]
+    ready(desk.mgr)
+    assert jf.read_bytes() == hand
+    jf.unlink()  # with none by hand, the desk writes the job's own: a problem in it stops the run before any upload
+    f = desk.mgr.check_facts("alpha", "j_a")
+    assert (f["write"], f["gate"]["ok"]) == (False, False) and "at least one reference picture" in f["gate"]["line"]
+    before = len(desk.calls(""))
+    r = desk.mgr.prepare("alpha", "j_a")
+    assert (r["ok"], r["stage"]) == (False, "gate") and len(desk.calls("")) == before and not jf.exists()
+    touch(p / "refs/hall.png", tt.png(8, 8))
+    assert fp.main(["ref", str(p), "add", str(p / "refs/hall.png")]) in (0, None)
+    edit_job(p, "j_a", refs=[{"ref": "r001", "role": "location"}])
+    assert desk.mgr.check_facts("alpha", "j_a") == {"job": "j_a", "write": True, "gate": {"ok": True, "line": ""}}
+    assert ready(desk.mgr)["files"] == 2 and "written_by" in jf.read_text(encoding="utf-8")
+    edit_job(p, "j_a", duration_s=6)
+    assert ready(desk.mgr)["seconds"] == 6
 
 
 def test_a_takes_review_carries_its_jobs_facts_and_never_its_run_gate(rw):
@@ -1553,7 +1634,7 @@ def test_the_writes_line_is_whole_sentences_on_every_prepare(vw, lw, rw):
     assert "--" not in v["writes"] and str(vw.p) not in v["writes"] + v["writes_detail"]
     assert v["writes_detail"].endswith("[--at SEC]") and "registers each with fp audio" in v["writes_detail"]
     loc = lw.mgr.local_prepare("alpha", "j1")
-    assert loc["writes"] == loc["writes_detail"] and loc["writes"].endswith("route h3-local)")
+    assert loc["writes"] == loc["writes_detail"] and loc["writes"].endswith("which waits on Pick, and the run's log beside it")
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     assert r["writes"].endswith("and registers it in the project as a report") and "fp" not in r["writes"].split()
     assert "registers it with" in r["writes_detail"] and not r["writes_detail"].endswith("with")
@@ -1621,7 +1702,7 @@ def test_a_draft_with_no_guide_video_quotes_and_runs_through_the_stand_in(desk):
 
 def test_a_final_with_no_guide_video_is_quoted_and_its_track_says_whether_one_is_missed(desk):
     add_no_guide_job(desk.alpha, "j_f", "final")
-    missed = "job j_f has no guide clip cut from a blockout"
+    missed = "this job has no guide clip"
     for track, said in (("full", True), ("direct", False)):
         on_track(desk.alpha, track)
         f = desk.mgr.check_facts("alpha", "j_f")

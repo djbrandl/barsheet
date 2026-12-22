@@ -6,7 +6,7 @@
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, errorText, emptyState, spinner, toast, attempt } from "../ui.js";
 import { stepHref } from "../nav.js";
-import { approveTake, rejectTake, verdictNotices, routeView } from "../verdicts.js";
+import { approveTake, rejectTake, undoVerdict, verdictNotices, routeView } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
 import { sec, waitTitle, lookButton, clearFailed, textRowHref } from "./film.js";
 
@@ -54,13 +54,14 @@ async function rule(L, world, w, verdict) {
       if (!L.symptoms) L.symptoms = await attempt(async () => arr((await api.symptoms()).symptoms));
       if (!L.symptoms || live !== L) return;
       res = await rejectTake(world.name, w.take.job, w.take.n, L.symptoms, where);
-    } else res = await approveTake(world.name, w.take.job, w.take.n, where);
+    } else res = await approveTake(world.name, w.take.job, w.take.n);
     if (!res || live !== L) return; // backed out or refused: the row may no longer wait, so the page is read again below
     const at = L.worlds.flatMap((x) => x.items.map((i) => rowKey(x, i))).indexOf(rowKey(world, w));
     L.worlds = L.worlds.map((x) => (x.name === world.name ? { ...x, items: x.items.filter((i) => i !== w && rowKey(x, i) !== rowKey(world, w)) } : x))
       .filter((x) => x.items.length || x.error);
     add(clear(L.said), h("div", { class: "wq-said" },
-      h("div", {}, h("a", { href: pageOf(world, w) }, h("b", {}, `${title}${where}`)), DONE[verdict]),
+      h("div", {}, h("a", { href: pageOf(world, w) }, h("b", {}, `${title}${where}`)), DONE[verdict],
+        verdict === "clear" ? null : [" ", undoVerdict(world.name, res, async () => { if (live !== L) return; clear(L.said); await look(L); L.ctx.refreshProjects().catch(() => {}); })]),
       verdict === "clear" ? null : [verdictNotices(res), routeView(world.name, w.film, res)]));
     draw(L);
     // the keyboard goes on from the row that took this one's place
@@ -140,7 +141,7 @@ export default {
     L.said = h("div", { attrs: { role: "status" } });
     L.list = h("div", {}, spinner());
     add(el, h("div", { class: "fl-work wq" }, L.head, L.said,
-      h("p", { class: "small faint" }, "Keys: N and P choose a row, A approves a take, R rejects it. Both ask first."), L.list));
+      h("p", { class: "small faint" }, "Keys: N and P choose a row, A approves a take, R rejects it."), L.list));
     ctx.refreshProjects().catch(() => {}); // the count in the top bar and the rows from the same moment
     try {
       await look(L);

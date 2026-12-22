@@ -51,10 +51,10 @@
 - **full** (the default): plan, stills, pre-vis, blockout. The director judges idea and rhythm on cheap stills before
   anyone animates.
 - **quick**: plan, stills, blockout. It skips the `previs` rung only, never `stills`. Allowed only when the scene is at
-  most 15 s, at most 4 shots, one location, AND the director chooses it. `beats_check.py` names what is over; a quick plan past the limits gets a notice.
+  most 15 s, at most 4 shots, one location, AND the director chooses it. `beats_check.py` names what is over; past the limits is a notice.
 - **direct**: plan, then a job. No pre-vis and no blockout; the plan needs no floor plan. For a draft made for
   inspiration or pacing, or a scene the director wants loosely guided. The director chooses it.
-- The plan's `Track:` line sets the scene's track when the plan comes into use; `fp scene <p> track <sid>
+- The plan's `Track:` line sets the track when the plan comes into use, unless the director chose it; `fp scene <p> track <sid>
   quick|full|direct` records the director's switch. Quick over the limits is said, not refused.
 
 ## Rules that hold across steps
@@ -95,7 +95,7 @@
 ## Spending
 - Every paid or GPU-heavy step is proposed with its price (the runner's dry-run price line) and runs only on the director's
   go-word for that step. An ambiguous go-word gets one confirming question.
-- `--lint-override "<reason>"` only on the director's word; the runner writes it into `take_N.json` and the ledger note.
+- `--lint-override "<reason>"` only on the director's word (on the desk, their Start); the runner writes it into `take_N.json` and the ledger note.
 - Report the ledger's spend line with every status. Draft the shortest deliverable slice before the full scene.
 
 ## Review: the director gatekeeps

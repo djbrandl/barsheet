@@ -17,7 +17,7 @@ const many = (x) => (Array.isArray(x) ? x : typeof x === "string" && x ? [x] : [
 const KIND = {
   local: {
     title: "Check local render",
-    prepare: (p, it) => api.localPrepare(p, { job: it.item }),
+    prepare: (p, it, mark) => api.localPrepare(p, { job: it.item, mark }),
     start: (p, q) => api.localStart(p, { quote: q.quote, confirm: q.job }),
     go: () => "Start the render",
     mine: (run, it) => run.job === it.item,
@@ -32,7 +32,7 @@ const KIND = {
   },
   voice: {
     title: "Speak these lines",
-    prepare: (p, it) => api.voicePrepare(p, it.lines ? { scene: it.item, lines: it.lines } : { scene: it.item }),
+    prepare: (p, it, mark) => api.voicePrepare(p, { scene: it.item, lines: it.lines, mark }),
     start: (p, q) => api.voiceStart(p, { quote: q.quote, confirm_chars: q.chars }),
     go: (q) => `Speak the lines: ${q.chars} characters`,
     mine: (run, it) => run.scene === it.item,
@@ -60,10 +60,11 @@ const toolLines = (lines) => (lines.length
  * What prepare quoted, the same for every kind and in the same order: what will run, on what, what it costs, what it
  * writes, any problems; then the details; then the tool's own lines, folded.
  */
+const promptName = (p) => (p.v ? `prompt ${p.v}` : `the file ${p.path}`); // a file that is no version of the job's
 /** "prompt v2" / "prompt v2, kept" / "no prompt yet", from a job's send facts. */
 export function promptWords(prompt) {
   if (!prompt) return "no prompt yet";
-  return `prompt ${prompt.v}${prompt.kept ? ", kept" : ""}${prompt.exists === false ? " (the file is missing)" : prompt.matches_registered === false ? " (its file was edited after it was saved)" : ""}`;
+  return `${promptName(prompt)}${prompt.kept ? ", kept" : ""}${prompt.exists === false ? " (the file is missing)" : prompt.matches_registered === false ? " (its file was edited after it was saved)" : ""}`;
 }
 
 /**
@@ -83,7 +84,7 @@ export function sendsRows(sends, { plain = false } = {}) {
     ];
   };
   return [
-    ["Prompt", promptWords(sends.prompt)],
+    ["Prompt", plain && sends.prompt ? promptName(sends.prompt) : promptWords(sends.prompt)],
     ["What will be sent", files.length
       ? [listOr(files.map(fileRow), ""), h("div", { class: "small muted" }, `${files.length} ${files.length === 1 ? "file" : "files"}, ${fmt.bytes(total)} in all`)]
       : h("span", { class: "faint" }, "nothing: this run sends no files")],
@@ -98,6 +99,10 @@ export function missingView(notices) {
 /** The facts of a quote, as rows [label, value]; a null row is left out. Shared with the paid take on Shots. */
 export const quoteFacts = (rows) => h("dl", { class: "kv rn-facts" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
 export { listOr };
+
+const ROUTE_WORDS = { "fal-seedance": "fal", replicate: "Replicate", wavespeed: "WaveSpeed" };
+/** The provider a paid route goes to, by its name. */
+export const routeWords = (route) => ROUTE_WORDS[route] || route || "the provider";
 
 /** The Time row, the same on every press that runs long: what past runs like it took, or that there is none. */
 export const timeRow = (said, label = "Time") => (said ? [label, said] : null);
@@ -124,7 +129,7 @@ function quoteView(kind, q) {
   if (kind === "local") {
     return [
       facts([
-        ["What will run", `the local H3 render of job ${q.job || ""}${q.mode ? `, ${q.mode}` : ""}${q.grade ? `, graded ${q.grade}` : ""}`],
+        ["What will run", `the local H3 render of job ${q.job || ""}${q.mode ? `, ${q.mode}` : ""}${q.grade ? `, meant as a ${q.grade}` : ""}`],
         ["On", `this PC's ComfyUI${q.target ? ` (target ${q.target})` : ""}`],
         ["Cost", "no charge: it runs on this PC's GPU"],
         timeRow(q.time),
@@ -159,7 +164,7 @@ function quoteView(kind, q) {
       timeRow(q.time),
       ...tail,
       lines.length ? ["Lines", listOr(lines.map((ln) => [
-        h("span", { class: "mono" }, ln.id), ` ${ln.who}: ${ln.voice_name || "no voice"}, ${ln.chars} characters`,
+        h("span", { class: "mono" }, ln.id), ` ${ln.who}: "${ln.text || ""}", ${ln.voice_name || "no voice"}, ${ln.chars} characters`,
         ln.at_s !== null && ln.at_s !== undefined ? ` at ${fmt.tc(ln.at_s)}` : "", ln.file ? `, to ${ln.file}` : ""]), "")] : null,
       skipped.length ? ["Skipped", listOr(skipped, "")] : null,
     ]),
@@ -258,7 +263,10 @@ export function runPanel(ctx, it) {
     const go = button(K.go(S.quote), { kind: "primary small", onClick: () => start() });
     go.dataset.rn = "start";
     if (busy) go.setAttribute("aria-disabled", "true");
-    return h("div", { class: "rn-confirm" }, missingView(S.quote.notices),
+    const moved = arr(S.quote.changed);
+    return h("div", { class: "rn-confirm" },
+      moved.length ? h("div", { class: "rn-line amber", attrs: { role: "alert" } }, `Nothing was started, because this is not what was shown: ${moved.join("; ")}. Above is what it is now.`) : null,
+      missingView(S.quote.notices),
       h("div", { class: "row wrap" }, go));
   }
 
@@ -269,7 +277,6 @@ export function runPanel(ctx, it) {
     paint();
     try {
       S.quote = await K.prepare(project, it);
-      S.until = Date.now() + (Number(S.quote.expires_s) || 0) * 1000;
       S.phase = "ready";
     } catch (e) {
       S.quote = null;
@@ -285,16 +292,19 @@ export function runPanel(ctx, it) {
       const files = arr(S.quote.files);
       const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a review of ${S.quote.key}? Time: ${S.quote.time}.`, confirmLabel: "Send for review" });
       if (yes !== true) return;
-    } else if (Date.now() >= S.until) { // the panel stood open longer than its check holds: checked again on the same press
-      const said = K.go(S.quote);
-      await prepare();
-      if (S.phase !== "ready" || K.go(S.quote) !== said || many(S.quote.problems).length) return;
     }
     S.phase = "starting";
     S.earlier = false;
     S.error = null;
     paint();
     try {
+      if (it.kind !== "review") { // the check again, against what this panel shows
+        S.quote = await K.prepare(project, it, S.quote.mark);
+        if (S.quote.changed.length) {
+          S.phase = "ready";
+          return paint();
+        }
+      }
       const res = await K.start(project, S.quote);
       S.run = res && res.run ? res.run : null;
       S.quote = null;

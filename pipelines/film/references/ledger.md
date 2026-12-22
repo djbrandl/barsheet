@@ -45,7 +45,7 @@ take `--film`; without it they cover the world, grouped by film. A scene moves w
 
 ## Track
 `scene.track` is `quick`, `full`, `direct` or `null` (unset = full). `fp plan add` reads the plan's `Track:` line and
-sets the scene's track, and so does going back to a plan version; `fp scene <p> track <sid> quick|full|direct` records
+sets the scene's track, and so does going back to a plan version, unless the director chose the track; `fp scene <p> track <sid> quick|full|direct` records
 the director's switch, which holds until another plan comes into use. A plan that comes into use is checked
 (`beats_check`), and a quick one is held against its limits (15 s, 4 shots, one place on a `Location:` header line):
 each problem is a `notice:` line, none refuses the plan or the track. Quick drops `previs`. Direct drops `stills`,
@@ -56,8 +56,8 @@ Order: `beats -> plan -> stills -> previs (full track) -> blockout -> refs -> pr
 `status` is the last rung of the unbroken run of met rungs from `beats` (`setup` when none), never the furthest rung
 touched. A scene kind is met when it has a version in use. `prompt` is met when every shot has a job and every **ladder
 job** a prompt; `draft` when every ladder job has a take; `final` when every ladder job has a picked (approved) take.
-`finish` is a film's own record: after every scene of the film is final, `next` asks for `fp gate <p> finish pass
-[--film F] --evidence <path>`.
+`finish` is a film's own record: after every scene of the film is final, `next` says the director's press on
+Cut is what is left (`fp gate <p> finish pass [--film F] [--evidence "a note"]`; `pending` takes it back).
 
 **The version in use** is the newest one, unless the director went back to another (`fp review ... use`). It waits for
 nobody. `keep` marks a version they like: optional, never asked for, never counted, and a desk turn does not write over
@@ -74,8 +74,8 @@ own `notice:` lines. It never spends money and never picks.
 
 ## No approvals (2026-12-20, 2026-12-22)
 The ladder is the recommended path, not a wall. Work may be done in any order, and nothing waits for an approval.
-- A **job** is `draft` (the default) or `final`: the quality and the price of its runs, `fp job ... grade <jid>
-  draft|final`. Changing an existing job's grade is the director's (refused on the desk panel). A re-add (upsert) of a
+- A **job** is `draft` (the default) or `final`: a label for what its takes are meant for, `fp job ... grade <jid>
+  draft|final`. No check, refusal or price reads it. Changing an existing job's grade is the director's (refused on the desk panel). A re-add (upsert) of a
   job changes only the fields given, never its grade. A take keeps the grade it was run at; a picked draft take counts
   like any other.
 - What is missing before a final, or changed since it last ran, is listed (`fp sends`, `fp ready`, the runner's line,
@@ -146,10 +146,9 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
 - **Readiness** (`fp ready`, `fp.readiness`) is a read: per shot in story order, its needs (cast sheet, the place's
   plate, each spoken line timed inside the shot with its speaker's voice and its sound, the guide rungs of the track,
   stills, the carried-on take of an H3 context or chain job, wanted entries of the scene or of its cast and place, the
-  prompt with its lock and same-failure notices), whether it is ready for a draft (in a job with a prompt) and for a
-  final, the earliest missing need in step order and the assets that exist but are not locked. The final block is the
-  runner check's own judgement (`fp.send_facts`, shared with `run_gate`), less what only a runner knows (the videos
-  `job.json` sends): `unmet` holds what would stop the run, `notices` what is missing or changed and stops nothing.
+  prompt with its lock and same-failure notices), whether its job can run, the
+  earliest missing need in step order and the assets that exist but are not locked. The `run` block is the
+  runner check's own judgement (`fp.send_facts`, shared with `run_gate`): `unmet` holds what would stop the run, `notices` what is missing or changed and stops nothing.
   Locks are optional needs (`optional: true`): each cast member's behaviour lock, the voice lock of one who speaks in
   the shot, the place's light lock, the lens lock. An absent one is listed last as `none    <lock> (optional)`, never
   counts as missing and is never the earliest; one that exists shows its state in place, and a locked one absent from
@@ -164,14 +163,14 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
   `fp next`, `fp package`, `fp ready` and the take's rejection; an approved take clears it.
 
 ## The runner check
-Before `--go`, the runners call `fp.run_gate(job_folder, videos)`. It asks for no approval. A final does not start when
-the run could not be what it says it is: no prompt, an empty one, or a prompt file edited after it was saved; a file the
-job sends that is gone; a `job.json` that does not parse or does not send the job's guide clip; a package that no longer
-matches the job. Then `--go` stops before any upload with the reason. Everything else is a notice on the same line: a
-rung with no version, no guide clip or one cut from another blockout, a reference, length, target or setting that
-changed since the last take (or since the prompt was written). A draft starts on whatever exists, with all of it as
-notices. A dry run prints the same line. `--resume` is not checked. A job folder no ledger lists passes with a line
-saying so.
+Before `--go`, the runners call `fp.run_gate(job_folder)`. It asks for no approval and does not read the grade. A run
+does not start when it cannot be made: no prompt or an empty one, a file the job sends that is gone, a `job.json` that
+does not parse, a package that no longer matches the job. Then `--go` stops before any upload with the reason. The desk
+writes a generated package again before it checks a run, so it never stops there. Everything else is a notice on the same
+line: a rung with no version, no guide clip or one cut from another blockout, a prompt file edited after it was saved,
+what a `job.json` written by hand leaves out (it is never rewritten), and a reference, length, target or setting that
+changed since the last take (or since the prompt was written). A dry run prints the same line. `--resume` is not checked.
+A job folder no ledger lists passes with a line saying so.
 
 ## What a change touches
 `fp affected` (the mechanical list), `fp flag` (judged problems) and `fp report` (a reviewer's file on an item): what

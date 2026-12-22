@@ -162,7 +162,7 @@ export function openJump(here, go) {
       input,
       unsavedText() ? h("p", { class: "small amber" }, "What you typed on this page and did not save is lost when you go.") : null,
       count, add(list, h("div", { class: "muted small" }, spinner(), " Reading the worlds...")), problem,
-      h("p", { class: "small faint" }, "On a page: A approves a take and R rejects it (each asks first), N next, P previous, J this box, / the conversation. No key acts while you type in a field."),
+      h("p", { class: "small faint" }, "On a page: A approves a take and R rejects it, N next, P previous, J this box, / the conversation. No key acts while you type in a field."),
     ],
     onClose: () => { closed = true; },
   });

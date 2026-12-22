@@ -28,7 +28,6 @@
 .rev-head { margin-bottom: 28px; padding-bottom: 20px; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 14px; }
 .rev-job-title { font-size: 20px; font-weight: 600; font-family: var(--mono); }
 .rev-facts { display: flex; flex-direction: column; gap: 8px; }
-.rev-cost { align-items: start; }
 .rev-fig { font-size: 20px; font-weight: 600; }
 .rev-price-in { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .rev-price-out { min-height: 20px; }

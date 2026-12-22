@@ -337,7 +337,7 @@ function filmFactsSec(L) {
       row("Order among the films", f.order),
       row("Scenes", arr(f.scenes).length),
       row("Spent", `${spentWords(f)}${sp.unpriced ? `, ${sp.unpriced} ${sp.unpriced === 1 ? "take" : "takes"} not priced` : ""}`),
-      row("Finish", f.finish && f.finish.state ? `${f.finish.state}${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}` : "not recorded yet (Cut)")));
+      row("Finish", f.finish && f.finish.state === "passed" ? `finished${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}` : "not finished yet (Cut)")));
 }
 
 function filmBackgroundSec(L) {
