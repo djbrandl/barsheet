@@ -1,6 +1,7 @@
-// barsheet: an idea from a reference clip (E40), one dialog opened from the Idea step and from a video in the library. Three
-// steps, each on the director's press: the clip (one of the library's videos, or a file dropped here), Gemini's read of it as
-// a story (the ordinary review panel: an upload), and Claude's first draft of the idea from that read, which waits on a verdict.
+// barsheet: an idea from a reference clip (E40), one dialog opened from the Idea step and from a video in the library. The
+// clip is one of the library's videos, or a file dropped here; Gemini reads it as a story (the ordinary review panel: the
+// upload is the press that is asked for); Claude then writes a new version of the idea from that read, in the same go unless
+// the box is cleared, or on a press when the clip was read before.
 
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, errorText, modal, reader, spinner } from "./ui.js";
@@ -15,6 +16,14 @@ export function storyRead(reports) {
   return arr(reports).findLast((r) => r.by === "gemini" && r.brief === "arc" && r.verified && !r.stale) || null;
 }
 
+/** Why the newest story read of a clip cannot be written from: what it lacks, or "" when there is none. */
+export function readTrouble(reports) {
+  const last = arr(reports).findLast((r) => r.by === "gemini" && r.brief === "arc");
+  if (!last || (last.verified && !last.stale)) return "";
+  return last.stale ? "The clip changed since Gemini read it, so that read is of another clip. Have it read again."
+    : "Gemini answered, but its answer does not show that it opened the clip, so nothing is written from it. Have it read again.";
+}
+
 /** The message that starts the draft turn. */
 export const clipMessage = (film, id) => `Draft the routine story-from-reference for ${film} from library:${id}.`;
 
@@ -25,11 +34,13 @@ export async function openClipIdea(ctx, id = null) {
   const pick = h("select", { class: "select", attrs: { "aria-label": "The clip" } });
   const sent = h("div", { class: "fm-out" });
   const step = h("div", {});
-  const S = { id, videos: [], shown: "", panel: null, busy: false, read: null };
+  const why = h("div", { class: "small amber", attrs: { role: "status" } });
+  const S = { id, videos: [], shown: "", panel: null, busy: false, read: null, unread: null };
 
-  const write = button("Write the idea", { kind: "primary", disabled: true, title: "Claude writes it in the world's conversation", onClick: () => {
-    if (S.read) ctx.discuss("project", "The world's conversation", { mode: "do", text: clipMessage(film, S.id), send: true }); // it closes this dialog
-  } });
+  const start = () => ctx.discuss("project", "The world's conversation", { mode: "do", text: clipMessage(film, S.id), send: true }); // it closes this dialog
+  const write = button("Write the idea", { kind: "primary", disabled: true, title: "Claude writes it in the world's conversation", onClick: () => { if (S.read) start(); } });
+  const go = h("input", { type: "checkbox", checked: true });
+  const onward = h("label", { class: "row" }, go, h("span", {}, "Write the idea as soon as Gemini has read the clip, while this stays open"));
 
   async function videos() {
     const m = await api.model(project);
@@ -45,18 +56,25 @@ export async function openClipIdea(ctx, id = null) {
   async function look() {
     const mine = S.id;
     let read = null;
+    let trouble = "";
     if (mine) {
       try {
-        read = storyRead((await api.reviews(project, `library:${mine}`)).reports);
+        const { reports } = await api.reviews(project, `library:${mine}`);
+        read = storyRead(reports);
+        trouble = read ? "" : readTrouble(reports);
       } catch (e) {
         if (mine === S.id && S.shown !== "error") { S.shown = "error"; add(clear(step), h("div", { class: "hint red" }, errorText(e))); }
         return;
       }
     }
-    if (mine !== S.id) return;
+    if (mine !== S.id || !m.el.isConnected) return;
     S.read = read;
     write.disabled = !read;
+    onward.hidden = !mine || !!read;
+    if (read && S.unread === mine && go.checked) return void start(); // read while this was open, and the box said so
+    S.unread = mine && !read ? mine : null;
     const now = !mine ? "none" : read ? `${mine} ${read.id}` : `${mine} unread`;
+    why.textContent = trouble;
     if (now === S.shown) return;
     S.shown = now;
     if (S.panel) S.panel.stop();
@@ -69,7 +87,7 @@ export async function openClipIdea(ctx, id = null) {
         read.file && read.file.exists && read.file.text_url ? button("Read the report", { small: true, onClick: () => reader({ title: `${read.id}: ${read.path || ""}`, textUrl: read.file.text_url }) }) : null));
     }
     S.panel = runPanel(ctx, { kind: "review", item: `library:${mine}`, brief: "arc" });
-    add(step, h("p", { class: "small muted" }, "Not read as a story yet. This uploads the clip to Google; Gemini writes what happens in it, in order, with the turn, the shots and the ending."), S.panel.el);
+    add(step, h("p", { class: "small muted" }, "This uploads the clip to Google; Gemini writes what happens in it, in order, with the turn, the shots and the ending."), S.panel.el);
   }
 
   async function take(file) {
@@ -112,9 +130,9 @@ export async function openClipIdea(ctx, id = null) {
     title: `An idea for ${title} from a clip`, wide: true, onClose: () => { if (S.panel) S.panel.stop(); },
     body: [
       h("div", { class: "fm-sub" }, "1. The clip"), pick, drop, sent,
-      h("div", { class: "fm-sub" }, "2. Gemini reads it as a story"), step,
+      h("div", { class: "fm-sub" }, "2. Gemini reads it as a story"), why, step, onward,
       h("div", { class: "fm-sub" }, "3. The idea"),
-      h("p", { class: "small muted" }, `Claude writes a new version of the idea of ${title} from that read: what happens and when it turns stays, the people, the place and the details are the film's own. Every line says whether it is from the reference or added. It waits on your verdict.`),
+      h("p", { class: "small muted" }, `Claude writes a new version of the idea of ${title} from that read: what happens and when it turns stays, the people, the place and the details are the film's own. Every line says whether it is from the reference or added. The versions before it stay.`),
       h("div", { class: "row" }, write),
     ],
   });
@@ -128,4 +146,4 @@ export async function openClipIdea(ctx, id = null) {
 }
 
 /** The button that opens it. */
-export const clipButton = (ctx, words, id = null) => button(words, { small: true, title: "Gemini reads the clip as a story, then Claude writes an idea from it: each on your press", onClick: () => openClipIdea(ctx, id) });
+export const clipButton = (ctx, words, id = null) => button(words, { small: true, title: "Gemini reads the clip as a story, then Claude writes an idea from it: shows what is uploaded first", onClick: () => openClipIdea(ctx, id) });

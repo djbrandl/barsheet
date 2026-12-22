@@ -162,3 +162,16 @@ def page_code(tmp_path, code: str, data=None) -> dict:
                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert got.returncode == 0, got.stderr
     return json.loads(got.stdout)
+
+
+@NODE
+def test_an_idea_is_written_only_from_a_story_read_of_this_clip(tmp_path):
+    read = {"by": "gemini", "brief": "arc", "verified": True, "stale": False, "id": "R1"}
+    given = [None, [read], [read, {**read, "verified": False, "id": "R2"}], [{**read, "verified": False}], [{**read, "stale": True}],
+             [{**read, "brief": "review"}]]
+    code = """const { storyRead, readTrouble } = await import('./js/clipidea.js');
+out(DATA.map((x) => [(storyRead(x) || {}).id || null, readTrouble(x)]));"""
+    got = page_code(tmp_path, code, given)
+    assert got[0] == got[5] == [None, ""] and got[1] == ["R1", ""] and got[2][0] == "R1"
+    assert got[3][0] is None and "does not show that it opened the clip" in got[3][1]
+    assert got[4][0] is None and "The clip changed since" in got[4][1]
