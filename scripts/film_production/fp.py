@@ -27,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, files as files_, requests_store  # noqa: E402
+from film_production.core import base, cut, files as files_, requests_store  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -164,9 +164,7 @@ now = base.now
 money = base.money
 
 
-def num(x):
-    x = float(x)
-    return int(x) if x.is_integer() else x
+num = base.num
 
 
 def posix(p) -> str:
@@ -271,7 +269,7 @@ class Ledger:
         entries = [{"date": stamp, "event": e, "n": len(log) + 1, "by": actor()} for e in events]
         was = self._as_read() if self.text is not None else None
         keep_numbers(self.data, was)
-        keep_filmed(self, was)
+        cut.keep_filmed(self.data, was, lambda sc, jb: _to_film(self, sc, jb))
         changed = changes.diff(was, self.data) if entries and was is not None else []
         if changed:
             entries[0]["changes"] = copy.deepcopy(changed)  # what was there then, never the entries as they live on
@@ -683,10 +681,7 @@ def norm_v(text: str) -> str:
     return f"v{int(m.group(1))}"
 
 
-def current(sl: dict) -> dict | None:
-    versions = sl.get("versions")
-    return next((x for x in versions if isinstance(x, dict) and x.get("v") == sl.get("current")), None) \
-        if isinstance(versions, list) else None
+current = base.current
 
 
 def chosen(sl: dict) -> tuple[dict | None, str]:
@@ -855,18 +850,6 @@ def new_version(L: Ledger, sl: dict, f: Path, note=None, parent=None, v=None, da
     return entry
 
 
-def decide(takes: list[dict], take: dict, verdict: str) -> list[dict]:
-    """Set a take's verdict; a picked take supersedes the job's take picked before it."""
-    take["verdict"] = verdict
-    superseded = []
-    if verdict == "approved":
-        for x in takes:
-            if x is not take and x.get("verdict") == "approved":
-                x["verdict"] = "superseded"
-                superseded.append(x)
-    return superseded
-
-
 def add_note(target: dict, text: str, t=None, by: str = "director", date: str | None = None) -> None:
     note = {"t": num(t)} if t is not None else {}
     note.update({"text": text, "by": by, "date": date or now()})
@@ -881,17 +864,11 @@ def check_date(text: str | None) -> None:
             raise refusal(f"The date '{text}' is not a calendar date such as 2026-10-30 or 2026-10-30T18:00:00Z.")
 
 
-def no_video(t: dict) -> bool:
-    """A take that is only the record of a paid request that failed: there is nothing to pick."""
-    return str(t.get("path") or "").lower().endswith(".json")
-
-
 def find_take(job: dict, n: str) -> dict:
     if not str(n).isdigit():
         raise UserError(f"bad take number '{n}'")
-    for t in job["takes"]:
-        if t.get("n") == int(n):
-            return t
+    if t := cut.take_of(job, int(n)):
+        return t
     raise UserError(f"job {job['id']} has no take {n}")
 
 
@@ -920,68 +897,17 @@ def job_grade(jb: dict) -> str:
     return jb.get("grade") or "final"
 
 
-def short_id(sc: dict, shot_id: str) -> str:
-    """sh010 for s01_sh010: a job may name a shot either way."""
-    return str(shot_id).removeprefix(f"{sc['id']}_")
-
-
-def holds(sc: dict, jb: dict, shot_id: str) -> bool:
-    return any(short_id(sc, x) == short_id(sc, shot_id) for x in jb.get("shots") or [])
-
-
-def shot_job(sc: dict, shot_id: str) -> dict | None:
-    """The job that carries a shot: the newest whose picked take shows it, else the newest that holds it."""
-    holding = [jb for jb in reversed(sc["jobs"]) if holds(sc, jb, shot_id)]
-    return next((jb for jb in holding if shows(sc, picked_take(jb), shot_id)), holding[0] if holding else None)
-
-
-def replacing(sc: dict, jb: dict) -> list[str]:
-    """The shots (short ids) an open replacement would take over: it is newer than the job that carries them, and no take
-    of it is picked yet."""
-    if picked(jb):
-        return []
-    older = {x["id"] for x in sc["jobs"][:next(i for i, x in enumerate(sc["jobs"]) if x is jb)]}
-    return [short_id(sc, s) for s in jb.get("shots") or [] if (on := on_the_cut(sc, s)) and on[0]["id"] in older]
+short_id, holds, replacing = cut.short_id, cut.holds, cut.replacing
 
 
 def replaces_words(shots: list[str]) -> str:
     return f"replaces {', '.join(shots)} once a take of it is approved"
 
 
-def picked_take(jb: dict) -> dict | None:
-    """The job's picked take; an older ledger can hold several, and the newest counts."""
-    return max((t for t in jb["takes"] if t.get("verdict") == "approved"), key=lambda t: t.get("n") or 0, default=None)
-
-
-def picked(jb: dict) -> bool:
-    return picked_take(jb) is not None
-
-
-def on_the_cut(sc: dict, shot_id: str) -> tuple[dict, dict] | None:
-    """(job, take) of the take the film shows for a shot: its job's picked take. None: no take of it is picked."""
-    jb = shot_job(sc, shot_id)
-    t = picked_take(jb) if jb else None
-    return (jb, t) if shows(sc, t, shot_id) else None
-
-
-def range_of(shot: dict) -> tuple[float, float] | None:
-    """A shot's (start, end) on the scene's clock; None without a time or with no length."""
-    r = shot.get("range_s")
-    ok = isinstance(r, list) and len(r) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in r)
-    return (float(r[0]), float(r[1])) if ok and r[1] > r[0] else None
-
-
-def filmed(sc: dict, jb: dict, shots: list[dict]) -> list[dict]:
-    """The job's shots as a take of it holds them, one after the other: [{id, length_s}] in the clock's order. A shot
-    with no time comes last, its length None."""
-    rows = sorted(((s["id"], range_of(s)) for s in shots if holds(sc, jb, s["id"])), key=lambda x: x[1] or (float("inf"),))
-    return [{"id": sid, "length_s": num(round(r[1] - r[0], 6)) if r else None} for sid, r in rows]
-
-
-def filmed_now(L: Ledger, sc: dict, jb: dict) -> list[dict]:
-    """filmed, from the ledger's shots and, where they have no time, the current plan's."""
+def _to_film(L: Ledger, sc: dict, jb: dict) -> cut.Filmed:
+    """cut.to_film, from the ledger's shots and, where they have no time, the current plan's."""
     shots, plan = {short_id(sc, s["id"]): s for s in sc["shots"]}, current(slot("scene", sc, "plan"))
-    untimed = lambda s: range_of(shots.get(short_id(sc, s)) or {}) is None
+    untimed = lambda s: cut.range_of(shots.get(short_id(sc, s)) or {}) is None
     if plan and any(untimed(s) for s in jb.get("shots") or []):
         try:
             rows, _ = parse_plan_shots(abs_path(L, plan["path"]).read_text(encoding="utf-8"))
@@ -991,102 +917,26 @@ def filmed_now(L: Ledger, sc: dict, jb: dict) -> list[dict]:
             if untimed(r["nn"]):
                 sid = (shots.get(short_id(sc, r["nn"])) or {}).get("id") or f"{sc['id']}_{r['nn']}"
                 shots[short_id(sc, r["nn"])] = {"id": sid, "range_s": r["fields"]["range_s"]}
-    return filmed(sc, jb, list(shots.values()))
+    return cut.to_film(sc, jb, list(shots.values()))
+
+
+def filmed_now(L: Ledger, sc: dict, jb: dict) -> list[dict]:
+    return _to_film(L, sc, jb).stored()
 
 
 def shots_made(L: Ledger, job: dict) -> list[dict]:
     """What a take of the job made now keeps of its shots (made_with's shots): their order and lengths."""
-    sc = next(sc for sc in L.data["scenes"] if any(jb["id"] == job["id"] for jb in sc["jobs"]))
-    known = filmed_now(L, sc, job)
-    ids = {short_id(sc, x["id"]) for x in known}
-    return known + [{"id": s, "length_s": None} for s in job.get("shots") or [] if short_id(sc, s) not in ids]
+    sc, _ = cut.job_of(L.data, job["id"])
+    known = _to_film(L, sc, job)
+    ids = known.starts(sc)
+    return known.stored() + [{"id": s, "length_s": None} for s in job.get("shots") or [] if short_id(sc, s) not in ids]
 
 
-def shots_in(t: dict | None) -> list[dict]:
-    """The shots a take's file holds, as they were kept when it was made, else before its job's shots first changed
-    (keep_filmed); [] when they were not."""
-    rows = ((t or {}).get("made_with") or {}).get("shots") or (t or {}).get("filmed")
-    return [x for x in rows if isinstance(x, dict) and x.get("id")] if isinstance(rows, list) else []
-
-
-def keep_filmed(L: Ledger, was: dict | None) -> None:
-    """Called by every save: a take that does not say which shots its file holds (made before that was kept, or with no
-    package) gets them as they stood before the save that changes them. Kept once, a revert does not take them away."""
-    before = {jb["id"]: (sc, jb) for sc in (was or {}).get("scenes", []) for jb in sc["jobs"]}
-    for sc in L.data["scenes"]:
-        for jb in sc["jobs"]:
-            if jb["id"] not in before or all(shots_in(t) for t in jb["takes"]):
-                continue
-            sc0, jb0 = before[jb["id"]]
-            old = {t.get("n"): t for t in jb0["takes"]}
-            rows = filmed_now(L, sc0, jb0)
-            moved = rows != filmed_now(L, sc, jb)
-            for t in jb["takes"]:
-                if t.get("n") in old and not shots_in(t) and (kept := shots_in(old[t["n"]]) or (rows if moved else [])):
-                    t["filmed"] = copy.deepcopy(kept)
-
-
-def shows(sc: dict, t: dict | None, shot_id: str) -> bool:
-    """Whether a take shows a shot of its job: one added to the job after the take was made is not in its file."""
-    return bool(t) and (not (rows := shots_in(t)) or any(short_id(sc, x["id"]) == short_id(sc, shot_id) for x in rows))
-
-
-def lay_shots(sc: dict, shots: list[dict], older: list[dict] = (), carrier=on_the_cut) -> list[dict]:
-    """The scene's picture, laid per shot: [{job, take, start_s, end_s, in_s, shots}] in order, on the scene's clock, none
-    over another. The one answer to which take is where: Cut, the edit list, the timeline and the strip read it.
-    shots: {id, range_s} of the plan (else the ledger's own); older: shots the plan no longer names, laid only where
-    no shot of the plan is carried. carrier(sc, shot id) -> (job, take) | None. A take's file holds its shots one after
-    the other, so a shot starts in it (in_s) after those before it: as kept with the take, else as the job's shots stand.
-    Neighbouring shots that also follow each other in the file are one piece. Where two shots share a time, the one that
-    starts first has it."""
-    laid = []
-    for group in (shots, older):
-        for (a, b), sid in sorted((r, s["id"]) for s in group if (r := range_of(s))):
-            if not (got := carrier(sc, sid)):
-                continue
-            starts, at = {}, 0.0
-            for x in shots_in(got[1]) or filmed(sc, got[0], [*shots, *older]):
-                starts[short_id(sc, x["id"])] = at
-                at += x.get("length_s") or 0
-            if short_id(sc, sid) not in starts:
-                continue
-            free = [(a, b)]
-            for x in laid:
-                free = [(s, e) for lo, hi in free for s, e in ((lo, min(hi, x["start_s"])), (max(lo, x["end_s"]), hi))
-                        if e - s > 1e-6]
-            laid += [{"job": got[0], "take": got[1], "start_s": s, "end_s": e, "in_s": starts[short_id(sc, sid)] + s - a,
-                      "shots": [sid]} for s, e in free]
-    out = []
-    for x in sorted(laid, key=lambda x: x["start_s"]):
-        last = out[-1] if out else None
-        if last and last["job"] is x["job"] and last["take"] is x["take"] and abs(last["end_s"] - x["start_s"]) < 1e-3 \
-                and abs(last["in_s"] + x["start_s"] - last["start_s"] - x["in_s"]) < 1e-3:
-            last["end_s"] = x["end_s"]
-            last["shots"] += [s for s in x["shots"] if s not in last["shots"]]
-        else:
-            out.append(x)
-    return [{**x, **{k: num(round(x[k], 6)) for k in ("start_s", "end_s", "in_s")}} for x in out]
-
-
-def ladder_jobs(sc: dict) -> list[dict]:
-    """The jobs the scene stands on, in their order: the one that carries each shot (shot_job). The others are history
-    or tries. A scene whose jobs name no shot stands on those cut from the blockout in use, else on them all."""
-    ids = dict.fromkeys([sh["id"] for sh in sc["shots"]] + [s for jb in sc["jobs"] for s in jb.get("shots") or []])
-    live = {jb["id"] for s in ids if (jb := shot_job(sc, s))}
-    unnamed, bo = [jb for jb in sc["jobs"] if not jb.get("shots")], current(slot("scene", sc, "blockout"))
-    cut = [jb for jb in unnamed if bo and (jb.get("clip") or {}).get("blockout") == bo["v"]]
-    return [jb for jb in sc["jobs"] if jb["id"] in live] or cut or unnamed
-
-
-def standing_jobs(sc: dict) -> list[dict]:
-    """What is out of date is asked of these, none of them history: the jobs the scene stands on, the open replacements,
-    and those that name no shot."""
-    live = {jb["id"] for jb in ladder_jobs(sc)}
-    return [jb for jb in sc["jobs"] if jb["id"] in live or not jb.get("shots") or replacing(sc, jb)]
+lay_shots, ladder_jobs, standing_jobs = cut.lay, cut.stands_on, cut.standing
 
 
 def shots_without_job(sc: dict) -> list[str]:
-    return [sh["id"] for sh in sc["shots"] if shot_job(sc, sh["id"]) is None] if ladder_jobs(sc) else []
+    return [sh["id"] for sh in sc["shots"] if cut.shot_job(sc, sh["id"]) is None] if ladder_jobs(sc) else []
 
 
 def rung_met(sc: dict, rung: str) -> bool:
@@ -1098,7 +948,7 @@ def rung_met(sc: dict, rung: str) -> bool:
     if rung == "draft":
         return bool(jobs) and all(jb["takes"] for jb in jobs)
     if rung == "final":
-        return bool(jobs) and all(picked(jb) for jb in jobs)
+        return bool(jobs) and all(cut.picked_take(jb) for jb in jobs)
     raise ValueError(rung)
 
 
@@ -1168,10 +1018,9 @@ def open_items(L: Ledger | None, sc: dict):
     without the project's name."""
     p = L.cli if L is not None else "<p>"
     for jb in sc["jobs"]:
-        for t in jb["takes"]:
-            if t.get("verdict") == "pending" and not no_video(t):
-                yield ("take", f"{jb['id']} take {t['n']}",
-                       f'fp take {p} {jb["id"]} {t["n"]} approve|reject [--note "..."] [--t SEC]')
+        for t in cut.to_pick(jb):
+            yield ("take", f"{jb['id']} take {t['n']}",
+                   f'fp take {p} {jb["id"]} {t["n"]} approve|reject [--note "..."] [--t SEC]')
 
 
 def next_step(L: Ledger, film: dict | None = None) -> str:
@@ -1287,7 +1136,7 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
                             f"registers the take (by hand: fp take {p} {jid} add <take.mp4> --usd X "
                             f"--request-id ID)")
     if not rung_met(sc, "final"):
-        jid = next(jb["id"] for jb in jobs if not picked(jb))
+        jid = next(jb["id"] for jb in jobs if not cut.picked_take(jb))
         return say("final", f": no take of {jid} is picked; apply the fix-ladder rung from the last "
                             f"rejection, then run it again on the user's go-word (the runner registers the take)")
     return None
@@ -1549,9 +1398,7 @@ def asset_counts(data) -> dict:
 def same_failures(job: dict) -> list[str]:
     """The symptoms two or more rejected takes of the job share since its most recent approved take (an approval,
     later superseded or not, clears the count), in table order."""
-    takes = job["takes"]
-    last = max((i for i, t in enumerate(takes) if t.get("verdict") in ("approved", "superseded")), default=-1)
-    n = Counter(k for t in takes[last + 1:] if t.get("verdict") == "rejected"
+    n = Counter(k for t in cut.since_picked(job) if t.get("verdict") == "rejected"
                 for k in dict.fromkeys(t.get("symptoms") or []))
     return [k for k in SYMPTOMS if n[k] >= 2]
 
@@ -1802,15 +1649,14 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                     c = current(slot("scene", sc, "stills"))
                     needs.append(_need(f"stills:{sid}", "stills", f"{sid}'s stills", c, None, "stills",
                                        version_words(c) if c else "no version"))
-                jb = shot_job(sc, sh["id"])
+                jb = cut.shot_job(sc, sh["id"])
                 mode = motion(sc)["mode"]
                 if mode in ("context", "chain") and jb and jb.get("target") == "h3":
                     h3 = jb.get("h3") or {}
                     if mode == "context":
                         cf = h3.get("context_from")
                         m = re.fullmatch(r"(.+)/(\d+)", cf or "")
-                        src = next((o for c_, o, _ in id_owners(data, m.group(1)) if c_ == "job"), None) if m else None
-                        there = bool(src and any(t.get("n") == int(m.group(2)) for t in src["takes"]))
+                        there = bool(m and cut.take_ref(data, cf))
                         needs.append(_need(f"motion:{jb['id']}", "motion", "the take it carries on from", there, None,
                                            None, (cf if there else f"{cf} is not a take yet") if cf else "none named"))
                     else:
@@ -3713,7 +3559,7 @@ def context_ref(L: Ledger, value: str) -> str | None:
     if not m:
         raise refusal(f"The context take '{value}' is not a job and take number such as j1/2, or none.")
     src = context_job(L.data, m.group(1))
-    if not any(t.get("n") == int(m.group(2)) for t in src["takes"]):
+    if not cut.take_of(src, int(m.group(2))):
         print(f"warning: job {m.group(1)} has no take {m.group(2)} yet", file=sys.stderr)
     return f"{m.group(1)}/{int(m.group(2))}"
 
@@ -3936,17 +3782,16 @@ def _grade_job(L: Ledger, a, sc: dict, job: dict):
 
 def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None, verdict="pending",
              note=None, t=None, route=None) -> tuple[dict, list[dict]]:
-    """Append take N+1 with its file facts; a picked one supersedes as in decide(). route: the one its run was sent
+    """Append take N+1 with its file facts; a picked one supersedes as in cut.decide(). route: the one its run was sent
     over, when the caller knows it. A paid take is made with what its run's record says was sent, and with nothing known
     when there is none: the job may have changed since. One request is one take, whether or not the caller knew its id.
     Returns (take, superseded)."""
     sha, size, _ = facts(f)
-    n = max((x.get("n", 0) for x in job["takes"]), default=0) + 1
+    n = cut.last_n(job) + 1
     r = requests_store.of_take(L.dir / "jobs" / job["id"], f, request_id)
     if r and r.id:
         request_id, route = r.id, r.route
-    dup = next((x for x in job["takes"] if request_id and x.get("request_id") == request_id), None)
-    if dup:
+    if dup := cut.take_of_request(job, request_id):
         raise UserError(f"request {request_id} is already take {dup['n']} of {job['id']}")
     if r:
         requests_store.step(r.state, "register")
@@ -3959,7 +3804,7 @@ def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None
             "verdict": "pending", "notes": [], "sha1": sha, "bytes": size, "grade": grade or job_grade(job),
             "target": target, "made_with": mw}
     job["takes"].append(take)
-    sup = decide(job["takes"], take, verdict) if verdict != "pending" else []
+    sup = cut.decide(job["takes"], take, verdict) if verdict != "pending" else []
     if note:  # a decided take's note is the director's verdict note; a pending take's is the registrar's
         add_note(take, note, t, "director" if verdict != "pending" else "claude", date)
     if r and target != "h3" and mw is None:
@@ -4336,7 +4181,7 @@ def request_held(jdir: Path, rid: str) -> str | None:
     if L is None:
         return None
     for jb in (jb for sc in L.data["scenes"] for jb in sc["jobs"]):
-        if t := next((t for t in jb["takes"] if t.get("request_id") == rid), None):
+        if t := cut.take_of_request(jb, rid):
             return f"request {rid} is already take {t['n']} of {jb['id']}"
     r = requests_store.by_id(requests_store.of_world(L.dir, away={}), rid)
     return f"request {rid} is already the one in {r.file.name} of {r.folder.name}" if r else None
@@ -4491,7 +4336,7 @@ def cmd_take(a):
         raise UserError("--usd, --request-id, --date and --verdict apply to take add")
     take = find_take(job, args[0])
     verdict = "approved" if args[1] == "approve" else "rejected"
-    sup = decide(job["takes"], take, verdict)
+    sup = cut.decide(job["takes"], take, verdict)
     if symptoms:  # symptoms belong to the take's current rejection: a new verdict replaces or clears them
         take["symptoms"] = symptoms
     else:
@@ -4811,12 +4656,11 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
         targets = None
     for sc, jb in jobs:  # takes whose shots were reordered, re-timed, added or taken out since
         said = lambda rows: ", ".join(f"{sid} {f'{num(s)} s' if s is not None else '(no time)'}" for sid, s in rows)
-        rows = None
+        now_ = None
         for t in jb["takes"]:
-            if not (then := [(short_id(sc, x["id"]), x.get("length_s")) for x in shots_in(t)]):
+            if not (then := cut.filmed(t).short(sc)):
                 continue
-            rows = filmed_now(L, sc, jb) if rows is None else rows
-            now_ = [(short_id(sc, x["id"]), x["length_s"]) for x in rows]
+            now_ = _to_film(L, sc, jb).short(sc) if now_ is None else now_
             then = [x for x in then if x[1] is not None or x[0] in {sid for sid, _ in now_}]
             if then != now_:
                 add(f"take:{jb['id']}/{t['n']}", "stale-take", f"take {t['n']} of {jb['id']} was made as {said(then)}; "
@@ -6162,7 +6006,7 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
             out[key] = f"{who}: {said}" if who else said
 
     def one_picked(who: str, names: list) -> None:
-        if len(names) > 1:  # decide() never leaves two
+        if len(names) > 1:  # cut.decide() never leaves two
             out[("approved", who, *names)] = f"{who} has two picked, {' and '.join(str(x) for x in names)}"
 
     named = Counter(x["id"] for sc in data["scenes"] for x in (sc, *sc["shots"], *sc["jobs"]))
@@ -6244,7 +6088,7 @@ def _job_problems(L: Ledger, sc: dict, jb: dict, was: dict | None, rule, one_pic
     rule((jid, "chain"), who, check_chain, segments)
     if h3.get("context_from"):
         rule((jid, "context", h3["context_from"]), who, context_job, L.data, h3["context_from"].split("/")[0])
-    one_picked(f"{who} takes", [t.get("n") for t in jb["takes"] if t.get("verdict") == "approved"])
+    one_picked(f"{who} takes", [t.get("n") for t in cut.all_picked(jb)])
     for t in jb["takes"]:
         rule((jid, "symptoms", t.get("n")), f"take {jid}/{t.get('n')}", check_symptoms, t.get("symptoms"), t.get("verdict"))
     if was and (was.get("clip") or {}).get("sha1") != (jb.get("clip") or {}).get("sha1"):
@@ -6625,7 +6469,7 @@ def cmd_board(a):
         out += ["", "### Jobs", ""]
         rows = []
         for jb in sc["jobs"]:
-            usd = sum(float(t["usd"]) for t in jb["takes"] if t.get("usd") is not None)
+            usd = money_.paid(jb["takes"])[0]
             verdicts = ", ".join(f"{t['n']} {t.get('verdict')}" for t in jb["takes"]) or "-"
             rows.append([jb["id"], ", ".join(jb.get("shots", [])), jb.get("route"),
                          f"{num(jb.get('duration_s') or 0)} s", vcell(slot("job", jb, "prompt")),

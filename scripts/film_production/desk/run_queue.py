@@ -19,7 +19,7 @@ from pathlib import Path
 
 import fp
 import runs as film_runs
-from film_production.core import files
+from film_production.core import cut, files
 
 log = logging.getLogger("film-desk.queue")
 
@@ -180,10 +180,10 @@ def going_now(app) -> list[dict]:
 
 def in_flight(L: fp.Ledger, run: dict) -> tuple[str | None, bool]:
     """(the film of a paid run that is going, whether its take or its request is on record, so in what is spent)."""
-    sc, jb = next(((s, j) for s in L.data["scenes"] for j in s["jobs"] if j["id"] == run["what"]), ({}, {"takes": []}))
-    sent = (any(t.get("n") == run["take"] for t in jb["takes"])
+    sc, jb = cut.job_of(L.data, run["what"])
+    sent = (bool(jb and cut.take_of(jb, run["take"]))
             or any(r["job"] == run["what"] and r["take"] in (run["take"], run["file_n"]) for r in fp.off_ledger(L)))
-    return sc.get("film"), sent
+    return (sc or {}).get("film"), sent
 
 
 def view(app) -> dict:

@@ -50,7 +50,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import comfy_canvas  # noqa: E402  (reads ComfyUI, sends it nothing)
 import run_times  # noqa: E402
-from film_production.core import files as files_, requests_store as store  # noqa: E402
+from film_production.core import cut, files as files_, requests_store as store  # noqa: E402
 from film_production.core.base import Unreadable  # noqa: E402
 
 log = logging.getLogger("film-desk.runs")
@@ -1070,9 +1070,7 @@ class RunManager:
         if jb is None:
             raise RunError(409, f"there is no job {job} in this project")
         jdir = job_folder(pdir, L, jb)
-        ledger_ns = [t.get("n") for t in jb.get("takes", []) if isinstance(t.get("n"), int)]
-        return {"pdir": pdir, "L": L, "scene": sc, "jb": jb, "dir": jdir, "ledger_max": max(ledger_ns, default=0),
-                "ledger_ns": sorted(set(ledger_ns))}
+        return {"pdir": pdir, "L": L, "scene": sc, "jb": jb, "dir": jdir, "ledger_max": cut.last_n(jb), "ledger_ns": cut.numbers(jb)}
 
     def _job(self, pdir: Path, job, L: fp.Ledger | None = None) -> dict:
         """The job's facts, or RunError(409) with the reason. L: the ledger as read."""
@@ -1263,7 +1261,7 @@ class RunManager:
             f"{k} is no longer sent" for k in mark if k not in now]
 
     def _has_take(self, j: dict) -> bool:
-        if j["jb"].get("takes"):
+        if j["jb"]["takes"]:
             return True
         try:
             entries = takes.logged(takes.merged(takes.read_log(j["pdir"])))
@@ -2048,16 +2046,15 @@ class RunManager:
     def _take_by_request(self, pdir: Path, jid: str, pid: str | None) -> dict | None:
         if not pid:
             return None
-        L = self._ledger(pdir)
-        return next((t for s in L.data["scenes"] for j in s.get("jobs", []) if j.get("id") == jid
-                     for t in j.get("takes", []) if t.get("request_id") == pid), None)
+        jb = cut.job_of(self._ledger(pdir).data, jid)[1]
+        return cut.take_of_request(jb, pid) if jb else None
 
     def _new_take(self, pdir: Path, jid: str, before: set, mp4: Path, pid: str | None) -> dict | None:
         L = self._ledger(pdir)
-        jb = next((j for s in L.data["scenes"] for j in s.get("jobs", []) if j.get("id") == jid), None)
+        jb = cut.job_of(L.data, jid)[1]
         if jb is None:
             return None
-        new = [t for t in jb.get("takes", []) if isinstance(t.get("n"), int) and t["n"] not in before]
+        new = [t for t in jb["takes"] if isinstance(t.get("n"), int) and t["n"] not in before]
         target = os.path.normcase(str(mp4.resolve()))
         for t in new:
             if (pid and t.get("request_id") == pid) or (

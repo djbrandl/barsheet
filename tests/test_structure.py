@@ -86,11 +86,13 @@ def counts(tree: ast.AST) -> Counter:
         n["network"] += asks(node)
         n["takes"] += key_of(node) == "takes"
         n["inside"] += (called(node) or ("", ""))[1] == "is_relative_to"
+        n["picked"] += key_of(node) == "filmed" or isinstance(node, ast.Compare) and any(key_of(x) == "verdict" for x in ast.walk(node)) \
+            and any(text_of(x) in ("approved", "superseded") for x in ast.walk(node))
     return n
 
 
 def measured() -> dict[str, dict[str, int]]:
-    out: dict[str, dict[str, int]] = {"request": {}, "write": {}, "network": {}, "takes": {}, "inside": {}}
+    out: dict[str, dict[str, int]] = {"request": {}, "write": {}, "network": {}, "takes": {}, "inside": {}, "picked": {}}
     for f in FILES:
         name = f.relative_to(REPO).as_posix()
         n = counts(ast.parse(f.read_text(encoding="utf-8")))
@@ -102,12 +104,13 @@ def measured() -> dict[str, dict[str, int]]:
 
 # Where each thing belongs, and so is not counted. "network": sends.py for what costs money, the others talk to this PC's ComfyUI or
 # look whether an address answers. "inside": whether a file belongs to a world is files.named's to say; the rest is about the
-# repository's own folders.
+# repository's own folders. "picked": whether a take is, and what its file holds; fp's two ask whether a text or picture was kept.
 HOME = {
     "request": {FP + "core/requests_store.py"},
     "write": {FP + "core/files.py"},
     "inside": {FP + "core/files.py"},
     "network": {FP + "core/sends.py", RUNNERS + "seedance_comfy.py", FP + "h3_run.py", FP + "desk/comfy_canvas.py", FP + "desk/tool_health.py"},
+    "picked": {FP + "core/cut.py"},
     "takes": {FP + "fp.py", *(f.relative_to(REPO).as_posix() for f in FILES if f.parent.name == "core")},
 }
 CEILING: dict[str, dict[str, int]] = {
@@ -117,9 +120,9 @@ CEILING: dict[str, dict[str, int]] = {
               FP + "review_site/build_site.py": 3, FP + "review_site/serve.py": 2, FP + "side_by_side.py": 1, FP + "takes.py": 2},
     "network": {},
     "inside": {RUNNERS + "seedance_comfy.py": 1, FP + "backups.py": 1, FP + "desk/server.py": 4, FP + "desk/tool_health.py": 1},
-    "takes": {FP + "desk/finder.py": 1, FP + "desk/redraft.py": 1, FP + "desk/run_queue.py": 1, FP + "desk/runs.py": 4,
-              FP + "desk/server.py": 29, FP + "edit_list.py": 1, FP + "h3_run.py": 1,
-              FP + "targets.py": 1},
+    "takes": {FP + "desk/finder.py": 1, FP + "desk/redraft.py": 1, FP + "desk/runs.py": 2, FP + "desk/server.py": 23,
+              FP + "edit_list.py": 1},
+    "picked": {FP + "fp.py": 2},
 }
 # fp as the desk loads it and as the runners do, and the paid runner by its path: one core between them.
 BOTH = """

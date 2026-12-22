@@ -12,5 +12,6 @@ It never imports fp: a paid take is not lost when the ledger, or fp itself, does
                        the sha1 of a file, and those remembered for what is only shown
     requests_store.py  a paid request, jobs/<job>/take_N.json: its reader, its writer, its states
     money.py           what is spent: the ledger, the paid requests beside it, the take log
+    cut.py             takes: which is picked, which job carries a shot, what stands, what a file holds and where it lies
     sends.py           what leaves this PC for money: the providers, the keys, the bytes that were confirmed
 """

@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, prompt_lint  # noqa: E402
-from film_production.core import files as files_  # noqa: E402
+from film_production.core import cut, files as files_  # noqa: E402
 
 PACKAGE = "package.json"
 PACKAGE_SCHEMA = "film_package/v1"
@@ -321,14 +321,7 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
 
 # --------------------------------------------------------------------------- h3
 def find_take_ref(data, ref: str) -> bool:
-    jid, sep, n = str(ref).partition("/")
-    if not sep or not n.isdigit():
-        return False
-    for sc in data.get("scenes") or []:
-        for jb in sc.get("jobs") or []:
-            if jb.get("id") == jid:
-                return any(t.get("n") == int(n) for t in jb.get("takes") or [])
-    return False
+    return cut.take_ref(data, ref) is not None
 
 
 BLOCK = re.compile(r"^\s*\[(header|footer|segment\s+(\d+))\]\s*$", re.I)

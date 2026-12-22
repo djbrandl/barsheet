@@ -25,6 +25,19 @@ def money(x) -> str:
     return "$?" if x is None else f"${float(x):.2f}"
 
 
+def num(x):
+    """3 for 3.0: a figure as the ledger holds it."""
+    x = float(x)
+    return int(x) if x.is_integer() else x
+
+
+def current(sl) -> dict | None:
+    """The version in use of a slot ({current, versions})."""
+    versions = sl.get("versions") if isinstance(sl, dict) else None
+    return next((x for x in versions if isinstance(x, dict) and x.get("v") == sl.get("current")), None) \
+        if isinstance(versions, list) else None
+
+
 def dollars(x, least: float = 0.0) -> float | None:
     """A figure of money as a file holds it. None: there is none, or it cannot be one, which is not known and never nothing."""
     ok = isinstance(x, (int, float)) and not isinstance(x, bool) and least <= x <= 1e6

@@ -1,7 +1,7 @@
 """A film's cut as an edit list: CMX 3600 text, the plain list a video editor reads to lay the same files on a timeline.
 Pure: the desk hands over what its Cut page shows and gets the text back. Nothing is rendered, copied or written.
 
-The film's scenes follow one another from 01:00:00:00. A scene's takes come as pieces already laid shot by shot (fp.lay_shots),
+The film's scenes follow one another from 01:00:00:00. A scene's takes come as pieces already laid shot by shot (core/cut.py lay),
 in order, as the page plays them; a span with no approved take stays empty and is named. A take with sound
 goes on the picture track and on A1; the laid sounds go on A2, A3 and A4, cut at the scene's ends."""
 from __future__ import annotations
