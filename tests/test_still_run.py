@@ -439,12 +439,12 @@ def test_a_canvas_job_that_ran_since_the_check_stops_the_start(desk):
     assert desk.mgr.still_prepare("alpha", "r002")["problems"] == []  # what ComfyUI holds now is the desk's own
 
 
-def test_one_press_is_enough_only_when_nothing_is_lost_and_it_is_known_to_be_short(desk):
+def test_one_press_is_enough_only_when_nothing_is_lost_and_it_is_not_known_to_be_long(desk):
     def ask(rid="r001"):
         L = fp.Ledger(str(desk.p)).load()
         x = fp.find_ref(L.data, rid)
         return desk.mgr.still_prepare("alpha", rid, fp.looks.mark(fp.looks.resolve(L.data, x), x["prompt"]))["one_press"]
-    assert ask() is False  # no picture like it was made yet: how long it takes is not known
+    assert ask() is True  # no picture like it was made yet: nothing says it is long
     q = desk.mgr.still_prepare("alpha", "r001")
     desk.mgr.still_start("alpha", q["quote"], "r001")
     assert tool_done(desk.mgr, "alpha", "still")["state"] == "done"
@@ -452,9 +452,9 @@ def test_one_press_is_enough_only_when_nothing_is_lost_and_it_is_known_to_be_sho
     assert ask("r002") is True
     times = desk.p / "takes/runs/times.jsonl"
     (row,) = [json.loads(x) for x in times.read_text(encoding="utf-8").splitlines()]
-    times.write_text(json.dumps({**row, "seconds": 60}) + "\n", encoding="utf-8")
+    times.write_text(json.dumps({**row, "seconds": 300}) + "\n", encoding="utf-8")
     assert ask("r002") is True
-    times.write_text(json.dumps(row) + "\n" + json.dumps({**row, "run": "other", "seconds": 60.1}) + "\n", encoding="utf-8")
+    times.write_text(json.dumps(row) + "\n" + json.dumps({**row, "run": "other", "seconds": 300.1}) + "\n", encoding="utf-8")
     assert ask("r002") is False
     times.write_text(json.dumps(row) + "\n", encoding="utf-8")
     desk.comfy.canvas_ran()

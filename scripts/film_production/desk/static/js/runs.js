@@ -208,7 +208,7 @@ function quoteView(kind, q) {
  * runPanel(ctx, {kind: local|review|voice|still, item: job id | item key | scene id | library id, brief?, lines?, label?}) ->
  * {el, stop()}. The panel opens at its Prepare step; nothing runs until the director presses Start and confirms. `press`
  * (a still): the panel was opened by the press that makes it, so it prepares at once, and starts when the server says one
- * press is enough (nothing to warn of, and pictures like it took under a minute).
+ * press is enough (nothing to warn of, what the card showed still holds, and none like it took over five minutes).
  */
 export function runPanel(ctx, it) {
   const K = KIND[it.kind];

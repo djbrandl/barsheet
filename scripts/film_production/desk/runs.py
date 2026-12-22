@@ -122,7 +122,7 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
 }
 # The local still (still_run.py: one wanted picture on ComfyUI): the render slot, as the local H3 render.
 STILL_IN_PANEL = "a picture cannot be made from the Claude panel: the director starts it on the desk"
-ONE_PRESS_S = 60  # a picture whose like never took longer, with nothing to warn of, starts on the press that asks for it
+ONE_PRESS_S = 300  # a picture known to take longer is quoted first (one_press)
 STILL_END = {  # still_run.py's exit meanings, one sentence each
     "done": "The picture is made and in the library, as a draft.",
     "refused": "The picture was refused; nothing was started.",
@@ -166,6 +166,13 @@ class RunError(Exception):
         self.code = code
         self.message = message
         self.lines = list(lines or [])
+
+
+def one_press(shown: bool, warns: list, took: float | None) -> bool:
+    """Whether the press that asks for a picture on this PC also starts it, with no quote first: what it would make is what
+    the page showed (looks.mark), nothing stands against it (ComfyUI answers, its queue is empty, its canvas loses nothing) and
+    no run on record says it takes longer than ONE_PRESS_S (took: seconds of the longest one like it, None: none yet)."""
+    return shown and not warns and (took is None or took <= ONE_PRESS_S)
 
 
 def utc() -> str:
@@ -2137,7 +2144,7 @@ class RunManager:
         return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": entry, **facts,
                 "comfy": next((x[len("comfyui: "):] for x in clean if x.startswith("comfyui: ")), None),
                 **writes_fields(pdir, text, "picture"), "problems": warns, "changed": mark is not None and mark != facts["mark"],
-                "one_press": mark == facts["mark"] and not warns and took is not None and took <= ONE_PRESS_S,
+                "one_press": one_press(mark == facts["mark"], warns, took),
                 "time": self.time_said("still", size, self.still_kind())}
 
     def _still_start(self, project: str, quote, confirm) -> dict:

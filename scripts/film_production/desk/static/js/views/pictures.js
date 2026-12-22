@@ -87,7 +87,7 @@ export function madeBlock(ctx, e, { href, model }) {
     h("div", { class: "fm-sub" }, "What made it"),
     h("dl", { class: "kv small" }, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
     h("div", { class: "row wrap" },
-      button("Another like this", { small: true, title: m.by_run ? "Makes one more with the same words and look and a new seed: at once when nothing would be lost and pictures like it took under a minute; else it shows what would run first"
+      button("Another like this", { small: true, title: m.by_run ? "Makes one more with the same words and look and a new seed: at once when nothing would be lost and none like it took over five minutes; else it shows what would run first"
         : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. It has no look on record, so the look is the one chosen now${here ? "" : ". Nothing is made yet"}`, onClick: () => another() }),
       m.by_run ? button("Same look, different subject", { small: true, title: "Adds a wanted picture with this look and your subject", onClick: () => openSameLook(ctx, e, (item) => ctx.navigate(href("assets", item))) }) : null,
       m.by_run ? moreMenu(e.id, [["Save its look", () => saveLook(ctx, { of: e.id }, { href, model, out })]]) : h("span", { class: "small faint" }, m.by_hand ? "Made by hand, so it has no look." : "Its look was not recorded.")),
@@ -144,7 +144,7 @@ export function makeBlock(ctx, e, { href, looks, model }) {
     if (arr(looks).length) add(host, field("Look for this picture", lookMenu(ctx, { looks, now: e.look, blank: e.like_look ? `as ${e.like} was made` : "the film's or the world's", label: `Look for ${e.id}`, body: { ref: e.id }, out, model })), out);
   }
   return add(host, h("div", { class: "row wrap" }, button("Make it on this PC", {
-    small: true, kind: "small primary", disabled: !e.prompt, title: e.prompt ? "Starts at once when nothing would be lost and pictures like it took under a minute; else it shows what would run first" : "It has no prompt yet",
+    small: true, kind: "small primary", disabled: !e.prompt, title: e.prompt ? "Starts at once when nothing would be lost and none like it took over five minutes; else it shows what would run first" : "It has no prompt yet",
     onClick: () => openRun(ctx, { kind: "still", item: e.id, mark: e.mark, press: true, label: e.about || e.id }),
   })));
 }
