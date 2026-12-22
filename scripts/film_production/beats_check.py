@@ -417,6 +417,51 @@ def compare_beats(plan: Plan, beats: Plan) -> list[str]:
     return []
 
 
+BEATS_START = """Location: the place
+
+Purpose: what this scene is for
+
+## Structure
+D1. opens - setup - beat 1
+D2. builds - development - beat 2
+D3. turns - turn - beat 3
+D4. ends - button - beat 4
+TURN = D3
+
+## Beats
+1. What we see or learn first.
+2. What comes next: one fact a line.
+3. The moment it changes.
+4. Where it ends.
+
+Count: 4 beats
+"""
+
+
+def plan_start(beats_text: str, track: str) -> str:
+    """The outline a scene's first plan starts from: its beats as they are, and a shot for each part of their structure,
+    to be written over. Beats that do not read are taken as BEATS_START."""
+    text = beats_text.replace("\r\n", "\n")
+    if check(load_plan(text, True), True)[0]:
+        text = BEATS_START
+    beats = load_plan(text, True)
+    parts = [m[1].strip() for ln in beats.sections["structure"] if STRUCT_LINE.match(ln) and (m := STRUCT_BEATS.search(ln.rstrip()))]
+    clip, n = CLIP_LEN.search("\n".join(beats.head)), len(parts)
+    total = max(int(clip[1]), n) if clip else 3 * n
+    secs = [total // n + (i < total % n) for i in range(n)]
+    con = conceit("\n".join(beats.head))
+    tagged = {k: tag for k, t in beats.beats for tag in (conceit_tags(con["key"], t) if con else [])}
+    if not TRACK_LINE.search("\n".join(beats.head)):
+        text = LOCATION_LINE.sub(lambda m: f"{m[0]}\n\nTrack: {track}", text, count=1)
+    rows = []
+    for i, (part, s) in enumerate(zip(parts, secs), 1):
+        tag = next((f" [{con['key']}: {tagged[k]}]" for k in parse_beat_spec(part) if k in tagged), "") if con else ""
+        rows.append(f"| sh{i:02d}0 | {part} | medium | 35 | eye | HOLD | {s} | neutral{tag} | hard cut |")
+    table = "\n".join(["| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS), *rows])
+    return (f"{text.rstrip()}\n\n## Shots\n{table}\n\n## Floor plan\nWho stands where, and where the camera is.\n\n"
+            f"## Runtime\nTotal: {total} s | Beats: {len(beats.beats)} | Per beat: {total / len(beats.beats):.2f} s\n")
+
+
 def _read(path: str) -> str | None:
     try:
         return Path(path).read_text(encoding="utf-8-sig")

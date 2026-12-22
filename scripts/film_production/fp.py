@@ -1185,7 +1185,7 @@ def _film_next(L: Ledger, film: dict) -> tuple[str, str] | None:
                 return (kind, f"{scope} {kind}: write {what} (markdown), then "
                               f"fp art {p} {scope} {kind} add <{kind}.md>")
     if not scenes:
-        return ("beats", f'(no scenes) beats: fp scene {p} add s01 --name "..."{flag} then '
+        return ("beats", f'(no scenes) beats: add the first scene: fp scene {p} add s01 --name "..."{flag} then '
                          f"/cinematic-director stage 1 and fp art {p} s01 beats add <beats.md>")
     for sc in scenes:
         said = _scene_next(L, sc)
@@ -6885,7 +6885,7 @@ def is_read(a) -> bool:
 
 def panel_refusal(a) -> str | None:
     """What a Claude turn inside the desk may not do (the director's acts): pick or reject a take, keep a version or go
-    back to one, change a job's grade (it is the price of a run), keep or drop a learning, mark a flag addressed or
+    back to one, change a job's grade (what its takes are meant for), keep or drop a learning, mark a flag addressed or
     ignored. None: allowed. Reads and field edits are always allowed; a turn may add a flag, set it to task or open, and
     propose."""
     if PANEL_MARK not in os.environ:

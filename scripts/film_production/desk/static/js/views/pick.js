@@ -422,7 +422,6 @@ function buildReview(job, take) {
 
   add(clear(P.review),
     R.head,
-    R.said,
     R.route,
     reportsBlock(S.ctx, takeThread(jobId, n)).el,
     take.file && take.file.exists ? h("div", { class: "row wrap" }, reviewButton(S.ctx, takeThread(jobId, n), `take ${n} of ${jobId}`)) : null,
@@ -439,7 +438,8 @@ function buildReview(job, take) {
         R.notes,
         ruleItem(h("div", { class: "row wrap rev-verdict" },
           ruleKey(button("Approve", { kind: "approve", onClick: () => approve(job, take) }), "approve"),
-          ruleKey(button("Reject", { kind: "reject", onClick: () => reject(job, take) }), "reject")), `${jobId}/${n}`, `Take ${n} of ${jobId}`))),
+          ruleKey(button("Reject", { kind: "reject", onClick: () => reject(job, take) }), "reject")), `${jobId}/${n}`, `Take ${n} of ${jobId}`),
+        R.said)),
     h("div", { class: "row wrap rev-ask" },
       button("Ask Claude for notes on the next take", { disabled: !claudeFound, title: claudeFound ? undefined : CLAUDE_MISSING, onClick: () => S.ctx.discuss(takeThread(jobId, n), takeLabel(jobId, n), { mode: "do", text: `Write the notes for the next take of ${jobId} from my WIN and FAIL on take ${n}: one or two fixes, the one variable to change.` }) })));
 }
@@ -556,12 +556,12 @@ async function addNote(job, take) {
   await afterWrite(project);
 }
 
-/** The verdict's answer, kept above the review until the take changes: its own line, then each notice fp printed. */
+/** The verdict's answer, kept under the buttons until the take changes: its own line, then each notice fp printed. */
 function showVerdict(res) {
   if (!S || !S.rev || !res) return;
   const project = S.project;
   const said = S.rev.said;
-  add(clear(said), res.line ? h("div", { class: "rev-line row wrap" }, res.line, undoVerdict(project, res, async () => { clear(said); await afterWrite(project); })) : null, verdictNotices(res));
+  add(clear(said), res.line ? h("div", { class: "rev-line row wrap" }, res.line.replace(/^take \S+\/(\d+) (\w+)$/, "Take $1 is $2."), undoVerdict(project, res, async () => { clear(said); await afterWrite(project); })) : null, verdictNotices(res));
 }
 
 async function decide(ask) {

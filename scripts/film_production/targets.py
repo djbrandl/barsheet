@@ -164,7 +164,7 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
     cur = fp.current(sl) if isinstance(sl.get("versions"), list) else None
     jid = job["id"]
     if cur is None:
-        problems.append(f"no prompt version yet: write jobs/{jid}/prompt.txt and register it "
+        problems.append(f"no prompt version yet "
                         f"(fp art {L.cli} {jid} prompt add jobs/{jid}/prompt.txt)")
         return None
     f = fp.abs_path(L, cur["path"])
@@ -312,7 +312,7 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
             "price": seedance_price(inputs["duration"], bool(videos)) if isinstance(inputs["duration"], int) else None,
             "written_by": WRITTEN_BY, "package": PACKAGE}
     pkg["job_json"] = {"path": rel_to(Path(L.dir), jj), "by": "model", "spec": spec,
-                       "note": "model-driven: fp package --write writes it from the ledger"}
+                       "note": "model-driven: written from the ledger"}
 
 
 # --------------------------------------------------------------------------- h3

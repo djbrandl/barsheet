@@ -196,8 +196,8 @@ def director_act(a) -> str | None:
     if a.cmd == "adopt" and a.verdict in ("approved", "rejected"):
         return "marking a version"
     if a.cmd == "job":
-        # either direction, whatever the job is now (fp's panel refusal words, read without the ledger): it is the price
-        # of a run. A grade change through add is fp's own refusal.
+        # either direction, whatever the job is now (fp's panel refusal words, read without the ledger): what its takes
+        # are meant for is the director's. A grade change through add is fp's own refusal.
         if a.op == "grade" and a.rest == ["draft"]:
             return f"making final job {a.jid} a draft"
         if a.op == "grade" or a.grade == "final":

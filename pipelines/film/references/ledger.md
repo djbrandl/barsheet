@@ -46,7 +46,7 @@ take `--film`; without it they cover the world, grouped by film. A scene moves w
 ## Track
 `scene.track` is `quick`, `full`, `direct` or `null` (unset = full). `fp plan add` reads the plan's `Track:` line and
 sets the scene's track, and so does going back to a plan version, unless the director chose the track; `fp scene <p> track <sid> quick|full|direct` records
-the director's switch, which holds until another plan comes into use. A plan that comes into use is checked
+the director's switch, which holds. A plan that comes into use is checked
 (`beats_check`), and a quick one is held against its limits (15 s, 4 shots, one place on a `Location:` header line):
 each problem is a `notice:` line, none refuses the plan or the track. Quick drops `previs`. Direct drops `stills`,
 `previs` and `blockout`: no guide clip, the prompt and the references carry the take.

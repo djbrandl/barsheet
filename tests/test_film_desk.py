@@ -2140,7 +2140,7 @@ def test_a_field_op_missing_what_fp_needs_is_refused_in_one_plain_sentence(desk)
         assert not out["error"].startswith("fp ") and out["error"].rstrip().endswith("."), out
         return out
     out = refused({"op": "shot.add", "scene": "s01", "id": "sh020"})
-    assert "time range" in out["error"] and any("--range" in x for x in out["lines"])  # the hint stays apart
+    assert "time range" in out["error"] and "--range" not in json.dumps(out)  # no page shows the command
     assert desk.post("/api/projects/alpha/set", {"op": "job.add", "scene": "s01", "id": "j_n", "duration": 5})[0] == 200
     for body in ({"op": "job.grade", "scene": "s01", "id": "j_n", "grade": "final"},                # said beside its run
                  {"op": "job.add", "scene": "s01", "id": "j_m", "duration": 5, "grade": "final"}):
@@ -3901,7 +3901,7 @@ def test_a_films_next_step_parses_at_idea_script_and_storyboard(pdesk):
     touch(beta / "story/f02_script.md", "One scene.\n")
     assert fp.main(["art", str(beta), "film:f02", "script", "add", str(beta / "story/f02_script.md")]) in (0, None)
     n = nxt()
-    assert (n["step"], n["where"]) == ("step 3/7 storyboard", "(no scenes) beats") and n["what"].startswith("fp scene")
+    assert (n["step"], n["where"]) == ("step 3/7 storyboard", "(no scenes) beats") and n["what"] == "add the first scene"
 
 
 def test_the_page_has_words_for_every_next_step():
@@ -4466,3 +4466,45 @@ def test_a_kept_versions_file_is_not_writable_by_a_turn(pdesk, monkeypatch):
     assert rule("scenes/s01/k.md") not in denied()
     monkeypatch.setattr(server, "KEPT_RULES", 2)  # too many for a command line: the fullest folder is closed whole
     assert rule("story/**") in denied() and rule("story/s.md") not in denied()
+
+
+def test_a_first_beats_list_and_plan_open_with_an_outline_that_reads(pdesk):
+    d, bc = pdesk, server.beats_check()
+    assert "starts" not in d.get("/api/projects/beta/storyboard")[1]["scenes"][0]      # both are there
+    assert fp.main(["scene", str(d.projects / "beta"), "add", "s02", "--name", "Two"]) in (0, None)
+    scene = lambda: next(s for s in d.get("/api/projects/beta/storyboard")[1]["scenes"] if s["id"] == "s02")
+    assert scene()["starts"]["beats"] == bc.BEATS_START and bc.check(bc.load_plan(bc.BEATS_START, True), True)[0] == []
+    for text in (bc.BEATS_START, "junk", BETA_BEATS):  # the scene's beats as they are, and a shot for each part of them
+        for track in bc.TRACKS[1:]:
+            assert bc.check(bc.load_plan(bc.plan_start(text, track)))[0] == [], (track, text)
+    assert bc.check(bc.load_plan(bc.plan_start(bc.BEATS_START, "quick")))[0] == []
+    ok(d, {"op": "text.new", "scope": "s02", "kind": "beats", "text": bc.BEATS_START.replace("Where it ends.", "The door shuts.")})
+    assert "4. The door shuts." in scene()["starts"]["plan"] and "| sh010 | 1 |" in scene()["starts"]["plan"]
+    ok(d, {"op": "text.new", "scope": "s02", "kind": "plan", "text": scene()["starts"]["plan"]})
+    got = scene()
+    assert "starts" not in got and "plan_problem" not in got and len(got["shots"]) == 4 and got["beats"][3]["text"] == "The door shuts."
+
+
+def test_no_page_shows_a_command_as_the_way_out(pdesk):
+    d, beta = pdesk, pdesk.projects / "beta"
+    say = server.film_runs.without_commands
+    for told, shown in (("no prompt yet (fp art beta j1 prompt add jobs/j1/prompt.txt)", "no prompt yet"),
+                        ("no package.json in jobs/j1: run fp package <p> j1 --write", "no package.json in jobs/j1"),
+                        ("it changed (2 more: fp sends beta j1)", "it changed (2 more)"), ("fp art beta s01 beats add X", ""),
+                        ("the clip changed since the job was added", "the clip changed since the job was added")):
+        assert say(told) == shown
+    assert fp.main(["scene", str(beta), "add", "s02", "--name", "Two"]) in (0, None)
+    assert fp.main(["job", str(beta), "s02", "add", "j1", "--duration", "5", "--target", "seedance"]) in (0, None)
+    assert fp.main(["job", str(beta), "s02", "add", "j2", "--duration", "5", "--target", "h3"]) in (0, None)
+    ways = ["", "?film=f01", "/storyboard", "/takes", "/refs", "/model", "/affected", "/out-of-date", "/timeline?scene=s01",
+            *(f"/takes/check-facts?job={j}" for j in ("j1", "j_b")), *(f"/job?id={j}" for j in ("j1", "j2", "j_b"))]
+    for way in ways:
+        status, got, _ = d.get(f"/api/projects/beta{way}")
+        assert status == 200, way
+        assert not re.search(r"\bfp (?:art|job|package|plan|sends|take|scene|cast|ref|shot)\b", json.dumps(
+            {k: v for k, v in got.items() if k != "next"})), way
+    status, out = put(d, {"op": "scene.remove", "sid": "s01"})
+    assert status == 400 and out["error"] and not re.search(r"\bfp \w+", json.dumps(out))
+    words = "They say fp art aloud (fp art p s01 beats add x)."  # the director's own words are never touched
+    saved = ok(d, {"op": "scene.set", "sid": "s02", "purpose": words})
+    assert any(f["after"] == words for f in saved["change"]["fields"]) and words in json.dumps(d.get("/api/projects/beta/model")[1])

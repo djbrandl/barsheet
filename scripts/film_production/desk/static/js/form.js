@@ -1,7 +1,7 @@
 // barsheet desk: the shared field form. Every Save is one `POST set` op carrying only the fields the director changed; a
 // refusal is shown beside the field it names (else under the Save); a re-read never replaces what was typed; beside
-// every Save sits "Review ramifications" (off by default, remembered in this browser; a dialog has one, in its footer). After a save the form shows the
-// tool's lines and what no longer agrees, each row a link to its item.
+// every Save sits "Review ramifications" (off by default, remembered in this browser; a dialog has one, in its footer). After a save a form of
+// one thing closes with a short notice (forms.js); one that stays open says so and lists what no longer agrees.
 
 import { api } from "./api.js";
 import { h, add, clear, button, field, errorText } from "./ui.js";
@@ -158,24 +158,19 @@ export function threadOf(key) {
 }
 
 // ----------------------------------------------------------------------------- after a save
-/** The tool's lines and "What no longer agrees" (item, text, cause), each row linking to its item. */
+/** What the tool wants the director to know about a save, each a plain sentence: its notices, not what it did. */
+export const saveNotices = (res) => (Array.isArray(res && res.lines) ? res.lines : [])
+  .map((x) => /^(?:notice|note|warning): (.+)$/.exec(x)).filter(Boolean).map((m) => m[1][0].toUpperCase() + m[1].slice(1));
+
+/** "Saved", its notices, and "What no longer agrees" (item, text, cause), each row linking to its item. */
 export function resultView(project, res, model) {
-  const lines = Array.isArray(res && res.lines) ? res.lines.filter((x) => typeof x === "string" && x.trim()) : [];
   const affected = Array.isArray(res && res.affected) ? res.affected.filter((x) => x && typeof x === "object") : null;
-  const fields = Array.isArray(res && res.change && res.change.fields) ? res.change.fields.filter((f) => f && f.field) : [];
   return h("div", { class: "fm-result", attrs: { role: "status" } },
-    // what was saved, and its new value: the before struck, the after in full ink
-    fields.length
-      ? h("div", { class: "fm-saved" }, h("div", { class: "fm-sub" }, "Saved"),
-          h("ul", { class: "fm-savedlist" }, fields.map((f) => h("li", {},
-            h("span", { class: "mono small muted" }, f.field), " ",
-            f.before ? [h("del", { class: "faint" }, f.before), h("span", { class: "faint", attrs: { "aria-label": "becomes" } }, " \u2192 ")] : null,
-            h("span", {}, f.after === "" || f.after === null || f.after === undefined ? "(empty)" : f.after)))))
-      : res && res.ok ? h("div", { class: "fm-sub" }, "Saved") : null,
-    lines.length ? h("div", { class: "fm-lines" }, lines.map((l) => h("div", { class: "fm-line mono small" }, l))) : null,
+    res && res.ok ? h("div", { class: "fm-sub" }, "Saved") : null,
+    saveNotices(res).map((l) => h("div", { class: "small amber" }, l)),
     affected === null
       ? h("div", { class: "small faint" }, "The list of what no longer agrees could not be read after this save.")
-      : affectedList(project, affected, model, "What no longer agrees"));
+      : affected.length ? affectedList(project, affected, model, "What no longer agrees") : null);
 }
 
 // What no longer agrees, by the kind fp gives it, in words.

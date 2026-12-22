@@ -816,6 +816,21 @@ def film_words(text: str, data: dict, named: bool) -> str:
     return FILM_PART_RE.sub(words, text)
 
 
+# the keys of an answer that hold a tool's own sentences; every other key may hold words the director wrote or a form saves
+TOLD = {"error", "lines", "line", "problems", "problem", "notices", "refused", "missing", "what", "why_not", "cannot",
+        "package_error", "plan_problem", "beats_problem"}
+
+
+def no_commands(x, told: bool = False):
+    """An answer as the pages show it: no tool sentence in it ends in an fp command (film_runs.without_commands)."""
+    if isinstance(x, dict):
+        return {k: no_commands(v, k in TOLD) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        said = [(y, no_commands(y, told)) for y in x]
+        return [now for was, now in said if now != "" or was == ""]  # a line that was only a command goes
+    return film_runs.without_commands(x) if told and isinstance(x, str) else x
+
+
 def parse_next(raw: str, data: dict) -> dict:
     m = NEXT_RE.fullmatch(raw.strip())
     if not m:
@@ -2359,6 +2374,10 @@ class App:
                "contact": self.file_obj(name, base, str(contact)) if contact else None,
                "structure": beats["structure"], "beats": beats["beats"], "shots": shots, "history": history,
                "planned_s": fp.scene_planned_s(L, sc), "continuity": self.continuity_view(L, sc)}
+        if not out["rungs"]["beats"] or not out["rungs"]["plan"]:  # what a first one opens with, to be written over
+            bc, cur = beats_check(), fp.current(fp.slot("scene", sc, "beats"))
+            text = (self.read_project_text(base, cur.get("path"))[0] if cur else None) or bc.BEATS_START
+            out["starts"] = {"beats": bc.BEATS_START, "plan": bc.plan_start(text, fp.track(sc))}
         if plan_problem:
             out["plan_problem"] = plan_problem
         if beats["beats_problem"]:
@@ -5276,6 +5295,7 @@ def make_handler(app: App):
                 self.wfile.write(body)
 
         def _json(self, code: int, obj) -> None:
+            obj = no_commands(obj)
             body = json.dumps(finite_json(obj), ensure_ascii=False, allow_nan=False).encode("utf-8", "replace")
             self._send(code, body, "application/json; charset=utf-8")
 

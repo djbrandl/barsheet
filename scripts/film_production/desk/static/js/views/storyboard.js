@@ -241,7 +241,7 @@ function rungTile(L, scene, key, label) {
   const activity = keyed(activityButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`), `activity:rung:${key}`);
   const writable = key === "beats" || key === "plan";
   const write = writable
-    ? keyed(button(v ? "Write a new version" : `Write the ${label.toLowerCase()}`, { small: true, onClick: () => openTextForm(L.ctx, scene.id, key, { textUrl: v && v.file ? v.file.text_url : null, version: v ? `${label.toLowerCase()} ${v.v}` : null }) }), `write:${key}`)
+    ? keyed(button(v ? "Write a new version" : `Write the ${label.toLowerCase()}`, { small: true, onClick: () => openTextForm(L.ctx, scene.id, key, { start: (scene.starts || {})[key], textUrl: v && v.file ? v.file.text_url : null, version: v ? `${label.toLowerCase()} ${v.v}` : null }) }), `write:${key}`)
     : null;
   if (!v) {
     return h("div", { class: "sb-rung none" },

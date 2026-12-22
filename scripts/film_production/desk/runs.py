@@ -336,6 +336,20 @@ UPLOAD_REFUSED = "the provider refused the upload; the desk's log has its reply"
 REQUEST_REFUSED = "the provider refused the request; the desk's log has its reply"
 
 
+# a command line in a tool's words: in brackets, or from where it begins to the end of the line or the bracket
+COMMAND = r"(?:fp (?:art|adopt|affected|audio|background|bible|cast|continuity|cost|film|flag|gate|init|job|learn|line|location|lock|" \
+          r"next|note|package|plan|project|ready|ref|revert|review|scene|sends|shot|shots|status|take)\b|pipelines/\S+\.py|seedance_http)"
+COMMAND_IN = re.compile(rf"\s*\((?:{COMMAND})(?:[^()]|\([^()]*\))*\)")
+COMMAND_ON = re.compile(rf"\s*(?:->|[:;,.])?\s*(?:\b(?:then|or|run|with|use|by hand:)\s+)*`?{COMMAND}[^()\n]*(?=\)|$)", re.M)
+
+
+def without_commands(text: str) -> str:
+    """A tool's words as a page shows them: what is missing or refused, without the command that a terminal would take."""
+    if not re.search(COMMAND, text):
+        return text
+    return COMMAND_ON.sub("", COMMAND_IN.sub("", text)).strip()
+
+
 class Cleaner:
     """Feeds output lines through: a Python traceback block becomes one plain line; a line carrying a provider's reply
     (and what follows it, until a known line) becomes one plain sentence, logged in full; paths inside the project
@@ -1088,7 +1102,7 @@ class RunManager:
         if paid and (pkg.get("job_json") or {}).get("by") == "hand":
             return [], bool(drift)
         if paid and problems:  # a job.json still in the folder is an older one: nothing runs on it
-            return [re.sub(r" \((?:fp|pipelines/|seedance_http)[^()]*\)", "", x) for x in Cleaner(pdir).text("\n".join(problems))], False
+            return Cleaner(pdir).text("\n".join(problems)), False
         return [], drift != [] or (paid and not (pdir / "jobs" / jb["id"] / "job.json").is_file())
 
     def _write_package(self, pdir: Path, job) -> list[str]:
