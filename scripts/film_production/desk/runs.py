@@ -22,7 +22,6 @@ subprocess.
 """
 from __future__ import annotations
 
-import hashlib
 import hmac
 import ipaddress
 import json
@@ -166,8 +165,7 @@ def sha1(path: Path | None) -> str | None:
         return None
 
 
-def digest(x) -> str:
-    return hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+digest = fp.digest
 
 
 def finite_num(x) -> float | None:
@@ -1204,15 +1202,10 @@ class RunManager:
     # ------------------------------------------------------------------ what a press was shown
     @classmethod
     def shown_mark(cls, j: dict) -> dict:
-        """Everything a paid take of the job sends: {what it is: a hash}. The page gets it with what it shows, and the
-        press sends it back: not_as_shown names what is not as shown."""
-        inp = j["spec"].get("inputs") if isinstance(j["spec"].get("inputs"), dict) else {}
-        lists = {"prompt_file", *(f"reference_{k}s" for k in MEDIA_KINDS)}
-        shas, where = cls._hashes(j), {n: f for n, f in j["files"].items() if n not in ("job.json", "prompt")}
-        rel = lambda f: fp.posix(f.relative_to(j["pdir"])) if f.is_relative_to(j["pdir"]) else f.name  # noqa: E731
-        return {"the prompt": str(shas["prompt"]),
-                "the run's settings": digest([j["route"], {k: v for k, v in inp.items() if k not in lists}]),
-                **{f"{n}, {rel(f)}": str(shas[n]) for n, f in where.items()}}
+        """Everything a paid take of the job sends (fp.run_mark). The page gets it with what it shows, and the press sends
+        it back: not_as_shown names what is not as shown."""
+        return fp.run_mark(j["dir"], j["route"], j["spec"], {n: (j["files"][n], sha) for n, sha in cls._hashes(j).items()
+                                                             if n != "job.json"})
 
     @staticmethod
     def not_as_shown(mark, now: dict) -> list[str]:
@@ -1491,7 +1484,9 @@ class RunManager:
                     raise RunError(409, "the cap check refuses this take now", lines)
                 changed = changed or ("" if q["first_take"] else self._changed_words(g["sends"]))
                 m = self._new_marker(j, "paid", j["runner_max"] + 1, q["take"], q["usd"], label, changed)
-                run = self._launch(pdir, m, ["--go", *([f"--lint-override={LINT_PRESS}"] if q["lint"] else [])])
+                # the runner reads the files itself, a moment from now: it sends what is marked, at this price, or nothing
+                run = self._launch(pdir, m, ["--go", "--confirmed=" + json.dumps({"usd": q["usd"], "mark": q["mark"]}),
+                                             *([f"--lint-override={LINT_PRESS}"] if q["lint"] else [])])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
     # ------------------------------------------------------------------ resume
