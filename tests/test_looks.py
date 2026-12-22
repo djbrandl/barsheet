@@ -13,7 +13,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 from film_production import fp, looks  # noqa: E402
-from standin_comfy import BUILD, BUILDS, INK, recipe, workspace  # noqa: E402
+from standin_comfy import BUILD, BUILDS, GRAIN, INK, ZOOM, recipe, workspace  # noqa: E402
 from test_film_desk import fields, ok, pdesk, refused, touch  # noqa: E402,F401  (pdesk is a fixture)
 
 
@@ -117,7 +117,8 @@ def test_a_recipe_opens_as_a_look_with_everything_but_its_prompt_and_seed(pdesk,
     assert out["change"]["item"] == "project"
     k, r = look(d, "LK001"), recipe()
     assert (k["title"], k["source"], k["problems"]) == ("lighthouse", "recipe krea/lighthouse", [])
-    assert k["recipe"]["model"] == r["model"] and k["recipe"]["loras"] == r["loras"] and k["recipe"]["size"] == r["size"]
+    assert k["recipe"]["model"] == r["model"] and k["recipe"]["loras"] == [
+        {**r["loras"][0], "trigger": "inkwash style"}, {**r["loras"][1], "trigger": "grainy film, 35mm"}] and k["recipe"]["size"] == r["size"]
     assert k["recipe"]["prompts"] == {"positive": "", "negative": "text"} and "seed" not in k["recipe"]["sampler"]
     assert f.read_bytes() == before
     (c,) = d.get("/api/projects/beta/activity?item=look:LK001")[1]["changes"]
@@ -270,3 +271,68 @@ def test_the_lists_of_this_pc_by_command(pdesk, home, capsys):  # noqa: F811
     assert capsys.readouterr().out.strip() == BUILDS[2]
     assert fp.main(["look", p, "list", "recipes"]) == 0 and "krea/lighthouse" in capsys.readouterr().out
     assert fp.main(["look", p, "list", "keys"]) != 0
+
+
+# --------------------------------------------------------------------------- E30: the LoRA stack
+def test_the_installed_loras_are_found_with_their_trigger_words_and_strength(pdesk, home):  # noqa: F811
+    d = pdesk
+    got = d.get("/api/loras?q=")[1]
+    rows = {x["path"]: x for x in got["loras"]}
+    assert set(rows) == {INK, GRAIN, ZOOM} and got["there"] and not got["more"]  # another family's is not offered
+    assert (rows[INK]["on"], rows[INK]["strength"], rows[INK]["trigger"], rows[INK]["about"]) == (True, 0.7, "inkwash style", "ink lines")
+    assert (rows[GRAIN]["on"], rows[GRAIN]["strength"], rows[GRAIN]["trigger"]) == (False, 1, "grainy film, 35mm")
+    assert (rows[ZOOM]["on"], rows[ZOOM]["trigger"]) == (False, "")
+    assert [x["path"] for x in d.get("/api/loras?q=grain%20realism")[1]["loras"]] == [GRAIN]
+    for f in ("models/loras/LORA_INDEX.md", "user/default/lora_profiles.json"):  # neither reads: the files are still offered
+        (home / f).write_text("{[", encoding="utf-8")
+    rows = {x["path"]: x for x in d.get("/api/loras?q=")[1]["loras"]}
+    assert (rows[INK]["strength"], rows[INK]["trigger"], rows[GRAIN]["trigger"]) == (1, "inkwash style", "")
+    (home / "models/loras" / INK.replace("\\", "/")).with_suffix(".txt").write_text("x" * 201, encoding="utf-8")
+    assert looks.trigger_of(home, INK) == ""  # a whole prompt, not trigger words
+
+
+def test_the_stack_is_edited_as_a_whole_and_keeps_what_it_does_not_show(pdesk, home):  # noqa: F811
+    d = pdesk
+    ok(d, {"op": "look.add", "recipe": "krea/lighthouse"})
+    out = ok(d, {"op": "look.set", "id": "LK001", "loras": [
+        {"path": ZOOM, "strength": -5, "on": True, "trigger": ""}, {"path": INK, "strength": 0.8, "on": False, "trigger": "ink"}]})
+    assert "look LK001.loras" in fields(out) and fields(out)["look LK001.loras_off"][1] == "ink_wash"
+    zoom, ink = look(d, "LK001")["recipe"]["loras"]
+    assert zoom == {"path": ZOOM, "strength": -5, "strength_clip": -5, "on": True, "trigger": ""}
+    assert ink == {"path": INK, "strength": 0.8, "strength_clip": 0.8, "on": False, "trigger": "ink"}
+    ok(d, {"op": "look.set", "id": "LK001", "loras": []})
+    assert look(d, "LK001")["recipe"]["loras"] == []
+
+
+@pytest.mark.parametrize("rows,said", [
+    ([{"path": "krea2\\style\\none.safetensors"}], "not among"), ([{"path": "h3\\motion\\other_family.safetensors"}], "not among"),
+    ([{"path": "..\\loras\\krea2\\style\\ink_wash.safetensors"}], "not among"), ([{"path": ZOOM}, {"path": ZOOM}], "twice"),
+    ([{"path": ZOOM, "strength": 101}], "strength"), ([{"path": ZOOM, "strength": "1"}], "strength"),
+    ([{"path": ZOOM, "strength": True}], "strength"), ([{"path": ZOOM, "on": "yes"}], "on or off"),
+    ([{"path": ZOOM, "trigger": "x" * 201}], "trigger words"), ([{"path": ZOOM, "trigger": 5}], "trigger words"),
+    ([{"path": 5}], "list"), ([{}] * 31, "list"), ("x", "list"), ([1], "list"), ([{"path": ZOOM}] * 31, "at most")])
+def test_a_stack_that_cannot_be_is_refused_and_the_look_stays(pdesk, home, rows, said):  # noqa: F811
+    ok(pdesk, {"op": "look.add", "recipe": "krea/lighthouse"})
+    before = pdesk.ledger("beta")["looks"]
+    assert said in refused(pdesk, {"op": "look.set", "id": "LK001", "loras": rows})
+    assert pdesk.ledger("beta")["looks"] == before
+
+
+def test_a_lora_that_left_this_pc_can_be_kept_or_taken_out(pdesk, home):  # noqa: F811
+    ok(pdesk, {"op": "look.add", "recipe": "krea/lighthouse"})
+    (home / "models/loras" / INK.replace("\\", "/")).unlink()
+    ok(pdesk, {"op": "look.set", "id": "LK001", "loras": [{"path": INK, "strength": 0.5, "on": True}, {"path": GRAIN}]})
+    assert len(look(pdesk, "LK001")["problems"]) == 1
+    ok(pdesk, {"op": "look.set", "id": "LK001", "loras": [{"path": GRAIN, "strength": 1, "on": True}]})
+    assert look(pdesk, "LK001")["problems"] == []
+
+
+@pytest.mark.parametrize("prompt,sent", [
+    ("a mill", "inkwash style, grainy film, a mill"), ("a mill, Inkwash Style", "grainy film, a mill, Inkwash Style"),
+    ("inkwash stylex", "inkwash style, grainy film, inkwash stylex")])
+def test_the_trigger_words_of_what_is_on_come_first_and_once(prompt, sent):
+    rows = [{"path": INK, "strength": 1, "on": True, "trigger": "inkwash style"},
+            {"path": GRAIN, "strength": 1, "on": True, "trigger": "grainy film, "},
+            {"path": "x", "strength": 1, "on": True, "trigger": "Grainy Film"},
+            {"path": ZOOM, "strength": 1, "on": False, "trigger": "zoomed"}, {"path": "y", "strength": 1, "on": True, "trigger": 7}]
+    assert looks.sent(recipe(loras=rows), prompt, 1)["prompts"]["positive"] == sent

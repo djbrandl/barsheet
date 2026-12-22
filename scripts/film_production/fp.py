@@ -5205,8 +5205,7 @@ def look_changes(a, k: dict) -> list[str]:
     changed = []
     if a.build is not None and a.build != recipe["model"].get("unet"):
         if a.build not in [x["path"] for x in looks.builds(COMFY_HOME)["builds"]]:
-            raise refusal(f"The model build '{a.build}' is not among the Krea builds on this PC.",
-                          "fp look <project> list builds")
+            raise refusal(f"The model build '{a.build}' is not among the Krea builds on this PC.")
         recipe["model"]["unet"] = a.build
         changed.append("model build")
 
@@ -5235,12 +5234,54 @@ def look_changes(a, k: dict) -> list[str]:
             raise refusal("The size is width by height, like 1344x768.")
         put("size", "width", int(m[1]), "size")
         put("size", "height", int(m[2]), "size")
+    if a.loras is not None:
+        rows = lora_rows(a.loras, looks.loras_of(recipe))
+        if rows != recipe.get("loras"):
+            recipe["loras"] = rows
+            changed.append("LoRAs")
     if a.negative is not None:
         put("prompts", "negative", free_text(a.negative, "the negative prompt", PROMPT_MAX), "negative prompt")
     return list(dict.fromkeys(changed))
 
 
-LOOK_SETTINGS = ("build", "clip", "vae", "shift", "steps", "cfg", "sampler", "scheduler", "size", "negative")
+def lora_rows(text: str, held: list[dict]) -> list[dict]:
+    """The whole LoRA stack as --loras gives it, a JSON list of {path, strength, on, trigger}: each file one of the Krea
+    LoRAs on this PC, or one the look already holds."""
+    try:
+        given = json.loads(text)
+    except ValueError:
+        given = None
+    if not isinstance(given, list) or not all(isinstance(x, dict) and isinstance(x.get("path"), str) for x in given):
+        raise refusal("The LoRAs are a list, each with its file, strength, on or off, and trigger words.")
+    if len(given) > looks.LORAS_MAX:
+        raise refusal(f"A look holds at most {looks.LORAS_MAX} LoRAs.")
+    before = {x["path"]: x for x in held}
+    here = {x["path"] for x in looks.find_loras(COMFY_HOME, limit=sys.maxsize)["loras"]} if any(
+        x["path"] not in before for x in given) else set()
+    out = []
+    for x in given:
+        path, strength, on = x["path"], x.get("strength", 1), x.get("on", True)
+        name = looks.file_name(path)
+        if path not in before and path not in here:
+            raise refusal(f"The LoRA '{path}' is not among the Krea LoRAs on this PC.")
+        if any(y["path"] == path for y in out):
+            raise refusal(f"The LoRA {name} is in the list twice.")
+        if not isinstance(strength, (int, float)) or isinstance(strength, bool) or not -100 <= strength <= 100:
+            raise refusal(f"The strength of the LoRA {name} is a number from -100 to 100.")
+        if not isinstance(on, bool) or not isinstance(x.get("trigger", ""), str):
+            raise refusal(f"The LoRA {name} is on or off, and its trigger words are text.")
+        row = dict(before.get(path) or {"path": path})
+        if row.get("strength") != num(strength):
+            row.update(strength=num(strength), strength_clip=num(strength))
+        row["on"] = on
+        trigger = free_text(x.get("trigger", ""), f"the trigger words of {name}", looks.TRIGGER_MAX)
+        if trigger or "trigger" in row or "trigger" in x:
+            row["trigger"] = trigger
+        out.append(row)
+    return out
+
+
+LOOK_SETTINGS = ("build", "loras", "clip", "vae", "shift", "steps", "cfg", "sampler", "scheduler", "size", "negative")
 
 
 def check_look(k: dict) -> None:
@@ -5264,15 +5305,15 @@ def cmd_look(a):
     data = L.data
     held = data.setdefault("looks", [])
     if a.op == "list" and a.target:
-        find = {"builds": looks.builds, "recipes": looks.find_recipes}.get(a.target)
+        find = {"builds": looks.builds, "recipes": looks.find_recipes, "loras": looks.find_loras}.get(a.target)
         if find is None:
-            raise refusal("The list is of the world's looks, or of what is on this PC: builds, recipes.")
+            raise refusal("The list is of the world's looks, or of what is on this PC: builds, loras, recipes.")
         got = find(COMFY_HOME, a.words or "")
         print(json.dumps(got, indent=2, ensure_ascii=False) if a.json else
               "\n".join(x.get("path") or x["name"] for x in got[a.target]) or "none found")
         return 0
     if a.words is not None:
-        raise refusal("Words narrow down a list of builds or recipes.", f"fp look {L.cli} list builds --words W")
+        raise refusal("Words narrow down a list of builds, LoRAs or recipes.", f"fp look {L.cli} list builds --words W")
     if a.op == "list":
         if a.json:
             print(json.dumps(held, indent=2, ensure_ascii=False))
@@ -5300,6 +5341,7 @@ def cmd_look(a):
         if a.recipe:
             try:
                 recipe, notes = looks.from_recipe(looks.read_recipe(COMFY_HOME, a.recipe))
+                looks.with_triggers(recipe, COMFY_HOME)
             except ValueError as e:
                 raise refusal(str(e))
             name = a.recipe.strip().replace("\\", "/").removesuffix(".json")
@@ -6393,9 +6435,10 @@ def build_parser() -> Parser:
     s = sub("look", cmd_look)
     s.add_argument("op", choices=["add", "set", "use", "remove", "list"])
     s.add_argument("target", nargs="?", help="set, use, remove: the look id LKNNN; use none: no look of its own; "
-                                               "list builds, list recipes: what is on this PC")
-    s.add_argument("--words", help="list builds, list recipes: only those whose folder and name hold these words")
+                                               "list builds, list loras, list recipes: what is on this PC")
+    s.add_argument("--words", help="list builds, loras, recipes: only those whose folder and name hold these words")
     s.add_argument("--build", help="the Krea build's file, as list builds names it")
+    s.add_argument("--loras", help="the whole LoRA stack, JSON: [{\"path\", \"strength\", \"on\", \"trigger\"}], files as list loras names them")
     s.add_argument("--film", help="use: for this film, not the world")
     s.add_argument("--for", dest="picture", help="use: for this wanted picture, rNNN")
     s.add_argument("--title")

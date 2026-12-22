@@ -75,6 +75,8 @@ POST /api/voices/refresh            the voices list from the provider (the direc
 GET  /api/recipes?q=                the ComfyUI workspace's Krea recipes whose name holds the words: {recipes: [{name,
                                     settings}], more, there}; read only
 GET  /api/builds                    the Krea builds on this PC: {builds: [{path, name, gb}], there}
+GET  /api/loras?q=                  the Krea LoRAs on this PC whose folder and name hold the words: {loras: [{path, name,
+                                    folder, strength, on, trigger, about}], more, there}
 GET  /api/routines                  {routines: [{name, title, asks}]} from pipelines/film/routines/*.md
                                     (every run POST needs Sec-Fetch-Site: same-origin and is refused when encoded;
                                     each is runs.py's: checks, quotes, refusals, slots)
@@ -1094,6 +1096,13 @@ def check_arg(a, raw):
         if hi < lo:
             raise bad(f"{what} must end at or after its start")
         return [num_arg(lo), num_arg(hi)]
+    if k == "rows":
+        if not isinstance(raw, list) or len(raw) > MAX_LIST or not all(isinstance(x, dict) for x in raw):
+            raise bad(f"{what} must be a list of at most {MAX_LIST} rows")
+        text = json.dumps(raw, ensure_ascii=False)
+        if len(text) > a.limit:
+            raise bad(f"{what} is too long: keep it under {a.limit} characters")
+        return text
     if k == "size":
         if not isinstance(raw, str) or not SIZE_RE.fullmatch(raw):
             raise bad(f"{what} must be WxH in pixels, like 1280x720")
@@ -1178,7 +1187,7 @@ FILM_FIELDS = (_text("about", "--about"), _text("background", "--background", fp
                Arg("budget", "num", "--budget", hi=1e5, above=True, clear=True),
                Arg("order", "int", "--order", lo=-100000, hi=100000))
 LOCK_FIELDS = (Arg("owner", "name", "--owner"), _text("title", "--title", 200))
-LOOK_FIELDS = (_text("build", "--build", 300), Arg("size", "size", "--size"), Arg("steps", "int", "--steps", lo=1, hi=100),
+LOOK_FIELDS = (_text("build", "--build", 300), Arg("loras", "rows", "--loras", limit=20000), Arg("size", "size", "--size"), Arg("steps", "int", "--steps", lo=1, hi=100),
                Arg("cfg", "num", "--cfg", hi=30), _text("sampler", "--sampler", 80), _text("scheduler", "--scheduler", 80),
                Arg("shift", "num", "--shift", hi=100, clear=True), _text("clip", "--clip", 300), _text("vae", "--vae", 300),
                _text("negative", "--negative", fp.PROMPT_MAX))
@@ -3397,7 +3406,9 @@ class App:
         """A look's settings as its page and its history name them."""
         recipe = fp.looks.as_dict(k.get("recipe"))
         m = fp.looks.as_dict(recipe.get("model"))
-        return {**fp.looks.facts(recipe), "shift": m.get("shift"), "clip": m.get("clip"), "vae": m.get("vae"),
+        rows = fp.looks.loras_of(recipe)
+        return {**fp.looks.facts(recipe), "loras_off": [fp.looks.file_name(x["path"]) for x in rows if not x.get("on")],
+                "triggers": [x["trigger"] for x in fp.looks.loras_on(recipe) if x.get("trigger")], "shift": m.get("shift"), "clip": m.get("clip"), "vae": m.get("vae"),
                 "negative": fp.looks.as_dict(recipe.get("prompts")).get("negative") or ""}
 
     @classmethod
@@ -5240,6 +5251,8 @@ def make_handler(app: App):
                 return self._json(200, app.symptoms())
             if path == "/api/builds":
                 return self._json(200, fp.looks.builds(fp.comfy_home()))
+            if path == "/api/loras":
+                return self._json(200, fp.looks.find_loras(fp.comfy_home(), (q.get("q") or [""])[0][:200]))
             if path == "/api/recipes":
                 return self._json(200, fp.looks.find_recipes(fp.comfy_home(), (q.get("q") or [""])[0][:200]))
             m = re.fullmatch(r"/api/projects/([^/]+)(?:/(.*))?", path)

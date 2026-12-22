@@ -252,6 +252,8 @@ const asText = (v) => (v === null || v === undefined ? "" : Array.isArray(v) ? v
 /** A field's value as its control holds it, from the server's value. */
 function toControl(spec, v) {
   switch (spec.kind) {
+    case "own":
+      return v;
     case "bool":
       return !!v;
     case "checks":
@@ -268,6 +270,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** The control's value as the op takes it; {error} when it cannot be sent. */
 function toBody(spec, v) {
   switch (spec.kind) {
+    case "own":
+      return spec.send(v);
     case "int": {
       const t = v.trim();
       if (t === "" && spec.clearable) return { value: "" };
@@ -304,6 +308,8 @@ function optionsOf(spec) {
 function buildControl(spec, onInput) {
   const label = spec.label;
   switch (spec.kind) {
+    case "own":
+      return spec.control(onInput);
     case "area": {
       const el = h("textarea", { class: "textarea", rows: spec.rows || 3, attrs: { "aria-label": label } });
       el.addEventListener("input", onInput);
@@ -362,8 +368,9 @@ function buildControl(spec, onInput) {
 // ----------------------------------------------------------------------------- the form
 /**
  * fieldForm({project, op, fixed, fields, values, title, saveLabel, model, onSaved, extra})
- * fields: [{key, label, kind: text|area|int|num|select|bool|checks|list|range, options?, hint?, required?, rows?,
- *           boxText?, clearable? (int, num: empty clears), empty?, says? (lower-case words a refusal names the field by)}]
+ * fields: [{key, label, kind: text|area|int|num|select|bool|checks|list|range|own, options?, hint?, required?, rows?,
+ *           boxText?, clearable? (int, num: empty clears), empty?, says? (lower-case words a refusal names the field by),
+ *           own: control(onInput) -> {el, get, set, focus} and send(value) -> {value} or {error}}]
  * values: the server's values by key. `fixed`: the op's identifying args (sid, scene, id, name...).
  * Resolves nothing; returns {el, refresh(values), dirty(), focus()}.
  * A field marked `required` is always sent (an add); the rest only when changed.
@@ -408,7 +415,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
         sync();
       });
     }
-    body.appendChild(h("div", { class: `fm-row${spec.kind === "area" || spec.kind === "checks" ? " wide" : ""}` },
+    body.appendChild(h("div", { class: `fm-row${spec.kind === "area" || spec.kind === "checks" || spec.kind === "own" ? " wide" : ""}` },
       field(spec.label + (spec.required ? " (needed)" : ""), ctl.el, spec.hint), problem));
   }
 

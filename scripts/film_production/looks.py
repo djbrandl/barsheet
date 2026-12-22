@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 
 SCHEMA = "comfyui_recipe/v1"
@@ -28,7 +29,10 @@ WORDS = {"unet": "model build", "clip": "text encoder", "vae": "VAE", "steps": "
 # ComfyUI's own names, offered in a look's form; a look may hold another one, and the run asks ComfyUI before it starts
 SAMPLERS = ("euler", "euler_ancestral", "er_sde", "res_multistep", "dpmpp_2m", "dpmpp_sde", "heun", "ddim", "uni_pc")
 SCHEDULERS = ("beta", "simple", "normal", "sgm_uniform", "karras", "exponential", "ddim_uniform", "kl_optimal")
-LORA_KEYS = ("path", "strength", "strength_clip", "on", "sha256", "autov2")  # what a LoRA row keeps of a recipe's
+# what a LoRA row keeps of a recipe's; trigger is the desk's own, and the recipe loader passes over it
+LORA_KEYS = ("path", "strength", "strength_clip", "on", "trigger", "sha256", "autov2")
+TRIGGER_MAX = 200  # a longer first line beside a LoRA is a whole prompt, not its trigger words
+LORAS_MAX = 30
 
 
 def as_dict(x) -> dict:
@@ -155,6 +159,81 @@ def builds(home: Path, words: str = "") -> dict:
     return {"builds": rows, "there": root.is_dir()}
 
 
+LORAS = "loras/krea2"  # the Krea LoRAs, one folder per function, under models
+STYLE = "style"  # the function whose LoRAs start on
+_tables: dict[str, tuple] = {}
+
+
+def _table(f: Path, read) -> dict:
+    """A table of the workspace, read again only when its file changed; {} when it does not read."""
+    try:
+        mark = f.stat().st_mtime_ns
+        if _tables.get(str(f), (None,))[0] != mark:
+            _tables[str(f)] = (mark, read(f.read_text(encoding="utf-8", errors="replace")))
+        return _tables[str(f)][1]
+    except (OSError, ValueError):
+        return {}
+
+
+def _index(text: str) -> dict:
+    """{LoRA path with forward slashes: its trigger words} of LORA_INDEX.md; "(none)", "(infer)" and the like are none."""
+    out = {}
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("|") else []
+        if len(cells) > 2 and cells[0].strip("`").endswith(".safetensors") and not re.fullmatch(r"\([^)]*\)|-*", cells[2]):
+            out[cells[0].strip("`")] = cells[2].replace("`", "")
+    return out
+
+
+def _profiles(text: str) -> dict:
+    rows = as_dict(as_dict(json.loads(text)).get("profiles")).values()
+    return {x["file"].replace("\\", "/"): x for x in rows if isinstance(x, dict) and isinstance(x.get("file"), str)}
+
+
+def trigger_of(home: Path, path: str) -> str:
+    """A LoRA's trigger words: the first line of the text file beside it, else its row in the workspace's index; a "#"
+    line there is a title. "" when neither says."""
+    rel, folder = path.replace("\\", "/"), Path(home) / "models/loras"
+    try:
+        lines = (folder / rel).with_suffix(".txt").read_text(encoding="utf-8-sig", errors="replace").split("\n", 1)
+        first = " ".join(lines[0].split())
+    except (OSError, ValueError):
+        first = ""
+    if not first or first.startswith("#") or len(first) > TRIGGER_MAX:
+        first = _table(folder / "LORA_INDEX.md", _index).get(rel, "")
+    return first.strip(" ,") if len(first) <= TRIGGER_MAX else ""
+
+
+def find_loras(home: Path, words: str = "", limit: int = FOUND_MAX) -> dict:
+    """The Krea LoRAs on this PC whose folder and name hold every word, each as the row a look would take: {loras: [{path,
+    name, folder, strength, on, trigger, about}], more, there}. The strength is the workspace profile's, else 1; a style
+    LoRA starts on, the others off."""
+    root, want = Path(home) / "models" / LORAS, words.lower().split()
+    known, rows = _table(Path(home) / "user/default/lora_profiles.json", _profiles), []
+    for f in sorted(root.rglob("*.safetensors"), key=lambda f: str(f).lower()) if root.is_dir() else []:
+        rel = f.relative_to(root).as_posix().removesuffix(".safetensors")
+        if not all(w in rel.lower() for w in want):
+            continue
+        if len(rows) == limit:
+            return {"loras": rows, "more": True, "there": True}
+        path = _named(root.parent, f)
+        p = known.get(path.replace("\\", "/")) or {}
+        strength = p.get("default")
+        plain = isinstance(strength, (int, float)) and not isinstance(strength, bool) and -100 <= strength <= 100
+        rows.append({"path": path, "name": f.stem, "folder": rel.rpartition("/")[0], "strength": strength if plain else 1,
+                     "on": rel.split("/")[0].lower() == STYLE, "trigger": trigger_of(home, path),
+                     "about": p["summary"] if isinstance(p.get("summary"), str) else ""})
+    return {"loras": rows, "more": False, "there": root.is_dir()}
+
+
+def with_triggers(recipe: dict, home: Path) -> dict:
+    """The recipe with the trigger words of each LoRA that has none on record: they were in the prompt it had."""
+    for x in recipe.get("loras") or []:
+        if "trigger" not in x and trigger_of(home, x["path"]):
+            x["trigger"] = trigger_of(home, x["path"])
+    return recipe
+
+
 def made_with(entry) -> dict:
     """What a run recorded about a picture; {} when nothing was."""
     made = as_dict(as_dict(entry).get("made_with"))
@@ -194,15 +273,26 @@ def resolve(data: dict, entry: dict) -> dict:
 
 
 def sent(recipe: dict, prompt: str, seed: int) -> dict:
-    """The whole recipe of one picture: the look with the words and the seed."""
-    out = look_of(recipe)
-    out["prompts"]["positive"] = prompt
+    """The whole recipe of one picture: the look with the words and the seed. The trigger words of the LoRAs that are on
+    come first, in the stack's order; those the prompt already holds are not said twice."""
+    out, first = look_of(recipe), []
+    for x in loras_on(recipe):
+        t = x.get("trigger").strip(" ,") if isinstance(x.get("trigger"), str) else ""
+        if t and not re.search(rf"(?<!\w){re.escape(t)}(?!\w)", "\n".join([*first, prompt]), re.IGNORECASE):
+            first.append(t)
+    out["prompts"]["positive"] = ", ".join([*first, prompt])
     out["sampler"]["seed"] = seed
     return out
 
 
+def loras_of(recipe: dict) -> list[dict]:
+    """A recipe's LoRA rows that name a file, on or off."""
+    rows = recipe.get("loras")
+    return [x for x in rows if isinstance(x, dict) and isinstance(x.get("path"), str)] if isinstance(rows, list) else []
+
+
 def loras_on(recipe: dict) -> list[dict]:
-    return [x for x in recipe.get("loras") or [] if isinstance(x, dict) and x.get("on")]
+    return [x for x in loras_of(recipe) if x.get("on")]
 
 
 def facts(recipe: dict) -> dict:
@@ -262,4 +352,6 @@ def problems(recipe) -> list[str]:
     if not isinstance(rows, list) or not all(isinstance(x, dict) and isinstance(x.get("path"), str) and x["path"].strip()
                                              and number(x.get("strength"), -100, 100) for x in rows):
         out.append("Each LoRA needs its file and a strength from -100 to 100.")
+    elif not all(isinstance(x.get("trigger", ""), str) for x in rows):
+        out.append("A LoRA's trigger words are text.")
     return out

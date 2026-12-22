@@ -69,10 +69,11 @@ fp ref <p> set <rNNN> [add's flags; "" clears] | state <rNNN> draft|tested|locke
 fp ref <p> another <rNNN> | same-look <rNNN> --about T [want's flags]   # a wanted picture like one that is there: its words
     #   and look, or its look alone; `python scripts/film_production/still_run.py <p> <rNNN>` shows what making it here would send
 fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a job sends it or it is locked
-fp look <p> list [builds|recipes [--words W]] [--json] | add [--title T] [--recipe <name> | --of <rNNN|LKNNN>] [settings]
+fp look <p> list [builds|loras|recipes [--words W]] [--json] | add [--title T] [--recipe <name> | --of <rNNN|LKNNN>] [settings]
     | set <LKNNN> [--title T] [settings] | use <LKNNN|none> [--film F | --for rNNN] | remove <LKNNN>
     # a saved Krea recipe: from the guide's settings, a recipe of the ComfyUI workspace by its name, a picture made here, a look.
-    # settings: --build FILE (one of list builds) --size WxH --steps N --cfg N --sampler S --scheduler S --shift N|"" --clip FILE --vae FILE --negative T.
+    # settings: --build FILE (one of list builds) --loras JSON (the whole stack: [{"path", "strength", "on", "trigger"}],
+    # paths as list loras gives them) --size WxH --steps N --cfg N --sampler S --scheduler S --shift N|"" --clip FILE --vae FILE --negative T.
     # use: the world's look, a film's own, a wanted picture's own; none: no look of its own
 fp package <p> <jid> [--write]    # targets.py compiles the job for its target; --write writes jobs/<jid>/package.json
 fp learn <p> add --text T [--source S] [--by director|claude] [--platform]   # --platform also files it as PNNNN

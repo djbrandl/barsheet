@@ -35,7 +35,9 @@ const none = () => h("span", { class: "faint" }, "not recorded");
 /** The settings of a recipe on one line, and its LoRAs on the next. */
 function settingsView(s) {
   return [h("div", {}, [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler].filter(Boolean).join(", ")),
-    arr(s.loras).length ? h("div", {}, "LoRAs: ", s.loras.map((x) => `${x.name} ${x.strength}`).join(", ")) : h("div", { class: "faint" }, "no LoRA")];
+    arr(s.loras).length ? h("div", {}, "LoRAs: ", s.loras.map((x) => `${x.name} ${x.strength}`).join(", ")) : h("div", { class: "faint" }, "no LoRA"),
+    arr(s.loras_off).length ? h("div", { class: "faint" }, "off: ", s.loras_off.join(", ")) : null,
+    arr(s.triggers).length ? h("div", {}, "trigger words: ", s.triggers.join(", ")) : null];
 }
 
 function promptView(text) {

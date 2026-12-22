@@ -244,6 +244,8 @@ export const api = {
   recipes: (words) => request("GET", `/api/recipes?q=${encodeURIComponent(words)}`),
   /** The Krea builds on this PC: {builds: [{path, name, gb}], there}. */
   builds: () => request("GET", "/api/builds"),
+  /** The Krea LoRAs on this PC whose folder and name hold the words: {loras: [row], more, there}. */
+  loras: (words) => request("GET", `/api/loras?q=${encodeURIComponent(words)}`),
   /** One wanted picture on this PC (Krea 2): prepare {id}, start {quote, confirm: id}. */
   stillPrepare: (p, body) => request("POST", pUrl(p, "/still/prepare"), body),
   stillStart: (p, body) => request("POST", pUrl(p, "/still/start"), body),

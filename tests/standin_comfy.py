@@ -77,7 +77,10 @@ def workspace(home: Path, client: bool = True) -> Path:
         put(f"models/loras/{lo}")
     put("models/loras/h3/motion/other_family.safetensors")
     put("models/loras/" + INK.removesuffix(".safetensors") + ".txt", "inkwash style\n")
-    put("models/loras/LORA_INDEX.md", "| File | Trigger |\n|---|---|\n| film_grain | grainy film |\n| zoom | (none) |\n")
+    put("models/loras/LORA_INDEX.md", "# LoRAs\n\n| path | family | trigger | weight | notes |\n|------|--------|---------|--------|-------|\n"
+        "| `krea2/realism/film_grain.safetensors` | krea2 | `grainy film`, `35mm` | 0.8 | grain |\n"
+        "| `krea2/slider/zoom.safetensors` | krea2 | (none) | (sweep) | dial |\n")
+    put("models/loras/" + GRAIN.removesuffix(".safetensors") + ".txt", "# Film Grain / v1\n")
     put("user/default/lora_profiles.json", json.dumps({"profiles": {
         "aa": {"file": INK, "kind": "style", "default": 0.7, "min": 0.3, "max": 1.2, "summary": "ink lines"}}}))
     put("user/default/workflows/recipes/krea/lighthouse.json", json.dumps(recipe()))

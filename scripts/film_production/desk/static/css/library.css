@@ -54,6 +54,11 @@
 .as-lookuse { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 14px; }
 .as-lookuse .select { min-width: 14rem; }
 .as-made .field { max-width: 26rem; margin-bottom: 10px; }
+.lk-stack { display: flex; flex-direction: column; gap: 8px; }
+.lk-stack .as-recipes { max-height: 260px; margin-top: 0; }
+.lk-row { display: grid; grid-template-columns: minmax(0, 1.4fr) 6rem minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 4px 0; }
+.lk-name { overflow-wrap: anywhere; min-width: 0; }
+.lk-name span { min-width: 0; }
 .as-recipes { display: flex; flex-direction: column; max-height: 55vh; overflow: auto; margin-top: 10px; }
 .as-recipe { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
 .as-recipe .btn { flex: none; }
