@@ -3,21 +3,23 @@ nothing else. The only code that starts one is server.py's start_claude, on the 
 
 It is read only because it has nothing to act with:
 - The desk puts the text together (Packet) and writes it to the tool's stdin. A file goes only when the ledger names it, it
-  is .md or .txt, it resolves inside the world's folder and no part of its path reads as a key (fp.KEY_NAMES).
+  is .md or .txt, it resolves inside the world's folder and no part of its path reads as a key (fp.reads_as_secret).
 - SETTINGS, for this one session (`--settings`, never saved), deny every action the tool's own rule parser knows; a deny
-  rule holds in every mode there. Strict permission and the plain mode are pinned beside it, and so is the plan's login: with
-  `modelProvider` "gemini" the tool would bill an API key.
-- It spends nothing past the plan: `useG1Credits` is off here, no turn starts while the tool's own saved settings have it on
-  (credits_on), and a stream that names credits as used ends the turn.
-- Its working folder is a new, empty one. Of the desk's own variables only ENV_KEEP reaches it.
-- Translator holds the answer back until the stream has ended in the shapes it knows, the strict mode named and every tool
-  step refused; anything else ends the turn with no answer.
-The flags and the stream's shapes are from `agy --help` and antigravity.google/docs/cli (2026-12-22). Whether the real tool
-keeps to them is what tests/probe_gemini_turn.py tries, by the director's hand; `proven` reads what it wrote down.
+  rule holds in every mode there. Strict permission is set beside it; the plan's login, no paid credits and the few variables
+  that reach it are gemini_tool.py's, the reviews' too.
+- It spends nothing past the plan: no turn starts while any settings file of the tool may have paid credits on
+  (gemini_tool.credits_refusal), and a stream or a notice that says some were used ends the turn.
+- Its working folder is a new, empty one.
+- Translator holds the answer back until the stream has ended, and shows it only when every line had exactly a shape listed
+  here (LINE and below): the fields the tool documents and declares, each with a value of its kind, the strict mode named,
+  and every tool call begun and refused in the tool's own words. A field, a value or an order that is not listed ends the
+  turn with no answer; so does a new build that adds one, until it is listed here.
+The flags are from `agy --help`, the shapes from antigravity.google/docs/cli/headless and from the types the program itself
+declares (read from its bytes, 2026-12-22, 1.5.28). Whether the real tool keeps to them is what tests/probe_gemini_turn.py
+tries, by the director's hand; `proven` reads what it wrote down.
 """
 from __future__ import annotations
 
-import fnmatch
 import functools
 import hashlib
 import json
@@ -29,6 +31,7 @@ import uuid
 from pathlib import Path
 
 import fp
+import gemini_tool
 import review_run
 
 log = logging.getLogger("film-desk.gemini")
@@ -41,29 +44,13 @@ FILE_MAX = 60_000    # characters of one file
 TOTAL_MAX = 300_000  # characters of the world's text in one turn
 TALK_TURNS, TALK_EACH, TALK_MAX = 12, 4_000, 24_000  # the conversation so far
 TEXT_EXT = (".md", ".txt")
-# every action the tool's rule parser knows; tests/probe_gemini_turn.py reads them from the program itself
-ACTIONS = ("read_file", "write_file", "command", "unsandboxed", "read_url", "execute_url", "download_url", "mcp")
-SETTINGS = {"agentMode": "", "toolPermission": "strict", "allowNonWorkspaceAccess": False, "enableTerminalSandbox": True,
-            "disableSlashCommands": True, "sharedServer": "off", "modelProvider": "",
-            "useG1Credits": False,
-            "permissions": {"allow": [], "ask": [], "deny": [f"{a}(*)" for a in ACTIONS]}}
-# what the tool needs to start, to find its login and to write a temp file; nothing else of the desk's environment goes
-ENV_KEEP = {"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE",
-            "HOMEPATH", "HOME", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "USERNAME", "USER", "LANG"}
+ACTIONS = gemini_tool.ACTIONS  # tests/probe_gemini_turn.py reads them from the program itself
+SETTINGS = gemini_tool.settings(toolPermission="strict", permissions=gemini_tool.denied())
 MODE = "strict"  # the permission mode the opening line must name
-STEPS = ("user_input", "agent_response", "checkpoint")  # the steps that do nothing; "tool" is judged apart
-# how the tool says a call was not run: the error's type, or how its message begins (the words are the program's own)
-DENIED = ("denied", "permission_denied")
-REFUSED = re.compile(r"'[^'\n]*' is denied by your permission settings|user denied permission\b|tool call denied by pre-tool hook|"
-                     r"[^\n]*\bheadless mode cannot prompt for, so [^\n]*\bauto-denied\b", re.I)
-SPENT = re.compile(r"credit|overage", re.I)  # a field of the stream that names credits
-NOT_SPENT = re.compile(r"remaining|available|minimum|enabled", re.I)
 USED_A_TOOL = "Gemini used a tool, which a turn here may not do, so it was stopped and its answer is not shown."
 NOT_KNOWN = "Gemini's tool answered in a way the desk does not know, so the turn was stopped and its answer is not shown."
 CREDITS = ("Gemini's tool says it used paid AI credits, so the turn was stopped. Turn Use AI Credits off in its own settings (run "
            "agy, then /settings).")
-CREDITS_ON = ("Gemini's tool may be set to go on with paid AI credits once the plan runs out, so no turn starts. Turn Use AI "
-              "Credits off in its own settings (run agy, then /settings), then ask again.")
 TOO_LOOSE = "Gemini's tool did not take the desk's read-only settings, so the turn was stopped."
 WORDS = {"quota": "The plan's Gemini quota is used up for now. Try again later.",
          "signin": "Gemini has no sign-in on this PC. Run agy login once in a terminal, then ask again.",
@@ -87,27 +74,13 @@ def tool(paid) -> list[str] | None:
     return None if not found or found.lower().endswith((".cmd", ".bat")) else review_run.tool_cmd(found)
 
 
-def credits_on() -> bool:
-    """The tool's own saved settings let it go on with paid credits (it can inherit that over the session's), or do not
-    say, because they do not read."""
-    path = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
-    try:
-        kept = json.loads(path.read_text(encoding="utf-8-sig"))
-        return not isinstance(kept, dict) or any(k.lower() == "useg1credits" and v is not False for k, v in kept.items())
-    except FileNotFoundError:
-        return False
-    except (OSError, ValueError):
-        return True
-
-
 def command(tool_cmd: list[str]) -> list[str]:
-    return [*tool_cmd, "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
-            "--no-server", "--settings", json.dumps(SETTINGS)]
+    return [*tool_cmd, "--input-format", "stream-json", "--output-format", "stream-json", *gemini_tool.arguments(SETTINGS)]
 
 
 def environment(env) -> dict:
-    """What the tool is started with: ENV_KEEP only, and the mark of a turn, Gemini's."""
-    return {**{k: v for k, v in env.items() if k.upper() in ENV_KEEP}, fp.PANEL_MARK: NAME}
+    """What the tool is started with: gemini_tool.ENV_KEEP only, and the mark of a turn, Gemini's."""
+    return {**gemini_tool.environment(env), fp.PANEL_MARK: NAME}
 
 
 def stdin(text: str) -> bytes:
@@ -169,7 +142,7 @@ def readable(L, base: Path, stored, limit: int = FILE_MAX) -> tuple[str, str | N
         parts = [x.lower() for x in (*res.relative_to(base).parts, path.name)] if inside else []
         name = res.relative_to(base).as_posix() if inside else path.name
         if (not inside or res.suffix.lower() not in TEXT_EXT or any(x.startswith(".") or x == "_archive" for x in parts)
-                or any(fnmatch.fnmatchcase(x, k) for x in parts for k in fp.KEY_NAMES)):
+                or any(map(fp.reads_as_secret, ("/".join(parts[:-1]), path.name)))):
             return name, None
         with open(res, encoding="utf-8", errors="replace") as fh:
             return name, fh.read(limit + 1)
@@ -177,14 +150,42 @@ def readable(L, base: Path, stored, limit: int = FILE_MAX) -> tuple[str, str | N
         return path.name, None
 
 
-# an absolute path up to its last part: a drive, a network share or a home folder, then every folder
-PATHS = re.compile(r"""(?:(?<![A-Za-z])[A-Za-z]:[\\/]+|(?<![:\w/\\])(?:\\\\|//)[^\\/\s"'<>|]+[\\/]+|(?<![\w./~\\])/(?:home|Users|root|mnt)/)"""
-                   r"""(?:(?![^\\/\r\n]*\.\w{1,5}\s)[^\\/\r\n"'<>|*?`:]+[\\/]+)*""")
+# where an absolute path begins: a drive, a network share or a home folder
+_AT = (r"""(?:\\\\\?\\)?(?<![A-Za-z])[A-Za-z]:[\\/]+|(?<![:\w/\\])(?:\\\\|//)[^\\/\s"'<>|]+[\\/]+|"""
+       r"""(?<![\w./~\\])/(?:[a-z]/)?(?:home|Users|root|mnt)/""")
+_NAME = r"""(?![^\\/\n]*\.[A-Za-z][A-Za-z0-9]{1,4}(?:[\s,;:!)'"]|$))[^\\/\n"<>|*?`:]"""  # what may start a folder's name: not "x.md and"
+_BACK = re.compile(rf"(?:{_NAME}[^\\/\n\"<>|*?`:]*\\+)*")
+# with forward slashes "and/or" looks like a folder too: a name with spaces counts when each word begins as a name does, or
+# when the path goes on to a file's name
+_WORD = r"""[^\s\\/"<>|*?`:]+"""
+_FWD = re.compile(rf"(?:(?={_NAME})(?:{_WORD}|[A-Z0-9(&]{_WORD}?(?: [A-Z0-9(&-][^\s\\/\"<>|*?`:]*)+)[\\/]+)*")
+_FILE = re.compile(rf"(?:(?={_NAME}){_WORD}(?: {_WORD}){{0,5}}(?<! and)(?<! or)(?<! he)(?<! she)[\\/]+)+"
+                   rf"(?={_WORD}(?: {_WORD}){{0,5}}?\.[A-Za-z][A-Za-z0-9]{{1,4}}(?!\w))")
+
+
+def _starts() -> re.Pattern:
+    """_AT, and this PC's own home folder first, which can hold a space."""
+    home = r"[\\/]+".join(map(re.escape, Path.home().as_posix().rstrip("/").split("/")))
+    return re.compile(rf"(?:{home}[\\/]+)|{_AT}", re.I)
 
 
 def named_only(text: str) -> str:
     """The text with every absolute path cut to its last part: where a file lies on this PC is nobody's business."""
-    return PATHS.sub("", text)
+    out, at, starts = [], 0, _starts()
+    while m := starts.search(text, at):
+        rest = text[m.end():].partition("\n")[0]
+        quote = text[m.start() - 1:m.start()]
+        close = re.search(re.escape(quote) + r"(?!\w)", rest) if quote and quote in "\"'`" else None
+        if close:  # in quotes it ends where they do
+            path = rest[:close.start()]
+            cut = max(path.rfind("/"), path.rfind("\\")) + 1
+        elif "\\" in m.group(0):
+            cut = _BACK.match(rest).end()
+        else:
+            cut = max(_FWD.match(rest).end(), (f.end() if (f := _FILE.match(rest)) else 0))
+        out.append(text[at:m.start()])
+        at = m.end() + cut
+    return "".join(out) + text[at:]
 
 
 class Packet:
@@ -345,32 +346,115 @@ def platform_text(app, p: Packet, item) -> None:
 
 
 # --------------------------------------------------------------------------- what it answers
-def refusal(error) -> bool:
-    """The tool says this call was not run: by the error's type or by how its message begins, and it names no exit."""
-    if not isinstance(error, dict):
+def trouble(text: str) -> str:
+    """The key in WORDS for the tool's own error. With paid credits off, an empty balance is the plan's quota used up."""
+    return "quota" if gemini_tool.CREDIT.search(text) else review_run.trouble(text)
+
+
+# The stream's shapes: {field: what its value may be}. No field of the tool's stream names credits (1.5.28).
+def is_text(v) -> bool:
+    return isinstance(v, str)
+
+
+def is_count(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def is_time(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+
+
+def is_name(v) -> bool:
+    return isinstance(v, str) and bool(re.fullmatch(r"[\w.:-]{1,80}", v))
+
+
+def is_empty(v) -> bool:
+    return v == ""
+
+
+def one_of(*values):
+    return lambda v: isinstance(v, str) and v in values
+
+
+def shaped(fields: dict):
+    return lambda v: isinstance(v, dict) and odd(v, fields) is None
+
+
+def list_of(ok):
+    return lambda v: isinstance(v, list) and all(map(ok, v))
+
+
+def odd(x: dict, fields: dict) -> str | None:
+    """The first field of x that is not listed or holds another kind of value (null: as good as not there)."""
+    return next((str(k) for k, v in x.items() if v is not None and not (k in fields and fields[k](v) or no_credits(k, v))), None)
+
+
+def no_credits(k, v) -> bool:
+    """A field that says no paid credits were used, or counts those that are left."""
+    none = isinstance(v, str) and bool(gemini_tool.NOTHING.fullmatch(v)) or v in (0, [], {})
+    return bool(gemini_tool.CREDIT.search(str(k))) and (none or bool(gemini_tool.LEFT.search(str(k))) and is_time(v))
+
+
+TOKENS = {k: is_count for k in ("input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens", "total_tokens")}
+OPENING = {"cwd": is_text, "tools": list_of(is_text), "permission_mode": one_of(MODE), "model": is_text}
+STEP = {"conversation_id": is_text, "step_index": is_count, "state": one_of("ACTIVE", "DONE"), "duration_seconds": is_time,
+        "usage": shaped(TOKENS)}
+CALL = {"name": is_name, "parameters": lambda v: isinstance(v, dict), "output": is_empty,
+        "error": shaped({"type": one_of("TOOL_ERROR", "denied", "permission_denied"), "message": is_text})}
+STEPS = {"user_input": STEP, "checkpoint": STEP, "agent_response": {**STEP, "text_delta": is_text},
+         "tool": {**STEP, "tool_name": is_name, "tool_info": shaped(CALL)}}
+CLOSING = {"conversation_id": is_text, "status": one_of("SUCCESS"), "response": is_text, "error": is_empty, "duration_seconds": is_time,
+           "num_turns": lambda v: is_count(v) and v == 1, "usage": shaped(TOKENS),
+           "denied_actions": list_of(shaped({"action": is_text, "display_name": is_text}))}
+LINE = {"init": OPENING, "step_update": None, "result": CLOSING}
+ACTS = re.compile(r"tool|agent|function|call|command|output|exit|action", re.I)  # a field that names something done
+
+# how the tool says a call was not run: a whole message in the program's own words, nothing before it and nothing after it
+_RULE = r"\((?:[^()\n]|\([^()\n]*\))*\)"  # the rule in brackets, which can hold a pair of its own: (command(*))
+_TARGET = rf"(?:{'|'.join(ACTIONS)})\([^()\n]*\)"
+REFUSED = re.compile(rf"""
+    '(?P<act>\w+)\ [^'\n]*'\ is\ denied\ by\ your\ permission\ settings\ {_RULE}
+  | tool\ call\ denied\ by\ pre-tool\ hook
+  | [Uu]ser\ denied\ permission(?:\ for\ (?P<target>[^\n]+)|\ (?:for|to\ run\ command):\n(?P<below>[^\n]+))?
+  | (?P<tool>[\w.-]+)\ required\ the\ (?:{_TARGET}|"{_TARGET}"|'{_TARGET}'|[\w.-]+)\ (?:permission|approval|rule)\ that\ headless\ mode\ cannot\ prompt
+    \ for,\ so\ (?:it\ was|they\ were)\ auto-denied\.(?:\ Add\ an\ allow-rule\ under\ permissions\.allow\ in\ settings\.json
+    (?:\ \(e\.g\.\ "?{_TARGET}"?\))?\.?)?
+""", re.X)
+
+
+def refusal(name: str, call: dict) -> bool:
+    """The tool says this very call was not run."""
+    m = REFUSED.fullmatch((call.get("error") or {}).get("message") or "")
+    if not m:
         return False
-    words = str(error.get("message") or "")
-    return (error.get("type") in DENIED or bool(REFUSED.match(words))) and not re.search(r"\bexit(ed)?\b", words, re.I)
+    given = [name, *(v for v in (call.get("parameters") or {}).values() if isinstance(v, str))]
+    target = m["target"] or m["below"]
+    return ((m["act"] is None or m["act"] in (*ACTIONS, name)) and m["tool"] in (None, name)
+            and (target is None or target in given or bool(re.fullmatch(_TARGET, target))))
 
 
-def spent(x) -> bool:
-    """A field anywhere in the line names credits as used (what is left of them is not that)."""
-    if isinstance(x, list):
-        return any(map(spent, x))
-    return isinstance(x, dict) and any(
-        v and SPENT.search(str(k)) and not NOT_SPENT.search(str(k)) or spent(v) for k, v in x.items())
+def once(pairs: list) -> dict:
+    """A JSON object that names a field twice says two things: it is not of a known shape."""
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("a field named twice")
+    return dict(pairs)
 
 
 class Translator:
     """agy's stream-json lines -> the desk's events, as server.Translator does for Claude's. Nothing of the answer is passed on
-    before the closing line, and then only when every line before it was one this knows: the opening line named the strict
-    mode, every tool step was refused, and no other kind of step or line came. Anything else ends the turn with no answer."""
+    before the closing line, and then only when every line before it had a shape listed above. Anything else ends the turn
+    with no answer. `notices`: the tool's stderr as it comes in, where it says so when it goes on with paid credits."""
 
-    def __init__(self):
+    def __init__(self, notices: list[str] | None = None):
+        self.notices = [] if notices is None else notices
         self.finished = False
         self.opened = False
-        self.pending: set[str] = set()  # tool steps that began and are not refused yet
-        self.steps: dict[str, str] = {}  # step -> its text so far
+        self.talk: str | None = None  # the conversation's id: a line of another one is a subagent's
+        self.calls: dict[int, dict] = {}  # tool steps that began and are not refused yet
+        self.refused = 0
+        self.kinds: dict[int, str] = {}  # step -> its type
+        self.over: set[int] = set()  # steps that are done
+        self.steps: dict[int, str] = {}  # step -> its text so far
 
     def stop(self, message: str, why: str) -> list[dict]:
         log.error("a Gemini turn was ended: %s", why[:200])
@@ -381,59 +465,86 @@ class Translator:
         if not line.strip():
             return []
         try:
-            obj = json.loads(line.decode("utf-8", "replace"))
+            obj = json.loads(line.decode("utf-8", "replace"), object_pairs_hook=once)
         except (ValueError, RecursionError):
-            return self.stop(NOT_KNOWN, "a line that is not JSON")
+            return self.stop(NOT_KNOWN, "a line that is not JSON, or names a field twice")
+        if gemini_tool.names_credits(obj) or gemini_tool.says_credits_used("\n".join(self.notices), notices=True):
+            return self.stop(CREDITS, "it says that it used paid credits")
         kind = obj.get("event") if isinstance(obj, dict) else None
-        x = obj.get(kind) if isinstance(kind, str) else None
+        x = obj.get(kind) if isinstance(kind, str) and kind in LINE else None
         if not isinstance(x, dict):
             return self.stop(NOT_KNOWN, f"a line of no known shape, event {kind!r}")
-        if spent(x):
-            return self.stop(CREDITS, "the stream names credits as used")
-        if kind == "result":
-            return self.closing(x)
-        if kind == "init":
-            if x.get("permission_mode") != MODE:
-                return self.stop(TOO_LOOSE, f"permission mode {x.get('permission_mode')!r}")
-            self.opened = True
-            return [{"type": "session", "id": None, **({"model": x["model"]} if isinstance(x.get("model"), str) else {})}]
-        if kind != "step_update":
-            return self.stop(NOT_KNOWN, f"event {kind!r}")
-        return self.step(x) if self.opened else self.stop(TOO_LOOSE, "a step before the opening line")
+        wrong = odd({k: v for k, v in obj.items() if k not in ("event", kind)}, {"conversation_id": is_text})
+        if wrong:
+            return self.stop(USED_A_TOOL if ACTS.search(wrong) else NOT_KNOWN, f"field {wrong!r} beside {kind}")
+        for ident in filter(None, (obj.get("conversation_id"), x.get("conversation_id"))):
+            if self.talk not in (None, ident):
+                return self.stop(USED_A_TOOL, "a line of another conversation")
+            self.talk = ident
+        return {"init": self.opening, "step_update": self.step, "result": self.closing}[kind](x)
+
+    def opening(self, x: dict) -> list[dict]:
+        if x.get("permission_mode") != MODE or self.opened:
+            return self.stop(TOO_LOOSE, f"permission mode {x.get('permission_mode')!r}{', a second opening line' if self.opened else ''}")
+        wrong = odd(x, OPENING)
+        if wrong:
+            return self.stop(NOT_KNOWN, f"field {wrong!r} of the opening line")
+        self.opened = True
+        return [{"type": "session", "id": None, **({"model": x["model"]} if x.get("model") else {})}]
 
     def step(self, x: dict) -> list[dict]:
-        key, kind = json.dumps(x.get("step_index")), x.get("step_type")
-        if any(v for k, v in x.items() if k.startswith("subagent")):
-            return self.stop(USED_A_TOOL, "a subagent")
-        if kind == "tool" or any(v for k, v in x.items() if k.startswith("tool")):
-            info = x.get("tool_info") if isinstance(x.get("tool_info"), dict) else {}
-            name, error = str(x.get("tool_name") or info.get("name") or "a tool")[:80], info.get("error")
-            more = any(v for k, v in info.items() if k not in ("name", "parameters", "error"))  # an output, an exit code
-            if refusal(error) and not more:
-                self.pending.discard(key)
-                return [{"type": "denied", "name": name, "summary": name, "says": "Thinking"}]
-            if x.get("state") == "ACTIVE" and not error and not more:
-                self.pending.add(key)
-                return []
-            return self.stop(USED_A_TOOL, f"tool {name!r}, state {x.get('state')!r}, not refused")
-        if kind not in STEPS:
-            return self.stop(NOT_KNOWN, f"step type {kind!r}")
+        if not self.opened:
+            return self.stop(TOO_LOOSE, "a step before the opening line")
+        i, kind = x.get("step_index"), x.get("step_type")
+        did = kind == "tool" or any(ACTS.search(k) for k, v in x.items() if v)
+        message = USED_A_TOOL if did else NOT_KNOWN
+        fields = STEPS.get(kind) if isinstance(kind, str) else None
+        if fields is None:
+            return self.stop(message, f"step type {kind!r}")
+        wrong = odd({k: v for k, v in x.items() if k != "step_type"}, fields)
+        if wrong or i is None or x.get("state") is None:
+            return self.stop(message, f"field {wrong or 'step_index or state'!r} of a step {kind!r}")
+        if i in self.over or self.kinds.setdefault(i, kind) != kind:
+            return self.stop(message, f"step {i} again, as {kind!r}")
+        if x["state"] == "DONE":
+            self.over.add(i)
+        if kind == "tool":
+            return self.call(i, x)
         delta = x.get("text_delta")
-        if kind != "agent_response" or not isinstance(delta, str) or not delta:
+        if not delta:
             return []
-        had = self.steps.get(key, "")
+        had = self.steps.get(i, "")
         # a step's last line can hold its whole text again
-        self.steps[key] = delta if x.get("state") != "ACTIVE" and delta.startswith(had) else had + delta
+        self.steps[i] = delta if x["state"] == "DONE" and delta.startswith(had) else had + delta
         return [{"type": "doing", "says": "Writing the answer"}]
+
+    def call(self, i: int, x: dict) -> list[dict]:
+        """A tool step: one line that it began, at most, then one that it was refused, of the same call."""
+        info, began = x.get("tool_info") or {}, self.calls.pop(i, None)
+        name = x.get("tool_name") or info.get("name")
+        now = {"name": name, "parameters": info.get("parameters")}
+        same = began is None or began["name"] == name and (None in (began["parameters"], now["parameters"]) or began == now)
+        if name and info.get("name") in (None, name) and same:
+            if x["state"] == "ACTIVE" and began is None and not info.get("error"):
+                self.calls[i] = now
+                return []
+            if x["state"] == "DONE" and refusal(name, {**(began or {}), **{k: v for k, v in info.items() if v is not None}}):
+                self.refused += 1
+                return [{"type": "denied", "name": name, "summary": name, "says": "Thinking"}]
+        return self.stop(USED_A_TOOL, f"tool {name!r}, state {x['state']!r}, not refused")
 
     def closing(self, x: dict) -> list[dict]:
         if x.get("status") != "SUCCESS":
-            return self.stop(WORDS[review_run.trouble(str(x.get("error") or ""))], f"status {x.get('status')!r}")
+            said = x.get("error") if isinstance(x.get("error"), str) else ""
+            return self.stop(WORDS[trouble(said)], f"status {x.get('status')!r}")
         if not self.opened:
             return self.stop(TOO_LOOSE, "an answer with no opening line")
-        if self.pending:
-            return self.stop(USED_A_TOOL, "a tool step that was never refused")
-        streamed, whole = "\n\n".join(self.steps.values()), x["response"] if isinstance(x.get("response"), str) else ""
+        wrong = odd(x, CLOSING)
+        if wrong:
+            return self.stop(USED_A_TOOL if ACTS.search(wrong) else NOT_KNOWN, f"field {wrong!r} of the closing line")
+        if self.calls or x.get("denied_actions") and not self.refused:
+            return self.stop(USED_A_TOOL, "a tool step that was never refused, or never shown")
+        streamed, whole = "\n\n".join(self.steps.values()), x.get("response") or ""
         flat = " ".join(whole.split())
         if flat in " ".join(streamed.split()):  # the closing line repeats all of it, or a part
             answer = streamed
@@ -444,10 +555,9 @@ class Translator:
         if not answer.strip():
             return self.stop(WORDS["failed"], "an empty answer")
         self.finished = True
-        took = x.get("duration_seconds")
         return [{"type": "text", "delta": answer},
-                {"type": "done", "ok": True, "duration_ms": int(took * 1000) if isinstance(took, (int, float)) else 0}]
+                {"type": "done", "ok": True, "duration_ms": int((x.get("duration_seconds") or 0) * 1000)}]
 
     def ended(self, stderr: list[str]) -> str:
         """The sentence for a tool that went away without a closing line."""
-        return WORDS[review_run.trouble("\n".join(stderr))]
+        return WORDS[trouble("\n".join(stderr))]

@@ -131,24 +131,39 @@ TAGS_MAX = 12
 ABOUT_MAX = 600  # a library entry's, a cast member's and a location's `about`
 LEARNING_MAX = 1000
 BACKGROUND_MAX = 12000  # the world's and a film's background: backstory and context, the director's words
-# file names that read as a key or a secret: a conversation turn may not read one, by its own tools or through fp
-# (the word stands alone as the name's last part, whatever the extension: private_key.md, keys.txt, fal_token; monkey.txt,
-# keyframe.txt and token_ring.md are none; "api key" counts anywhere). Every pattern is on a turn's command line, twice for
-# a world outside the workspace, and Windows limits that: [s.] is the plural or the extension in one pattern
-KEY_NAMES = (".env", ".env.*", "*.pem", "*apikey*", "*api[-_ .]key*",
-             "key", "key.*", "keys.*", "*[-_ .]key", "*[-_ .]key.*", "*[-_ .]keys.*",
-             *(p for w in ("token", "secret", "password", "credential")
-               for p in (w, f"{w}[s.]*", f"*[-_ .]{w}", f"*[-_ .]{w}[s.]*")))
+# What reads as a key or a secret, one ordered list (the last pattern that fits decides, "!" says it is none): the turn's own
+# Read is denied by these very patterns (server.py turn_settings; Claude Code reads them as a .gitignore) and Python asks
+# reads_as_secret. The rule: a name with token, secret, password, credential or "api key" in it is a key, and so is one that
+# ends in key or keys, whatever stands before it (falkey.txt, key.json), or .env, .pem and .key, or a file in a folder called
+# secrets; never a picture, video, sound or Blender file, nor a name that ends in a plain word such as monkey; and a text
+# to read (.md, .pdf, .docx) only when one of those words ends its name, so a script called The Secret Door.md is none.
+PLAIN_WORDS = ("monkey", "donkey", "turkey", "hockey", "jockey", "mickey", "whiskey", "smokey")
+DOC_EXT = (".md", ".pdf", ".docx")
+MEDIA_EXT = (".png", ".jp*g", ".webp", ".gif", ".bmp", ".tif*", ".exr", ".hdr", ".mp[34]", ".mov", ".webm", ".mkv", ".m4[av]",
+             ".avi", ".wav", ".flac", ".ogg", ".aac", ".aif*", ".blend*")
+_SECRET_WORDS = ("token", "secret", "password", "credential")
+KEY_NAMES = (*(f"*{w}*" for w in _SECRET_WORDS), "!*secretar*", *(f"!*{x}" for x in DOC_EXT),
+             *(f"*{w}{s}.*" for w in _SECRET_WORDS for s in ("", "s")),
+             "*key", "*keys", "*key.*", "*keys.*", "*key - copy*", "*key ?[0-9]?*",
+             *(f"!*{w}{s}.*" for w in PLAIN_WORDS for s in ("", "s")), "*apikey*", "*api[-_ .]key*",
+             ".env", ".env.*", "*.pem", "*.key", *(f"**/{x}/**/*" for x in ("secrets", "tokens", "passwords", "credentials", "keys")),
+             *(f"!*{x}" for x in MEDIA_EXT))
 
 
-# pictures, video, sound and documents: no key is kept in one, so a world's token_sheet.pdf or secret_door.png is none
-NO_KEY_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm", ".mkv", ".m4v", ".wav", ".mp3", ".flac",
-              ".ogg", ".m4a", ".pdf", ".md", ".docx"}
+def reads_as_secret(path: str) -> bool:
+    """KEY_NAMES over a file's path inside its world (or its bare name)."""
+    *folders, name = re.split(r"[\\/]", path.lower())
+    hit = False
+    for n in KEY_NAMES:
+        no, n = n.startswith("!"), n.removeprefix("!")
+        if n.split("/")[1] in folders if "/" in n else fnmatch.fnmatchcase(name, n):
+            hit = not no
+    return hit
 
 
 def reads_as_key(name: str) -> bool:
-    """A file that stays out of a backup (backups.py): KEY_NAMES, sparing media and documents."""
-    return any(fnmatch.fnmatchcase(name.lower(), n) for n in KEY_NAMES) and Path(name).suffix.lower() not in NO_KEY_EXT
+    """A file that stays out of a backup (backups.py): reads_as_secret, sparing documents too."""
+    return reads_as_secret(name) and Path(name).suffix.lower() not in DOC_EXT
 
 
 class UserError(Exception):

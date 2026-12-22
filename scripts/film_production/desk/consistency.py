@@ -157,8 +157,8 @@ class Translator(gemini_turn.Translator):
     """A Gemini turn whose answer is the list: the checked rows in words take the answer's place. The done event carries
     `check`, what is kept on the turn's line."""
 
-    def __init__(self, given: list[dict], missing: list[str]):
-        super().__init__()
+    def __init__(self, given: list[dict], missing: list[str], notices: list[str] | None = None):
+        super().__init__(notices)
         self.given, self.missing = given, missing
 
     def feed(self, line: bytes) -> list[dict]:

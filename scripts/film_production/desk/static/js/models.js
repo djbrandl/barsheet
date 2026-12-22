@@ -40,12 +40,15 @@ export function answering({ choice, models, step, mode, gemini }) {
 export const ALLOWANCE = "It uses the same Pro plan allowance as picture and video reviews: no charge per turn.";
 export const UNPROVEN = "Read only is not yet proven on this PC: the check with the real tool has not passed here.";
 
-/** Said beside Send when what answers typed words is no longer what it was as they were typed; "" when it is. `asked`: Send was
- *  pressed once. */
-export function switched(was, now, step, asked) {
+/** Who gets the words in the box: what answers now (`now`), but words begun for Claude (`was`) never go to Google because the
+ *  page under them changed. */
+export const goesTo = (was, now) => (now === GEMINI && was !== null && was !== undefined ? was : now);
+
+/** Said beside Send when what answers here is no longer what the typed words were begun for; "" when it is. */
+export function switched(was, now, step) {
   if (was === null || was === undefined || was === now) return "";
-  const why = step ? `${step}'s default answers on this page: ` : "";
-  return now === GEMINI ? `${why}${modelName(now)}, not ${modelName(was)}. This message would go to Google. ${asked ? "Press Send again to send it there." : "Send asks once before it goes."}` : `${why}${modelName(now)}, not ${modelName(was)}.`;
+  const why = `${step ? `${step}'s default answers on this page: ` : ""}${modelName(now)}, not ${modelName(was)}.`;
+  return now === GEMINI ? `${why} This message still goes to ${modelName(was)}; choose Gemini in the list to send it to Google.` : why;
 }
 
 export const whoOf = (model) => (model === GEMINI ? "Gemini" : "Claude");

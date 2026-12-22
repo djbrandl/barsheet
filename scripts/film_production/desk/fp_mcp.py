@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import fnmatch
 import io
 import json
 import logging
@@ -137,17 +136,18 @@ def looks_like_path(value: str) -> bool:
 
 def check_path(cfg: Config, value: str) -> None:
     """Refuse a path that resolves (from the turn's base, where the program runs) outside that base, and a file whose
-    name reads as a key or a secret (fp.KEY_NAMES, the names the turn's own Read is denied): an fp option that takes a
+    name reads as a key or a secret (fp.KEY_NAMES, what the turn's own Read is denied): an fp option that takes a
     text file would otherwise carry its words into the ledger and back out."""
     p = Path(value.strip())
-    if any(fnmatch.fnmatchcase(p.name.lower(), n) for n in fp.KEY_NAMES):
-        raise Refused("that file's name reads as a key or a secret; a turn does not read those.")
     full = p if p.is_absolute() else cfg.base / p
     try:
         res = full.resolve()
     except (OSError, ValueError, RuntimeError):
         raise Refused("that path cannot be read.")
     base = cfg.base.resolve()
+    inside = [x.relative_to(b).as_posix() for x, b in ((full, cfg.base), (res, base)) if x.is_relative_to(b)]
+    if any(map(fp.reads_as_secret, (p.name, *inside))):  # as it is named, and what it leads to
+        raise Refused("that file's name reads as a key or a secret; a turn does not read those.")
     if not (res == base or res.is_relative_to(base)):
         where = "the project" if cfg.project else "the projects folder"
         raise Refused(f"the path {value.strip()[:120]} is outside {where}.")

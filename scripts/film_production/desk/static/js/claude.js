@@ -13,7 +13,7 @@ import { itemLabel, ramifyToggle } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
 import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
-import { GEMINI, READS, MODELS, ALLOWANCE, UNPROVEN, stepOf, answering, switched, whoOf, modelName } from "./models.js";
+import { GEMINI, READS, MODELS, ALLOWANCE, UNPROVEN, stepOf, answering, goesTo, switched, whoOf, modelName } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
 
 const FOLLOW_KEY = "film-desk.follow";
@@ -471,7 +471,6 @@ export function mountPanel(el, shell) {
       label: label || (isPlat(p) ? PLATFORM_LABEL : general ? GENERAL_LABEL : key),
       mode: general && pickOf(p) !== GEMINI ? "do" : "ask",
       typedFor: null, // the model that would have answered when the words in the box were begun; null: none are there
-      warned: null, // the model Send has named as the new one
       msgs: h("div", { class: "rev-cl-msgs", attrs: { "aria-live": "polite" } }),
       hint: h("p", { class: "rev-cl-hint" }, isPlat(p) ? HINT_PLATFORM : HINT_PROJECT),
       running: false,
@@ -652,13 +651,22 @@ export function mountPanel(el, shell) {
   /** What answers now is what the typed words are meant for: they were typed, or the way to ask was chosen, just now. */
   function typedNow(t) {
     t.typedFor = modelFor(t, t.mode);
-    t.warned = null;
   }
+
+  /** Put words that were for `model` into the box of `t`. Among others already there, one part meant for Claude keeps it all there. */
+  function meant(t, model, put) {
+    const empty = !box.value.trim();
+    put();
+    if (empty || model !== GEMINI) t.typedFor = model;
+  }
+
+  /** Who gets what is in the box of the open conversation `t`. */
+  const boxGoesTo = (t) => (box.value.trim() ? goesTo(t.typedFor, modelFor(t, t.mode)) : modelFor(t, t.mode));
 
   /** What Send says when the page changed who answers the typed words, or "". */
   function switchedWords(t) {
     const step = pickOf(t.project) === null ? stepFor(t) : null;
-    return box.value.trim() ? switched(t.typedFor, modelFor(t, t.mode), step && STEP_LABELS[step], t.warned === modelFor(t, t.mode)) : "";
+    return box.value.trim() ? switched(t.typedFor, modelFor(t, t.mode), step && STEP_LABELS[step]) : "";
   }
 
   /** What a Gemini turn asked now would be sent, by name, folded: read as it opens. `of()` -> {t, reply} | null. */
@@ -723,10 +731,9 @@ export function mountPanel(el, shell) {
     paintNext(t);
     const plat = isPlat(t.project);
     const byWhom = paintModels(t, plat);
-    const model = modelFor(t, t.mode);
+    const model = boxGoesTo(t);
     paintSends(t, model === GEMINI);
     const changedTo = switchedWords(t);
-    if (!changedTo) t.warned = null;
     switchLine.hidden = !changedTo;
     if (switchLine.textContent !== changedTo) switchLine.textContent = changedTo;
     const who = whoOf(model);
@@ -769,7 +776,7 @@ export function mountPanel(el, shell) {
     const took = (mode) => (t.times && t.times[mode] ? ` Time: ${t.times[mode]}.` : "");
     modeLine.textContent = !m ? "" : model === GEMINI
       ? `${m[2]}${took(`${t.mode}-${GEMINI}`)} Sends the text listed below to Google. ${ALLOWANCE}`
-      : `${byWhom ? `${byWhom} is Gemini, which ${geminiFound() ? "takes Ask and Review only" : "is not on this PC"}: Claude answers this. ` : ""}${m[2]}${took(t.mode)} Uses the Claude plan: no charge per turn.`;
+      : `${byWhom && !changedTo ? `${byWhom} is Gemini, which ${geminiFound() ? "takes Ask and Review only" : "is not on this PC"}: Claude answers this. ` : ""}${m[2]}${took(t.mode)} Uses the Claude plan: no charge per turn.`;
     for (const b of t.msgs.querySelectorAll("button.rev-cl-opinion-ask")) {
       const other = b.dataset.who;
       b.hidden = !canAnswer(other);
@@ -970,29 +977,24 @@ export function mountPanel(el, shell) {
   // ---- one turn
   async function send(textOverride) {
     const t = cur();
-    if (!t || t.busy || !canAnswer(modelFor(t, t.mode))) return;
     const typed = textOverride === undefined;
+    if (!t || t.busy) return;
+    const model = typed ? boxGoesTo(t) : modelFor(t, t.mode);
+    if (!canAnswer(model)) return;
     const message = (typed ? box.value : textOverride).trim();
     if (!message) return;
     const r = runningT(t.project);
     if (goingNext(t.project)) return; // it stays in the box: the held one goes first
-    const now = modelFor(t, t.mode);
-    if (typed && now === GEMINI && t.warned !== now && switchedWords(t)) { // the line beside Send says where it would go
-      t.warned = now;
-      updateControls();
-      switchLine.scrollIntoView({ block: "nearest" });
-      return;
-    }
     // while a turn runs, what he typed is held; a full hold or a turn on its way out leaves it in the box
-    if (r && (!typed || r.stopping || !holdNext(t, message))) return;
+    if (r && (!typed || r.stopping || !holdNext(t, message, model))) return;
     if (typed) box.value = "";
     t.draft = "";
     if (typed) t.typedFor = null;
-    if (!r) await runTurn(t, message, t.mode, {}, { typed, ...asked(t) });
+    if (!r) await runTurn(t, message, t.mode, {}, { typed, ...asked(t), model });
   }
 
   /** Hold what he typed or pressed behind the running turn; false when a message is held already. */
-  const holdNext = (t, text) => next.hold(t.project, { t, text, typed: true, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t) });
+  const holdNext = (t, text, model = modelFor(t, t.mode)) => next.hold(t.project, { t, text, typed: true, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t), model });
 
   /** How a message of `t` is asked in `mode`, as chosen now: the mode, the model and the page they look at. */
   const asked = (t, mode = t.mode) => ({ mode, model: modelFor(t, mode), choice: pickOf(t.project), focus: t.project === project && !isPlat(t.project) ? focus : null });
@@ -1016,9 +1018,8 @@ export function mountPanel(el, shell) {
     }
     m.t.mode = m.mode;
     setPick(m.t.project, m.choice);
-    typedNow(m.t);
+    meant(m.t, m.model, () => putText(m.text));
     updateControls();
-    putText(m.text);
   }
 
   /**
@@ -1032,7 +1033,7 @@ export function mountPanel(el, shell) {
       if (next.hold(t.project, { t, text, typed: true, mode, model, choice, focus: page }, "refused")) return;
       const at = [box.selectionStart, box.selectionEnd];
       if (here) {
-        box.value = `${old}\n${text}`; // another is held already: after his words, the cursor where it was
+        meant(t, model, () => { box.value = `${old}\n${text}`; }); // another is held already: after his words, the cursor where it was
         box.setSelectionRange(...at);
       } else t.draft = `${old}\n${text}`;
       return;
@@ -1041,7 +1042,7 @@ export function mountPanel(el, shell) {
     else t.draft = text;
     t.mode = mode;
     setPick(t.project, choice);
-    typedNow(t);
+    t.typedFor = model;
     updateControls();
   }
 

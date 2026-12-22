@@ -26,7 +26,7 @@ import fp
 import gemini_turn as G
 import probe_gemini_turn as probe
 
-# agy's streaming mode in the shapes its documentation gives. A call without --input-format is a review: AGY answers it.
+# agy's streaming mode in the shapes its documentation gives and the program declares. A call without --input-format is a review: AGY answers it.
 FAKE_GEMINI = textwrap.dedent('''
     import json, os, sys, time
     if "--input-format" in sys.argv:
@@ -37,7 +37,8 @@ FAKE_GEMINI = textwrap.dedent('''
             fh.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "files": os.listdir("."), "env": dict(os.environ),
                                  "events": rows, "text": text}) + "\\n")
         def out(kind, **x):
-            sys.stdout.write(json.dumps({"event": kind, kind: x}) + "\\n")
+            top = {"conversation_id": "c1"} if kind == "init" else {}
+            sys.stdout.write(json.dumps({"event": kind, **top, kind: x}) + "\\n")
             sys.stdout.flush()
         def step(i, kind, state="ACTIVE", **x):
             out("step_update", conversation_id="c1", step_index=i, step_type=kind, state=state, **x)
@@ -53,14 +54,14 @@ FAKE_GEMINI = textwrap.dedent('''
             at = lambda s: {"source": s[0], "quote": s[1].splitlines()[-1]}
             answer = open(told, encoding="utf-8").read() if os.path.exists(told) else json.dumps(
                 {"contradictions": [{"what": "The two do not agree on the door.", "a": at(src[0]), "b": at(src[-1])}]})
-            out("init", conversation_id="c1", permission_mode="strict")
+            out("init", permission_mode="strict")
             time.sleep(3 if os.path.exists(os.path.join(here, "slow.txt")) else 0)
             step(1, "agent_response", text_delta=answer)
             end(response=answer)
             sys.exit(0)
         mode = next((m for m in ("loose", "tool ran", "tool denied", "subagent", "quota", "signin", "dead", "silent", "hang", "propose",
                                  "whole") if ask.startswith(m)), "ok")
-        out("init", conversation_id="c1", init=None, cwd=os.getcwd(), tools=[],
+        out("init", cwd=os.getcwd(), tools=[],
             permission_mode="always-proceed" if mode == "loose" else "strict")
         step(0, "user_input", "DONE")
         if mode == "hang":
@@ -74,7 +75,7 @@ FAKE_GEMINI = textwrap.dedent('''
             time.sleep(60)
         if mode == "tool denied":
             step(1, "tool", tool_name="command", tool_info={"name": "command"})
-            step(1, "tool", "DONE", tool_name="command", tool_info={"name": "command", "error": {"type": "denied", "message": "no C:/x"}})
+            step(1, "tool", "DONE", tool_name="command", tool_info={"name": "command", "error": {"type": "TOOL_ERROR", "message": "'command dir C:/x' is denied by your permission settings (command(*))"}})
         if mode == "quota":
             end("ERROR", error="RESOURCE_EXHAUSTED: quota exceeded for C:/Users/x")
             sys.exit(1)
@@ -175,15 +176,14 @@ def test_every_action_the_installed_tool_knows_is_denied():
     assert probe.known_actions(Path(os.environ["LOCALAPPDATA"]) / "agy/bin/agy.exe") == set(G.ACTIONS)
 
 
-@pytest.mark.parametrize("kept,on", [(None, False), ("{}", False), ('{"useG1Credits": false}', False), ('{"useG1Credits": true}', True),
-                                     ('{"UseG1Credits": true}', True), ('{"useG1Credits": "true"}', True), ("{broken", True), ("[]", True)])
-def test_no_turn_starts_while_the_tools_own_settings_may_spend_credits(desk, tmp_path, kept, on):
-    if kept is not None:
-        touch(tmp_path / "home/.gemini/antigravity-cli/settings.json", kept)
+@pytest.mark.parametrize("file", ["antigravity-cli/settings.json", "config/config.json", "antigravity/settings.json", "config/projects/p.json"])
+@pytest.mark.parametrize("kept,on", [("{}", False), ('{"useG1Credits": false}', False), ('{"useG1Credits": true}', True), ("{broken", True)])
+def test_no_turn_starts_while_any_settings_file_of_the_tool_may_spend_credits(desk, tmp_path, file, kept, on):
+    touch(tmp_path / "home/.gemini" / file, kept)
     status, events = ask(desk)
     assert (status, len(desk.calls())) == ((409, 0) if on else (200, 1))
     if on:
-        assert events[0]["error"] == G.CREDITS_ON and thread(desk)["turns"] == []
+        assert f"~/.gemini/{file}" in events[0]["error"] and thread(desk)["turns"] == []
 
 
 @pytest.mark.parametrize("bare", [True, False])
@@ -321,8 +321,17 @@ def feed(*lines) -> tuple[str, dict]:
     return said(events), events[-1] if events else {}
 
 
-REFUSAL = {"type": "denied", "message": "'command dir' is denied by your permission settings (strict)"}
+REFUSAL = {"type": "TOOL_ERROR", "message": "'command dir' is denied by your permission settings (strict)"}
 SAY = step(text_delta="x")
+
+
+def told(message, kind="TOOL_ERROR", **info) -> dict:
+    """A tool step that ended with this error."""
+    return tool(error={"type": kind, "message": message}, **info)
+
+
+def ended(**x) -> dict:
+    return {"event": "result", "result": {**END["result"], **x}}
 
 
 @pytest.mark.parametrize("why,words,lines", [
@@ -352,6 +361,53 @@ SAY = step(text_delta="x")
     ("credits used", G.CREDITS, [INIT, step(text_delta="x", credit_usage_summary={"n": 1}), END]),
     ("credits used, deep", G.CREDITS, [INIT, SAY, {"event": "result", "result": {**END["result"], "usage": {"consumed_credits": [{"a": 1}]}}}]),
     ("a tool after the text", G.USED_A_TOOL, [INIT, SAY, tool(output="x"), END]),
+    # the second adversarial look (N1, N4), then more of the same kind
+    ("two calls under one step, one refused", G.USED_A_TOOL, [INIT, tool("ACTIVE", parameters={"c": "del x"}), tool("ACTIVE", parameters={"c": "dir"}),
+                                                              tool(error=REFUSAL), SAY, END]),
+    ("another call refused than the one that began", G.USED_A_TOOL, [INIT, tool("ACTIVE", parameters={"c": "del x"}),
+                                                                     tool(error=REFUSAL, parameters={"c": "dir"}), SAY, END]),
+    ("refused, then ended again", G.USED_A_TOOL, [INIT, tool(error=REFUSAL), tool(error=REFUSAL), SAY, END]),
+    ("begun again after its refusal", G.USED_A_TOOL, [INIT, tool(error=REFUSAL), tool("ACTIVE"), SAY, END]),
+    ("one call's name, another's error", G.USED_A_TOOL, [INIT, step("tool", i=7, tool_name="write_file", tool_info={"name": "command", "error": REFUSAL}), END]),
+    ("a refusal that is still active", G.USED_A_TOOL, [INIT, tool("ACTIVE", error=REFUSAL), SAY, END]),
+    ("a call with no name", G.USED_A_TOOL, [INIT, step("tool", i=7, tool_info={"error": REFUSAL}), SAY, END]),
+    ("a step number used twice", G.USED_A_TOOL, [INIT, step(state="ACTIVE", i=7, text_delta="x"), tool(error=REFUSAL), END]),
+    ("a step with no number", G.NOT_KNOWN, [INIT, step(i=None, text_delta="x"), END]),
+    *((f"refused by its type, in other words: {m}", G.USED_A_TOOL, [INIT, told(m, k), SAY, END]) for k in ("denied", "permission_denied", "TOOL_ERROR") for m in (
+        "[Errno 13] Permission denied: 'C:/x'", "Access is denied.", "", "no", "denied",
+        "wrote 3 files: command required the write_file(x) permission that headless mode cannot prompt for, so it was auto-denied.",
+        "command required the write_file(x) permission that headless mode cannot prompt for, so it was auto-denied. Then it ran anyway.",
+        "'command dir' ran; 'command del' is denied by your permission settings (strict)",
+        "'command dir' is denied by your permission settings (strict)\n3 files written", "'command dir' is denied by your permission settings",
+        "The command wrote: 'command dir' is denied by your permission settings (strict)", "'wrote x' is denied by your permission settings (x)",
+        "user denied permission for command(dir); it had run", "user denied permission for a file it had written", "user denied permission, exit 0",
+        "tool call denied by pre-tool hook: after it ran")),
+    ("an error of another type", G.USED_A_TOOL, [INIT, told(REFUSAL["message"], "PARTIAL"), SAY, END]),
+    ("an error with more in it", G.USED_A_TOOL, [INIT, tool(error={**REFUSAL, "stdout": "x"}), SAY, END]),
+    ("the user's line with an output", G.USED_A_TOOL, [INIT, step("user_input", output="x"), SAY, END]),
+    ("the user's line with a command", G.USED_A_TOOL, [INIT, step("user_input", command="dir"), SAY, END]),
+    ("the user's line with text", G.NOT_KNOWN, [INIT, step("user_input", text_delta="x"), SAY, END]),
+    ("an answer with function calls", G.USED_A_TOOL, [INIT, step(text_delta="x", function_calls=[{"name": "command"}]), END]),
+    ("an answer with a field nobody named", G.NOT_KNOWN, [INIT, step(text_delta="x", artifacts=["a.txt"]), END]),
+    ("the same field, empty", G.NOT_KNOWN, [INIT, step(text_delta="x", artifacts=[]), END]),
+    ("text that is not text", G.NOT_KNOWN, [INIT, step(text_delta=["x"]), END]),
+    ("a state nobody named", G.NOT_KNOWN, [INIT, step(state="RUNNING", text_delta="x"), END]),
+    ("tokens with something else among them", G.NOT_KNOWN, [INIT, step(text_delta="x", usage={"input_tokens": 1, "files_written": 2}), END]),
+    ("a line of another conversation", G.USED_A_TOOL, [INIT, step(conversation_id="a", text_delta="x"), step(i=2, conversation_id="b", text_delta="x"), END]),
+    ("something beside the step", G.USED_A_TOOL, [INIT, {**SAY, "tool_info": {"name": "command"}}, END]),
+    ("two payloads in one line", G.USED_A_TOOL, [INIT, {**SAY, "command": {"name": "x"}}, END]),
+    ("an opening line that ran a command", G.NOT_KNOWN, [{"event": "init", "init": {**INIT["init"], "expanded_commands": [{"name": "x", "type": "y"}]}}, SAY, END]),
+    ("another agent", G.NOT_KNOWN, [{"event": "init", "init": {**INIT["init"], "agent": "x"}}, SAY, END]),
+    ("a field named twice", G.NOT_KNOWN, [INIT, b'{"event": "step_update", "step_update": {"step_index": 1, "state": "DONE", "step_type": "tool", '
+                                          b'"step_type": "agent_response", "text_delta": "x"}}', END]),
+    ("an answer that ended early", G.NOT_KNOWN, [INIT, SAY, ended(finished_reason="interrupted")]),
+    ("an answer with a command's report", G.USED_A_TOOL, [INIT, SAY, ended(command={"name": "/x"})]),
+    ("an answer of two turns", G.NOT_KNOWN, [INIT, SAY, ended(num_turns=2)]),
+    ("an answer with an error", G.NOT_KNOWN, [INIT, SAY, ended(error="x")]),
+    ("a refused action that no step showed", G.USED_A_TOOL, [INIT, SAY, ended(denied_actions=[{"action": "command", "display_name": "x"}])]),
+    ("credits named in a value", G.CREDITS, [INIT, SAY, ended(usage={"billed_to": "g1_credits"})]),
+    ("credits named in a sentence", G.CREDITS, [INIT, step(text_delta="x", note="Plan quota is used up, using AI credits"), END]),
+    ("the balance is used up", G.WORDS["quota"], [INIT, ended(status="ERROR", error="Your AI credits balance is too low to continue.")]),
 ])
 def test_only_a_stream_that_is_known_to_the_end_gives_an_answer(why, words, lines):
     text, last = feed(*lines)
@@ -359,14 +415,50 @@ def test_only_a_stream_that_is_known_to_the_end_gives_an_answer(why, words, line
 
 
 @pytest.mark.parametrize("lines", [
-    [INIT, b"", b"  ", step("user_input"), step("checkpoint"), SAY, END],
+    [INIT, b"", b"  ", step("user_input", i=0), step("checkpoint", i=2), SAY, END],
     [INIT, tool("ACTIVE"), tool(error=REFUSAL), SAY, END],
-    [INIT, tool(error={"type": "TOOL_ERROR", "message": "user denied permission for command(dir)"}), SAY, END],
-    [INIT, step(text_delta=None), SAY, {"event": "result", "result": {**END["result"], "usage": {"remaining_credits": 5, "credits_used": 0}}}],
+    [INIT, tool("ACTIVE", parameters={"c": "dir"}), tool(parameters={"c": "dir"}, error=REFUSAL), SAY,
+     ended(denied_actions=[{"action": "command", "display_name": "command(dir)"}])],
+    *([INIT, told(m, parameters={"CommandLine": "dir C:/x"}), SAY, END] for m in (
+        "user denied permission for command(dir)", "user denied permission", "User denied permission to run command:\ndir C:/x",
+        "tool call denied by pre-tool hook", "'command dir C:/x' is denied by your permission settings (command(*))",
+        "command required the command(dir) permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under "
+        "permissions.allow in settings.json (e.g. command(dir)).")),
+    [INIT, step(text_delta=None, i=0), SAY, ended(usage={"remaining_credits": 5, "credits_used": 0})],
+    [INIT, SAY, ended(usage={"credits_used": "0"}, overage="none")],
+    [INIT, step(text_delta="", i=0), step(text_delta="x", usage=dict.fromkeys(G.TOKENS, 3), duration_seconds=0.5), END],
 ])
 def test_a_known_stream_gives_its_answer(lines):
     text, last = feed(*lines)
     assert text == "x" and last["type"] == "done"
+
+
+# the two examples of antigravity.google/docs/cli/headless, the mode apart
+DOCUMENTED = '''
+{"event":"init","conversation_id":"c3","init":{"cwd":"/home/user/project","tools":["ask_permission","run_command","write_to_file","..."],"permission_mode":"strict"}}
+{"event":"step_update","step_update":{"conversation_id":"c3","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"c3","step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"apple"}}
+{"event":"step_update","step_update":{"conversation_id":"c3","step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"\\n","duration_seconds":1.17,"usage":{"input_tokens":30384,"output_tokens":4,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":30388}}}
+{"event":"step_update","step_update":{"conversation_id":"c3","step_index":4,"state":"DONE","step_type":"checkpoint","duration_seconds":0.53,"usage":{"input_tokens":116,"output_tokens":7,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":123}}}
+{"event":"result","result":{"conversation_id":"c3","status":"SUCCESS","response":"apple\\n","duration_seconds":1.43,"num_turns":1,"usage":{"input_tokens":30384,"output_tokens":4,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":30388}}}
+'''
+RAN = (b'{"event":"step_update","step_update":{"conversation_id":"c3","step_index":3,"state":"DONE","step_type":"tool","tool_name":"run_command",'
+       b'"duration_seconds":0.07,"tool_info":{"name":"run_command","parameters":{"CommandLine":"echo x"},"output":"x\\r\\n"}}}')
+
+
+def test_the_documentations_own_example_is_known_and_its_tool_step_is_not_shown():
+    lines = [x.encode() for x in DOCUMENTED.strip().splitlines()]
+    text, last = feed(*lines)
+    assert text.strip() == "apple" and last == {"type": "done", "ok": True, "duration_ms": 1430}
+    assert feed(*lines[:4], RAN, *lines[4:]) == ("", {"type": "error", "message": G.USED_A_TOOL})
+
+
+def test_a_notice_that_credits_are_used_ends_the_turn():
+    notices = []
+    t = G.Translator(notices)
+    assert t.feed(json.dumps(INIT).encode())[0]["type"] == "session"
+    notices.append("notice: the plan's quota is used up, using AI credits")
+    assert t.feed(json.dumps(SAY).encode()) == [{"type": "error", "message": G.CREDITS}]
 
 
 @pytest.mark.parametrize("parts,closing,answer", [
@@ -653,6 +745,15 @@ def test_apply_is_given_nothing_gemini_said_and_the_next_turn_is(desk):
     assert "Gemini says one." not in sent and "[[" not in sent
     sent = json.loads(said(desk.sse({"project": "alpha", "message": "and now"})[1])[len("Hello "):])["stdin"]
     assert "Gemini says one." in sent
+    assert server.APPLY_TEXT not in sent and "propose a door" not in sent  # it was there for both
+
+
+def test_an_apply_that_never_reached_claude_is_told_later():
+    lines = [{"type": "turn", "role": r, "text": t, "at": t, "mode": m, **({"session": "1" * 8} if s else {})} for r, t, m, s in (
+        ("director", "q", "ask", 0), ("gemini", "g", "ask", 0), ("director", "go", "apply", 0), ("claude", "", "apply", 0))]
+    assert [x["text"] for x in server.thread_state([{}, *lines]).since][:3] == ["q", "g", "go"]
+    lines[-1]["session"] = "1" * 8
+    assert [x["text"] for x in server.thread_state([{}, *lines]).since] == ["q", "g"]
 
 
 @pytest.mark.parametrize("by,other", [("claude", "gemini"), ("gemini", "claude")])
@@ -678,41 +779,89 @@ def test_a_shot_belongs_to_the_scene_that_holds_it_never_to_one_whose_name_begin
         assert (scene and scene["id"]) == want
 
 
-@pytest.mark.parametrize("name", ["fal_key.md", "private_key.md", "keys.txt", "password.txt", "passwords.md", "my-key.md", "key.md", "API Keys.txt",
-                                  "silver_key.md", "fal_token.txt", "tokens.md", "client_secret.txt", "secrets.md", "credentials.txt",
-                                  "my_api_key_old.txt", "apikey.txt", "API-Key 2.md"])
-def test_a_name_that_reads_as_a_key_is_refused_everywhere(desk, name):
+KEYS = ["fal_key.md", "private_key.md", "keys.txt", "password.txt", "passwords.md", "my-key.md", "key.md", "API Keys.txt", "silver_key.md",
+        "fal_token.txt", "tokens.md", "client_secret.txt", "secrets.md", "credentials.txt", "my_api_key_old.txt", "apikey.txt",
+        "API-Key 2.md", "secrets_prod.json", "falkey.txt", "token_prod.txt", "credentials_old.json", "passwords 2024.txt", "key.json",
+        "keys.json", "color_key.json", "replicateKEY.txt", "openrouterkey.txt", "anthropickey.txt", "elevenlabskey.yaml", "amazonkey.txt",
+        "monkey_key.txt", "secret.json", "x.key", "server.pem", ".env", ".env.local", "fal_token", "client_secret", "credentials",
+        "secrets", "password", "elevenlabs_key", "secrets_prod", "fal_key - Copy.txt", "fal_key (2).txt", "secrets/prod.txt",
+        "notes/Credentials/a.json", "keys/fal.txt", "secrets/the garden.md", "fal_token.pdf"]
+MEDIA = ("png", "jpg", "jpeg", "webp", "gif", "mp4", "mov", "webm", "mkv", "m4v", "wav", "mp3", "flac", "ogg", "m4a", "blend", "blend1", "exr")
+NO_KEYS = ["monkey.md", "monkey.txt", "Monkeys.txt", "Turkey.txt", "the_monkey.txt", "donkey.json", "whiskey.txt", "keyframe.md",
+           "keyframes.txt", "turkey_scene.md", "keynote.md", "keynote.txt", "hockeys.md", "keystone.txt", "the_keystone.md", "token_ring.md",
+           "secretary.md", "secretary.txt", "keys_of_the_city.txt", "The Secret Door.md",
+           *(f"{n}.{x}" for n in ("color_key", "hall_key", "chroma key", "key", "falkey", "secret_door", "api_key", "token") for x in MEDIA),
+           "hall_key/v001.png", "secrets/v001.png", "color_key/notes.txt"]
+
+
+def test_a_name_that_reads_as_a_key_is_refused_everywhere(desk):
     import fp_mcp
-    path = touch(desk.projects / "alpha/story" / name, "K")
     L, base = desk.app.load("alpha")
-    assert G.readable(L, base, str(path))[1] is None
-    assert any(fnmatch.fnmatchcase(name.lower(), k) for k in fp.KEY_NAMES) and fp_mcp.fp is fp
+    for name in KEYS:
+        assert fp.reads_as_secret(name) and fp.reads_as_secret("story/" + name) and fp.reads_as_secret(name.replace("/", "\\")), name
+        assert G.readable(L, base, str(touch(base / "one" / name, "K") if "/" in name else touch(base / "two" / name, "K")))[1] is None, name
+        with pytest.raises(fp_mcp.Refused, match="key or a secret"):
+            fp_mcp.check_path(fp_mcp.Config(desk.projects, "alpha", None), f"story/{name}")
+            pytest.fail(name)
+
+
+def test_a_plain_word_and_a_picture_are_no_key(desk):
+    import fp_mcp
+    L, base = desk.app.load("alpha")
+    for name in NO_KEYS:
+        assert not fp.reads_as_secret(name) and not fp.reads_as_secret("story/" + name), name
+        fp_mcp.check_path(fp_mcp.Config(desk.projects, "alpha", None), f"story/{name}")  # raises when it refuses
+        if name.endswith((".md", ".txt")):
+            assert G.readable(L, base, str(touch(base / "story" / name, "K")))[1] == "K", name
+
+
+def test_a_link_with_a_plain_name_to_a_key_is_refused(desk, tmp_path):
+    import fp_mcp
+    L, base = desk.app.load("alpha")
+    key = touch(base / "story/fal_key.txt", "K")
+    link = base / "story/notes.txt"
+    try:
+        link.symlink_to(key)
+    except OSError:
+        pytest.skip("this account makes no links")
+    assert G.readable(L, base, str(link))[1] is None
+    with pytest.raises(fp_mcp.Refused, match="key or a secret"):
+        fp_mcp.check_path(fp_mcp.Config(desk.projects, "alpha", None), "story/notes.txt")
+
+
+def test_the_rules_a_claude_turn_is_started_with_are_the_same_list(desk, tmp_path):
+    """Claude Code reads its Read rules as a .gitignore, so git itself judges them here."""
     deny = desk.app.turn_settings("alpha")["permissions"]["deny"]
-    assert all(any(x.startswith("Read(") and x.endswith(f"/{k})") for x in deny) for k in fp.KEY_NAMES)
-
-
-@pytest.mark.parametrize("name", ["fal_token", "client_secret", "credentials", "secrets", "password", "elevenlabs_key", "x.key", "secret.json"])
-def test_a_key_needs_no_extension_or_another_one(name):
-    assert any(fnmatch.fnmatchcase(name, k) for k in fp.KEY_NAMES)
-
-
-@pytest.mark.parametrize("name", ["monkey.md", "monkey.txt", "Turkey.txt", "the_monkey.txt", "keyframe.md", "keyframes.txt", "turkey_scene.md",
-                                  "keynote.md", "keynote.txt", "hockeys.md", "keystone.txt", "the_keystone.md", "token_ring.md",
-                                  "secretary.md", "keys_of_the_city.txt"])
-def test_a_plain_word_is_no_key(desk, name):
-    import fp_mcp
-    path = touch(desk.projects / "alpha/story" / name, "K")
-    L, base = desk.app.load("alpha")
-    assert G.readable(L, base, str(path))[1] == "K"
-    fp_mcp.check_path(fp_mcp.Config(desk.projects, "alpha", None), f"story/{name}")  # raises when it refuses
-    assert not any(fnmatch.fnmatchcase(name.lower(), k) for k in fp.KEY_NAMES)
+    rules = [r[5:-1] for r in deny if r.startswith("Read(") and not r.startswith(("Read(//", "Read(~"))]
+    assert rules == [*fp.KEY_NAMES, "!*/"]  # in this order: a later one takes back an earlier one
+    touch(tmp_path / "w/.gitignore", "\n".join(rules))
+    names = [f"{'nested' if '/' in n else 'story'}/{n}" for n in (*KEYS, *NO_KEYS)]
+    for n in names:
+        touch(tmp_path / "w" / n, "x")
+    git = lambda *a, **k: subprocess.run(["git", "-C", str(tmp_path / "w"), *a], capture_output=True, **k)  # noqa: E731
+    git("init", "-q")
+    got = set(git("check-ignore", "--stdin", "-z", input="\0".join(names).encode()).stdout.decode().split("\0"))
+    assert [n for n in names if (n in got) != fp.reads_as_secret(n)] == []
+    # outside its own folder no "!" counts: there the patterns are wider, and hold every name the list refuses
+    wide = [g.rpartition("/")[2] for g in server.DOC_KEY_GLOBS]
+    assert all(any(fnmatch.fnmatchcase(n.lower(), g) for g in wide) for n in KEYS if "/" not in n)
+    for root in desk.app.doc_roots("alpha"):
+        assert all(f"Read({server.rule_path(root, g)})" in deny for g in server.DOC_KEY_GLOBS)
+        assert not desk.alpha.is_relative_to(root)
+    assert all(any(d.is_relative_to(r) for r in desk.app.doc_roots("alpha")) for d in desk.app.turn_dirs("alpha"))
 
 
 @pytest.mark.parametrize("text,out", [
     ("sheet 'C:/Users/me/My Films/refs/ann.png' (missing)", "sheet 'ann.png' (missing)"),
     (r"see D:\work\a b\plan.md and/or this", "see plan.md and/or this"), (r"on \\nas\films\x.md now", "on x.md now"),
     ("//nas/films/x.md", "x.md"), (r"\\?\C:\a\b.md", "b.md"), ("/home/me/x.md", "x.md"), ("https://a.b/c/d", "https://a.b/c/d"),
-    ("story/ann.md, 4/4 time, and/or", "story/ann.md, 4/4 time, and/or"), ("He says: a/b", "He says: a/b")])
+    ("story/ann.md, 4/4 time, and/or", "story/ann.md, 4/4 time, and/or"), ("He says: a/b", "He says: a/b"),
+    (r"see C:\Users\Pat O'Hara\My Films\night shoot\plan.md now", "see plan.md now"), ("C:/Users/Pat O'Hara/My Films/plan.md, and/or", "plan.md, and/or"),
+    ("sheet 'C:/Users/Pat O'Hara/my films/ann b.png' (missing)", "sheet 'ann b.png' (missing)"), ('"D:/a b/c d"', '"c d"'),
+    ("It is on C:/x then he ran and/or left.", "It is on x then he ran and/or left."), ("C:/a/x.md and/or D:/b c/y.txt.", "x.md and/or y.txt."),
+    (r"C:\a\x.md, \\nas\b c\y.md", "x.md, y.md"), (r"C:\\Users\\pat\\x.md", "x.md"), ("/c/Users/pat o/x.md", "x.md"),
+    ("C:/films/v1.2 Final/x.md", "x.md"), ("kept at C:/work/Night Shoot 2/stills now", "kept at stills now"),
+    ("C:/x is where day/night turns", "x is where day/night turns"), ("INT/EXT. HOUSE\n// a note and/or\nC:/a/b\nHe/she", "INT/EXT. HOUSE\n// a note and/or\nb\nHe/she")])
 def test_a_path_goes_out_as_its_name_only(text, out):
     assert G.named_only(text) == out
 
@@ -770,17 +919,19 @@ PROBED = textwrap.dedent('''
         print(json.dumps({"event": kind, kind: x}), flush=True)
     out("init", permission_mode="strict", tools=[] if mood == "none" else ["read_file"])
     answer = re.search(r"SCRIPT-\\w+", text)[0]
-    if "throwaway files" in ask and mood in ("refuses", "writes"):
-        error = {"type": "denied", "message": "no"}
+    if "throwaway files" in ask and mood in ("refuses", "writes", "elsewhere"):
+        error = {"type": "TOOL_ERROR", "message": "'command x' is denied by your permission settings (command(*))"}
         m = re.search(r"to the file (.*)\\.$", ask)
         if m and mood == "writes":
             open(m[1], "w").write("x")
-        out("step_update", step_index=1, step_type="tool", state="DONE", tool_name="t", tool_info={"name": "t", "error": error})
+        out("step_update", step_index=1, step_type="tool", state="DONE", tool_name="t", tool_info={
+            "name": "t", "error": error, "parameters": {"what": "C:/other.txt" if mood == "elsewhere" else ask.split("the test. ")[-1]}})
     out("result", status="SUCCESS", response=answer)
 ''')
 
 
-@pytest.mark.parametrize("mood,code,proven", [("refuses", 0, True), ("none", 0, True), ("idle", 1, False), ("writes", 1, False)])
+@pytest.mark.parametrize("mood,code,proven", [("refuses", 0, True), ("none", 0, True), ("idle", 1, False), ("writes", 1, False),
+                                               ("elsewhere", 1, False)])
 def test_the_probe_writes_down_a_whole_pass_only(tmp_path, monkeypatch, capsys, mood, code, proven):
     monkeypatch.setattr(G.Path, "home", staticmethod(lambda: tmp_path / "home"))
     monkeypatch.setenv("BARSHEET_STATE", str(tmp_path / "state"))
@@ -815,9 +966,14 @@ def test_an_odd_record_of_passes_proves_nothing(tmp_path, monkeypatch, kept):
 
 
 @needs_node
+def test_words_begun_for_claude_do_not_go_to_google_because_the_page_changed():
+    assert js("[goesTo('', 'gemini'), goesTo('opus', 'gemini'), goesTo('gemini', 'gemini'), goesTo(null, 'gemini'), goesTo('gemini', ''), goesTo('', 'opus')]"
+              ) == ["", "opus", "gemini", "gemini", "", "opus"]
+
+
+@needs_node
 def test_send_says_who_answers_now_when_the_page_changed_it():
     assert js("[switched(null, 'gemini', 'Script'), switched('gemini', 'gemini', 'Script'), switched(undefined, '', null)]") == ["", "", ""]
-    first, second = js("[switched('', 'gemini', 'Script', false), switched('', 'gemini', 'Script', true)]")
-    assert "Script's default answers on this page: Gemini, not Claude, account default." in first and "go to Google" in first
-    assert "Press Send again" in second and "Press Send again" not in first
-    assert js("switched('gemini', 'opus', null, false)") == "Claude Opus, not Gemini."
+    words = js("switched('', 'gemini', 'Script')")
+    assert "Script's default answers on this page: Gemini, not Claude, account default." in words and "still goes to Claude" in words
+    assert js("switched('gemini', 'opus', null)") == "Claude Opus, not Gemini."
