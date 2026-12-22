@@ -45,6 +45,7 @@ LOOPBACK = ipaddress.ip_network("127.0.0.0/8")
 CODE_S = 600  # a code is open this long, for one phone
 CODE_TRIES = 5  # wrong tries, from any phone, before it closes
 MAX_BODY = 64 * 1024
+READ_OFF = 4 * MAX_BODY  # of a refused body, read and thrown away: closed on unread bytes, Windows may drop the answer
 MAX_EACH = 12  # connections from one device: a browser opens six
 MAX_STRANGERS = 20  # and from all devices that are not paired: a paired phone's own are always free for it
 GONE_S = 30  # the address, or its gateway, missing this long: the PC left the network
@@ -470,7 +471,7 @@ def make_handler(door: Door, desk_handler: type) -> type:
                     pass
             finally:
                 if self._left > MAX_BODY:
-                    self._left, self.close_connection = 0, True
+                    self._left, self.close_connection = min(self._left, READ_OFF), True
                 self._drain()
 
         def _paired(self) -> str:

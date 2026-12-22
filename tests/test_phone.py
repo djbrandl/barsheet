@@ -429,6 +429,22 @@ def test_a_wrong_host_origin_or_site_is_refused(paired):
     assert p.post("/api/phone/pair", {"code": "1"}, headers={"Content-Type": "text/plain"})[0] == 415
 
 
+def test_a_body_that_is_too_large_is_answered_and_not_cut_off(paired):
+    """The refusal goes out before the body is in: closed at once, Windows resets the connection and the answer is lost."""
+    _, p = paired
+    with socket.create_connection(("127.0.0.1", p.port), timeout=10) as s:
+        s.sendall(f"POST /api/phone/pair HTTP/1.1\r\nHost: 127.0.0.1:{p.port}\r\nOrigin: http://127.0.0.1:{p.port}\r\n"
+                  f"Content-Type: application/json\r\nContent-Length: {phone.MAX_BODY + 1}\r\n\r\n".encode())
+        for part in (phone.MAX_BODY, 1):
+            time.sleep(0.4)
+            s.sendall(b"x" * part)
+        time.sleep(0.4)
+        got = b""
+        while chunk := s.recv(65536):  # to the end: the connection is closed after a refused body
+            got += chunk
+    assert b" 413 " in got.split(b"\r\n")[0] and got.endswith(b"the body is too large\"}")
+
+
 def test_a_phones_key_works_from_the_address_that_paired_and_a_second_one_is_shown(paired):
     desk, p = paired
     thief = Phone(desk, "127.0.0.2")
