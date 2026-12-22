@@ -15,7 +15,7 @@ import { isPictures, assetPages, madeBlock, makeBlock, promptBlock, byHand, hand
 import { routineButton, draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 import { sourceLine } from "../sources.js";
-import { makeMissing, missingWords, ownWords, handOwn, handMore, madeFor, choices, openNewLook } from "../making.js";
+import { makeMissing, makePresses, newLooks, othersFor, missingWords, ownWords, handOwn, handMore, madeFor, choices, openNewLook } from "../making.js";
 
 const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
 const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a" };
@@ -468,6 +468,8 @@ function castCard(c, sheets) {
     facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
     sourceLine(c, L.data.assets.library, L.project),
     missingPress("cast", c),
+    othersFor(L.data.assets.library, `cast:${c.name}`, sheet, { href }),
+    newLooks(L.data.assets.library, `cast:${c.name}`, { href }),
     sheet && sheet.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`),
       pictureThere(sheet) ? moreMenu(`${c.name}'s sheet`, [["New look from this sheet", () => openNewLook(formCtx(), `cast:${c.name}`, `${c.name}'s sheet`, sheet, { href, model: L.data.model })]]) : null) : null);
 }
@@ -487,6 +489,7 @@ function placeCard(l, plates) {
     facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
     sourceLine(l, L.data.assets.library, L.project),
     missingPress("location", l),
+    othersFor(L.data.assets.library, `location:${l.name}`, plate, { href }),
     plate && plate.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `location:${l.name}`, `${l.name}'s plate`)) : null);
 }
 
@@ -755,7 +758,41 @@ function dropBox(kind, take) {
   return drop;
 }
 
+/** A wanted row folded to one line: `line` stands always, `more()` under it once it is open. The one the address names is
+ * open, and so are all when there are few. */
+function foldRow(key, title, line, more) {
+  const L = live;
+  const open = L.open.get(key) ?? (L.few || L.ctx.item === key);
+  const row = h("div", { class: "as-item", dataset: { item: key } });
+  const toggle = h("button", { type: "button", class: "as-fold", attrs: { "aria-expanded": String(open) }, on: { click: () => {
+    L.open.set(key, !open);
+    const next = foldRow(key, title, line, more);
+    if (row.classList.contains("as-marked")) next.classList.add("as-marked");
+    row.replaceWith(next);
+    L.rowSizes.observe(next);
+    next.querySelector(".as-fold").focus();
+  } } }, title);
+  return add(row, h("div", { class: "row wrap as-item-head" }, toggle, line(open)), open ? more() : null);
+}
+
 function wantedRow(e, model) {
+  const L = live;
+  const n = arr(e.candidates).filter((c) => !c.rejected).length;
+  const title = [h("span", { class: "mono" }, e.id), " ", h("span", { class: "card-title" }, (e.parent && e.parent.change) || e.about || "")];
+  const out = h("div", { class: "fm-out" });
+  return foldRow(`library:${e.id}`, title, (open) => [
+    h("span", { class: "as-kind" }, `wanted ${e.kind}${byHand(e) ? ", made by hand" : ""}`),
+    n ? h("span", { class: "small" }, `${n} to choose from`) : null,
+    h("span", { class: "spacer" }),
+    ...(open ? [
+      button("Edit", { small: true, kind: "small ghost", title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
+      activityButton(L.ctx, `library:${e.id}`, `wanted ${e.id}`),
+      discussButton(L.ctx, `library:${e.id}`, `wanted ${e.id}`)]
+      : [e.kind === "image" && !n && !e.by_hand_only && (!e.route || e.route === "krea2") ? makePresses(formCtx(), e, { out, model }) : null, out]),
+  ], () => wantedBody(e, model));
+}
+
+function wantedBody(e, model) {
   const L = live;
   const attach = e.route === "krea2" ? [] : attachList(e, model); // that route sends words only
   const surface = kept(`surface:${e.id}`, h("input", { class: "input", type: "text", placeholder: e.route === "nano-banana-3" ? "Gemini app" : "" }));
@@ -765,32 +802,24 @@ function wantedRow(e, model) {
   const copyBtn = byHand(e) && !e.prompt && e.own_words ? handOwn(formCtx(), e, { out: hand, model }) : byHand(e) ? handButton(formCtx(), e, { refs: attach.length, copy: (b) => copyPrompt(e, b), out: hand })
     : button("Copy prompt", { small: true, disabled: !e.prompt, onClick: (ev) => copyPrompt(e, ev.currentTarget) });
   const drop = dropBox(e.kind, (f) => fillWanted(e, f, surface, uses, out));
-  return h("div", { class: "as-item", dataset: { item: `library:${e.id}` } },
-    h("div", { class: "row wrap as-item-head" },
-      h("span", { class: "mono" }, e.id),
-      h("span", { class: "as-kind" }, `wanted ${e.kind}`),
-      h("span", { class: "card-title" }, e.about || ""),
-      h("span", { class: "spacer" }),
-      button("Edit", { small: true, kind: "small ghost", title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
-      activityButton(L.ctx, `library:${e.id}`, `wanted ${e.id}`),
-      discussButton(L.ctx, `library:${e.id}`, `wanted ${e.id}`)),
+  return [
+    choices(formCtx(), e, { model, discuss: discussFile }),
     facts([
       ["route", e.route ? ROUTE_WORDS[e.route] || e.route : h("span", { class: "faint" }, "not chosen")],
       ["for", [arr(e.cast).join(", "), arr(e.locations).join(", "), arr(e.scenes).join(", ")].filter(Boolean).join("; ")],
       ["tags", arr(e.tags).join(", ")],
     ]),
-    madeFor(e, { href }),
+    madeFor(formCtx(), e, { href, model }),
     e.prompt ? h("pre", { class: "as-prompt" }, e.prompt) : e.own_words ? ownWords(e) : h("p", { class: "small faint" }, `No prompt written yet.${e.write ? "" : " Edit adds one."}`),
     promptBlock(formCtx(), e),
     makeBlock(formCtx(), e, { href, model, looks: L.data.assets.looks }),
-    choices(formCtx(), e, { model, discuss: discussFile }),
     h("div", { class: "row wrap" }, copyBtn, byHand(e) ? handMore(formCtx(), e, { out: hand, model }) : null,
       attach.length
         ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)]))
         : e.route === "nano-banana-3" ? h("span", { class: "small faint" }, "Nothing to attach: it names no cast member or place with a picture.") : null),
     hand,
     h("div", { class: "as-fill" }, field("Made on", surface), field("Generations it took", uses), drop),
-    out);
+    out];
 }
 
 /** The picture a cast member (kind cast) or place has none of: its words, and the drop that fills its sheet or plate. */
@@ -802,14 +831,13 @@ function pictureRow(kind, x, library) {
   const key = `${cast ? "cast" : "location"}:${x.name}`; // the ledger's name of it, as on its card
   const out = h("div", { class: "fm-out" });
   const named = library.filter((e) => e.kind === "image" && arr(e[names]).includes(x.name));
-  return h("div", { class: "as-item", dataset: { item: `wanted:${item}` } },
-    h("div", { class: "row wrap as-item-head" },
+  const make = () => makeMissing(formCtx(), cast ? "cast" : "location", x, { model: live.data.model, out, href });
+  return foldRow(`wanted:${item}`, h("span", { class: "card-title" }, `${x.name}'s ${what}`), (open) => [
       h("span", { class: "as-kind" }, "wanted image"),
-      h("a", { class: "card-title", href: href("assets", item) }, `${x.name}'s ${what}`),
       h("span", { class: "spacer" }),
-      button("Edit", { small: true, kind: "small ghost", title: `Edit ${x.name}`, onClick: () => (cast ? openCastForm : openLocationForm)(formCtx(), x.name) }),
+      ...(open ? [button("Edit", { small: true, kind: "small ghost", title: `Edit ${x.name}`, onClick: () => (cast ? openCastForm : openLocationForm)(formCtx(), x.name) }),
       activityButton(live.ctx, key, x.name),
-      discussButton(live.ctx, key, x.name)),
+      discussButton(live.ctx, key, x.name)] : [x.about ? null : h("span", { class: "small faint" }, "nothing written yet"), make(), out])], () => [
     lost ? h("p", { class: "small amber" }, `Its ${what} ${lost.path} is ${lost.exists ? "a folder, not a picture" : "not there any more"}.`) : null,
     x.about ? h("p", { class: "small" }, x.about) : h("p", { class: "small faint" }, "Nothing written about it yet. Edit adds it."),
     named.length
@@ -818,13 +846,15 @@ function pictureRow(kind, x, library) {
           named.some((e) => !e.wanted) ? h("span", { class: "muted" }, `. Edit can make one its ${what}.`) : null)
       : null,
     missingWords(x),
-    makeMissing(formCtx(), cast ? "cast" : "location", x, { model: live.data.model, out, href }),
+    make(),
+    h("p", { class: "small" }, h("a", { href: href("assets", item) }, `${x.name}'s card`)),
     x.state === "locked"
       ? h("p", { class: "small" }, `${x.name} is locked, so its ${what} cannot be set. `, h("a", { href: href("assets", item) }, "Unlock it first."))
       : dropBox("image", (f) => fillWith(f, (path) => ({ op, name: x.name, file: path }), `${x.name}'s ${what} is set.`, out)),
-    out);
+    out]);
 }
 
+const FEW = 3; // wanted rows that need no folding
 /** The wanted entry that stands for a missing sheet or plate: the two are one thing, and one row. */
 const standsFor = (a, x) => arr(a.library).find((e) => e.wanted && x.make && e.id === x.make.entry) || null;
 const missing = (a) => [...arr(a.cast).filter((c) => !pictureThere(c.sheet)).map((x) => ["cast", x]), ...arr(a.places).filter((l) => !pictureThere(l.plate)).map((x) => ["place", x])];
@@ -833,7 +863,8 @@ const wantedCount = (a) => arr(a.library).filter((e) => e.wanted).length + missi
 function wantedSection(d) {
   const library = arr(d.assets.library);
   const wanted = library.filter((e) => e.wanted);
-  const row = (e) => onDemand(`library:${e.id}`, 260, () => wantedRow(e, d.model));
+  live.few = wantedCount(d.assets) <= FEW;
+  const row = (e) => onDemand(`library:${e.id}`, live.few ? 260 : 58, () => wantedRow(e, d.model));
   const shown = new Set();
   const pictures = missing(d.assets).map(([kind, x]) => {
     const e = standsFor(d.assets, x);
@@ -859,18 +890,19 @@ function libraryRow(e) {
     h("div", { class: "as-lib-body" },
       h("div", { class: "row" },
         h("span", { class: "mono small" }, e.id),
-        h("span", { class: "card-title truncate", title: e.path || "" }, file.name),
+        h("span", { class: "card-title truncate", title: e.path || "" }, (e.parent && e.parent.change) || e.about || file.name),
         h("span", { class: "spacer" }),
         button("Edit", { small: true, kind: "small ghost", title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
         activityButton(L.ctx, `library:${e.id}`, `Library ${e.id}`),
         discussButton(L.ctx, `library:${e.id}`, `Library ${e.id}`)),
-      e.about ? h("div", { class: "small" }, e.about) : h("div", { class: "small faint" }, "nothing written about it yet"),
+      e.about ? (e.parent ? h("div", { class: "small" }, e.about) : null) : h("div", { class: "small faint" }, "nothing written about it yet"),
       facts([["tags", arr(e.tags).join(", ")], ["cast", arr(e.cast).join(", ")], ["places", arr(e.locations).join(", ")], ["scenes", arr(e.scenes).join(", ")],
         ["used by", arr(e.used_by).join(", ")],
         ...(e.made ? [] : [["route", e.route ? ROUTE_WORDS[e.route] || e.route : ""], ["made on", e.surface],
           ["generations", e.uses === null || e.uses === undefined ? "" : String(e.uses)]])]),
       sourceLine(e, L.data.assets.library, L.project),
-      madeFor(e, { href }),
+      madeFor(formCtx(), e, { href, model: L.data.model }),
+      newLooks(L.data.assets.library, `library:${e.id}`, { href }),
       madeBlock(formCtx(), e, { href, model: L.data.model, more: [file.exists ? ["New look from this picture", () => openNewLook(formCtx(), `library:${e.id}`, `library ${e.id}`, file, { href, model: L.data.model })] : null] }),
       choices(formCtx(), e, { model: L.data.model, discuss: discussFile }),
       stateControl({ op: "ref.state", fixed: { id: e.id }, state: e.state, log: e.state_log, label: e.id }),
@@ -1102,7 +1134,7 @@ export default {
       el, project: ctx.project, film: ctx.film || null, ctx, data: null, sig: "", chosen: new Map(), cache: new Map(), resolved: new Map(), showAll: new Set(),
       uploading: false, modals: 0, deferred: false, deferForce: false, refreshing: false, again: false, againForce: false,
       report: [], reportHost: null, seq: 0, marked: null, pictures: null,
-      typed: new Map(), heights: new Map(), drawer: null,
+      typed: new Map(), open: new Map(), few: true, heights: new Map(), drawer: null,
     };
     live = L;
     showNamed(L);

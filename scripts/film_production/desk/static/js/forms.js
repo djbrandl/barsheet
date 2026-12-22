@@ -125,7 +125,7 @@ function inboxOptions(data, test) {
 /** Options for a sheet or plate: the inbox pictures, then the library's own pictures that name `name` (under `key`). */
 function pictureOptions(data, key, name) {
   const named = arr(data.model.library).filter((e) => name && !e.wanted && e.kind === "image" && e.file && e.file.exists && arr(e[key]).includes(name));
-  return [...inboxOptions(data, IMAGE_EXT), ...named.map((e) => [e.path, `library ${e.id}: ${e.file.name}`])];
+  return [...inboxOptions(data, IMAGE_EXT), ...named.map((e) => [e.path, `${((e.parent && e.parent.change) || e.about || e.file.name).slice(0, 80)} (${e.id})`])];
 }
 
 /** A remove button: after the op the dialog shows its lines and what no longer agrees (`shown(res)`). */

@@ -8,6 +8,7 @@ Stdlib only."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -388,6 +389,13 @@ def sent(recipe: dict, prompt: str, seed: int) -> dict:
     out["prompts"]["positive"] = ", ".join([*first, prompt])
     out["sampler"]["seed"] = seed
     return out
+
+
+def mark(look: dict, prompt: str) -> str:
+    """What a card shows of a picture to be made, as one short mark: the words as sent, the look (resolve) and its settings;
+    not the seed, which each making draws. A press sends it back, so words the page never showed are shown first."""
+    said = [look.get("id"), look.get("title"), sent(look["recipe"], prompt.strip(), 0)]
+    return hashlib.sha1(json.dumps(said, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def loras_of(recipe: dict) -> list[dict]:

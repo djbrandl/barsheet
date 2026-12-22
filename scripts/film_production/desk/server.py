@@ -1248,7 +1248,7 @@ REF_FIELDS = (Arg("tags", "tags", "--tags"), _text("about", "--about"), Arg("cas
               _text("prompt", "--prompt", fp.PROMPT_MAX), Arg("fields", "words_by_name", "--fields", limit=20000))
 REF_MADE = (_text("surface", "--surface", 200), Arg("uses", "int", "--uses", hi=100000, clear=True))
 NEW_LOOK = (_text("change", "--change", fp.pictures.CHANGE_MAX, required=True),
-            Arg("route", "choice", "--route", choices=(fp.looks.ROUTE, *fp.HAND_ROUTES)))
+            Arg("route", "choice", "--route", choices=(fp.looks.ROUTE, *fp.HAND_ROUTES)), _text("seen", "--seen", 400))
 STATE_ARGS = (Arg("state", "choice", required=True, choices=fp.ASSET_STATES), _text("evidence", "--evidence"),
               _text("note", "--note"))
 FILM_FIELDS = (_text("about", "--about"), _text("background", "--background", fp.BACKGROUND_MAX),
@@ -3881,7 +3881,7 @@ class App:
         return self.paid.local_start(name, body.get("quote"), body.get("confirm"))
 
     def still_prepare(self, name: str, body: dict) -> dict:
-        return self.paid.still_prepare(name, body.get("id"), body.get("n"), body.get("like"))
+        return self.paid.still_prepare(name, body.get("id"), body.get("mark"), body.get("n"), body.get("like"))
 
     def still_start(self, name: str, body: dict) -> dict:
         return self.paid.still_start(name, body.get("quote"), body.get("confirm"))

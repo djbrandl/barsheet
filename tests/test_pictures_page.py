@@ -247,3 +247,74 @@ def test_a_run_that_made_no_picture_offers_none_to_open(page, state, opens):
       out(text(p.el));
     """, {"state": state})
     assert "It ended." in got and ("Open the picture" in got) is opens
+
+
+def picture(name: str, there=True) -> dict:
+    return {"path": f"refs/{name}.png", "name": f"{name}.png", "kind": "image", "exists": there, "url": f"/x/{name}.png", "size": 9}
+
+
+def chosen(entry: dict, stays=None) -> dict:
+    """The entry with three pictures made to choose from, the second in use."""
+    cs = [{"id": f"c0{i}", "file": picture(f"c0{i}"), "kept": i == 2, "rejected": False, "like": True, "seed": i} for i in (1, 2, 3)]
+    return {**entry, "wanted": False, "path": "refs/c02.png", "file": picture("c02"), "candidates": cs, "stays": stays}
+
+
+def test_more_than_three_wanted_rows_are_one_line_each_until_opened(pdesk, page):  # noqa: F811
+    d = pdesk
+    wanted(d, 5)
+    got = page(PAGE + """
+      await page.mount(el, ctx('pictures'));
+      const drawn = () => { for (const b of el.querySelectorAll('.as-undrawn')) b.draw(); };
+      drawn();
+      const shut = row('r002').querySelectorAll('.as-prompt').length + (/a mill/.test(text(row('r002'))) ? 1 : 0);
+      const press = !!find(row('r002'), 'Make it on this PC');
+      row('r002').querySelector('.as-fold').click();
+      drawn();
+      out({ shut, press, open: /a mill/.test(text(row('r002'))), other: /a mill/.test(text(row('r003'))) });
+    """, answers(d))
+    assert got == {"shut": 0, "press": True, "open": True, "other": False}
+
+
+@pytest.mark.parametrize("stays, presses, said", [(None, 2, "2 others to choose from"), ("j_s01", 0, "A take of j_s01 was made with this picture")])
+def test_the_picture_in_use_stands_first_and_one_a_take_used_has_no_press(pdesk, page, stays, presses, said):  # noqa: F811
+    d = pdesk
+    wanted(d, 1)
+    data = answers(d)
+    data["one"] = chosen(data["assets"]["library"][0], stays)
+    got = page("""
+      const { choices } = await import('./js/making.js');
+      const el = choices({ project: 'beta' }, DATA.one, {});
+      out({ said: text(el), first: el.querySelectorAll('.as-choice')[0].dataset.pick,
+            presses: el.all.filter((x) => x.tagName === 'BUTTON' && text(x) === 'Use this one instead').length });
+    """, data)
+    assert got["first"] == "c02" and got["presses"] == presses and said in got["said"] and "In use" in got["said"]
+
+
+def test_a_cast_card_names_its_other_pictures_and_new_looks(pdesk, page):  # noqa: F811
+    d = pdesk
+    wanted(d, 1)
+    data = answers(d)
+    one = {**chosen(data["assets"]["library"][0]), "fills": "cast:Mara"}
+    data["library"] = [one, {**one, "id": "r002", "fills": None, "candidates": [], "parent": {"of": "cast:Mara", "change": "a red wool coat"}}]
+    got = page("""
+      const { othersFor, newLooks } = await import('./js/making.js');
+      const href = (a, b) => `${a}/${b}`;
+      out({ others: text(othersFor(DATA.library, 'cast:Mara', { path: 'refs/c02.png' }, { href })), looks: text(newLooks(DATA.library, 'cast:Mara', { href })),
+            none: othersFor(DATA.library, 'cast:Zed', { path: 'refs/c02.png' }, { href }) });
+    """, data)
+    assert got == {"others": "2 others to choose from", "looks": "New look: a red wool coat", "none": None}
+
+
+@pytest.mark.parametrize("parent, press, said", [
+    ({}, True, "A new look from Mara's sheet"), ({"in_use": True}, False, "It is Mara's sheet now."),
+    ({"locked": True}, False, "Mara is locked, so the sheet stays as it is.")])
+def test_a_new_look_can_become_the_sheet_unless_it_is_locked(page, parent, press, said):
+    entry = {"id": "r002", "wanted": False, "path": "refs/n.png", "file": picture("n"),
+             "parent": {"of": "cast:Mara", "change": "a red wool coat", "file": picture("m"), **parent}}
+    got = page("""
+      const { madeFor } = await import('./js/making.js');
+      const el = document.createElement('div');
+      for (const x of madeFor({ project: 'beta' }, DATA, { href: (a, b) => `${a}/${b}` })) if (x) el.appendChild(x);
+      out({ said: text(el), press: !!find(el, "Use it as Mara's sheet") });
+    """, entry)
+    assert got["press"] is press and said in got["said"]

@@ -107,6 +107,9 @@
 .as-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .as-item { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); min-width: 0; }
 .as-item-head { gap: 4px 12px; }
+.as-fold { display: flex; align-items: baseline; gap: 8px; min-width: 0; max-width: 60ch; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.as-fold::before { content: "\25B8"; color: var(--muted); flex: none; }
+.as-fold[aria-expanded="true"]::before { content: "\25BE"; }
 .as-kind { font-size: 12px; color: var(--muted); }
 .as-words { margin: 0; padding: 0; font-size: 14px; max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .as-words::before { content: "\201C"; color: var(--faint); }

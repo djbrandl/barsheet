@@ -5431,6 +5431,8 @@ def want_after(L: Ledger, a, src: dict) -> dict:
         if not free_text(a.about or "", "the description", ABOUT_MAX):
             raise refusal("Say what the new picture shows.", "--about T")
     ref_fields(L, a, entry)
+    if entry["route"] == looks.ROUTE and pictures.words_alone(sys.modules[__name__], L.data, entry):
+        entry["route"] = HAND_ROUTES[0]  # a real design: its source pictures go along
     lib.append(entry)
     L.data["library_seq"] = n
     return entry
@@ -5495,6 +5497,7 @@ def cmd_ref(a):
         entry = {"id": rid, "kind": a.kind, "wanted": True, "tags": [], "about": "", "cast": [], "locations": [],
                  "scenes": [], "state": "draft", "date": now()}
         ref_fields(L, a, entry)
+        pictures.check_route(sys.modules[__name__], L.data, entry)
         lib.append(entry)
         L.data["library_seq"] = n
         L.save(f"library {rid} wanted: {a.kind} \"{entry['about']}\"" + (f", route {entry['route']}"
@@ -5583,6 +5586,8 @@ def cmd_ref(a):
         print(f"library {entry['id']} removed (the file stays): {entry.get('path') or 'wanted'}")
         return 0
     changed = ref_fields(L, a, entry)
+    if a.route is not None:
+        pictures.check_route(sys.modules[__name__], L.data, entry)
     if not changed:
         raise refusal(f"Nothing to change: give library {entry['id']} at least one new value.",
                       "fields: --tags, --about, --cast, --location, --scene, --route, --surface, --prompt, "
@@ -7336,6 +7341,7 @@ def build_parser() -> Parser:
                                   "keep, reject, restore: the library entry rNNN")
     s.add_argument("value", nargs="?", help="keep, reject, restore: the picture made to choose from, cNN")
     s.add_argument("--change", help="new: what is different in the new picture")
+    s.add_argument("--seen", help="new: the picture it starts from, as it was shown; refused when it is another one now")
     s.add_argument("--route", help="want, make, new: how it is made: " + " | ".join(LIB_ROUTES))
 
     s = sub("learn", cmd_learn)

@@ -122,10 +122,9 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
 }
 # The local still (still_run.py: one wanted picture on ComfyUI): the render slot, as the local H3 render.
 STILL_IN_PANEL = "a picture cannot be made from the Claude panel: the director starts it on the desk"
-MANY_PRESS_S = 300  # pictures made one after another on one press: the most they may take together
-ONE_PRESS_S = 60  # a picture whose like never took longer, with nothing to warn of, starts on the press that asks for it
+MANY_PRESS_S = 300  # what one press starts at once took no longer than this, all its pictures together
 STILL_END = {  # still_run.py's exit meanings, one sentence each
-    "done": "The picture is made and in the library, as a draft.",
+    "done": "The picture is made and in the library.",
     "refused": "The picture was refused; nothing was started.",
     "failed": "ComfyUI made no picture; nothing changed.",
     "stopped": "The picture was stopped; nothing changed.",
@@ -753,7 +752,7 @@ class RunManager:
             voice = self._snapshot(self._tool_runs["voice"].get(pdir.name))
             still = self._snapshot(self._tool_runs["still"].get(pdir.name))
             going = self._tool_runs["still"].get(pdir.name)
-        if still and still["state"] == "running" and going["_m"].get("n"):
+        if still and going["_m"].get("n"):
             still.update(n=going["_m"]["n"], made=self._made(going["_log"]))
         fetch = {"fetch_time": self.time_said("fetch", FETCHED)} if unfinished else {}
         return {"runner": self.runner, "run": run, "busy": busy, "unfinished": unfinished, **fetch,
@@ -873,9 +872,9 @@ class RunManager:
             log.exception("local start %s failed", project)
             raise RunError(500, START_FAILED)
 
-    def still_prepare(self, project: str, entry, n=None, like=None) -> dict:
+    def still_prepare(self, project: str, entry, mark=None, n=None, like=None) -> dict:
         try:
-            return self._still_prepare(project, entry, n, like)
+            return self._still_prepare(project, entry, mark, n, like)
         except RunError:
             raise
         except Exception:
@@ -1900,8 +1899,7 @@ class RunManager:
                     log.exception("the take values of %s %s take %s could not be kept", pdir.name, jid, n)
         if not arrived and code in (0, None):
             notes.append(NO_TAKE)
-        self._settle(run, code, take if arrived else None, notes, logged, log_refused)
-        remove_marker(marker_path(pdir))  # last: until here every desk sees the run as going
+        self._settle(run, code, take if arrived else None, notes, logged, log_refused, free=marker_path(pdir))
 
     def _log_take(self, pdir: Path, jid: str, take: dict, v: dict, notes: list) -> tuple[bool, str | None]:
         """One take-log entry from the director's values `v` (a marker or a kept record) at the ledger's price."""
@@ -1925,7 +1923,7 @@ class RunManager:
         notes.append("desk: the take log entry was refused: " + refused_line)
         return False, refused_line
 
-    def _settle(self, run: dict, code, take, notes, logged=False, log_refused=None) -> None:
+    def _settle(self, run: dict, code, take, notes, logged=False, log_refused=None, free: Path | None = None) -> None:
         m, pdir = run["_m"], run["_pdir"]
         jdir = pdir / "jobs" / m["job"]
         arrived = take is not None and (jdir / f"take_{m['file_n']}.mp4").is_file()
@@ -1939,17 +1937,21 @@ class RunManager:
             except Exception:
                 log.exception("unfinished requests of %s", pdir.name)
         self._add(run, None, notes)
+        self._end(run, {"exit": code, "ended": run["ended"] or utc(),
+                        "state": "done" if arrived and code in (0, None) else "failed",
+                        "take": take.get("n") if arrived else None, "usd": finite_num(take.get("usd")) if arrived else None,
+                        "logged": logged, "log_refused": log_refused, "resume_id": resume_id}, free)
+
+    def _end(self, run: dict, ended: dict, free: Path | None, took: list[float] | None = None) -> None:
+        """A run is over: its time is kept, the queue is told and its place (the marker `free`) goes, and only then does it
+        read as ended. Until the marker goes every desk sees the run as going; a press on an ended run finds the place free."""
+        over = {**run, **ended}
+        self._keep_time(over) if took is None else self._keep_each(over, took)
+        self._tell(self.on_end, over)
+        if free:
+            remove_marker(free)
         with self._guard:
-            run["exit"] = code
-            run["ended"] = run["ended"] or utc()
-            run["state"] = "done" if arrived and code in (0, None) else "failed"
-            run["take"] = take.get("n") if arrived else None
-            run["usd"] = finite_num(take.get("usd")) if arrived else None
-            run["logged"] = logged
-            run["log_refused"] = log_refused
-            run["resume_id"] = resume_id
-        self._keep_time(run)
-        self._tell(self.on_end, run)
+            run.update(ended)
 
     def _take_by_request(self, pdir: Path, jid: str, pid: str | None) -> dict | None:
         if not pid:
@@ -2124,7 +2126,8 @@ class RunManager:
                 run = self._launch_tool(pdir, m, "h3_run.py", [str(q["dir"]), *self._local_args(), "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
-    def _still_prepare(self, project: str, entry, many=None, like=None) -> dict:
+    def _still_prepare(self, project: str, entry, mark, many=None, like=None) -> dict:
+        """mark: what the page showed (pictures.mark). One press is enough only for that; anything else is shown first."""
         pdir = self._gate_tool(project, STILL_IN_PANEL)
         if not isinstance(entry, str) or not re.fullmatch(r"r\d{1,9}", entry):
             raise RunError(409, "that is not a library entry")
@@ -2162,8 +2165,9 @@ class RunManager:
             self._still_quotes[pdir.name] = q
         return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": entry, **facts,
                 "comfy": next((x[len("comfyui: "):] for x in clean if x.startswith("comfyui: ")), None),
-                **writes_fields(pdir, text, "picture"), "problems": warns,
-                "one_press": not warns and took is not None and took <= ONE_PRESS_S and took * facts["n"] <= MANY_PRESS_S,
+                **writes_fields(pdir, text, "picture"), "problems": warns, "changed": mark is not None and mark != facts["mark"],
+                # no time on record is no reason to stop: the run can be stopped, and what is made is kept
+                "one_press": mark == facts["mark"] and not warns and (took or 0) * facts["n"] <= MANY_PRESS_S,
                 "time": self.time_said("still", size, self.still_kind()) + (
                     f"; {facts['n']} of them at most {run_times.words(took * facts['n'])}" if took and facts["n"] > 1 else "")}
 
@@ -2586,9 +2590,7 @@ class RunManager:
                 if now and now.get("_unreadable"):
                     log.error("the %s marker of %s cannot be read; finishing later", run["kind"], run["project"])
                     return
-                self._settle_tool(run, code)
-                if usable(now) and now["run_id"] == run["id"]:
-                    remove_marker(path)
+                self._settle_tool(run, code, path if usable(now) and now["run_id"] == run["id"] else None)
             finally:
                 lock.release()
         except Exception:
@@ -2601,7 +2603,7 @@ class RunManager:
             with self._guard:
                 self._watching.discard(run["id"])
 
-    def _settle_tool(self, run: dict, code: int | None) -> None:
+    def _settle_tool(self, run: dict, code: int | None, free: Path | None) -> None:
         k = KINDS[run["kind"]]
         try:
             text = run["_log"].read_bytes().decode("utf-8", "replace")
@@ -2617,21 +2619,16 @@ class RunManager:
             log.error("%s: the %s tool refused the desk's arguments (%s): %s", run["project"], run["kind"], run["log"],
                       text.strip()[-2000:])
             state, said, report = "error", None, None
-        with self._guard:
-            run["state"], run["exit"], run["ended"] = state, code, utc()
-            run["outcome"] = TOOL_FAULT if fault else k["end"][state]
-            run["said"] = said.removeprefix("error: ") if said else None
-            run["report"] = report if run["kind"] == "review" else None
-            ended = next((x[len("end: "):] for x in reversed(clean) if x.startswith("end: ")), None)
-            if run["kind"] == "still" and ended and not fault:
-                run["outcome"] = f"{ended[0].upper()}{ended[1:]}."
-            took = [float(t[1]) for x in clean if (t := re.fullmatch(r"took: (\d{1,6}(?:\.\d+)?) s", x))]
+        ended = {"state": state, "exit": code, "ended": utc(), "outcome": TOOL_FAULT if fault else k["end"][state],
+                 "said": said.removeprefix("error: ") if said else None,
+                 "report": report if run["kind"] == "review" else None}
+        end = next((x[len("end: "):] for x in reversed(clean) if x.startswith("end: ")), None)
+        if run["kind"] == "still" and end and not fault:
+            ended["outcome"] = f"{end[0].upper()}{end[1:]}."
+        took = None
         if run["kind"] == "still" and run["_m"].get("n"):
-            self._keep_each(run, took)
-            self._tell(self.on_end, run)
-            return
-        self._keep_time(run)
-        self._tell(self.on_end, run)
+            took = [float(t[1]) for x in clean if (t := re.fullmatch(r"took: (\d{1,6}(?:\.\d+)?) s", x))]
+        self._end(run, ended, free, took)
 
     # ------------------------------------------------------------------ snapshots
     @staticmethod

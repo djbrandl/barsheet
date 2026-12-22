@@ -157,6 +157,32 @@ def test_a_real_design_goes_by_hand(env):
     assert entry(env.p)["route"] == "nano-banana-3"
 
 
+def test_a_real_design_is_never_made_from_words_alone(env, capsys):
+    """On no path: the card's press, the route of an entry, one asked for after it, one that was there before the mark."""
+    assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
+    assert env.run("r001", "--n", "1", "--go")[0] == 0
+    assert fp_run(env.p, "cast", "set", "Ada", "--real", "A Known Game") == 0  # marked after its picture was asked for
+    for more in ((), ("--n", "4"), ("--n", "4", "--like", "c01")):
+        code, out = env.run("r001", *more, "--go")
+        assert code == 3 and "It has no source picture yet" in out, out
+    a = server.App(env.projects).assets("alpha")
+    assert "words only" in a["library"][0]["by_hand_only"] and a["cast"][0]["make"]["by_hand"] and a["cast"][0]["make"]["move"]
+    assert fp_run(env.p, "picture", "make", "r001", "--route", "nano-banana-3") == 0
+    for argv in (("picture", "make", "r001", "--route", "krea2"), ("ref", "set", "r001", "--route", "krea2"),
+                 ("ref", "want", "--kind", "image", "--about", "Ada's sheet", "--cast", "Ada", "--route", "krea2")):
+        assert "words only" in no(capsys, env.p, *argv)
+    # with a source picture its sheet still goes by hand; a scene it stands in may be made here
+    png(env.p / "refs" / "real.png")
+    assert fp_run(env.p, "ref", "add", "refs/real.png", "--about", "the real Ada") == 0
+    assert fp_run(env.p, "cast", "set", "Ada", "--real-refs", "r002") == 0
+    assert "with its source pictures" in no(capsys, env.p, "picture", "make", "r001", "--route", "krea2")
+    assert fp_run(env.p, "ref", "want", "--kind", "image", "--about", "a street", "--cast", "Ada", "--route", "krea2") == 0
+    # one asked for after a picture of a real design goes by hand too
+    assert fp_run(env.p, "ref", "set", "r002", "--real", "A Known Game") == 0
+    assert fp_run(env.p, "ref", "another", "r002") == 0
+    assert entry(env.p, "r004")["route"] != "krea2"
+
+
 def test_a_wanted_picture_gets_its_route_and_its_words_on_the_press(env, capsys):
     assert fp_run(env.p, "ref", "want", "--kind", "image", "--about", "Ada in the hall", "--cast", "Ada", "--location", "Hall") == 0
     assert fp_run(env.p, "picture", "make", "r001") == 0
@@ -183,9 +209,9 @@ def test_the_page_says_what_the_press_would_do(env):
 QUOTE = """
   document.body.appendChild(Object.assign(document.createElement('div'), { id: 'overlays' }));
   const sent = [];
-  let prompt = 'a mill';
-  serve([['/still/prepare', (body) => { sent.push(body); return { quote: 'q', entry: body.id, prompt, look: row0().look_now, settings: row0().look_now.settings,
-      check: [], problems: [], one_press: true, n: body.n || 1, choose: !!body.n }; }],
+  let changed = false;
+  serve([['/still/prepare', (body) => { sent.push(body); return { quote: 'q', entry: body.id, prompt: changed ? 'a barn' : 'a mill', mark: body.mark, changed, look: row0().look_now, settings: row0().look_now.settings,
+      check: [], problems: [], one_press: !changed, n: body.n || 1, choose: !!body.n }; }],
     ['/still/start', (body) => { sent.push(body); return { run: { key: 'library:r001', state: 'running', n: 4, made: 1 } }; }],
     ['/run', { still: { run: null, busy: null } }], ['/assets', () => DATA.assets], ['/refs', () => DATA.refs], ['/model', () => DATA.model]]);
   const row0 = () => DATA.assets.library[0];
@@ -202,14 +228,15 @@ def test_a_press_starts_only_what_the_card_showed(pdesk, page):  # noqa: F811
     got = page(PAGE + QUOTE + """
       await press('Make 4 to choose from');
       const first = sent.splice(0);
-      prompt = 'a barn'; // written meanwhile, and this page has not read it yet
+      changed = true; // written meanwhile, and this page has not read it yet
       await press('Make 4 to choose from');
       const modal = document.querySelectorAll('.modal').pop();
       out({ first, then: sent, says: text(modal) });
     """, data)
-    assert got["first"] == [{"id": "r001", "n": 4}, {"quote": "q", "confirm": "r001"}]
-    assert got["then"] == [{"id": "r001", "n": 4}]  # asked, not started
-    assert "changed since the page showed it" in got["says"] and "a barn" in got["says"]
+    mark = data["assets"]["library"][0]["mark"]
+    assert len(mark) == 16 and got["first"] == [{"id": "r001", "mark": mark, "n": 4}, {"quote": "q", "confirm": "r001"}]
+    assert got["then"] == [{"id": "r001", "mark": mark, "n": 4}]  # asked, not started
+    assert "changed since the page was read" in got["says"] and "a barn" in got["says"]
 
 
 @NODE
@@ -245,7 +272,7 @@ def test_four_are_made_to_choose_from_and_none_fills_the_entry(four):
     assert [c["made_with"]["recipe"]["sampler"]["seed"] for c in e["candidates"]] == [10, 11, 12, 13]
     assert all((four.p / c["path"]).is_file() and c["path"].startswith("refs/candidates/") for c in e["candidates"])
     assert not ledger(four.p)["bible"]["cast"]["Ada"].get("sheet") and len(ledger(four.p)["library"]) == 1
-    assert "end: 4 of 4 pictures to choose from are made for library r001" in four.out and four.out.count("took: ") == 4
+    assert "end: 4 pictures to choose from are made for Ada's sheet" in four.out and four.out.count("took: ") == 4
     app = server.App(four.projects)
     assert app.refs("alpha")["loose"] == []  # kept with the entry, not in the way elsewhere
     assert len(app.assets("alpha")["library"][0]["candidates"]) == 4
@@ -356,31 +383,105 @@ def test_hand_edited_records_read_without_a_crash(env, odd):
 def test_the_desk_makes_several_and_says_how_many(desk):
     assert fp_run(desk.p, "picture", "want", "cast:Ada") == 0
     for bad in (0, 13, "4", True):
-        refused(400, desk.mgr.still_prepare, "alpha", "r001", bad)
-    refused(400, desk.mgr.still_prepare, "alpha", "r001", 2, "../c01")
-    q = desk.mgr.still_prepare("alpha", "r001", 3)
-    assert (q["n"], q["choose"], q["one_press"]) == (3, True, False)
+        refused(400, desk.mgr.still_prepare, "alpha", "r001", None, bad)
+    refused(400, desk.mgr.still_prepare, "alpha", "r001", None, 2, "../c01")
+    q = desk.mgr.still_prepare("alpha", "r001", None, 3)
+    assert (q["n"], q["choose"], q["one_press"]) == (3, True, False)  # not what a card showed: shown first
     desk.comfy.seconds = 1
     desk.mgr.still_start("alpha", q["quote"], "r001")
     until(lambda: (desk.mgr.status("alpha")["still"]["run"] or {}).get("made") in (1, 2), timeout=30)
     assert desk.mgr.status("alpha")["still"]["run"]["n"] == 3
     r = tool_done(desk.mgr, "alpha", "still")
-    assert r["state"] == "done" and r["outcome"] == "3 of 3 pictures to choose from are made for library r001."
-    until(lambda: not desk.mgr.busy(), timeout=30)
-    q = desk.mgr.still_prepare("alpha", "r001", 3)  # three times are kept, so the next press is enough
+    assert r["state"] == "done" and r["outcome"] == "3 pictures to choose from are made for Ada's sheet." and (r["n"], r["made"]) == (3, 3)
+    q = desk.mgr.still_prepare("alpha", "r001", q["mark"], 3)  # at once: a run that has ended has left its place; three times are kept, so the next press is enough
     assert q["one_press"] and "3 past runs like this" in q["time"] and "3 of them at most" in q["time"]
 
 
 def test_the_desk_stops_between_two_and_keeps_the_first(desk):
     assert fp_run(desk.p, "picture", "want", "cast:Ada") == 0
     desk.comfy.seconds = 1.5
-    q = desk.mgr.still_prepare("alpha", "r001", 4)
+    q = desk.mgr.still_prepare("alpha", "r001", None, 4)
     desk.mgr.still_start("alpha", q["quote"], "r001")
     until(lambda: (desk.mgr.status("alpha")["still"]["run"] or {}).get("made"), timeout=30)
     desk.mgr.still_stop("alpha", "r001")
     r = tool_done(desk.mgr, "alpha", "still")
     n = len(entry(desk.p)["candidates"])
     assert r["state"] == "stopped" and 1 <= n < 4 and r["outcome"].startswith(f"{n} of 4 pictures")
+
+
+def shown(d, kind="library", at=0) -> dict:
+    """What the page gets for a library entry, or for the making of a cast member's sheet."""
+    a = server.App(d.projects).assets("alpha")
+    return a["library"][at] if kind == "library" else a["cast"][at]["make"]
+
+
+def test_every_press_starts_only_what_the_card_showed(desk):
+    """The mark the page gets is the one the check works out, for each kind of press; any change of it starts nothing."""
+    ask = lambda rid, mark, **kw: desk.mgr.still_prepare("alpha", rid, mark, **kw)  # noqa: E731
+    card = shown(desk, "cast")["mark"]  # no entry yet: what the press would write
+    assert fp_run(desk.p, "picture", "want", "cast:Ada") == 0
+    assert shown(desk, "cast")["mark"] == shown(desk)["mark"] == card
+    q = ask("r001", card)
+    assert q["one_press"] and not q["changed"]  # none was ever timed: no reason to stop
+    assert ask("r001", card, n=4)["one_press"] and not ask("r001", None)["one_press"]
+    desk.mgr.still_start("alpha", ask("r001", card, n=2)["quote"], "r001")
+    assert tool_done(desk.mgr, "alpha", "still")["state"] == "done"
+    c = shown(desk)["candidates"][0]
+    q = ask("r001", c["mark"], n=4, like="c01")
+    assert q["one_press"] and c["mark"] != card and ask("r001", card, n=4, like="c01")["changed"]
+    assert fp_run(desk.p, "ref", "set", "r001", "--prompt", "a barn") == 0
+    q = ask("r001", card)
+    assert q["changed"] and not q["one_press"] and "a barn" in q["prompt"] and shown(desk)["mark"] == q["mark"]
+    # by hand until now, and without words or a route: the press puts it on this PC's route with its own words
+    assert fp_run(desk.p, "ref", "want", "--kind", "image", "--about", "a mill", "--route", "by-hand", "--prompt", "a mill at dusk") == 0
+    assert fp_run(desk.p, "ref", "want", "--kind", "image", "--about", "a low mill") == 0
+    for rid, at in (("r002", 1), ("r003", 2)):
+        mark = shown(desk, at=at)["mark"]
+        assert fp_run(desk.p, "picture", "make", rid, "--route", "krea2") == 0
+        assert ask(rid, mark)["one_press"]
+
+
+def test_a_film_look_that_changed_starts_nothing(desk):
+    assert fp_run(desk.p, "picture", "want", "cast:Ada") == 0
+    was = shown(desk)["mark"]
+    assert fp_run(desk.p, "look", "add", "--title", "Wide", "--size", "1536x640") == 0
+    assert fp_run(desk.p, "look", "use", "LK001") == 0
+    assert desk.mgr.still_prepare("alpha", "r001", was)["changed"]
+    now = shown(desk)["mark"]
+    assert fp_run(desk.p, "look", "set", "LK001", "--steps", "12") == 0  # the look itself changed
+    assert desk.mgr.still_prepare("alpha", "r001", now)["changed"]
+
+
+def test_only_a_time_on_record_over_five_minutes_shows_first(desk):
+    assert fp_run(desk.p, "picture", "want", "cast:Ada") == 0
+    q = desk.mgr.still_prepare("alpha", "r001")
+    desk.mgr.still_start("alpha", q["quote"], "r001")
+    r = tool_done(desk.mgr, "alpha", "still")
+    assert r["outcome"] == "Ada's sheet is made."
+    assert fp_run(desk.p, "ref", "another", "r001") == 0
+    mark, times = shown(desk)["mark"], desk.p / "takes/runs/times.jsonl"
+    (row,) = [json.loads(x) for x in times.read_text(encoding="utf-8").splitlines()]
+    for s, one, four_ in ((75, True, True), (76, True, False), (301, False, False)):
+        times.write_text(json.dumps({**row, "seconds": s}) + "\n", encoding="utf-8")
+        assert desk.mgr.still_prepare("alpha", "r002", mark)["one_press"] is one
+        assert desk.mgr.still_prepare("alpha", "r002", mark, n=4)["one_press"] is four_
+
+
+def test_a_run_reads_as_ended_only_when_its_place_is_free(desk, monkeypatch):
+    """The place is asked for at the very moment the run stops reading as going."""
+    assert fp_run(desk.p, "picture", "want", "cast:Ada") == 0
+    seen, real = [], runs.remove_marker
+
+    def watched(path):
+        seen.append(desk.mgr._tool_runs["still"]["alpha"]["state"])
+        return real(path)
+    monkeypatch.setattr(runs, "remove_marker", watched)
+    ended = []
+    desk.mgr.on_end = lambda run: ended.append((run["state"], len(desk.mgr.times())))
+    q = desk.mgr.still_prepare("alpha", "r001")
+    desk.mgr.still_start("alpha", q["quote"], "r001")
+    assert tool_done(desk.mgr, "alpha", "still")["state"] == "done"
+    assert seen == ["running"] and ended == [("done", 1)] and not desk.mgr.busy()
 
 
 # --------------------------------------------------------------------------- a new look from a picture that is there
@@ -420,6 +521,8 @@ def test_what_a_new_look_needs(sheet, capsys):
     assert fp_run(sheet.p, "cast", "add", "Bo") == 0
     assert "There is no picture of Bo" in no(capsys, sheet.p, "picture", "new", "cast:Bo", "--change", "x")
     assert "made on this PC, or by hand" in no(capsys, sheet.p, "picture", "new", "cast:Ada", "--change", "x", "--route", "blender")
+    png(sheet.p / "refs" / "ada2.png")
+    assert "has another picture now" in no(capsys, sheet.p, "picture", "new", "cast:Ada", "--change", "x", "--seen", "refs/ada2.png")
     assert ledger(sheet.p)["library"] == []
 
 

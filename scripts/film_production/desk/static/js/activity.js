@@ -18,6 +18,27 @@ function fieldList(fields) {
       h("span", { class: "rev-cl-after" }, val(f.after))))));
 }
 
+/** The news of a save with its Undo, one press: `n` is the change's number, from the answer to the save. A refusal says why. */
+export function toastUndo(ctx, words, n) {
+  if (!n) return void toast(words, "ok");
+  const undo = button("Undo", { small: true, onClick: async () => {
+    undo.disabled = true;
+    try {
+      const p = await api.revertPreview(ctx.project, n);
+      if (p.refused) return void toast(p.refused[0], "error");
+      await api.set(ctx.project, { op: "change.revert", n: p.n, seen: p.seen });
+      toast("Put back", "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      const el = undo.closest(".toast");
+      if (el) el.remove();
+    }
+    if (ctx.refreshAll) ctx.refreshAll().catch(() => {});
+  } });
+  toast([words, " ", undo], "ok", 15000);
+}
+
 /** The Activity button of one item (its thread key); it stands beside the item's Discuss. */
 export function activityButton(ctx, key, label, { kind = "small ghost" } = {}) {
   return button("Activity", { kind, title: `Who changed ${label}, and when`, onClick: () => openActivity(ctx, key, label) });

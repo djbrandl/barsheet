@@ -10,7 +10,7 @@ import { runOp } from "../form.js";
 import { lookWords, checkRows } from "../runs.js";
 import { draftButton, askDraft } from "../routines.js";
 import { openLookForm, lookMenu } from "../looks.js";
-import { makePresses } from "../making.js";
+import { makePresses, handOnly } from "../making.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const PAGE = /^(pictures|section:(wanted|looks|library)|(wanted|look):.+)$/;
@@ -133,6 +133,7 @@ export function makeBlock(ctx, e, { href, looks, model }) {
   if (e.route && e.route !== "krea2") return null;
   const host = h("div", { class: "as-made" });
   const out = h("div", { class: "fm-out" });
+  if (e.by_hand_only) return add(host, handOnly(ctx, e, { out, model }), out);
   if (look) {
     add(host, h("dl", { class: "kv small" },
       h("dt", {}, "look"), h("dd", {}, look.source === "like" ? [lookWords(look), " (", h("a", { href: href("assets", `library:${look.of}`) }, "open it"), ")"] : [lookWords(look), h("span", { class: "faint" }, look.source === "guide" ? ", no look is chosen" : "")]),

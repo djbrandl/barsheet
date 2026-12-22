@@ -55,7 +55,6 @@ POLL_S = 1.0
 CLOSED_S = 10  # nothing has taken a connection for this long: ComfyUI is closed (a busy one takes it and answers late)
 LOST_POLLS = 3  # it answers and has the job neither in its queue nor in its history
 STOP_WAIT_S = 60  # how long a stopped job may take to leave: it ends at its next step
-REPAINT = 0.6  # the share of a picture that one like it repaints
 CANVAS_TRIES = 3  # looks at what ComfyUI holds before a run goes on to its next picture
 
 
@@ -76,6 +75,9 @@ def blockers(L, entry: dict, recipe: dict) -> list[str]:
         out.append(f"Library {rid} is not on the Krea 2 route. Set its route first.")
     if not (entry.get("prompt") or "").strip():
         out.append(f"Library {rid} has no prompt yet. Write one first.")
+    alone = pictures.words_alone(fp, L.data, entry)
+    if alone:
+        out.append(alone)
     unread = pictures.blocked(fp, L, entry)
     out += unread or looks.problems(recipe)
     if not (fp.COMFY_HOME / "models").is_dir():
@@ -258,26 +260,12 @@ def not_free(url: str, st: dict) -> str | None:
     return None
 
 
-def base_of(L, entry: dict, like: str | None) -> tuple[dict, str, dict | None, dict | None]:
-    """(the look, the prompt, edit, start) of an entry's picture; like: one of its candidates to start from, whose own words,
-    look and settings it takes."""
-    look, prompt = pictures.look_for(fp, L, entry), fp.krea_prompt.words_of(entry).strip()
-    edit = {"of": pictures.parent(entry).get("of"), "path": pictures.parent(entry)["path"]} if pictures.edits(fp, entry) else None
-    if not like:
-        return look, prompt, edit, None
-    c = pictures.of_id(entry, like)
-    if c is None:
-        raise fp.refusal(f"Library {entry['id']} has no picture {like}.")
-    made = looks.made_with(c)
-    if not made:
-        raise fp.refusal(f"How {like} was made is not on record, so none like it can be made.")
-    recipe, was = looks.look_of(made["recipe"]), looks.as_dict(made.get("start"))
-    steps = was.get("steps") or looks.as_dict(recipe.get("sampler")).get("steps") or 1
-    start = {"of": like, "path": c["path"], "denoise": REPAINT, "steps": steps}
-    recipe["sampler"] = {**recipe["sampler"], "steps": min(100, round(steps / REPAINT)), "denoise": REPAINT}
-    edit = looks.as_dict(made.get("edit")) or None
-    return {**{k: looks.as_dict(made.get("look")).get(k) for k in ("id", "title", "source", "of")}, "recipe": recipe}, \
-        str(made.get("prompt") or prompt), edit, start
+def named(entry: dict) -> str:
+    """An entry in the director's words: "Ada's sheet", else what it shows."""
+    what, about = pictures.fills(entry), one_line(entry.get("about"))
+    if what:
+        return f"{what[1]}'s {pictures.BOOKS[what[0]][1]}"
+    return (f'"{about if len(about) <= 80 else about[:77].rstrip() + "..."}"') if about else f"library {entry['id']}"
 
 
 def gone_picture(L, x: dict | None) -> list[str]:
@@ -315,7 +303,7 @@ def run(argv=None) -> int:
         return EXIT_REFUSED
     entry = fp.find_ref(L.data, a.entry)
     rid = entry["id"]
-    look, prompt, edit, start = base_of(L, entry, a.like)
+    look, prompt, edit, start = pictures.plan(fp, L, entry, a.like)
     recipe = looks.sent(look["recipe"], prompt, seed)
     if start:
         recipe["sampler"]["denoise"] = start["denoise"]
@@ -328,7 +316,8 @@ def run(argv=None) -> int:
                                   "prompt": recipe["prompts"]["positive"], "negative": recipe["prompts"]["negative"],
                                   "look": {k: look[k] for k in ("id", "title", "source", "of")},
                                   "settings": looks.facts(recipe), "check": [] if edit else fp.krea_check(L.data, entry),
-                                  "n": n, "choose": choose, "edit": edit, "start": start}))
+                                  "mark": pictures.mark(fp, (look, prompt, edit, start)), "n": n, "choose": choose, "edit": edit,
+                                  "start": start}))
     print(state_line(a.comfy, st))
     print(f"writes: {n} picture{'s' if n > 1 else ''} to choose from in {fp.posix(L.dir / pictures.FOLDER)}, kept with library "
           f"{rid}; ComfyUI keeps its own copies in its output folder" if choose else
@@ -355,7 +344,13 @@ def run(argv=None) -> int:
         if state:
             print(f"{state}: {why}.")
             return {"refused": EXIT_REFUSED, "stopped": EXIT_STOPPED}.get(state, EXIT_FAILED)
-        return EXIT_OK if "registered (draft)" in line else EXIT_UNREGISTERED
+        if "registered (draft)" not in line:
+            return EXIT_UNREGISTERED
+        _, _, more = line.partition("; ")
+        what, name = pictures.fills(entry), named(entry)
+        print("end: " + (f"{name[0].upper()}{name[1:]} is made" if not more or more == f"it is {name}" else
+                         f"The picture is made; {more}" if what else f"{name} is made; {more}"))
+        return EXIT_OK
     made, sent, state, why, lost = 0, [], None, None, False
     try:
         for i in range(n):
@@ -376,8 +371,8 @@ def run(argv=None) -> int:
     finally:
         if a.stop_file:
             a.stop_file.unlink(missing_ok=True)
-    of = f"{made} of {n} pictures" if n > 1 else f"{made or 'no'} picture"
-    print(f"end: {of} to choose from {'are' if n > 1 else 'is'} made for library {rid}" + (f"; {why}" if why else ""))
+    of = f"{made} pictures" if made == n > 1 else f"{made} of {n} pictures" if n > 1 else f"{made or 'no'} picture"
+    print(f"end: {of} to choose from {'are' if n > 1 else 'is'} made for {named(entry)}" + (f"; {why}" if why else ""))
     if state:
         print(f"{state}: {why}.")
     if state == "stopped":
