@@ -12,7 +12,8 @@ runbook).
 3. Lint: `python scripts/film_production/prompt_lint.py projects/<p>/jobs/<jid>/prompt.txt --images N --videos N --audios N --duration S`
    `--sheet <handoff_vNNN.md> --shots sh050,sh060,...` adds the conceit check (each tagged shot's move stated in Action).
    The runners run it on their own when `job.json` carries `"handoff": "blockout/<sid>/handoff_vNNN.md"` (relative to
-   the project folder) and `jobs.json` sits in the job folder; put the `handoff` key in every new job.json.
+   the project folder) and `jobs.json` sits in the job folder or beside the clip; put the `handoff` key in every new job.json. A sheet with a
+   Conceit table that cannot be matched to the clip's shots fails the lint: it is never read as nothing to check.
    Fix genuine prompt defects; if a lint check false-fires on legitimate wording (e.g., a valid colour/material
    descriptor), pass `--lint-override "<reason>"` with the director's approval rather than distorting the prompt. Lint
    names the line of each failure, and lists the director's prompt laws it breaks as notices (they refuse nothing). It

@@ -17,6 +17,7 @@ import { stepHref } from "../nav.js";
 import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey, ruleThere } from "../keys.js";
 import { openFilmSettings, backgroundSec, spentWords } from "./world.js";
+import { variantOf } from "../forks.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, head, project, fid, ctx, film, lay, busy, learn, sel, seq, strip, readSeq}
@@ -351,6 +352,7 @@ function filmFactsSec(L) {
   return sec("This film", null, [button("Film settings", { small: true, onClick: () => openFilmSettings(L.ctx, L.fid) }), activityButton(L.ctx, `film:${L.fid}`, "this film")],
     h("dl", { class: "fl-facts" },
       row("Title", f.title), row("About", f.about), row("Film id", f.id),
+      f.forked_from ? [h("dt", {}, "Made as"), h("dd", {}, variantOf(L.project, f))] : null,
       row("Target length", f.target_length_s ? `${f.target_length_s} s` : null),
       row("Planned", L.lay && L.lay.planned !== null ? `${L.lay.planned} s` : "no length yet"),
       row("Budget", f.budget_usd ? fmt.money(f.budget_usd) : null),

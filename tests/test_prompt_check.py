@@ -1,5 +1,6 @@
 """The prompt check: the director's prompt laws (prompt_lint.laws), the line every failure of the Seedance lint names,
 and the check a job shows (targets.prompt_check, fp package, GET job). No network, no GPU."""
+import json
 import re
 import sys
 from pathlib import Path
@@ -63,6 +64,85 @@ def test_each_law_names_its_line(old, new, law, line, says):
     got = broken(change(old, new))
     assert law in got, got
     assert any(n == line and says in s for n, s in got[law]), got[law]
+
+
+CAMERA = "The camera pushes in with small amplitude at slow speed toward her hands as"
+
+
+@pytest.mark.parametrize("asked, found", [
+    ("Slow push-in on her hands, then a whip pan left, then an orbit around her as", ["whip pan", "orbit"]),
+    ("Slow push-in on her hands. Tracking shot along the counter as", ["tracking shot"]),
+    ("The frame is close. She circles the counter, tracks the steam and pulls back the curtain as", []),
+    ("Do not pan left, zoom in or orbit the table; a slow push-in on her hands as", []),
+    ("Slow push-in on her hands. The camera keeps pushing in as", []),
+])
+def test_a_move_counts_without_the_word_camera_and_a_persons_does_not(asked, found):
+    got = broken(change(CAMERA, asked)).get("camera", [])
+    assert [x for x in found if not any(f"“{x}” is a second camera job" in s for _, s in got)] == []
+    assert sum("second camera job" in s for _, s in got) == len(found), got
+
+
+def seedance(camera, action="### 00:00.000 One\nShe lifts the cup.\n"):
+    return f"## Subject\nx\n\n## Action\nLead.\n{action}\n## Camera\n{camera}\n\n## Style\nFilm.\n"
+
+
+@pytest.mark.parametrize("camera, lines", [
+    ("The camera pushes in on her. It then pans left to the door.", 1),
+    ("Slow push-in, then an orbit.", 1),
+    ("- Opening: the camera pushes in.\n- Reveal: the camera pans right.", 0),
+    ("At 00:00.000 the camera pushes in. At 00:03.000 the camera pans left.", 0),
+    ("At 00:00.000 the camera pushes in, then pans left. At 00:03.000 it tilts up.", 1),
+    ("Use `video_1` as the camera reference. Do not independently introduce camera pushes, dramatic zooms, orbits.", 0),
+    ("Follow video_1. No independent pushes, zooms, handheld shake, extra turns, orbits.", 0),
+    ("Prohibited: independent push-ins, zooms, orbits, lens changes.", 0),
+    ("Prohibitions: no independent push-ins, zooms, orbits.", 0),
+    ("The camera follows video_1, no zooms, orbits, pans left.", 0),
+    ("Prohibited:\n- push-ins\n- zooms\n- orbits", 0),
+    ("No zooms, orbits. The camera pushes in, then pans left.", 1),
+    ("No cuts, the camera pushes in, then pans left.", 1),
+    ("The camera pushes in, no cuts, then pans left.", 1),
+    ("Prohibited:\n- zooms\n- orbits\n\nThe camera pushes in, then pans left.", 1),
+    ("No cuts, push in, pan left, tilt up.", 2),  # a "no" that names no move forbids no move asked for after it
+    ("No handheld shake, slow push in and pan left.", 1),
+    ("No cuts, with the camera pushing in and panning left.", 1),
+    ("No cuts:\n- the camera pushes in, then pans left", 1),
+    ("Prohibited:\n- zooms\n- orbits\nThe camera pushes in, then pans left.", 1),
+    ("Prohibited:\n- zooms\n- orbits\n\n- Shot 1: the camera pushes in, then pans left.", 1),
+    ("No cuts, zooms, orbits.", 0),
+    ("No push in, pan left, tilt up.", 0),
+    ("Do not push in, pan left, tilt up.", 0),
+])
+def test_the_seedance_camera_section_is_judged(camera, lines):
+    got = broken(seedance(camera), "seedance", 5).get("camera", [])
+    assert len(got) == lines and all("the Camera section already has" in s for _, s in got), got
+
+
+@pytest.mark.parametrize("words, law", [
+    ("she feels the wall with one hand", "seen"), ("a man in a sad clown mask", "seen"), ("thin, confident linework", "seen"),
+    ("the pair in closed waltz hold, turning", "dead-time"), ("a red no-entry sign", "positive"),
+    ("her breathing becomes nervous", "seen"), ("an involuntary gasp of fear", "seen"),
+    ("the metal should feel physically real", "seen")])
+def test_words_that_name_what_is_seen_or_heard_are_no_hits(words, law):
+    assert law not in broken(change("At 00:01.500 she", f"{words[0].upper()}{words[1:]}. At 00:01.500 she"))
+
+
+@pytest.mark.parametrize("words, law", [
+    ("she feels lost", "seen"), ("a sad woman", "seen"), ("a confident man", "seen"), ("the two hold still", "dead-time"),
+    ("she waits and they hold", "dead-time"), ("no one is there", "positive"), ("with no sign", "positive")])
+def test_the_tightened_lists_still_find_the_rest(words, law):
+    assert law in broken(change("At 00:01.500 she", f"{words[0].upper()}{words[1:]}. At 00:01.500 she"))
+
+
+def test_the_houses_own_example_names_no_feeling():
+    text = re.search(r"```text\n(.*?)```", SUBWAY, re.S).group(1)
+    got = broken(text, "seedance", 21)
+    assert "seen" not in got and "camera" not in got
+
+
+def test_a_law_that_is_a_word_list_says_so():
+    rows = {r["id"]: r for r in pl.laws(GOOD_H3, "h3", 5)}
+    assert all(r["state"] in ("ok", "other") for r in rows.values())
+    assert {k for k, r in rows.items() if r["listed"]} == {"buzzwords", "seen", "camera", "dead-time", "describe", "moves", "positive"}
 
 
 def test_the_edges_that_are_allowed():
@@ -187,7 +267,26 @@ def test_no_prompt_and_a_prompt_file_that_is_gone(proj):
     add_job(proj, "j3")
     (proj / "jobs/j3/prompt.txt").unlink()
     got, L, job = check(proj, "j3")
-    assert got is None and targets.prompt_notices(got) == []
+    assert got == {"v": "v1", "rows": [], "broken": 0, "gone": True}
+    assert targets.prompt_notices(got) == ["prompt v1 could not be checked: its file is gone or does not read."]
+
+
+def test_with_a_hand_written_job_json_the_file_the_runner_reads_is_checked(proj):
+    add_job(proj, "j2", target="seedance", route="fal-seedance", h3=None, duration=5)
+    sent = lambda name: touch(proj / "jobs/j2/job.json", json.dumps({"inputs": {"prompt_file": name, "duration": 5}}))
+    touch(proj / "jobs/j2/prompt_v2.txt", "## Subject\nA stunning kitchen.\n")
+    sent("prompt_v2.txt")
+    got = check(proj, "j2")[0]
+    assert got["v"] == "jobs/j2/prompt_v2.txt" and next(r for r in got["rows"] if r["id"] == "buzzwords")["hits"]
+    sent("prompt.txt")  # the current version's own file
+    got = check(proj, "j2")[0]
+    assert got["v"] == "v1" and not next(r for r in got["rows"] if r["id"] == "buzzwords")["hits"]
+    sent("gone.txt")
+    assert check(proj, "j2")[0] == {"v": "jobs/j2/gone.txt", "rows": [], "broken": 0, "gone": True}
+    touch(proj.parent / "outside.txt", "secret")
+    sent("../../../outside.txt")
+    got = check(proj, "j2")[0]
+    assert got["gone"] and "outside the project" in got["v"]
 
 
 def test_a_chain_job(proj):

@@ -89,6 +89,7 @@ def test_the_mark_and_its_pictures_are_kept_and_shown(w):
     (("cast", "add", "Wren", "--about", "a knight in glass armour"), "Its description is not changed"),
     (("cast", "set", "Wren", "--about", ""), "Its description is not changed"),
     (("cast", "set", "Wren", "--height", "2 m", "--sheet", "refs/other.png"), "Its height and its sheet are not changed"),
+    (("cast", "set", "Wren", "--lora", "knight_v1"), "Its LoRA is not changed"),
     (("cast", "set", "Wren", "--real", ""), "Only the director changes where it is from"),
     (("cast", "set", "Wren", "--real", "Another Game"), "Only the director changes where it is from"),
     (("cast", "set", "Wren", "--real-refs", "r002"), "takes a source picture off it (r001)"),
@@ -97,6 +98,7 @@ def test_the_mark_and_its_pictures_are_kept_and_shown(w):
     (("location", "remove", "Pier"), "Only the director removes it"),
 ])
 def test_a_turn_does_not_replace_a_real_design_and_the_director_does(w, argv, says):
+    w.ok("cast", "set", "Wren", "--height", "1.8 m", "--lora", "wren_v1")
     mark(w)
     said = w.no(*argv, turn=True)
     assert f"is a real design, from {GAME}." in said and says in said and "The director can change it by hand" in said
@@ -108,7 +110,7 @@ def test_what_a_turn_may_do(w):
     w.ok("cast", "set", "Wren", "--real", GAME, "--real-refs", "r001", turn=True)  # it may mark one
     w.ok("cast", "set", "Wren", "--real-refs", "r001,r002", turn=True)  # and add a source picture
     w.ok("cast", "set", "Wren", "--colour", "teal", "--about", "a diver in a green helmet", turn=True)  # words unchanged
-    w.ok("location", "set", "Pier", "--real", GAME, turn=True)
+    w.ok("location", "set", "Pier", "--real", GAME, "--real-refs", "r002", turn=True)
     w.ok("location", "fill", "Pier", str(w.path / "refs/other.png"), turn=True)  # the picture it is missing
     assert w.data["bible"]["locations"]["Pier"]["plate"] == "refs/other.png"
     assert "is not changed" in w.no("location", "set", "Pier", "--plate", "refs/sheet.png", turn=True)
@@ -118,8 +120,91 @@ def test_a_library_design(w):
     w.ok("ref", "set", "r002", "--about", "the brass helmet", "--real", GAME, "--real-refs", "r001")
     assert "Library r002 is a real design" in w.no("ref", "set", "r002", "--about", "a glass helmet", turn=True)
     assert "Only the director removes it" in w.no("ref", "remove", "r002", turn=True)
-    w.ok("ref", "set", "r002", "--tags", "prop", "--prompt", "the helmet on a table", turn=True)
+    w.ok("ref", "set", "r002", "--tags", "prop", "--prompt", "the helmet on a table", turn=True)  # it had none
+    assert "Its prompt is not changed" in w.no("ref", "set", "r002", "--prompt", "a glass helmet", turn=True)
     w.ok("ref", "remove", "r002")
+    w.ok("ref", "want", "--kind", "image", "--about", "real reference: the lamp", "--real", GAME, turn=True)
+    w.ok("ref", "set", "r004", "--prompt", "the lamp, as in the game")
+    assert "Its prompt is not changed" in w.no("ref", "fill", "r004", "refs/other.png", "--prompt", "a glass lamp", turn=True)
+    w.ok("ref", "fill", "r004", "refs/other.png", turn=True)
+
+
+def test_a_turn_fills_what_is_empty_from_the_source_pictures_and_never_replaces_it(w):
+    """The cast-sheets routine, step 5: the first sheet of a real cast member goes in; the next one is the director's."""
+    w.ok("cast", "add", "Bell", "--real", GAME, turn=True)  # a name and the mark, no look of its own
+    for argv in (("--about", "a ringer"), ("--sheet", "refs/sheet.png"), ("--height", "2 m"), ("--lora", "x")):
+        said = w.no("cast", "set", "Bell", *argv, turn=True)
+        assert "has no source picture yet" in said and "name a source picture" in said
+    assert "has no source picture yet" in w.no("cast", "fill", "Bell", "refs/sheet.png", turn=True)
+    w.ok("cast", "set", "Bell", "--real-refs", "r001", turn=True)
+    w.ok("cast", "set", "Bell", "--about", "a ringer in a grey hood", "--sheet", "refs/sheet.png", "--height", "2 m", turn=True)
+    for argv in (("--about", "a ringer in glass"), ("--sheet", "refs/other.png"), ("--height", "3 m")):
+        assert "not changed from a conversation" in w.no("cast", "set", "Bell", *argv, turn=True)
+
+
+def test_the_mark_needs_a_source_picture_or_the_director(w):
+    for argv in (("cast", "add", "Bell", "--about", "a ringer", "--real", GAME), ("cast", "set", "Wren", "--real", GAME),
+                 ("location", "set", "Pier", "--real", GAME), ("ref", "set", "r002", "--about", "a lamp", "--real", GAME)):
+        assert "has no source picture yet" in w.no(*argv, turn=True)
+        assert "has no source picture yet" in w.no(*argv, "--about", "a knight in glass", turn=True)
+        w.ok(*argv)
+    w.ok("cast", "add", "Toll", "--about", "a ferryman", "--real", GAME, "--real-refs", "r001", turn=True)
+
+
+def test_a_source_pictures_own_words_stay(w):
+    w.ok("ref", "set", "r001", "--about", "the diver, from the game")
+    w.ok("cast", "set", "Wren", "--real", GAME, "--real-refs", "r001,r002")
+    said = w.no("ref", "set", "r001", "--about", "a knight in glass", turn=True)
+    assert "Library r001 is a source picture of Wren. Its description is not changed" in said
+    w.ok("ref", "set", "r002", "--about", "the diver from behind", turn=True)  # it had none
+    w.ok("ref", "set", "r001", "--about", "the diver, from the box art")
+
+
+def test_a_turn_writes_no_lock_for_a_real_design(w):
+    w.ok("lock", "add", "--kind", "behaviour", "--owner", "Wren", "--text", "slow, heavy steps")
+    mark(w)
+    for argv in (("add", "--kind", "behaviour", "--owner", "Wren", "--text", "glides"),
+                 ("add", "--kind", "light", "--owner", "Pier", "--text", "neon"),
+                 ("set", "K001", "--text", "glides"), ("set", "K001", "--owner", "Pier", "--kind", "light")):
+        assert "writes and changes no lock of it" in w.no("lock", *argv, turn=True)
+    w.ok("lock", "set", "K001", "--title", "walk", turn=True)
+    w.ok("lock", "add", "--kind", "lens", "--text", "35 mm", turn=True)  # the world's own
+    w.ok("lock", "set", "K001", "--text", "slow steps")
+    assert "removes none" in w.no("lock", "remove", "K001", turn=True)
+    w.ok("lock", "remove", "K002", turn=True)
+    w.ok("lock", "remove", "K001")
+
+
+def test_a_turn_dresses_no_real_design_out_of_its_head(w):
+    w.ok("scene", "add", "s01", "--name", "One")
+    w.ok("cast", "add", "Ana", "--about", "a sailor")
+    dress = lambda who, what: ("continuity", "set", "s01", "--cast", who, "--wardrobe", what)
+    w.ok("cast", "set", "Wren", "--real", GAME)
+    assert "has no source picture yet" in w.no(*dress("Wren", "a silver cape"), turn=True)
+    w.ok("continuity", "set", "s01", "--cast", "Wren", "--props", "lamp", turn=True)  # what is carried is the scene's
+    w.ok(*dress("Ana", "a silver cape"), turn=True)
+    w.ok("cast", "set", "Wren", "--real-refs", "r001")
+    w.ok(*dress("Wren", "diving suit, brass helmet"), turn=True)  # empty, and a source picture shows it
+    w.ok(*dress("Wren", "Brass helmet, diving suit"), turn=True)
+    for other in ("a silver cape", ""):
+        assert "is not changed from a conversation" in w.no(*dress("Wren", other), turn=True)
+    assert "holds continuity" in w.no("scene", "remove", "s01", turn=True)  # nor by removing the scene and adding it again
+    w.ok(*dress("Wren", "a silver cape"))
+    w.ok("scene", "remove", "s01")
+
+
+def test_a_job_and_a_shot_with_an_unpictured_real_design_say_so_and_run_on(w):
+    w.ok("location", "set", "Pier", "--real", GAME)
+    w.ok("cast", "set", "Wren", "--real", GAME, "--real-refs", "r001")
+    w.ok("scene", "add", "s01", "--name", "One")
+    w.ok("shot", "s01", "add", "s01_sh010", "--range", "0", "5", "--cast", "Wren", "--location", "Pier")
+    says = "notice: Pier is from Hollow Harbour and has no source picture yet"
+    assert says in w.ok("ready") and "Wren is from" not in w.ok("ready")  # a shot with no job yet
+    w.ok("job", "s01", "add", "j1", "--duration", "5", "--shots", "s01_sh010", "--target", "h3")
+    out = w.ok("package", "j1")
+    assert says in out and "problem: Pier" not in out
+    w.ok("location", "set", "Pier", "--real-refs", "r002")
+    assert "has no source picture" not in w.ok("package", "j1") + w.ok("ready")
 
 
 def test_source_pictures_are_pictures_of_a_named_source(w):
@@ -199,13 +284,20 @@ def test_while_a_turn_runs_the_page_does_not_change_a_real_design(pdesk, monkeyp
     d = pdesk
     ok(d, {"op": "cast.set", "name": "Wren", "about": "a diver", "real": GAME})
     ok(d, {"op": "cast.set", "name": "Ana", "about": "a sailor"})
+    ok(d, {"op": "lock.add", "kind": "behaviour", "owner": "Wren", "text": "slow steps"})
+    sid = d.app.load("beta")[0].data["scenes"][0]["id"]
 
     def busy():
         raise type(d.app).__init__.__globals__["HttpError"](409, "A turn is running.")
     monkeypatch.setattr(d.app, "refuse_during_turn", busy)
     for body in ({"op": "cast.set", "name": "Wren", "about": "x"}, {"op": "cast.set", "name": "Wren", "real": ""},
-                 {"op": "cast.remove", "name": "Wren"}):
+                 {"op": "cast.remove", "name": "Wren"}, {"op": "cast.set", "name": "Wren", "lora": "x"},
+                 {"op": "cast.set", "name": "Bell", "about": "a ringer", "real": GAME},
+                 {"op": "cast.set", "name": "Ana", "real": GAME},
+                 {"op": "lock.add", "kind": "behaviour", "owner": "Wren", "text": "glides"}, {"op": "lock.remove", "id": "K001"},
+                 {"op": "continuity.set", "sid": sid, "cast": "Wren", "wardrobe": "a cape"}):
         assert put(d, body)[0] == 409, body
+    ok(d, {"op": "continuity.set", "sid": sid, "cast": "Ana", "wardrobe": "a cape"})
     ok(d, {"op": "cast.set", "name": "Wren", "colour": "teal"})
     ok(d, {"op": "cast.set", "name": "Ana", "about": "a sailor with one glove"})
 

@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 import time
 import unicodedata
@@ -1560,7 +1561,7 @@ def film_facts(L: Ledger, fid: str) -> dict:
     waiting += sum(1 for sc in scenes for _ in open_items(None, sc))
     st = film_step(L, film)
     return {"id": film["id"], "title": film.get("title"), "about": film.get("about") or "", "order": film.get("order"),
-            "background_characters": len(background_of(film)),
+            "background_characters": len(background_of(film)), "forked_from": forks.parent(data, film),
             "target_length_s": film_target(data, film), "budget_usd": film.get("budget_usd"),
             "over": over_by(spent["total"], film.get("budget_usd")), "scenes": [sc["id"] for sc in scenes],
             "planned_s": num(round(sum(scene_planned_s(L, sc) or 0 for sc in scenes), 3)),
@@ -1693,6 +1694,12 @@ def lock_notices(L: Ledger, job: dict) -> list[str]:
     return [f"Lock {x['id']} ({x['kind']}" + (f" of {x['owner']}" if x["owner"] else "") + f") is locked and its words "
             f"are not in job {job['id']}'s prompt {v}." for x in locks_for_job(L, job)
             if x["state"] == "locked" and x["present"] is False]
+
+
+def real_notices(data, job: dict) -> list[str]:
+    """A design of the job's shots or references that is from a real game or world and has no source picture: a notice,
+    never a gate."""
+    return real_designs.missing(data, *job_cast_places(data, job), [r.get("ref") for r in job.get("refs") or []])
 
 
 def take_route(data, job: dict, take: dict) -> list[dict]:
@@ -1899,6 +1906,8 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                                            f"wanted {x.get('kind')}" + (f", route {x['route']}" if x.get("route") else "")))
                 cur = current(slot("job", jb, "prompt")) if jb else None
                 notices = (lock_notices(L, jb) + same_failure_notices_job(jb)) if jb else []
+                notices += real_designs.missing(data, sh.get("cast") or [], [loc] if loc else [],
+                                                [r.get("ref") for r in (jb or {}).get("refs") or []])
                 p_need = _need(f"prompt:{jb['id'] if jb else sh['id']}", "prompt", "the prompt", cur, None, None,
                                "no job holds this shot" if jb is None else
                                f"job {jb['id']} prompt {cur['v']} {cur.get('verdict')}" if cur else
@@ -1972,6 +1981,8 @@ def sibling(name: str):
 changes = sibling("changes")
 backups = sibling("backups")
 real_designs = sibling("real_designs")
+forks = sibling("forks")
+continuity = sibling("continuity")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -2275,11 +2286,25 @@ def check_source_free(data, rid: str) -> None:
         raise refusal(said)
 
 
-def check_real_kept(kind: str, name: str, was: dict | None, now_: dict | None) -> None:
+def check_real_kept(data, kind: str, name: str, was: dict | None, now_: dict | None) -> None:
     """A conversation turn does not replace a design that belongs to a real game or world; the director may."""
-    said = real_designs.turn_problem(kind, name, was, now_) if PANEL_MARK in os.environ else None
+    said = real_designs.turn_problem(data, kind, name, was, now_) if PANEL_MARK in os.environ else None
     if said:
         raise refusal(said, "The director can change it by hand, in its Edit on Assets.")
+
+
+def check_real_lock(data, *owners) -> None:
+    said = real_designs.lock_problem(data, *owners) if PANEL_MARK in os.environ else None
+    if said:
+        raise refusal(said, "The director can write it by hand, under Locks on Assets.")
+
+
+def check_real_wardrobe(data, name: str, was: str, now_: str) -> None:
+    """The wardrobe a turn writes for a scene, held to the rule for a real design's own words."""
+    said = (real_designs.wardrobe_problem(data, name, was)
+            if PANEL_MARK in os.environ and not continuity.same(was, now_) else None)
+    if said:
+        raise refusal(said, "The director can write it by hand, under Continuity on the Storyboard.")
 
 
 def set_real(L: Ledger, a, kind: str, name: str, entry: dict) -> list[str]:
@@ -2350,6 +2375,7 @@ def bible_users(data, field: str, name: str) -> list[str]:
                 hits.append(f"shot {sh['id']}")
         if field == "cast":
             hits += [f"line {sc['id']}/{ln['id']}" for ln in sc.get("lines") or [] if ln.get("who") == name]
+            hits += [f"the continuity of {sc['id']}"] if name in continuity.view(sc)["cast"] else []
     key = "cast" if field == "cast" else "locations"
     hits += [f"library {x['id']}" for x in library_of(data) if name in (x.get(key) or [])]
     hits += [f"lock {k['id']}" for k in data.get("locks") or []
@@ -2394,7 +2420,9 @@ def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
     f = need_file(L, a.value)
     if ref_kind(f) != "image":
         raise refusal(f"The {key} of {a.name} is a picture; {f.name} is {ref_kind(f)}.")
+    was = {k: v for k, v in entry.items() if k != key}  # one that is named here is not there
     entry[key] = store_path(L, f)
+    check_real_kept(L.data, what, a.name, was, entry)
     L.save(f"{what} {a.name} {key} filled: {entry[key]}")
     print(f"{what} {a.name} [{state_of(entry)}]: " + entry_fields(entry))
     return 0
@@ -2430,7 +2458,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
                    None if a.op == "remove" else [k for k in path_keys if getattr(a, k) is not None])
     if a.op == "remove":
         check_unnamed(L.data, what, a.name)
-        check_real_kept(what, a.name, entries[a.name], None)
+        check_real_kept(L.data, what, a.name, entries[a.name], None)
         del entries[a.name]
         L.save(f"{what} {a.name} removed")
         print(f"{what} {a.name} removed")
@@ -2458,7 +2486,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         raise refusal(f"Nothing to change: give {what} {a.name} at least one new value.",
                       "fields: " + ", ".join(f"--{k.replace('_', '-')}"
                                              for k in (*path_keys, *text_keys, "about", *real_designs.FIELDS)))
-    check_real_kept(what, a.name, entries.get(a.name), entry)
+    check_real_kept(L.data, what, a.name, entries.get(a.name), entry)
     if what == "location":
         check_plate(L, a.name, entry, entries.get(a.name), f"fp location {L.cli} {a.op} {a.name} --about T | --plate P")
     entries[a.name] = entry
@@ -2531,6 +2559,93 @@ def cmd_scene(a):
         existing["film"] = find_film(data, a.film)["id"]
     L.save(f"scene {a.sid} updated")
     print(f"scene {a.sid} updated")
+
+
+def cmd_continuity(a):
+    """What each scene says of its time of day, wardrobe, props and injuries, and where two scenes contradict each other
+    (continuity.py). A contradiction is a notice, never a gate."""
+    L = Ledger(a.project).load()
+    data = L.data
+    given = {k: v for f in (*continuity.KEYS, *continuity.FIELDS) for k in (f, f"{f}_why")
+             if (v := getattr(a, k)) is not None}
+    if a.op == "list":
+        if a.sid or a.cast is not None or given or a.new_day is not None:
+            raise refusal("The list takes only a film.", f"fp continuity {L.cli} list [--film FID]")
+        out = []
+        for f in [find_film(data, a.film)] if a.film else films_in_order(data):
+            scenes = film_scenes(data, f)
+            found = continuity.follow(scenes)
+            out += [{"scene": sc["id"], "name": sc.get("name"), "film": f["id"], **continuity.view(sc),
+                     "contradictions": [continuity.sentence(sc, x) for x in found[sc["id"]]["clashes"]]} for sc in scenes]
+        if a.json:
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+            return 0
+        for x in out:
+            why = lambda text: f" (changes here: {text})" if text else ""
+            print(f"{x['scene']} {x['name']}: {x['time'] or 'no time of day'}{', a new day' if x['new_day'] else ''}"
+                  f"{why(x['time_why'])}")
+            if x["scene_props"]:
+                print(f"  props nobody carries: {x['scene_props']}{why(x['scene_props_why'])}")
+            for who, e in x["cast"].items():
+                print(f"  {who}: " + "; ".join(f"{k} {e[k] or '-'}{why(e[k + '_why'])}" for k in continuity.FIELDS))
+            for text in x["contradictions"]:
+                print(f"  contradiction: {text}")
+        print(f"contradictions: {sum(len(x['contradictions']) for x in out)}")
+        return 0
+    if not a.sid:
+        raise refusal("Name the scene.", f"fp continuity {L.cli} set SID --time T | --cast NAME --wardrobe W --props P --injuries I")
+    if a.film or a.json:
+        raise refusal("A film and the JSON form are for the list only.")
+    sc = find_scene(data, a.sid)
+    its = [k for k in given if k.removesuffix("_why") in continuity.FIELDS]
+    if a.cast is not None and not its:
+        raise refusal(f"Say what {a.cast} wears, carries or suffers in this scene.", "--wardrobe, --props, --injuries")
+    if not given and a.new_day is None:
+        raise refusal(f"Nothing to change: give scene {sc['id']} at least one value.",
+                      "fields: --time, --new-day, --scene-props; with --cast NAME: --wardrobe, --props, --injuries; each but "
+                      "--new-day with its -why")
+    if its and a.cast is None:
+        raise refusal("Wardrobe, props and injuries are a cast member's; name who. A prop nobody carries is the scene's.",
+                      "--cast NAME | --scene-props P")
+    given = {k: free_text(v, f"the {k.replace('_why', ' reason').replace('_', ' ')}", continuity.TEXT_MAX) for k, v in given.items()}
+    if given.get("time") and given["time"] not in continuity.TIMES:
+        raise refusal(f"The time of day is one of {', '.join(continuity.TIMES)}.", "--time")
+    was = continuity.view(sc)
+    now_ = copy.deepcopy(was)
+    if a.new_day is not None:
+        now_["new_day"] = a.new_day == "on"
+    if "wardrobe" in given:
+        check_real_wardrobe(data, a.cast, was["cast"].get(a.cast, {}).get("wardrobe", ""), given["wardrobe"])
+    for entry, keys in ((now_, continuity.KEYS), (now_["cast"].setdefault(a.cast, {}) if its else {}, continuity.FIELDS)):
+        for k in keys:
+            if k in given and given[k] != entry.get(k, ""):
+                if not continuity.same(given[k], entry.get(k, "")):
+                    entry[f"{k}_why"] = ""  # the reason was for the old value
+                entry[k] = given[k]
+            if f"{k}_why" in given:
+                entry[f"{k}_why"] = given[f"{k}_why"]
+                if given[f"{k}_why"] and not entry.get(k):
+                    raise refusal(f"Scene {sc['id']} says nothing of the {k.replace('_', ' ')} yet; say what "
+                                  f"it is before why it changes.")
+            if not entry.get(k):
+                entry[f"{k}_why"] = ""
+    cast = {who: kept for who, e in now_["cast"].items() if (kept := {k: v for k, v in e.items() if v})}
+    if its and any(cast.get(a.cast, {}).get(k) for k in continuity.FIELDS):
+        check_named(data, "cast", [a.cast])
+    new = {**{k: v for k, v in now_.items() if k != "cast" and v}, **({"cast": cast} if cast else {})}
+    if new:
+        sc["continuity"] = new
+    else:
+        sc.pop("continuity", None)
+    said = ", ".join([f"{k.replace('_', ' ')} {v or '(cleared)'}" for k, v in given.items()]
+                     + ([f"a new day {a.new_day}"] if a.new_day is not None else []))
+    L.save(f"continuity of {sc['id']} set" + (f" for {a.cast}" if its else "") + f": {said}")
+    print(f"continuity of {sc['id']} set" + (f" for {a.cast}" if its else "") + f": {said}")
+    film = next((f for f in data["films"] if f["id"] == sc.get("film")), None)
+    if film:
+        for x in continuity.follow(film_scenes(data, film))[sc["id"]]["clashes"]:
+            print(f"notice: {continuity.sentence(sc, x)}")
+    return 0
 
 
 def check_quick(L: Ledger, sc: dict) -> None:
@@ -2613,6 +2728,8 @@ def _remove_scene(L: Ledger, sc: dict):
     held += [f"{len(sc['lines'])} spoken line(s)"] if sc.get("lines") else []
     flagged = [x["id"] for x in L.data.get("flags") or [] if item_scene(x.get("item")) == sc["id"]]
     held += [f"flag(s) {', '.join(flagged)}"] if flagged else []
+    if PANEL_MARK in os.environ and sc.get("continuity"):  # a turn may not rewrite it by removing the scene (E14)
+        held.append("continuity")
     users = [f"library {x['id']}" for x in library_of(L.data) if sc["id"] in (x.get("scenes") or [])]
     if held or users:
         raise refusal(f"Scene {sc['id']} holds {', '.join(held + users)}; only an empty scene is removed (retire its "
@@ -2825,10 +2942,11 @@ def _text_versions(a, kind_type: str, obj: dict, kind: str) -> dict:
 # titled Story) is not the folder of that name. Under any other key it is taken for a folder, so a file is kept rather
 # than deleted. A string with a slash, or one that is the file itself, is a path under every key.
 WORD_KEYS = {"about", "action", "angle", "background", "beat", "beats", "by", "cast", "cause", "colour", "cut_out",
-             "film", "grade", "height", "id", "intent", "item", "kind", "label", "location", "locations", "mode",
-             "model", "move", "name", "note", "owner", "project", "prompt", "purpose", "role", "route", "scenes",
-             "shots", "size", "source", "state", "status", "surface", "tags", "target", "text", "title", "track",
-             "verdict", "what", "who", "words"}
+             "film", "grade", "height", "id", "injuries", "injuries_why", "intent", "item", "kind", "label", "location",
+             "locations", "mode", "model", "move", "name", "note", "owner", "project", "prompt", "props", "props_why",
+             "purpose", "role", "route", "scene_props",
+             "scene_props_why", "scenes", "shots", "size", "source", "state", "status", "surface", "tags", "target", "text", "time", "time_why", "title",
+             "track", "verdict", "wardrobe", "wardrobe_why", "what", "who", "words"}
 
 
 def _named_paths(L: Ledger, but: dict | None = None) -> tuple[set[str], set[str]]:
@@ -4851,6 +4969,12 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
                 if n.get("t") is not None and float(n["t"]) > length:
                     add(f"timeline:{sid}", "length", f"a {kind} note at {num(n['t'])} s is past {sid}'s "
                         f"{num(length)} s: {n.get('text')}", "note")
+    for f in films_in_order(data):  # what two scenes of one film say of the same thing
+        scenes = film_scenes(data, f)
+        clashes = continuity.follow(scenes)
+        for sc in scenes:
+            for x in clashes[sc["id"]]["clashes"]:
+                add(f"scene:{sc['id']}", "continuity", continuity.sentence(sc, x), x["field"])
     single = len(data.get("films") or []) == 1
     for f in films_in_order(data):  # each film's scenes against its target length (else the format's)
         scenes = film_scenes(data, f)
@@ -5209,7 +5333,7 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
         entry["uses"] = int(a.uses) if a.uses.strip() else None
         changed.append("uses")
     changed += set_real(L, a, "library", entry["id"], entry)
-    check_real_kept("library", entry["id"], was, entry)
+    check_real_kept(L.data, "library", entry["id"], was, entry)
     return changed
 
 
@@ -5355,7 +5479,7 @@ def cmd_ref(a):
             raise refusal(f"Library {entry['id']} is sent by job(s) {', '.join(users)}; remove it from those jobs "
                           f"first.", f"fp job {L.cli} SID ref JID remove {entry['id']}")
         check_source_free(L.data, entry["id"])
-        check_real_kept("library", entry["id"], entry, None)
+        check_real_kept(L.data, "library", entry["id"], entry, None)
         L.data["library"] = [x for x in lib if x is not entry]
         L.save(f"library {entry['id']} removed: {entry.get('path') or 'wanted'} (the file stays)")
         print(f"library {entry['id']} removed (the file stays): {entry.get('path') or 'wanted'}")
@@ -5488,6 +5612,7 @@ def cmd_lock(a):
         if not text:
             raise refusal("A lock is its exact words; they are missing.", "--text T | --file F")
         owner = lock_owner(data, a.kind, a.owner)
+        check_real_lock(data, owner)
         kid, n = next_id(locks, "K", data, "locks_seq")
         k = {"id": kid, "kind": a.kind, "owner": owner, "title": free_text(a.title or "", "the title", 120),
              "text": text, "state": "draft", "state_log": [], "history": [], "by": by, "date": now()}
@@ -5510,11 +5635,12 @@ def cmd_lock(a):
     if a.op == "remove":
         if any(x is not None for x in (a.kind, a.owner, a.title, text)):
             raise refusal("Removing a lock takes no field.", f"fp lock {L.cli} remove {k['id']}")
+        check_real_lock(data, k.get("owner"))
         data["locks"] = [x for x in locks if x is not k]
         L.save(f"lock {k['id']} removed: {k.get('kind')}" + (f" of {k['owner']}" if k.get("owner") else ""))
         print(f"lock {k['id']} removed")
         return 0
-    changed = []
+    changed, held_by = [], k.get("owner")
     if a.kind is not None or a.owner is not None:
         kind = a.kind or k.get("kind")
         if kind not in LOCK_KINDS:
@@ -5538,8 +5664,200 @@ def cmd_lock(a):
     if not changed:
         raise refusal(f"Nothing to change: give lock {k['id']} at least one new value.",
                       "fields: --kind, --owner, --title, --text, --file")
+    if changed != ["title"]:
+        check_real_lock(data, held_by, k.get("owner"))
     L.save(f"lock {k['id']} set by {by}: {', '.join(changed)}")
     print(f"lock {k['id']} set: {', '.join(changed)}")
+    return 0
+
+
+def _current_jobs(sc: dict) -> list[dict]:
+    """The scene's current jobs: those on the ladder and the drafts. Any other final job is history."""
+    on = [jb["id"] for jb in ladder_jobs(sc)]
+    return [jb for jb in sc["jobs"] if jb["id"] in on or job_grade(jb) == "draft"]
+
+
+def _taken_ids(L: Ledger) -> set[str]:
+    """Every id a scene, shot or job of the world has, or had and left versions under."""
+    return {key.split("/")[0] for key in L.data.get("removed_max") or {}} | {
+        x["id"] for sc in L.data["scenes"] for x in (sc, *sc["shots"], *sc["jobs"])}
+
+
+def _fresh_scene_id(L: Ledger, sc: dict, taken: set[str]) -> str:
+    """The next sNN for a copy of sc that nothing has, had or left files under, nor any of the shot ids it brings."""
+    n = max([int(m.group(1)) for x in taken if (m := re.fullmatch(r"s([0-9]{1,6})", x))], default=0) + 1
+    while not taken.isdisjoint([sid := f"s{n:02d}", *forks.shot_names(sc, sid).values()]) or any(
+            (L.dir / folder / sid).exists() for folder in ("scenes", "stills", "previs", "blockout", "refs")):
+        n += 1
+    taken |= {sid, *forks.shot_names(sc, sid).values()}
+    return sid
+
+
+def _fresh_job_id(L: Ledger, fid: str, jid: str, taken: set[str]) -> str:
+    base = new = forks.job_name(fid, jid)
+    n = 1
+    while new in taken or (L.dir / "jobs" / new).exists():
+        n += 1
+        new = f"{base}_{n}"
+    taken.add(new)
+    return new
+
+
+def _copy_job_json(L: Ledger, old: str, new: str, copied: dict[Path, Path], made: list[Path]) -> None:
+    """A job.json written by hand goes along, its files named from the new folder and its prompt copied; one written from
+    the ledger is written again (fp package --write)."""
+    was, now_ = L.dir / "jobs" / old, L.dir / "jobs" / new
+    try:
+        text = (was / "job.json").read_bytes()
+    except FileNotFoundError:
+        return
+    try:
+        spec = json.loads(text)
+    except ValueError:
+        spec = None
+    if not isinstance(spec, dict):  # it does not read: the copy is refused for what its parent is refused for
+        now_.mkdir(parents=True, exist_ok=True)
+        made.append(now_ / "job.json")
+        made[-1].write_bytes(text)
+        return
+    if spec.get("written_by") == load_targets().WRITTEN_BY:
+        return
+
+    def moved(rel):
+        if not isinstance(rel, str) or not rel.strip():
+            return rel
+        f = (was / rel).resolve()
+        try:
+            return posix(os.path.relpath(copied.get(f, f), now_.resolve()))
+        except ValueError:  # another drive
+            return posix(copied.get(f, f))
+
+    inputs = spec.get("inputs")
+    if isinstance(inputs, dict):
+        words = inputs.get("prompt_file") or "prompt.txt"
+        if isinstance(words, str):
+            _copy_text(L, {"path": posix(was / words)}, f"jobs/{new}", copied, made)
+        inputs["prompt_file"] = moved(words)
+        for key in ("reference_images", "reference_videos", "reference_audios"):
+            if isinstance(inputs.get(key), list):
+                inputs[key] = [moved(x) for x in inputs[key]]
+    now_.mkdir(parents=True, exist_ok=True)
+    made.append(now_ / "job.json")
+    made[-1].write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _copy_text(L: Ledger, entry: dict, folder: str, copied: dict[Path, Path], made: list[Path]) -> None:
+    """The variant's own copy of a text version's file; the entry then names it. A file that is gone, or whose name reads
+    as a key, is not copied and the entry keeps naming the parent's. copied: what this folder has already; made: every
+    file written."""
+    f = abs_path(L, entry.get("path") or "").resolve()
+    if not entry.get("path") or not f.is_file() or reads_as_key(f.name):
+        return
+    if f not in copied:
+        target = L.dir / folder / f.name
+        n = 1
+        while target.exists():
+            n += 1
+            target = L.dir / folder / f"{f.stem}_{n}{f.suffix}"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        made.append(target)
+        shutil.copyfile(f, target)
+        copied[f] = target.resolve()
+    entry["path"] = store_path(L, copied[f])
+
+
+def _fork_film(L: Ledger, a, film: dict) -> int:
+    """fp film fork: the film again as a variant (forks.py says what goes along). The files first, then one save; a fork that
+    cannot be saved leaves no file behind."""
+    if any(x is not None for x in (a.about, a.length, a.budget, a.order, a.background, a.background_file)):
+        raise refusal("A variant starts as its parent is; only its title is given. Change the rest on the variant.",
+                      f"fp film {L.cli} fork {film['id']} --title T")
+    data, films = L.data, L.data["films"]
+    title = free_text(a.title if a.title is not None else f"{str(film.get('title'))[:180]} (variant)", "the title", 200)
+    if not title:
+        raise refusal("The variant needs a title.", f"fp film {L.cli} fork {film['id']} --title T")
+    fid, seq = next_id(films, "f", data, "films_seq", 2)
+    new = copy.deepcopy({k: v for k, v in film.items() if k not in ("budget_usd", "finish", "created", "forked_from")})
+    new.update(id=fid, title=title, order=max((f.get("order", 0) for f in films), default=0) + 1, finish=None,
+               created=now(), forked_from={"film": film["id"], "title": film.get("title")})
+    order = max((sc.get("order", 0) for sc in data["scenes"]), default=0)
+    scenes, sids, jids, history_jobs, taken = [], {}, {}, 0, _taken_ids(L)
+    for i, sc in enumerate(film_scenes(data, film), 1):
+        sids[sc["id"]] = _fresh_scene_id(L, sc, taken)
+        jobs = _current_jobs(sc)
+        history_jobs += len(sc["jobs"]) - len(jobs)
+        for jb in jobs:
+            jids[jb["id"]] = _fresh_job_id(L, fid, jb["id"], taken)
+        scenes.append({**forks.copy_scene(sc, sids[sc["id"]], fid, jobs, jids), "order": order + i})
+    forks.carry_on([jb for sc in scenes for jb in sc["jobs"]], jids)
+    made: list[Path] = []
+    try:
+        copied: dict[str, dict[Path, Path]] = {}  # by folder: a file two owners name is copied for each
+        for entry, folder in forks.texts(new, fid, scenes):
+            _copy_text(L, entry, folder, copied.setdefault(folder, {}), made)
+        for old, jid in jids.items():
+            _copy_job_json(L, old, jid, copied.setdefault(f"jobs/{jid}", {}), made)
+        for x in library_of(data):  # a picture kept for a scene is kept for its copy too
+            named = [sids[s] for s in x.get("scenes") or [] if s in sids]
+            if named:
+                x["scenes"] = [*x["scenes"], *named]
+        films.append(new)
+        data["scenes"] += scenes
+        data["films_seq"] = seq
+        L.save(f"film {fid} added as a variant of {film['id']}: {title} (" + (", ".join(
+            f"{x} from {was}" for was, x in [*sids.items(), *jids.items()]) or "no scenes yet") + ")")
+    except BaseException as e:
+        for f in made:
+            f.unlink(missing_ok=True)
+            for d in (f.parent, f.parent.parent):
+                if d != L.dir and d.is_dir() and not any(d.iterdir()):
+                    d.rmdir()
+        if isinstance(e, OSError):
+            raise refusal("The variant's files could not be written, so no variant was made. The disk may be full, or a "
+                          "file may be open in another program.")
+        raise
+    print(f"film {fid} added (order {new['order']}): {title}, a variant of {film['id']}")
+    print(f"copied: {len(scenes)} scene(s), {len(jids)} job(s) as drafts, {len(made)} file(s)")
+    if history_jobs:
+        print(f"note: {history_jobs} job(s) that are history stay with {film['id']}")
+    return 0
+
+
+def _remove_variant(L: Ledger, film: dict) -> int:
+    """fp film remove on a variant: it goes whole, with the scenes it was made with and all they hold, unless
+    one of its jobs was run. No file is deleted (the pictures are the parent's too), so fp revert brings it back."""
+    fid, scenes = film["id"], film_scenes(L.data, film)
+    moved = [sc["id"] for sc in scenes if not forks.made_with(sc, fid)]
+    if moved:
+        raise refusal(f"Film {fid} holds scene(s) {', '.join(moved)} that were not copied when it was made. Move them to "
+                      f"another film first; the rest goes with it.", f"fp scene {L.cli} set {moved[0]} --film FID")
+    costs = {c.get("job") for c in L.data["costs"]}
+    ran = next((jb["id"] for sc in scenes for jb in sc["jobs"]
+                if jb["takes"] or jb["id"] in costs or job_was_run(L, jb["id"])), None)
+    if ran:
+        raise refusal(f"Job {ran} was run or is running, so film {fid} stays: a run and its cost are kept on record.")
+    sids = {sc["id"] for sc in scenes}
+    its = lambda x: (item_path(L.data, x.get("item")) or [None, None])[:2] in [["scenes", s] for s in sids]
+    if any(its(x) for x in L.data.get("reports") or []):
+        raise refusal(f"A review report is about film {fid}, and a report stays on record, so the film stays.")
+    flags = [x["id"] for x in L.data.get("flags") or [] if its(x)]
+    data = copy.deepcopy(L.data)
+    data["films"] = [f for f in data["films"] if f["id"] != fid]
+    data["scenes"] = [sc for sc in data["scenes"] if sc["id"] not in sids]
+    if flags:
+        data["flags"] = [x for x in data["flags"] if x["id"] not in flags]
+    for x in library_of(data):
+        if sids & set(x.get("scenes") or []):
+            x["scenes"] = [s for s in x["scenes"] if s not in sids]
+    there = ledger_problems(L, L.data)
+    new = [said for key, said in ledger_problems(L, data).items() if key not in there]
+    if new:
+        raise refusal(f"Film {fid} cannot be removed as things stand: {new[0]}", " | ".join(new[1:6]) or None)
+    L.data = data
+    L.save(f"film {fid} removed, a variant, with {len(scenes)} scene(s)"
+           + (f" and flag(s) {', '.join(flags)}" if flags else "") + f": {film.get('title')}")
+    print(f"film {fid} removed with {len(scenes)} scene(s)" + (f" and flag(s) {', '.join(flags)}" if flags else ""))
+    print("its files stay in their folders")
     return 0
 
 
@@ -5609,9 +5927,13 @@ def cmd_film(a):
     if not a.fid:
         raise refusal("Name the film.", f"fp film {L.cli} {a.op} FID")
     film = find_film(data, a.fid)
+    if a.op == "fork":
+        return _fork_film(L, a, film)
     if a.op == "remove":
         if any(x is not None for x in (a.title, a.about, a.length, a.budget, a.order, background)):
             raise refusal("Removing a film takes no field.", f"fp film {L.cli} remove {film['id']}")
+        if forks.parent(data, film):
+            return _remove_variant(L, film)
         held = [sc["id"] for sc in film_scenes(data, film)]
         if held:
             raise refusal(f"Film {film['id']} holds scene(s) {', '.join(held)}; only an empty film is removed (move its "
@@ -5823,6 +6145,11 @@ def on_record(L: Ledger, save: dict, used: dict | None = None) -> str | None:
             return "This learning is also in the platform's inbox, where a revert does not reach."
         if p[0] == "scenes" and len(p) == 4 and p[2] == "jobs" and "before" not in c and job_was_run(L, p[3]):
             return f"Job {p[3]} was run or is running, so it stays."
+        if p[0] == "scenes" and len(p) == 2 and "before" not in c and (c.get("after") or {}).get("forked_from"):
+            ran = next((jb["id"] for jb in c["after"].get("jobs") or [] if job_was_run(L, jb["id"])), None)
+            if ran:
+                return f"Job {ran} was run or is running, so it stays."
+            continue  # its files are the parent's: what the parent's runs used stays on record there
         what, keys = "", []
         if p[0] == "library" and len(p) > 1 and ("before" not in c if len(p) == 2 else p[2] in ("path", "sha1", "wanted")):
             what, keys = f"Library {p[1]}", [("library", p[1])]
@@ -5943,6 +6270,8 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         for x in sc["plan"]["versions"]:
             if x.get("verdict") == "approved":
                 rule(("plan", sid, x["v"]), "", check_plan_approval, then, sid, x)
+        for who in continuity.view(sc)["cast"]:
+            rule(("continuity", sid, who), f"the continuity of scene {sid}", check_named, data, "cast", [who])
         for ln in sc.get("lines") or []:
             rule(("speaker", sid, ln["id"], ln.get("who")), f"line {sid}/{ln['id']}", check_speaker, data, ln.get("who"))
         for au in sc.get("audio") or []:
@@ -6274,7 +6603,7 @@ def cmd_package(a):
         checked = [] if a.write else targets.prompt_notices(targets.prompt_check(L, job, package))
     except Exception:  # the check is a notice: its own failure never takes the package down
         checked = ["The prompt could not be checked against the prompt laws."]
-    for x in lock_notices(L, job) + same_failure_notices_job(job) + checked:
+    for x in lock_notices(L, job) + same_failure_notices_job(job) + real_notices(L.data, job) + checked:
         print(f"notice: {x}")
     if a.write:
         for p in paths:
@@ -6562,8 +6891,8 @@ def build_parser() -> Parser:
     s.add_argument("--note")
 
     s = sub("film", cmd_film)
-    s.add_argument("op", choices=["add", "set", "remove", "list"])
-    s.add_argument("fid", nargs="?", help="set, remove: the film id fNN")
+    s.add_argument("op", choices=["add", "set", "fork", "remove", "list"])
+    s.add_argument("fid", nargs="?", help="set, fork, remove: the film id fNN")
     s.add_argument("--title")
     s.add_argument("--about")
     s.add_argument("--length", help="the film's target length in seconds; \"\" clears")
@@ -6571,6 +6900,21 @@ def build_parser() -> Parser:
     s.add_argument("--order", type=int)
     s.add_argument("--background", help="the film's backstory and context; \"\" clears")
     s.add_argument("--background-file", help="a text file holding the background")
+    s.add_argument("--json", action="store_true")
+
+    s = sub("continuity", cmd_continuity)
+    s.add_argument("op", choices=["set", "list"])
+    s.add_argument("sid", nargs="?", help="set: the scene id")
+    s.add_argument("--time", help=f"the scene's time of day: {', '.join(continuity.TIMES)}; \"\" clears")
+    s.add_argument("--cast", help="the cast member the wardrobe, props and injuries are of")
+    for field in continuity.FIELDS:
+        s.add_argument(f"--{field}", help=f"their {field} in this scene, a few words; \"\" clears")
+    s.add_argument("--new-day", choices=["on", "off"], help="the scene starts another day: its time of day runs from there")
+    s.add_argument("--scene-props", help="the props in the scene that nobody carries, a few words; \"\" clears")
+    for field in (*continuity.KEYS, *continuity.FIELDS):
+        s.add_argument(f"--{field.replace('_', '-')}-why",
+                       help=f"why the {field.replace('_', ' ')} changes in this scene (the director's); \"\" clears")
+    s.add_argument("--film", help="list: only this film")
     s.add_argument("--json", action="store_true")
 
     s = sub("background", cmd_background)
@@ -6825,7 +7169,8 @@ def build_parser() -> Parser:
 
 READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
          "archive")  # commands that only read the ledger (archive writes outside the project folder)
-LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock")  # `list`
+LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock",
+            "continuity")  # `list`
 # is a read
 
 
@@ -6873,6 +7218,12 @@ def panel_refusal(a) -> str | None:
         return "opening an archive as a world"
     if a.cmd == "film" and a.budget is not None:
         return "setting a film's budget"
+    if a.cmd == "continuity" and any(getattr(a, f"{f}_why") is not None for f in (*continuity.KEYS, *continuity.FIELDS)):
+        return "ruling that a change between scenes is meant"
+    if a.cmd == "film" and a.op == "fork":  # the parent's verdicts go along
+        return f"making a variant of film {a.fid}"
+    if a.cmd == "film" and a.op == "remove" and stored_variant(a):  # it goes with its scenes and their verdicts
+        return f"removing the variant {a.fid}"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
         return f"recording gate {a.name} as {a.state}"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:
@@ -6913,6 +7264,15 @@ def stored_verdict(a) -> str | None:
         return get_version(slot(kind_type, obj, a.kind), norm_v(a.path)).get("verdict")
     except (UserError, LedgerError, OSError):
         return None
+
+
+def stored_variant(a) -> bool:
+    """Whether the film a command names is a variant (False when it cannot be read: the command itself then says why)."""
+    try:
+        data = Ledger(a.project).load().data
+        return forks.parent(data, find_film(data, a.fid)) is not None
+    except (UserError, LedgerError, OSError):
+        return False
 
 
 def stored_state(a) -> str | None:
