@@ -5826,7 +5826,10 @@ def cmd_package(a):
         print(json.dumps(package, indent=2, ensure_ascii=False))
     for p in problems:
         print(f"problem: {p}")
-    checked = [] if a.write else targets.prompt_notices(targets.prompt_check(L, job, package))
+    try:
+        checked = [] if a.write else targets.prompt_notices(targets.prompt_check(L, job, package))
+    except Exception:  # the check is a notice: its own failure never takes the package down
+        checked = ["The prompt could not be checked against the prompt laws."]
     for x in lock_notices(L, job) + same_failure_notices_job(job) + checked:
         print(f"notice: {x}")
     if a.write:

@@ -90,7 +90,9 @@ POST /api/projects/<p>/set         {op, ...args, ramify?} -> {ok, lines, rev, ch
 GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations, library, learnings, flags, reports, vocab
 GET  /api/projects/<p>/story        {story: {versions, current, text}, script: {...}}
 GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_error, written: {exists, stale}, prompt,
-                                    refs, takes, sends (fp.send_facts: what a start would send; null when unreadable)}
+                                    refs, takes, sends (fp.send_facts: what a start would send; null when unreadable),
+                                    prompt_check (targets.prompt_check: {v, rows, broken}; {} with no prompt, null when
+                                    it could not be run)}
 GET  /api/projects/<p>/affected     {film, affected (fp affected [--film]), flags (the world's), by_item: {key: {affected, flags}}}
 GET  /api/projects/<p>/activity?item=KEY[&before=N]  {item, changes: [{n, at, by, events, fields: [{field, before,
                                     after}], elsewhere, reverted_by, stays}], older, next}: fp.history, newest first;

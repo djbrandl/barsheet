@@ -171,6 +171,16 @@ def test_an_older_job_with_a_seedance_route_and_no_target_is_held_to_the_grammar
     assert [r["state"] for r in check(proj, "j4")[0]["rows"] if r["gate"]] == ["other"]
 
 
+def test_a_check_that_fails_takes_no_package_down(proj, capsys, monkeypatch):
+    add_job(proj, "j1", refs=[("r010", "first")])
+    monkeypatch.setattr(targets, "prompt_check", lambda *a: 1 / 0)
+    monkeypatch.setattr(fp, "load_targets", lambda: targets)
+    capsys.readouterr()
+    assert fp.main(["package", str(proj), "j1"]) in (0, None)
+    out = capsys.readouterr().out
+    assert "notice: The prompt could not be checked" in out and "ZeroDivisionError" not in out
+
+
 def test_no_prompt_and_a_prompt_file_that_is_gone(proj):
     add_job(proj, "j1", prompt=False)
     assert check(proj, "j1")[0] is None
