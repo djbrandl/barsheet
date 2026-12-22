@@ -207,9 +207,18 @@ def test_h3_t2v_defaults_size_when_unset(proj):
     assert problems == [] and (pkg["h3"]["width"], pkg["h3"]["height"]) == (1344, 768)
 
 
+@pytest.mark.parametrize("refs, mode", [
+    ([], "t2v"), ([("r002", "character"), ("r001", "location")], "ref2v"), ([("r001", "first")], "i2v"),
+    ([("r001", "first"), ("r002", "last")], "fl2v"), ([("r001", "first"), ("r002", "anchor", 1)], "i2v")])
+@pytest.mark.parametrize("h3", [None, {"mode": None, "width": None, "height": None}])
+def test_an_h3_job_without_settings_runs_in_the_mode_its_pictures_need(proj, refs, mode, h3):
+    add_job(proj, "j1", refs=refs, h3=h3)
+    pkg, problems = comp(proj, "j1")
+    assert problems == [] and pkg["h3"]["mode"] == mode and (pkg["h3"]["width"], pkg["h3"]["height"]) == (1344, 768)
+
+
 @pytest.mark.parametrize("kw, text", [
     (dict(prompt=False), "no prompt version yet"),
-    (dict(h3=None), "this job has no H3 settings"),
     (dict(h3="fl2v", refs=[("r001", "first")]), "h3 mode fl2v needs a first and a last picture"),
     (dict(h3="i2v"), "h3 mode i2v needs one first picture"),
     (dict(h3="t2v", refs=[("r001", "first")]), "h3 mode t2v takes no first or last picture"),

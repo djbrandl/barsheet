@@ -154,6 +154,13 @@ class RunError(Exception):
         self.lines = list(lines or [])
 
 
+def no_folder(jb: dict) -> str:
+    """A job's folder is made with its first prompt, so a job without one is only waiting for its words."""
+    if not (jb.get("prompt") or {}).get("versions"):
+        return f"job {jb['id']} has no prompt yet: write it first"
+    return f"the folder of job {jb['id']}, with its prompt in it, is gone from the world's jobs folder"
+
+
 def utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -1038,9 +1045,9 @@ class RunManager:
         try:
             jdir = (jobs_dir / job).resolve(strict=True)
         except OSError:
-            raise RunError(409, f"job {job} has no folder in jobs/")
+            raise RunError(409, no_folder(jb))
         if jdir.parent != jobs_dir.resolve() or not jdir.is_dir():
-            raise RunError(409, f"job {job} has no folder in jobs/")
+            raise RunError(409, no_folder(jb))
         jf = jdir / "job.json"
         try:
             spec = json.loads(jf.read_text(encoding="utf-8"))
@@ -2029,15 +2036,16 @@ class RunManager:
         if not isinstance(job, str) or not NAME_RE.fullmatch(job):
             raise RunError(409, "that is not a job of this project")
         L = L or self._ledger(pdir)
-        if not any(j.get("id") == job for s in L.data.get("scenes", []) for j in s.get("jobs", [])):
+        jb = next((j for s in L.data.get("scenes", []) for j in s.get("jobs", []) if j.get("id") == job), None)
+        if jb is None:
             raise RunError(409, f"there is no job {job} in this project")
         jobs_dir = (pdir / "jobs").resolve()
         try:
             jdir = (jobs_dir / job).resolve(strict=True)
         except OSError:
-            raise RunError(409, f"job {job} has no folder in jobs/")
+            raise RunError(409, no_folder(jb))
         if jdir.parent != jobs_dir or not jdir.is_dir():
-            raise RunError(409, f"job {job} has no folder in jobs/")
+            raise RunError(409, no_folder(jb))
         return jdir
 
     @staticmethod

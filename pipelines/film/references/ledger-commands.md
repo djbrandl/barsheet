@@ -83,7 +83,7 @@ fp job <p> <sid> add <jid> --duration S [--shots a,b] [--target seedance|h3] [--
     #   fal-seedance); --clip: the slice_jobs clip, blockout version from jobs.json beside it, --blockout overrides
 fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R] [--video P] [--images N] [--audio N]
     [--h3-mode t2v|i2v|fl2v|ref2v] [--h3-size WxH] [--h3-final on|off] [--continuity none|context|chain]
-    [--context-from JID/N|none] [--frames-per-segment N] [--steps N]   # h3 settings need target h3; the first one needs --h3-mode
+    [--context-from JID/N|none] [--frames-per-segment N] [--steps N]   # h3 settings need target h3; no --h3-mode: it follows from the pictures
 fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear   # --at: anchors only
 fp job <p> <sid> ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|""] [--pos k]   # one entry; --role when it has several
 fp job <p> <sid> grade <jid> draft|final              # a label: what its takes are meant for

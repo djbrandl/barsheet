@@ -471,6 +471,14 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
                  "duration_s": job.get("duration_s"), "args": [], "runner": LT_RUNNER}
 
 
+def mode_from(refs: list[dict]) -> str:
+    """The mode of a job that names none, from the pictures it sends: there is one that takes them."""
+    roles = {e["role"] for e in refs}
+    if "first" in roles or "last" in roles:
+        return "fl2v" if "last" in roles else "i2v"
+    return "ref2v" if roles & set(PICTURE_ROLES) else "t2v"
+
+
 def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
     jid, sid = job["id"], sc["id"]
     setp = f"fp job {L.cli} {sid} set {jid}"
@@ -504,10 +512,8 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             problems.append(f"role panel is for a chained job, where each segment names its panel "
                             f"(fp job {L.cli} {sid} segment {jid} add --panel {e['id']}); a single job does not "
                             f"take it: change the role of {e['id']} or remove it")
-    if h3 is None:
-        problems.append(f"this job has no H3 settings: {setp} --h3-mode t2v|i2v|fl2v|ref2v")
-        return
-    mode = h3.get("mode")
+    h3 = h3 or {}
+    mode = h3.get("mode") or mode_from(refs)
     w = h3.get("width") or H3_SIZE[0]
     h = h3.get("height") or H3_SIZE[1]
     final = bool(h3.get("final"))

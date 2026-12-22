@@ -3670,8 +3670,6 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
         check_h3(job, f"fp job {L.cli} SID set {job['id']} --target h3")
         h3 = job.get("h3")
         if h3 is None:
-            if a.h3_mode is None:
-                raise refusal(f"The job's first H3 setting needs its mode: {', '.join(H3_MODES)}.", "--h3-mode " + "|".join(H3_MODES))
             h3 = {"mode": a.h3_mode, "width": None, "height": None, "final": False,
                   "continuity": motion(sc)["mode"], "context_from": None, "segments": None,
                   "frames_per_segment": None, "steps": None}

@@ -1592,8 +1592,8 @@ def test_job_draft_by_default_set_and_refs(capsys, proj):
     job = scene(proj)["jobs"][0]
     assert (job["grade"], job["target"], job["route"], job["shots"], job["refs"], job["h3"]) == \
         ("draft", "h3", "h3-local", [], [], None) and "waiver" not in job
-    code, _, err = run(capsys, "job", proj, "s01", "set", "d1", "--continuity", "chain")
-    assert code == 1 and "first H3 setting needs its mode" in err
+    ok(capsys, "job", proj, "s01", "set", "d1", "--h3-size", "640x352")  # no mode named: it follows from the pictures
+    assert scene(proj)["jobs"][0]["h3"]["mode"] is None
     out = ok(capsys, "job", proj, "s01", "set", "d1", "--h3-mode", "fl2v", "--h3-size", "1280x720", "--h3-final", "on",
              "--steps", "12", "--shots", "s01_01")
     h3 = scene(proj)["jobs"][0]["h3"]
@@ -2574,7 +2574,7 @@ def test_field_refusals_open_with_a_plain_sentence(capsys, proj):
         ("job", "s01", "add", "j2", "--shots", "s01_01"),
         ("job", "s01", "add", "j2", "--duration", "0"), ("job", "s01", "add", "j2", "--duration", "3", "--panel", "r001"),
         ("job", "s01", "set", "j1"), ("job", "s01", "set", "j1", "--h3-mode", "i2v"),
-        ("job", "s01", "set", "h1", "--continuity", "chain"), ("job", "s01", "set", "j1", "--route", " "),
+        ("job", "s01", "set", "j1", "--route", " "),
         ("job", "s01", "set", "j1", "--duration", "0"), ("job", "s01", "set", "j1", "--grade", "final"),
         ("job", "s01", "ref", "j1", "add", "r001", "--role", "hero"), ("job", "s01", "ref", "j1", "set", "r001"),
         ("job", "s01", "ref", "j1", "add", "r001", "--role", "anchor"), ("job", "s01", "ref", "j1", "remove", "r001", "--pos", "1"),

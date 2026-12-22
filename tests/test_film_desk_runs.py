@@ -1776,7 +1776,7 @@ def test_how_a_job_runs_is_read_with_the_prepares_own_checks(desk):
     assert view("j_d") == {"kind": "paid", "route": "fal-seedance", "why_not": None}
     assert view("j_g") == {"kind": "paid", "route": "fal-seedance", "why_not": None}
     assert view("j_h3") == {"kind": "local", "route": "h3-local", "why_not": None}
-    assert view("j_h3b") == {"kind": "local", "route": None, "why_not": "job j_h3b has no folder in jobs/"}
+    assert view("j_h3b") == {"kind": "local", "route": None, "why_not": "job j_h3b has no prompt yet: write it first"}
     assert view("j_old") == {"kind": "paid", "route": "fal-seedance", "why_not": None}        # a final with no guide clip
     job_json(p / "jobs/j_g", route="fal-kling")                            # the prepare's sentence, word for word
     e = refused(409, desk.mgr.prepare, "alpha", "j_g")
