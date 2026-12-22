@@ -8,7 +8,8 @@ Seeded: project alpha (the desk tests' fixture) with two films (f01 with a story
 steps are done; f02 with neither, so they are skipped), locks in each state, a wanted picture with a prompt on
 route nano-banana-3, two rejected takes sharing a symptom, a draft job with no guide video, a budget and two costs,
 a test only the take log holds, a request of j_d sent and not fetched, a cast member with no picture; project h3demo (the
-target tests' fixture) for the local render. Verdicts wait in both: in alpha a take, a board, stills, texts of its
+target tests' fixture) for the local render; project doors, whose new idea leaves every text after it out of date. The
+stand-in ComfyUI says its last job was the canvas's. Verdicts wait in both: in alpha a take, a board, stills, texts of its
 films and the song; in h3demo a prompt.
 """
 from __future__ import annotations
@@ -19,6 +20,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import types
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -130,6 +132,7 @@ def main() -> int:
     for k in CLEARED:
         os.environ.pop(k, None)
     tfd, tfr, tt = load_tests()
+    import test_redraft as tr
     from test_h3_run import STUB as H3_STUB, STUB_LT, Comfy
     from test_review_run import AGY, FFMPEG, FFPROBE
     from test_voice_run import KEY as VOICE_KEY, Stub as VoiceStub
@@ -148,8 +151,13 @@ def main() -> int:
     tt.add_job(h3demo, "j1", refs=[("r001", "first")])
     tt.wp(h3demo, "j1")
 
+    doors = tr.film(projects / "doors")  # approved throughout, then a new idea and a hand-edited plan
+    tr.new(doors, "film:f01", "story", "story/story_v002.md")
+    tfd.touch(doors / "scenes/s02/plan_v001.md", "edited by hand\n")
+
     # the stand-ins: nothing renders, nothing is sent, nothing is spent
     tools = root / "tools"
+    os.environ["FAKE_FP"] = str(tr.FP_PY)  # the stand-in Claude redrafts with it
     fake_claude = tfd.touch(tools / "fake_claude.py", tfd.FAKE_CLAUDE)
     stub = tfd.touch(tools / "stub_h3_studio.py", SLOW + H3_STUB)
     lt = tfd.touch(tools / "stub_run_longtake.py", STUB_LT)
@@ -166,6 +174,8 @@ def main() -> int:
     os.environ["FAKE_RUNNER_MARKER"] = str(root / "runner_marker.txt")
     os.environ["FAKE_RUNNER_SECONDS"] = "4"
     comfy = Comfy()
+    comfy.history["canvas"] = {"prompt": [1, "canvas", {}, {"client_id": "a-browser", "extra_pnginfo": {"workflow": {}}}, []],
+                               "status": {"messages": [["execution_start", {"timestamp": int(time.time() * 1000)}]]}}
     vsrv = ThreadingHTTPServer(("127.0.0.1", 0), VoiceStub)
     vsrv.daemon_threads = True
     vsrv.calls, vsrv.modes = [], ["ok"]

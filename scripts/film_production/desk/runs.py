@@ -49,6 +49,7 @@ import targets  # noqa: E402  (read only: a target's kind, paid or local)
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import arrival_runs  # noqa: E402
+import comfy_canvas  # noqa: E402  (reads ComfyUI, sends it nothing)
 import run_times  # noqa: E402
 
 log = logging.getLogger("film-desk.runs")
@@ -650,6 +651,7 @@ class RunManager:
         self._watching: set[str] = set()  # run ids this manager is reading (or reserving) now
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
+        self.on_start = self.on_end = None  # told of every run that starts and ends (the desk's run queue)
         self.runner = self._runner_kind()
         self.arrivals = arrival_runs.Arrivals(self, sys.modules[__name__])  # looks and sends nothing until its watch() is started
 
@@ -867,6 +869,64 @@ class RunManager:
         except Exception:
             log.exception("review start %s failed", project)
             raise RunError(500, START_FAILED)
+
+    # ------------------------------------------------------------------ the run queue: what it reads, what it is told
+    def estimate(self, project: str, job: str, L: fp.Ledger) -> dict:
+        """What a run of this job is, costs and took before, read offline: {kind, route, grade, usd, usd_source, time,
+        cannot}. No quote and no gate: the job's check says those. cannot: why it cannot run at all, or None."""
+        pdir = self._pdir(project)
+        jb = next((j for s in L.data["scenes"] for j in s.get("jobs", []) if j.get("id") == job), None)
+        if jb is None:
+            raise RunError(409, f"there is no job {job} in this project")
+        v = self.run_view(pdir, L, jb)
+        out = {"kind": v["kind"], "route": v["route"], "grade": fp.job_grade(jb), "usd": None, "usd_source": None,
+               "time": None, "cannot": v["why_not"]}
+        if v["why_not"]:
+            return out
+        if v["kind"] == "local":
+            size = self._package_facts(self._local_dir(pdir, job, L))["size"]
+            return {**out, "time": self.time_said("local", size, self.local_kind())}
+        j = self._job(pdir, job, L)
+        usd, source = self._price_on_file(j)
+        out.update(usd=usd, usd_source=source, time=self.time_said("paid", self._paid_size(j)))
+        try:
+            self._no_unfinished(j)
+        except RunError as exc:
+            out["cannot"] = exc.message
+        return out
+
+    def going(self) -> list[dict]:
+        """Every run that is going, in every world: {kind, world, what, run, started, time, usd, take and file_n (a paid
+        take's)}; kind None: its marker does not read now."""
+        out = []
+        for d in self._projects():
+            for path in (marker_path(d), slot_path(d, "review"), slot_path(d, "voice")):
+                m = read_marker(path)
+                if m is None:
+                    continue
+                if not usable(m):
+                    out.append({"kind": None if path.name == MARKER else path.stem, "world": d.name, "what": None,
+                                "run": None, "started": None, "time": None, "usd": None, "take": None, "file_n": None})
+                    continue
+                size = {"paid": self._paid_size(m) if m["phase"] == "paid" else None, "resume": FETCHED}.get(
+                    m["phase"], m.get("size"))
+                kind = "fetch" if m["phase"] == "resume" else m["phase"]
+                out.append({"kind": kind, "world": d.name, "what": m.get("job") or m.get("key") or m.get("scene"),
+                            "run": m["run_id"], "started": m["started"],
+                            "usd": finite_num(m.get("usd")) if m["phase"] == "paid" else None, "take": m.get("take"),
+                            "file_n": m.get("file_n"),
+                            "time": self.time_said(kind, size if isinstance(size, str) else None, m["runner"])})
+        return out
+
+    @staticmethod
+    def _tell(hook, run: dict) -> None:
+        """What a hook cannot do is logged: it never touches the run."""
+        if hook is None:
+            return
+        try:
+            hook(run)
+        except Exception:
+            log.exception("the run queue was not told of %s", run["id"])
 
     # ------------------------------------------------------------------ how long runs took
     def times(self) -> list[dict]:
@@ -1445,6 +1505,7 @@ class RunManager:
         with self._guard:
             self._runs[pdir.name] = run
         log.info("runner started: %s %s take %s (%s), log %s", pdir.name, m["job"], m["take"], m["phase"], m["log"])
+        self._tell(self.on_start, run)
         self._watch(run)
         return run
 
@@ -1811,6 +1872,7 @@ class RunManager:
             run["log_refused"] = log_refused
             run["resume_id"] = resume_id
         self._keep_time(run)
+        self._tell(self.on_end, run)
 
     def _take_by_request(self, pdir: Path, jid: str, pid: str | None) -> dict | None:
         if not pid:
@@ -1939,14 +2001,15 @@ class RunManager:
         problems = [x.strip()[len("blocked: "):] for x in clean if x.strip().startswith("blocked: ")]
         if problems:
             raise RunError(409, f"{len(problems)} problem(s) block this render", problems)
+        canvas = comfy_canvas.read(comfy_canvas.address(self))
         out = {"job": job, "target": facts["target"], "grade": facts["grade"], "mode": facts["mode"], "lines": clean,
-               "problems": [], **writes_fields(pdir, text, "take"), "sends": g["sends"], "gate_line": g["gate"]["line"],
+               "problems": canvas["lines"], **writes_fields(pdir, text, "take"), "sends": g["sends"], "gate_line": g["gate"]["line"],
                "notices": g["notices"], "time": self.time_said("local", facts["size"], self.local_kind())}
         if facts["chain"]:
             out["minutes"] = next((hit.group(0).strip() for x in clean if (hit := re.search(r"GPU budget[^;]*", x))),
                                   None)
         q = {"id": secrets.token_urlsafe(24), "job": job, "dir": jdir, "rev": rev, "pkg": pkg_sha,
-             "size": facts["size"],
+             "size": facts["size"], "canvas": canvas["id"], "unread": canvas["holds"] is None,
              "expires": time.monotonic() + LOCAL_QUOTE_S}
         with self._op:
             self._reconcile()
@@ -1958,6 +2021,7 @@ class RunManager:
     def _local_start(self, project: str, quote, confirm) -> dict:
         pdir = self._gate_tool(project, LOCAL_IN_PANEL)
         key, gone = pdir.name, "that is not a live render quote: prepare the render again"
+        canvas = comfy_canvas.read(comfy_canvas.address(self))  # asked again: a quote holds for ten minutes
         with self._op:
             q = self._tool_quote(self._local_quotes, key, quote, gone)
             if not isinstance(confirm, str) or confirm != q["job"]:
@@ -1966,6 +2030,17 @@ class RunManager:
                 with self._guard:
                     self._local_quotes.pop(key, None)
                 raise RunError(409, "the ledger or the package changed since the dry run: prepare the render again")
+            n = canvas["running"] + canvas["pending"]
+            lost = (f"ComfyUI is working on {n} job{'' if n == 1 else 's'} now, and the render would replace the results: "
+                    "prepare the render again when its queue is empty" if n else
+                    "ComfyUI ran a job from its canvas after this check, and the render would replace its results: "
+                    "prepare the render again" if canvas["holds"] and canvas["id"] != q["canvas"] else
+                    "whether ComfyUI holds results of your canvas could not be read just now: prepare the render again"
+                    if canvas["holds"] is None and not q["unread"] else None)  # said at the check, it was pressed knowing it
+            if lost:
+                with self._guard:
+                    self._local_quotes.pop(key, None)
+                raise RunError(409, lost)
             g = self._job_gate(pdir, q["dir"])
             if not g["gate"]["ok"]:
                 raise RunError(409, g["gate"]["line"])
@@ -2248,6 +2323,7 @@ class RunManager:
         with self._guard:
             run["_store"][pdir.name] = run
         log.info("%s started: %s %s, log %s", script, pdir.name, m.get("job") or m.get("key"), m["log"])
+        self._tell(self.on_start, run)
         self._watch_tool(run)
         return run
 
@@ -2394,6 +2470,7 @@ class RunManager:
             run["said"] = said.removeprefix("error: ") if said else None
             run["report"] = report if run["kind"] == "review" else None
         self._keep_time(run)
+        self._tell(self.on_end, run)
 
     # ------------------------------------------------------------------ snapshots
     @staticmethod

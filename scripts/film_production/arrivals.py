@@ -67,7 +67,9 @@ def arrived(data, film: dict, world: str) -> list[dict]:
             continue
         for c in changes:
             path = c["path"]
-            if path[2:] in (["film"], ["scenes"]):  # moved into the film: what it held was there before
+            was = c.get("before") if path[2:] == ["scenes"] and isinstance(c.get("before"), list) else []
+            if path[2:] in (["film"], ["scenes"]) and not scenes & {x for x in was if isinstance(x, str)}:
+                # moved into the film: what it held was there before; one that was in the film already stays in the row
                 out = {k: a for k, a in out.items() if a["owner"] != path[1]}
             hit = _added(path, c.get("after"))
             if hit and e.get("by") == "director" and "reverts" not in e and (path[1] in scenes or path[1] in library):

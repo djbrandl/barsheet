@@ -8,16 +8,18 @@
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes, nextTask } from "../ui.js";
 import { activityButton } from "../activity.js";
-import { affectedList, itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
+import { itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
 import { factTime, factKind, withoutWords } from "../facts.js";
 import { arrivalsLine } from "../arrivals.js";
 import { runRoutine } from "../routines.js";
+import { outOfDateSec } from "../outofdate.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey, ruleThere } from "../keys.js";
 import { openFilmSettings, backgroundSec, spentWords } from "./world.js";
+import { variantOf } from "../forks.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, head, project, fid, ctx, film, lay, busy, learn, sel, seq, strip, readSeq}
@@ -126,7 +128,7 @@ function statement(L) {
         arr(L.routines).map((r) => button(r.title || r.name, { title: r.asks ? `Asks first: ${r.asks}` : "Runs the routine in the conversation", onClick: () => runRoutine(ctx, r.name) }))),
     ];
   }
-  const task = n.what ? `${cap(plainStep(n.what))}.` : "Every step is done.";
+  const task = n.what ? `${cap(nextTask(n))}.` : "Every step is done.";
   return [h("h1", { class: "fl-statement" }, task), second(n.where ? `Where: ${n.where}.` : "")];
 }
 
@@ -349,15 +351,8 @@ function attention(L) {
   if (!aff || !model) return h("p", { class: "small faint" }, "Out of date and flags could not be read.");
   // this film's own items; the world's (cast, places, library, locks) are on the world page
   const mine = (x) => itemFilm(x.item, L.film.d, model) === L.fid;
-  const affected = arr(aff.affected).filter(mine);
   return [
-    sec("Out of date", affected.length,
-      affected.length ? [button("Review these with Claude", { small: true, title: "A ramifications review of every entry, in the world conversation", onClick: () => reviewAll(L, affected) })] : null,
-      affected.length ? affectedList(L.project, affected, model, null, (x) => {
-        const note = `${x.text || x.kind || "out of date"}${x.cause ? ` (cause: ${x.cause})` : ""}`.slice(0, 300);
-        const said = L.ctx.ramify ? L.ctx.ramify(x.item, itemLabel(x.item, model), { note }) : "The review could not be started from here.";
-        if (said !== "started") toast(said, "info");
-      }, { rowLabel: "Review with Claude" }) : h("p", { class: "muted" }, "Everything in this film agrees with what it was made from.")),
+    outOfDateSec(L, L.fid),
     flagsSection(L, arr(aff.flags).filter(mine), "No open flags on this film's scenes, shots or jobs."),
   ];
 }
@@ -371,6 +366,7 @@ function filmFactsSec(L) {
   return sec("This film", null, [button("Film settings", { small: true, onClick: () => openFilmSettings(L.ctx, L.fid) }), activityButton(L.ctx, `film:${L.fid}`, "this film")],
     h("dl", { class: "fl-facts" },
       row("Title", f.title), row("About", f.about), row("Film id", f.id),
+      f.forked_from ? [h("dt", {}, "Made as"), h("dd", {}, variantOf(L.project, f))] : null,
       row("Target length", f.target_length_s ? `${f.target_length_s} s` : null),
       row("Planned", L.lay && L.lay.planned !== null ? `${L.lay.planned} s` : "no length yet"),
       row("Budget", f.budget_usd ? fmt.money(f.budget_usd) : null),

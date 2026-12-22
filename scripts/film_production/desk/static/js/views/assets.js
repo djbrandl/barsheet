@@ -13,6 +13,7 @@ import { reviewButton } from "../runs.js";
 import { clipButton } from "../clipidea.js";
 import { routineButton, draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
+import { sourceLine } from "../sources.js";
 
 const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
 const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a" };
@@ -408,6 +409,7 @@ function castCard(c, sheets) {
       discussButton(L.ctx, `cast:${c.name}`, c.name)),
     stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name }),
     facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
+    sourceLine(c, L.data.assets.library, L.project),
     sheet && sheet.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`)) : null);
 }
 
@@ -424,6 +426,7 @@ function placeCard(l, plates) {
       discussButton(L.ctx, `location:${l.name}`, l.name)),
     stateControl({ op: "location.state", fixed: { name: l.name }, state: l.state, log: l.state_log, label: l.name }),
     facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
+    sourceLine(l, L.data.assets.library, L.project),
     plate && plate.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `location:${l.name}`, `${l.name}'s plate`)) : null);
 }
 
@@ -567,18 +570,28 @@ function guidesSection(d) {
 }
 
 // ----------------------------------------------------------------------------- wanted
-/** The cast sheets and place plates to attach when making a wanted picture by hand, from the model. */
+/** What to attach when making a wanted picture by hand, from the model: cast sheets, place plates, and the source
+    pictures of each that is a real design, and of the entry itself. */
 function attachList(e, model) {
   if (!model) return [];
   const out = [];
+  const sources = (x) => {
+    for (const id of arr(x && x.real_refs)) {
+      const pic = arr(model.library).find((y) => y.id === id);
+      if (pic && pic.file && pic.file.exists && !out.some((o) => o.file.path === pic.file.path)) out.push({ what: `source picture ${id}`, file: pic.file });
+    }
+  };
   for (const n of arr(e.cast)) {
     const c = arr(model.cast).find((x) => x.name === n);
     if (c && c.sheet_file && c.sheet_file.exists) out.push({ what: `${n}'s sheet`, file: c.sheet_file });
+    sources(c);
   }
   for (const n of arr(e.locations)) {
     const l = arr(model.locations).find((x) => x.name === n);
     if (l && l.plate_file && l.plate_file.exists) out.push({ what: `${n}'s plate`, file: l.plate_file });
+    sources(l);
   }
+  sources(e);
   return out;
 }
 
@@ -765,6 +778,7 @@ function libraryRow(e) {
       facts([["tags", arr(e.tags).join(", ")], ["cast", arr(e.cast).join(", ")], ["places", arr(e.locations).join(", ")], ["scenes", arr(e.scenes).join(", ")],
         ["used by", arr(e.used_by).join(", ")], ["route", e.route ? ROUTE_WORDS[e.route] || e.route : ""], ["made on", e.surface],
         ["generations", e.uses === null || e.uses === undefined ? "" : String(e.uses)]]),
+      sourceLine(e, L.data.assets.library, L.project),
       stateControl({ op: "ref.state", fixed: { id: e.id }, state: e.state, log: e.state_log, label: e.id }),
       file.url && (e.kind === "image" || e.kind === "video") ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `library:${e.id}`, `Library ${e.id}`), e.kind === "video" && L.film ? clipButton(L.ctx, "Start an idea from this clip", e.id) : null) : null,
       reports.el));

@@ -13,7 +13,7 @@ nothing). prompt.txt is written once in Replicate's tag style (@image_1, @video_
 per route when sent; a route with no audio input drops the "@audio_1 = ..." line and the audio files. Paths in
 job.json are relative to the job folder. Keys are read from env first, then a token file, and are never printed:
 fal = FAL_KEY / fal_token.txt beside this file; WaveSpeed = WAVESPEED_API_KEY / wavespeed_token.txt beside this file;
-Replicate = REPLICATE_API_TOKEN / the Replicate node's token file.
+Replicate = REPLICATE_API_TOKEN / replicate_token.txt beside this file.
 Route status: there is no default route (2026-12-08): job.json names it ("fal-seedance" for Seedance 2.5) or --route does.
 fal-kling (2026-10-31): kling/v4/reference-to-video; Bronson's clip becomes a voice id via
 create-voice, cached in fal_voice.json; with a key the dry run uploads to fal's CDN, free, but never calls
@@ -525,7 +525,7 @@ def rp_fetch(rq, s, key, rec):
 REPLICATE = SimpleNamespace(
     **KLING_MEDIA, name="replicate", cache_name="replicate", model="kwaivgi/kling-v4.0", image_max=10, video_max=5,
     durations=range(3, 31), durations_label="3-30 s", key_env="REPLICATE_API_TOKEN",
-    key_file=ROOT / "custom_nodes" / "comfyui_replicate_video" / "replicate_token.txt",
+    key_file=HERE / "replicate_token.txt",
     label=lambda job: f"{job['model']} @ {job.get('version', '?')[:12]}",
     job_checks=lambda job: [("Replicate version id", bool(re.fullmatch(r"[0-9a-f]{64}", job.get("version", ""))),
                              job.get("version", ""))],

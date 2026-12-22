@@ -120,6 +120,19 @@ def test_a_scene_moved_into_the_film_brings_nothing_that_was_in_it(w):
     assert w.items() == [new]
 
 
+def test_a_variant_starts_with_it_off_and_what_waits_in_the_parent_still_goes(w):
+    w.on()
+    w.do("ref", "add", touch(w.p / "refs/lamp.png", b"l" * 50), "--about", "a lamp", "--scene", "s01")
+    new = w.take()
+    w.do("film", "fork", "f01")
+    d = w.data()
+    lamp = next(x for x in d["library"] if x["path"] == "refs/lamp.png")
+    assert d["films"][1]["forked_from"]["film"] == "f01" and "review_arrivals" not in d["films"][1] and len(lamp["scenes"]) == 2
+    assert fp.film_facts(fp.Ledger(str(w.p)).load(), "f02")["review_arrivals"] is None
+    st = w.look(3)
+    assert sorted(w.items()) == [f"library:{lamp['id']}", new] and list(st["films"]) == ["f01"]
+
+
 @pytest.mark.parametrize("change", [
     lambda f, log: f["review_arrivals"].update(world="elsewhere"),  # an opened archive, a copied folder
     lambda f, log: log[-1].update(by="claude"), lambda f, log: log[-1].pop("changes"), lambda f, log: log[-1].update(n="x"),
