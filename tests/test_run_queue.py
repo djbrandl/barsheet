@@ -118,6 +118,17 @@ def test_a_job_is_not_queued_while_its_own_run_is_going(q, monkeypatch):
     assert order(q.add("alpha", "j_a")) == [("beta", "j_a"), ("alpha", "j_a")]
 
 
+def test_a_fetch_that_starts_while_the_job_is_being_queued_is_seen(q, monkeypatch):
+    going, estimate, real = [], q.app.paid.estimate, q.app.paid.going
+
+    def slow(*args):
+        going.append({"world": "alpha", "what": "j_a", "kind": "fetch", "run": "r1"})  # it starts meanwhile
+        return estimate(*args)
+    monkeypatch.setattr(q.app.paid, "estimate", slow)
+    monkeypatch.setattr(q.app.paid, "going", lambda: [*real(), *going])
+    assert "is going now" in refused(409, q.add, "alpha", "j_a").message
+
+
 def test_one_odd_ledger_value_stays_with_its_row(q):
     q.add("alpha", "j_a")
     q.add("beta", "j_a")

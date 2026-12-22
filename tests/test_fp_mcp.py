@@ -461,6 +461,15 @@ def test_a_redraft_turn_reads_and_registers_its_own_new_versions_and_nothing_els
                  ["art", "alpha", "project", "song", "add", "new.md"], ["plan", "alpha", "s01", "add", "./plan_v9.md"]):
         text, err = call(redraft, "fp", args)
         assert not err, (args, text)
+    registered = (alpha / "production.json").read_bytes()
+    touch(alpha / "plan_v9.md", "plan, corrected\n")  # once only: a second version on the same file loses the first text
+    for path in ("plan_v9.md", "./plan_v9.md"):
+        assert "is registered already" in refused(redraft, "fp", ["plan", "alpha", "s01", "add", path])
+    for cfg in (redraft, none):
+        assert "files no learning" in refused(cfg, "learnings", ["add", "--text", "sneaked", "--by", "claude"])
+        assert not call(cfg, "learnings", ["list"])[1]
+    assert (alpha / "production.json").read_bytes() == registered
+    assert not inbox.exists() or "sneaked" not in inbox.read_text(encoding="utf-8")
     touch(alpha / "newer.md", "three\n")
     text, err = call(plain, "fp", ["art", "alpha", "project", "song", "amend", "v2", "newer.md"])
     assert not err, text

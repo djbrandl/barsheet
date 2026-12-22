@@ -3702,10 +3702,11 @@ class App:
         name, job = need_id(body, "project"), need_id(body, "job")
         self.proj_dir(name)
         self.paid.busy()  # a run that has ended is finished first
-        going = {(g["world"], g["what"]) for g in self.paid.going() if g["kind"] in (*run_queue.QUEUED, "fetch")}
         cannot = self.paid.estimate(name, job, self.load(name)[0])["cannot"]
         if cannot:
             raise HttpError(409, cannot)
+        # asked last: the estimate takes a moment, and a fetch may start in it
+        going = {(g["world"], g["what"]) for g in self.paid.going() if g["kind"] in (*run_queue.QUEUED, "fetch")}
         self.queue.add(name, job, going)
         return run_queue.view(self)
 

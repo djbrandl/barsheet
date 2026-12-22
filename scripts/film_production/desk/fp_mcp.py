@@ -236,14 +236,28 @@ def leaving_locked(a, pdir: Path) -> str | None:
     return "unlocking what the director locked" if fp.state_of(entry) == "locked" else None
 
 
-def new_versions_only(cfg: Config, a) -> None:
-    """In a redraft: reading, and registering one of its own new files as the version it was made for. Raises Refused."""
+def is_registered(pdir: Path, at: Path) -> bool:
+    """A version in the ledger names this file. False when the ledger cannot be read: fp itself says why."""
+    try:
+        L = fp.Ledger(str(pdir)).load()
+        return any((L.dir / e["path"]).resolve() == at for *_, sl in fp.slots_of(L.data)
+                   for e in sl["versions"] if e.get("path"))
+    except (fp.UserError, fp.LedgerError, OSError):
+        return False
+
+
+def new_versions_only(cfg: Config, a, pdir: Path) -> None:
+    """In a redraft: reading, and registering each of its own new files once, as the version it was made for. Raises
+    Refused."""
     if cfg.new_versions is None or fp.is_read(a):
         return
     if a.cmd in ("art", "plan") and a.op == "add":
         scope, kind = (a.scope, a.kind) if a.cmd == "art" else (a.sid, "plan")
         at = (cfg.base / a.path).resolve()
         if any((scope, kind) == (s, k) and at == (cfg.base / p).resolve() for s, k, p in cfg.new_versions):
+            if is_registered(pdir, at):  # again would leave two versions on one file, the first one's words gone
+                raise Refused(f"{a.path[:200]} is registered already, and this turn registers each file once. If its text "
+                              "was changed since, name that in the report.")
             return
     mine = "; ".join(f"art {cfg.project} {s} {k} add {p}" for s, k, p in cfg.new_versions)
     raise Refused(f"this turn reads the ledger and registers its own new files, nothing else: {mine}.")
@@ -281,7 +295,7 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
     what = director_act(a)
     if what:
         raise Refused(DIRECTOR.format(what=what))
-    new_versions_only(cfg, a)
+    new_versions_only(cfg, a, pdir)
     if explicit(args, "--by") and getattr(a, "by", None) not in (None, "claude"):
         raise Refused(DIRECTOR.format(what="speaking as the director") if a.by == "director"
                       else f"a turn writes as claude, never as {a.by}.")
@@ -328,6 +342,8 @@ def learnings_argv(cfg: Config, args: list[str]) -> list[str]:
     allowed = LEARNINGS_PROJECT if cfg.project else LEARNINGS_PLATFORM
     if args[0] not in allowed:
         raise Refused(f"learnings takes {', '.join(allowed)} here.")
+    if cfg.new_versions is not None and args[0] != "list":
+        raise Refused("this turn files no learning: name it in the report.")
     try:
         with quiet():
             a = platform_learnings.build_parser().parse_args(args)
