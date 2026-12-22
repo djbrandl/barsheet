@@ -142,7 +142,7 @@ function kept(key, input) {
   return input;
 }
 
-const DRAW_AHEAD = "1200px";
+const DRAW_AHEAD = 1200; // pixels
 /** Rows drawn only as they come near the screen: `build` makes the row of `item` (its data-item). A row not drawn yet
  * stands as an empty box of the height it had, or about `height`, so an address still finds it. */
 function onDemand(item, height, build) {
@@ -159,13 +159,20 @@ function onDemand(item, height, build) {
   return box;
 }
 
+/** Draw the boxes that are on the screen or near it; how many there were. */
+function drawNear(L) {
+  const near = [...L.el.querySelectorAll(".as-undrawn")].filter((b) => { const r = b.getBoundingClientRect(); return r.bottom > -DRAW_AHEAD && r.top < window.innerHeight + DRAW_AHEAD; });
+  for (const b of near) { L.drawer.unobserve(b); b.draw(); }
+  return near.length;
+}
+
 /** The two watchers behind onDemand, anew for each redraw: which boxes come near the screen, and how high drawn rows are. */
 function watchRows(L) {
   if (L.drawer) L.drawer.disconnect();
   if (L.rowSizes) L.rowSizes.disconnect();
   L.drawer = new IntersectionObserver((seen) => {
     for (const x of seen) if (x.isIntersecting) { L.drawer.unobserve(x.target); x.target.draw(); }
-  }, { root: L.el, rootMargin: DRAW_AHEAD });
+  }, { root: L.el, rootMargin: `${DRAW_AHEAD}px` });
   L.rowSizes = new ResizeObserver((seen) => { for (const x of seen) if (x.target.isConnected) L.heights.set(x.target.dataset.item, x.target.offsetHeight); });
 }
 
@@ -196,6 +203,8 @@ function markItem() {
   if (L.marked !== item) {
     L.marked = item;
     target.scrollIntoView({ block: "center" });
+    // rows drawn above it now would push it away: draw what is near first, until it stays
+    for (let i = 0; i < 5 && drawNear(L); i++) (L.el.querySelector(".as-marked") || target).scrollIntoView({ block: "center" });
   }
 }
 
