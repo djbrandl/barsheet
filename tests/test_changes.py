@@ -3,6 +3,7 @@ fp revert. Every test works on a tmp_path project."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import random
 import subprocess
@@ -341,7 +342,7 @@ def test_refusals(capsys, world, monkeypatch):
     code, _, err = run(capsys, "revert", world, n, "--seen", len(ledger(world)["log"]) - 1)
     assert code == 1 and "changed since this was shown" in err
     ok(capsys, "revert", world, n, "--seen", len(ledger(world)["log"]))
-    assert f"already reverted, by change {n + 1}" in refused(capsys, world, n)
+    assert f"already undone, by change {n + 1}" in refused(capsys, world, n)
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
     code, _, err = run(capsys, "revert", world, n + 1)
     assert code == 3 and "director's to do on the desk: reverting change" in err
@@ -712,6 +713,10 @@ def a_command(rng, proj):
         lambda: ("lock", "set", "K002", *pick((("--kind", "light", "--owner", place), ("--kind", "voice", "--owner", name)))),
         lambda: ("flag", "add", "--item", pick((f"scene:{sid}", f"shot:{sh}", f"job:{jid}", f"library:{rid}")), "--text", "x"),
         lambda: ("flag", "set", "F001", "--state", pick(("open", "addressed"))),
+        lambda: ("art", "project", "story", "add", new("story/{n}.md")),
+        lambda: ("art", "project", "story", "amend", v, new("new_{n}.txt")),
+        lambda: ("art", "project", "story", "remove", pick((v, "older", "all"))),
+        lambda: ("review", "project", "story", v, pick(("approve", "reject"))),
     ])()
 
 
@@ -732,6 +737,10 @@ def objections(capsys, proj) -> dict:
         give("ref", "set", x["id"], "--cast", ",".join(x["cast"]), "--location", ",".join(x["locations"]), "--scene",
              ",".join(x["scenes"]))
         give("ref", "state", x["id"], fp.state_of(x), "--evidence", "x")
+    for f in d["films"]:
+        for x in f["artifacts"]["story"]["versions"]:
+            if hashlib.sha1((proj / x["path"]).read_bytes()).hexdigest() != x["sha1"]:
+                out[f["id"], x["v"]] = "not the words it was registered with"
     paths = [x["path"] for x in d.get("library") or [] if x.get("path")]
     if len(paths) != len(set(paths)):
         out["one file twice"] = str(paths)
@@ -832,7 +841,7 @@ def test_no_revert_leaves_what_a_command_would_refuse(capsys, world, seed):
 
 
 # --------------------------------------------------------------------------- an edit in place, and a removal
-def test_an_edit_in_place_and_a_removal_are_in_the_history_and_are_not_put_back_yet(capsys, world, monkeypatch):
+def test_an_edit_in_place_and_a_removal_are_in_the_history_and_are_put_back(capsys, world, monkeypatch):
     story = lambda: ledger(world)["films"][0]["artifacts"]["story"]
     approved = last(world)["n"]
     monkeypatch.setenv("CLAUDECODE", "1")  # a session at the terminal: the entry, its note and the history agree on who
@@ -841,17 +850,25 @@ def test_an_edit_in_place_and_a_removal_are_in_the_history_and_are_not_put_back_
     amended = last(world)
     assert amended["by"] == "claude" and "story v1 amended by claude (was approved" in amended["event"]
     assert story()["versions"][0]["edited_by"] == story()["versions"][0]["notes"][-1]["by"] == "claude"
-    assert "edit in place cannot be undone here yet" in refused(capsys, world, amended["n"])
+    v1 = world / "story/story_v001.md"
+    undo(capsys, world)
+    assert v1.read_text() == "one" and "edited" not in story()["versions"][0] and story()["versions"][0]["sha1"] == fp.file_sha1(v1)
+    undo(capsys, world)  # and the undo is undone
+    assert v1.read_text() == "other words" and story()["versions"][0]["edited_by"] == "claude"
+    ok(capsys, "revert", world, amended["n"])
+    assert v1.read_text() == "one"
+    ok(capsys, "revert", world, last(world)["n"])
     ok(capsys, "art", world, "project", "story", "add", touch(world / "story/story_v002.md", "two"))
     ok(capsys, "art", world, "project", "story", "remove", "v1")
     removed = last(world)
     assert removed["by"] == "director" and "story v1 removed by director (was approved)" in removed["event"]
-    err = refused(capsys, world, removed["n"])
-    assert "removed version cannot be put back here yet" in err and "Backup" in err
-    err = refused(capsys, world, approved)  # what stands in the way cannot be reverted either: that is said, not advised
-    assert f"by change {removed['n']}" in err and "cannot be put back here yet" in err and "Revert that one first" not in err
+    assert not v1.exists()
+    err = refused(capsys, world, approved)
+    assert f"v1 was removed since, by change {removed['n']}. Undo that one first." in err
+    undo(capsys, world)
+    assert v1.read_text() == "other words" and [x["v"] for x in story()["versions"]] == ["v1", "v2"]
     ok(capsys, "art", world, "project", "story", "remove", "all")
-    assert "cannot be put back here yet" in refused(capsys, world)
+    assert not story()["versions"] and not v1.exists()
     seen = [s["n"] for s in fp.history(ledger(world), "film:f01/story")]
     assert {amended["n"], removed["n"], last(world)["n"]} <= set(seen)
     ok(capsys, "art", world, "project", "story", "add", touch(world / "story/story_v003.md", "three"))

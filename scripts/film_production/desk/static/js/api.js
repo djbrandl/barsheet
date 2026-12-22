@@ -11,6 +11,10 @@ export class ApiError extends Error {
 
 import { filmQuery } from "./nav.js";
 
+const seenMarks = new Map(); // a text file's address -> the mark of the words last read from it here
+/** The mark of the words last read at a file's `text_url` on this page, or undefined. */
+export const seenAt = (url) => seenMarks.get(url);
+
 const GENERIC = "The desk could not do that. The server log has the reason.";
 
 /** How long an answer is waited for, what is said then, and what a write without one calls: set by the phone's page only. A
@@ -104,8 +108,8 @@ export const api = {
   refs: (p, film) => request("GET", pUrl(p, "/refs" + filmQuery(film))),
   takes: (p, film) => request("GET", pUrl(p, "/takes" + filmQuery(film))),
   files: (p, rel) => request("GET", pUrl(p, "/files?" + query({ path: rel }))),
-  /** `url` is a file's `text_url`. */
-  text: (url) => request("GET", url),
+  /** `url` is a file's `text_url`. What was read is remembered: a verdict is on those words (seenAt). */
+  text: (url) => request("GET", url).then((d) => { if (d && d.seen) seenMarks.set(url, d.seen); return d; }),
 
   review: (p, body) => request("POST", pUrl(p, "/review"), body),
   castAdd: (p, body) => request("POST", pUrl(p, "/cast"), body),
@@ -172,6 +176,8 @@ export const api = {
   symptoms: () => request("GET", "/api/symptoms"),
   /** {film, scope, story: {versions, current, text}, script: {...}, song: {...}} */
   story: (p, film) => request("GET", pUrl(p, "/story" + filmQuery(film))),
+  /** Two versions of a text side by side: {versions, current, a, b, rows}. */
+  compare: (p, { scope, kind, a, b }) => request("GET", pUrl(p, "/compare?" + query({ scope, kind, a, b }))),
   /** One job: {job, scene, package, problems, package_error, written, prompt, refs, takes}. */
   job: (p, id) => request("GET", pUrl(p, "/job?" + query({ id }))),
   /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */
@@ -180,10 +186,10 @@ export const api = {
   outOfDate: (p, film) => request("GET", pUrl(p, "/out-of-date") + filmQuery(film)),
   /** The reports registered on an item: {reports: [{id, by, model, date, path, stale, verified, file}]}. */
   reviews: (p, key) => request("GET", pUrl(p, "/reviews?" + query({ key }))),
-  /** An item's changes, newest first: {changes: [{n, at, by, events, fields, elsewhere, reverted_by, stays}], older, next}. */
+  /** An item's changes, newest first: {changes: [{n, at, by, events, fields, elsewhere, reverts, reverted_by, stays}], older, next}. */
   activity: (p, item, before) => request("GET", pUrl(p, "/activity?" + query({ item, before }))),
-  /** What reverting change `n` would put back: {n, refused, seen, fields}. */
-  revertPreview: (p, n) => request("GET", pUrl(p, "/activity/preview?" + query({ n }))),
+  /** What undoing change `n` ("last": the newest that stands, of `item` or the world) would put back: {n, at, by, events, refused, seen, fields, texts, notices}; n null: none. */
+  revertPreview: (p, n, item = null) => request("GET", pUrl(p, "/activity/preview?" + query({ n, item }))),
   /** A project text file as text: {text, truncated}. */
   projectText: (p, path) => request("GET", pUrl(p, "/text?" + query({ path }))),
   /** The film platform: {inbox, capabilities}. */

@@ -1,0 +1,19 @@
+/* barsheet: two texts side by side (compare.js: cmp-*). The changed words carry the mark; the sign between the columns says
+   what happened to the line, so colour is never the only word for it. */
+.cmp-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
+.cmp-head .select { width: 100%; }
+.cmp { display: flex; flex-direction: column; border: 1px solid var(--line-soft); border-radius: var(--radius-s); overflow: hidden; }
+.cmp-row { display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr); }
+.cmp-cell { display: grid; grid-template-columns: 34px minmax(0, 1fr); padding: 2px 8px 2px 0; color: var(--muted); }
+.cmp-cell.changed, .cmp-cell.added, .cmp-cell.removed { background: var(--raised); color: var(--text); }
+.cmp-n { text-align: right; padding-right: 10px; color: var(--faint); font-family: var(--mono); font-size: 12px; line-height: 1.7; }
+.cmp-text { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
+.cmp-text mark { background: var(--grey-bg); color: var(--text); text-decoration: underline; text-underline-offset: 3px; border-radius: 2px; }
+.cmp-sign { text-align: center; color: var(--text); font-family: var(--mono); }
+.cmp-fold { appearance: none; border: 0; border-block: 1px solid var(--line-soft); background: transparent; color: var(--muted); font: inherit; font-size: 13px; padding: 6px; cursor: pointer; }
+.cmp-fold:hover { background: var(--hover); color: var(--text); }
+@media (max-width: 640px) {
+  .cmp-cell { grid-template-columns: minmax(0, 1fr); padding-left: 6px; }
+  .cmp-n { display: none; }
+  .cmp-row { grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); }
+}

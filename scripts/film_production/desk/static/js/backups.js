@@ -4,6 +4,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, field, modal, spinner, emptyState, errorText, toast } from "./ui.js";
 import { refusalView } from "./form.js";
+import { openUndo } from "./activity.js";
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 const WHO = { director: "You", claude: "Claude" };
@@ -50,10 +51,11 @@ export function backupBody(ctx) {
       h("div", { class: "fm-out", attrs: { role: "status" } }, busy ? null : said.get(project)),
       arr(d.archives).map((a) => archiveRow(ctx, a)),
       h("h3", { class: "wd-sub" }, "Kept before a removal"),
-      h("p", { class: "small muted wd-note" }, removed.length
-        ? "Before anything is removed, the ledger as it was is copied here, and any file the removal deletes. To put a removed thing back, use Revert in the world's Activity. A removed version of an idea, script or song brief has no Revert yet: its file is in the copy, in the folder removed."
-        : "Nothing has been removed since copies are made."),
-      (all ? removed : removed.slice(0, SHOWN)).map(removedRow),
+      h("p", { class: "small muted wd-note" }, `${removed.length
+        ? "Before anything is removed, the ledger as it was is copied here, and any file the removal deletes."
+        : "Nothing that was removed is kept here."} ${keptWords(d.days)}`),
+      d.edits && d.edits.count ? h("p", { class: "small muted wd-note" }, `Also kept: the words before ${d.edits.count} ${d.edits.count === 1 ? "edit" : "edits"} in place, ${fmt.bytes(d.edits.bytes)}. Undo in the text's Activity puts them back.`) : null,
+      (all ? removed : removed.slice(0, SHOWN)).map((r) => removedRow(ctx, r)),
       removed.length > SHOWN && !all ? button(`Show all ${removed.length}`, { small: true, onClick: () => { all = true; paint(d); } }) : null);
   }
 
@@ -95,17 +97,30 @@ function archiveRow(ctx, a) {
     a.error ? null : h("div", { class: "fl-row-acts" }, button("Open as a new world", { small: true, onClick: () => openArchive(ctx(), a) })));
 }
 
-function removedRow(r) {
+/** How long what was removed is kept, in words; `days` 0 is for good, null could not be read. */
+function keptWords(days) {
+  const time = days ? `Each copy goes for good ${days} ${days === 1 ? "day" : "days"} after the removal, with the first change of the world from then on, and Activity says so`
+    : days === 0 ? "The copies are kept for good" : "The set time cannot be read, so nothing is emptied";
+  return `${time}; the time is in World settings. Archives are never emptied.`;
+}
+
+/** When a copy goes; one past its time goes with the world's next change, so it can still be put back. */
+const goesWords = (at) => (!at ? "" : new Date(at) > new Date() ? `goes for good ${fmt.datetime(at)}` : "goes for good with the next change of this world");
+
+function removedRow(ctx, r) {
   const kept = arr(r.files).filter((f) => f.kept);
   const stay = arr(r.files).filter((f) => f.stays);
   const gone = arr(r.files).filter((f) => !f.kept && !f.stays);
   return h("div", { class: "fl-row" },
     h("div", { class: "fl-row-text" },
       r.said.map((x) => h("span", {}, x)),
-      h("span", { class: "small muted" }, [WHO[r.by], r.at ? fmt.datetime(r.at) : "", kept.length ? `${files(kept.length)} and the ledger, ${fmt.bytes(r.bytes)}` : `the ledger, ${fmt.bytes(r.bytes)}`].filter(Boolean).join(" · ")),
+      h("span", { class: "small muted" }, [WHO[r.by], r.at ? fmt.datetime(r.at) : "", kept.length ? `${files(kept.length)} and the ledger, ${fmt.bytes(r.bytes)}` : `the ledger, ${fmt.bytes(r.bytes)}`, goesWords(r.goes)].filter(Boolean).join(" · ")),
       stay.length ? h("span", { class: "small muted" }, `Still in the world's folder: ${stay.map((f) => f.path).join(", ")}`) : null,
       kept.map((f) => leftOut(f.left_out)),
-      gone.map((f) => h("span", { class: "small amber" }, `Not kept: ${f.path} (${f.why})`))));
+      gone.map((f) => h("span", { class: "small amber" }, `Not kept: ${f.path} (${f.why})`))),
+    r.change === null ? null : h("div", { class: "fl-row-acts" }, r.undone
+      ? h("span", { class: "pill none" }, "put back")
+      : button("Put back", { small: true, title: "See what goes back first", onClick: () => openUndo(ctx(), { n: r.change, item: "project", label: r.said[0] }) })));
 }
 
 /** Open an archive as a new world: `chosen` one, or one picked from every archive there is. */

@@ -202,6 +202,13 @@ body.no-project #dock, body.dock-closed #dock { display: none; }
 .input:focus, .select:focus, .textarea:focus { border-color: var(--grey); }
 .textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
 .input.narrow { width: 96px; }
+.more { position: relative; flex: none; }
+.more > summary { list-style: none; }
+.more > summary::-webkit-details-marker { display: none; }
+.more[open] > summary { background: var(--hover); color: var(--text); }
+.more-list { position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: max-content; min-width: 200px; max-width: 80vw; padding: 6px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-s); }
+.more-list.end { left: auto; right: 0; }
+.more-list .btn { justify-content: flex-start; }
 .select.ver-select { width: auto; max-width: 100%; padding: 3px 8px; font-size: 13px; }
 
 .pill { display: inline-block; font-size: 12px; line-height: 1.1; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; vertical-align: middle; transition: background-color var(--t) var(--ease), color var(--t) var(--ease), border-color var(--t) var(--ease); }

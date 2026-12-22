@@ -251,7 +251,7 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
     jid = job["id"]
     if cur is None:
         problems.append(f"no prompt version yet: there is nothing to send "
-                        f"(fp art {L.cli} {jid} prompt add jobs/{jid}/prompt.txt)")
+                        f"(fp art {L.cli} {jid} prompt add {fp.words_hint(f'jobs/{jid}/prompt.txt')})")
         return None
     f = fp.abs_path(L, cur["path"])
     part = {"path": cur["path"], "v": cur.get("v"), "verdict": cur.get("verdict"), "sha1": None}
