@@ -28,7 +28,9 @@ rec = {"args": args, "cwd": cwd,
 with open(os.environ["STUB_MARKER"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps(rec) + "\n")
 mode = os.environ.get("STUB_MODE", "ok")
-check = os.environ.get("STUB_CHECK", "FILE CHECK: take_1.mp4: duration 8.1 s, sound yes\n")
+check = os.environ.get("STUB_CHECK") or "".join(
+    f"FILE CHECK: {n}: " + ("duration 8.1 s, sound yes\n" if n.endswith((".mp4", ".mov")) else "1280x720 pixels\n")
+    for n, _ in sorted(rec["files"], key=lambda f: not f[0].endswith(".mp4")))
 body = check + "REPORT BODY: at 00:01.0 a woman in a green coat walks in."
 if mode == "ok":
     print(json.dumps({"conversation_id": "c1", "status": "SUCCESS", "response": body, "error": None,
@@ -269,7 +271,8 @@ def test_go_writes_the_report_registers_it_and_removes_the_temp_folder(env, caps
     code, out = run(env, "take:j_a/1", "--go", "--model", "gemini-3-pro", capsys=capsys)
     assert code == 0, out
     [call] = env.calls()
-    assert call["files"] == [["take_1.mp4", 200]]  # the temp folder held the file and nothing else
+    # the temp folder held the take, the sheet and the plate of its shots, and nothing else
+    assert call["files"] == [["ana_sheet.png", 200], ["hall.png", 200], ["take_1.mp4", 200]]
     assert not Path(call["cwd"]).exists()  # and is gone
     args = call["args"]
     assert args[args.index("--output-format") + 1] == "json" and args[args.index("--print-timeout") + 1] == "10m"
@@ -285,7 +288,9 @@ def test_go_writes_the_report_registers_it_and_removes_the_temp_folder(env, caps
     assert "- reviewed: jobs/j_a/take_1.mp4" in text and "sent the file as it is" in text
     assert "- model: gemini-3-pro" in text and "- read check: matches ffprobe for every file" in text
     assert "## Brief" in text and brief.strip() in text
+    assert "- compared with the sheet of Ana, ana_sheet.png: cast/ana_sheet.png, sha1 " in text
     assert text.endswith("## Gemini's report\n\nFILE CHECK: take_1.mp4: duration 8.1 s, sound yes\n"
+                         "FILE CHECK: ana_sheet.png: 1280x720 pixels\nFILE CHECK: hall.png: 1280x720 pixels\n"
                          "REPORT BODY: at 00:01.0 a woman in a green coat walks in.\n")  # unedited
     [reg] = env.fp_calls()
     assert reg[:9] == ["report", str(env.p), "add", "--item", "take:j_a/1", "--by", "gemini", "--file", str(rep)]
@@ -349,9 +354,9 @@ def test_a_hang_is_stopped_at_the_timeout(env, capsys, monkeypatch):
 def test_over_the_cap_sends_a_720p_proxy_with_sound(env, capsys, monkeypatch):
     code, out = run(env, "take:j_a/1", "--go", "--max-mb", "0.0001", capsys=capsys)  # cap 100 bytes; file 200
     assert code == 0, out
-    [ff] = env.ffmpeg_calls()
-    assert "scale=-2:'min(720,ih)'" in ff and "-c:a aac" in ff
-    assert env.calls()[0]["files"] == [["take_1.mp4", 10]]
+    ff, *pictures = env.ffmpeg_calls()
+    assert "scale=-2:'min(720,ih)'" in ff and "-c:a aac" in ff and len(pictures) == 2
+    assert env.calls()[0]["files"] == [["ana_sheet.jpg", 10], ["hall.jpg", 10], ["take_1.mp4", 10]]
     text = reports(env)[0].read_text(encoding="utf-8")
     assert "sent a 720p proxy (0.0 MB, sound kept; the file is 0.0 MB, over the 0.0 MB cap)" in text
 
@@ -386,6 +391,102 @@ def test_registration_through_the_real_fp(env, capsys, monkeypatch):
     assert (rep["item"], rep["by"], rep["model"], rep["of"]) == ("take:j_a/1", "gemini", "gemini-3-pro",
                                                                  "jobs/j_a/take_1.mp4")
     assert rep["path"] == "reviews/" + reports(env)[0].name
+
+
+# --------------------------------------------------------------------------- what goes with a take (E37)
+def ledger(e, change) -> None:
+    f = e.p / "production.json"
+    data = json.loads(f.read_text(encoding="utf-8"))
+    change(data)
+    f.write_text(json.dumps(data), encoding="utf-8")
+
+
+def sent_lines(out: str) -> list[str]:
+    return out.rsplit("would send:\n", 1)[1].split("command (")[0].splitlines()
+
+
+def test_a_take_goes_with_its_sheets_plates_and_shot_list(env, capsys):
+    code, out = run(env, "take:j_a/1", capsys=capsys)
+    assert code == 0 and sent_lines(out) == [
+        "  jobs/j_a/take_1.mp4 (0.0 MB) as take_1.mp4, as it is",
+        "  cast/ana_sheet.png (0.0 MB) as ana_sheet.png, as it is; the sheet of Ana",
+        "  plates/hall.png (0.0 MB) as hall.png, as it is; the plate of Hall"]
+    assert "- s01_01: 10-14 s on the scene clock" in out and "- s01_02: 14-18 s on the scene clock" in out
+    assert "- ana_sheet.png: the sheet of Ana\n- hall.png: the plate of Hall\n" in out
+    assert "The file to review is in the current folder: take_1.mp4, with the pictures to compare it with: " \
+           "ana_sheet.png, hall.png. Open each one" in out
+    assert "FILE CHECK: ana_sheet.png: <width>x<height> pixels" in out
+
+
+def test_who_has_no_picture_is_named_and_a_picture_the_job_sends_stands_in(env, capsys):
+    def change(d):
+        d["bible"]["cast"]["Ana"]["sheet"] = "cast/gone.png"  # the job sends r001, a picture of Ana
+        d["bible"]["cast"]["Bo"] = {"about": "a tall man"}
+        d["bible"]["locations"]["Hall"]["plate"] = "plates/gone.png"
+        d["scenes"][0]["shots"][1]["cast"] = ["Ana", "Bo"]
+    ledger(env, change)
+    code, out = run(env, "take:j_a/1", capsys=capsys)
+    assert code == 0 and sent_lines(out)[1:] == [
+        "  refs/ana.png (0.0 MB) as ana.png, as it is; a picture of Ana the job sends", "  not sent: Bo has no sheet yet",
+        "  not sent: the plate of Hall is not a picture on this PC"]
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 0 and "- not sent: Bo has no sheet yet" in reports(env)[0].read_text(encoding="utf-8")
+
+
+def test_a_take_with_no_shots_goes_alone_and_one_picture_of_two_goes_once(env, capsys):
+    ledger(env, lambda d: d["bible"]["locations"]["Hall"].update(plate="cast/ana_sheet.png"))
+    assert sent_lines(run(env, "take:j_a/1", capsys=capsys)[1])[1:] == [
+        "  cast/ana_sheet.png (0.0 MB) as ana_sheet.png, as it is; the sheet of Ana, the plate of Hall"]
+    ledger(env, lambda d: d["scenes"][0]["jobs"][0].update(shots=[]))
+    assert len(sent_lines(run(env, "take:j_a/1", capsys=capsys)[1])) == 1
+
+
+def test_pictures_never_block_a_review(env, capsys, monkeypatch):
+    # the take fits alone: its pictures go as smaller copies, and so does the take when little room is left
+    code, out = run(env, "take:j_a/1", "--go", "--max-mb", "0.0005", capsys=capsys)  # 500 bytes for 3 files of 200
+    assert code == 0 and "to fit the 0.0 MB cap with the rest" in out, out
+    assert env.calls()[-1]["files"] == [["ana_sheet.jpg", 10], ["hall.jpg", 10], ["take_1.mp4", 10]]
+    # without ffmpeg what does not fit is left out, and said
+    monkeypatch.delenv("FILM_FFMPEG")
+    monkeypatch.setattr(review_run.shutil, "which", lambda name, *a, **k: None)
+    code, out = run(env, "take:j_a/1", "--max-mb", "0.0005", capsys=capsys)
+    assert code == 0 and "blocked" not in out and "the plate of Hall: it does not fit in the 0.0 MB cap" in out
+    assert [x.split(" as ")[1].split(",")[0] for x in sent_lines(out) if " as " in x] == ["take_1.mp4", "ana_sheet.png"]
+
+
+def test_more_pictures_than_the_bound_are_left_out_by_name(env, capsys):
+    def change(d):
+        for i in range(14):
+            touch(env.p / f"cast/x{i:02d}.png", bytes([i]) * 50)
+            d["bible"]["cast"][f"X{i:02d}"] = {"sheet": f"cast/x{i:02d}.png"}
+        d["scenes"][0]["shots"][0]["cast"] = [f"X{i:02d}" for i in range(14)]
+        d["scenes"][0]["shots"][1]["cast"] = []
+    ledger(env, change)
+    lines = sent_lines(run(env, "take:j_a/1", capsys=capsys)[1])
+    assert len([x for x in lines if " as " in x and "not sent" not in x]) == 13
+    assert lines[-3:] == [f"  not sent: {w}: one review takes at most 12 pictures"
+                          for w in ("the sheet of X12", "the sheet of X13", "the plate of Hall")]
+
+
+def test_what_was_shown_is_what_is_sent_or_nothing_is(env, capsys):
+    def mark():
+        return re.search(r"^expect: ([0-9a-f]{12})$", run(env, "take:j_a/1", capsys=capsys)[1], re.M).group(1)
+    first = mark()
+    assert first == mark()
+    touch(env.p / "cast/ana_sheet.png", b"y" * 200)  # another sheet since the panel was read
+    code, out = run(env, "take:j_a/1", "--go", "--expect", first, capsys=capsys)
+    assert code == 3 and "changed since it was shown" in out and env.calls() == [] and not (env.p / "reviews").exists()
+    second = mark()
+    ledger(env, lambda d: d["scenes"][0]["shots"][0].update(action="Ana runs in"))
+    assert run(env, "take:j_a/1", "--go", "--expect", second, capsys=capsys)[0] == 3  # the shot list changed
+    assert run(env, "take:j_a/1", "--go", "--expect", mark(), capsys=capsys)[0] == 0
+
+
+def test_a_sheet_not_confirmed_as_opened_is_said_and_the_take_stays_verified(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_CHECK", "FILE CHECK: take_1.mp4: duration 8.0 s, sound yes\nFILE CHECK: hall.png: 1280x720 px\n")
+    assert run(env, "take:j_a/1", "--go", capsys=capsys)[0] == 0
+    assert "- read check: matches ffprobe for the reviewed file; not confirmed as opened: the sheet of Ana\n" in \
+        reports(env)[0].read_text(encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- a desk Claude turn

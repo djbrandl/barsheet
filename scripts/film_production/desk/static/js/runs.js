@@ -67,14 +67,13 @@ export function promptWords(prompt) {
 /**
  * The rows of what a run sends, from fp's send facts: the prompt (approved or not) and every file with its size, a
  * file changed or added after the last approval marked. `notices` (a draft's problems) are plain rows, not alarms.
- * `plain`: facts only (a review never refuses on them).
  */
-export function sendsRows(sends, { notices = [], plain = false } = {}) {
+export function sendsRows(sends, { notices = [] } = {}) {
   if (!sends) return [];
   const files = arr(sends.files);
   const total = files.reduce((n, f) => n + (Number(f.bytes) || 0), 0);
   const fileRow = (f) => {
-    const mark = plain ? "" : f.after_approval === true ? "added or changed after the approval"
+    const mark = f.after_approval === true ? "added or changed after the approval"
       : f.changed === true ? (f.exists === false ? "missing on disk" : "differs from the file as registered") : "";
     return [
       `${f.role}${f.ref ? ` ${f.ref}` : ""}: ${f.path || "no file"}${f.bytes !== null && f.bytes !== undefined ? `, ${fmt.bytes(f.bytes)}` : ""}`,
@@ -86,7 +85,7 @@ export function sendsRows(sends, { notices = [], plain = false } = {}) {
     ["What will be sent", files.length
       ? [listOr(files.map(fileRow), ""), h("div", { class: "small muted" }, `${files.length} ${files.length === 1 ? "file" : "files"}, ${fmt.bytes(total)} in all`)]
       : h("span", { class: "faint" }, "nothing: this run sends no files")],
-    !plain && arr(notices).length ? ["Notices", listOr(arr(notices).map(String), "")] : null,
+    arr(notices).length ? ["Notices", listOr(arr(notices).map(String), "")] : null,
   ];
 }
 
@@ -138,9 +137,12 @@ function quoteView(kind, q) {
         ["Cost", `no charge: it uses the plan's allowance. ${files.length ? `${q.total_size} uploaded to Google, ${files.length} ${files.length === 1 ? "file" : "files"}` : "Nothing is uploaded: this review sends no files"}`],
         timeRow(q.time),
         ["What it writes", writes || "a report registered on the item"],
-        files.length ? ["Files sent", listOr(files.map((f) => `${f.name}: ${f.size}${f.proxy ? ", as a proxy" : ""}`), "")] : null,
-        ...(q.sends ? [["The job's sends", h("div", { class: "small muted" }, "for reference; a review only uploads the files above")], ...sendsRows(q.sends, { plain: true })] : []),
+        files.length ? ["What will be sent", listOr([
+          ...files.map((f) => `${f.shows ? `${f.shows}, to compare with` : "for review"}: ${f.name}, ${f.size}${f.proxy ? ", as a smaller copy" : ""}`),
+          `${String(q.key).startsWith("take:") ? "the shot list and the prompt, in " : ""}the request below, and nothing else`], "")] : null,
+        arr(q.not_sent).length ? ["Not sent", listOr(q.not_sent, "")] : null,
       ]),
+      q.brief ? h("details", { class: "rn-tool" }, h("summary", {}, "The request, word for word"), h("pre", { class: "rn-lines" }, q.brief)) : null,
       toolLines(detail),
     ];
   }
@@ -215,6 +217,7 @@ export function runPanel(ctx, it) {
       add(body,
         S.earlier ? h("div", { class: "small muted" }, `The last ${RUN_WORDS[it.kind]} here${r.ended ? `, ended ${fmt.datetime(r.ended)}` : ""}:`) : null,
         h("div", { class: `rn-end ${r.state === "done" ? "" : "amber"}`, attrs: { role: "status" } }, r.outcome || r.state),
+        it.kind === "review" && r.state === "refused" && r.said ? h("p", { class: "small" }, r.said.replace(/^refused: ./, (m) => m.slice(-1).toUpperCase())) : null,
         href ? h("div", {}, h("a", { class: "btn small", href }, words)) : null,
         toolLines(own));
     }
@@ -294,7 +297,7 @@ export function runPanel(ctx, it) {
     if (it.kind !== "review" && S.typed.trim() !== want) return;
     if (it.kind === "review") {
       const files = arr(S.quote.files);
-      const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a review of ${S.quote.key}? Time: ${S.quote.time}.`, confirmLabel: "Send for review" });
+      const yes = await confirmDialog({ title: "Start the review", text: `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a review of ${S.quote.key}${files.some((f) => f.shows) ? `, with ${files.filter((f) => f.shows).map((f) => f.shows).join(", ")}` : ""}? Time: ${S.quote.time}.`, confirmLabel: "Send for review" });
       if (yes !== true) return;
     }
     S.phase = "starting";

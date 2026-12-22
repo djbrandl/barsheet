@@ -90,6 +90,7 @@ REVIEW_QUOTE_S = 600
 LOCAL_MAX_S, REVIEW_MAX_S = 6 * 3600, 3600
 KEY_RE = re.compile(r"(take|rung|shot|library|cast|location):[^\x00-\x1f\x7f]{1,150}")  # review_run resolves it
 FILE_LINE = re.compile(r"^  (.+) \((\d+(?:\.\d+)?) MB\) as (.+?), (.+)$")  # review_run's "would send:" lines
+NOT_SENT = "  not sent: "  # ... and what it leaves out, under them
 REVIEW_BUSY = "a review is going for this project"
 BRIEF_KINDS = ("review", "arc")  # review_run.py --brief
 NO_ITEM = "there is no such item in this project: "
@@ -1998,10 +1999,14 @@ class RunManager:
             raise RunError(409, f"{len(problems)} problem(s) block this review", problems)
         raw = text.splitlines()
         b = next(i for i, x in enumerate(raw) if re.fullmatch(r"brief(?: \([a-z]+\))?:", x))  # "brief (review):"
-        w = next(i for i in range(b + 1, len(raw)) if raw[i] in ("would send:", "sends:"))
+        w = max(i for i, x in enumerate(raw) if x == "would send:")  # the tool's own: a prompt in the brief may say it too
         brief_text = "\n".join(raw[b + 1:w])
-        files = []
-        for x in clean[clean.index("would send:") + 1:]:
+        expect = next((x[len("expect: "):] for x in reversed(raw) if x.startswith("expect: ")), "")
+        if not re.fullmatch(r"[0-9a-f]{12}", expect):
+            raise ValueError("review_run.py's dry run did not print its expect line")
+        files, told = [], "\n".join(raw[w + 1:])  # what the tool says after the brief, every line whole
+        tail = Cleaner(pdir, limit=None).text(told)
+        for x in tail:
             hit = FILE_LINE.match(x)
             if not hit:
                 break
@@ -2011,22 +2016,26 @@ class RunManager:
             except OSError:
                 n = None
             n = round(float(hit.group(2)) * 1e6) if n is None else n
+            how, _, shows = hit.group(4).partition("; ")
             files.append({"name": hit.group(1), "bytes": n, "size": size_text(n), "mb": n / 1e6,
-                          "proxy": "proxy" in hit.group(4)})
+                          "proxy": "proxy" in how, "shows": shows or None})
+        if not "".join(tail[len(files):][:1]).startswith((NOT_SENT, "command ")):  # never a list with a file missing
+            raise ValueError("review_run.py's dry run listed a file the desk could not read")
+        not_sent = [x[len(NOT_SENT):] for x in tail[len(files):] if x.startswith(NOT_SENT)]
         total = size_text(sum(f["bytes"] for f in files))
         size = ("read as a story, " if brief == "arc" else "") + (total if files else "no file sent")
-        q = {"id": secrets.token_urlsafe(24), "key": key, "args": args, "size": size,
+        q = {"id": secrets.token_urlsafe(24), "key": key, "args": [*args, f"--expect={expect}"], "size": size,
              "expires": time.monotonic() + REVIEW_QUOTE_S}
         with self._guard:
             self._review_quotes[pdir.name] = q
         return {"quote": q["id"], "expires_s": REVIEW_QUOTE_S, "key": key, "brief": brief_text, "brief_kind": brief,
-                "files": files, "total_bytes": sum(f["bytes"] for f in files),
+                "files": files, "not_sent": not_sent, "total_bytes": sum(f["bytes"] for f in files),
                 "total_size": total, "time": self.time_said("review", size, self.reviewer_kind()),
-                **writes_fields(pdir, text, "report"),
+                **writes_fields(pdir, told, "report"),
                 "sends": sends}
 
     def _review_sends(self, pdir: Path, key: str) -> dict | None:
-        """A take's job's send facts, as plain facts: a review uploads only the take's own file, so the job's run gate
+        """A take's job's send facts, as plain facts: a review uploads what its own dry run lists, so the job's run gate
         never applies to it. Any other item names no job: None."""
         hit = re.fullmatch(r"take:([^/]+)/\d+", key)
         if not hit or not NAME_RE.fullmatch(hit.group(1)):

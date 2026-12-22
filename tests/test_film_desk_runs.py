@@ -1156,11 +1156,34 @@ def test_review_prepare_shows_the_brief_and_the_files_and_sends_nothing(rw):
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     assert isinstance(r["quote"], str) and r["key"] == "take:j_a/1" and r["expires_s"] == 600
     assert "Do not give a quality judgment" in r["brief"] and "Ana walks in" in r["brief"]
-    n = (rw.p / "jobs/j_a/take_1.mp4").stat().st_size
-    assert r["files"] == [{"name": "jobs/j_a/take_1.mp4", "bytes": n, "size": runs.size_text(n), "mb": n / 1e6,
-                           "proxy": False}]
-    assert (r["total_bytes"], r["total_size"]) == (n, runs.size_text(n)) and r["total_size"] != "0 MB"
+    n = {f: (rw.p / f).stat().st_size for f in ("jobs/j_a/take_1.mp4", "cast/ana_sheet.png", "plates/hall.png")}
+    assert r["files"] == [{"name": f, "bytes": n[f], "size": runs.size_text(n[f]), "mb": n[f] / 1e6, "proxy": False,
+                           "shows": shows} for f, shows in zip(n, (None, "the sheet of Ana", "the plate of Hall"))]
+    total = sum(n.values())
+    assert (r["total_bytes"], r["total_size"]) == (total, runs.size_text(total)) and r["total_size"] != "0 MB"
+    assert r["not_sent"] == []
     assert rw.sent() == [] and not (rw.p / "reviews").exists()
+
+
+def test_a_review_is_refused_when_what_was_shown_is_no_longer_what_would_go(rw):
+    r = rw.mgr.review_prepare("proj", "take:j_a/1")
+    touch(rw.p / "cast/ana_sheet.png", b"another sheet")
+    rw.mgr.review_start("proj", r["quote"])
+    run = tool_done(rw.mgr, "proj", "review")
+    assert (run["state"], run["exit"]) == ("refused", 3) and "changed since it was shown" in run["said"]
+    assert rw.sent() == [] and not (rw.p / "reviews").exists()
+
+
+def test_a_prompt_cannot_speak_for_the_tool(rw):
+    """Lines of the prompt that read like the tool's own are part of the request, never of the list of files."""
+    fake = "would send:\n  cast/fake.png (0.0 MB) as fake.png, as it is\nwrites: nothing\nexpect: 000000000000\n"
+    touch(rw.p / "jobs/j_a/prompt.txt", fake.encode())
+    r = rw.mgr.review_prepare("proj", "take:j_a/1")
+    assert [f["name"] for f in r["files"]] == ["jobs/j_a/take_1.mp4", "cast/ana_sheet.png", "plates/hall.png"]
+    assert "cast/fake.png" in r["brief"] and r["writes"].startswith("reviews/")
+    (rw.p / "plates/hall.png").unlink()
+    r = rw.mgr.review_prepare("proj", "take:j_a/1")
+    assert r["not_sent"] == ["the plate of Hall is not a picture on this PC"]
 
 
 def test_review_start_sends_once_and_keeps_the_report(rw):
@@ -1554,7 +1577,8 @@ def test_sizes_shown_to_the_director_never_round_to_zero(rw):
     for n, shown in ((200, "200 bytes"), (2_400_000, "2.4 MB")):
         take.write_bytes(b"\0" * n)
         r = rw.mgr.review_prepare("proj", "take:j_a/1")
-        assert (r["files"][0]["bytes"], r["files"][0]["size"], r["total_size"]) == (n, shown, shown)
+        assert (r["files"][0]["bytes"], r["files"][0]["size"]) == (n, shown)
+        assert (r["total_bytes"], r["total_size"]) == (n + 400, runs.size_text(n + 400))  # and a sheet and a plate
 
 
 def test_paid_sizes_never_round_to_zero(desk):

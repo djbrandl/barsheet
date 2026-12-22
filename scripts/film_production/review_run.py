@@ -6,12 +6,17 @@
              story: events in order, the turn, shots and their lengths, story-carrying words, the ending),
              --reviewer-tool PATH (env FILM_REVIEW_TOOL; default `agy` on PATH, else %LOCALAPPDATA%/agy/bin/agy.exe),
              --model M, --max-mb 20, --timeout S (600), --ffmpeg PATH (env FILM_FFMPEG),
-             --ffprobe PATH (env FILM_FFPROBE), --fp PATH (env FILM_FP: the fp used to register)
+             --ffprobe PATH (env FILM_FFPROBE), --fp PATH (env FILM_FP: the fp used to register), --expect MARK
 
 The reviewer is recorded as `gemini` in the ledger; the tool that reaches it is the Antigravity CLI `agy`, run
 headless on the owner's cached sign-in. The brief asks the report to open with one FILE CHECK line per file (a video's
 or sound's duration and whether it has sound; a picture's pixel size); the run compares it with ffprobe and marks the
 report "not verified as having read the file" when it does not match, without discarding it.
+
+A take goes with what it is compared with: the shot list, in the brief, and the picture of each cast member and place of
+its shots (the sheet, the plate, else one the job sends of them). A picture never blocks a review: what has none, and what
+does not fit the cap or MAX_PICTURES, is named as not sent. The dry run ends with `expect: <mark>`, a mark of the brief and
+the files' contents; with --expect MARK, --go refuses when they are no longer those.
 
 Items (the desk's thread keys): take:<jid>/<n>; rung:<sid>/blockout (the guide), rung:<sid>/previs (the animatic),
 rung:<sid>/stills and rung:<sid>/refs (the version's pictures, at most MAX_PICTURES); shot:<id> (its current board,
@@ -34,6 +39,7 @@ says how to register it by hand).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -54,9 +60,11 @@ PROXY_TIMEOUT_S = 900
 FP_TIMEOUT_S = 120
 MAX_PICTURES = 12  # a folder of pictures goes as one request of at most this many; more needs --file
 PROXY_HEIGHT = 720
+PICTURE_ROOM = 400_000  # bytes kept free for each picture that goes with a take as a proxy
 PROMPT_MAX = 12000  # characters of a prompt quoted in a brief (the brief travels in -p, on the command line)
 CMDLINE_MAX = 30000  # Windows CreateProcess takes 32767 characters
 DURATION_TOL_S = 0.5
+UNREAD = "not confirmed as opened: "  # in a report's read check, before the pictures to compare with that were not
 CHECK = re.compile(r"^\W*FILE CHECK:\s*(?P<name>[^:\s]+)\s*:\s*(?P<rest>.*)$", re.I | re.M)
 REVIEWS = "reviews"
 IMAGE_EXT = fp.REF_KINDS["image"]
@@ -116,13 +124,15 @@ def find_tool(explicit: str | None) -> str | None:
 
 
 # --------------------------------------------------------------------------- the agy command line (one place)
-def file_line(names: list[str]) -> str:
+def file_line(names: list[str], beside: list[str] = ()) -> str:
     """How the file is handed over: by its plain name in the run's folder. agy has no file flag and its docs do
-    not say how a local media file reaches a -p prompt; this line is the assumption, unverified until agy is run."""
+    not say how a local media file reaches a -p prompt; this line is the assumption, unverified until agy is run.
+    beside: the pictures that go with it to be compared with."""
     many = len(names) > 1
+    with_ = f", with the pictures to compare it with: {', '.join(beside)}" if beside else ""
     return (f"The file{'s' if many else ''} to review {'are' if many else 'is'} in the current folder: "
-            f"{', '.join(names)}. Open {'each one' if many else 'it'} and look at it (watch and listen to a video or "
-            f"sound file) before you answer.")
+            f"{', '.join(names)}{with_}. Open {'each one' if many or beside else 'it'} and look at it (watch and listen to "
+            f"a video or sound file) before you answer.")
 
 
 def reviewer_command(tool: list[str], prompt: str, model: str | None, timeout_s: float) -> list[str]:
@@ -185,38 +195,38 @@ def probe(ffprobe: list[str] | None, f: Path) -> dict | None:
             "size": (int(vid["width"]), int(vid["height"])) if vid else None}
 
 
+def misread(s: dict, rest: str | None) -> str | None:
+    """What does not agree between a file's FILE CHECK line and ffprobe's facts; None when they agree."""
+    facts = s.get("probe")
+    if rest is None:
+        return "no FILE CHECK line"
+    if facts is None:
+        return "ffprobe could not read the sent file"
+    if s["kind"] == "image":
+        m = re.search(r"(\d+)\s*[x\u00d7]\s*(\d+)", rest)
+        said = (int(m.group(1)), int(m.group(2))) if m else None
+        return None if said == facts["size"] else f"stated {rest.strip()!r}, ffprobe {facts['size']}"
+    m = re.search(r"([\d.]+)\s*s", rest)
+    snd = re.search(r"sound\s*[:=]?\s*(yes|no)", rest, re.I)
+    dur = float(m.group(1)) if m and m.group(1).replace(".", "", 1).isdigit() else None
+    if (dur is None or facts["duration"] is None or abs(dur - facts["duration"]) > DURATION_TOL_S
+            or snd is None or (snd.group(1).lower() == "yes") != facts["sound"]):
+        return (f"stated {rest.strip()!r}; ffprobe {facts['duration']} s, "
+                f"sound {'yes' if facts['sound'] else 'no'}")
+    return None
+
+
 def read_check(text: str, sends: list[dict]) -> tuple[bool, str]:
-    """(verified, words for the report header): each file's FILE CHECK line against ffprobe's facts."""
+    """(verified, words for the report header): each file's FILE CHECK line against ffprobe's facts. Verified is about
+    the files under review; a picture sent to compare with that was not confirmed as opened is named beside it."""
     stated = {m.group("name").strip("`*'\"").lower(): m.group("rest") for m in CHECK.finditer(text)}
-    notes, ok = [], True
-    for s in sends:
-        facts, rest = s.get("probe"), stated.get(s["name"].lower())
-        if rest is None:
-            ok = False
-            notes.append(f"{s['name']}: no FILE CHECK line")
-            continue
-        if facts is None:
-            ok = False
-            notes.append(f"{s['name']}: ffprobe could not read the sent file")
-            continue
-        if s["kind"] == "image":
-            m = re.search(r"(\d+)\s*[x\u00d7]\s*(\d+)", rest)
-            said = (int(m.group(1)), int(m.group(2))) if m else None
-            if said != facts["size"]:
-                ok = False
-                notes.append(f"{s['name']}: stated {rest.strip()!r}, ffprobe {facts['size']}")
-            continue
-        m = re.search(r"([\d.]+)\s*s", rest)
-        snd = re.search(r"sound\s*[:=]?\s*(yes|no)", rest, re.I)
-        dur = float(m.group(1)) if m and m.group(1).replace(".", "", 1).isdigit() else None
-        if (dur is None or facts["duration"] is None or abs(dur - facts["duration"]) > DURATION_TOL_S
-                or snd is None or (snd.group(1).lower() == "yes") != facts["sound"]):
-            ok = False
-            notes.append(f"{s['name']}: stated {rest.strip()!r}; ffprobe {facts['duration']} s, "
-                         f"sound {'yes' if facts['sound'] else 'no'}")
-    if ok:
-        return True, "matches ffprobe for every file"
-    return False, "not verified as having read the file (" + "; ".join(notes) + ")"
+    wrong = [(s, why) for s in sends if (why := misread(s, stated.get(s["name"].lower())))]
+    notes = [f"{s['name']}: {why}" for s, why in wrong if not s.get("shows")]
+    unread = [s["shows"] for s, _ in wrong if s.get("shows")]
+    tail = f"; {UNREAD}{', '.join(unread)}" if unread else ""
+    if not notes:
+        return True, ("matches ffprobe for the reviewed file" if unread else "matches ffprobe for every file") + tail
+    return False, "not verified as having read the file (" + "; ".join(notes) + ")" + tail
 
 
 def check_request(sends: list[dict]) -> str:
@@ -352,6 +362,16 @@ def pick_file(L, item: Item, value: str) -> None:
 
 
 # --------------------------------------------------------------------------- what is sent
+def send_name(p: Path, kind: str, proxy: bool, i: int, used: set) -> str:
+    """The name a file has in the temp folder: its own where that is safe and free."""
+    ext = (".mp4" if kind == "video" else ".jpg") if proxy else p.suffix.lower()
+    name = p.stem + ext
+    if not SAFE_NAME.fullmatch(name) or name.lower() in used:
+        name = f"file_{i:02d}{ext}"
+    used.add(name.lower())
+    return name
+
+
 def plan_send(item: Item, cap: int) -> tuple[list[dict], list[str]]:
     """One entry per file: its source, the name it has in the temp folder, whether a proxy is made. And blockers."""
     blockers: list[str] = []
@@ -368,16 +388,73 @@ def plan_send(item: Item, cap: int) -> tuple[list[dict], list[str]]:
         if proxy and kind == "audio":
             blockers.append(f"{p.name} is {mb(size)}, over the {mb(cap)} cap, and a sound file gets no proxy")
             proxy = False
-        ext = (".mp4" if kind == "video" else ".jpg") if proxy else p.suffix.lower()
-        name = p.stem + ext if SAFE_NAME.fullmatch(p.stem + ext) else f"file_{i:02d}{ext}"
-        if name.lower() in used:
-            name = f"file_{i:02d}{ext}"
-        used.add(name.lower())
-        sends.append({"src": p, "name": name, "bytes": size, "kind": kind, "proxy": proxy})
+        sends.append({"src": p, "name": send_name(p, kind, proxy, i, used), "bytes": size, "kind": kind, "proxy": proxy})
     plain = sum(s["bytes"] for s in sends if not s["proxy"])
     if plain > cap:
         blockers.append(f"the files come to {mb(plain)}, over the {mb(cap)} cap: name one with --file")
     return sends, blockers
+
+
+def to_compare(L, item: Item) -> tuple[list[tuple[Path, str]], list[str]]:
+    """What a take is compared with: each picture with what it shows, and one sentence for each cast member or place that
+    has none. The sheet or plate of everyone and every place in the take's shots, else what the job sends of them."""
+    if item.kind != "take":
+        return [], []
+
+    def pictures(stored) -> list[Path]:
+        p = fp.abs_path(L, stored) if stored else None
+        if p is None or not p.exists() or (p.is_file() and media_kind(p) != "image"):
+            return []
+        return [x.resolve() for x in pictures_of(p)]
+
+    job, lib = item.ctx["job"], {e["id"]: e for e in fp.library_of(L.data)}
+    sent = [lib[r["ref"]] for r in job.get("refs") or [] if r.get("ref") in lib]
+    found, none = {}, []
+    names, places = fp.job_cast_places(L.data, job)
+    for book, field, who in (("cast", "sheet", names), ("locations", "plate", places)):
+        for n in who:
+            stored = ((L.data["bible"].get(book) or {}).get(n) or {}).get(field)
+            pics, what = pictures(stored), f"the {field} of {n}"
+            if not pics:
+                pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e.get("path"))]
+                what = f"a picture of {n} the job sends"
+            if not pics:
+                none.append(f"the {field} of {n} is not a picture on this PC" if stored else f"{n} has no {field} yet")
+            for p in pics:
+                found.setdefault(p, []).append(what)
+    return [(p, ", ".join(dict.fromkeys(what))) for p, what in found.items()], none
+
+
+def add_pictures(sends: list[dict], pictures: list[tuple[Path, str]], cap: int, can_proxy: bool) -> list[str]:
+    """Put the pictures to compare with beside the take in `sends`, as proxies when all of it is over the cap. A picture
+    never blocks the review: one that does not fit is left out, named in the sentences returned."""
+    out = [f"{what}: one review takes at most {MAX_PICTURES} pictures" for _, what in pictures[MAX_PICTURES:]]
+    pictures, take = pictures[:MAX_PICTURES], sends[0]
+    used = {s["name"].lower() for s in sends}
+    room = cap - (0 if take["proxy"] else take["bytes"])
+    small = can_proxy and (take["proxy"] or sum(p.stat().st_size for p, _ in pictures) > room)
+    if small and take["kind"] == "video" and not take["proxy"] and room < PICTURE_ROOM * len(pictures):
+        used.discard(take["name"].lower())
+        take.update(proxy=True, name=send_name(take["src"], "video", True, 1, used))
+    for i, (p, what) in enumerate(pictures, 2):
+        size = p.stat().st_size
+        if not small and size > room:
+            out.append(f"{what}: it does not fit in the {mb(cap)} cap, and ffmpeg is not here to make it smaller")
+            continue
+        room -= 0 if small else size
+        sends.append({"src": p, "name": send_name(p, "image", small, i, used), "bytes": size, "kind": "image",
+                      "proxy": small, "shows": what})
+    return out
+
+
+def send_mark(brief: str, sends: list[dict]) -> str:
+    """What would be sent, as twelve characters: the brief and each file's name, contents and form."""
+    parts = [brief, *([s["name"], s["sha1"], s["proxy"]] for s in sends)]
+    return hashlib.sha1(json.dumps(parts).encode("utf-8")).hexdigest()[:12]
+
+
+def proxy_words(s: dict, cap: int) -> str:
+    return f"over the {mb(cap)} cap" if s["bytes"] > cap else f"to fit the {mb(cap)} cap with the rest"
 
 
 def proxy_cmd(ffmpeg: list[str], src: Path, out: Path, kind: str) -> list[str]:
@@ -434,7 +511,7 @@ def scene_head(sc: dict) -> list[str]:
 
 
 def files_line(sends: list[dict]) -> str:
-    return "Attached: " + ", ".join(s["name"] for s in sends) + "."
+    return "Attached: " + ", ".join(s["name"] for s in sends if not s.get("shows")) + "."
 
 
 def prompt_text(L, job: dict, take: dict | None) -> tuple[str, str]:
@@ -479,6 +556,10 @@ def brief_take(L, item: Item, sends) -> list[str]:
     lines.append("References sent with the job:")
     lines += [f"- {e['id']}, role {e['role']}, {e.get('kind') or 'file'}: {q(e['about'] or 'no description')}"
               for e in refs] or ["- none listed"]
+    beside = [s for s in sends if s.get("shows")]
+    if beside:
+        lines += ["Pictures attached to compare the take with (they are not under review):",
+                  *(f"- {s['name']}: {s['shows']}" for s in beside)]
     names = sorted({c for sh in mine for c in sh.get("cast") or []})
     places = sorted({sh["location"] for sh in mine if sh.get("location")})
     if names:
@@ -493,7 +574,8 @@ def brief_take(L, item: Item, sends) -> list[str]:
               "3. Sound: speech (the words as heard and who says them), lip-sync (where mouth movement and speech line "
               "up and where they do not), music and sound events, each with timestamps.",
               "4. Cast and places against their references: for each person and place on screen, how it compares with "
-              "its reference's description above (what matches, what differs), with timestamps.",
+              + ("its attached picture, and with " if beside else "")
+              + "its reference's description above (what matches, what differs), with timestamps.",
               "5. Visible defects, each with timestamps: warping, flicker, extra or missing fingers or limbs, garbled "
               "text, a face, costume or prop that changes between frames, frozen or repeated frames."]
     return lines
@@ -640,7 +722,7 @@ def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> st
         "location": brief_bible}[item.kind]
     head = ["This is a review request from a film production ledger. Report facts only, in the sections asked for.", ""]
     body = [*head, *build(L, item, sends), "", RULES, "", check_request(sends), "",
-            file_line([s["name"] for s in sends])]
+            file_line([s["name"] for s in sends if not s.get("shows")], [s["name"] for s in sends if s.get("shows")])]
     return "\n".join(body) + "\n"
 
 
@@ -724,16 +806,18 @@ def remove_folder(d: Path) -> bool:
 
 
 def report_text(L, item: Item, sends, of: Path, model, brief: str, answer: str, log: RunLog, cap: int,
-                check: str, brief_name: str = "review") -> str:
+                check: str, brief_name: str = "review", not_sent: list[str] = ()) -> str:
     rel = lambda p: fp.store_path(L, Path(p))  # noqa: E731
     head = [f"# Gemini review: {item.key}", "", f"- item: {item.key} ({item.label})", f"- brief: {brief_name}",
             f"- reviewed: {rel(of)}", f"- reviewed sha1: {fp.facts(of)[0]}"]
     for s in sends:
         sent = (f"a {PROXY_HEIGHT}p proxy ({mb(s['sent_bytes'])}"
                 + (", sound kept" if s["kind"] == "video" else "")
-                + f"; the file is {mb(s['bytes'])}, over the {mb(cap)} cap)" if s["proxy"]
+                + f"; the file is {mb(s['bytes'])}, {proxy_words(s, cap)})" if s["proxy"]
                 else f"the file as it is ({mb(s['bytes'])})")
-        head.append(f"- file {s['name']}: {rel(s['src'])}, sha1 {s['sha1']}, sent {sent}")
+        what = f"compared with {s['shows']}, {s['name']}" if s.get("shows") else f"file {s['name']}"
+        head.append(f"- {what}: {rel(s['src'])}, sha1 {s['sha1']}, sent {sent}")
+    head += [f"- not sent: {x}" for x in not_sent]
     head += [f"- model: {model or 'the tool default (not named on the command line)'}",
              "- by: gemini, through the agy command-line tool", f"- read check: {check}", f"- date: {fp.now()}",
              f"- run log: {rel(log.path)}", "", "## Brief", "", brief.rstrip("\n"), "", "## Gemini's report", ""]
@@ -757,6 +841,7 @@ def run(argv=None) -> int:
     ap.add_argument("--ffmpeg", default=os.environ.get("FILM_FFMPEG"))
     ap.add_argument("--ffprobe", default=os.environ.get("FILM_FFPROBE"))
     ap.add_argument("--fp", default=os.environ.get("FILM_FP") or str(Path(fp.__file__).resolve()))
+    ap.add_argument("--expect", help="the dry run's mark: refuse when what would be sent is no longer that")
     a = ap.parse_args(argv)
     if a.go and "FILM_DESK_PANEL" in os.environ:  # present at all, even empty: the same mark as the other runners
         raise Refused(PANEL_REFUSAL)  # before anything is read or copied: no desk Claude turn ever uploads
@@ -775,11 +860,16 @@ def run(argv=None) -> int:
     of = item.files[0] if len(item.files) == 1 else item.root
     tool = find_tool(a.reviewer_tool)
     ffmpeg = a.ffmpeg or shutil.which("ffmpeg")
+    pictures, not_sent = to_compare(L, item)
+    not_sent += add_pictures(sends, pictures, cap, bool(ffmpeg))
+    for s in sends:
+        s["sha1"] = fp.facts(s["src"])[0]
     if tool is None:
         blockers.append("the agy command-line tool is not installed on this PC (or give --reviewer-tool)")
     if any(s["proxy"] for s in sends) and not ffmpeg:
         blockers.append("a proxy is needed and ffmpeg is not on this PC's PATH (or give --ffmpeg)")
     brief = compile_brief(L, item, sends, a.brief)
+    mark = send_mark(brief, sends)
     cmd = reviewer_command(tool_cmd(tool or "agy"), brief, a.model, a.timeout)
     if len(subprocess.list2cmdline(cmd)) > CMDLINE_MAX:
         blockers.append(f"the brief makes the command line longer than {CMDLINE_MAX} characters: shorten the prompt "
@@ -794,8 +884,11 @@ def run(argv=None) -> int:
     print("would send:" if not a.go else "sends:")
     for s in sends:
         how = (f"a {PROXY_HEIGHT}p proxy" + (" with the sound kept" if s["kind"] == "video" else "")
-               + f" (over the {mb(cap)} cap)") if s["proxy"] else "as it is"
-        print(f"  {fp.store_path(L, s['src'])} ({mb(s['bytes'])}) as {s['name']}, {how}")
+               + f" ({proxy_words(s, cap)})") if s["proxy"] else "as it is"
+        print(f"  {fp.store_path(L, s['src'])} ({mb(s['bytes'])}) as {s['name']}, {how}"
+              + (f"; {s['shows']}" if s.get("shows") else ""))
+    for x in not_sent:
+        print(f"  not sent: {x}")
     print("command (run in a fresh temp folder holding only those files; -p is the brief above):")
     print("  " + subprocess.list2cmdline([*cmd[:cmd.index("-p") + 1], "<brief>", *cmd[cmd.index("-p") + 2:]]))
     print(f"writes: {REVIEWS}/{slug(item.key)}_<stamp>.md and its .log in {fp.posix(L.dir)}; registers it with")
@@ -803,21 +896,23 @@ def run(argv=None) -> int:
     for b in blockers:
         print(f"  blocked: {b}")
     if not a.go:
+        print(f"expect: {mark}")
         print("dry run: nothing sent, nothing written" + (" (--go would be refused)" if blockers else ""))
         return EXIT_OK
     if blockers:
         raise Refused(blockers[0] + (f" (and {len(blockers) - 1} more above)" if len(blockers) > 1 else ""))
+    if a.expect and a.expect != mark:
+        raise Refused("what would be sent changed since it was shown: prepare the review again")
     ffprobe = a.ffprobe or shutil.which("ffprobe")
-    return go(L, a, item, sends, of, brief, cmd, cap, ffmpeg, tool_cmd(ffprobe) if ffprobe else None)
+    return go(L, a, item, sends, of, brief, cmd, cap, ffmpeg, tool_cmd(ffprobe) if ffprobe else None, not_sent)
 
 
-def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, ffmpeg, ffprobe) -> int:
+def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, ffmpeg, ffprobe, not_sent) -> int:
     log = RunLog(L.dir / REVIEWS, item.key)
     tmp = Path(tempfile.mkdtemp(prefix="film_review_"))
     log.add(f"{fp.now()} review {item.key}; temp folder {fp.posix(tmp)}")
     try:
         for s in sends:
-            s["sha1"] = fp.facts(s["src"])[0]
             out = tmp / s["name"]
             if s["proxy"]:
                 pc = proxy_cmd(tool_cmd(ffmpeg), s["src"], out, s["kind"])
@@ -830,6 +925,11 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
                     return EXIT_FAILED
             else:
                 shutil.copyfile(s["src"], out)
+            if fp.facts(s["src"])[0] != s["sha1"]:
+                log.add(f"refused: {fp.posix(s['src'])} changed while it was copied")
+                print(f"refused: {s['src'].name} changed while it was being prepared; nothing was sent; log "
+                      f"{fp.posix(log.path)}")
+                return EXIT_REFUSED
             s["sent_bytes"] = out.stat().st_size
             s["probe"] = probe(ffprobe, out)
             log.add(f"file {s['name']}: {fp.posix(s['src'])} sha1 {s['sha1']} {s['bytes']} bytes; sent "
@@ -881,7 +981,8 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         verified, check = read_check(text, sends)
         log.add(f"read check: {check}")
         model = a.model
-        write_beside(log.report, report_text(L, item, sends, of, model, brief, text, log, cap, check, a.brief))
+        write_beside(log.report, report_text(L, item, sends, of, model, brief, text, log, cap, check, a.brief,
+                                             not_sent))
         log.add(f"{fp.now()} report {fp.posix(log.report)}")
         reg = [*tool_cmd(a.fp), "report", a.project, "add", "--item", item.key, "--by", "gemini", "--file",
                str(log.report), "--of", str(of)] + (["--model", model] if model else [])
