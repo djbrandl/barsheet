@@ -2,11 +2,11 @@
 
 Asks first: how long is the piece (recommend the length already set on the project, else the shortest that holds the idea).
 
-Turns the director's rough idea, as told in the conversation, into a registered story file.
+Turns the director's rough idea, as told in the conversation, into a registered story file. As a first draft with no idea told in the conversation, the idea is the film's own line (`fp film <p> list`) and its background (`fp background <p> --film <fid>`).
 
 ## Inputs
 
-- **Working:** `projects/<p>/story/` (the next `story_vNNN.md`).
+- **Working:** `projects/<p>/story/<fid>/` (the film's next `story_vNNN.md`).
 - **Reference:** `pipelines/film/01-premise/story.md` (what a story file holds); the ledger's cast, locations and `bible.canon`.
 
 ## Do NOT load
@@ -15,15 +15,15 @@ Turns the director's rough idea, as told in the conversation, into a registered 
 
 ## Process
 
-1. `fp status <p>`.
+1. `fp status <p>`; `fp film <p> list` (which film: the one the director has open or names).
 2. Say back the idea in one line; ask the one question if the length is not set.
 3. Write the story file in the order `story.md` gives. A line the director did not say is marked `[added]`; undecided points go under Open questions, never filled in.
-4. `fp art <p> project story add story/story_vNNN.md --note "<what the conversation gave>"`.
+4. `fp art <p> film:<fid> story add story/<fid>/story_vNNN.md --note "<what the conversation gave>"`.
 5. Report: the logline, the turn, how many outline lines are `[added]`, the open questions. Stop for the verdict.
 
 ## Outputs
 
-- `story/story_vNNN.md`, registered, pending.
+- `story/<fid>/story_vNNN.md`, registered, pending.
 
 ## Check
 
