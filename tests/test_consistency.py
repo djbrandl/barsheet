@@ -150,7 +150,7 @@ def test_what_will_not_fit_is_named_before_the_press_and_is_no_change_after_it(d
 
 
 def test_a_script_longer_than_a_read_takes_is_never_said_to_go_whole(desk):
-    add_script(desk, "\n" + "She waits. " * 31_820)  # 350,021 characters, and the read takes 300,000 with the blank line
+    add_script(desk, "\n" * 9_000 + "She waits. " * 31_000)  # 350,000 characters; what is read of it is cut, then fits
     before = view(desk)
     (half,) = before["cut"]
     assert half.startswith("Script of ") and "only its first " in half and not [x for x in before["sends"] if x.startswith("Script")]
