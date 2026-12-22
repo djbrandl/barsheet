@@ -100,7 +100,8 @@ def turn(app, message: str) -> dict:
                     out["offers"] = first["init"].get("tools")
             except (ValueError, KeyError, AttributeError):
                 pass
-            for e in tr.feed(raw):
+            events = tr.feed(raw)
+            for e in tr.settled(events, iter(run.proc.stdout.readline, b"")) if tr.finished else events:
                 out["text"] += e.get("delta", "") if e["type"] == "text" else ""
                 out["refused"] += e["type"] == "denied"
                 if e["type"] in ("done", "error"):

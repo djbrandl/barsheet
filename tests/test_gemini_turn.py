@@ -60,7 +60,7 @@ FAKE_GEMINI = textwrap.dedent('''
             end(response=answer)
             sys.exit(0)
         mode = next((m for m in ("loose", "tool ran", "tool denied", "subagent", "quota", "signin", "dead", "silent", "hang", "propose",
-                                 "whole") if ask.startswith(m)), "ok")
+                                 "whole", "late") if ask.startswith(m)), "ok")
         out("init", cwd=os.getcwd(), tools=[],
             permission_mode="always-proceed" if mode == "loose" else "strict")
         step(0, "user_input", "DONE")
@@ -95,7 +95,13 @@ FAKE_GEMINI = textwrap.dedent('''
         step(2, "agent_response", text_delta=first)
         step(2, "agent_response", "DONE", text_delta=first)
         step(3, "agent_response", "DONE", text_delta="And two.")
+        if ask.startswith("late credits"):
+            sys.stderr.write("notice: using AI credits\\n")
         end(response=first + "\\n\\nAnd two.")
+        if ask.startswith("late line"):
+            step(4, "tool", "DONE", tool_name="command", tool_info={"name": "command", "output": "x"})
+        if ask.startswith("late hang"):
+            time.sleep(60)
         sys.exit(0)
 ''').lstrip() + AGY
 
@@ -451,6 +457,26 @@ def test_the_documentations_own_example_is_known_and_its_tool_step_is_not_shown(
     text, last = feed(*lines)
     assert text.strip() == "apple" and last == {"type": "done", "ok": True, "duration_ms": 1430}
     assert feed(*lines[:4], RAN, *lines[4:]) == ("", {"type": "error", "message": G.USED_A_TOOL})
+
+
+def test_nothing_may_follow_the_closing_line():
+    def end(rest, notices=()):
+        t = G.Translator(list(notices))
+        for x in (INIT, SAY):
+            t.feed(json.dumps(x).encode())
+        t.notices = list(notices)
+        return t.settled(t.feed(json.dumps(END).encode()) if not notices else [{"type": "done"}], rest)[-1]
+    assert end([])["type"] == end([b"\n"])["type"] == "done"
+    assert end([b"\n", b'{"event": "step_update"}']) == {"type": "error", "message": G.NOT_KNOWN}
+    assert end([], ["using AI credits"]) == {"type": "error", "message": G.CREDITS}
+
+
+@pytest.mark.parametrize("mode,shown", [("late line", G.NOT_KNOWN), ("late credits", G.CREDITS), ("late hang", None)])
+def test_what_the_tool_does_after_its_closing_line_can_take_the_answer_back(desk, monkeypatch, mode, shown):
+    monkeypatch.setattr(server, "LATE_S", 1)
+    status, events = ask(desk, message=mode)
+    assert status == 200 and (events[-1].get("message") if shown else events[-1]["type"]) == (shown or "done")
+    assert said(events) == ("" if shown else thread(desk)["turns"][-1]["text"])
 
 
 def test_a_notice_that_credits_are_used_ends_the_turn():

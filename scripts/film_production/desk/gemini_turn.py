@@ -483,6 +483,16 @@ class Translator:
             self.talk = ident
         return {"init": self.opening, "step_update": self.step, "result": self.closing}[kind](x)
 
+    def settled(self, events: list[dict], rest) -> list[dict]:
+        """The closing line's events, once the tool has gone: a line after that one, or a late notice of paid credits, takes
+        the answer back. `rest`: what else it wrote, which ends when the tool does."""
+        if not events or events[-1]["type"] != "done":
+            return events
+        late = next((x for x in rest if x.strip()), None)
+        if gemini_tool.says_credits_used("\n".join(self.notices), notices=True):
+            return self.stop(CREDITS, "it says that it used paid credits")
+        return events if late is None else self.stop(NOT_KNOWN, "a line after the closing line")
+
     def opening(self, x: dict) -> list[dict]:
         if x.get("permission_mode") != MODE or self.opened:
             return self.stop(TOO_LOOSE, f"permission mode {x.get('permission_mode')!r}{', a second opening line' if self.opened else ''}")

@@ -1647,6 +1647,9 @@ def attach_job(proc: subprocess.Popen) -> int | None:
         raise
 
 
+LATE_S = 10  # how long Gemini's tool may take to go once it has given its closing line
+
+
 class ClaudeRun:
     """One running turn for a project: a `claude -p` child, or Gemini's."""
 
@@ -1662,6 +1665,7 @@ class ClaudeRun:
         self.stopped = False
         self.timed_out = False
         self.stderr: list[str] = []
+        self.stderr_read: threading.Thread | None = None  # fills it, and ends with the child
 
 
 def kill_run(run: ClaudeRun) -> None:
@@ -4304,7 +4308,8 @@ class App:
             except OSError:  # fail closed: no turn runs outside a Job Object (attach_job logged why)
                 raise HttpError(500, TURN_START_FAILED)
             threading.Thread(target=self._feed, args=(run.proc, data), daemon=True).start()
-            threading.Thread(target=self._drain_stderr, args=(run,), daemon=True).start()
+            run.stderr_read = threading.Thread(target=self._drain_stderr, args=(run,), daemon=True)
+            run.stderr_read.start()
         except BaseException as exc:  # whatever goes wrong, the child dies and the slot is freed
             self.finish_run(name, run)
             if isinstance(exc, (OSError, ValueError)):
@@ -4418,7 +4423,7 @@ class App:
     def _drain_stderr(run: ClaudeRun) -> None:
         try:
             for line in iter(run.proc.stderr.readline, b""):
-                if len(run.stderr) < 200:
+                if len(run.stderr) < 200 or b"credit" in line.lower() and len(run.stderr) < 400:
                     run.stderr.append(line.decode("utf-8", "replace").rstrip())
         except (OSError, ValueError):
             pass
@@ -6029,6 +6034,16 @@ def make_handler(app: App):
                     pass
                 lines.put(None)
 
+            def rest():
+                """What the tool writes after its closing line, until it ends; LATE_S at most, then it is ended."""
+                until = time.monotonic() + LATE_S
+                try:
+                    while (line := lines.get(timeout=max(0.01, until - time.monotonic()))) is not None:
+                        yield line
+                except queue.Empty:
+                    kill_run(run)
+                run.stderr_read.join(2)
+
             threading.Thread(target=read, daemon=True).start()
             try:
                 for words in turn.sent:
@@ -6047,6 +6062,8 @@ def make_handler(app: App):
                     if line is None:
                         break
                     events = tr.feed(line)
+                    if turn.who == GEMINI and tr.finished:
+                        events = tr.settled(events, rest())
                     self._watch(name, turn, events)
                     for event in events:
                         turn.see(event)
