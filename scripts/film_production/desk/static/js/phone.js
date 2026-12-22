@@ -77,8 +77,9 @@ function saidLine(title, verdict, res) {
       undo.disabled = true;
       try {
         await api.phoneUndo(res.undo.id);
-        line.remove();
-        toast(`${title} waits on you again.`, "ok");
+        clear(line).append(h("div", { tabindex: "-1" }, h("b", {}, title), " waits on you again."));
+        line.firstChild.focus({ preventScroll: true });
+        setTimeout(() => line.remove(), 8000);
         look();
       } catch (e) {
         undo.disabled = false;
@@ -88,6 +89,8 @@ function saidLine(title, verdict, res) {
     words.after(undo);
   }
   setTimeout(() => line.remove(), (res.undo ? res.undo.seconds : 60) * 1000);
+  for (const old of [...said.children]) if (old.about === title) old.remove(); // what was said of this take before
+  line.about = title;
   said.prepend(line);
   words.focus({ preventScroll: true });
 }

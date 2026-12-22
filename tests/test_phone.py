@@ -514,6 +514,8 @@ def test_the_phone_lists_the_takes_that_wait_and_plays_only_those(paired):
     assert (status, clip, hdrs["content-type"], hdrs["cache-control"]) == (200, data, "video/mp4", "no-store")
     status, part, hdrs = p.get(t["url"], headers={"Range": "bytes=2-5"})
     assert (status, part, hdrs["content-range"]) == (206, data[2:6], f"bytes 2-5/{len(data)}")
+    for odd in ("bytes=" + "9" * 5000 + "-", "bytes=-" + "9" * 5000, "bytes=0-" + "9" * 5000):  # int() refuses these
+        assert p.get(t["url"], headers={"Range": odd})[:2] == (416, b"")
     for path in ("/take/alpha/j_a/2?seen=" + t["seen"], "/take/alpha/j_a/1", "/take/alpha/j_a/1?seen=0-0", "/take/alpha/j_z/1?seen=x",
                  "/take/alpha/..%2f..%2fproduction.json/1?seen=x", "/take/nope/j_a/1?seen=x", "/take/..%2falpha/j_a/1?seen=x",
                  "/take/%00/j_a/1?seen=x"):
@@ -827,9 +829,69 @@ def test_one_device_cannot_hold_every_connection(desk):
     idle = [socket.create_connection(("127.0.0.1", desk.app.phone.port)) for _ in range(phone.MAX_EACH + 20)]
     try:
         time.sleep(0.5)
-        assert len(desk.app.phone.server.live) == phone.MAX_EACH
+        assert len(desk.app.phone.server.live) == phone.MAX_STRANGER
     finally:
         [s.close() for s in idle]
+
+
+def test_two_devices_that_hold_every_connection_they_can_leave_room_for_a_new_phone(desk):
+    code = turn_on(desk)["code"]["code"]
+    idle = [socket.create_connection(("127.0.0.1", desk.app.phone.port), source_address=(ip, 0))
+            for ip in ("127.0.0.3", "127.0.0.4") for _ in range(phone.MAX_EACH)]
+    try:
+        time.sleep(0.5)
+        p = Phone(desk)
+        assert p.get("/")[0] == 200 and p.pair(code)[0] == 200
+    finally:
+        [s.close() for s in idle]
+
+
+def playing(p, t) -> socket.socket:
+    """A clip the phone has asked for and reads no further than its first bytes."""
+    s = socket.create_connection(("127.0.0.1", p.port), timeout=10)
+    s.sendall(f"GET {t['url']} HTTP/1.1\r\nHost: 127.0.0.1:{p.port}\r\nCookie: {p.cookie}\r\n\r\n".encode())
+    assert b" 200 " in s.recv(64)
+    return s
+
+
+def the_rest(s: socket.socket) -> int:
+    n = 0
+    try:
+        while got := s.recv(1 << 20):
+            n += len(got)
+    except ConnectionError:
+        pass
+    return n
+
+
+@pytest.fixture
+def clip(paired):
+    """A clip larger than what the network holds for a phone that does not read."""
+    desk, p = paired
+    big = 64 << 20
+    with open(desk.alpha / "jobs/j_a/take_1.mp4", "wb") as fh:
+        fh.truncate(big)
+    return desk, p, playing(p, p.take()), big
+
+
+def test_a_connection_of_a_device_that_is_not_paired_ends_by_itself_and_a_clip_that_plays_goes_on(clip, monkeypatch):
+    desk, p, s, big = clip
+    monkeypatch.setattr(phone, "STRANGER_S", 0.2)
+    with socket.create_connection(("127.0.0.1", p.port), timeout=10) as idle, \
+            socket.create_connection(("127.0.0.1", p.port), timeout=10) as slow:
+        slow.sendall(b"GET / HT")
+        assert idle.recv(1) == slow.recv(1) == b""
+    with s:
+        assert the_rest(s) > big
+
+
+@pytest.mark.parametrize("how", ["off", "remove"])
+def test_off_and_remove_end_a_clip_that_plays(clip, how):
+    desk, p, s, big = clip
+    who = desk.get("/api/phone", headers=SAME)[1]["phones"][0]["id"]
+    assert press(desk, how, {"id": who})[0] == 200
+    with s:
+        assert the_rest(s) < big / 2
 
 
 def test_a_paired_phone_keeps_its_place_in_a_crowd(paired):

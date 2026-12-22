@@ -51,6 +51,8 @@ READ_OFF = 4 * MAX_BODY  # of a refused body, read and thrown away: closed on un
 UNDO_S = 300  # a verdict can be undone from its phone this long
 MAX_EACH = 12  # connections from one device: a browser opens six
 MAX_STRANGERS = 20  # and from all devices that are not paired: a paired phone's own are always free for it
+MAX_STRANGER = 8  # of those from one device, so two cannot take them all
+STRANGER_S = 15  # a connection no paired phone has spoken on ends after this, idle or not (each carries one request)
 GONE_S = 30  # the address, or its gateway, missing this long: the PC left the network
 SLEPT_S = 10  # the listener looks twice a second; a gap this long means the PC slept
 LOOK_S = 2
@@ -81,7 +83,7 @@ class Listener(ThreadingHTTPServer):
     def __init__(self, at: tuple[str, int], handler, door: Door):
         self.door = door
         self.nets = HOME_NETS + ([LOOPBACK] if ipaddress.ip_address(at[0]) in LOOPBACK else [])
-        self.live: dict = {}  # open connection -> [its device's address, its phone's id once known]
+        self.live: dict = {}  # open connection -> [its device's address, its phone's id once known, since when]
         self.guard = threading.Lock()
         super().__init__(at, handler)
 
@@ -98,10 +100,11 @@ class Listener(ThreadingHTTPServer):
     def process_request(self, request, client_address) -> None:
         ip, paired = client_address[0], self.door.paired_addresses()
         with self.guard:
-            there = [x for x, _ in self.live.values()]
-            room = there.count(ip) < MAX_EACH and (ip in paired or sum(x not in paired for x in there) < MAX_STRANGERS)
+            there = [x[0] for x in self.live.values()]
+            room = there.count(ip) < (MAX_EACH if ip in paired else MAX_STRANGER) and (
+                ip in paired or sum(x not in paired for x in there) < MAX_STRANGERS)
             if room:
-                self.live[request] = [ip, None]
+                self.live[request] = [ip, None, time.monotonic()]
         if not room:
             self.shutdown_request(request)
             return
@@ -129,8 +132,16 @@ class Listener(ThreadingHTTPServer):
     def cut(self, phone_id: str | None = None) -> None:
         """End every open connection, or one phone's: a clip that is playing stops too."""
         with self.guard:
-            live = [r for r, (_, who) in self.live.items() if phone_id in (None, who)]
-        for s in live:
+            self._end([r for r, x in self.live.items() if phone_id in (None, x[1])])
+
+    def cut_idle(self) -> None:
+        old = time.monotonic() - STRANGER_S
+        with self.guard:
+            self._end([r for r, x in self.live.items() if x[1] is None and x[2] < old])
+
+    @staticmethod
+    def _end(connections: list) -> None:
+        for s in connections:
             try:
                 s.shutdown(socket.SHUT_RDWR)
             except OSError:
@@ -144,6 +155,7 @@ class Listener(ThreadingHTTPServer):
             log.error("a connection from %s failed", client_address[0], exc_info=exc)
 
     def service_actions(self) -> None:
+        self.cut_idle()
         self.door.watch(self)
 
 

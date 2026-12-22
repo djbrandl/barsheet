@@ -94,7 +94,7 @@ export function rejectTake(project, jobId, n, symptomTable, where = "", extra = 
       return;
     }
     close();
-    toast(`Take ${n} rejected.`, "ok");
+    if (!extra.seen) toast(`Take ${n} rejected.`, "ok"); // the phone keeps a line that says it
     done(res);
   };
   const asked = new Promise((resolve) => { done = resolve; });
