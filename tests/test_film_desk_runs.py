@@ -632,6 +632,19 @@ def test_the_id_in_the_runs_log_fills_the_field(desk, monkeypatch):
     assert [(x["take"], x["request_id"]) for x in desk.mgr.status("alpha")["unanswered"]] == [(2, None)]
 
 
+def test_a_request_that_went_out_through_comfyui_is_not_the_desks_to_fetch(desk):
+    jd = desk.alpha / "jobs/j_a"
+    rec = {"route": "replicate-seedance", "price_estimate_usd": 1.16, "asked": {"id": "a", "usd": 1.16, "comfy_prompt_id": "comfy-id-1"}}
+    f = touch(jd / "take_1.json", json.dumps({**rec, "comfy_prompt_id": "comfy-id-1"}))
+    assert [u["request_id"] for u in desk.mgr.status("alpha")["unfinished"]] == ["comfy-id-1"]
+    said = "--resume comfy-id-1, no new charge."
+    assert said in refused(409, desk.mgr.resume, "alpha", "j_a", "comfy-id-1").message
+    touch(f, json.dumps(rec))  # nobody knows what became of it
+    assert desk.mgr.status("alpha")["unanswered"][0]["request_id"] == "comfy-id-1"
+    assert said in refused(409, desk.mgr.resume, "alpha", "j_a", "comfy-id-1", 1).message and desk.calls("--resume") == []
+    assert desk.mgr.not_made("alpha", "j_a", 1) == {"ok": True} and desk.mgr.prepare("alpha", "j_a")["ok"]
+
+
 def test_a_damaged_record_is_named_and_set_aside_by_one_press(desk, monkeypatch):
     f = touch(desk.alpha / "jobs/j_a/take_1.json", '{"route": "fal-se')
     [u] = desk.mgr.status("alpha")["unanswered"]

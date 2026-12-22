@@ -10,6 +10,10 @@ its own answer, never "nothing there". Nothing here needs the ledger to read: wi
 
 The runner writes `asked` before it asks, and the provider's id (`prediction_id`) the moment it is answered. `asked`: {id,
 at, what, usd, request_id: the provider's id, when an unclear answer held one, cleared: when it was found not made}.
+
+A request can go out through the ComfyUI of this PC, whose node asks the provider and keeps the provider's id to itself. Then
+`asked` holds `comfy_prompt_id`, the id the job was given there before it was queued, and the record `comfy_prompt_id`, the one
+it has. It is fetched from ComfyUI, while that knows it, and by nothing else.
 """
 from __future__ import annotations
 
@@ -40,20 +44,20 @@ OTHER = "no paid request"  # a take_N.json without one: a note of another tool
 
 # state -> {step: the state after it}. What is not here cannot be done.
 STEPS: dict[str, dict[str, str]] = {
-    # adopt: an id from the provider's page that no record here has; note: another tool's record, which asks nothing of it
-    NOTHING: {"ask": ASKED, "adopt": ANSWERED, "note": OTHER},
+    NOTHING: {"ask": ASKED, "adopt": ANSWERED},  # adopt: an id from the provider's page that no record here has
     ASKED: {"answer": ANSWERED, "refuse": NOTHING, "lose": UNCLEAR},
     UNCLEAR: {"find": ANSWERED, "clear": NOT_MADE, "register": REGISTERED},
-    ANSWERED: {"keep": ANSWERED, "done": ANSWERED, "fail": FAILED, "fetch": FETCHED, "register": REGISTERED},
+    # forget: the ComfyUI that had it does not know it any more, so nobody can tell what became of it
+    ANSWERED: {"keep": ANSWERED, "done": ANSWERED, "fail": FAILED, "fetch": FETCHED, "forget": UNCLEAR, "register": REGISTERED},
     FAILED: {"keep": FAILED, "done": ANSWERED, "fail": FAILED, "fetch": FETCHED, "register": REGISTERED},
     FETCHED: {"keep": FETCHED, "done": FETCHED, "fail": FETCHED, "fetch": FETCHED, "register": REGISTERED},
     REGISTERED: {"keep": REGISTERED, "done": REGISTERED, "fail": REGISTERED, "fetch": REGISTERED},
     NOT_MADE: {"register": REGISTERED},  # a video by that number is here after all
     HELD: {},
     # no new request, and nothing the director closes; a run that has it in hand goes on, and its take is registered
-    WHOSE: {"keep": WHOSE, "done": WHOSE, "fail": WHOSE, "fetch": FETCHED, "register": REGISTERED},
+    WHOSE: {"keep": WHOSE, "done": WHOSE, "fail": WHOSE, "forget": WHOSE, "fetch": FETCHED, "register": REGISTERED},
     DAMAGED: {"set aside": NOTHING, "register": REGISTERED},
-    OTHER: {"note": OTHER, "register": OTHER},  # the ledger may hold its take; there is no request to settle
+    OTHER: {"register": OTHER},  # the ledger may hold its take; there is no request to settle
 }
 OPEN = (ASKED, UNCLEAR, HELD, WHOSE, DAMAGED)  # it may have been charged, and nobody knows: no new request of the job goes out
 
@@ -87,8 +91,10 @@ def _word(x) -> str | None:
 
 
 def id_of(record: dict) -> str | None:
-    """The provider's id in a record."""
-    return _word(record.get("prediction_id"))
+    """The id a record is known and fetched by: the provider's, or ComfyUI's, of a request that went out through it."""
+    asked = record.get("asked")
+    through = isinstance(asked, dict) and _word(asked.get("comfy_prompt_id"))
+    return _word(record.get("prediction_id")) or (_word(record.get("comfy_prompt_id")) if through else None)
 
 
 @dataclass(frozen=True)
@@ -115,13 +121,21 @@ class PaidRequest:
 
     @property
     def id(self) -> str | None:
-        """The provider's."""
+        """The provider's, or ComfyUI's (id_of)."""
         return id_of(self.record)
 
     @property
     def seen_id(self) -> str | None:
-        """The id an answer held that did not say whether the request was made."""
-        return _word(self.asked.get("request_id"))
+        """The id an answer held that did not say whether the request was made, or the one ComfyUI was asked to use."""
+        return _word(self.asked.get("request_id")) or _word(self.asked.get("comfy_prompt_id"))
+
+    @property
+    def comfy(self) -> str | None:
+        """How it is fetched, in words, when it went out through ComfyUI: None for any other."""
+        if not _word(self.asked.get("comfy_prompt_id")):
+            return None
+        return (f"This request went out through ComfyUI: only that can give its video. In a terminal: seedance_comfy.py <job folder> "
+                f"--resume {self.id or self.seen_id}, no new charge.")
 
     @property
     def keys(self) -> set[str]:
@@ -159,6 +173,8 @@ class PaidRequest:
             return f"{told} is still running: its run waits for the provider's answer."
         where = (self.route or "").split("-")[0]
         where = where if re.fullmatch(r"[a-z]{2,20}", where) else "the provider"
+        if self.comfy:
+            return f"{told} went out through ComfyUI, and what became of it is not known. This may have been charged: look at {where}'s own page."
         return f"{told} got no answer. This may have been charged: look at {where}'s own page."
 
 
@@ -419,9 +435,9 @@ def of_take(folder: Path, file: Path, rid: str | None) -> PaidRequest | None:
 
 
 # --------------------------------------------------------------------------- steps of the run that asks (it holds the send lock)
-def ask(folder: Path, route: str, what: str, usd: float | None, sent: dict | None) -> PaidRequest:
-    """Written before the paid request goes out: whatever happens now, it is known. sent: what fp keeps of what is sent.
-    Raises when the caller does not hold the send lock, or a request of this job is open."""
+def ask(folder: Path, route: str, what: str, usd: float | None, sent: dict | None, comfy: str | None = None) -> PaidRequest:
+    """Written before the paid request goes out: whatever happens now, it is known. sent: what fp keeps of what is sent. comfy: the
+    id it gets in ComfyUI, when it goes out through that. Raises when the caller does not hold the send lock, or a request of this job is open."""
     folder = Path(folder)
     if not base.is_held(send_lock(folder).path):
         raise StepRefused("a paid request is asked for only while its job's send lock is held")
@@ -430,7 +446,8 @@ def ask(folder: Path, route: str, what: str, usd: float | None, sent: dict | Non
     with _write_lock(folder):
         r = PaidRequest(folder, next_take(folder), NOTHING)
         to = step(r.state, "ask")
-        rec = {"route": route, "asked": {"id": secrets.token_hex(8), "at": base.now(), "what": what, "usd": usd},
+        rec = {"route": route, "asked": {"id": secrets.token_hex(8), "at": base.now(), "what": what, "usd": usd,
+                                          **({"comfy_prompt_id": comfy} if comfy else {})},
                "price_estimate_usd": usd, "sent": sent}
         if not files.swap_in(r.file, files.as_json(rec), None):
             raise StepRefused(f"take {r.take} was asked for by another run")
@@ -464,8 +481,8 @@ def _go_on(r: PaidRequest, name: str, change: Callable[[dict], object]) -> PaidR
 
 
 def answer(r: PaidRequest, rid: str, more: dict) -> PaidRequest:
-    """The provider took the request: its id, before anything else."""
-    return _go_on(r, "answer", lambda rec: rec.update({**more, "prediction_id": rid}))
+    """The provider took the request, or ComfyUI did: its id, before anything else."""
+    return _go_on(r, "answer", lambda rec: rec.update({**more, "comfy_prompt_id" if r.comfy else "prediction_id": rid}))
 
 
 def refuse(r: PaidRequest) -> None:
@@ -494,17 +511,6 @@ def adopt(folder: Path, rec: dict) -> PaidRequest:
         return replace(r, state=to, record=rec, raw=files.as_json(rec))
 
 
-def note(folder: Path, rec: dict, n: int | None = None) -> int:
-    """The record of a tool that asks its provider through another program (seedance_comfy.py), and its number. It is not one
-    that can be fetched later. n: the number it has already."""
-    with _write_lock(folder):
-        r = _read(folder, next_take(folder) if n is None else n, Ledgered(), {})
-        step(r.state, "note")
-        if not files.swap_in(r.file, files.as_json(rec), r.raw):
-            raise StepRefused(f"take {r.take} was written by another program")
-        return r.take
-
-
 def keep(r: PaidRequest, more: dict) -> PaidRequest:
     """More of what is known of it."""
     return _go_on(r, "keep", lambda rec: rec.update(more))
@@ -513,6 +519,13 @@ def keep(r: PaidRequest, more: dict) -> PaidRequest:
 def done(r: PaidRequest, url: str, final) -> PaidRequest:
     """The provider has the video. A download that fails can be tried again."""
     return _go_on(r, "done", lambda rec: rec.update(status="completed", final=final, output_url=url))
+
+
+def forget(r: PaidRequest) -> PaidRequest:
+    """ComfyUI does not know it any more (it restarted, or the job was taken out of its queue): open, until the director looked."""
+    if not r.comfy:
+        raise StepRefused("only a request that went out through ComfyUI can be forgotten there")
+    return _go_on(r, "forget", lambda rec: rec["asked"].update(comfy_prompt_id=rec.pop("comfy_prompt_id", None) or r.seen_id))
 
 
 def fail(r: PaidRequest, status: str, error, final) -> PaidRequest:
@@ -562,10 +575,10 @@ def clear(folder: Path, n: int) -> PaidRequest | None:
     return _close(folder, n, "clear", lambda rec: rec["asked"].update(cleared=base.now()))
 
 
-def find(folder: Path, n: int, rid: str) -> PaidRequest | None:
-    """The director found the request of take n at the provider: its id goes into its own record, which closes it. None: it is
-    not open any more."""
-    return _close(folder, n, "find", lambda rec: rec.update(prediction_id=rid))
+def find(folder: Path, n: int, rid: str, comfy: bool = False) -> PaidRequest | None:
+    """The director found the request of take n at the provider, or in ComfyUI (comfy): its id goes into its own record, which
+    closes it. None: it is not open any more."""
+    return _close(folder, n, "find", lambda rec: rec.update({"comfy_prompt_id" if comfy else "prediction_id": rid}))
 
 
 def which_open(folder: Path, n: int | None = None) -> int | None:

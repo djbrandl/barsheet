@@ -56,18 +56,18 @@ def takes(world: Path) -> list[dict]:
     return json.loads((world / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]["takes"]
 
 
-def put(jd: Path, lock, state: str) -> store.PaidRequest:
-    """Take 1 in `state`, by the steps that lead there."""
+def put(jd: Path, lock, state: str, comfy: str | None = None) -> store.PaidRequest:
+    """Take 1 in `state`, by the steps that lead there. comfy: it went out through ComfyUI under this id."""
     f = jd / "take_1.json"
     if state == store.HELD:  # a folder of that name cannot be opened as a file, on any system
         f.mkdir()
     elif state == store.DAMAGED:
         touch(f, "{")
     elif state == store.OTHER:
-        store.note(jd, {"route": "replicate"})
+        touch(f, json.dumps({"route": "replicate", "comfy_prompt_id": "c"}))
     elif state != store.NOTHING:
         assert lock.acquire(0)
-        r = store.ask(jd, "fal-seedance", "5 s at 720p", 2.5, None)
+        r = store.ask(jd, "fal-seedance", "5 s at 720p", 2.5, None, comfy)
         if state == store.ASKED:
             return store.one(jd, 1)
         if state not in (store.UNCLEAR, store.NOT_MADE):
@@ -103,7 +103,7 @@ DOORS = {  # step -> what takes it
     "done": lambda jd, r: store.done(r, "https://y", None),
     "fail": lambda jd, r: store.fail(r, "ERROR", "no", None),
     "fetch": lambda jd, r: store.fetch(r, touch(jd / "part", b"again")),
-    "note": lambda jd, r: store.note(jd, {"comfy_prompt_id": "c"}, 1),
+    "forget": lambda jd, r: store.forget(r),
     "clear": lambda jd, r: store.clear(jd, 1),
     "set aside": lambda jd, r: store.clear(jd, 1),
     "find": lambda jd, r: store.find(jd, 1, "req-9"),
@@ -128,7 +128,7 @@ def test_the_table_names_every_state_and_every_step_has_a_door():
 def test_a_step_is_taken_as_the_table_says_or_changes_nothing(jd, lock, state, name):
     if (state, name) == (store.NOTHING, "register"):
         pytest.skip("a video without a record is a take like any other: no request is asked about it")
-    r = put(jd, lock, state)
+    r = put(jd, lock, state, "c-1" if name == "forget" else None)  # only ComfyUI forgets
     was, to = {f.name: f.read_bytes() for f in jd.iterdir() if f.is_file() and f.suffix != ".lock"}, store.STEPS[state].get(name)
     if name == "clear" and state == store.DAMAGED:
         to = store.NOTHING  # to clear a damaged record is to set it aside
@@ -362,7 +362,7 @@ def test_a_new_request_is_numbered_after_the_takes_of_the_ledger(world, jd, lock
     r = store.ask(jd, "fal-seedance", "x", 1, None)
     assert r.take == n
     r = store.answer(r, "req-1", {})
-    assert (r.take, store.adopt(jd, {"prediction_id": "req-2"}).take, store.note(jd, {"route": "x"})) == (n, n + 1, n + 2)
+    assert (r.take, store.adopt(jd, {"prediction_id": "req-2"}).take) == (n, n + 1)
 
 
 def test_while_the_ledger_does_not_read_the_files_alone_number_a_request(world, jd):
@@ -426,3 +426,18 @@ def test_a_read_only_send_lock_breaks_no_page(world, jd, lock):
 def test_a_record_nested_too_deep_is_damaged(jd):
     touch(jd / "take_1.json", b"[" * 200000)
     assert store.one(jd, 1).state == store.DAMAGED
+
+
+def test_a_request_through_comfyui_is_known_by_that_ones_id_and_never_by_a_providers(world, jd, lock):
+    r = put(jd, lock, store.ANSWERED, "c-1")
+    assert (r.id, r.seen_id, "prediction_id" in r.record, r.record["comfy_prompt_id"]) == ("req-1", "c-1", False, "req-1")
+    assert "--resume req-1" in r.comfy and [x["state"] for x in fp.off_ledger(fp.Ledger(str(world)).load())] == ["sent"]
+    r = store.forget(r)
+    assert (r.state, r.id, r.seen_id, r.open) == (store.UNCLEAR, None, "req-1", True) and "went out through ComfyUI" in r.said
+    assert store.find(jd, 1, "req-1", comfy=True).id == "req-1" and store.one(jd, 1).state == store.ANSWERED
+    touch(jd / "take_2.json", json.dumps({"prediction_id": "req-2"}))
+    assert store.one(jd, 2).comfy is None
+    with pytest.raises(store.StepRefused, match="only a request that went out through ComfyUI"):
+        store.forget(store.one(jd, 2))
+    touch(jd / "take_3.json", json.dumps({"route": "replicate", "comfy_prompt_id": "c"}))  # of a run before `asked` was written
+    assert (store.one(jd, 3).state, store.one(jd, 3).id) == (store.OTHER, None)

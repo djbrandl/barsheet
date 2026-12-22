@@ -109,7 +109,7 @@ HOME = {
     "request": {FP + "core/requests_store.py"},
     "write": {FP + "core/files.py"},
     "inside": {FP + "core/files.py"},
-    "network": {FP + "core/sends.py", RUNNERS + "seedance_comfy.py", FP + "h3_run.py", FP + "desk/comfy_canvas.py", FP + "desk/tool_health.py"},
+    "network": {FP + "core/sends.py", FP + "core/comfy.py", FP + "h3_run.py", FP + "desk/comfy_canvas.py", FP + "desk/tool_health.py"},
     "picked": {FP + "core/cut.py"},
     "takes": {FP + "fp.py", *(f.relative_to(REPO).as_posix() for f in FILES if f.parent.name == "core")},
 }
@@ -119,7 +119,7 @@ CEILING: dict[str, dict[str, int]] = {
               FP + "desk/server.py": 1, FP + "draft_set.py": 9, FP + "fp.py": 2, FP + "learnings.py": 1,
               FP + "review_site/build_site.py": 3, FP + "review_site/serve.py": 2, FP + "side_by_side.py": 1, FP + "takes.py": 2},
     "network": {},
-    "inside": {RUNNERS + "seedance_comfy.py": 1, FP + "backups.py": 1, FP + "desk/server.py": 4, FP + "desk/tool_health.py": 1},
+    "inside": {FP + "backups.py": 1, FP + "desk/server.py": 4, FP + "desk/tool_health.py": 1},
     "takes": {FP + "desk/finder.py": 1, FP + "desk/redraft.py": 1, FP + "desk/runs.py": 2, FP + "desk/server.py": 23,
               FP + "edit_list.py": 1},
     "picked": {FP + "fp.py": 2},

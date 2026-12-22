@@ -215,7 +215,7 @@ def ledger_take(r, path, route, error=None):
     """Register the take with scripts/film_production/fp.py (record_take): usd = the run's price estimate, unless the
     provider failed the request (usd unknown until the dashboard confirms). Printed, never raised: the take is paid."""
     try:
-        msg = load_fp().record_take(r.folder, path, usd=None if error else r.usd, request_id=r.id, route=route.name,
+        msg = load_fp().record_take(r.folder, path, usd=None if error else r.usd, request_id=r.id, route=route,
                                     lint=r.record.get("prompt_lint"), error=error)
     except Exception as e:  # a broken ledger module must not lose a paid take; the file is on disk either way
         msg = f"ledger: {type(e).__name__}: {e}; take not registered (fp take ... add {path})"
@@ -250,6 +250,8 @@ def take_for(job_dir, pid, take=None):
         fp = load_fp()
         if held := fp.request_held(job_dir, pid):
             sys.exit(f"NOT FETCHED: {held}")
+        if take is None:  # an open one can name it already
+            take = next((x.take for x in rows if x.open and x.seen_id == pid), None)
         n = store.which_open(job_dir, take)
         return (None, False) if n is None else (store.one(job_dir, n), True)
     except base.UserError as e:
@@ -470,20 +472,12 @@ def send(route, job_dir, args, job, inp, prompt, media, read, rq, s, key):
             print("  " + q)
         with asking(job_dir):  # written before it is asked for: whatever happens now, it is known
             r = store.ask(job_dir, route.name, f"{inp['duration']} s at {inp['resolution']}", ctx["usd"], kept)
-            try:
+
+            def submit():
                 extra = route.submit(rq, s, key, body, job)  # exactly once; exits on any doubt, never retries
-            except NotMade as e:
-                left = unwritten(lambda: store.refuse(r))
-                raise NotMade(f"{e}\n  note: the record of take {r.take} could not be removed ({left})") if left else e
-            except NoAnswer as e:
-                left = unwritten(lambda: moved(r, store.lose(r, e.pid)))
-                raise NoAnswer(f"{e}\n  note: its id {e.pid} could not be written to take {r.take} ({left})") if left else e
-            pid, lint_kept = store.id_of(extra), {"prompt_lint": prompt_lint} if prompt_lint else {}
-            try:
-                r = moved(r, store.answer(r, pid, {**extra, **lint_kept}))  # the id first, before anything else
-            finally:  # into the run's log whatever became of the record; an output that is closed costs neither
-                with contextlib.suppress(OSError, ValueError):
-                    print(f"  request {pid} submitted -> take_{r.take}.json (resume with --resume {pid})", flush=True)
+                return store.id_of(extra), extra
+            r = answered(r, submit, {"prompt_lint": prompt_lint} if prompt_lint else {},
+                         "request {pid} submitted -> take_{n}.json (resume with --resume {pid})")
         return moved(r, store.keep(r, {
             "inputs": {k: v for k, v in body.items() if k != "prompt"},
             "local_files": {os.path.relpath(origin[Path(k)], job_dir).replace("\\", "/"): v for k, v in urls.items()},
@@ -491,6 +485,25 @@ def send(route, job_dir, args, job, inp, prompt, media, read, rq, s, key):
             "sent_prompt_sha256": hashlib.sha256(ctx["text"].encode("utf-8")).hexdigest(),
             "prompt_words": len(ctx["text"].split()), "prompt_chars": len(ctx["text"]),
             "quote": q, **({"prepared": prep} if prep else {})}))
+
+
+def answered(r, submit, more, said):
+    """The request `r` goes out, once, and what is known of it afterwards is in its record. submit(): (its id, what else the
+    provider told); said: the line for the run's log."""
+    try:
+        pid, extra = submit()
+    except NotMade as e:
+        left = unwritten(lambda: store.refuse(r))
+        raise NotMade(f"{e}\n  note: the record of take {r.take} could not be removed ({left})") if left else e
+    except NoAnswer as e:
+        left = unwritten(lambda: moved(r, store.lose(r, e.pid)))
+        raise NoAnswer(f"{e}\n  note: its id {e.pid} could not be written to take {r.take} ({left})") if left else e
+    try:
+        r = moved(r, store.answer(r, pid, {**extra, **more}))  # the id first, before anything else
+    finally:  # into the run's log whatever became of the record; an output that is closed costs neither
+        with contextlib.suppress(OSError, ValueError):
+            print("  " + said.format(pid=pid, n=r.take), flush=True)
+    return r
 
 
 def moved(was, r):
@@ -552,8 +565,8 @@ def no_open_request(job_dir, not_made=None, mine=False):
                  f"or billed.")
     if still:
         r = still[0]
-        how = {store.UNCLEAR: f" If it is there: --resume <its request id> --take {r.take}, no new charge. If it was not made: --go "
-                              f"--not-made {r.take}",
+        there = r.comfy or f"If it is there: --resume <its request id> --take {r.take}, no new charge."
+        how = {store.UNCLEAR: f" {there} If it was not made: --go --not-made {r.take}",
                store.DAMAGED: f" If it was not made: --go --not-made {r.take}, which sets the damaged record aside"}
         sys.exit(f"NOT SENT: {r.said}{how.get(r.state, '')}")
 
@@ -621,7 +634,7 @@ def run(route, job_dir, args, loaded=(), found=None):
         if state == "failed":
             status, error, data = info
             r = moved(r, store.fail(r, status, error, data))
-            ledger_take(r, r.file, route, error=f"{status}: {str(error)[:300]}")
+            ledger_take(r, r.file, route.name, error=f"{status}: {str(error)[:300]}")
             sys.exit(f"request {pid} {status}: {error}")
         if state == "stop":
             sys.exit(f"poll stopped: {info}; the job may still be running; resume with --resume {pid}")
@@ -636,9 +649,14 @@ def run(route, job_dir, args, loaded=(), found=None):
             print(f"  {info}  {time.time() - t0:.0f} s")
         time.sleep(POLL_S)
 
-    r = moved(r, store.done(r, url, data))  # a failed download can be retried with --resume
+    bring(r, url, data, lambda part: sends.download(requests, url, part), route.name, t0)
+
+
+def bring(r, url, final, download, route, t0):
+    """The video of a request whose provider is done with it: fetched whole, looked at, put in its place and registered."""
+    r = moved(r, store.done(r, url, final))  # a failed download can be retried with --resume
     part = r.video.with_suffix(".mp4.part")
-    sends.download(requests, url, part)
+    download(part)
     info = probe(part) or {}
     v = next((st for st in info.get("streams", []) if st.get("codec_type") == "video"), {})
     aus = [st for st in info.get("streams", []) if st.get("codec_type") == "audio"]
@@ -678,6 +696,8 @@ def main():
     found, loaded = None, ()
     if args.resume:  # the request's own record says where it went; the job may name another route by now, or nothing
         found = take_for(job_dir, args.resume, args.take)
+        if found[0] and found[0].comfy:
+            sys.exit(f"NOT FETCHED: {found[0].comfy}")
         name = (found[0].record.get("route") if found[0] else None) or args.route
         if not name:
             with contextlib.suppress(OSError, ValueError, AttributeError):

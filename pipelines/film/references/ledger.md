@@ -190,7 +190,11 @@ a `--go` or `--resume`; the take gets its grade, target and `made_with`:
 - `seedance_http.py` writes what it sends into `take_N.json` (`sent`), beside the request id. Whoever registers the take
   (the runner, the desk, `fp take add`), whenever, reads that and the request id; the job may have changed since. While the
   ledger does not read, the record keeps the bare facts and they are told at registration. Without that record (a
-  run of `seedance_comfy.py`, a video added by hand) a paid take's `made_with` is `null`;
+  video added by hand) a paid take's `made_with` is `null`;
+- `seedance_comfy.py` is held to the same: private copies, the record first, `--not-made N`, `--resume <id>`. The node asks
+  Replicate and keeps Replicate's id, so the record holds ComfyUI's own (`comfy_prompt_id`, given before the job is queued,
+  also under `asked`): only that runner fetches it, from ComfyUI (`/history`, `/view`), and ComfyUI forgets it when it restarts.
+  `--resume` then opens the request again: `--not-made N`, or `fp take <p> <jid> add <file> --asked N --request-id <Replicate's id>`;
 - `take_N.json` has one reader and writer, `scripts/film_production/core/requests_store.py`, for the runner, `fp` and the desk;
   its `STEPS` table says which step may follow which, and any other raises. It works while the ledger does not read;
 - `take_N.json` is written before the request goes out (`asked`: what, price, time) and gets the id after. A refusal removes

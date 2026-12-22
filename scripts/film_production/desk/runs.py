@@ -1582,6 +1582,8 @@ class RunManager:
                     raise RunError(409, whose.said if whose else "that is not an unfinished request of this job")
                 if hit.get("original"):
                     raise RunError(409, f"this request was sent from the world {hit['original']}: fetch it there")
+                if not hit["on_disk"]:
+                    self._by_comfy(j["dir"], hit["take"])
                 m = self._new_marker({**j, **self._sent_as(j["dir"], hit["take"])}, "resume", hit["take"], hit["take"],
                                      None, None, None)
                 if not hit["on_disk"]:
@@ -1602,6 +1604,7 @@ class RunManager:
             raise RunError(409, NOT_OPEN)
         if u["running"] or u["unread"]:
             raise RunError(409, u["said"])
+        self._by_comfy(j["dir"], take)
         try:
             held = fp.request_held(j["dir"], request_id)
         except Unreadable as e:
@@ -1610,6 +1613,12 @@ class RunManager:
             raise RunError(409, held)
         m = self._new_marker({**j, **self._sent_as(j["dir"], take)}, "resume", take, take, None, None, None)
         return self._launch(pdir, m, [f"--resume={request_id}", f"--take={take}"])
+
+    @staticmethod
+    def _by_comfy(jdir: Path, n: int) -> None:
+        """A request that went out through ComfyUI is not the runner's to fetch."""
+        if said := store.one(jdir, n).comfy:
+            raise RunError(409, said)
 
     # ------------------------------------------------------------------ the process
     def _sent_as(self, jdir: Path, n: int) -> dict:
