@@ -88,7 +88,7 @@ def main() -> None:
             sys.exit(f"no take_N.json holds request {args.resume}")
         print(f"  resuming request {args.resume} (no new charge)", flush=True)
         time.sleep(wait)
-        finish(job_dir, job, hit[0], hit[1], register=True)
+        finish(job_dir, job, hit[0], hit[1], register=mode != "noledger")
         return
 
     if args.go:

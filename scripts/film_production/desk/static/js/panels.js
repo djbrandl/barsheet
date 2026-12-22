@@ -43,9 +43,8 @@ export function packagePanel(ctx, jid, out) {
     const res = await runOp(ctx.project, { op: "job.set", scene, id: jid, ...m.set }, { host: out });
     aiming = false;
     out.scrollIntoView({ block: "nearest" });
-    if (!res) return;
-    await refreshAll(ctx).catch(() => {});
-    await reload();
+    if (res) await refreshAll(ctx).catch(() => {});
+    await reload(); // after a refusal too: what stood against it (a run that is going) is read again
   };
 
   function paint(d) {

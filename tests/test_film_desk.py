@@ -3563,6 +3563,22 @@ def test_the_job_view_carries_what_a_start_would_send_and_the_takes_view_the_tar
     assert all("target" in j for j in jobs)
 
 
+def test_the_models_of_a_hand_written_final_are_told_from_its_file_without_a_path_of_this_pc(desk, monkeypatch):
+    alpha = desk.projects / "alpha"
+    touch(alpha / "jobs/j_a/job.json", json.dumps({"route": str(alpha / "x"), "inputs": {
+        "duration": 7, "resolution": "480p", "reference_images": [str(alpha / "refs/none.png")]}}))
+    targets, given = server.fp.load_targets(), []
+    real = targets.fits
+    monkeypatch.setattr(server.fp, "load_targets", lambda: targets)
+    monkeypatch.setattr(targets, "fits", lambda L, sc, jb, package=None: given.append(package) or real(L, sc, jb, package))
+    body = desk.get("/api/projects/alpha/job?id=j_a")[1]
+    assert given and given[0]["job"] == "j_a" and given[0]["prompt"]["sha1"]  # its files are not read again
+    sd = next(m for m in body["models"] if m["target"] == "seedance")
+    assert "(7 s, 480p, route " in sd["note"] and any("none.png, which is missing" in x for x in sd["cannot"])
+    for form in (str(alpha), fp.posix(alpha), json.dumps(str(alpha))[1:-1]):
+        assert form.lower() not in json.dumps(body["models"]).lower()
+
+
 # --------------------------------------------------------------------------- the reshape: films, steps, assets, symptoms
 def test_films_split_every_scene_read_and_an_unknown_film_is_a_plain_refusal(pdesk):
     d = pdesk

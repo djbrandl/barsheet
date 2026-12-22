@@ -93,12 +93,15 @@ Where a step holds nothing and the step before has something, a button asks for 
 
 ## Shots: one job, any model
 
-A job's Package holds the job against every model the platform knows (Seedance 2.5, paid; H3, on this PC), side by side, before anything is checked, priced or sent: what that model refuses in this job, what the job holds that it would not be sent (a guide video, a chain, a size), how many of its prompt rules the current prompt breaks, and about what a take costs. "What it takes" opens its capabilities, the same questions for each model.
+A job's Package has one line, "Models": what the job is aimed at, and how many problems it has on each model the platform knows (Seedance 2.5, paid; H3, on this PC). The same line says when a take would pass the job's cap or its film's budget. It opens on a click: what both refuse alike, then a card per model with what that model refuses in this job, what it would not be sent (a guide video, a chain, a size), how many of its prompt rules the prompt breaks, and about what a take costs. "What it takes" opens its capabilities, the same questions for each. Nothing is checked, priced or sent by it.
 
-- **"Aim the job at it"** sets the job's Target, the field of the job's form. The route follows it, and a first aim at H3 sets its mode from the job's references: a last picture fl2v, a first one i2v, others ref2v, none t2v. Nothing is sent, and Revert on the job's Activity puts it back. Takes keep the model they were made with.
-- **A final** with an approved prompt asks for the approval again once it is aimed elsewhere; the card says so first.
-- A model that refuses something can still be aimed at: the refusals are then the job's Problems, and its package or run is refused as before.
-- What both refuse alike is the job's own and stands under Problems only. The price is the rate on file, with a guide video counted as long as the take; the check prices the real one.
+- **One count.** A card's sentence counts every problem: the model's own, those on both, and the prompt rules a paid take is refused for. The run section below still says what the run itself finds.
+- **"Aim the job at it"** sets the job's Target, the field of the job's form. The route follows it, and a first aim at H3 sets its mode from the job's references: a last picture fl2v, a first one i2v, others ref2v, none t2v. Nothing is sent. A model that refuses something can still be aimed at. While a run of the job is going its model stays, here, in the form and in a revert.
+- **A final** aimed elsewhere needs its prompt's approval again before it runs, and an "as it stands" given for the model before ends; the card says so in a line first. Revert on the job's Activity puts the target and the "as it stands" back; the revert is a change after the approval too, so the prompt's approval is asked for again.
+- **A hand-written job.json** is what a paid run sends, not the job's own fields. The Seedance card then gives that file's length, size, route and price, says so, and says what a run would refuse in it; the H3 card lists the files that would stay behind.
+- **A job.json the platform wrote** is never run once the job has changed (another model, length, reference): a draft and a final are both refused before anything is uploaded, with what changed, until Write package writes it again. One with the platform's mark (`written_by`) counts as its own, also when edited by hand: take the mark out to keep it yours.
+- **A take is the model's that made it**, whatever the job is aimed at by the time it arrives. A draft take of the other model is listed as out of date and stays a draft when the job is made final.
+- The price is the one in the hand-written file, else the rate on file, with a guide video counted as long as the take; the check prices the real one.
 - One home: `scripts/film_production/targets.py`. A model is a row of `TARGETS` with its capabilities, an adapter in `ADAPTERS`, and its name in `fp.TARGETS`; no page names one. A turn reads the same with `fp package <p> <jid> --models`.
 
 ## Shots: the prompt check

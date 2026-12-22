@@ -1505,6 +1505,42 @@ def test_a_final_whose_gate_fails_uploads_nothing_and_never_starts(desk):
     assert desk.calls("--go") == []
 
 
+def test_a_draft_never_uploads_a_job_json_fp_wrote_for_the_job_as_it_was(desk):
+    touch(desk.alpha / "refs/hero.png", b"hero")
+    assert fp.main(["ref", str(desk.alpha), "add", str(desk.alpha / "refs/hero.png"), "--about", "her"]) in (0, None)
+    edit_job(desk.alpha, "j_a", grade="draft", waiver=None, target="seedance", refs=[{"ref": "r001", "role": "character", "at_s": None}])
+    (desk.alpha / "jobs/j_a/job.json").unlink()
+    write = lambda: fp.main(["package", str(desk.alpha), "j_a", "--write"])
+    assert write() in (0, None)
+    q = ready(desk.mgr)
+    edit_job(desk.alpha, "j_a", duration_s=6)
+    uploads = len(desk.calls(""))
+    r = desk.mgr.prepare("alpha", "j_a")
+    assert (r["ok"], r["stage"]) == (False, "gate") and "was written for the job as it was (length" in r["lines"][0]
+    assert not desk.mgr.check_facts("alpha", "j_a")["gate"]["ok"] and len(desk.calls("")) == uploads
+    refused(410, desk.mgr.start, "alpha", q["id"], q["usd"], "test", None)
+    assert write() in (0, None) and ready(desk.mgr)["seconds"] == 6 and desk.calls("--go") == []
+    spec = json.loads((desk.alpha / "jobs/j_a/job.json").read_text(encoding="utf-8"))
+    spec["inputs"]["reference_videos"] = []  # and with no guide video in it, for a job aimed at H3 since
+    touch(desk.alpha / "jobs/j_a/job.json", json.dumps(spec))
+    edit_job(desk.alpha, "j_a", target="h3", route="h3-local")
+    uploads = len(desk.calls(""))
+    r = desk.mgr.prepare("alpha", "j_a")
+    assert (r["ok"], r["stage"]) == (False, "gate") and "aimed at h3 now" in r["lines"][0] and len(desk.calls("")) == uploads
+
+
+@pytest.mark.parametrize("on_disk", [True, False])
+def test_a_paid_take_the_desk_registers_is_the_model_it_was_sent_to(desk, monkeypatch, on_disk):
+    rid = fail_a_take(desk, monkeypatch)
+    edit_job(desk.alpha, "j_a", target="h3", route="h3-local")  # aimed elsewhere while its result was still away
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "noledger")  # the desk registers it, not the runner
+    if on_disk:
+        touch(desk.alpha / "jobs/j_a/take_1.mp4", b"video")
+    desk.mgr.resume("alpha", "j_a", rid)
+    assert wait_done(desk.mgr)["state"] == "done"
+    assert [t["target"] for t in job_takes(desk.alpha)] == ["seedance"]
+
+
 def test_a_local_draft_shows_its_notices_and_a_failing_final_is_refused(lw):
     q = lw.mgr.local_prepare("alpha", "j1")
     assert q["sends"]["job"] == "j1" and q["sends"]["grade"] == "draft" and "draft" in q["gate_line"]

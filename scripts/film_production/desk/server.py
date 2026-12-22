@@ -3591,9 +3591,10 @@ class App:
             log.exception("could not check the prompt of job %s", jid)
             check = None
         try:  # the same job against every model (None when it could not be compared; logged)
-            models = fp.load_targets().fits(L, sc, jb)
+            models = fp.load_targets().fits(L, sc, jb, package)
             for m in models:
-                m.update({k: [self.scrub(x, name) for x in m[k]] for k in ("cannot", "leaves")})
+                m.update({k: [self.scrub(x, name) for x in m[k]] for k in ("cannot", "shared", "leaves", "money")})
+                m.update({k: m[k] and self.scrub(m[k], name) for k in ("note", "wait")})
         except Exception:
             log.exception("could not hold job %s against each model", jid)
             models = None

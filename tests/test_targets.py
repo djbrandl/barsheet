@@ -5,6 +5,7 @@ sent, nothing under projects/ is touched.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import struct
 import sys
@@ -716,3 +717,284 @@ def test_fp_package_says_what_each_model_makes_of_a_job(tmp_path, capsys):
     assert "seedance: Seedance 2.5 (fal, paid), about $" in out and "(the job is aimed at it)" in out
     assert "  cannot: duration 22 s is over one H3 job (15 s)" in out and "h3: MiniMax H3 (local ComfyUI), no charge\n" in out
     assert not (p / "jobs/sd/package.json").exists()
+
+
+# --------------------------------------------------------------------------- what an aim changes, and what a run then reads
+SD = dict(target="seedance", route="fal-seedance", h3=None)
+WAIVER = {"words": "the previs is enough", "unmet": ["beats", "plan", "stills"], "date": "2026-12-20T00:00:00Z"}
+
+
+def do(p: Path, *argv) -> int:
+    return fp.main([argv[0], str(p), *map(str, argv[1:])]) or 0
+
+
+def job_of(p: Path, jid: str = "j") -> dict:
+    return next(j for j in load(p)["scenes"][0]["jobs"] if j["id"] == jid)
+
+
+def facts_of(p: Path, jid: str = "j") -> dict:
+    L = fp.Ledger(str(p)).load()
+    sc = fp.find_scene(L.data, "s01")
+    return fp.send_facts(L, sc, next(j for j in sc["jobs"] if j["id"] == jid))
+
+
+def hand_job(p: Path, jid: str = "j", *, route="fal-seedance", price=None, files=("hero.png",), **inputs) -> dict:
+    """A hand-written job.json in the job's folder, its pictures beside it."""
+    for f in files:
+        touch(p / f"jobs/{jid}/{f}", png(64, 64))
+    spec = {"route": route, "inputs": {"prompt_file": "prompt.txt", "duration": 12, "resolution": "480p",
+                                       "reference_images": list(files), **inputs}}
+    if price is not None:
+        spec["price"] = {"usd": price}
+    touch(p / f"jobs/{jid}/job.json", json.dumps(spec))
+    return spec
+
+
+def going(p: Path, jid: str) -> Path:
+    return touch(p / "takes/runs" / fp.RUN_MARK, json.dumps({"job": jid}))
+
+
+@pytest.mark.parametrize("start, to", [(dict(target="h3", route="h3-local", h3="ref2v"), "seedance"), (SD, "h3")])
+def test_a_final_whose_approval_has_no_date_asks_again_after_an_aim_and_the_card_says_so(tmp_path, start, to):
+    p = build(tmp_path)
+    add_job(p, "j", grade="final", refs=[("r002", "character")], **start)
+    led = load(p)
+    led["scenes"][0]["jobs"][0]["prompt"]["versions"][0]["verdict"] = "approved"  # the history does not say when
+    save(p, led)
+    asks = lambda: any("approve the prompt again" in x for x in facts_of(p)["problems"])
+    assert held(p, "j")[to]["asks_again"] is True and not asks()
+    assert do(p, "job", "s01", "set", "j", *[x for k, v in held(p, "j")[to]["set"].items() for x in (f"--{k.replace('_', '-')}", v)]) == 0
+    assert asks() and not fp.run_gate(p / "jobs/j")[0]
+    assert do(p, "revert", load(p)["log"][-1]["n"]) == 0 and asks()  # putting it back is a change after the approval too
+    assert do(p, "review", "j", "prompt", "v1", "approve") == 0 and not asks()
+
+
+def test_an_as_it_stands_waiver_ends_with_the_model_it_was_given_for_and_a_revert_brings_it_back(tmp_path, monkeypatch, capsys):
+    p = build(tmp_path)
+    add_job(p, "j", grade="final", refs=[("r002", "character")], shots=[], waiver=WAIVER, **SD)
+    got = held(p, "j")
+    assert (got["h3"]["lifts_waiver"], got["seedance"]["lifts_waiver"]) == (True, False)
+    monkeypatch.setenv(fp.PANEL_MARK, "1")
+    for argv in (("set", "j", "--target", "h3", "--h3-mode", "ref2v"), ("add", "j", "--target", "h3")):
+        assert do(p, "job", "s01", *argv) == 3 and job_of(p)["waiver"] == WAIVER  # a conversation turn may not
+    monkeypatch.delenv(fp.PANEL_MARK)
+    assert do(p, "job", "s01", "set", "j", "--duration", "6") == 0 and job_of(p)["waiver"] == WAIVER
+    assert do(p, "job", "s01", "set", "j", "--target", "h3", "--h3-mode", "ref2v") == 0
+    assert job_of(p)["waiver"] is None and "waiver lifted (it was given for seedance)" in load(p)["log"][-1]["event"]
+    assert held(p, "j")["seedance"]["lifts_waiver"] is False
+    ok, line = fp.run_gate(p / "jobs/j")
+    assert not ok and "unmet" in line
+    assert do(p, "revert", load(p)["log"][-1]["n"]) == 0 and job_of(p)["waiver"] == WAIVER and job_of(p)["target"] == "seedance"
+    assert do(p, "job", "s01", "add", "j", "--target", "h3") == 0 and job_of(p)["waiver"] is None  # the upsert's way in
+
+
+def test_a_job_known_by_its_route_alone_keeps_its_model_and_its_waiver(tmp_path):
+    p = build(tmp_path)
+    add_job(p, "j", target=None, route="h3-local", h3="ref2v", grade="final", waiver=WAIVER, refs=[("r002", "character")])
+    going(p, "j")
+    got = held(p, "j")  # H3 is the model it has: naming it changes nothing
+    assert (got["h3"]["lifts_waiver"], got["h3"]["wait"]) == (False, None)
+    assert got["seedance"]["lifts_waiver"] and got["seedance"]["wait"]
+    (p / "takes/runs" / fp.RUN_MARK).unlink()
+    assert do(p, "job", "s01", "add", "j", "--duration", "4") == 0  # an upsert that names no model changes none
+    assert (job_of(p)["waiver"], job_of(p)["target"], job_of(p)["duration_s"]) == (WAIVER, "h3", 4)
+
+
+def test_a_job_keeps_its_model_while_a_run_of_it_is_going(tmp_path, capsys):
+    p = build(tmp_path)
+    for jid in ("j", "k"):
+        add_job(p, jid, refs=[("r002", "character")], **SD)
+    assert do(p, "job", "s01", "set", "k", "--target", "h3", "--h3-mode", "ref2v") == 0
+    aimed = load(p)["log"][-1]["n"]
+    mark = going(p, "j")
+    said = "A run of job j is going. Aim it at another model when the run has ended."
+    assert held(p, "j")["h3"]["wait"] == said and held(p, "j")["seedance"]["wait"] is None
+    assert held(p, "k")["seedance"]["wait"] is None
+    for argv in (("set", "j", "--target", "h3", "--h3-mode", "ref2v"), ("add", "j", "--target", "h3")):
+        capsys.readouterr()
+        assert do(p, "job", "s01", *argv) == 1 and said in capsys.readouterr().err and job_of(p)["target"] == "seedance"
+    assert do(p, "job", "s01", "set", "j", "--duration", "6") == 0
+    going(p, "k")
+    assert do(p, "revert", aimed) == 1 and job_of(p, "k")["target"] == "h3"  # nor by putting an earlier aim back
+    mark.unlink()
+    assert held(p, "j")["h3"]["wait"] is None and do(p, "revert", aimed) == 0
+
+
+def test_a_hand_written_job_json_is_what_the_paid_card_describes(tmp_path):
+    p = build(tmp_path)
+    add_job(p, "j", duration=30, **SD)
+    hand_job(p, files=("hero.png", "coat.png"), reference_videos=["clip.mp4"], reference_audios=["voice.wav"])
+    got = held(p, "j")
+    m = got["seedance"]
+    assert m["note"] == ("job.json is hand-written: what is sent and its price are that file's "
+                         "(12 s, 480p, route fal-seedance).")
+    assert m["usd"] == targets.fp.take_log().price_on_file(json.loads((p / "jobs/j/job.json").read_text()))[0]
+    assert 0 < m["usd"] < targets.seedance_price(12)["usd"]  # 480p for 12 s, not the job's 30 s at 720p
+    assert m["cannot"] == ["the hand-written job.json sends jobs/j/voice.wav, which is missing on disk"]
+    leaves = got["h3"]["leaves"]
+    assert got["h3"]["note"] is None and any("that file's stay behind" in x for x in leaves)
+    assert [x for x in leaves if "from job.json" in x] == [
+        "the picture jobs/j/hero.png, from job.json", "the picture jobs/j/coat.png, from job.json",
+        "the sound jobs/j/voice.wav, from job.json"]  # the clip is the job's own guide video, named once
+    hand_job(p, price=2.5)
+    assert held(p, "j")["seedance"]["usd"] == 2.5
+    assert held(p, "j")["seedance"]["leaves"] == ["the guide video jobs/j/clip.mp4: the hand-written job.json does not list it"]
+
+
+@pytest.mark.parametrize("change, says", [
+    (dict(route="wavespeed"), "names the route wavespeed: the desk runs Seedance over fal-seedance or replicate"),
+    (dict(route=None), "names no route"), (dict(route=["fal-seedance"]), "names the route"),
+    (dict(files=()), "sends no picture: the runner needs at least one"),
+    (dict(files=[f"p{i}.png" for i in range(31)]), "at most 30 image references: the hand-written job.json has 31"),
+    (dict(duration=3), "whole number of seconds from 4 to 30"), (dict(duration="long"), "this job has no duration"),
+])
+def test_what_a_run_refuses_in_a_hand_written_job_json_is_said_on_the_card(tmp_path, change, says):
+    p = build(tmp_path)
+    add_job(p, "j", **SD)
+    hand_job(p, **change)
+    assert has(held(p, "j")["seedance"]["cannot"], says), held(p, "j")["seedance"]["cannot"]
+
+
+@pytest.mark.parametrize("body", ["not json", "[]", "{}", '{"inputs": 3}', '{"inputs": {"reference_images": {"a": 1}}}',
+                                  '{"route": {}, "price": [], "inputs": {"duration": true, "resolution": ["480p"], '
+                                  '"reference_images": [null, 4, "", "../../../x.png", "a\\u0000b.png"]}}',
+                                  '{"route": "fal-seedance", "price": {"usd": 1e999}, "inputs": {"duration": 1e400}}'])
+def test_an_odd_job_json_never_breaks_the_cards(tmp_path, body):
+    p = build(tmp_path)
+    add_job(p, "j", **SD)
+    touch(p / "jobs/j/job.json", body)
+    m = held(p, "j")["seedance"]
+    assert m["cannot"] and m["problems"] >= len(m["cannot"]) and m["usd"] is None and held(p, "j")["h3"]["leaves"]
+    ok, line = fp.run_gate(p / "jobs/j", [])
+    assert isinstance(line, str)
+
+
+def test_every_problem_is_counted_in_one_sentence_and_the_common_ones_are_said(tmp_path, capsys):
+    p = build(tmp_path)
+    add_job(p, "j", prompt=False, clip=False, refs=[("r099", "character")], **SD)
+    got = held(p, "j")
+    for m in got.values():
+        assert has(m["shared"], "no prompt version yet") and has(m["shared"], "r099 is not in the project library")
+        assert not set(m["shared"]) & set(m["cannot"]) and m["problems"] == len(m["cannot"]) + 2
+        assert m["said"].startswith(f"{m['problems']} problems: ") and "2 on both models" in m["said"]
+    capsys.readouterr()
+    assert do(p, "package", "j", "--models") == 0
+    out = capsys.readouterr().out
+    assert "both refuse: r099 is not in the project library" in out and "2 on both models" in out and "Nothing" not in out
+    add_job(p, "k", clip=False, refs=[("r002", "character")], **SD)
+    m = held(p, "k")["seedance"]  # nothing in the job, but its prompt: never "no problem"
+    n = m["prompt"]["refused"]
+    assert m["cannot"] == m["shared"] == [] and n > 1
+    assert m["said"] == f"{n} problems: {n} prompt rules that refuse a paid take." and m["problems"] == n
+    assert held(p, "k")["h3"]["said"] == "No problem found in this job for it."
+    assert targets.count_said(1, 0, 0) == "1 problem: 1 of its own."
+    assert targets.count_said(0, 0, 1) == "1 problem: 1 prompt rule that refuses a paid take."
+
+
+def test_the_card_says_when_a_take_passes_the_cap_or_the_films_budget(tmp_path):
+    p = build(tmp_path)
+    add_job(p, "j", clip=False, refs=[("r002", "character")], **SD)  # 5 s with no guide: $2.36
+    usd = held(p, "j")["seedance"]["usd"]
+    money = lambda t="seedance": held(p, "j")[t]["money"]
+    assert money() == [] and usd == 2.36
+    log = targets.fp.take_log()
+    assert log.main(["log", str(p), "cap", "--job", "j", "--usd", "2.36"]) == 0
+    assert money() == []  # on the cap is not above it
+    assert log.main(["log", str(p), "cap", "--job", "j", "--usd", "2"]) == 0
+    assert money() == ["A Seedance 2.5 take goes $0.36 above the job's cap of $2.00 ($0.00 spent)."] and money("h3") == []
+    fid = load(p)["films"][0]["id"]
+    assert do(p, "film", "set", fid, "--budget", "1") == 0
+    assert any("$1.36 over its budget of $1.00" in x for x in money())
+    led = load(p)
+    led["scenes"][0]["film"] = fid
+    save(p, led)
+    assert do(p, "cost", "add", "--what", "stills", "--usd", "4", "--job", "j") == 0
+    assert any("is $3.00 over its budget of $1.00" in x for x in money())
+    with open(p / "takes/log.jsonl", "a", encoding="utf-8") as f:
+        f.write("not json\n")
+    assert money()[0] == "The take log does not read, so the job's cap could not be checked."
+
+
+@pytest.mark.parametrize("grade", ["draft", "final"])
+def test_a_run_never_starts_on_a_job_json_written_for_the_job_as_it_was(tmp_path, grade):
+    p = build(tmp_path)
+    add_job(p, "j", grade=grade, clip=False, duration=30, refs=[("r002", "character"), ("r007", "look")], **SD)
+    assert do(p, "package", "j", "--write") == 0
+    gate = lambda: fp.run_gate(p / "jobs/j", [])
+    assert "job.json" not in gate()[1]
+    for argv in (("job", "s01", "set", "j", "--target", "h3", "--h3-mode", "ref2v"),
+                 ("job", "s01", "ref", "j", "remove", "r007"), ("job", "s01", "set", "j", "--duration", "5")):
+        assert do(p, *argv) == 0
+    ok, line = gate()
+    assert not ok and "was written for Seedance and the job is aimed at h3 now" in line
+    assert fp.run_gate(p / "jobs/j")[1].find("job.json") < 0  # a local run reads none
+    assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0
+    for ok, line in (gate(), fp.run_gate(p / "jobs/j")):
+        assert not ok and "was written for the job as it was (length, pictures, price changed since)" in line
+    assert has(facts_of(p)["problems"], "was written for the job as it was")
+    L = fp.Ledger(str(p)).load()
+    assert any(x["item"] == "job:j" and "was written for the job as it was" in x["text"] for x in fp.affected(L))
+    assert do(p, "package", "j", "--write") == 0
+    assert "was written for" not in gate()[1] and (grade == "final" or gate()[0])
+
+
+def test_a_hand_written_job_json_is_never_called_out_of_date(tmp_path):
+    p = build(tmp_path)
+    add_job(p, "j", clip=False, **SD)
+    hand_job(p)
+    assert fp.run_gate(p / "jobs/j", [])[0] and not has(facts_of(p)["problems"], "was written for")
+    assert do(p, "job", "s01", "set", "j", "--target", "h3", "--h3-mode", "t2v") == 0
+    assert fp.run_gate(p / "jobs/j", [])[0]  # the director's own file: theirs to run
+
+
+def test_a_take_is_the_model_that_made_it_whatever_the_job_is_aimed_at_by_then(tmp_path):
+    p = build(tmp_path)
+    add_job(p, "j", clip=False, refs=[("r002", "character")], target="h3", route="h3-local", h3="ref2v")
+    jd = p / "jobs/j"
+    assert do(p, "package", "j", "--write") == 0
+    started = (jd / "package.json").read_bytes()
+    assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0 and do(p, "package", "j", "--write") == 0
+    assert "registered" in fp.record_take(jd, touch(jd / "take_1.mp4", b"1"), usd=0, request_id="a", route="h3-local", package=started)
+    assert "registered" in fp.record_take(jd, touch(jd / "take_2.mp4", b"2"), usd=1.0, request_id="b", route="fal-seedance")
+    assert do(p, "job", "s01", "set", "j", "--target", "h3") == 0
+    fp.record_take(jd, touch(jd / "take_3.mp4", b"3"), usd=1.0, request_id="c", route="replicate-seedance")
+    assert do(p, "package", "j", "--write") == 0
+    fp.record_take(jd, touch(jd / "take_4.mp4", b"4"), usd=1.0, request_id="d", route="fal-seedance")
+    assert do(p, "take", "j", "add", touch(jd / "take_5.mp4", b"5"), "--target", "seedance") == 0
+    assert do(p, "take", "j", "add", touch(jd / "take_6.mp4", b"6")) == 0
+    takes = job_of(p)["takes"]
+    assert [t["target"] for t in takes] == ["h3", "seedance", "seedance", "seedance", "seedance", "h3"]
+    assert takes[0]["made_with"]["package_sha1"] == hashlib.sha1(started).hexdigest()
+    # written for H3 since, the package says nothing of a Seedance run
+    assert [bool(t["made_with"]) for t in takes] == [True, True, True, False, False, True]
+
+
+def test_a_draft_take_of_another_model_is_never_made_final_and_is_said_to_be_the_others(tmp_path, capsys):
+    p = build(tmp_path)
+    add_job(p, "j", clip=False, shots=["s01_sh010"], refs=[("r002", "character")], target="h3", route="h3-local", h3="ref2v")
+    jd = p / "jobs/j"
+    assert do(p, "package", "j", "--write") == 0
+    assert do(p, "take", "j", "add", touch(jd / "take_1.mp4", b"1")) == 0
+    assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0 and do(p, "package", "j", "--write") == 0
+    assert do(p, "take", "j", "add", touch(jd / "take_2.mp4", b"2")) == 0
+    why = "was made with MiniMax H3 (local ComfyUI); the job is aimed at Seedance 2.5 (fal, paid) now"
+    texts = [x["text"] for x in fp.affected(fp.Ledger(str(p)).load()) if x["kind"] == "stale-take"]
+    assert texts == [f"take 1 of j {why}"]
+    capsys.readouterr()
+    assert do(p, "job", "s01", "grade", "j", "final", "--as-is", "go") == 0
+    assert f"take 1 stays a draft: it {why}" in capsys.readouterr().out
+    assert [t["grade"] for t in job_of(p)["takes"]] == ["draft", "final"]
+
+
+def test_the_cards_read_no_file_the_jobs_package_was_compiled_from(tmp_path, monkeypatch):
+    p = build(tmp_path)
+    add_job(p, "j", refs=[("r002", "character"), ("r003", "look")], **SD)
+    L = fp.Ledger(str(p)).load()
+    sc = fp.find_scene(L.data, "s01")
+    pkg, _ = targets.compile(L, sc, sc["jobs"][0])
+    read, real = [], fp.facts
+    monkeypatch.setattr(fp, "facts", lambda f, *a: read.append(f) or real(f, *a))
+    got = targets.fits(L, sc, sc["jobs"][0], pkg)
+    assert read == []
+    plain = targets.fits(L, sc, sc["jobs"][0])
+    assert got == plain and len(read) == len(set(read)) == 4  # without it each file once: the prompt, the guide, two pictures

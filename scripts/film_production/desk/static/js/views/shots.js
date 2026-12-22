@@ -310,6 +310,9 @@ function renderDetail() {
   patch(P.facts, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.shots, job.run, job.duration_s, job.prompt, job.grade, job.guide && [job.guide.name, job.guide.exists], job.takes.length]), () => factsView(job));
   patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices]), () => noticesView(job));
   patch(P.locks, JSON.stringify(job.locks || []), () => locksView(job));
+  const capKey = JSON.stringify(job.cap || null); // the cap is the take log's: a new one does not move the ledger
+  if (P.capKey !== undefined && capKey !== P.capKey) P.pkg.reload();
+  P.capKey = capKey;
   if (P.cap) patch(P.cap, JSON.stringify([job.cap, job.spend]), () => capView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countView(job));
   renderTake();

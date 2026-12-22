@@ -684,7 +684,7 @@ def hand_problems(L, hand: dict) -> list[str]:
     """What a paid run refuses in a hand-written job.json; its length is compile_seedance's to say."""
     if not hand["reads"]:
         return ["job.json is hand-written and does not read: what it would send cannot be told"]
-    out, count, routes = [], {k: sum(kind == k for kind, _ in hand["files"]) for k in SEEDANCE_MAX}, fp.take_log().LOG_ROUTE
+    out, count, routes = [], {k: sum(kind == k for kind, _ in hand["files"]) for k in SEEDANCE_MAX}, list(fp.take_log().LOG_ROUTE)
     if hand["route"] not in routes:
         out.append(f"the hand-written job.json names {'the route ' + str(hand['route']) if hand['route'] else 'no route'}: "
                    f"the desk runs Seedance over {' or '.join(routes)}")
@@ -881,13 +881,14 @@ def fits(L, sc: dict, job: dict, package: dict | None = None) -> list[dict]:
     cur, out, slot, hand = job_target(job), [], job.get("prompt") or {}, hand_file(L, job)
     prompt = fp.current(slot) if isinstance(slot.get("versions"), list) else None
     asks = fp.job_grade(job) == "final" and (prompt or {}).get("verdict") == "approved"
-    try:
+    try:  # both are said only of an aim that changes the model fp knows the job by, as the command counts it
         fp.check_aim(L, job["id"])
         wait = None
     except fp.UserError as e:
         wait = str(e).splitlines()[0]
     for t, row in TARGETS.items():
         aimed, change = (job, None) if t == cur else aim(sc, job, t)
+        moves = bool(change) and fp.job_model(aimed) != fp.job_model(job)
         file = hand if t == "seedance" else None  # what a run of it reads in place of the job's own fields
         d = aimed.get("duration_s") if not file else fp.num(file["seconds"]) if file["seconds"] is not None else None
         # a file that does not read has no length to judge: hand_problems says so, once
@@ -902,8 +903,8 @@ def fits(L, sc: dict, job: dict, package: dict | None = None) -> list[dict]:
                     "note": f"job.json is hand-written: what is sent and its price are that file's ({hand_asks(file)})."
                     if file and file["reads"] else None,
                     "money": money_said(L, job, row["label"].split(" (")[0], usd) if row["kind"] == "paid" else [],
-                    "asks_again": bool(change) and asks, "lifts_waiver": bool(change) and bool(job.get("waiver")),
-                    "wait": wait if change else None, "can": row["can"]})
+                    "asks_again": bool(change) and asks, "lifts_waiver": moves and bool(job.get("waiver")),
+                    "wait": wait if moves else None, "can": row["can"]})
     alike = [p for p in out[0]["cannot"] if all(p in m["cannot"] for m in out)]
     for m in out:
         m["cannot"] = [plain(L, p) for p in m["cannot"] if p not in alike]
