@@ -326,7 +326,7 @@ function setFocus(focus) {
   const ff = filmFacts();
   if (f && ff && typeof f.label === "string") {
     const step = state.tab ? STEP_LABELS[state.tab] : "Film";
-    f = { ...f, label: `${f.label}, on the ${step} step of the film ${ff.title || ff.id} (${ff.id}) in ${worldTitle()}` };
+    f = { ...f, film: ff.id, label: `${f.label}, on the ${step} step of the film ${ff.title || ff.id} (${ff.id}) in ${worldTitle()}` };
   }
   state.focus = f;
   if (panel) panel.setFocus(f);

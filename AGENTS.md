@@ -8,6 +8,7 @@ An AI video production platform for one director. An agent fills in a world's da
 ## Start here
 
 - A world (one project folder, one ledger) holds films; a film is one script. `python scripts/film_production/fp.py status <project>`, then `next <project>`; `--film <id>` for one film; `ready <project>` for what each shot still needs. The ledger (`projects/<name>/production.json`) is the state; never load it whole.
+- Backstory and context the director wrote for the world or a film: `fp background <p> [--film F]`. Read it before drafting.
 - The pipeline's entry page and its steps: `pipelines/film/CONTEXT.md`.
 - The director's app (the desk): `pipelines/film/references/desk.md`. Start it with `start.bat` in this folder.
 - What the platform can and cannot do today, and the learnings inbox: `pipelines/film-platform/CONTEXT.md`.

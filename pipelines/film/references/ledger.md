@@ -104,6 +104,10 @@ until its script has one, then storyboard; with scenes, the earliest among them.
 `NEXT: done: ...` carries no step. Pending verdicts still come first, so `next` can name a later step than the scene's
 own.
 
+The world and each film hold `background`: free text, the director's backstory and context, at most 12000
+characters, absent reads as empty (`fp project set --background`, `fp film set <fid> --background`, read with `fp background`).
+Nothing gates on it.
+
 ## Asset state and locks
 Each cast member, place, library entry and lock has `state` `draft | tested | locked` (absent reads as draft) and a
 `state_log`. `tested` needs `--evidence` (what was run: a take `jid/n`, or words). Anyone sets draft or tested;

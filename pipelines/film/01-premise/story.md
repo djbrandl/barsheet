@@ -3,6 +3,8 @@
 Before any scene has beats. Two files for the whole project, each approved on its own. Both are the director's text:
 I draft from the conversation, the director rules.
 
+Backstory and context that is not the story itself goes in the film's background (the world's when it holds for every film), and is read (`fp background <p> --film F`) before a story or script is drafted.
+
 ## Story
 
 Starts as a conversation: a rough idea, in the director's words. Ask only for what is missing, one question a turn.

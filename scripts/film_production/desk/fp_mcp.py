@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fnmatch
 import io
 import json
 import logging
@@ -54,13 +55,13 @@ PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 TIMEOUT_S = 120
 MAX_ARGS = 64
 MAX_ARG = 20_000
-MAX_OUT = 20_000
+MAX_OUT = 30_000  # holds one background at its longest (12000 characters), also as JSON with every character escaped
 GENERIC = "The tool could not do that. The desk's log has the reason."
 DIRECTOR = "That is the director's to do on the desk: {what}."
 PANEL_ENV = "FILM_DESK_PANEL"
 # fp values that name a file or folder (by dest); `target` of ref/audio add and take add's path are handled by command
 FP_PATH_DESTS = ("path", "shotlist", "boards_dir", "file", "of", "sheet", "voice", "plate", "video", "clip",
-                 "prompt_file")
+                 "prompt_file", "background_file")
 STATE_CMDS = ("cast", "location", "ref", "lock")  # their `state` op: locking, and leaving locked, are the director's
 LEARNINGS_PLATFORM = ("add", "list", "propose", "close")
 LEARNINGS_PROJECT = ("add", "list")
@@ -69,6 +70,8 @@ CRASH = re.compile(r'Traceback \(most recent call last\)|^\s*File ".*", line \d+
 TOOL_DOCS = {
     "fp": ("The film ledger tool, scripts/film_production/fp.py. args: the command line after `fp`, exactly as fp "
            "documents it, e.g. [\"status\", \"<project>\"] or [\"note\", \"<project>\", \"s01\", \"--text\", \"...\"]. "
+           "Backstory and context: [\"background\", \"<project>\"] reads the world's, with \"--film\", \"f01\" that film's; "
+           "project set and film set take --background. "
            "Name the project by its name. Verdicts, changing a job's grade, the director's words, locking a cast member, "
            "place, library entry or lock, and changing one that is locked are the director's on the desk and are "
            "refused here."),
@@ -132,8 +135,12 @@ def looks_like_path(value: str) -> bool:
 
 
 def check_path(cfg: Config, value: str) -> None:
-    """Refuse a path that resolves (from the turn's base, where the program runs) outside that base."""
+    """Refuse a path that resolves (from the turn's base, where the program runs) outside that base, and a file whose
+    name reads as a key or a secret (fp.KEY_NAMES, the names the turn's own Read is denied): an fp option that takes a
+    text file would otherwise carry its words into the ledger and back out."""
     p = Path(value.strip())
+    if any(fnmatch.fnmatchcase(p.name.lower(), n) for n in fp.KEY_NAMES):
+        raise Refused("that file's name reads as a key or a secret; a turn does not read those.")
     full = p if p.is_absolute() else cfg.base / p
     try:
         res = full.resolve()
@@ -270,7 +277,8 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
         checked.append(a.value)
     if a.cmd == "take" and a.args and a.args[0] == "add" and len(a.args) > 1:
         checked.append(a.args[1])
-    checked += [v for v in option_values(args[2:]) if looks_like_path(v)]
+    background = getattr(a, "background", None)  # the director's prose, never opened as a path, whatever it starts with
+    checked += [v for v in option_values(args[2:]) if looks_like_path(v) and v != background]
     for v in checked:
         check_path(cfg, v)
     return [args[0], str(pdir), *args[2:]], name

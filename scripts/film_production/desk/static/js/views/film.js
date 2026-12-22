@@ -12,7 +12,7 @@ import { runRoutine } from "../routines.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd } from "../forms.js";
 import { stepHref } from "../nav.js";
-import { openFilmSettings } from "./world.js";
+import { openFilmSettings, backgroundSec } from "./world.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, head, project, fid, ctx, film, lay, busy, learn, sel, seq, strip, readSeq}
@@ -379,11 +379,16 @@ function filmFactsSec(L) {
       row("Finish", f.finish && f.finish.state ? `${f.finish.state}${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}` : "not passed yet (Cut)")));
 }
 
+function filmBackgroundSec(L) {
+  const f = arr(L.film.d.films).find((x) => x.id === L.fid) || {};
+  return backgroundSec(L.ctx, { title: `Background: ${f.title || L.fid}`, text: f.background, empty: "Nothing yet. Backstory and context for this film.", op: "film.set", fixed: { fid: L.fid } });
+}
+
 function wholeFilm(L) {
   const notices = arr(L.film.d.notices);
   return h("div", { class: "fl-work" },
     notices.length ? h("div", { class: "banner amber fl-notices" }, notices.map((n) => h("p", {}, n))) : null,
-    waitingSection(L), attention(L), filmFactsSec(L));
+    waitingSection(L), attention(L), filmBackgroundSec(L), filmFactsSec(L));
 }
 
 // ----------------------------------------------------------------------------- one piece

@@ -3621,3 +3621,48 @@ def test_locking_and_unlocking_are_the_directors_while_a_turn_runs(claude_desk):
         d.app.stop_claude("alpha")
     led = d.ledger()
     assert fp.state_of(led["bible"]["cast"]["Bronson"]) == "locked" and [k["id"] for k in led["locks"]] == ["K001"]
+
+
+def test_background_round_trip_through_the_forms_the_payload_and_the_change_record(desk):
+    words = 'The hall was a granary.\n\n"Nobody" says so & never will %PATH%.\n' + "long " * 2300
+    words = words.strip()
+    assert 11000 < len(words) <= fp.BACKGROUND_MAX
+    proj = desk.get("/api/projects/alpha")[1]
+    assert proj["background"] == "" and proj["films"][0]["background"] == ""
+    status, out, _ = desk.post("/api/projects/alpha/set", {"op": "project.set", "background": words})
+    assert status == 200, out
+    (field,) = [f for f in out["change"]["fields"] if f["field"] == "background"]
+    assert field["after"].startswith(f"{len(words)} characters, mark ") and "The hall" in field["after"]
+    assert len(field["after"]) <= server.MAX_VALUE
+    # an edit of the same length, past where the short value is cut, is still a change
+    edited = words[:5000] + "LONG " + words[5005:]
+    assert len(edited) == len(words) and edited != words
+    status, out, _ = desk.post("/api/projects/alpha/set", {"op": "project.set", "background": edited})
+    assert status == 200 and [f["field"] for f in out["change"]["fields"]] == ["background"], out
+    status, out, _ = desk.post("/api/projects/alpha/set", {"op": "project.set", "background": "Short."})
+    assert status == 200 and out["change"]["fields"][0]["after"] == "6 characters: Short."
+    desk.post("/api/projects/alpha/set", {"op": "project.set", "background": words})
+    status, out, _ = desk.post("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "background": words})
+    assert status == 200, out
+    assert [f["field"] for f in out["change"]["fields"]] == ["film f01.background"]
+    proj = desk.get("/api/projects/alpha")[1]
+    assert proj["background"] == words and proj["films"][0]["background"] == words
+    for op in ({"op": "project.set"}, {"op": "film.set", "fid": "f01"}):
+        assert desk.post("/api/projects/alpha/set", {**op, "background": "x" * (fp.BACKGROUND_MAX + 1)})[0] == 400
+        assert desk.post("/api/projects/alpha/set", {**op, "background": ""})[0] == 200
+    proj = desk.get("/api/projects/alpha")[1]
+    assert proj["background"] == "" and proj["films"][0]["background"] == ""
+
+
+def test_a_turns_prompt_carries_the_worlds_and_the_open_films_background(desk):
+    item = desk.app.thread_item("alpha", "project")
+    assert desk.app.background_line("alpha", item, {"film": "f01"}) == ""
+    desk.post("/api/projects/alpha/set", {"op": "project.set", "background": "The world's 'quoted'\nbackstory."})
+    desk.post("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "background": "word " * 400})
+    said = desk.app.background_line("alpha", item, {})
+    assert said.startswith(server.DATA_NOTE) and "backstory." in said and "film f01" not in said
+    said = desk.app.background_line("alpha", item, {"film": "f01"})
+    assert "The background of film f01" in said and "background alpha --film f01" in said and said.count("'") % 2 == 0
+    assert said in server.thread_prompt(item, "do", background=said)
+    on_film = desk.app.thread_item("alpha", "film:f01")
+    assert "The background of film f01" in desk.app.background_line("alpha", on_film, {})

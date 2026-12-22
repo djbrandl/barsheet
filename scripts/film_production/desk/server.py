@@ -212,8 +212,7 @@ PROJECT_EDIT_DENY = ("production.json", "**/*.lock", "takes/**", "reviews/**", "
 WORKSPACE_EDIT_DENY = ("scripts/**", ".claude/**", "pipelines/film/tools/**", "pipelines/film-platform/discussions/**")
 CODE_EDIT_DENY = ("**/*.py", "**/*.cmd", "**/*.ps1", "**/*.bat", "**/*.json", "**/*.jsonl", "**/*.lock")
 KEY_READ_DENY = ("pipelines/film/tools/*.txt",)
-KEY_NAME_GLOBS = ("**/*token*", "**/*credential*", "**/*secret*", "**/*apikey*", "**/*api_key*", "**/*key.txt",
-                  "**/*.key", "**/*.pem", "**/.env", "**/.env.*")
+KEY_NAME_GLOBS = tuple(f"**/{n}" for n in fp.KEY_NAMES)  # fp_mcp.check_path refuses the same names
 HOME_READ_DENY = ("~/.claude/.credentials.json", "~/.claude.json", "~/.gemini/**")
 TURN_START_FAILED = "The turn could not be started safely, so it did not start."
 TURN_MARKS = ".film_desk_turns"  # in the projects folder: one file per desk naming its live turn children
@@ -332,6 +331,9 @@ NOTHING_WAITING = "nothing is waiting to be applied"
 NO_ITEM = "no such item"
 MAX_STORED = 200_000
 MAX_CONTEXT = 1500
+# the world's and the open film's background in a turn's prompt, each cut here: the prompt is a command argument, and with
+# the house documents the Windows command line has a few thousand characters left
+BACKGROUND_IN_PROMPT = 600
 MAX_KEY = 400
 MAX_TOOL_NAMES = 500
 MAX_LABEL = 120
@@ -549,7 +551,8 @@ def context_block(lines: list[str]) -> str:
     return "; ".join(out)
 
 
-def thread_prompt(item: Item, mode: str, rules: str = "", review: str = "", before: str = "") -> str:
+def thread_prompt(item: Item, mode: str, rules: str = "", review: str = "", before: str = "",
+                  background: str = "") -> str:
     """The system-prompt additions: the data note, item line, context block, contract line, the newest Gemini report
     and the Gemini rule (Review mode on a picture or video), the desk rules, mode line (the general conversation has no
     item, so only the rules and its mode line). Each part is filtered and capped on its own (it is a command argument),
@@ -567,6 +570,8 @@ def thread_prompt(item: Item, mode: str, rules: str = "", review: str = "", befo
     elif item.kind == PLATFORM_KEY:
         parts.append(safe_words(f"Before answering, read {PLATFORM_CONTRACT}. What the desk knows: " + item.context,
                                 2400))
+    if background:
+        parts.append(background)
     if review:
         parts.append(review)
     if before:  # the last run's end sentence, the routine to read (built by the App from checked facts)
@@ -920,6 +925,19 @@ def short_value(x) -> str:
     return cap_value(str(x))
 
 
+def background_value(owner: dict) -> str:
+    """The world's or a film's background as a change's short value: its length, a mark of the whole text when the
+    value is cut (so an edit past the cut still reads as a change), then its start."""
+    text = fp.background_of(owner)
+    if not text:
+        return ""
+    said = f"{len(text)} characters: {text}"
+    if len(said) <= MAX_VALUE:
+        return said
+    mark = hashlib.sha1(text.encode("utf-8")).hexdigest()[:6]
+    return cap_value(f"{len(text)} characters, mark {mark}: {text}")
+
+
 def flatten(value, prefix: str, out: dict, skip=()) -> None:
     if isinstance(value, dict):
         for k, x in value.items():
@@ -1071,7 +1089,8 @@ REF_FIELDS = (Arg("tags", "tags", "--tags"), _text("about", "--about"), Arg("cas
 REF_MADE = (_text("surface", "--surface", 200), Arg("uses", "int", "--uses", hi=100000, clear=True))
 STATE_ARGS = (Arg("state", "choice", required=True, choices=fp.ASSET_STATES), _text("evidence", "--evidence"),
               _text("note", "--note"))
-FILM_FIELDS = (_text("about", "--about"), Arg("length", "num", "--length", above=True, clear=True),
+FILM_FIELDS = (_text("about", "--about"), _text("background", "--background", fp.BACKGROUND_MAX),
+               Arg("length", "num", "--length", above=True, clear=True),
                Arg("order", "int", "--order", lo=-100000, hi=100000))
 LOCK_FIELDS = (Arg("owner", "name", "--owner"), _text("title", "--title", 200))
 FILM_ARG = Arg("fid", "id", required=True)
@@ -1178,7 +1197,8 @@ FIELD_OPS = {
         _text("title", "--title", 200), _text("aspect", "--aspect", 20), Arg("fps", "int", "--fps", lo=1, hi=1000),
         Arg("length", "num", "--length", above=True, clear=True),
         Arg("bpm", "num", "--bpm", hi=1000, above=True, clear=True), _text("meter", "--meter", 20),
-        *(_text(k, f"--{k}", 80) for k in fp.PROJECT_ROUTE)), lambda v, b, a: "project"),
+        *(_text(k, f"--{k}", 80) for k in fp.PROJECT_ROUTE), _text("background", "--background", fp.BACKGROUND_MAX)),
+        lambda v, b, a: "project"),
     "film.add": Op(("film", P, "add"), (_text("title", "--title", 200, required=True), *FILM_FIELDS), _world),
     "film.set": Op(("film", P, "set", "{fid}"), (FILM_ARG, _text("title", "--title", 200), *FILM_FIELDS), _world),
     "film.remove": Op(("film", P, "remove", "{fid}"), (FILM_ARG,), _world),
@@ -1761,6 +1781,7 @@ class App:
         for f in fp.films_in_order(L.data):
             facts = fp.film_facts(L, f["id"])
             facts["finish_file"] = self.file_obj(name, base, (facts.get("finish") or {}).get("evidence"))
+            facts["background"] = fp.background_of(f)  # the whole text, for the film's page and its form
             out.append(facts)
         return out
 
@@ -1791,6 +1812,7 @@ class App:
         bible = data["bible"]
         return {"name": name, "title": data.get("title"), "updated": data.get("updated"), "rev": self.rev(name),
                 "format": data.get("format"), "format_line": fp.format_line(data), "route": data.get("route"),
+                "background": fp.background_of(data),
                 "spend": {"takes_usd": round(t_usd, 2), "costs_usd": round(c_usd, 2), "unpriced": unpriced},
                 "next": parse_next(fp.next_step(L, film), bool(waiting), L.data),
                 "gates": [{"name": k, "state": g.get("state"), "date": g.get("date"), "evidence": g.get("evidence")}
@@ -2786,6 +2808,7 @@ class App:
                 if not sep:
                     flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s")}, "", out)
                     flatten({x: (film.get("finish") or {}).get(x) for x in ("state", "evidence")}, "finish", out)
+                    out["background"] = background_value(film)
                 for x in ([k] if sep else fp.FILM_KINDS):
                     out[x] = self.version_text(base, fp.current(fp.slot("film", film, x)))
         elif kind == "rung":
@@ -2830,8 +2853,10 @@ class App:
                 flatten(entry, "", out, ("id", "made_from"))
         elif key == "project":  # its own fields (project.set), its films, locks and learnings
             flatten({k: data.get(k) for k in ("title", "format", "route")}, "", out)
+            out["background"] = background_value(data)
             for f in data.get("films") or []:
                 flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s")}, f"film {f['id']}", out)
+                out[f"film {f['id']}.background"] = background_value(f)
             for k in data.get("locks") or []:
                 flatten({x: k.get(x) for x in ("kind", "owner", "title", "text", "state")}, f"lock {k.get('id')}", out)
             for x in data.get("learnings") or []:
@@ -3892,6 +3917,31 @@ class App:
                                                            if prop else ""))
         return Item(PLATFORM_KEY, PLATFORM_KEY, "", "Film platform", context_block(lines), [PLATFORM_CONTRACT])
 
+    def background_line(self, name: str, item: Item, focus: dict) -> str:
+        """The world's background and the open film's (the thread's film, else the one the director is on), for a turn's
+        prompt; "" when neither has any, or the ledger does not read (the turn goes on without them)."""
+        try:
+            L, _ = self.load(name)
+            kind, _, ident = item.key.partition(":")
+            fid = ident.partition("/")[0] if kind == "film" else focus.get("film")
+            film = next((f for f in L.data.get("films") or [] if f.get("id") == fid), None)
+            rows = [("The background of the world", fp.background_of(L.data), "")]
+            if film:
+                rows.append((f"The background of film {film['id']}", fp.background_of(film), f" --film {film['id']}"))
+        except Exception:
+            log.exception("could not read the background of %s for a turn", name)
+            return ""
+        parts = []
+        for what, text, flag in rows:
+            text = " ".join(text.split())
+            if text:
+                cut = (f" (cut here; read all of it with the fp tool: background {name}{flag})"
+                       if len(text) > BACKGROUND_IN_PROMPT else "")
+                parts.append(f"{what}, background from the director: {q(text, BACKGROUND_IN_PROMPT)}{cut}.")
+        if parts and item.kind == "project":  # the only thread whose prompt does not open with the data note
+            parts.insert(0, DATA_NOTE)
+        return " ".join(parts)
+
     @staticmethod
     def rules_line(name: str, mode: str) -> str:
         """The desk rules every turn is told (9.3): how a learning is noted and a flag filed, that the model changes only
@@ -4344,7 +4394,8 @@ class App:
         before = " ".join(x for x in (
             self.last_run_line(name, item) if name != PLATFORM and item.kind in ("project", "job") else "",
             self.routine_line(message) if mode == "do" else "") if x)
-        extra = thread_prompt(item, mode, self.rules_line(name, mode), review, before)
+        background = self.background_line(name, item, focus) if name != PLATFORM else ""
+        extra = thread_prompt(item, mode, self.rules_line(name, mode), review, before, background)
 
         def prepare():
             with self.thread_lock(name):

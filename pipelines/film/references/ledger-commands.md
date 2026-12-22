@@ -6,8 +6,11 @@ fp init <p> --title T [--aspect 16:9] [--fps 24] [--length S] [--bpm N] [--meter
     # also writes film f01 titled as the project
 fp project <p> set [init's flags but --title optional; --length ""/--bpm "" clear] [--json]   # bar_s follows; logs who
     # --stills is krea2 or nano-banana-3; --length also moves the only film's target when it equalled the old one
+fp project <p> set --background T | --background-file F               # the world's background: backstory, context; "" clears
 fp film <p> add --title T [--about T] [--length S] [--order k]   # a new film fNN (never reused)
 fp film <p> set <fid> [--title T] [--about T] [--length S|""] [--order k] | remove <fid> | list [--json]
+    # add and set also take --background T | --background-file F (the film's background, at most 12000 characters; "" clears)
+fp background <p> [--film F] [--json]                            # read: the world's background, or with --film that film's
     # remove: only a film with no scene and no story or script version that is not retired (fp art <p> film:<fid>
     #   story|script retire vN --note "..."); list --json prints fp.film_facts per film
 fp bible <p> set story|canon|style|lessons <path-or-ref>
@@ -101,7 +104,7 @@ Item keys (flags, reports, `affected`): `project`, `story`, `script` (the only f
 `--json`: `flag list`, `report list`, `line list`, `lock list` print entries as stored (ledger-schema.md,
 ledger-sound.md); `film list` prints `fp.film_facts`; `ready` prints `fp.readiness`; `symptoms` prints `fp.SYMPTOMS`.
 
-**For the desk** (functions the server calls): `fp.film_facts(data, fid)` -> `{id, title, about, order,
+**For the desk** (functions the server calls): `fp.film_facts(data, fid)` -> `{id, title, about, order, background_characters,
 target_length_s (its own, else the format's), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
 (entries naming its jobs), total, unpriced}, waiting (pending verdicts), step ("step N/7 name"), step_key, finish}`;
 `fp.film_step(data, film)`; `fp.readiness(L, film=None, scene=None, job=None)` -> `{"films": [{id, title, counts,

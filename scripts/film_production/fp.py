@@ -125,6 +125,10 @@ TAG_RE = re.compile(r"[a-z0-9-]{1,32}")
 TAGS_MAX = 12
 ABOUT_MAX = 600  # a library entry's, a cast member's and a location's `about`
 LEARNING_MAX = 1000
+BACKGROUND_MAX = 12000  # the world's and a film's background: backstory and context, the director's words
+# file names that read as a key or a secret: a conversation turn may not read one, by its own tools or through fp
+KEY_NAMES = ("*token*", "*credential*", "*secret*", "*apikey*", "*api_key*", "*key.txt", "*.key", "*.pem", ".env",
+             ".env.*")
 
 
 class UserError(Exception):
@@ -1224,6 +1228,11 @@ def status_lines(L: Ledger, with_next: bool = True, film: dict | None = None) ->
               for f in films_in_order(data) if isinstance(f.get("finish"), dict)]
     if gates:
         out.append("gates: " + ", ".join(gates))
+    noted = [f"{who} {len(text)} characters" for who, text in
+             [("world", background_of(data))] + [(f["id"], background_of(f)) for f in ([film] if film else films_in_order(data))]
+             if text]
+    if noted:
+        out.append(f"background: {', '.join(noted)} -> fp background {L.cli} [--film F]")
     groups = [(f, film_scenes(data, f)) for f in ([film] if film else films_in_order(data))]
     if not film and orphan_scenes(data):
         groups.append((None, orphan_scenes(data)))
@@ -1309,6 +1318,7 @@ def film_facts(L: Ledger, fid: str) -> dict:
     waiting += sum(1 for sc in scenes for _ in open_items(None, sc))
     st = film_step(data, film)
     return {"id": film["id"], "title": film.get("title"), "about": film.get("about") or "", "order": film.get("order"),
+            "background_characters": len(background_of(film)),
             "target_length_s": film_target(data, film), "scenes": [sc["id"] for sc in scenes],
             "planned_s": num(round(sum(scene_planned_s(L, sc) or 0 for sc in scenes), 3)),
             "spend": {"takes": t_usd, "costs": c_usd, "total": t_usd + c_usd,
@@ -1833,6 +1843,13 @@ def stills_route(value: str) -> str:
     return value
 
 
+def background_of(owner: dict) -> str:
+    """The world's or a film's background: backstory and context in the director's words ("" when absent). Apart from
+    `notes`, which everywhere is a list of dated notes."""
+    v = owner.get("background")
+    return v if isinstance(v, str) else ""
+
+
 def project_view(data: dict) -> dict:
     f, r = data.get("format") or {}, data.get("route") or {}
     return {"title": data.get("title"), "format": {k: f.get(k) for k in (*PROJECT_FORMAT, "bar_s")},
@@ -1869,30 +1886,41 @@ def cmd_project(a):
                         *(getattr(a, k) if getattr(a, k) is not None else r.get(k) for k in PROJECT_ROUTE))
     if a.stills is not None:
         stills_route(pf["route"]["stills"])
+    background = text_or_file(L, a.background, a.background_file, "the background", BACKGROUND_MAX)
     after = {"title": pf["title"], "format": pf["format"], "route": pf["route"]}
+    bg0 = background_of(L.data)
+    bg1 = bg0 if background is None else background
     changed = ([("title", before["title"], after["title"])] if after["title"] != before["title"] else []) + [
         (k, before[g][k], after[g][k]) for g, keys in (("format", (*PROJECT_FORMAT, "bar_s")), ("route", PROJECT_ROUTE))
         for k in keys if after[g][k] != before[g][k]]
-    given = [k for k in ("title", "aspect", "fps", "length", "bpm", "meter", *PROJECT_ROUTE) if getattr(a, k) is not None]
+    if bg1 != bg0:
+        changed.append(("background", bg0, bg1))
+    given = [k for k in ("title", "aspect", "fps", "length", "bpm", "meter", *PROJECT_ROUTE, "background", "background_file")
+             if getattr(a, k) is not None]
     if not given:
         raise UserError("Nothing to change: name at least one field of the project.\n"
                         "fp project <p> set [--title T] [--aspect W:H] [--fps N] [--length S] [--bpm N] [--meter B/U] "
-                        "[--video V] [--platform P] [--stills S] [--previs P]")
+                        "[--video V] [--platform P] [--stills S] [--previs P] [--background T | --background-file F]")
     by = "claude" if PANEL_MARK in os.environ else "director"
+    # the background is counted, never quoted, in the log and the printed line
+    said = ", ".join(f"background ({len(v1)} characters)" if k == "background" else f"{k} {v0} -> {v1}" for k, v0, v1 in changed)
     if changed:
         L.data["title"] = after["title"]
         L.data.setdefault("format", {}).update(after["format"])
         L.data.setdefault("route", {}).update(after["route"])
+        if bg1 != bg0:
+            L.data["background"] = bg1
         films = L.data.get("films") or []
         if len(films) == 1 and films[0].get("target_length_s") == f.get("target_length_s"):
             films[0]["target_length_s"] = after["format"]["target_length_s"]  # one film keeps the project's length
-        L.save(f"project set by {by}: " + ", ".join(f"{k} {v0} -> {v1}" for k, v0, v1 in changed))
+        L.save(f"project set by {by}: " + said)
     if a.json:
-        print(json.dumps({"before": before, "after": after, "changed": [k for k, _, _ in changed], "by": by},
+        # the background is reported by its length: the text is read with `fp background`
+        print(json.dumps({"before": before, "after": after, "changed": [k for k, _, _ in changed], "by": by,
+                          "background_characters": {"before": len(bg0), "after": len(bg1)}},
                          indent=2, ensure_ascii=False))
     else:
-        print(("project set: " + ", ".join(f"{k} {v0} -> {v1}" for k, v0, v1 in changed)) if changed
-              else "project set: nothing changed")
+        print(f"project set: {said}" if changed else "project set: nothing changed")
     return 0
 
 
@@ -4714,6 +4742,7 @@ def cmd_film(a):
         return 0
     if a.json:
         raise refusal("The JSON form is for the list only.")
+    background = text_or_file(L, a.background, a.background_file, "the background", BACKGROUND_MAX)
 
     def length(text):
         if text.strip() == "":
@@ -4737,6 +4766,8 @@ def cmd_film(a):
                 "order": a.order if a.order is not None else max((f.get("order", 0) for f in films), default=0) + 1,
                 "target_length_s": length(a.length) if a.length is not None else None,
                 "artifacts": {k: empty_slot() for k in FILM_KINDS}, "finish": None, "created": now()}
+        if background:
+            film["background"] = background
         films.append(film)
         data["films_seq"] = n
         L.save(f"film {fid} added: {title}")
@@ -4746,7 +4777,7 @@ def cmd_film(a):
         raise refusal("Name the film.", f"fp film {L.cli} {a.op} FID")
     film = find_film(data, a.fid)
     if a.op == "remove":
-        if any(x is not None for x in (a.title, a.about, a.length, a.order)):
+        if any(x is not None for x in (a.title, a.about, a.length, a.order, background)):
             raise refusal("Removing a film takes no field.", f"fp film {L.cli} remove {film['id']}")
         held = [sc["id"] for sc in film_scenes(data, film)]
         if held:
@@ -4773,6 +4804,9 @@ def cmd_film(a):
     if a.about is not None:
         film["about"] = free_text(a.about, "the description", ABOUT_MAX)
         changed.append("about")
+    if background is not None:
+        film["background"] = background
+        changed.append(f"background ({len(background)} characters)")
     if a.length is not None:
         film["target_length_s"] = length(a.length)
         changed.append(f"target length {film['target_length_s'] if film['target_length_s'] is not None else '-'}")
@@ -4781,9 +4815,36 @@ def cmd_film(a):
         changed.append(f"order {a.order}")
     if not changed:
         raise refusal(f"Nothing to change: give film {film['id']} at least one new value.",
-                      "fields: --title, --about, --length, --order")
+                      "fields: --title, --about, --length, --order, --background, --background-file")
     L.save(f"film {film['id']} set: {', '.join(changed)}")
     print(f"film {film['id']} set: {', '.join(changed)}")
+    return 0
+
+
+def cmd_background(a):
+    """The backstory and context kept on the world or, with --film, on that film: a read of one text a call."""
+    L = Ledger(a.project).load()
+    data = L.data
+    if a.film:
+        film = find_film(data, a.film)
+        text = background_of(film)
+        if a.json:
+            print(json.dumps({"film": film["id"], "title": film.get("title"), "background": text}, indent=2,
+                             ensure_ascii=False))
+            return 0
+        print(f'Background of film {film["id"]} "{film.get("title")}"')
+        print(text or f"Film {film['id']} has no background.")
+        return 0
+    world = background_of(data)
+    films = [{"id": f["id"], "title": f.get("title"), "characters": len(background_of(f))}
+             for f in films_in_order(data) if background_of(f)]
+    if a.json:
+        print(json.dumps({"world": world, "films": films}, indent=2, ensure_ascii=False))
+        return 0
+    print("World background")
+    print(world or "The world has no background.")
+    for f in films:
+        print(f'film {f["id"]} "{f["title"]}": {f["characters"]} characters -> fp background {L.cli} --film {f["id"]}')
     return 0
 
 
@@ -5115,6 +5176,8 @@ def build_parser() -> Parser:
     s.add_argument("op", choices=["set"])
     for k in ("title", "aspect", "fps", "length", "bpm", "meter", *PROJECT_ROUTE):
         s.add_argument(f"--{k}")
+    s.add_argument("--background", help="the world's backstory and context, in the director's words; \"\" clears")
+    s.add_argument("--background-file", help="a text file holding the background")
     s.add_argument("--json", action="store_true")
 
     s = sub("bible", cmd_bible)
@@ -5146,6 +5209,12 @@ def build_parser() -> Parser:
     s.add_argument("--about")
     s.add_argument("--length", help="the film's target length in seconds; \"\" clears")
     s.add_argument("--order", type=int)
+    s.add_argument("--background", help="the film's backstory and context; \"\" clears")
+    s.add_argument("--background-file", help="a text file holding the background")
+    s.add_argument("--json", action="store_true")
+
+    s = sub("background", cmd_background)
+    s.add_argument("--film", help="that film's background, not the world's")
     s.add_argument("--json", action="store_true")
 
     s = sub("lock", cmd_lock)
@@ -5379,7 +5448,7 @@ def build_parser() -> Parser:
     return ap
 
 
-READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms")  # commands that only read the ledger
+READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background")  # commands that only read the ledger
 LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock")  # `list`
 # is a read
 

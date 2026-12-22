@@ -389,3 +389,28 @@ def test_a_turn_runs_the_reshapes_commands(world):
     assert "outside" in refused(cfg, "fp", ["ref", "alpha", "fill", "r001", "C:/Windows/win.ini"])
     assert "outside" in refused(cfg, "fp", ["ref", "alpha", "want", "--kind", "text", "--about", "x",
                                             "--prompt-file", "C:/Windows/win.ini"])
+
+
+def test_a_turn_reads_and_sets_background_even_when_it_looks_like_a_path(world):
+    cfg, _platform, alpha, *_ = world
+    words = "/ the old road\n\nand ../ what lies behind it"
+    for args in (["project", "alpha", "set", "--background", words], ["film", "alpha", "set", "f01", f"--background={words}"]):
+        text, err = call(cfg, "fp", args)
+        assert not err and "what lies behind" not in text, text
+    for args in (["background", "alpha"], ["background", "alpha", "--film", "f01"]):  # one text a call
+        text, err = call(cfg, "fp", args)
+        assert not err and text.count("what lies behind it") == 1, text
+    # a file named like a key is not read into the ledger through an fp option, inside the project or not
+    (alpha / "my_token.txt").write_text("sk-not-for-a-turn", encoding="utf-8")
+    for args in (["film", "alpha", "set", "f01", "--background-file", "my_token.txt"],
+                 ["project", "alpha", "set", "--background-file", "my_token.txt"],
+                 ["lock", "alpha", "add", "--kind", "other", "--title", "x", "--file", "my_token.txt"]):
+        assert "key or a secret" in refused(cfg, "fp", args), args
+    text, _ = call(cfg, "fp", ["background", "alpha", "--film", "f01"])
+    assert "sk-not-for-a-turn" not in text
+    # the longest background still comes back whole, as text and as JSON with every character escaped
+    worst = '"' * fp.BACKGROUND_MAX
+    assert not call(cfg, "fp", ["film", "alpha", "set", "f01", "--background", worst])[1]
+    text, err = call(cfg, "fp", ["background", "alpha", "--film", "f01", "--json"])
+    assert not err and json.loads(text)["background"] == worst
+    assert "outside" in refused(cfg, "fp", ["project", "alpha", "set", "--background-file", "C:/Windows/win.ini"])

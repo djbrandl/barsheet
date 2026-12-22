@@ -3438,3 +3438,75 @@ def test_a_wanted_library_entry_stays_draft_until_it_is_filled(capsys, proj):
     assert fp.state_of(ledger(proj)["library"][0]) == "draft"
     ok(capsys, "ref", proj, "fill", "r001", touch(proj / "refs" / "fury.png"))
     ok(capsys, "ref", proj, "state", "r001", "tested", "--evidence", "j1/1")
+
+
+# --------------------------------------------------------------------------- background on the world and on a film
+def test_world_background_is_set_cleared_and_read_from_a_file(capsys, proj):
+    init(capsys, proj)
+    old = ledger(proj)
+    assert "background" not in old and "background" not in old["films"][0]  # a ledger without the key reads as ""
+    assert "The world has no background." in ok(capsys, "background", proj)
+    assert "background:" not in ok(capsys, "status", proj)
+    words = "The city remembers.\n\nThe war ended badly: / nobody says so."
+    out = ok(capsys, "project", proj, "set", "--background", words)
+    assert out.strip() == f"project set: background ({len(words)} characters)"
+    assert ledger(proj)["background"] == words
+    assert ledger(proj)["log"][-1]["event"] == f"project set by director: background ({len(words)} characters)"
+    assert words in ok(capsys, "background", proj)
+    said = json.loads(ok(capsys, "project", proj, "set", "--background", "New.", "--json"))
+    assert said["changed"] == ["background"] and said["background_characters"] == {"before": len(words), "after": 4}
+    assert words not in json.dumps(said) and "background" not in said["after"]  # counted, never echoed
+    touch(proj / "back.md", "From a file.\n\nTwo paragraphs.")
+    ok(capsys, "project", proj, "set", "--background-file", proj / "back.md")
+    assert ledger(proj)["background"] == "From a file.\n\nTwo paragraphs."
+    ok(capsys, "project", proj, "set", "--background", "")
+    assert ledger(proj)["background"] == ""
+
+
+def test_film_background_add_set_read_status_and_facts(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "film", proj, "add", "--title", "Second", "--background", "Her brother.\nHis debt.")
+    assert ledger(proj)["films"][1]["background"] == "Her brother.\nHis debt."
+    L = fp.Ledger(str(proj)).load()
+    assert fp.film_facts(L, "f02")["background_characters"] == 22 and fp.film_facts(L, "f01")["background_characters"] == 0
+    assert "background" not in fp.film_facts(L, "f02")  # the text is read with `fp background`
+    out = ok(capsys, "background", proj)
+    assert 'film f02 "Second": 22 characters -> fp background' in out and "Her brother." not in out
+    out = ok(capsys, "background", proj, "--film", "f02")
+    assert "World background" not in out and 'Background of film f02 "Second"' in out and "His debt." in out
+    said = json.loads(ok(capsys, "background", proj, "--film", "f02", "--json"))
+    assert said == {"film": "f02", "title": "Second", "background": "Her brother.\nHis debt."}
+    said = json.loads(ok(capsys, "background", proj, "--json"))
+    assert said == {"world": "", "films": [{"id": "f02", "title": "Second", "characters": 22}]}
+    assert "Film f01 has no background." in ok(capsys, "background", proj, "--film", "f01")
+    assert "background: f02 22 characters -> fp background" in ok(capsys, "status", proj)
+    ok(capsys, "project", proj, "set", "--background", "World.")
+    assert "background: world 6 characters, f02 22 characters -> fp background" in ok(capsys, "status", proj)
+    ok(capsys, "film", proj, "set", "f02", "--background", "Short.")
+    assert ledger(proj)["log"][-1]["event"] == "film f02 set: background (6 characters)"
+    touch(proj / "f.md", "Filed.")
+    ok(capsys, "film", proj, "set", "f02", "--background-file", proj / "f.md")
+    assert ledger(proj)["films"][1]["background"] == "Filed."
+    code, _, err = run(capsys, "film", proj, "remove", "f02", "--background", "x")
+    assert code == 1 and "takes no field" in err
+    code, _, err = run(capsys, "film", proj, "set", "f02")
+    assert code == 1 and "--background, --background-file" in err
+    ok(capsys, "film", proj, "set", "f02", "--background", "")
+    assert ledger(proj)["films"][1]["background"] == ""
+
+
+def test_background_refusals_write_nothing_and_dated_notes_stay_apart(capsys, proj):
+    init(capsys, proj)
+    before = ledger(proj)
+    for args, said in ((("project", proj, "set", "--background", "x" * (fp.BACKGROUND_MAX + 1)), "too long"),
+                       (("film", proj, "set", "f01", "--background", "bell\x07"), "control character"),
+                       (("project", proj, "set", "--background", "a", "--background-file", "b"), "not both")):
+        code, _, err = run(capsys, *args)
+        assert code == 1 and said in err, (args[:3], err)
+    assert ledger(proj) == before
+    ok(capsys, "film", proj, "set", "f01", "--background", "Mine.")
+    ok(capsys, "note", proj, "film:f01", "--text", "a dated one")
+    ok(capsys, "note", proj, "project", "--text", "another")
+    led = ledger(proj)
+    assert led["films"][0]["background"] == "Mine." and led["films"][0]["notes"][0]["text"] == "a dated one"
+    assert "background" not in led and led["notes"][0]["text"] == "another"  # `fp note` keeps its own dated list

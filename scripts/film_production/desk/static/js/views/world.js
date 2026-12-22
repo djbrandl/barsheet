@@ -76,6 +76,17 @@ export function openFilmSettings(ctx, fid) {
   });
 }
 
+// ----------------------------------------------------------------------------- background
+/** The free-text background of the world or of a film: the words as written and the dialog that edits them. */
+export function backgroundSec(ctx, { title, text, empty, op, fixed = {} }) {
+  const edit = () => filmDialog(title, () => fieldForm({
+    project: ctx.project, op, fixed, fields: [{ key: "background", label: "Background", kind: "area", rows: 16, hint: "Backstory, context, anything Claude should know before writing. Empty clears it." }],
+    values: { background: text || "" }, onSaved: () => ctx.refreshAll().catch(() => {}),
+  }).el);
+  return sec("Background", null, [button("Edit background", { small: true, onClick: edit })],
+    text ? h("p", { class: "fl-background" }, text) : h("p", { class: "muted" }, empty));
+}
+
 // ----------------------------------------------------------------------------- the page
 const STATE_ORDER = ["locked", "tested", "draft"];
 
@@ -197,6 +208,7 @@ function draw(L) {
       worldWaiting(L, films)),
     sec("Films", films.length, [button("New film", { kind: "primary small", onClick: () => openFilmAdd(L.ctx) })],
       films.length ? h("div", { class: "wd-films" }, films.map((f) => filmRow(L, f))) : h("p", { class: "muted" }, "No films in this world yet.")),
+    backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
     assetCounts(L),
     worldAttention(L),
     worldFacts(L)));

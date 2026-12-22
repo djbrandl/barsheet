@@ -95,6 +95,8 @@ with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`); per take the optio
 world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `fp init` writes one
 film `f01` titled as the project, target null.
 
+The world (top level) and each film may hold `background`: free text, at most 12000 characters; absent reads as empty (added with no schema bump).
+
 Spoken lines, cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
 
 A scene may also hold `audio` (optional, added 2026-12-20 with no schema bump): the sound laid under its cut, one
