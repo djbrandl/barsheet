@@ -170,6 +170,25 @@ def test_a_turn_writes_no_lock_for_a_real_design(w):
     w.ok("lock", "set", "K001", "--title", "walk", turn=True)
     w.ok("lock", "add", "--kind", "lens", "--text", "35 mm", turn=True)  # the world's own
     w.ok("lock", "set", "K001", "--text", "slow steps")
+    assert "removes none" in w.no("lock", "remove", "K001", turn=True)
+    w.ok("lock", "remove", "K002", turn=True)
+    w.ok("lock", "remove", "K001")
+
+
+def test_a_turn_dresses_no_real_design_out_of_its_head(w):
+    w.ok("scene", "add", "s01", "--name", "One")
+    w.ok("cast", "add", "Ana", "--about", "a sailor")
+    dress = lambda who, what: ("continuity", "set", "s01", "--cast", who, "--wardrobe", what)
+    w.ok("cast", "set", "Wren", "--real", GAME)
+    assert "has no source picture yet" in w.no(*dress("Wren", "a silver cape"), turn=True)
+    w.ok("continuity", "set", "s01", "--cast", "Wren", "--props", "lamp", turn=True)  # what is carried is the scene's
+    w.ok(*dress("Ana", "a silver cape"), turn=True)
+    w.ok("cast", "set", "Wren", "--real-refs", "r001")
+    w.ok(*dress("Wren", "diving suit, brass helmet"), turn=True)  # empty, and a source picture shows it
+    w.ok(*dress("Wren", "Brass helmet, diving suit"), turn=True)
+    for other in ("a silver cape", ""):
+        assert "is not changed from a conversation" in w.no(*dress("Wren", other), turn=True)
+    w.ok(*dress("Wren", "a silver cape"))
 
 
 def test_a_job_and_a_shot_with_an_unpictured_real_design_say_so_and_run_on(w):
@@ -263,6 +282,8 @@ def test_while_a_turn_runs_the_page_does_not_change_a_real_design(pdesk, monkeyp
     d = pdesk
     ok(d, {"op": "cast.set", "name": "Wren", "about": "a diver", "real": GAME})
     ok(d, {"op": "cast.set", "name": "Ana", "about": "a sailor"})
+    ok(d, {"op": "lock.add", "kind": "behaviour", "owner": "Wren", "text": "slow steps"})
+    sid = d.app.load("beta")[0].data["scenes"][0]["id"]
 
     def busy():
         raise type(d.app).__init__.__globals__["HttpError"](409, "A turn is running.")
@@ -271,8 +292,10 @@ def test_while_a_turn_runs_the_page_does_not_change_a_real_design(pdesk, monkeyp
                  {"op": "cast.remove", "name": "Wren"}, {"op": "cast.set", "name": "Wren", "lora": "x"},
                  {"op": "cast.set", "name": "Bell", "about": "a ringer", "real": GAME},
                  {"op": "cast.set", "name": "Ana", "real": GAME},
-                 {"op": "lock.add", "kind": "behaviour", "owner": "Wren", "text": "glides"}):
+                 {"op": "lock.add", "kind": "behaviour", "owner": "Wren", "text": "glides"}, {"op": "lock.remove", "id": "K001"},
+                 {"op": "continuity.set", "sid": sid, "cast": "Wren", "wardrobe": "a cape"}):
         assert put(d, body)[0] == 409, body
+    ok(d, {"op": "continuity.set", "sid": sid, "cast": "Ana", "wardrobe": "a cape"})
     ok(d, {"op": "cast.set", "name": "Wren", "colour": "teal"})
     ok(d, {"op": "cast.set", "name": "Ana", "about": "a sailor with one glove"})
 

@@ -13,7 +13,9 @@ fp film <p> fork <fid> [--title T]                        # the director's: the 
     # new ids for its scenes, shots and current jobs, and an own file for each text (idea, script, beats, plan, prompts);
     #   versions keep their verdict, jobs start as drafts with their prompt pending. Pictures, guides, clips and sounds
     #   are named, not copied; cast, places, locks and library are shared. Takes, costs, caps, budget, flags, reports,
-    #   the finish gate and history jobs stay with the parent. It can be reverted until one of its jobs was run
+    #   the finish gate and history jobs stay with the parent. A copied job's --context-from names the copy's take.
+    #   `remove <fid>` on a variant is the director's: it goes whole, its files stay, and it can be reverted. Refused once one of
+    #   its jobs was run, a report is about it, or it holds a scene that was not copied with it
     # add and set also take --budget USD (0.01 to 100000, "" clears; what the director means to spend: a desk turn may not
     #   set it, and going over it refuses nothing)
     # add and set also take --background T | --background-file F (the film's background, at most 12000 characters; "" clears)
@@ -25,8 +27,8 @@ fp cast <p> add|set <Name> [--sheet P] [--voice P] [--height "6'8\""] [--colour 
 fp cast <p> remove <Name>                                   # refused while a shot, line, library entry or lock names it
 fp location <p> add|set <name> [--plate P] [--about T]      # add needs one of them; also: list, remove <name>
     # cast, location and ref add|set (ref want too): [--real "<real game or world>"] [--real-refs r004,r007]; "" clears.
-    #   A desk turn replaces no words, height, sheet, plate, LoRA or prompt of such a design, writes no lock of it and does
-    #   not remove it; with a source picture named it fills what is empty (ledger.md)
+    #   A desk turn replaces no words, height, sheet, plate, LoRA or prompt of such a design, writes and removes no lock of it,
+    #   does not remove it, and replaces no wardrobe a scene gives it; with a source picture named it fills what is empty (ledger.md)
 fp cast|location <p> fill <name> <file>                     # the sheet or plate it has none of (or whose file is gone); never replaces one
 fp cast|location <p> state <name> draft|tested|locked [--evidence E] [--note T]   # tested needs --evidence; a place whose plate is not there stays draft
     # locked, and leaving locked, are the director's; while locked --sheet/--voice/--plate and remove are refused
@@ -38,8 +40,10 @@ fp lock <p> state <KNNN> draft|tested|locked [--evidence E] [--note T] | remove 
 fp scene <p> add <sid> --name N [--purpose "..."] [--order k] [--film F]   # default: the only film; also: list
 fp scene <p> set <sid> [--name N] [--purpose T] [--order k] [--film F] [--track quick|full|direct] [--motion none|context|chain] [--motion-note T]
     # --film moves the scene with its shots, jobs and takes
-fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|night] [--time-why W]
+fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|night] [--time-why W] [--new-day on|off]
+    # [--scene-props P [--scene-props-why W]]: props nobody carries, held against the last earlier scene in the same place
     # [--cast <Name> --wardrobe W --props P --injuries I, each with its -why]; a few words each, parts apart by commas; "" clears
+    # --new-day: the scene starts another day (a dawn or morning after a night does by itself), so an earlier hour is no contradiction
     # a value is held against the last earlier scene of the film that says something of the same thing; another one is a
     #   contradiction until its -why says the change is meant (the director's; a new value drops it). A notice, no gate
 fp continuity <p> list [--film F] [--json]

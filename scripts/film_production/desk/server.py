@@ -43,7 +43,8 @@ GET  /api/projects/<p>/refs         cast, locations, per-scene look refs and sti
 POST /api/projects/<p>/upload?name= raw body -> refs/_inbox/<name> (never overwrites)
 POST /api/projects/<p>/cast         {name, sheet?, voice?, height?, colour?}         -> fp cast add
 POST /api/projects/<p>/location     {name, plate?}                                   -> fp location add
-GET  /api/projects/<p>/takes        jobs with ledger takes and the merged take log, log-only tests, caps (a take's
+GET  /api/projects/<p>/takes        jobs with ledger takes and the merged take log, the scene's continuity (lines), the take a
+                                    local job carries on from (carries_on: {take, there}), log-only tests, caps (a take's
                                     provider reply is never answered: `error` is one sentence and `failed` true)
 GET  /api/projects/<p>/takes/check-facts?job=  runs.py check_facts: what the paid check would upload, sends, gate,
                                     notices (offline: nothing runs)
@@ -1305,8 +1306,11 @@ DIRECTOR_OPS = {
     "job.grade": lambda v, d: True,  # either direction: a draft runs on the paid route and loses the final's waiver
     "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
     **{op: lambda v, d: v.get("budget") is not None for op in ("film.add", "film.set")},  # money, like a job's cap
-    "continuity.set": lambda v, d: any(k.endswith("_why") for k in v),  # that a change between scenes is meant
+    "continuity.set": lambda v, d: any(k.endswith("_why") for k in v)  # that a change between scenes is meant
+    or ("wardrobe" in v and fp.real_designs.held(d, "cast", v.get("cast"), {"about": v["wardrobe"]})),
     "film.fork": lambda v, d: True,  # the parent's verdicts go along; and a turn may be writing the files it copies
+    "film.remove": lambda v, d: any(f["id"] == v.get("fid") and fp.forks.parent(d, f)  # a variant goes with its scenes
+                                    for f in d.get("films") or []),
     "text.remove": lambda v, d: True,  # removing versions deletes their files
     "text.amend": lambda v, d: text_verdict(d, v) not in (None, "pending"),  # a turn edits only a pending version
     "gate.finish": lambda v, d: True,  # every gate write is the director's (fp's panel refusal says the same)
@@ -1325,6 +1329,8 @@ DIRECTOR_OPS = {
     "lock.add": lambda v, d: fp.real_designs.lock_problem(d, v.get("owner")) is not None,
     "lock.set": lambda v, d: bool({"kind", "owner", "text"} & set(v)) and fp.real_designs.lock_problem(
         d, v.get("owner"), next((k.get("owner") for k in d.get("locks") or [] if k.get("id") == v.get("id")), None)) is not None,
+    "lock.remove": lambda v, d: _going("lock", "id")(v, d) or fp.real_designs.lock_problem(
+        d, next((k.get("owner") for k in d.get("locks") or [] if k.get("id") == v.get("id")), None)) is not None,
 }
 
 
@@ -1414,8 +1420,10 @@ FIELD_OPS = {
                            Arg("evidence", "file")), lambda v, b, a: f"film:{v['fid']}", run="gate_finish"),
     "continuity.set": Op(("continuity", P, "set", "{sid}"), (
         SCENE_ARG, Arg("time", "choice", "--time", choices=fp.continuity.TIMES, clear=True), Arg("cast", "name", "--cast"),
+        Arg("new_day", "bool", "--new-day"), _text("scene_props", "--scene-props", fp.continuity.TEXT_MAX),
         *(_text(f, f"--{f}", fp.continuity.TEXT_MAX) for f in fp.continuity.FIELDS),
-        *(_text(f"{f}_why", f"--{f}-why", fp.continuity.TEXT_MAX) for f in ("time", *fp.continuity.FIELDS))), _scene_key),
+        *(_text(f"{f}_why", f"--{f.replace('_', '-')}-why", fp.continuity.TEXT_MAX)
+          for f in (*fp.continuity.KEYS, *fp.continuity.FIELDS))), _scene_key),
     "change.revert": Op(("revert", P, "{n}"), (Arg("n", "int", required=True, lo=1, hi=10 ** 9),
                                                Arg("seen", "int", "--seen", required=True, lo=1, hi=10 ** 9)),
                         _changed_item),
@@ -2388,7 +2396,7 @@ class App:
         for in_plan, group in ((True, shots), (False, history)):
             for f in group:
                 self.shot_extras(name, base, sc, f, in_plan, bar_s, ledger_shots.get(f["id"]), ladder_ids, stills,
-                                 previs_pngs, refs_cache)
+                                 previs_pngs, refs_cache, L.data["scenes"])
         beats = self.beats_view(base, sc)
         by_n = {b["n"]: b for b in beats["beats"]}
         for f in shots:
@@ -2414,32 +2422,38 @@ class App:
 
     def shot_extras(self, name: str, base: Path, sc: dict, f: dict, in_plan: bool, bar_s, led: dict | None,
                     ladder_ids: set, stills: list[Path], previs_pngs: list[list[Path]],
-                    refs_cache: dict[str, list[Path]]) -> None:
-        """Add in_plan, bars, pictures, job and notes to a shot built by shot_fields."""
+                    refs_cache: dict[str, list[Path]], scenes: list[dict]) -> None:
+        """Add in_plan, bars, pictures, job and notes to a shot built by shot_fields. scenes: the world's, for a variant."""
         short, full = f["short"].lower(), f["id"].lower()
         f["in_plan"] = in_plan
         rng = f["range_s"]
         f["bars"] = ([math.floor(round(rng[0] / bar_s, 6)) + 1, math.ceil(round(rng[1] / bar_s, 6))]
                      if bar_s and rng else None)
-        names = {f["id"], f["short"]}
-        hits = [jb for jb in sc["jobs"] if names & set(jb.get("shots") or [])]
-        on = [jb for jb in hits if jb["id"] in ladder_ids]
-        jb = (on or hits or [None])[-1]
+
+        def job_of(its: dict, ladder: set):
+            hits = [x for x in its["jobs"] if {f"{its['id']}_{f['short']}", f["id"], f["short"]} & set(x.get("shots") or [])]
+            return ([x for x in hits if x["id"] in ladder] or hits or [None])[-1]
+
+        jb = job_of(sc, ladder_ids)
         f["job"] = None
         if jb is not None:
             cur = fp.current(fp.slot("job", jb, "prompt"))
             f["job"] = {"id": jb["id"], "on_ladder": jb["id"] in ladder_ids,
                         "takes": [{"n": t.get("n"), "verdict": t.get("verdict")} for t in jb["takes"]],
                         "prompt": {"v": cur["v"], "verdict": cur.get("verdict")} if cur else None}
-        was = f"{sc.get('forked_from')}_{short}_".lower()  # a variant's scene shares the stills made for the parent's
-        still = next((p for p in stills if p.name.lower().startswith((short + "_", full + "_", was))), None)
+        came = fp.forks.line(sc)  # a variant's scene shares the pictures made for its parents', the nearest first
+        still = next((p for starts in ((short + "_", full + "_"), *(f"{x}_{short}_".lower() for x in came))
+                      for p in stills if p.name.lower().startswith(starts)), None)
+        by_id = {x["id"]: x for x in scenes}
         plate = None
-        if jb is not None:
-            if jb["id"] not in refs_cache:
-                folder = resolve_inside(base, f"jobs/{jb['id']}/refs")
+        for its in (jb, *(job_of(by_id[x], {j["id"] for j in fp.ladder_jobs(by_id[x])}) for x in came if x in by_id)):
+            if its is None or plate is not None:
+                continue
+            if its["id"] not in refs_cache:
+                folder = resolve_inside(base, f"jobs/{its['id']}/refs")
                 ok = folder is not None and folder.is_dir() and self.stays_inside(folder, base)
-                refs_cache[jb["id"]] = self.images_in(folder, base) if ok else []
-            plate = next((p for p in refs_cache[jb["id"]]
+                refs_cache[its["id"]] = self.images_in(folder, base) if ok else []
+            plate = next((p for p in refs_cache[its["id"]]
                           if f"_{short}_" in p.name.lower() or f"_{short}." in p.name.lower()), None)
         def frame_rank(p: Path) -> int:  # start, mid, end, then anything else
             low = p.name.lower()
@@ -2467,8 +2481,9 @@ class App:
 
     @staticmethod
     def continuity_view(L: fp.Ledger, sc: dict) -> dict:
-        """What the scene says of its time of day and of each cast member in it, what the film's earlier scenes last said
-        of the same (before) and where the two contradict each other: fp's own reading (continuity.py)."""
+        """What the scene says of its time of day, of the props nobody carries and of each cast member in it, what the
+        film's earlier scenes last said of the same (before) and where the two contradict each other: fp's own reading
+        (continuity.py). others: the rest of the cast, who can be added; lines: what it says, a line each."""
         c = fp.continuity
         film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
         found = c.follow(fp.film_scenes(L.data, film) if film else [sc])[sc["id"]]
@@ -2476,9 +2491,12 @@ class App:
         names = [n for sh in sc["shots"] for n in sh.get("cast") or []] + [ln.get("who") for ln in sc.get("lines") or []]
         names = list(dict.fromkeys([*(n for n in names if n in book), *v["cast"]]))
         blank = {k: "" for f in c.FIELDS for k in (f, f"{f}_why")}
-        return {"time": v["time"], "time_why": v["time_why"], "times": list(c.TIMES), "before": found["before"].get("time"),
-                "cast": [{"name": n, **blank, **v["cast"].get(n, {}),
-                          "before": {f: found["before"].get(f"{n}/{f}") for f in c.FIELDS}} for n in names],
+        before = lambda n: {f: found["before"].get(f"{n}/{f}") for f in c.FIELDS}
+        return {**{k: x for k, x in v.items() if k != "cast"}, "times": list(c.TIMES), "before": found["before"].get("time"),
+                "scene_props_before": found["before"].get("scene_props"),
+                "cast": [{"name": n, **blank, **v["cast"].get(n, {}), "before": before(n)} for n in names],
+                "others": [{"name": n, **blank, "before": before(n)} for n in book if n not in names],
+                "lines": c.lines(v, found["clashes"]),
                 "clashes": [{"key": x["key"], "text": c.sentence(sc, x)} for x in found["clashes"]]}
 
     def storyboard(self, name: str, fid: str | None = None) -> dict:
@@ -2594,6 +2612,12 @@ class App:
         row["passed"] = bool(e.get("passed"))
         return row
 
+    @staticmethod
+    def carries_on(L: fp.Ledger, jb: dict) -> dict | None:
+        """The take a local job carries on from: {take: "job/n", there: whether it exists}."""
+        ref = jb["h3"].get("context_from") if isinstance(jb.get("h3"), dict) else None
+        return {"take": str(ref), "there": fp.load_targets().find_take_ref(L.data, ref)} if ref else None
+
     def takes(self, name: str, fid: str | None = None) -> dict:
         L, base = self.load(name)
         film = self.film_of(L, name, fid)
@@ -2603,6 +2627,7 @@ class App:
         total_takes, total_usd = 0, 0.0
         for sc in self.scenes_of(L, film):
             ladder_ids = {jb["id"] for jb in fp.ladder_jobs(sc)}
+            continuity = self.continuity_view(L, sc)["lines"] if sc["jobs"] else []
             for jb in sc["jobs"]:
                 cur = fp.current(fp.slot("job", jb, "prompt"))
                 clip = (jb.get("clip") or {}).get("path") or (jb.get("inputs") or {}).get("video")
@@ -2617,7 +2642,7 @@ class App:
                     "price_route": price_route(jb.get("route")), "target": jb.get("target"),
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "real_notices": fp.real_notices(L.data, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
-                    "guide": self.file_obj(name, base, clip),
+                    "guide": self.file_obj(name, base, clip), "continuity": continuity, "carries_on": self.carries_on(L, jb),
                     "prompt": ({"v": cur["v"], "verdict": cur.get("verdict"),
                                 "file": self.file_obj(name, base, cur.get("path"))} if cur else None),
                     "cap": {"usd": float(cap["usd"]), "date": cap.get("date")} if cap else None,
@@ -4212,6 +4237,8 @@ class App:
     def continuity_lines(self, L, sc) -> list[str]:
         c = self.continuity_view(L, sc)
         said = [f"time of day {q(c['time'])}"] if c["time"] else []
+        said += (["a new day"] if c["new_day"] else []) + (
+            [f"props nobody carries {q(c['scene_props'])}"] if c["scene_props"] else [])
         said += [f"{q(e['name'])} " + ", ".join(f"{f} {q(e[f])}" for f in fp.continuity.FIELDS if e[f])
                  for e in c["cast"] if any(e[f] for f in fp.continuity.FIELDS)]
         return ([f"continuity: {'; '.join(said)}"] if said else []) + [f"contradiction: {q(x['text'])}" for x in c["clashes"]]

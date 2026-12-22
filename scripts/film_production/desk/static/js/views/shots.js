@@ -12,6 +12,7 @@ import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
 import { runPanel, quoteFacts, listOr, sendsRows, promptWords, timeRow, budgetRow, budgetOver } from "../runs.js";
 import { stepHref } from "../nav.js";
+import { continuityLines } from "../continuity.js";
 import { draftButton } from "../routines.js";
 
 const RESOLUTIONS = ["480p", "720p", "1080p"];
@@ -307,7 +308,7 @@ function renderDetail() {
     if (P.jobFacts !== undefined && S.tk) S.tk.facts = null;
     P.jobFacts = jobKey;
   }
-  patch(P.facts, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.shots, job.run, job.duration_s, job.prompt, job.grade, job.guide && [job.guide.name, job.guide.exists], job.takes.length]), () => factsView(job));
+  patch(P.facts, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.shots, job.run, job.duration_s, job.prompt, job.continuity, job.carries_on, job.grade, job.guide && [job.guide.name, job.guide.exists], job.takes.length]), () => factsView(job));
   patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices, job.real_notices]), () => noticesView(job));
   patch(P.locks, JSON.stringify(job.locks || []), () => locksView(job));
   if (P.cap) patch(P.cap, JSON.stringify([job.cap, job.spend]), () => capView(job));
@@ -517,6 +518,9 @@ function factsView(job) {
                 : null,
               newPromptButton(job, "Write a new version"))
           : h("span", { class: "row wrap" }, "none yet", newPromptButton(job, "Write the prompt"))),
+      h("dt", {}, "Continuity"),
+      h("dd", {}, continuityLines(job.continuity, h("a", { href: stepHref(S.project, job.film, "storyboard", job.scene) }, "The scene on the Storyboard"))),
+      job.carries_on ? [h("dt", {}, "Carries on from"), h("dd", { class: job.carries_on.there ? "" : "amber" }, job.carries_on.take, job.carries_on.there ? null : ": not a take yet")] : null,
       h("dt", {}, "Guide"),
       h("dd", {}, job.guide
         ? [job.guide.name, job.guide.exists ? null : " (not on disk)"]

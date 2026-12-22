@@ -14,6 +14,7 @@ steps. Beats, plan, stills, pre-vis, blockout, look refs, the review site and th
 A **world** is one project folder and its one ledger: the cast, the places, the look, the locks, the reference library,
 the song, the learnings and the money. A **film** is one script inside a world, with its own idea, scenes, shots, takes
 and cut (`fp film`). A world starts with one film; a second script is a second film, never a second world.
+A film can have variants: a copy that names the film it was made from and changes on its own (`fp film fork`).
 
 ## The seven steps
 | # | Step | What is inside it | Ledger | Folder | Gate (director) |

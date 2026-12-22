@@ -29,19 +29,41 @@ def job_name(fid: str, jid: str) -> str:
     return f"{fid}_{re.sub(r'^f[0-9]+_', '', jid)}"
 
 
+def line(sc: dict) -> list[str]:
+    """The scenes a variant's scene comes from, the nearest first ([] for one that is no copy): every one of them, since
+    one in between may be gone from the world."""
+    was = sc.get("forked_from")
+    ids = was.get("scenes") if isinstance(was, dict) else None
+    return [x for x in ids if isinstance(x, str)] if isinstance(ids, list) else []
+
+
+def made_with(sc: dict, fid: str) -> bool:
+    """Whether the scene was copied when film fid was made, and not added to it or moved into it since."""
+    was = sc.get("forked_from")
+    return isinstance(was, dict) and was.get("film") == fid
+
+
+def shot_names(sc: dict, sid: str) -> dict[str, str]:
+    """{shot id: its copy's id} under the scene's new id. <scene>_<shot>: the part after the scene is what plans and
+    stills name."""
+    out = {}
+    for sh in sc["shots"]:
+        base = new = f"{sid}_{sh['id'].removeprefix(sc['id'] + '_')}"
+        n = 1
+        while new in out.values():
+            n += 1
+            new = f"{base}_{n}"
+        out[sh["id"]] = new
+    return out
+
+
 def copy_scene(sc: dict, sid: str, fid: str, jobs: list[dict], names: dict[str, str]) -> dict:
     """The scene under its new id. jobs: those that go along; names: their new ids."""
     out = copy.deepcopy({k: v for k, v in sc.items() if k != "jobs"})
-    out.update(id=sid, film=fid, forked_from=sc["id"])
-    shots = {}
-    for sh in out["shots"]:  # <scene>_<shot>: the part after the scene is what plans and stills name
-        base = new = f"{sid}_{sh['id'].removeprefix(sc['id'] + '_')}"
-        n = 1
-        while new in shots.values():
-            n += 1
-            new = f"{base}_{n}"
-        shots[sh["id"]] = new
-        sh["id"] = new
+    out.update(id=sid, film=fid, forked_from={"film": fid, "scenes": [sc["id"], *line(sc)]})
+    shots = shot_names(sc, sid)
+    for sh in out["shots"]:
+        sh["id"] = shots[sh["id"]]
     out["jobs"] = [copy_job(jb, names[jb["id"]], shots) for jb in jobs]
     return out
 
@@ -54,6 +76,16 @@ def copy_job(jb: dict, jid: str, shots: dict[str, str]) -> dict:
         if v.get("verdict") == "approved":
             v["verdict"] = "pending" if v.get("v") == slot.get("current") else "superseded"
     return out
+
+
+def carry_on(jobs: list[dict], names: dict[str, str]) -> None:
+    """A copied local job that carries on from a take names the same take of that job's copy: one still to be made. A take
+    of a job that has no copy (history, another film) stays the one it is."""
+    for jb in jobs:
+        h3 = jb.get("h3")
+        src, sep, n = str(h3.get("context_from") or "").partition("/") if isinstance(h3, dict) else ("", "", "")
+        if sep and src in names:
+            h3["context_from"] = f"{names[src]}/{n}"
 
 
 def texts(film: dict, fid: str, scenes: list[dict]):

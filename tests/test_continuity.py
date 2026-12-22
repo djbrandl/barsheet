@@ -77,7 +77,8 @@ def test_a_reason_settles_it_and_goes_with_the_value_it_was_for(w):
 
 
 @pytest.mark.parametrize("was, now_, agrees", [
-    ("dawn", "night", True), ("dusk", "dusk", True), ("night", "dawn", False), ("evening", "dusk", False), ("dusk", "evening", True)])
+    ("dawn", "night", True), ("dusk", "dusk", True), ("night", "dawn", True), ("night", "morning", True), ("night", "noon", False),
+    ("evening", "dusk", False), ("evening", "morning", False), ("dusk", "evening", True)])
 def test_the_day_runs_forward(w, was, now_, agrees):
     say(w, "s01", "--time", was)
     say(w, "s03", "--time", now_)
@@ -86,8 +87,44 @@ def test_the_day_runs_forward(w, was, now_, agrees):
     assert clashes(w) == []
 
 
+def test_a_new_day_is_said_by_the_scene_and_no_contradiction(w):
+    say(w, "s01", "--time", "dusk", turn=True)
+    assert "notice:" in say(w, "s02", "--time", "morning", turn=True)
+    assert "notice:" not in say(w, "s02", "--new-day", "on", turn=True)  # what a script says: a turn may fill it in
+    say(w, "s03", "--time", "dawn")  # back within the new day
+    assert len(clashes(w)) == 1 and "s02 (Hall)" in clashes(w)[0]
+    say(w, "s02", "--time", "")  # a day that names no hour is another day all the same
+    assert load(w.p)["scenes"][1]["continuity"] == {"new_day": True} and clashes(w) == []
+    assert "no time of day, a new day" in w("continuity", "list")[1]
+    say(w, "s02", "--new-day", "off")
+    assert "continuity" not in load(w.p)["scenes"][1] and len(clashes(w)) == 1
+
+
+def test_props_nobody_carries_are_the_scenes_and_held_against_the_same_place(w):
+    for name in ("Quay", "Loft"):
+        w("location", "add", name, "--about", "x")
+    for sid, where in (("s01", "Quay"), ("s02", "Loft"), ("s03", "Quay")):
+        w("shot", sid, "add", f"{sid}_sh010", "--range", "0", "5", "--location", where)
+        say(w, sid, "--scene-props", {"s01": "lamp, rope", "s02": "a bed", "s03": "Rope, lamp"}[sid])
+    assert clashes(w) == []  # another place holds other things
+    said = say(w, "s03", "--scene-props", "rope", turn=True)
+    assert 'The props nobody carries are "rope" in s03 (Roof) and "lamp, rope" in s01 (Pier) before it, in the same place' in said
+    assert w("continuity", "set", "s03", "--scene-props-why", "x", turn=True)[0] == 3
+    say(w, "s03", "--scene-props-why", "the lamp fell in")
+    assert clashes(w) == [] and "props nobody carries: rope (changes here: the lamp fell in)" in w("continuity", "list")[1]
+
+
+def test_the_same_words_in_another_order_keep_the_reason(w):
+    say(w, "s01", "--cast", "Mara", "--wardrobe", "grey dress")
+    say(w, "s02", "--cast", "Mara", "--wardrobe", "red coat, boots", "--wardrobe-why", "from the hook")
+    say(w, "s02", "--cast", "Mara", "--wardrobe", "Boots, red  coat.", turn=True)
+    assert load(w.p)["scenes"][1]["continuity"]["cast"]["Mara"] == {"wardrobe": "Boots, red coat.", "wardrobe_why": "from the hook"}
+    say(w, "s02", "--cast", "Mara", "--wardrobe", "red coat", turn=True)
+    assert len(clashes(w)) == 1
+
+
 def test_scene_order_and_films_decide_what_is_before(w):
-    say(w, "s01", "--time", "night")
+    say(w, "s01", "--time", "dusk")
     say(w, "s02", "--time", "dawn")
     w("scene", "set", "s02", "--order", "0")
     assert clashes(w) == []
@@ -100,7 +137,8 @@ def test_scene_order_and_films_decide_what_is_before(w):
 
 @pytest.mark.parametrize("argv, says", [
     (("set",), "Name the scene"), (("set", "s01"), "Nothing to change"), (("set", "s09", "--time", "dusk"), "unknown scene"),
-    (("set", "s01", "--time", "teatime"), "The time of day is one of"), (("set", "s01", "--wardrobe", "x"), "name who"),
+    (("set", "s01", "--time", "teatime"), "The time of day is one of"), (("set", "s01", "--wardrobe", "x"), "name who"), (("set", "s01", "--props", "x"), "is the scene's"),
+    (("set", "s01", "--scene-props-why", "x"), "says nothing of the scene props yet"), (("list", "--new-day", "on"), "takes only a film"),
     (("set", "s01", "--cast", "Mara"), "Say what Mara wears"), (("set", "s01", "--cast", "Zed", "--props", "x"), "Zed is not in the project"),
     (("set", "s01", "--cast", "Mara", "--props", "x" * 201), "keep it under 200"),
     (("set", "s01", "--cast", "Mara", "--props-why", "x"), "says nothing of the props yet"),
@@ -140,7 +178,7 @@ def test_the_cast_member_it_names_stays_and_a_revert_is_held_to_it(w):
 
 
 def test_hand_edited_values_break_nothing(w):
-    for odd in (None, "x", [], {"time": 4, "cast": ["Mara"]}, {"time": "teatime", "cast": {"Mara": "x", "Gone": {"props": ["a"], "wardrobe": "hat"}}}):
+    for odd in (None, "x", [], {"time": 4, "cast": ["Mara"], "new_day": "x", "scene_props": ["a"]}, {"time": "teatime", "cast": {"Mara": "x", "Gone": {"props": ["a"], "wardrobe": "hat"}}}):
         led = load(w.p)
         led["scenes"][0]["continuity"] = odd
         led["scenes"][1]["continuity"] = {"time": "noon"}
@@ -161,7 +199,7 @@ def test_the_desk_shows_the_contradiction_and_takes_the_reason(pdesk, monkeypatc
     ok(d, {"op": "scene.add", "sid": "s91", "name": "Later", "order": 90, "film": "f01"})
     ok(d, {"op": "scene.add", "sid": "s92", "name": "Last", "order": 91, "film": "f01"})
     ok(d, {"op": "cast.set", "name": "Mara", "about": "x"})
-    ok(d, {"op": "continuity.set", "sid": "s91", "time": "night", "cast": "Mara", "wardrobe": "grey dress"})
+    ok(d, {"op": "continuity.set", "sid": "s91", "time": "evening", "cast": "Mara", "wardrobe": "grey dress"})
     res = ok(d, {"op": "continuity.set", "sid": "s92", "time": "dawn", "cast": "Mara", "wardrobe": "red coat"})
     assert res["change"]["item"] == "scene:s92" and [x["kind"] for x in res["affected"]].count("continuity") == 2
 
@@ -183,3 +221,24 @@ def test_the_desk_shows_the_contradiction_and_takes_the_reason(pdesk, monkeypatc
     monkeypatch.setattr(d.app, "refuse_during_turn", busy)
     assert put(d, {"op": "continuity.set", "sid": "s92", "cast": "Mara", "wardrobe_why": "x"})[0] == 409
     ok(d, {"op": "continuity.set", "sid": "s92", "cast": "Mara", "props": "lamp"})
+
+
+def test_the_desk_adds_who_no_shot_names_and_says_it_beside_the_prompt(pdesk):
+    d = pdesk
+    ok(d, {"op": "cast.set", "name": "Mara", "about": "x"})
+    sid = next(s for s in d.app.load("beta")[0].data["scenes"] if s["jobs"])["id"]
+
+    def views():
+        sc = next(s for s in d.get("/api/projects/beta/storyboard")[1]["scenes"] if s["id"] == sid)
+        return sc["continuity"], [j["continuity"] for j in d.get("/api/projects/beta/takes")[1]["jobs"] if j["scene"] == sid]
+    c, jobs = views()
+    assert "Mara" in [e["name"] for e in c["others"]] and "Mara" not in [e["name"] for e in c["cast"]]
+    assert jobs and not any(jobs)
+    ok(d, {"op": "continuity.set", "sid": sid, "cast": "Mara", "wardrobe": "grey dress", "props": "lamp"})
+    ok(d, {"op": "continuity.set", "sid": sid, "time": "dawn", "new_day": True, "scene_props": "a rope"})
+    c, jobs = views()
+    assert "Mara" in [e["name"] for e in c["cast"]] and "Mara" not in [e["name"] for e in c["others"]]
+    assert c["new_day"] is True and c["scene_props"] == "a rope"
+    assert jobs[0] == [{"who": None, "text": "dawn, a new day", "clash": False},
+                       {"who": None, "text": "carried by nobody: a rope", "clash": False},
+                       {"who": "Mara", "text": "wardrobe: grey dress; props: lamp", "clash": False}]

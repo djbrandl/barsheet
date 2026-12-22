@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from test_film_desk import ok, pdesk, put, refused as op_refused  # noqa: E402,F401
 from test_fp_mcp import refused, touch, world  # noqa: E402,F401
-from test_targets import add_job, build, fp, load, save, targets  # noqa: E402
+from test_targets import add_job, build, fp, load, png, save, targets  # noqa: E402
 
 
 @pytest.fixture
@@ -188,6 +188,113 @@ def test_a_turn_makes_no_variant(world):
     assert (alpha / "production.json").read_bytes() == before
 
 
+def test_no_new_id_is_one_the_world_has(p):
+    """A job named as the variant's shot would be: neither is ambiguous, and the shot keeps the part stills name."""
+    add_job(p, "s03_sh010", shots=["s01_sh010"])
+    run(p, "film", "fork", "f01")
+    led = load(p)
+    ids = [x["id"] for sc in led["scenes"] for x in (sc, *sc["shots"], *sc["jobs"])]
+    assert len(ids) == len(set(ids))
+    assert fp.resolve_scope(led, "s03_sh010")[0] == "job"
+    assert [s["shots"][0]["id"] for s in scenes(led, "f02") if s["shots"]] == ["s04_sh010"]
+
+
+def test_a_copied_job_carries_on_from_the_copy(p):
+    add_job(p, "j2", shots=["s01_sh010"], h3={"mode": "i2v", "context_from": "j1/1"})
+    add_job(p, "j3", shots=["s01_sh010"], h3={"mode": "i2v", "context_from": "gone/2"})
+    run(p, "film", "fork", "f01")
+    led = load(p)
+    h3 = {j["id"]: (j.get("h3") or {}).get("context_from") for sc in led["scenes"] for j in sc["jobs"]}
+    assert h3["f02_j2"] == "f02_j1/1" and h3["j2"] == "j1/1" and h3["f02_j3"] == "gone/2"
+    assert targets.find_take_ref(led, "j1/1") and not targets.find_take_ref(led, "f02_j1/1")
+
+
+SHEET = "## Conceit (tide)\n| Shot | Tag | Performance |\n|---|---|---|\n| sh010 | water climbs the stairs | - |\n"
+
+
+def test_the_hand_off_sheet_is_as_strict_on_the_variant(p, capsys):
+    pl = fp.sibling("prompt_lint")
+    touch(p / "blockout/s01/handoff_v001.md", SHEET.encode())
+    touch(p / "jobs/j1/clip.mp4", b"clip")
+    (p / "jobs/j1/jobs.json").write_text(json.dumps({"clips": [{"clip": "clip.mp4", "shots": ["sh010"]}]}), encoding="utf-8")
+    (p / "jobs/j1/job.json").write_text(json.dumps({"handoff": "blockout/s01/handoff_v001.md", "inputs": {
+        "prompt_file": "prompt.txt", "reference_videos": ["clip.mp4"]}}), encoding="utf-8")
+    touch(p / "jobs/j1/prompt.txt", b"She waits.")
+    run(p, "film", "fork", "f01")
+    both = [pl.job_conceit(p / "jobs" / x) for x in ("j1", "f02_j1")]
+    assert both == [{"sh010": "water climbs the stairs"}] * 2
+    said = [[f for f in pl.lint("## Action\nShe waits.", conceit=c)["failures"] if "conceit" in f] for c in both]
+    assert said[0] and said[0] == said[1]
+    (p / "jobs/j1/jobs.json").write_text("{", encoding="utf-8")
+    for gone in ("jobs/j1/jobs.json", "blockout/s01/handoff_v001.md"):  # unreadable, then not there
+        for jid in ("j1", "f02_j1"):
+            got = pl.job_conceit(p / "jobs" / jid)
+            assert "was not checked" in got and any("was not checked" in f for f in pl.lint("x", conceit=got)["failures"])
+        (p / gone).unlink()
+    touch(p / "blockout/s01/handoff_v001.md", b"# a sheet that asks for nothing\n")
+    assert pl.job_conceit(p / "jobs/f02_j1") == {}
+
+
+def test_a_job_json_that_does_not_read_is_no_better_on_the_variant(p):
+    (p / "jobs/j1/job.json").write_text("{", encoding="utf-8")
+    run(p, "film", "fork", "f01")
+    assert (p / "jobs/f02_j1/job.json").read_text(encoding="utf-8") == "{"
+    assert "cannot be read" in fp.sibling("prompt_lint").job_conceit(p / "jobs/f02_j1")
+
+
+def test_a_variant_goes_whole_and_comes_back(p, capsys):
+    before = load(p)
+    before["library"][0]["scenes"] = ["s01"]
+    save(p, before)
+    run(p, "film", "fork", "f01")
+    run(p, "scene", "set", "s03", "--name", "Changed")  # after an edit the making of it no longer reverts
+    run(p, "flag", "add", "--item", "scene:s03", "--text", "look", "--by", "director")
+    made, files = load(p), {f for f in p.rglob("*") if f.is_file()}
+    capsys.readouterr()
+    run(p, "film", "remove", "f02")
+    assert "film f02 removed with 2 scene(s) and flag(s) F001" in capsys.readouterr().out
+    led = load(p)
+    assert led["scenes"] == before["scenes"] and led["films"] == before["films"] and led["flags"] == []
+    assert led["library"][0]["scenes"] == ["s01"] and files <= {f for f in p.rglob("*") if f.is_file()}
+    kept = fp.backups.kept(p)[0]
+    assert "film f02 removed" in kept["said"][0]
+    run(p, "revert", str(led["log"][-1]["n"]))
+    back = load(p)
+
+    def plain(x):  # without the note that a version's number is not given again
+        return ({k: plain(y) for k, y in x.items() if k not in ("removed_max", "audio_seq", "lines_seq")} if isinstance(x, dict)
+                else [plain(y) for y in x] if isinstance(x, list) else x)
+    for k in ("films", "scenes", "flags", "library"):
+        assert plain(back[k]) == plain(made[k]), k
+
+
+@pytest.mark.parametrize("what, says", [
+    ("ran", "Job f02_j1 was run or is running"), ("moved", "s02 that were not copied"), ("report", "report stays on record"),
+    ("carries", "names job f02_j1")])
+def test_a_variant_stays_when_something_in_it_is_on_record(p, capsys, what, says):
+    run(p, "film", "fork", "f01")
+    if what == "ran":
+        touch(p / "jobs/f02_j1/take_1.json", "{}")
+    elif what == "moved":
+        run(p, "scene", "set", "s02", "--film", "f02")
+    elif what == "report":
+        run(p, "report", "add", "--item", "job:f02_j1", "--by", "gemini", "--file", str(touch(p / "r.md", b"x")), "--of", str(p / "r.md"))
+    else:
+        add_job(p, "j2", shots=["s01_sh010"], h3={"mode": "i2v", "context_from": "f02_j1/1"})
+    was = (p / "production.json").read_bytes()
+    capsys.readouterr()
+    run(p, "film", "remove", "f02", code=1)
+    assert says in capsys.readouterr().err and (p / "production.json").read_bytes() == was
+
+
+def test_a_turn_removes_no_variant(world):
+    cfg, _, alpha, _, _ = world
+    run(alpha, "film", "fork", "f01")
+    before = (alpha / "production.json").read_bytes()
+    assert "removing the variant f02" in refused(cfg, "fp", ["film", "alpha", "remove", "f02"])
+    assert (alpha / "production.json").read_bytes() == before
+
+
 def test_the_desk_makes_one_and_shows_the_parent(pdesk):
     d = pdesk
     res = ok(d, {"op": "film.fork", "fid": "f01", "title": "Again"})
@@ -206,6 +313,37 @@ def test_the_stills_named_for_the_parents_shots_show_on_the_variants(pdesk):
     for fid, shot in (("f01", "s01_sh010"), ("f02", "s02_sh010")):
         sc = d.get(f"/api/projects/alpha/storyboard?film={fid}")[1]["scenes"][0]
         assert [(x["id"], x["pictures"]["still"]["name"]) for x in sc["shots"]] == [(shot, "s01_sh010_door.png")]
+
+
+def test_the_whole_line_of_parents_is_asked_for_a_shots_pictures(pdesk):
+    d = pdesk
+    ok(d, {"op": "shot.add", "scene": "s01", "id": "s01_sh010", "range": [0, 5]}, "alpha")
+    seen = d.get("/api/projects/alpha/storyboard?film=f01")[1]["scenes"][0]["shots"]
+    jid = next(x["job"] for x in seen if x["short"] == "sh010")
+    if not jid:
+        ok(d, {"op": "job.add", "scene": "s01", "id": "jx", "duration": 5, "shots": ["s01_sh010"], "target": "h3"}, "alpha")
+    touch(d.projects / f"alpha/jobs/{jid['id'] if jid else 'jx'}/refs/r_sh010_plate.png", png(8, 8))
+    for fid in ("f01", "f02", "f03"):
+        ok(d, {"op": "film.fork", "fid": fid, "title": f"After {fid}"}, "alpha")
+
+    def pictures(fid):
+        sc = d.get(f"/api/projects/alpha/storyboard?film={fid}")[1]["scenes"][0]
+        x = next(x for x in sc["shots"] if x["short"] == "sh010")["pictures"]
+        return x["still"]["name"], x["plate"]["name"]
+    was = pictures("f01")
+    assert was == ("s01_sh010_door.png", "r_sh010_plate.png")
+    assert [pictures(f) for f in ("f02", "f03", "f04")] == [was] * 3
+    ok(d, {"op": "film.remove", "fid": "f03"}, "alpha")  # one in between is gone
+    assert pictures("f04") == was
+    jobs = {j["id"]: j for j in d.get("/api/projects/alpha/takes?film=f02")[1]["jobs"]}
+    assert all(j["carries_on"] is None for j in jobs.values())
+
+
+def test_the_job_says_the_take_it_carries_on_from_is_not_there_yet(pdesk):
+    d = pdesk
+    L = d.app.load("beta")[0]
+    assert d.app.carries_on(L, {"h3": {"context_from": "nope/1"}}) == {"take": "nope/1", "there": False}
+    assert d.app.carries_on(L, {"h3": None}) is None and d.app.carries_on(L, {}) is None
 
 
 def test_nothing_moves_while_a_turn_runs(pdesk, monkeypatch):

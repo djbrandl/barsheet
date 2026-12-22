@@ -68,6 +68,7 @@ button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
 .ct-scroll { overflow-x: auto; }
 .ct-table { border-collapse: collapse; }
 .ct-table th, .ct-table td { padding: 6px 20px 6px 0; text-align: left; vertical-align: top; font-weight: 400; max-width: 34ch; overflow-wrap: anywhere; }
+.ct-lines > div { max-width: 80ch; overflow-wrap: anywhere; }
 .ct-table th { color: var(--muted); white-space: nowrap; }
 
 .sb-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }

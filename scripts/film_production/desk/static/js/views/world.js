@@ -12,7 +12,7 @@ import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
 import { sourcesBody } from "../sources.js";
-import { variantOf, variantForm } from "../forks.js";
+import { variantOf, variantForm, filmMade } from "../forks.js";
 import { sec, flagRow, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -44,16 +44,16 @@ function filmDialog(title, build, field = null) {
 
 /** New film (film.add): its title, about, target length and order. The new film's strip opens after the save. */
 export function openFilmAdd(ctx) {
-  return filmDialog("New film", (m) => fieldForm({
+  let form = null;
+  return filmDialog("New film", (m) => (form = fieldForm({
     project: ctx.project, op: "film.add", fields: FILM_FIELDS(true), values: { title: "", about: "", length: "", budget: "", order: "" }, saveLabel: "Add the film",
     onSaved: async (res) => {
       const said = arr(res && res.change && res.change.fields).map((f) => /^film (\S+)\./.exec(f.field || "")).find(Boolean);
-      m.close();
-      toast(said ? `Film ${said[1]} added.` : "Film added.", "ok");
-      await ctx.refreshAll().catch(() => {});
-      if (said) ctx.navigate(stepHref(ctx.project, said[1]));
+      const here = form.el.isConnected;
+      if (here) m.close();
+      await filmMade(ctx, said && said[1], here, said ? `Film ${said[1]} is made.` : "The film is made.");
     },
-  }).el);
+  })).el);
 }
 
 /** A film's settings (film.set) and its removal (film.remove; the ledger refuses a film that holds scenes). */
@@ -70,8 +70,13 @@ export function openFilmSettings(ctx, fid, field = null) {
       },
     });
     const remove = opAction({
-      project: ctx.project, label: "Remove this film", kind: "small danger", body: { op: "film.remove", fid },
-      confirm: () => confirmDialog({ title: "Remove this film", text: `Remove ${f.title || fid}? The ledger refuses while the film holds a scene or a version of its idea or script.`, confirmLabel: "Remove", kind: "danger" }),
+      project: ctx.project, label: f.forked_from ? "Remove this variant" : "Remove this film", kind: "small danger", body: { op: "film.remove", fid },
+      confirm: () => confirmDialog({
+        title: f.forked_from ? "Remove this variant" : "Remove this film", confirmLabel: "Remove", kind: "danger",
+        text: f.forked_from
+          ? `Remove ${f.title || fid} with its scenes, shots, jobs and the flags on them? What it holds is kept under Backup first, no file is deleted, and the film it was made from is not touched. The ledger refuses once one of its jobs was run.`
+          : `Remove ${f.title || fid}? The ledger refuses while the film holds a scene or a version of its idea or script.`,
+      }),
       onDone: async () => {
         m.close();
         toast(`Film ${fid} removed.`, "ok");

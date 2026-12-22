@@ -162,7 +162,8 @@ def pose_fails(lines, first=1):
 
 def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
     """Return {"ok", "failures": [str], "checks": [(name, ok, [str])], "words", "chars"}. conceit: {shot: the tagged
-    move} from the hand-off sheet (conceit_from_sheet / job_conceit); each one must be stated in Action."""
+    move} from the hand-off sheet (conceit_from_sheet / job_conceit); each one must be stated in Action. A text: why the
+    sheet could not be read, which fails."""
     text = text.replace("\r\n", "\n")
     lines = text.split("\n")
     counts = {"image": images, "video": videos, "audio": audios}
@@ -453,7 +454,9 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
 
     # ---- the scene's conceit: each tagged shot's move is stated in Action as visible action (director 2026-11-08)
     fails = []
-    if conceit:
+    if isinstance(conceit, str):  # job_conceit: why the sheet could not be read
+        add("each tagged shot's conceit move is stated in Action", [_at(conceit, written[-1])])
+    elif conceit:
         action = " ".join(sec["Action"][1]).lower() if "Action" in sec else ""
         for shot, spec in conceit.items():
             need = conceit_words(spec)
@@ -490,11 +493,14 @@ def conceit_words(spec):
     return out
 
 
+CONCEIT_TABLE = re.compile(r"^## Conceit \([^)]*\)\s*$(.*?)(?=^## |\Z)", re.M | re.S)
+
+
 def conceit_from_sheet(sheet_path, shots):
     """{shot: text} from the hand-off sheet's '## Conceit (<key>)' table for the job's shots: the Performance cell
     (what the prompt carries) when a line carries the tag, else the plan tag. {} when the sheet has no such table."""
     text = Path(sheet_path).read_text(encoding="utf-8-sig")
-    m = re.search(r"^## Conceit \([^)]*\)\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    m = CONCEIT_TABLE.search(text)
     if not m:
         return {}
     want = {s.strip() for s in shots}
@@ -510,8 +516,9 @@ def conceit_from_sheet(sheet_path, shots):
 
 def job_conceit(job_dir):
     """The conceit texts for a job folder: job.json `handoff` (the sheet, relative to the project folder) and jobs.json
-    (the clip's shots). {} when either is absent or the job sends no video; a runner passes the result as
-    lint(..., conceit=...)."""
+    (the clip's shots; in the job's folder, or beside a clip that is kept elsewhere, as a variant's is). {} when the job
+    names no sheet or sends no video. When it does both and the sheet or the clip's shots cannot be read, a sentence that
+    says so: lint(..., conceit=...) then fails, since what the sheet asks for was not checked."""
     import json
     job_dir = Path(job_dir)
     try:
@@ -523,15 +530,32 @@ def job_conceit(job_dir):
         videos = (job.get("inputs") or {}).get("reference_videos") or []
         if not videos:  # a job with no guide video (a draft, the direct track): no clip, so no clip's shots
             return {}
-        clip = videos[0]
-        jobs = json.loads((job_dir / "jobs.json").read_text(encoding="utf-8"))
-        shots = next((c["shots"] for c in jobs.get("clips", []) if c.get("clip") == clip), [])
-        return conceit_from_sheet(sheet_path, shots) if shots else {}
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError, KeyError, IndexError) as exc:
-        print(f"warning: job_conceit({job_dir}) failed to parse metadata ({type(exc).__name__}: {exc})", file=sys.stderr)
-        return {}
+    except (OSError, ValueError, AttributeError, TypeError, IndexError) as exc:
+        print(f"warning: job_conceit({job_dir}): {type(exc).__name__}: {exc}", file=sys.stderr)
+        return "the job's job.json cannot be read, so nothing the hand-off sheet asks for was checked"
+    not_checked = f"the hand-off sheet {Path(str(sheet)).name} was not checked: "
+    try:
+        if not CONCEIT_TABLE.search(sheet_path.read_text(encoding="utf-8-sig")):
+            return {}
+    except (OSError, ValueError) as exc:
+        print(f"warning: job_conceit({job_dir}): {type(exc).__name__}: {exc}", file=sys.stderr)
+        return not_checked + "it is not there, or it cannot be read"
+    clip, shots = job_dir / str(videos[0]), None
+    for f in dict.fromkeys((job_dir / "jobs.json", clip.parent / "jobs.json")):
+        try:
+            clips = json.loads(f.read_text(encoding="utf-8"))["clips"]
+            shots = next((c["shots"] for c in clips if Path(str(c.get("clip"))).name == clip.name), None)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
+            print(f"warning: job_conceit({job_dir}): {type(exc).__name__}: {exc}", file=sys.stderr)
+        if shots:
+            break
+    if not isinstance(shots, list) or not shots:
+        return not_checked + f"no jobs.json that can be read, in the job's folder or beside the clip, says which shots {clip.name} holds"
+    return conceit_from_sheet(sheet_path, map(str, shots))
 
 
 # --------------------------------------------------------------------------- the director's prompt laws
@@ -574,7 +598,11 @@ PLAIN_MOVE = re.compile(r"(?:push|pull|orbit|arc|crane|truck|track|tilt|roll|zoo
 AS_A_THING = re.compile(r"(?:^\W*|\b(?:an?|one|slow(?:ly)?|fast|quick(?:ly)?|smooth|gentle|steady|subtle|gradual|long|short|"
                         r"single)\s+)$", re.I)
 NEXT_MOVE = re.compile(r"(?:[,;:]|\bthen|\band|\binto)\s+$", re.I)
-REFUSED_MOVE = re.compile(r"^\W*(?:do not|don't|never|avoid)\b(?:(?!\b(?:but|instead)\b|[;:]).)*", re.I | re.S)
+# what is forbidden, to the end of its list: "Do not ...", "No independent pushes, zooms, extra turns", "Prohibited: ..."
+REFUSED_MOVE = re.compile(r"(?:(?:^\W*|[;:]\s*)(?:(?:do not|don't|never|avoid)\b|(?:prohibit(?:ed|ions?)|forbidden)\b[^:.;\n]*:?)|"
+                          r"(?:^\W*|[;:,]\s*(?:and\s+)?)no\b(?![- ]one\b))"
+                          r"(?:(?!\b(?:but|instead|then)\b|(?:,|\b(?:as|while|and))\s+(?:it|the camera)\b|[;:]).)*", re.I | re.S)
+REFUSED_LIST = re.compile(r"^\W*(?:prohibit(?:ed|ions?)|forbidden|do not|never|avoid|no)\b[^:\n]*:\W*$", re.I)  # its bullets follow
 # a part of the Camera section that says which shot it is of: a heading, "Shot 2", a time, a labelled bullet
 PART = re.compile(r"^\W*(?:shot|phase) \d|^#|\b\d{2}:\d{2}\.\d{3}\b|^(?:[-*•]|\\-) [^.:\n]{1,40}:", re.I)
 # someone else moves from here on: "... as she turns"
@@ -704,10 +732,10 @@ def _felt(p, m):
 
 def _camera_moves(s, whole):
     """The camera moves a sentence asks for. whole: every sentence here is about the camera (the Camera section)."""
-    no, c = REFUSED_MOVE.match(s), re.search(r"\bcamera\b", s, re.I)
+    no, c = [m.span() for m in REFUSED_MOVE.finditer(s)], re.search(r"\bcamera\b", s, re.I)
     out, end = [], len(s)
     for m in MOVE.finditer(s):
-        if (no and m.start() < no.end()) or DENIED.search(s[:m.start()]):
+        if any(x <= m.start() < y for x, y in no) or DENIED.search(s[:m.start()]):
             continue
         if not c and not whole:
             before = s[:m.start()]
@@ -738,10 +766,13 @@ def _law_camera(p):
         m = re.search(r"^##[ \t]+Camera[ \t]*$(.*?)(?=^##[ \t]|\Z)", p.text, re.M | re.S)
         spans += [("the Camera section", *m.span(1), True)] if m else []
     for name, a, b, whole in spans:
-        first = None
+        first, refused = None, False
         for at, s in p.sentences(a, b):
             if whole and PART.search(s):
                 first = None
+            refused = bool(REFUSED_LIST.match(s)) or (refused and bool(re.match(r"[-*•]", s)))
+            if refused:
+                continue
             jobs = _camera_moves(s, whole)
             for m in jobs:
                 said = m.group(0).lower()

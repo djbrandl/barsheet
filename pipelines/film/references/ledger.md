@@ -140,8 +140,8 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
 - A cast member, place or library entry may belong to a **real, named game, product or world**: `real` (the name) and
   `real_refs` (its source pictures, library ids), set with `--real` and `--real-refs` (`""` clears; clearing the name
   clears the pictures). On such a design a desk turn never replaces a description, height, sheet, plate, LoRA or prompt
-  that is there, nor a source picture's own description; it writes no lock of it, does not remove it, change the mark or
-  take a source picture off. It may add a source picture, and with one named fill what is empty and mark a design that
+  that is there, nor a source picture's own description; it writes and removes no lock of it, does not remove it, change the mark or
+  take a source picture off, and a scene's wardrobe for it (`fp continuity`) follows the same rule. It may add a source picture, and with one named fill what is empty and mark a design that
   has words or a picture. The director may do all of it. A job or shot that uses one with no source picture gets a
   notice. Refused to everyone: source pictures with no name, one that is not a picture in the library, and removing a
   library entry that is a design's source picture. The rules: `real_designs.py`.

@@ -104,11 +104,11 @@ with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`); a cast member's `s
 world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `fp init` writes one
 film `f01` titled as the project, target null.
 
-A scene may hold `continuity`: `{"time": "dusk", "time_why": "", "cast": {"Fury": {"wardrobe": "...", "wardrobe_why": "...", "props": "...", "props_why", "injuries", "injuries_why"}}}`, every key optional, at most 200 characters each, the names from the cast (added with no schema bump; `continuity.py`).
+A scene may hold `continuity`: `{"time": "dusk", "time_why": "", "new_day": true, "scene_props": "...", "scene_props_why": "...", "cast": {"Fury": {"wardrobe": "...", "wardrobe_why": "...", "props": "...", "props_why", "injuries", "injuries_why"}}}`, every key optional, at most 200 characters each, the names from the cast (added with no schema bump; `continuity.py`).
 
 The world (top level) and each film may hold `background`: free text, at most 12000 characters; absent reads as empty (added with no schema bump).
 
-Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). A variant holds `forked_from: {"film": "f01", "title": "..."}` (the parent, its title then), its scenes `forked_from: "s01"` (added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
+Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). A variant holds `forked_from: {"film": "f01", "title": "..."}` (the parent, its title then), its scenes `forked_from: {"film": "f02", "scenes": ["s03", "s01"]}` (the variant it was copied for; the scenes it comes from, the nearest first; added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
 
 Spoken lines, cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
 

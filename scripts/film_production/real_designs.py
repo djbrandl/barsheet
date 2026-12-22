@@ -148,8 +148,21 @@ def lock_problem(data, *owners) -> str | None:
     """A lock's words go into every prompt with its owner: a conversation turn writes none for a real design."""
     for kind, name, e in entries(data):
         if kind != "library" and name in owners and source(e):
-            return (f"{name} is a real design, from {source(e)}. A conversation writes and changes no lock of it: its "
-                    f"words would stand beside the real design in every prompt.")
+            return (f"{name} is a real design, from {source(e)}. A conversation writes and changes no lock of it, and "
+                    f"removes none: its words stand beside the real design in every prompt.")
+    return None
+
+
+def wardrobe_problem(data, name: str, was: str) -> str | None:
+    """What a scene says a real design wears goes into the prompt as its description does, so a conversation turn is held
+    to the same: it fills what is empty once a source picture is there, and replaces nothing. was: the scene's words."""
+    e = next((e for kind, who, e in entries(data) if (kind, who) == ("cast", name)), {})
+    if source(e) and was:
+        return (f"{name} is a real design, from {source(e)}. Its wardrobe in a scene is not changed from a conversation: an "
+                f"invented one would stand in for the real one.")
+    if source(e) and not pictured(data, e):
+        return (f"{name} is from {source(e)} and has no source picture yet. Its wardrobe is not taken from a conversation "
+                f"without one: name a source picture from the library, or leave it to the director.")
     return None
 
 

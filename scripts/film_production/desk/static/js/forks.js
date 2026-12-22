@@ -12,6 +12,20 @@ export function variantOf(project, film) {
   return h("span", {}, "variant of ", up.gone ? `${up.title}, which is no longer in this world` : h("a", { href: stepHref(project, up.film) }, up.title));
 }
 
+/**
+ * What a new film's answer does: open it, while the director is still where they pressed. here: whether they are (the
+ * form is still on the page). Who went elsewhere, or closed the form, stays there and gets a line with the link.
+ */
+export async function filmMade(ctx, fid, here, words) {
+  const at = location.hash;
+  if (here) toast(words, "ok");
+  await ctx.refreshAll().catch(() => {});
+  if (here && fid && location.hash === at) return ctx.navigate(stepHref(ctx.project, fid));
+  if (fid) toast(h("span", {}, `${words} `, h("a", { href: stepHref(ctx.project, fid) }, "Open it")), "ok", 15000);
+  else if (!here) toast(words, "ok");
+  return null;
+}
+
 /** The form that makes a variant of `film`. settings: the settings form above it, whose unsaved words are not lost. */
 export function variantForm(ctx, film, close, settings) {
   const form = fieldForm({
@@ -20,11 +34,10 @@ export function variantForm(ctx, film, close, settings) {
     values: { title: `${(film.title || film.id).slice(0, 180)} (variant)` },
     onSaved: async (res) => {
       const said = ((res && res.change && res.change.fields) || []).map((f) => /^film (\S+)\./.exec(f.field || "")).find(Boolean);
-      const stay = settings.dirty();
-      if (!stay) close();
-      toast(`${said ? `Film ${said[1]}` : "The variant"} added${stay ? "; your unsaved settings are still here" : ""}.`, "ok");
-      await ctx.refreshAll().catch(() => {});
-      if (said && !stay) ctx.navigate(stepHref(ctx.project, said[1]));
+      const on = form.el.isConnected;
+      const stay = on && settings.dirty();
+      if (on && !stay) close();
+      await filmMade(ctx, said && said[1], on && !stay, `${said ? `Film ${said[1]}` : "The variant"} is made${stay ? "; your unsaved settings are still here" : ""}.`);
     },
   });
   return h("div", { class: "fm-variant" },
