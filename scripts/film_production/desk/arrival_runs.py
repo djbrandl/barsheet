@@ -5,7 +5,7 @@ What was tried is kept in <world>/takes/runs/arrivals.json before anything start
 failure, not after a desk that closed. The same file keeps what was handed to Gemini's tool, when and what came of it, for the
 film's page, also once the switch is off. The queue stops, and says so on the film's page, when the tool has no sign-in, when the
 plan's quota is used up, when the tool reports credit use, when the director stops a review, when the end of one is not known, or
-after two failures in a row; one that Gemini turned away for the moment goes again by itself after a while (LATER_MIN). The director's Go on starts it again. It stands back while a Claude turn runs, while the director reads
+after two failures in a row; one that Gemini turned away for the moment goes again by itself after a while (LATER_MIN). The director's Go on starts it again. It stands back while a Claude turn runs in that world, while the director reads
 a review's files before starting it, and while the tool may spend paid credits. One desk at a time works a world's row.
 """
 from __future__ import annotations
@@ -21,6 +21,7 @@ import arrivals
 import fp
 import gemini_tool
 import review_run
+from film_production.core import files as files_
 
 log = logging.getLogger("film_desk.arrivals")
 LOOK_S = 5
@@ -46,7 +47,7 @@ class Arrivals:
     def __init__(self, manager, runs):
         self.m, self.runs = manager, runs  # the manager, and the module it is from (runs.py)
         self.quotes: dict[str, dict] = {}  # its own: a review the director prepares keeps its quote
-        self.turn = lambda: False  # whether a Claude turn runs on this desk (server.py says)
+        self.turn = lambda world: False  # whether a Claude turn runs in this world (server.py says)
         self._read: dict[str, tuple] = {}  # world -> (the ledger's stamp, {film: what arrived and waits})
         self._said: dict[str, dict] = {}  # world -> what the page is told
         self._rows: dict[str, fp.FileLock] = {}  # world -> its row, held while a review this desk started from it goes
@@ -192,7 +193,7 @@ class Arrivals:
 
     def _holds(self, pdir: Path) -> str | None:
         """What a review waits for now, or None. The same that refuses the director's own press, and their own review."""
-        if self.turn():
+        if self.turn(pdir.name):
             return "A Claude turn is going, and nothing is uploaded until it ends"
         with self.m._guard:
             q = self.m._review_quotes.get(pdir.name)
@@ -288,7 +289,7 @@ class Arrivals:
         f, k = pdir / FILE, 1
         while (to := f.with_name(f"arrivals_unread_{k}.json")).exists():
             k += 1
-        os.replace(f, to)
+        files_.move_new(f, to)
         return self._load(pdir) | {"tried": {a["id"]: {"said": UNKNOWN, "at": self.runs.utc()} for xs in films.values() for a in xs}}
 
     @staticmethod
@@ -315,6 +316,4 @@ class Arrivals:
     def _save(pdir: Path, rec: dict) -> None:
         f = pdir / FILE
         f.parent.mkdir(parents=True, exist_ok=True)
-        tmp = f.with_name(f.name + ".tmp")
-        tmp.write_text(json.dumps(rec, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(tmp, f)
+        files_.swap_in(f, files_.as_json(rec))

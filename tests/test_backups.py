@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from test_changes import last, undo, world  # noqa: F401
-from test_film_production import init, ledger, ok, proj, run, shotlist, touch, unordered  # noqa: F401
+from test_film_production import init, ledger, ok, proj, run, shotlist, touch  # noqa: F401
 
 from film_production import fp  # noqa: E402  (test_film_production puts scripts/ on the path)
 
@@ -214,13 +214,14 @@ def test_a_file_that_is_gone_or_reads_as_a_key_is_said_and_does_not_stop_a_remov
 
 
 KEYS = ("fal_token.txt", "elevenlabs_key.txt", ".env", ".env.local", "x.key", "elevenlabs.key", "server.pem",
-        "credentials.json", "client_secret.json", "apikey.txt", "api-key.txt", "api-key.json")
+        "credentials.json", "client_secret.json", "apikey.txt", "api-key.txt", "api-key.json", "secrets_prod.json", "falkey.txt")
 
 
 def test_a_key_is_what_a_turn_may_not_read_but_for_media_and_documents():
     assert all(map(fp.reads_as_key, (*KEYS, *map(str.upper, KEYS))))
     assert not any(map(fp.reads_as_key, ("token_sheet.pdf", "secret_door.png", "The Secret.md", "tokens.docx",
-                                         "secret_song.wav", "token_spin.mp4", "keys_of_the_city.txt")))
+                                         "secret_song.wav", "token_spin.mp4", "keys_of_the_city.txt",
+                                         "color_key.png", "chroma key.blend", "secret room.blend", "key.json")))
 
 
 def test_a_copy_that_cannot_be_read_is_listed_as_that(capsys, world):
@@ -330,7 +331,7 @@ def test_no_archive_while_a_run_is_going(capsys, world, monkeypatch):
 def test_one_archive_of_a_world_at_a_time_and_a_run_can_see_it(capsys, world, monkeypatch):
     assert fp.archiving(world) is False
     backups.home(world).mkdir(parents=True)
-    monkeypatch.setattr(fp, "LOCK_WAIT_S", 0.1)
+    monkeypatch.setattr(fp.base, "LOCK_WAIT_S", 0.1)
     with fp.archive_lock(world):
         assert fp.archiving(world) is True
         code, _, err = run(capsys, "archive", world)
@@ -424,11 +425,16 @@ def test_an_opened_world_starts_new_sessions_and_leaves_a_sent_request_to_the_wo
     touch(world / "jobs/j1/take_1.json", sent("req-unfetched"))
     touch(world / "jobs/j1/take_2.json", sent("req-arrived"))
     touch(world / "jobs/j1/take_2.mp4", "video")
+    asked = {"at": "2026-12-20T10:00:00Z", "what": "5 s", "usd": 1}
+    touch(world / "jobs/j1/take_3.json", json.dumps({"asked": {"id": "no-answer", **asked}}))
+    touch(world / "jobs/j1/take_4.json", json.dumps({"asked": {"id": "not-made", **asked, "cleared": "2026-12-20T11:00:00Z"}}))
+    touch(world / "jobs/j1/fal_uploads.json", '{"sha": {"url": "https://elsewhere.test/x.png", "copied": true}}')
     _, z = archive(capsys, world)
     ok(capsys, "open-archive", tmp_path / "copy", z)
+    assert not (tmp_path / "copy/jobs/j1/fal_uploads.json").exists()  # an address from there is not sent from here
     text = (tmp_path / "copy/discussions/project.jsonl").read_text(encoding="utf-8").splitlines()
     assert text[1] == line and json.loads(text[2])["type"] == "opened"
-    assert fp.requests_elsewhere(tmp_path / "copy") == {"req-unfetched": "proj"}
+    assert fp.requests_elsewhere(tmp_path / "copy") == {"req-unfetched": "proj", "no-answer": "proj"}
     assert fp.requests_elsewhere(world) == {} and "opened" not in (world / "discussions/project.jsonl").read_text()
     shutil.rmtree(world)
     ok(capsys, "open-archive", world, z)  # the lost world again, under its own name: the request is its own
@@ -436,7 +442,7 @@ def test_an_opened_world_starts_new_sessions_and_leaves_a_sent_request_to_the_wo
     ok(capsys, "archive", tmp_path / "copy")
     z2 = next((backups.home(tmp_path / "copy") / "archives").glob("*.zip"))
     ok(capsys, "open-archive", tmp_path / "third", z2)  # a copy of the copy still says who sent it
-    assert fp.requests_elsewhere(tmp_path / "third") == {"req-unfetched": "proj"}
+    assert fp.requests_elsewhere(tmp_path / "third") == {"req-unfetched": "proj", "no-answer": "proj"}
 
 
 def test_an_archive_is_read_once_for_as_long_as_it_is_the_same(capsys, world, monkeypatch):

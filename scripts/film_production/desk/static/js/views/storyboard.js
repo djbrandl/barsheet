@@ -5,8 +5,8 @@
 import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, mediaThumb, openFile, spinner, discussButton } from "../ui.js";
 import { activityButton } from "../activity.js";
-import { ruleVersion } from "../verdicts.js";
-import { ruleItem, ruleKey, ruleThere, pageDialog } from "../keys.js";
+import { versionMenu } from "../verdicts.js";
+import { pageDialog } from "../keys.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
@@ -40,7 +40,6 @@ const takesHref = (project, job, n) => (n !== undefined && n !== null
   : stepHref(project, filmOf(), "shots", job));
 const shortOf = (id) => String(id).replace(/^[^_]*_/, "");
 const num = (x) => String(Number(Number(x).toFixed(2)));
-const isPending = (v) => !!v && (v.pending === true || v.verdict === "pending");
 
 function keyed(el, key) {
   el.dataset.key = key;
@@ -177,27 +176,6 @@ function render(L, scene, missingShot) {
   }
 }
 
-// ----------------------------------------------------------------------------- verdicts
-/** target: {scope, kind, v, what}. Reject asks for a note, Approve takes an optional one. */
-async function decide(L, target, verdict) {
-  if (live !== L || L.busy) return;
-  L.busy = true;
-  try {
-    if (!(await ruleVersion(L.project, target, verdict, target.what)) || live !== L) return;
-    await afterWrite(L); // success or refusal, show what the ledger now holds
-    if (!document.activeElement || document.activeElement === document.body) refocus(L, ...(target.keys || []));
-  } finally {
-    L.busy = false;
-  }
-}
-
-function verdictButtons(L, target, keyBase) {
-  return [
-    keyed(ruleKey(button("Approve", { kind: "approve", small: true, onClick: () => decide(L, target, "approve") }), "approve"), `approve:${keyBase}`),
-    keyed(ruleKey(button("Reject", { kind: "reject", small: true, onClick: () => decide(L, target, "reject") }), "reject"), `reject:${keyBase}`),
-  ];
-}
-
 // ----------------------------------------------------------------------------- the page
 function page(L, scene, missingShot) {
   if (!scene) {
@@ -263,7 +241,7 @@ function rungTile(L, scene, key, label) {
   const activity = keyed(activityButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`), `activity:rung:${key}`);
   const writable = key === "beats" || key === "plan";
   const write = writable
-    ? keyed(button(v ? "Write a new version" : `Write the ${label.toLowerCase()}`, { small: true, onClick: () => openTextForm(L.ctx, scene.id, key, { textUrl: v && v.file ? v.file.text_url : null, version: v ? `${label.toLowerCase()} ${v.v}` : null }) }), `write:${key}`)
+    ? keyed(button(v ? "Write a new version" : `Write the ${label.toLowerCase()}`, { small: true, onClick: () => openTextForm(L.ctx, scene.id, key, { start: (scene.starts || {})[key], textUrl: v && v.file ? v.file.text_url : null, version: v ? `${label.toLowerCase()} ${v.v}` : null }) }), `write:${key}`)
     : null;
   if (!v) {
     return h("div", { class: "sb-rung none" },
@@ -275,30 +253,25 @@ function rungTile(L, scene, key, label) {
           : null,
         write, activity, discuss));
   }
-  const pending = isPending(v);
-  const state = pending ? "pending" : v.verdict || "none";
-  const text = pending ? "waiting on you" : v.verdict || "no verdict";
   const file = v.file || null;
   const inner = [
     h("span", { class: "sb-rung-name" }, label),
-    h("span", { class: "row wrap sb-rung-line" }, h("span", { class: "mono small" }, v.v || ""), pill(state, text)),
     v.date ? h("span", { class: "small muted" }, fmt.date(v.date)) : null,
     v.note ? h("span", { class: "small faint sb-clamp2" }, v.note) : null,
     file && !file.exists ? h("span", { class: "small faint" }, "file not on disk") : null,
   ];
-  const tile = h("div", { class: `sb-rung ${state}` },
+  return h("div", { class: "sb-rung" },
     file && file.exists
       ? keyed(h("button", { class: "sb-rung-main", type: "button", title: `Open ${label.toLowerCase()} ${v.v || ""}`.trim(), on: { click: () => openFile(file, L.project) } }, inner), `rung:${key}`)
       : h("div", { class: "sb-rung-main" }, inner),
     h("div", { class: "row wrap sb-rung-actions" },
-      pending ? verdictButtons(L, { scope: scene.id, kind: key, v: v.v, what: `${label.toLowerCase()} ${v.v}`, keys: [`rung:${key}`] }, `${scene.id}:${key}`) : null,
+      keyed(versionMenu(L.project, { scope: scene.id, kind: key, what: `the ${label.toLowerCase()} of ${scene.id}` }, v, () => afterWrite(L)), `versions:${key}`),
       write,
       activity,
       discuss,
       file && file.exists && ["stills", "previs", "blockout"].includes(key)
         ? reviewButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`).map((b) => keyed(b, `review:rung:${key}`))
         : null));
-  return pending ? ruleItem(tile, `${scene.id}:${key}:${v.v}`, `${label} ${v.v}`) : tile;
 }
 
 // ----------------------------------------------------------------------------- structure grouping
@@ -396,7 +369,7 @@ function paintPicture(L, host, shot, focusKey) {
 function jobChip(L, shot) {
   const job = shot.job;
   if (!job) return h("span", { class: "small faint" }, "no job yet");
-  return h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: job.on_ladder === false ? `${job.id}: off the ladder` : `${job.id}: open in Shots` },
+  return h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: job.on_ladder === false ? `${job.id}: another job carries this shot` : `${job.id}: open in Shots` },
     h("span", { class: "mono" }, job.id),
     job.takes.length
       ? h("span", { class: "sb-dots" }, job.takes.map((t) => h("span", { class: `dot ${t.verdict === "approved" || t.verdict === "rejected" || t.verdict === "pending" ? t.verdict : ""}`.trim(), title: `take ${t.n}: ${t.verdict || "no verdict"}` })))
@@ -405,7 +378,6 @@ function jobChip(L, shot) {
 
 function shotCard(L, scene, shot, withJob) {
   const href = storyHref(L.project, scene.id, shot.id);
-  const waiting = isPending(shot.pictures.board);
   const pic = h("div", { class: "sb-pic" });
   paintPicture(L, pic, shot);
   const meta = [shot.size, lensText(shot.lens), shot.height].filter(Boolean).join(" · ");
@@ -414,14 +386,13 @@ function shotCard(L, scene, shot, withJob) {
   const beats = beatsText(scene, shot);
   const notes = shot.notes.length;
   const link = keyed(h("a", { class: "sb-short mono", href, title: shot.id }, shot.short), `shot:${shot.id}`);
-  const card = h("div", {
-    class: `card sb-card${waiting ? " sb-wait" : ""}`,
+  return h("div", {
+    class: "card sb-card",
     on: { click: (e) => { if (!e.target.closest("a, button, .thumb, summary")) L.ctx.navigate(href); } },
   },
     pic,
     h("div", { class: "row wrap sb-card-top" },
-      waiting ? ruleThere(link) : link,
-      waiting ? pill("pending", "board waiting") : null,
+      link,
       h("span", { class: "spacer" }),
       notes ? h("span", { class: "small muted" }, `${notes} ${notes === 1 ? "note" : "notes"}`) : null,
       keyed(discussButton(L.ctx, `shot:${shot.id}`, `shot ${shot.short} of ${scene.id}`), `discuss:shot:${shot.id}`)),
@@ -430,13 +401,13 @@ function shotCard(L, scene, shot, withJob) {
     shot.move ? h("div", { class: "small muted" }, shot.move) : null,
     beats ? h("div", { class: "small faint sb-clamp3", title: beats }, beats) : null,
     withJob ? h("div", { class: "sb-card-foot" }, jobChip(L, shot)) : null);
-  return waiting ? ruleItem(card, `card:${shot.id}`, `The board of ${shot.short}`) : card;
 }
 
 function boardsBody(L, scene) {
   if (!scene.shots.length) return emptyState("No shots in the plan yet.");
-  return h("div", { class: "sb-groups" }, placeIn(scene, scene.shots, firstBeat).map((g) =>
-    h("div", { class: "sb-group" },
+  // a part is as wide as its shots, so short parts stand side by side
+  return h("div", { class: "sb-groups sb-boards" }, placeIn(scene, scene.shots, firstBeat).map((g) =>
+    h("div", { class: "sb-group", attrs: { style: `--n: ${g.items.length}` } },
       groupHead(g),
       h("div", { class: "grid sb-cards" }, g.items.map((s) => shotCard(L, scene, s, true))))));
 }
@@ -557,7 +528,7 @@ function openDetail(L, scene, shot) {
 }
 
 function buildComposer(L, d) {
-  const area = h("textarea", { class: "textarea", rows: 3, attrs: { "aria-label": "Add a note" } });
+  const area = h("textarea", { class: "textarea", rows: 3, dataset: { kept: "" }, attrs: { "aria-label": "Add a note" } }); // an unsent note is kept
   d.area = area;
   area.value = NOTE_DRAFTS.get(draftKey(L, d.shotId)) || "";
   const send = button("Add note", { kind: "primary", small: true, onClick: () => submit() });
@@ -667,8 +638,8 @@ function jobBlock(L, shot) {
   return block("Job",
     h("div", { class: "row wrap" },
       h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: `${job.id}: open in Shots` }, h("span", { class: "mono" }, job.id)),
-      job.on_ladder === false ? pill("history", "off the ladder") : null,
-      job.prompt ? h("span", { class: "small nowrap" }, `prompt ${job.prompt.v || ""} `, pill(job.prompt.verdict || "none", job.prompt.verdict || "no verdict")) : h("span", { class: "small faint" }, "no prompt yet")),
+      job.on_ladder === false ? pill("history", "another job carries it") : null,
+      job.prompt ? h("span", { class: "small nowrap" }, `prompt ${[job.prompt.v, job.prompt.mark].filter(Boolean).join(", ")}`) : h("span", { class: "small faint" }, "no prompt yet")),
     job.takes.length
       ? h("div", { class: "row wrap sb-takes" }, job.takes.map((t) =>
           h("a", { class: "sb-take small", href: takesHref(L.project, job.id, t.n), title: `take ${t.n}: ${t.verdict || "no verdict"}` },
@@ -680,17 +651,12 @@ function boardBlock(L, d, shot) {
   const b = shot.pictures.board;
   const attach = keyed(button("Attach a board picture", { small: true, onClick: () => attachDialog(L, d) }), "attach");
   if (!b) return block("Board", h("p", { class: "small faint" }, "No board picture attached yet."), h("div", { class: "row" }, attach));
-  const pending = isPending(b);
-  const box = block("Board",
+  return block("Board",
     h("div", { class: "row wrap" },
-      h("span", { class: "mono small" }, b.v || ""),
-      pill(pending ? "pending" : b.verdict || "none", pending ? "waiting on you" : b.verdict || "no verdict"),
+      keyed(versionMenu(L.project, { scope: shot.id, kind: "board", what: `the board of ${shot.short}` }, b, () => afterWrite(L)), "board-versions"),
       b.date ? h("span", { class: "small muted" }, fmt.date(b.date)) : null),
     b.note ? h("p", { class: "small muted" }, b.note) : null,
-    h("div", { class: "row wrap" },
-      pending ? verdictButtons(L, { scope: shot.id, kind: "board", v: b.v, what: `the board ${b.v} of ${shot.short}`, keys: ["attach"] }, `board:${shot.id}`) : null,
-      attach));
-  return pending ? ruleItem(box, `board:${shot.id}:${b.v}`, `Board ${b.v} of ${shot.short}`) : box;
+    h("div", { class: "row wrap" }, attach));
 }
 
 function notesList(shot) {

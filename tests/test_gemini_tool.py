@@ -12,8 +12,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
-import agy_rules  # noqa: E402
-from film_production import gemini_tool as G  # noqa: E402
+from film_production import agy_rules, gemini_tool as G  # noqa: E402
 
 OWN, SHARED, APP = "antigravity-cli/settings.json", "config/config.json", "antigravity/settings.json"
 PROJECT = "config/projects/default-cli-project.json"
@@ -144,6 +143,35 @@ INSTALLED = sorted((Path(os.environ.get("LOCALAPPDATA") or "-") / "agy/bin").glo
 def test_every_action_the_installed_tool_knows_is_denied_or_said_to_take_no_rule(program):
     """Read from the program's bytes: it is never started. A build this cannot read fails here, with what it could not read."""
     assert agy_rules.known_actions(program) == {*G.ACTIONS, *G.NO_RULE}
+
+
+@pytest.mark.skipif(not INSTALLED, reason="the tool is not on this PC")
+def test_the_installed_tool_is_one_the_desk_was_checked_with():
+    """It replaces itself. A new one fails here: compare its actions (the test above), then add it to CHECKED."""
+    assert G.new_build(INSTALLED[0]) is None and G.build(INSTALLED[0])[0] in G.CHECKED
+
+
+def test_an_action_a_later_version_brings_is_denied_unread_and_health_says_so(tmp_path, monkeypatch):
+    exe = tmp_path / "agy.exe"
+    exe.write_bytes(b"one")
+    knows = {"now": {*G.ACTIONS, *G.NO_RULE}}
+    monkeypatch.setattr(G.agy_rules, "known_actions", lambda p: knows["now"])
+    assert G.denied(("read_file",), exe) == G.denied(("read_file",)) and "knows no action that is not refused" in G.new_build(exe)
+    exe.write_bytes(b"another")
+    knows["now"] = {*G.ACTIONS, "launch_rocket", "custom"}
+    deny = G.denied(("read_file",), exe)["deny"]
+    assert "launch_rocket(*)" in deny and "custom(*)" not in deny and "read_file(*)" not in deny
+    assert "what is new in it is refused too (launch_rocket)" in G.new_build(exe)
+    exe.write_bytes(b"one that cannot be read")
+
+    def unreadable(p):
+        raise G.agy_rules.Unreadable("x")
+    monkeypatch.setattr(G.agy_rules, "known_actions", unreadable)
+    assert G.denied(("read_file",), exe) == G.denied(("read_file",)) and "could not be read" in G.new_build(exe)
+    monkeypatch.setitem(G.CHECKED, G.build(exe)[0], "9.9")
+    assert G.new_build(exe) is None
+    for none in (None, "", tmp_path / "gone.exe", tmp_path / "stand_in.py"):
+        assert G.build(none) is None and G.new_build(none) is None
 
 
 def imm(at: int, letters: bytes) -> bytes:  # cmp [rsi + at], letters

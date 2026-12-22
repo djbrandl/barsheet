@@ -2,21 +2,33 @@
 that reach it, whether paid AI credits are on, and whether it says it used some.
 
 A review (review_run.py) and a Gemini turn of a conversation (desk/gemini_turn.py) both start the tool; what neither may
-loosen is here. Nothing here starts it. Only its settings files are read, never a login or a key file.
+loosen is here. Nothing here starts it. Only its settings files and its program are read, never a login or a key file.
 """
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
+import os
 import re
+import shutil
+import sys
 from pathlib import Path
+
+if (_scripts := str(Path(__file__).resolve().parents[1])) not in sys.path:
+    sys.path.insert(0, _scripts)
+from film_production import agy_rules  # noqa: E402
 
 # every action the tool takes a rule for; a deny rule holds in every permission mode. escalate_admin is asked by a command that
 # wants administrator rights, so the deny on command stops it before that
 ACTIONS = ("read_file", "write_file", "command", "escalate_admin", "read_url", "execute_url", "download_url", "mcp")
-# the other names its rule parser knows (tests/agy_rules.py reads them from the program), for which a rule would hold nothing back:
+# the other names its rule parser knows (agy_rules.py reads them from the program), for which a rule would hold nothing back:
 # unsandboxed rules are ignored ("no longer a valid rule, use command() instead"), so the deny on command and the pinned sandbox
 # hold; custom is a plugin's own action and takes no rule without that plugin's id, and with nobody to ask it is refused by itself
 NO_RULE = ("unsandboxed", "custom")
+# the programs these lists were compared with (tests/test_gemini_tool.py), by the sha1 of agy.exe. The tool replaces itself without
+# asking; another one is held to the same and is named on the Health page
+CHECKED = {"09ca60282b3425955ff01d05eb949e01748e6ac5": "1.6.2"}
 # Held for every session (`--settings`, never saved). `modelProvider` "gemini" would bill an API key in place of the plan's
 # login; a shared server would run on its own settings.
 PINNED = {"useG1Credits": False, "modelProvider": "", "sharedServer": "off", "agentMode": "", "allowNonWorkspaceAccess": False,
@@ -151,11 +163,48 @@ def settings(**more) -> dict:
     return {**PINNED, **more}
 
 
-def denied(but: tuple = ()) -> dict:
-    """The permissions that deny every action except those named; nothing is allowed ahead of time."""
+@functools.lru_cache(maxsize=8)
+def _build(program: str, size: int, changed: int) -> tuple[str, frozenset | None]:
+    with open(program, "rb") as fh:
+        sha1 = hashlib.file_digest(fh, "sha1").hexdigest()
+    try:
+        return sha1, frozenset(agy_rules.known_actions(Path(program)))
+    except agy_rules.Unreadable:
+        return sha1, None
+
+
+def build(program) -> tuple[str, frozenset | None] | None:
+    """(the program's sha1, the actions its rules can name or None when they could not be read); None for a program that is
+    not there and for a tests' stand-in."""
+    if not program or str(program).lower().endswith(".py"):
+        return None
+    try:
+        program = shutil.which(program) or program  # its name alone, on the PATH
+        at = os.stat(program)
+        return _build(str(program), at.st_size, at.st_mtime_ns)
+    except (OSError, ValueError):
+        return None
+
+
+def new_build(program) -> str | None:
+    """What Health says of a program that is not one of CHECKED."""
+    got = build(program)
+    if got is None or got[0] in CHECKED:
+        return None
+    more = sorted((got[1] or set()) - {*ACTIONS, *NO_RULE})
+    return ("Gemini's tool has updated itself to a version this desk was not checked with. It is still held to reading the files it is given: "
+            + ("which actions this version knows could not be read, so only the known ones are refused by name, and any other is "
+               "refused for want of someone to ask." if got[1] is None else
+               f"what is new in it is refused too ({', '.join(more)})." if more else "it knows no action that is not refused."))
+
+
+def denied(but: tuple = (), program=None) -> dict:
+    """The permissions that deny every action except those named; nothing is allowed ahead of time. program: the one that is
+    started, whose own list is read, so that an action a later version brings is denied by name before anyone here knew of it."""
     if set(but) - set(ACTIONS):
         raise ValueError("no such action")
-    return {"allow": [], "ask": [], "deny": [f"{a}(*)" for a in ACTIONS if a not in but]}
+    more = sorted(((build(program) or ("", None))[1] or set()) - {*ACTIONS, *NO_RULE})
+    return {"allow": [], "ask": [], "deny": [f"{a}(*)" for a in (*ACTIONS, *more) if a not in but]}
 
 
 def arguments(session: dict) -> list[str]:

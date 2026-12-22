@@ -15,7 +15,7 @@ An AI video production platform for one director. An agent fills in a world's da
 
 ## The flow
 
-Seven steps per film: idea, script, storyboard, assets, shots, pick, cut (`pipelines/film/overview.md`). The order is the recommended path, never a wall: a draft runs on whatever exists; a final is held to its gates. Cost against caps, what went out of date, and learnings run across every step.
+Seven steps per film: idea, script, storyboard, assets, shots, pick, cut (`pipelines/film/overview.md`). The order is the recommended path, never a wall. The newest version of each text and picture is the one in use, and nothing waits for an approval: draft and final only say what a take is meant for, and what is missing or changed is listed beside the button that starts it. Cost against caps, what went out of date, and learnings run across every step.
 
 ## Who owns what
 
@@ -23,11 +23,11 @@ One owner per layer. Where two overlap, the owner decides; never average two rul
 
 | Layer | Owner | Needs | Produces |
 |---|---|---|---|
-| State, order, gates, cost | skill **film-production** (the ledger) | a project | status, the next step, registered versions |
+| State, order, cost | skill **film-production** (the ledger) | a project | status, the next step, registered versions |
 | Story, beats, shot plan | skill **cinematic-director** | an idea or script | beats list, Director's Plan |
 | Cast, creatures, props, look plates, voice lock | skill **cast-design**; `pipelines/film/references/craft/CONTEXT.md` | a brief, a base | reference images, sheets, locks |
-| Camera, blocking, timing | skills **blender-previs**, **director-stage**, **blender-blockout** | an approved plan | pre-vis, guide clip, hand-off sheet |
-| Prompt for a paid take | skill **seedance-prompt-writing** | hand-off sheet, approved references | prompt, job inputs, price |
+| Camera, blocking, timing | skills **blender-previs**, **director-stage**, **blender-blockout** | the plan in use | pre-vis, guide clip, hand-off sheet |
+| Prompt for a paid take | skill **seedance-prompt-writing** | hand-off sheet, references | prompt, job inputs, price |
 | Prompt and package for a local take | `pipelines/film/07-h3-local/CONTEXT.md` | the same | an H3 package |
 | Takes: plan, price, log, review | skill **take-review** | a job, a cap | a logged take, facts for the director |
 

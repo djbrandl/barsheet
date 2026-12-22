@@ -57,9 +57,7 @@ export function packagePanel(ctx, jid) {
       d.package_error ? h("div", { class: "hint red" }, d.package_error) : null,
       facts([
         ["Target", job.target || "not set"],
-        // the model treats a job with no stored grade as final (it was made before drafts existed)
-        ["Grade", h("span", {}, gradePill(job.grade),
-          job.waiver ? h("span", { class: "small muted" }, ` made final as it stands, ${fmt.date(job.waiver.date)}`) : null)],
+        ["Meant as", gradePill(job.grade)], // a job with no stored grade was made before drafts existed: final
         ["Length", pkg && pkg.duration_s !== undefined && pkg.duration_s !== null ? `${pkg.duration_s} s` : job.duration_s ? `${job.duration_s} s` : "not set"],
         ["H3", job.h3 ? [job.h3.mode, job.h3.width && job.h3.height ? `${job.h3.width}x${job.h3.height}` : "", job.h3.final ? "final" : "", job.h3.continuity ? `continuity ${job.h3.continuity}` : ""].filter(Boolean).join(" · ") : null],
         ["Written package", writtenText],
@@ -74,7 +72,7 @@ export function packagePanel(ctx, jid) {
               r.about ? h("div", { class: "small muted" }, r.about) : null)))
         : h("p", { class: "small faint" }, "This job sends no library entries."),
       h("div", { class: "fm-sub" }, `Problems (${problems.length})`),
-      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, "The compile found none."),
+      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, "Nothing stands in its way."),
       arr(d.real_notices).map((x) => h("p", { class: "small amber" }, `Notice: ${x}`)),
       promptCheck(d.prompt_check, checkOpen));
   }

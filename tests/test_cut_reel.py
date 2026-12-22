@@ -56,23 +56,50 @@ def cut(env):
 def test_the_scenes_follow_one_another_and_an_empty_span_is_named(env):
     c = lay(*film_of(env.p))
     assert c["length_s"] == 13 and c["scene_s"] == {"s01": 8, "s02": 5}
-    assert [(t["job"], t["n"], t["at_s"], t["end_s"]) for t in c["takes"]] == [("j_a", 1, 0, 8), ("j_b", 1, 9, 11)]
+    assert [(t["job"], t["n"], t["at_s"], t["end_s"]) for t in c["laid"]] == [("j_a", 1, 0, 8), ("j_b", 1, 9, 11)]
     assert c["gaps"] == [[8, 9, "s02", "no approved take"], [11, 13, "s02", "no approved take"]] and c["left_out"] == []
     assert [(x["id"], x["at_s"], x["end_s"], x["words"]) for x in c["sounds"]] == [("a01", 1, 8, "Ana: Who is there?")]
     assert [(s["id"], s["plan"], len(s["takes"]), s["covered_s"]) for s in c["shots"]] == [
         ("s01_01", [0, 4], 1, 4), ("s01_02", [4, 8], 1, 4), ("s02_01", [9, 11], 1, 2), ("s02_02", [11, 13], 0, 0)]
 
 
-def test_a_short_take_ends_where_it_ends_and_an_overlap_goes_to_the_earlier_job(env):
+def test_a_short_take_ends_where_it_ends_and_a_shot_is_its_newest_jobs(env):
     def two(d):
         touch(env.p / "jobs/j_c/take_1.mp4")
         jobs = d["scenes"][0]["jobs"]
         jobs.append({**jobs[0], "id": "j_c", "shots": ["s01_02"], "refs": [], "takes": [{**jobs[0]["takes"][0], "path": "jobs/j_c/take_1.mp4"}]})
     L, film = film_of(env.p, two)
     c = lay(L, film, lambda f: {"duration": 5.0, "sound": False})
-    assert [(t["job"], t["at_s"], t["end_s"], t["src_s"]) for t in c["takes"][:2]] == [("j_a", 0, 5, 0), ("j_c", 5, 8, 1)]
+    assert [(t["job"], t["at_s"], t["end_s"], t["src_s"]) for t in c["laid"][:2]] == [("j_a", 0, 4, 0), ("j_c", 4, 8, 0)]
+    c = lay(L, film, lambda f: {"duration": 3.0, "sound": False})
+    assert [(t["job"], t["at_s"], t["end_s"]) for t in c["laid"]] == [("j_a", 0, 3), ("j_c", 4, 7), ("j_b", 9, 11)] and c["left_out"] == []
+    for t in L.data["scenes"][0]["jobs"][0:1]:
+        t["shots"] = ["s01_02"]
     c = lay(L, film)
-    assert [t["job"] for t in c["takes"]] == ["j_a", "j_b"] and c["left_out"] == ["s01: take 1 of j_c has nothing to show in its span"]
+    assert [t["job"] for t in c["laid"]] == ["j_c", "j_b"] and c["left_out"] == ["s01: take 1 of j_a: a newer job carries its shots"]
+
+
+def test_the_review_shows_what_the_desks_edit_list_lays(env, tmp_path):
+    """One answer to which take is where, on a cut whose shots were taken again, in another order than the file holds them."""
+    def again(d):
+        touch(env.p / "jobs/j_c/take_1.mp4")
+        sc = d["scenes"][0]
+        one = sc["jobs"][0]
+        sc["shots"].append({**sc["shots"][1], "id": "s01_03", "range_s": [8, 12]})
+        one["shots"] = ["s01_01", "s01_02", "s01_03"]
+        one["takes"][0]["filmed"] = [{"id": s, "length_s": 4} for s in ("s01_01", "s01_03", "s01_02")]
+        sc["jobs"].append({**one, "id": "j_c", "shots": ["s01_01"], "refs": [], "takes": [
+            {"n": 1, "path": "jobs/j_c/take_1.mp4", "verdict": "approved", "sha1": "1", "bytes": 200}]})
+    L, film = film_of(env.p, again)
+    c = lay(L, film, lambda f: {"duration": 12.0, "sound": True})
+    mine = [(t["job"], t["at_s"], t["end_s"], t["src_s"]) for t in c["laid"] if t["scene"] == "s01"]
+    assert mine == [("j_c", 0, 4, 0), ("j_a", 4, 8, 8), ("j_a", 8, 12, 4)]
+    a = server.App(env.p.parent, 0, claude_cmd=[])
+    try:
+        rows = a.timeline(env.p.name, "s01", film["id"])["cut"]
+    finally:
+        a.shutdown()
+    assert [(x["job"], x["start_s"], x["end_s"], x["in_s"]) for x in rows] == mine
 
 
 def test_what_is_no_part_of_the_cut_stays_out(env):
@@ -85,9 +112,10 @@ def test_what_is_no_part_of_the_cut_stays_out(env):
         d["scenes"][1]["shots"] = []
         d["scenes"][1]["jobs"] = []
     c = lay(*film_of(env.p, odd))
-    assert [(t["n"], t["end_s"]) for t in c["takes"]] == [(1, 4)] and c["length_s"] == 4
+    assert c["laid"] == [] and c["length_s"] == 4  # the take in use is the newest approved one: no older one stands in for it
     assert c["shots"][1]["plan"] is None and [(x["id"], x["src_s"], x["at_s"]) for x in c["sounds"]] == [("a01", 0, 1), ("a05", 2, 0)]
-    assert c["left_out"] == ["s01: sound a02 is muted", "s01: sound a03 has no file on this PC",
+    assert c["left_out"] == ["s01: take 1 of j_a: take 2 of the same job is newer and approved", "s01: take 2 of j_a has no file on this PC",
+                             "s01: sound a02 is muted", "s01: sound a03 has no file on this PC",
                              "s01: sound a04 plays outside its scene", "s02: no shot of it has a time yet"]
 
 
@@ -98,13 +126,13 @@ def test_each_black_stretch_says_why(env, capsys):
     gone = "the file of take 1 of j_b, which is approved, is not on this PC"
     short = "take 1 of j_a is shorter than its shots and has ended"
     c = lay(L, film, lambda f: {"duration": 5.0, "sound": False})
-    assert [(a, b, why) for a, b, _, why in c["gaps"]] == [(5, 8, short), (8, 13, gone)]
+    assert [(a, b, why) for a, b, _, why in c["gaps"]] == [(5, 8, short), (8, 9, "no approved take"), (9, 11, gone), (11, 13, "no approved take")]
     c = lay(L, film, lambda f: None)  # a file that is there and is no video: never a join that fails and names nothing
-    assert c["takes"] == [] and "s01: take 1 of j_a cannot be read as a video" in c["left_out"]
+    assert c["laid"] == [] and "s01: take 1 of j_a cannot be read as a video" in c["left_out"]
     assert c["gaps"][0][3] == "take 1 of j_a, which is approved, cannot be read as a video"
     out = run(env, "film:f01", capsys=capsys)[1]
-    assert f"- 00:08.0-00:13.0: {gone}\n" in out and f"is black: {gone}\n" in out
-    assert "no approved take" not in out and "Black at the times listed above comes from the joining" in out
+    assert f"- 00:09.0-00:11.0: {gone}\n" in out and f"is black: {gone}\n" in out
+    assert "Black at the times listed above comes from the joining" in out
 
 
 def test_hand_edited_values_do_not_end_it(env):
@@ -309,7 +337,7 @@ def test_ffmpeg_joins_125_takes_in_parts_as_it_joins_a_few(tmp_path):
         files.append(f)
     step = 5 / 24  # five frames each: a part that is a frame off shows in every take after it
     takes = [{"job": f"j{i}", "file": files[i % 2], "src_s": 0.0, "at_s": i * step, "end_s": (i + 1) * step, "sound": i % 2 == 0} for i in range(125)]
-    c = {"fps": 24.0, "length_s": 125 * step, "gaps": [], "takes": takes, "sounds": []}
+    c = {"fps": 24.0, "length_s": 125 * step, "gaps": [], "laid": takes, "sounds": []}
     out = tmp_path / "cut.mp4"
     runs = join(c, out)
     assert len(runs) > 5 and out.stat().st_size <= cut_reel.at_most(c["length_s"], 20_000_000)
@@ -334,7 +362,7 @@ def test_ffmpeg_joins_it_to_the_frame_with_its_sound(tmp_path):
     blue = make("b.mp4", "-f", "lavfi", "-i", "color=blue:s=200x400:r=24:d=1", "-pix_fmt", "yuv420p")
     wav = make("s.wav", "-f", "lavfi", "-i", "sine=880:d=1")
     c = {"fps": 24.0, "length_s": 5.0, "gaps": [[2.0, 3.0, "s01"], [4.0, 5.0, "s01"]],
-         "takes": [{"file": red, "src_s": 0.0, "at_s": 0.0, "end_s": 2.0, "sound": True},
+         "laid": [{"file": red, "src_s": 0.0, "at_s": 0.0, "end_s": 2.0, "sound": True},
                    {"file": blue, "src_s": 0.0, "at_s": 3.0, "end_s": 4.0, "sound": False}],
          "sounds": [{"file": wav, "src_s": 0.0, "at_s": 3.5, "end_s": 4.5, "gain_db": -6}]}
     out = tmp_path / "cut.mp4"

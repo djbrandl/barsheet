@@ -495,7 +495,9 @@ def test_the_tool_gets_no_credits_no_api_key_and_no_paid_login(env, capsys, monk
     assert run(env, "take:j_a/1", "--go", capsys=capsys)[0] == 0
     [call] = env.calls()
     given = json.loads(call["args"][call["args"].index("--settings") + 1])
-    assert given == {**gemini_tool.PINNED, "permissions": gemini_tool.denied(but=("read_file",))} and given["useG1Credits"] is False
+    # whatever the owner's own mode is ("always-proceed"), an action no rule names has to be asked for, and nobody is there
+    assert given == {**gemini_tool.PINNED, "toolPermission": "request-review", "permissions": gemini_tool.denied(but=("read_file",))}
+    assert given["useG1Credits"] is False
     assert {"--no-server", "--disable-slash-commands"} <= set(call["args"]) and not [x for x in call["args"] if "dangerously" in x]
     got = {k.upper() for k in call["env"]}
     assert not got & set(names) and "PATH" in got

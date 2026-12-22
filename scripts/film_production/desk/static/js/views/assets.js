@@ -4,7 +4,8 @@
 // with a form control; tested asks for the evidence, locking and unlocking are the director's own acts.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog, versionSelect, moreMenu } from "../ui.js";
+import { h, add, clear, fmt, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog, versionSelect, moreMenu } from "../ui.js";
+import { relabel, titled } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, ROUTE_WORDS, LOCK_WORDS } from "../forms.js";
 import { runOp } from "../form.js";
@@ -307,29 +308,12 @@ function needView(n, shot) {
     arr(n.notices).length ? h("div", { class: "small amber" }, arr(n.notices).join(" ")) : null);
 }
 
-/**
- * A shot's draft or final line. Final lists each unmet step with fp's why; steps the director waived read as waived
- * (never missing), with the steps the waiver covers.
- */
-/** An unmet step in words: the rung, then fp's why without the commands it suggests ("... -> fp ...", "(fp ...)", ": fp ..."). */
-function unmetWords(u) {
-  const why = String(u.why || "").split(" -> ")[0].replace(/\s*\(fp [^)]*\)/g, "").replace(/:\s*fp \S.*$/, "").trim();
-  const rung = u.rung === "prompt" ? "the prompt" : u.rung;
-  if (!why) return `${rung} is not met`;
-  return /^step \d+\/\d+ /.test(why) ? `${rung} is not met (${why.replace(/^step (\d+)\/(\d+) (\w+)/, "step $1 of $2, $3")})` : `${rung}: ${why}`;
-}
-
-function readyWord(r, what) {
-  const waived = what === "final" && r.waived
-    ? h("div", { class: "small muted" }, `waived by your words${arr(r.waived_unmet).length ? `: ${arr(r.waived_unmet).join(", ")}` : ""}`)
-    : null;
-  if (r.ready) return h("div", {}, h("div", {}, `${what}: ready`), waived);
-  if (what === "draft") return h("div", { class: "faint" }, h("div", {}, "draft: not yet"), r.why ? h("div", { class: "small" }, r.why) : null);
-  const unmet = arr(r.unmet);
-  return h("div", {},
-    h("div", { class: "faint" }, "final: not yet"),
-    unmet.length ? h("ul", { class: "as-unmet" }, unmet.map((u) => h("li", { class: "small" }, unmetWords(u)))) : null,
-    waived);
+/** Whether a shot's job can run, what stops it, and what is missing or changed (it runs all the same). */
+function readyWord(r) {
+  const list = (lines) => (arr(lines).length ? h("ul", { class: "as-unmet" }, lines.map((x) => h("li", { class: "small" }, x))) : null);
+  return h("div", {}, h("div", { class: r.ready ? "" : "faint" }, r.ready ? "can run" : "not yet"),
+    list(r.unmet),
+    arr(r.notices).length ? h("details", { class: "lib-fold as-changed" }, h("summary", {}, `Missing or changed (${r.notices.length})`), list(r.notices)) : null);
 }
 
 function shotRow(shot) {
@@ -344,15 +328,15 @@ function shotRow(shot) {
       range ? h("span", { class: "small faint" }, range) : null,
       shot.job ? h("a", { class: "small", href: href("shots", shot.job) }, `job ${shot.job}`) : h("span", { class: "small faint" }, "no job")),
     h("div", { attrs: { role: "cell" } },
-      e ? h("a", { class: "red", href: needHref(e, shot) || undefined }, e.label) : h("span", { class: "faint" }, "nothing missing"),
+      e ? h("a", { href: needHref(e, shot) || undefined }, e.label) : h("span", { class: "faint" }, "nothing missing"),
       arr(shot.cautions).length ? h("div", { class: "small amber" }, `${shot.cautions.length} not locked`) : null),
-    h("div", { class: "small", attrs: { role: "cell" } }, readyWord(shot.draft || {}, "draft"), readyWord(shot.final || {}, "final")),
+    h("div", { class: "small", attrs: { role: "cell" } }, readyWord(shot.run || {})),
     h("ul", { class: "as-needs", attrs: { role: "cell" } }, ordered.map((n) => needView(n, shot))));
 }
 
 function countsLine(c) {
   if (!c) return "";
-  return [`${c.shots} ${c.shots === 1 ? "shot" : "shots"}`, `${c.draft_ready} draft ready`, `${c.final_ready} final ready`,
+  return [`${c.shots} ${c.shots === 1 ? "shot" : "shots"}`, `${c.ready} can run`,
     `${c.missing} missing`, `${c.cautions} not locked`].join(" · ");
 }
 
@@ -362,8 +346,8 @@ function readinessSection(d) {
   const scenes = films.flatMap((f) => arr(f.scenes).map((sc) => ({ ...sc, filmTitle: f.title })));
   const fc = films.length === 1 ? films[0].counts : null;
   return h("div", { class: "section", dataset: { item: "section:readiness" } },
-    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, "Readiness by shot"), fc ? h("span", { class: "count" }, countsLine(fc)) : null),
-    h("p", { class: "small muted as-lede" }, "What each shot needs, whether it exists and its state, the first missing thing first. A lock that does not exist reads none yet and is never missing. A draft runs on whatever exists."),
+    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, titled("Readiness by shot")), fc ? h("span", { class: "count" }, countsLine(fc)) : null),
+    h("p", { class: "small muted as-lede" }, "What each shot needs, whether it exists and its state, the first missing thing first. A lock that does not exist reads none yet and is never missing. A job runs on whatever exists."),
     scenes.length
       ? scenes.map((sc) => h("div", { class: "as-ready-scene" },
           h("div", { class: "row wrap as-ready-scenehead" },
@@ -378,7 +362,7 @@ function readinessSection(d) {
           arr(sc.shots).length
             ? h("div", { class: "as-ready", attrs: { role: "table", "aria-label": `Readiness of the shots of ${sc.name || sc.id}` } },
                 h("div", { class: "as-ready-row as-ready-headrow", attrs: { role: "row" } },
-                  ["Shot", "First missing", "Draft and final", "What it needs"].map((t) => h("div", { class: "small muted", attrs: { role: "columnheader" } }, t))),
+                  ["Shot", "First missing", "Can it run", "What it needs"].map((t) => h("div", { class: "small muted", attrs: { role: "columnheader" } }, t))),
                 sc.shots.map(shotRow))
             : h("p", { class: "small faint" }, "No shots in this scene yet.")))
       : emptyState("No scenes yet."));
@@ -397,6 +381,23 @@ function noPicture(item, what, f) {
   return h("div", { class: "thumb placeholder" }, h("span", {}, f ? `${what} file not there (${f.name}): ` : `no ${what} yet: `, h("a", { href: href("assets", `wanted:${item}`) }, "wanted")));
 }
 
+/** A job sends library entries only: the entry this card's picture has, or the one press that makes it one. */
+function inLibrary(file, fields, what) {
+  const L = live;
+  const entry = arr(L.data.assets.library).find((e) => e.path === file.path && !e.wanted);
+  if (entry) return h("span", { class: "small muted" }, `In the library as ${entry.id}: a job can send it.`);
+  const out = h("div", { class: "fm-out" });
+  const btn = button("Add to library", { small: true, title: `So a job can send ${what}`, onClick: async () => {
+    btn.disabled = true;
+    const res = await runOp(L.project, { op: "ref.add", file: file.path, ...fields }, { host: out, model: L.data.model });
+    btn.disabled = false;
+    if (!res) return;
+    toast(`${what} is in the library. Choose it under Edit the job on Shots.`);
+    await refresh(true);
+  } });
+  return [btn, out];
+}
+
 function castCard(c, sheets) {
   const L = live;
   const sheet = c.sheet;
@@ -411,7 +412,8 @@ function castCard(c, sheets) {
       moreMenu(c.name, sheet && sheet.exists ? [reviewItem(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`), sheet.kind === "image" ? describeItem(L.ctx, "cast", c.name) : null] : []))),
     stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name }),
     facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
-    sourceLine(c, L.data.assets.library, L.project));
+    sourceLine(c, L.data.assets.library, L.project),
+    sheet && sheet.exists ? h("div", { class: "row wrap" }, inLibrary(sheet, { tags: ["character"], cast: [c.name], ...(c.about ? { about: c.about } : {}) }, `${c.name}'s sheet`)) : null);
 }
 
 function placeCard(l, plates) {
@@ -428,11 +430,12 @@ function placeCard(l, plates) {
       moreMenu(l.name, plate && plate.exists ? [reviewItem(L.ctx, `location:${l.name}`, `${l.name}'s plate`), plate.kind === "image" ? describeItem(L.ctx, "location", l.name) : null] : []))),
     stateControl({ op: "location.state", fixed: { name: l.name }, state: l.state, log: l.state_log, label: l.name }),
     facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
-    sourceLine(l, L.data.assets.library, L.project));
+    sourceLine(l, L.data.assets.library, L.project),
+    plate && plate.exists ? h("div", { class: "row wrap" }, inLibrary(plate, { tags: ["location"], locations: [l.name], ...(l.about ? { about: l.about } : {}) }, `${l.name}'s plate`)) : null);
 }
 
 function sectionHead(title, count, actions) {
-  return h("div", { class: "section-head" }, h("h2", { class: "section-title" }, title), h("span", { class: "count" }, count),
+  return h("div", { class: "section-head" }, h("h2", { class: "section-title" }, titled(title)), h("span", { class: "count" }, count),
     actions ? h("div", { class: "row right" }, actions) : null);
 }
 
@@ -551,7 +554,7 @@ function rungCell(g, rung) {
   return h("div", { class: "as-rung", dataset: { item: `rung:${g.scene}/${rung}` } },
     h("div", { class: "row wrap" },
       h("span", { class: "card-title" }, r.own_job || name),
-      c ? pill(c.verdict || "none", `${c.v} ${c.verdict === "pending" ? "waiting on you" : c.verdict || "no verdict"}`) : h("span", { class: "red small" }, "no version yet"),
+      c ? h("span", { class: "small mono" }, [c.v, c.mark].filter(Boolean).join(", ")) : h("span", { class: "red small" }, "no version yet"),
       h("span", { class: "small faint" }, `${r.versions} ${r.versions === 1 ? "version" : "versions"}`)),
     c && c.date ? h("div", { class: "small faint" }, fmt.date(c.date)) : null,
     file && file.exists ? button(`Watch ${c.v}`, { small: true, onClick: () => openFile(file, live.project) }) : null);
@@ -561,7 +564,7 @@ function guidesSection(d) {
   const guides = arr(d.assets.guides);
   return h("div", { class: "section", dataset: { item: "section:guides" } },
     sectionHead("Guides", guides.length),
-    h("p", { class: "small muted as-lede" }, "Each scene's pre-vis and blockout, by its track: each is its own job with its own versions. A guide is moving blocks and a moving camera. A draft can run with no guide."),
+    h("p", { class: "small muted as-lede" }, "Each scene's pre-vis and blockout, by its track: each is its own job with its own versions. A guide is moving blocks and a moving camera. A run can go without one."),
     guides.length
       ? h("div", { class: "as-list" }, guides.map((g) => h("div", { class: "as-item as-guide" },
           h("div", {}, h("div", { class: "card-title" }, g.name || g.scene), h("div", { class: "small faint" }, `${g.scene} · ${g.track} track`)),
@@ -606,8 +609,8 @@ async function copyPrompt(e, btn) {
   if (said) said.remove();
   try {
     await navigator.clipboard.writeText(e.prompt || "");
-    btn.textContent = "Copied";
-    setTimeout(() => { if (btn.isConnected) btn.textContent = "Copy prompt"; }, 1600);
+    relabel(btn, "Copied");
+    setTimeout(() => { if (btn.isConnected) relabel(btn, "Copy prompt"); }, 1600);
   } catch {
     row.appendChild(h("span", { class: "small amber as-copy-said", attrs: { role: "status" } }, "The browser would not copy. The prompt is selected: copy it by hand."));
     const pre = row.parentElement && row.parentElement.querySelector(".as-prompt");

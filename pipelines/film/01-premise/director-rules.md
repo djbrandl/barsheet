@@ -87,20 +87,20 @@ Rhythm check: <pass/fail per item>
 - [ ] `beats_check.py` passes.
 
 ## Handoff
-The approved plan file is the hand-off. The check's cut list (`id start end dur`) is what the next stages read.
+The plan file is the hand-off. The check's cut list (`id start end dur`) is what the next stages read.
 - **`Track: full`** -> the **blender-previs** skill builds the director's pre-vis from the plan: proxies and set at real
   heights, one camera per shot on a marker, a stamped still per shot, a contact sheet, the floor plan, A/B lens sheets on
   key shots, and an animatic with the song in which the blocks move through their beats and the cameras make their
-  planned moves (limbs never animated). The director approves the contact sheet and animatic, then the
+  planned moves (limbs never animated). The director sees the contact sheet and animatic, and the
   **blender-blockout** skill builds the fully animated guide clip. Both tracks first pass through the inspiration
-  images (film-production, Storyboard: the stills); pre-vis may not start without the approved stills.
+  images (film-production, Storyboard: the stills); pre-vis is built from the stills.
 - **`Track: quick`** -> inspiration images, then **blender-blockout**.
 - **`Track: direct`** -> no inspiration images, pre-vis or blockout: references, then the prompt, written from this plan
   and the references. The plan needs no floor plan.
 - On full and quick the prompt skill does not read this plan: the Seedance prompt is written from the blockout's
   hand-off sheet.
-- Register the beats (stage 1) and the plan (stage 2) as versions in the film-production ledger, each with the
-  director's verdict; a rhythm miss found in pre-vis comes back here, a geometry miss goes to the blockout.
+- Register the beats (stage 1) and the plan (stage 2) as versions in the film-production ledger, each with what
+  the director said of it as a note; a rhythm miss found in pre-vis comes back here, a geometry miss goes to the blockout.
 
 Worked example (the tavern clip directed in the new format): `pipelines/film/01-premise/references/example-tavern.md`. Format contract:
 `pipelines/film/01-premise/references/plan-format.md`.

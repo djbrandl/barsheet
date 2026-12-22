@@ -102,7 +102,7 @@ def test_the_paid_routes_are_the_runners_own():
     http = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(http)
     assert tuple(r["route"] for r in health.PAID) == server.film_runs.ROUTES
-    hosts = {"fal": http.FAL_QUEUE, "replicate": http.RP_API, "wavespeed": http.WS_API}
+    hosts = {"fal": http.sends.FAL_QUEUE, "replicate": http.sends.RP_API, "wavespeed": http.sends.WS_API}
     for r in health.PAID:
         route = http.ROUTES[r["route"]]
         assert (r["env"], r["key"]) == (route.key_env, route.key_file)
@@ -372,13 +372,23 @@ def test_the_reviewers_row_says_when_paid_credits_hold_it(make, tmp_path, monkey
     assert whys(table(d)["gemini"]) == {} and table(d)["gemini"]["plan"] == {"refusals": [], "through": 0}
 
 
+def test_the_reviewers_row_names_a_program_the_desk_was_not_checked_with(make, tmp_path, monkeypatch):
+    answers(monkeypatch)
+    exe = touch(tmp_path / "agy.exe", b"another version")  # read, never started: it is no program
+    d = make(run_options={"reviewer_tool": str(exe)})
+    row = table(d)["gemini"]
+    assert "a version this desk was not checked with" in row["build"] and whys(row) == {}  # said; nothing is refused
+    monkeypatch.setitem(health.gemini_tool.CHECKED, health.gemini_tool.build(exe)[0], "9.9")
+    assert table(d)["gemini"]["build"] is None
+
+
 @NODE
-def test_the_page_says_the_plan_has_no_figure(tmp_path):
+def test_the_page_says_what_is_known_of_the_plan(tmp_path):
     code = "const { planWords } = await import('./js/views/health.js'); out(DATA.map(planWords));"
     r = {"kind": "quota", "at": "2026-12-21T09:00:00Z", "world": "beta", "item": "take 1 of job k", "words": "", "since": 1}
     none, one, moment, no = page_code(tmp_path, code, [{"refusals": [], "through": 2}, {"refusals": [r], "through": 5},
                                       {"refusals": [{**r, "kind": "turned", "words": "too many requests", "since": 0}], "through": 5}, None])
-    assert "gives no figure" in none and "It has not said so far that the plan is used up; 2 reviews have gone through." in none and no == ""
+    assert "What is left of the plan is not looked up here." in none and "It has not said so far that the plan is used up; 2 reviews have gone through." in none and no == ""
     assert "it said the plan was used up (take 1 of job k, in beta). Since then 1 review has gone through." in one
     assert 'turned a review away for the moment, which says nothing of the plan (take 1 of job k, in beta): "too many requests". Since then no review' in moment
     assert moment.endswith("It has not said so far that the plan is used up.")

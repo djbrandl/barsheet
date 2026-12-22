@@ -42,30 +42,33 @@ Keep this method: block keys per beat, cameras that follow or ease, a motion che
 
 ## project-film-production-process
 
-*Film-production process (reset 2026-11-02) - the director's six steps (premise, inspiration images, pre-vis, character sheets locked, location sheets locked, seedance prompt) ARE the process; one step per turn; the ledger refuses out-of-order registration; runbook .claude/skills/film-production/, ledger scripts/film_production/fp.py; start sessions with fp status + fp next*
+*Film-production process (reset 2026-11-02) - the director's six steps (premise, inspiration images, pre-vis, character sheets locked, location sheets locked, seedance prompt) ARE the process; one step per turn; the ledger records work ahead of the order; runbook .claude/skills/film-production/, ledger scripts/film_production/fp.py; start sessions with fp status + fp next*
 
 Moved verbatim from Claude memory (project_film_production_process), 2026-12-08.
 
 > Audit 2026-12-08: Skill and fp.py exist and carry the same runbook, so this restates them. Owner quotes worth keeping in memory: "contemplating completely abandoning the project due to your inability to manage the framework/workflow."; th
 
+> 2026-12-22: the approval of each step and the refusal of work ahead of the order are withdrawn. A
+> version is in use when it is added; a run says what is missing and starts all the same.
+
 **The process (director, 2026-11-02):** "I want to think of a premise, generate some inspiration images, do a pre-vis,
 lock my character sheets, location sheets, and send it off to seedance with a prompt." Those six steps are the process;
 beats, plan, blockout, look refs, the review site and the runners are tools inside a step, never a stage of their own.
 
-| # | Step | Ledger rung(s) | Gate |
-|---|---|---|---|
-| 1 | premise (story, beats list, Director's Plan) | `beats`, `plan` | beats approved, then plan approved with its track |
-| 2 | inspiration images (shot stills/boards, Krea 2, iterated with the director) | `stills` (version folder) | stills folder approved |
-| 3 | pre-vis (blender-previs FROM the stills, then blender-blockout) | `previs`, `blockout` | each approved |
-| 4 | character sheets locked | `refs` | with 5 |
-| 5 | location sheets locked | `refs` | refs approved |
-| 6 | seedance prompt, then the take on the go-word | `prompt`, `draft`, `final` | prompt + price approved; take verdict |
+| # | Step | Ledger rung(s) |
+|---|---|---|
+| 1 | premise (story, beats list, Director's Plan) | `beats`, `plan` |
+| 2 | inspiration images (shot stills/boards, Krea 2, iterated with the director) | `stills` (version folder) |
+| 3 | pre-vis (blender-previs FROM the stills, then blender-blockout) | `previs`, `blockout` |
+| 4 | character sheets locked | `refs` |
+| 5 | location sheets locked | `refs` |
+| 6 | seedance prompt, then the take on the go-word | `prompt`, `draft`, `final` |
 
 Quick track (at most 15 s, 4 shots, one location, director's choice) skips `previs` only, never `stills`.
 
 **Hard rules in brief:** one step per turn, ending in the artefact and ONE question; a render is a draft for the director's
-eyes (one note, change only that, render again; nothing registered or called done until they say so); the ledger enforces
-order (override only `--out-of-order "<their words>"`); one generation per SETTING; plates and figures must be
+eyes (one note, change only that, render again; nothing registered or called done until they say so); the ledger
+records work ahead of the order; one generation per SETTING; plates and figures must be
 consistent, shot boards may drift and never go to Seedance; no subagent, batch render or paid job without their go on
 that spend (never Fable; opus judges, sonnet packets, haiku lookups); reports say what was NOT verified and never call
 unapproved work done; the director gatekeeps review (files and measured facts, no quality verdicts).
@@ -99,4 +102,4 @@ Step 5 (location sheets) method, 2026-11-04: one plate per shot camera, painted 
 
 Location phase (director 2026-11-04): golden set image per location (step 2, canon) -> set built from it, a stage for cameras + character paths (step 3) -> one plate per shot camera (step 5) -> conform set masses to the plates where they disagree, cameras/animation locked, re-render not re-animate, re-approve as a blockout version. Conformed masses live in a `conform` block in the blockout's set.json (director 2026-11-04), applied by blockout_run after build_set (L.apply_conform); built and proved on a copy of s01 v3. Disagreement map tool planned, not built. Runbook section "The location phase".
 
-Index line before the 2026-11-29 index compaction (detail moved here): the director's six steps (premise → inspiration images → pre-vis → character sheets → location sheets → Seedance prompt) are the process; one step per turn; ledger refuses out-of-order; runbook .claude/skills/film-production; start with fp status + fp next; location phase = golden set image -> set -> per-shot plates (krea/krea2_blockout_plate.json) -> conform set to plates
+Index line before the 2026-11-29 index compaction (detail moved here): the director's six steps (premise → inspiration images → pre-vis → character sheets → location sheets → Seedance prompt) are the process; one step per turn; runbook .claude/skills/film-production; start with fp status + fp next; location phase = golden set image -> set -> per-shot plates (krea/krea2_blockout_plate.json) -> conform set to plates

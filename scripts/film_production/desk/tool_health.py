@@ -4,7 +4,8 @@ there, and what cannot run now.
 Nothing here starts a tool, opens a key file or sends a request that could cost anything. A key is
 looked for by name only. A service on the internet gets one bare connection, opened and closed: no key, no request. ComfyUI is asked for
 its queue (GET /queue, h3_run's own read). Claude Code, the Gemini reviewer, ffmpeg and Blender are looked for on this PC
-and never run, so a sign-in is not something this can tell. What is known of Gemini's quota is read off past runs' logs. What each tool is wired to is RunManager's own answer, the
+and never run, so a sign-in is not something this can tell. The file of Gemini's tool, which replaces itself, is compared with
+the ones the desk was checked with. What is known of Gemini's quota is read off past runs' logs. What each tool is wired to is RunManager's own answer, the
 one the top bar shows.
 """
 from __future__ import annotations
@@ -31,6 +32,7 @@ ROOT = FP_DIR.parents[1]
 if str(FP_DIR) not in sys.path:
     sys.path.insert(0, str(FP_DIR))
 import gemini_tool  # noqa: E402
+import review_run  # noqa: E402
 
 log = logging.getLogger("film-desk.health")
 
@@ -200,7 +202,7 @@ REVIEW_LOG = re.compile(r"review_(\d{8}T\d{6})_\w+\.log")
 
 
 def plan_meter(root: Path) -> dict:
-    """What the desk can say of the plan. Gemini's tool gives no figure of what is left, so: the last time each kind of refusal was met,
+    """What the desk can say of the plan. What is left is not asked for (`agy usage` asks Google), so: the last time each kind of refusal was met,
     newest first, [{kind: quota | turned | signin | credits, at, world, item, words: the tool's own, since: how many gave their
     report after it}], and how many gave one in all. A refusal other than a used-up plan is left out once a review went through.
     Read off the desk's own run logs, whose names hold when each began (UTC); one that is also in a world opened from an
@@ -228,7 +230,8 @@ def gemini(app) -> dict:
     wired = app.paid.reviewer_kind()
     ok = wired != "none"
     paid = gemini_tool.credits_refusal()
-    return {"plan": plan_meter(app.root)} | row("gemini", "Gemini reviewer", "Reviews of pictures and video", wired,
+    program = review_run.find_tool(app.paid.reviewer_tool or os.environ.get("FILM_REVIEW_TOOL")) if ok else None
+    return {"build": gemini_tool.new_build(program), "plan": plan_meter(app.root)} | row("gemini", "Gemini reviewer", "Reviews of pictures and video", wired,
                here(ok, "Google is not asked; whether it is signed in shows only when a review runs"
                     if wired == "live" else ""),
                said("none", "none needed", "it uses the plan's login"),

@@ -2,7 +2,7 @@
 
 The pre-vis is for me to judge idea and rhythm (contact sheet, animatic). The blockout is the guide clip the video model copies. Blocks and cameras move; limbs are never keyed. An animatic is never handed to a video model.
 
-Both: `pipelines/film/03-previs/stage.md` (ledger side, gates).
+Both: `pipelines/film/03-previs/stage.md` (ledger side).
 
 | Doing | Load | Then, only when needed |
 |---|---|---|
@@ -14,6 +14,6 @@ Both: `pipelines/film/03-previs/stage.md` (ledger side, gates).
 
 - **Tools:** `scripts/blender/previs_run.py`, `scripts/blender/blockout_run.py` (headless Blender 5.2). A build needs my go.
 - **Files inside a version folder are always named `_v001`** (`animatic_v001.mp4`, `previs_v001.blend`); the folder carries the version.
-- **Gate:** audit problems empty and a frame sheet watched in time, then I approve the pre-vis; the same again for the blockout.
+- **Done when:** the audit has no problems, a frame sheet was watched in time, and I have been handed the file; the same again for the blockout. Nothing waits for my approval.
 - **Craft:** `pipelines/film/references/craft/CONTEXT.md`, this step's rows.
 - **Do NOT load:** pre-vis and blockout files together; the vendored toolkit under `scripts/blender/vendor/` unless a file here sends you there.

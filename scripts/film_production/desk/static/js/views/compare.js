@@ -1,9 +1,10 @@
 // barsheet desk: takes of a shot side by side (Pick, #/p/<world>/f/<film>/pick/compare:<job>). The takes of the job and of
 // the other jobs that cover one of its shots, up to four at once, on one clock: play, pause, a frame, the speed and the bar
-// move all of them. Under each: what Gemini lists and the director's verdict, given here through the same dialogs as on
+// move all of them. Under each: what Gemini lists and the director's verdict, given here as on
 // the take's own page. Takes stand in the jobs' and takes' order: nothing here ranks them.
 
 import { h, add, clear, fmt, pill, button, section } from "../ui.js";
+import { relabel } from "../icons.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
 import { stepHref } from "../nav.js";
@@ -38,11 +39,11 @@ export function stillShown(list, ids) {
   return all.filter((id) => still.includes(id) || more.includes(id));
 }
 
-/** Seconds into each job's takes where the shot they all cover starts; null when they share none or a shot has no time. */
-export function sharedStart(jobs) {
-  const at = jobs.map((j) => j.shot_at || {});
+/** Seconds into each take where the first shot they all show starts; null when they share none or a shot has no time. */
+export function sharedStart(takes) {
+  const at = takes.map((t) => t.shot_at || {});
   const shot = Object.keys(at[0] || {}).sort((a, b) => at[0][a] - at[0][b]).find((s) => at.every((x) => s in x));
-  return shot === undefined ? null : { shot, at: jobs.map((j, i) => at[i][shot] - Math.min(...Object.values(at[i]))) };
+  return shot === undefined ? null : { shot, at: at.map((x) => x[shot]) };
 }
 
 /**
@@ -85,7 +86,7 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
   const grid = h("div", { class: "cmp-grid" });
 
   function reflect() {
-    playBtn.textContent = playing ? "Pause" : "Play";
+    relabel(playBtn, playing ? "Pause" : "Play");
     SPEEDS.forEach((r, i) => speedBtns[i].setAttribute("aria-pressed", String(r === rate)));
     for (const b of soundSeg.children) b.setAttribute("aria-pressed", String(b.dataset.id === sound));
   }
@@ -220,10 +221,10 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
     grid.style.setProperty("--cols", String(Math.max(1, shown.length)));
 
     const together = [...new Set(shown.map((c) => c.x.job))];
-    const same = together.length > 1 ? sharedStart(together) : null;
+    const same = sharedStart(shown.map((c) => c.x.take));
     const latest = same ? Math.max(...same.at) : 0;
-    for (const c of shown) c.wait = same ? latest - same.at[together.indexOf(c.x.job)] : 0;
-    note.textContent = same ? `Lined up where ${same.shot} starts in each.` : together.length > 1 ? "Not lined up: each plays from its own start. They share no shot, or one of their shots has no time." : "";
+    shown.forEach((c, i) => { c.wait = same ? latest - same.at[i] : 0; });
+    note.textContent = same && (together.length > 1 || shown.some((c) => c.wait)) ? `Lined up where ${same.shot} starts in each.` : together.length > 1 ? "Not lined up: each plays from its own start. They share no shot, or one of their shots has no time." : "";
     note.hidden = !note.textContent;
 
     clear(soundSeg);
@@ -297,10 +298,10 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
       h("span", { class: "faint small" }, "Space plays, left and right step a frame, comma and full stop change speed. N and P choose a take, A approves it, R rejects it")));
 
   const el = h("div", { class: "cmp" },
-    h("div", { class: "row wrap" },
+    h("div", { class: "rev-head" }, h("div", { class: "row wrap" },
       h("h2", { class: "rev-job-title" }, `Takes of ${(job.shots || []).join(", ") || job.id}`),
       h("span", { class: "spacer" }),
-      h("a", { class: "btn small", href: jobHref(ctx, "pick", job) }, "One take at a time")),
+      h("a", { class: "btn small", href: jobHref(ctx, "pick", job) }, "One take at a time"))),
     section("Side by side", {}, chips, missing, note, player.el, grid));
   layout();
 

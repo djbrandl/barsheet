@@ -205,8 +205,6 @@ def test_a_verdict_on_one_version_leaves_the_flags_of_the_others(real, capsys, m
         monkeypatch.setenv("STUB_CHECK", f"FILE CHECK: {Path(path).name}: opened yes\nFLAG | s01_01 | - | place | {words}\n")
         go(real, "shot:s01_01", capsys)
     states = lambda: [(f["text"], f["state"]) for f in real.data()["flags"]]  # noqa: E731
-    assert states() == [("one door", "open"), ("two doors", "open")]
-    assert fp.main(["review", str(real.p), "s01_01", "board", "v1", "reject"]) in (0, None)
     assert states() == [("one door", "addressed"), ("two doors", "open")]
 
 
@@ -214,12 +212,12 @@ def test_a_review_that_lands_after_the_verdict_files_no_open_flag(real, capsys, 
     real.say(FACT)
     assert fp.main(["take", str(real.p), "j_a", "1", "reject"]) in (0, None)
     assert "1 fact kept with the report, no open flags: it was already rejected" in go(real, "take:j_a/1", capsys)
-    assert fp.main(["review", str(real.p), "s01", "blockout", "v1", "approve"]) in (0, None)
+    assert fp.main(["review", str(real.p), "s01", "blockout", "v1", "keep"]) in (0, None)  # a mark: its facts are still to read
     monkeypatch.setenv("STUB_CHECK", "FILE CHECK: guide_v001.mp4: duration 8.0 s, sound yes\nFLAG | s01_02 | 00:05 | place | a door\n")
     go(real, "rung:s01/blockout", capsys)
     d = real.data()
     assert [(f["state"], f["note"], f["report"]) for f in d["flags"]] == [
-        ("addressed", "it was already rejected", "R001"), ("addressed", "it was already approved", "R002")]
+        ("addressed", "it was already rejected", "R001"), ("open", "", "R002")]
     assert [r["answer"] for r in d["reports"]] == ["flags", "flags"]
 
 
@@ -252,15 +250,13 @@ def test_a_reviews_facts_hold_no_removal_back(real, capsys):
     assert [(f["state"], f["note"]) for f in real.data()["flags"]] == [("addressed", "the film was removed")]
 
 
-def test_a_guides_facts_go_on_the_scenes_shots_and_its_rejection_closes_them(real, capsys, monkeypatch):
+def test_a_guides_facts_go_on_the_scenes_shots_and_a_mark_on_it_closes_none(real, capsys, monkeypatch):
     monkeypatch.setenv("STUB_CHECK", "FILE CHECK: guide_v001.mp4: duration 8.0 s, sound yes\n"
                        "FLAG | s01_02 | 00:05 | departure | the camera moves; the plan holds\nFLAG | whole | 00:07 | defect | black frames\n")
     go(real, "rung:s01/blockout", capsys)
     assert [f["item"] for f in real.data()["flags"]] == ["shot:s01_02", "rung:s01/blockout"]
-    assert fp.main(["review", str(real.p), "s01", "blockout", "v1", "approve"]) in (0, None)
+    assert fp.main(["review", str(real.p), "s01", "blockout", "v1", "keep"]) in (0, None)
     assert {f["state"] for f in real.data()["flags"]} == {"open"}
-    assert fp.main(["review", str(real.p), "s01", "blockout", "v1", "reject"]) in (0, None)
-    assert {(f["state"], f["note"]) for f in real.data()["flags"]} == {("addressed", "blockout v1 was rejected")}
 
 
 def test_a_sheet_not_confirmed_as_opened_is_named_on_the_report_and_on_the_facts_that_lean_on_it(real, capsys, monkeypatch):

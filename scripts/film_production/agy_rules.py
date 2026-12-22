@@ -3,7 +3,7 @@ started. What cannot be read raises Unreadable with what it was: never a shorter
 
 The names stand in no list there: its rule parser is one compiled switch over the word before the bracket. So the parser is
 found by its name in the program's own table of functions, and every way through it is followed: a jump by the word's length,
-then the word compared piece by piece. Builds 1.6.1 and 1.6.2 are both read this way."""
+then the word compared piece by piece. Builds 1.6.1 and 1.6.2 were both read this way."""
 from __future__ import annotations
 
 import mmap

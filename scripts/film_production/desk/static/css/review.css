@@ -8,7 +8,7 @@
 .rev-sub { font-size: 14px; font-weight: 600; color: var(--text); }
 
 /* ---------------------------------------------------------------- shots and pick: job list */
-.rev-list { position: sticky; top: 0; max-height: calc(100vh - 200px); overflow-y: auto; padding-right: 4px; }
+.rev-list { position: sticky; top: 0; max-height: calc(100vh - 200px); overflow-y: auto; padding: 12px 8px; background: var(--side); border: 1px solid var(--line); border-radius: var(--radius-m); }
 .rev-scene { margin-bottom: 18px; }
 .rev-scene-name { font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 8px 4px; }
 .rev-job { display: block; padding: 7px 8px; border: 1px solid transparent; border-radius: var(--radius-s); color: var(--muted); }
@@ -25,10 +25,9 @@
 .rev-fold > summary:hover { color: var(--muted); }
 
 /* ---------------------------------------------------------------- shots and pick: job header */
-.rev-head { margin-bottom: 28px; padding-bottom: 20px; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 14px; }
+.rev-head { margin-bottom: 20px; padding: 14px 16px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); display: flex; flex-direction: column; gap: 14px; }
 .rev-job-title { font-size: 20px; font-weight: 600; font-family: var(--mono); }
 .rev-facts { display: flex; flex-direction: column; gap: 8px; }
-.rev-cost { align-items: start; }
 .rev-fig { font-size: 20px; font-weight: 600; }
 .rev-price-in { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .rev-price-out { min-height: 20px; }
@@ -54,10 +53,11 @@
 
 /* ---------------------------------------------------------------- takes: a new take (the paid path) */
 .rev-new { display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
-.rev-new-title { font-size: 16px; font-weight: 600; }
-.rev-new-form { display: flex; flex-direction: column; gap: 12px; }
-.rev-radios { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-.rev-radio { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text); font-size: 13px; }
+/* first in its section it needs no line above it: the title row has one */
+.section > .rev-new { padding-top: 0; border-top: 0; }
+.rev-head > :empty, .rev-head > div:has(> :empty:only-child) { display: none; }
+.rev-list > div > .row { margin-bottom: 12px; }
+.rev-new-title { font-size: 15px; font-weight: 600; }
 .rev-testline { padding: 8px 12px; border: 1px dashed var(--grey); border-radius: var(--radius-s); font-weight: 600; }
 .rev-out { max-height: 240px; overflow: auto; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-s); }
 .rev-out-line { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
@@ -69,6 +69,7 @@
 .rev-unfinished { display: flex; flex-direction: column; gap: 6px; }
 .rev-unf-row { padding: 4px 0; border-top: 1px solid var(--line-soft); }
 .rev-ready { gap: 12px; }
+.btn.run-go { margin-top: 8px; padding: 8px 18px; }
 .btn.rev-spend { padding: 10px 20px; font-size: 15px; border-color: var(--red-line); }
 
 /* ---------------------------------------------------------------- takes: strip */
@@ -87,9 +88,10 @@
 
 /* ---------------------------------------------------------------- takes: review */
 .rev-takehead { margin-bottom: 12px; }
+.rev-takehead .mono { max-width: 14ch; }
 .rev-take-title { font-size: 16px; font-weight: 600; }
 .rev-novideo { padding: 22px; border: 1px dashed var(--line); border-radius: var(--radius); color: var(--muted); text-align: center; margin-bottom: 20px; }
-.rev-player { margin-bottom: 20px; }
+.rev-player { margin: 12px 0 20px; }
 .rev-videos { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .rev-videos.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .rev-vwrap { min-width: 0; }
@@ -106,7 +108,7 @@
 .rev-opt { display: inline-flex; align-items: center; gap: 8px; }
 .rev-seg { display: inline-flex; gap: 2px; }
 .rev-seg .btn[aria-pressed="true"], .rev-opt > .btn[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
-.rev-under { margin-top: 4px; align-items: start; }
+.rev-under { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); align-items: start; }
 .rev-bullets { margin: 0; padding-left: 18px; }
 .rev-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .rev-recorded { padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-s); background: var(--bg); }
@@ -125,8 +127,8 @@
 /* ---------------------------------------------------------------- claude panel */
 .rev-cl { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; }
 /* the head is one row: title and thread, Threads, New, More */
-.rev-cl-head { display: flex; align-items: center; gap: 6px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--line-soft); min-width: 0; }
-.rev-cl-title { font-size: 15px; font-weight: 600; flex: none; }
+.rev-cl-head { display: flex; align-items: center; gap: 6px; padding: 10px 10px 10px 14px; background: var(--head); border-bottom: 1px solid var(--line); min-width: 0; }
+.rev-cl-title { display: flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 600; flex: none; }
 .rev-cl-thread-name { font-size: 13px; color: var(--muted); min-width: 0; }
 .rev-cl-more { position: relative; flex: none; }
 .rev-cl-more > summary { list-style: none; }

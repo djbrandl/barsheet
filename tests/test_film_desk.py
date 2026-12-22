@@ -345,10 +345,10 @@ def test_a_failing_tool_is_generic_and_a_refusal_is_the_tools_own_words(desk):
     (desk.projects / "broken").mkdir()
     (desk.projects / "broken" / "production.json").write_text("{not json", encoding="utf-8")
     status, body, _ = desk.post("/api/projects/broken/review", {"scope": "s01", "kind": "stills", "v": "v1",
-                                                                 "verdict": "approve"})
+                                                                 "act": "keep"})
     assert (status, body) == (500, {"error": server.GENERIC})                     # fp exit 2: a corrupt ledger
     status, body, _ = desk.post("/api/projects/alpha/review", {"scope": "nope", "kind": "stills", "v": "v1",
-                                                                "verdict": "approve"})
+                                                                "act": "keep"})
     assert status == 400 and body["error"].startswith("unknown scope nope") and "error:" not in body["error"]
 
 
@@ -364,21 +364,21 @@ def test_project_list_shows_film_projects_and_the_other_folders(desk):
     by = {p["name"]: p for p in body["projects"]}
     assert set(by) == {"alpha", "broken"} and by["broken"]["error"] and by["broken"]["title"] is None
     a = by["alpha"]
-    assert (a["title"], a["scenes"], a["waiting"], a["spend_usd"]) == ("Alpha Film", 1, 2, 1.5)
-    assert a["takes"] == {"total": 2, "pending": 1, "approved": 0, "rejected": 1} and a["thumb"] is None
-    assert a["next"]["where"] == "s01 stills" and a["next"]["waiting_on_director"] is True
-    assert "->" not in a["next"]["what"] and a["next"]["step"] == "step 3/7 storyboard"
+    assert (a["title"], a["scenes"], a["waiting"], a["spend_usd"]) == ("Alpha Film", 1, 1, 1.5)
+    assert a["takes"] == {"total": 2, "pending": 1, "approved": 0, "rejected": 1}
+    assert a["thumb"] == "/media/alpha/stills/s01/v001/s01_sh010_door.png"      # the stills in use, asked of nobody
+    assert a["next"]["where"] == "s01 take" and a["next"]["waiting_on_director"] is True
+    assert "->" not in a["next"]["what"] and a["next"]["step"] == "step 6/7 pick"
     assert {o["name"]: o["ledger"] for o in body["others"]} == {"plain": "none", "foreign": "other"}
 
 
-def test_waiting_lists_every_open_verdict_of_every_world_and_a_verdict_takes_its_row_away(desk):
+def test_waiting_lists_the_takes_to_pick_and_the_runs_that_failed_and_no_text(desk):
     assert fp.main(["init", str(desk.projects / "zeta"), "--title", "A Second World"]) in (0, None)
     zeta = desk.projects / "zeta"
     touch(zeta / "idea.md", "a hall\n")
     touch(zeta / "song.md", "slow\n")
     assert fp.main(["art", str(zeta), "film:f01", "story", "add", str(zeta / "idea.md")]) in (0, None)
     assert fp.main(["art", str(zeta), "project", "song", "add", str(zeta / "song.md")]) in (0, None)
-    assert fp.main(["init", str(desk.projects / "quiet"), "--title", "Nothing Waits"]) in (0, None)
     (desk.projects / "broken").mkdir()
     (desk.projects / "broken" / "production.json").write_text("{not json", encoding="utf-8")
 
@@ -388,23 +388,20 @@ def test_waiting_lists_every_open_verdict_of_every_world_and_a_verdict_takes_its
         return body["worlds"]
 
     worlds = waiting()
-    assert [w["name"] for w in worlds] == ["zeta", "alpha", "broken"]              # by title; nothing waits: left out
+    assert [w["name"] for w in worlds] == ["alpha", "broken"]                      # by title; a text waits for nobody
     by = {w["name"]: w for w in worlds}
     assert by["broken"]["error"] and by["broken"]["items"] == [] and by["alpha"]["error"] is None
-    assert [(w["rung"], w["film"], w["scene"]) for w in by["zeta"]["items"]] == [("story", "f01", None), ("song", None, None)]
-    assert [f["id"] for f in by["zeta"]["films"]] == ["f01"]
+    assert [(w["kind"], w["film"], w["scene"], w["step"]) for w in by["alpha"]["items"]] == [("take", "f01", "s01", "step 6/7 pick")]
+    assert [f["id"] for f in by["alpha"]["films"]] == ["f01"]
     counts = {p["name"]: p["waiting"] for p in desk.get("/api/projects")[1]["projects"]}
-    for name in ("alpha", "zeta"):                                                  # the rows its own page has, no others
-        own = desk.get(f"/api/projects/{name}")[1]["waiting"]
-        assert [{k: v for k, v in w.items() if k not in ("scene_name", "gemini")} for w in by[name]["items"]] == own
-        assert len(own) == counts[name]
-    still, take = by["alpha"]["items"]
-    assert still["scene_name"] == "One" and take["take"] == {"job": "j_a", "n": 1} and take["file"]["exists"]
+    own = desk.get("/api/projects/alpha")[1]["waiting"]                              # the rows its own page has, no others
+    assert [{k: v for k, v in w.items() if k not in ("scene_name", "gemini")} for w in by["alpha"]["items"]] == own
+    assert (counts["alpha"], counts["zeta"]) == (len(own), 0)
+    (take,) = by["alpha"]["items"]
+    assert take["scene_name"] == "One" and take["take"] == {"job": "j_a", "n": 1} and take["file"]["exists"]
     # whether Gemini has reported on a take: its newest report, and whether the file it read is still the one there
     def gemini():
-        rows = next(w for w in waiting() if w["name"] == "alpha")["items"]
-        assert rows[0]["gemini"] is None
-        return rows[1]["gemini"]
+        return next(w for w in waiting() if w["name"] == "alpha")["items"][0]["gemini"]
 
     alpha = desk.projects / "alpha"
     clip = alpha / fp.find_take(desk.ledger()["scenes"][0]["jobs"][0], "1")["path"]
@@ -417,17 +414,22 @@ def test_waiting_lists_every_open_verdict_of_every_world_and_a_verdict_takes_its
     clip.write_bytes(clip.read_bytes() + b"more")
     assert gemini()["stale"] is True
     # a title that is no text: that world goes by its folder's name, the others stay
-    led = desk.ledger("zeta")
-    (desk.projects / "zeta" / "production.json").write_text(json.dumps({**led, "title": 7}), encoding="utf-8")
-    assert [(w["name"], w["title"]) for w in waiting()] == [("alpha", "Alpha Film"), ("broken", "broken"), ("zeta", "zeta")]
-    (desk.projects / "zeta" / "production.json").write_text(json.dumps(led), encoding="utf-8")
-    # the verdicts the rows send are the ones the item's own page sends
-    assert desk.post("/api/projects/alpha/review", {**still["review"], "verdict": "approve"})[0] == 200
-    assert [w["rung"] for w in next(w for w in waiting() if w["name"] == "alpha")["items"]] == ["take"]
+    led = desk.ledger("alpha")
+    (alpha / "production.json").write_text(json.dumps({**led, "title": 7}), encoding="utf-8")
+    assert [(w["name"], w["title"]) for w in waiting()] == [("alpha", "alpha"), ("broken", "broken")]
+    # a paid take the provider refused leaves a record and no video: it failed, it is not a take to pick
+    led["scenes"][0]["jobs"][1]["takes"].append({"n": 1, "path": "jobs/j_old/take_1.json", "usd": 0, "verdict": "pending",
+                                                 "date": "2026-11-05T00:00:00Z", "notes": []})
+    (alpha / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    row = next(w for w in next(w for w in waiting() if w["name"] == "alpha")["items"] if w["kind"] == "failed")
+    assert (row["job"], row["take"], row["queue"]) == ("j_old", {"job": "j_old", "n": 1}, None) and "the provider did not make this take" in row["what"]
+    # what the rows' own presses send
+    assert desk.post("/api/projects/alpha/takes/verdict", {**{"job": "j_old", "take": 1}, "verdict": "reject", "note": "no video"})[0] == 200
+    assert [w["kind"] for w in next(w for w in waiting() if w["name"] == "alpha")["items"]] == ["take"]
     status, out, _ = desk.post("/api/projects/alpha/takes/verdict", {"job": "j_a", "take": 1, "verdict": "reject",
                                                                      "note": "drifts", "symptoms": ["camera"]})
     assert status == 200 and out["symptoms"] == ["camera"] and out["route"]
-    assert [w["name"] for w in waiting()] == ["zeta", "broken"]
+    assert [w["name"] for w in waiting()] == ["broken"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's own code; it is not on this machine")
@@ -474,24 +476,22 @@ def test_project_detail_has_ladders_jobs_waiting_items_and_files(desk):
     assert d["spend"] == {"takes_usd": 1.5, "costs_usd": 0, "outside_usd": 0, "total_usd": 1.5, "unpriced": 1}
     (sc,) = d["scenes"]
     assert [(r["rung"], r["met"]) for r in sc["ladder"]] == [
-        ("beats", True), ("plan", True), ("stills", False), ("previs", False), ("blockout", True), ("refs", False),
-        ("prompt", True), ("draft", True), ("final", False)]
+        ("beats", True), ("plan", True), ("stills", True), ("previs", False), ("blockout", True), ("refs", False),
+        ("prompt", False), ("draft", False), ("final", False)]                                  # j_old has no prompt yet
     stills = next(r for r in sc["ladder"] if r["rung"] == "stills")
-    assert stills["current"]["v"] == "v1" and stills["current"]["verdict"] == "pending"
+    assert stills["current"]["v"] == "v1" and stills["current"]["mark"] == ""
     assert stills["current"]["file"]["kind"] == "folder" and stills["versions"] == 1
-    assert next(r for r in sc["ladder"] if r["rung"] == "prompt")["detail"] == "1 of 1 jobs have an approved prompt"
-    assert next(r for r in sc["ladder"] if r["rung"] == "final")["detail"] == "0 of 1 jobs have an approved take"
+    assert next(r for r in sc["ladder"] if r["rung"] == "prompt")["detail"] == "1 of 2 jobs have a prompt"
+    assert next(r for r in sc["ladder"] if r["rung"] == "final")["detail"] == "0 of 2 jobs have an approved take"
     jobs = {j["id"]: j for j in sc["jobs"]}
     assert jobs["j_a"]["on_ladder"] is True and jobs["j_a"]["history"] is None
-    assert jobs["j_a"]["prompt"] == {"v": "v1", "verdict": "approved"}
+    assert jobs["j_a"]["prompt"] == {"v": "v1", "mark": "kept"}
     assert jobs["j_a"]["takes"] == [{"n": 1, "verdict": "pending", "usd": 1.5},
                                     {"n": 2, "verdict": "rejected", "usd": None}]
-    assert jobs["j_old"]["on_ladder"] is False and jobs["j_old"]["history"] == "no blockout clip"
-    kinds = [(w["rung"], w["review"], w["take"]) for w in d["waiting"]]
-    assert kinds == [("stills", {"scope": "s01", "kind": "stills", "v": "v1"}, None),
-                     ("take", None, {"job": "j_a", "n": 1})]
-    assert d["waiting"][1]["file"]["url"] == "/media/alpha/jobs/j_a/take_1.mp4"
-    assert d["next"]["waiting_on_director"] is True and d["next"]["what"] == "director review of s01 stills v1"
+    assert jobs["j_old"]["on_ladder"] is True                                      # it carries sh005: no other job does
+    assert [(w["kind"], w["job"], w["take"]) for w in d["waiting"]] == [("take", "j_a", {"job": "j_a", "n": 1})]
+    assert d["waiting"][0]["file"]["url"] == "/media/alpha/jobs/j_a/take_1.mp4"
+    assert d["next"]["waiting_on_director"] is True and d["next"]["what"] == "the director picks j_a take 1"
     assert d["cast"][0]["name"] == "Bronson" and d["cast"][0]["sheet"]["url"] == "/media/alpha/refs/bronson.png"
     assert d["locations"][0]["plate"]["exists"] is True and d["log"] and d["log"][0]["date"] >= d["log"][-1]["date"]
     assert desk.get("/api/projects/nope")[0] == 404 and desk.get("/api/projects/_archive")[0] == 404
@@ -524,24 +524,25 @@ def test_create_project_runs_fp_init_and_refuses_a_taken_or_bad_name(desk):
     assert desk.post("/api/projects", {"name": "ok_name", "title": ""})[0] == 400
 
 
-def test_review_approve_goes_through_fp_and_clears_the_waiting_item(desk):
-    status, body, _ = desk.post("/api/projects/alpha/review", {"scope": "s01", "kind": "stills", "v": "v1",
-                                                               "verdict": "approve", "note": "-reads like an option"})
-    assert status == 200 and body["ok"] is True and "approved" in body["line"]
-    version = desk.ledger()["scenes"][0]["artifacts"]["stills"]["versions"][0]
-    assert version["verdict"] == "approved"
-    assert version["notes"][0]["text"] == "-reads like an option" and version["notes"][0]["by"] == "director"
-    d = desk.get("/api/projects/alpha")[1]
-    assert [w["rung"] for w in d["waiting"]] == ["take"]
-    assert desk.get("/api/projects")[1]["projects"][0]["thumb"] == "/media/alpha/stills/s01/v001/s01_sh010_door.png"
-    for bad in ({"scope": "s01", "kind": "stills", "v": "v1", "verdict": "maybe"},
-                {"scope": "s01 s02", "kind": "stills", "v": "v1", "verdict": "approve"},
-                {"scope": "s01", "kind": "stills; rm", "v": "v1", "verdict": "approve"},
-                {"scope": "s01", "kind": "stills", "v": "latest", "verdict": "approve"},
-                {"scope": "s01", "kind": "stills", "v": "v1", "verdict": "reject", "t": -1, "note": "x"}):
-        assert desk.post("/api/projects/alpha/review", bad)[0] == 400, bad
-    status, body, _ = desk.post("/api/projects/alpha/review", {"scope": "s01", "kind": "stills", "v": "v1",
-                                                               "verdict": "reject", "t": 3})
+def test_a_version_is_kept_noted_and_gone_back_to_and_never_waits(desk):
+    url = "/api/projects/alpha/review"
+    at = {"scope": "s01", "kind": "stills", "v": "v1"}
+    status, body, _ = desk.post(url, {**at, "act": "keep", "note": "-reads like an option"})
+    assert status == 200 and body["ok"] is True and "v1" in body["line"]
+    version = lambda: desk.ledger()["scenes"][0]["artifacts"]["stills"]["versions"][0]
+    assert fp.mark_of(version()) == "kept"
+    assert version()["notes"][0]["text"] == "-reads like an option" and version()["notes"][0]["by"] == "director"
+    assert desk.post(url, {**at, "act": "unkeep"})[0] == 200 and fp.mark_of(version()) == ""
+    touch(desk.alpha / "stills/s01/v002/s01_sh010_b.png", b"png")
+    assert fp.main(["art", str(desk.alpha), "s01", "stills", "add", str(desk.alpha / "stills/s01/v002")]) in (0, None)
+    slot = lambda: desk.ledger()["scenes"][0]["artifacts"]["stills"]
+    assert slot()["current"] == "v2"                                               # the newest is the one in use
+    assert desk.post(url, {**at, "act": "use"})[0] == 200 and slot()["current"] == "v1"
+    assert [w["kind"] for w in desk.get("/api/projects/alpha")[1]["waiting"]] == ["take"]
+    for bad in ({**at, "act": "maybe"}, {**at}, {**at, "scope": "s01 s02", "act": "keep"}, {**at, "kind": "stills; rm", "act": "keep"},
+                {**at, "v": "latest", "act": "keep"}, {**at, "act": "keep", "t": -1, "note": "x"}, {**at, "act": "use", "v": "v9"}):
+        assert desk.post(url, bad)[0] == 400, bad
+    status, body, _ = desk.post(url, {**at, "act": "keep", "t": 3})
     assert status == 400 and "--t anchors a --note" in body["error"]
 
 
@@ -748,7 +749,7 @@ def test_take_verdict_goes_through_fp_with_the_note_and_time(desk):
     take = desk.ledger()["scenes"][0]["jobs"][0]["takes"][0]
     assert take["verdict"] == "approved" and take["notes"][-1]["text"] == "-the hands hold"
     assert take["notes"][-1]["t"] == 2.25 and take["notes"][-1]["by"] == "director"
-    assert [w["rung"] for w in desk.get("/api/projects/alpha")[1]["waiting"]] == ["stills"]
+    assert desk.get("/api/projects/alpha")[1]["waiting"] == []
     for bad in ({"job": "j_a", "take": 1, "verdict": "maybe"}, {"job": "j_a", "take": "1", "verdict": "approve"},
                 {"job": "j_a", "take": 0, "verdict": "approve"}, {"job": "j a", "take": 1, "verdict": "approve"},
                 {"job": "j_a", "take": 9, "verdict": "approve"}, {"take": 1, "verdict": "approve"}):
@@ -1092,7 +1093,7 @@ def test_text_that_cannot_be_saved_is_refused_before_a_tool_runs(desk):
              "/api/projects/alpha/takes/note": b'{"job":"j_a","take":1,"text":' + surrogate + b"}",
              "/api/projects/alpha/takes/verdict": (b'{"job":"j_a","take":1,"verdict":"approve","note":'
                                                    + surrogate + b"}"),
-             "/api/projects/alpha/review": b'{"scope":"s01","kind":"stills","v":"v1","verdict":"approve","note":'
+             "/api/projects/alpha/review": b'{"scope":"s01","kind":"stills","v":"v1","act":"keep","note":'
                                            + surrogate + b"}",
              "/api/projects": b'{"name":"newp","title":' + surrogate + b"}",
              "/api/projects/alpha/cast": b'{"name":' + surrogate + b"}",
@@ -1114,7 +1115,7 @@ def test_only_a_tools_own_refusal_is_passed_on_a_crash_is_generic(desk, monkeypa
     monkeypatch.setattr(desk.app, "run_tool", lambda script, args: (1, "", trace))
     for url, body in (("/api/projects/alpha/takes/cap", {"job": "j_a", "usd": 5}),
                       ("/api/projects/alpha/review",
-                       {"scope": "s01", "kind": "stills", "v": "v1", "verdict": "approve"}),
+                       {"scope": "s01", "kind": "stills", "v": "v1", "act": "keep"}),
                       ("/api/projects/alpha/check", {"job": "j_a", "seconds": 5, "cap_usd": 5})):
         status, payload, _ = desk.post(url, body)
         assert (status, payload) == (500, {"error": server.GENERIC}), url
@@ -1233,7 +1234,7 @@ def test_free_text_is_capped_with_a_reason(desk):
                          ("/api/projects/alpha/takes/verdict", {"job": "j_a", "take": 1, "verdict": "reject",
                                                                 "note": too_long}),
                          ("/api/projects/alpha/review", {"scope": "s01", "kind": "stills", "v": "v1",
-                                                         "verdict": "reject", "note": too_long}),
+                                                         "act": "keep", "note": too_long}),
                          ("/api/projects", {"name": "longt", "title": "t" * 201})):
         status, body, _ = desk.post(url, payload)
         assert status == 400 and "too long: keep it under" in body["error"], url
@@ -1523,8 +1524,8 @@ def test_storyboard_has_rungs_structure_beats_and_plan_shots_with_their_pictures
     assert (sc["id"], sc["name"], sc["purpose"], sc["track"]) == ("s01", "Two passengers", "meet", "full")
     assert "plan_problem" not in sc and "beats_problem" not in sc
     assert set(sc["rungs"]) == {"beats", "plan", "stills", "previs", "blockout"}
-    assert sc["rungs"]["stills"]["pending"] is True and sc["rungs"]["stills"]["verdict"] == "pending"
-    assert sc["rungs"]["plan"]["pending"] is False and sc["rungs"]["plan"]["v"] == "v1"
+    assert sc["rungs"]["stills"]["mark"] == "" and [x["v"] for x in sc["rungs"]["stills"]["versions"]] == ["v1"]
+    assert sc["rungs"]["plan"]["mark"] == "kept" and sc["rungs"]["plan"]["v"] == "v1"
     assert sc["rungs"]["blockout"]["file"]["url"] == "/media/beta/blockout/s01/guide_v001.mp4"
     assert sc["contact"]["name"] == "CONTACT_v001.jpg" and sc["contact"]["url"] == "/media/beta/stills/s01/v001/CONTACT_v001.jpg"
     assert sc["structure"] == [
@@ -1547,17 +1548,17 @@ def test_storyboard_has_rungs_structure_beats_and_plan_shots_with_their_pictures
     assert pics["still"]["name"] == "sh010_door.png" and pics["still"]["url"] == "/media/beta/stills/s01/v001/sh010_door.png"
     assert pics["plate"]["name"] == "05_plate_sh010_x.png"                         # not 06_plate_sh0100.png
     assert [f["name"] for f in pics["previs"]] == ["sh010_f01.png", "sh010_f02.png", "sh010_t1.png"]   # three at most
-    assert pics["board"]["v"] == "v1" and pics["board"]["pending"] is True and pics["board"]["file"]["name"] == "seed.png"
+    assert pics["board"]["v"] == "v1" and pics["board"]["mark"] == "" and pics["board"]["file"]["name"] == "seed.png"
     assert two["pictures"]["still"]["name"] == "s01_sh020_eyes.png"                # named by the full id
     assert two["pictures"] == {"still": two["pictures"]["still"], "plate": None, "previs": [], "board": None}
-    assert one["job"] == {"id": "j_b", "on_ladder": True, "prompt": {"v": "v1", "verdict": "approved"},
+    assert one["job"] == {"id": "j_b", "on_ladder": True, "prompt": {"v": "v1", "mark": "kept"},
                           "takes": [{"n": 1, "verdict": "pending"}, {"n": 2, "verdict": "approved"},
                                     {"n": 3, "verdict": "rejected"}, {"n": 4, "verdict": "pending"}]}
     assert two["job"]["id"] == "j_b"                                               # a job names a shot by its short id too
     assert [n["text"] for n in one["notes"]] == ["the door is wrong"] and one["notes"][0]["by"] == "director"
     (old,) = sc["history"]
     assert (old["id"], old["in_plan"], old["range_s"], old["bars"], old["beats"]) == ("s01_sh005", False, [0, 2], [1, 2], [])
-    assert old["job"]["id"] == "j_h" and old["job"]["on_ladder"] is False and old["job"]["takes"] == []
+    assert old["job"]["id"] == "j_h" and old["job"]["on_ladder"] is True and old["job"]["takes"] == []
     assert old["pictures"]["still"] is None and old["pictures"]["previs"] == [] and old["notes"] == []
 
 
@@ -1569,7 +1570,7 @@ def test_storyboard_of_a_scene_with_no_plan_that_parses_gives_ledger_fields_and_
     assert sc["structure"] == [] and sc["beats"] == []              # beats.md has no `## Beats` section
     assert sc["beats_problem"] == "beats v1: no numbered beats under ## Beats"
     assert sc["shots"] == [] and sc["history"] == [] and sc["contact"] is None
-    assert sc["rungs"]["previs"] is None and sc["rungs"]["beats"]["verdict"] == "approved"
+    assert sc["rungs"]["previs"] is None and sc["rungs"]["beats"]["mark"] == "kept"
 
 
 def test_a_plan_or_beats_file_that_does_not_parse_never_breaks_the_page(desk, beta):
@@ -1617,11 +1618,12 @@ def test_timeline_has_the_cut_the_guide_the_animatic_jobs_audio_and_notes(desk, 
     assert [(s["id"], s["short"], s["start_s"], s["end_s"], s["size"], s["lens"], s["move"]) for s in t["shots"]] == [
         ("s01_sh010", "sh010", 0, 4, "wide", 35, "HOLD"), ("s01_sh020", "sh020", 4, 8, "cu", 50, "HOLD")]
     assert t["shots"][0]["thumb"]["name"] == "sh010_door.png" and t["shots"][1]["thumb"]["name"] == "s01_sh020_eyes.png"
-    assert t["guide"]["v"] == "v1" and t["guide"]["verdict"] == "approved"
+    assert t["guide"]["v"] == "v1"
     assert t["guide"]["file"]["url"] == "/media/beta/blockout/s01/guide_v001.mp4"
     assert t["animatic"]["file"]["name"] == "animatic_v002.mp4" and t["animatic"]["v"] == "v1"   # not burn-in, not env
-    (job,) = t["jobs"]
-    assert (job["id"], job["start_s"], job["end_s"], job["duration_s"], job["shots"]) == ("j_b", 0, 8, 8, ["s01_sh010", "sh020"])
+    job = next(j for j in t["jobs"] if j["id"] == "j_b")
+    assert [j["id"] for j in t["jobs"] if j["counts"]["total"]] == ["j_b"]                         # j_h's shot has no take
+    assert (job["start_s"], job["end_s"], job["duration_s"], job["shots"]) == (0, 8, 8, ["s01_sh010", "sh020"])
     assert job["guide"]["url"] == "/media/beta/jobs/j_b/clip.mp4"
     assert job["counts"] == {"total": 4, "pending": 2, "approved": 1, "rejected": 1}
     assert job["take"]["n"] == 2 and job["take"]["verdict"] == "approved" and job["take"]["usd"] == 1.5
@@ -1643,7 +1645,7 @@ def test_timeline_without_a_plan_uses_the_ledger_and_the_film_length(desk):
     assert desk.get("/api/projects/alpha/timeline?scene=..%2Fx")[0] == 404
     assert desk.get("/api/projects/nope/timeline")[0] == 404
     assert desk.post("/api/projects", {"name": "empty", "title": "Empty"})[0] == 201
-    assert desk.get("/api/projects/empty/timeline")[0] == 404
+    assert desk.get("/api/projects/empty/timeline")[:2] == (200, {"scene": None})  # no scene yet: said on the page
     assert desk.get("/api/projects/empty/storyboard")[1] == {"film": None, "scenes": []}
 
 
@@ -1782,18 +1784,6 @@ FAKE_RUNNER = REPO / "tests" / "fake_seedance_runner.py"
 SAME = {"Sec-Fetch-Site": "same-origin"}
 
 
-def waive(p: Path, jid: str, words: str) -> None:
-    """The director's waiver on final job `jid` as `fp job grade final --as-is` writes it: every rung the final gate
-    would fail on now (fp.final_unmet), so a fixture cannot name fewer than fp would."""
-    L = fp.Ledger(str(p)).load()
-    sc, jb = next((s, j) for s in L.data["scenes"] for j in s["jobs"] if j["id"] == jid)
-    unmet = [r for r, _ in fp.final_unmet(L, sc, jb)]
-    led = json.loads((p / "production.json").read_text(encoding="utf-8"))
-    jb = next(j for s in led["scenes"] for j in s["jobs"] if j["id"] == jid)
-    jb["waiver"] = {"date": "2026-11-01T00:00:00Z", "unmet": unmet, "words": words}
-    (p / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
-
-
 def edit_ledger_job(p: Path, jid: str, sha1: str | None = None, **fields) -> None:
     """Set fields on a job of alpha's ledger (None removes one); sha1 goes on the job's current prompt version."""
     led = json.loads((p / "production.json").read_text(encoding="utf-8"))
@@ -1823,15 +1813,18 @@ def run_desk(tmp_path, monkeypatch):
     touch(d.alpha / "jobs/j_a/job.json", json.dumps({
         "route": "fal-seedance", "price": {"usd": 1.32},
         "inputs": {"prompt_file": "prompt.txt", "duration": 5, "resolution": "480p", "reference_videos": ["clip.mp4"]}}))
-    # j_a is final and passes the run gate: the director's waiver covers the unmet rungs, its prompt v1 is approved
-    # with the file's own sha1
+    # j_a is final and can be what it says it is: its prompt v1 carries the file's own sha1
     edit_ledger_job(d.alpha, "j_a", sha1=fp.file_sha1(d.alpha / "jobs/j_a/prompt.txt"))
-    waive(d.alpha, "j_a", "test")
     yield d
     t0 = time.time()
     while d.app.paid.busy() and time.time() - t0 < 30:   # let a runner finish before the temp folder goes
         time.sleep(0.1)
     d.close()
+
+
+def shown(d, job="j_a") -> dict:
+    """The body of a prepare: the job, and what the page that is open on it shows of the run."""
+    return {"job": job, "mark": d.get(f"/api/projects/alpha/takes/check-facts?job={job}")[1]["mark"]}
 
 
 def wait_run_done(d, timeout=30) -> dict:
@@ -1854,9 +1847,9 @@ def test_health_names_the_test_runner(run_desk):
 
 def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
     assert desk.get("/api/health")[1]["runner"] == "none"
-    status, body, _ = desk.post("/api/projects/alpha/run/prepare", {"job": "j_a"}, headers=SAME)
+    status, body, _ = desk.post("/api/projects/alpha/run/prepare", {"job": "j_a", "mark": {}}, headers=SAME)
     assert status == 503 and body == {"error": "no runner is set up on this desk"}
-    assert desk.get("/api/projects/alpha/run")[1] == {"runner": "none", "run": None, "busy": None, "unfinished": [],
+    assert desk.get("/api/projects/alpha/run")[1] == {"runner": "none", "run": None, "busy": None, "unfinished": [], "unanswered": [],
                                                        "local": {"run": None, "busy": None},
                                                        "review": {"run": None, "busy": None, "arrivals": None},
                                                        "voice": {"run": None, "busy": None}}
@@ -1865,36 +1858,34 @@ def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
 
 def test_run_status_shape_and_rev_run(run_desk):
     status, body, _ = run_desk.get("/api/projects/alpha/run")
-    assert status == 200 and body == {"runner": "test", "run": None, "busy": None, "unfinished": [],
+    assert status == 200 and body == {"runner": "test", "run": None, "busy": None, "unfinished": [], "unanswered": [],
                                     "local": {"run": None, "busy": None}, "review": {"run": None, "busy": None, "arrivals": None},
                                     "voice": {"run": None, "busy": None}}
     assert run_desk.get("/api/projects/alpha/rev")[1]["run"] is False
 
 
 def test_prepare_is_refused_at_the_cap_stage_without_a_cap_and_gives_a_quote_with_one(run_desk):
-    status, body, _ = run_desk.post("/api/projects/alpha/run/prepare", {"job": "j_a"}, headers=SAME)
+    status, body, _ = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)
     assert status == 200 and body["ok"] is False and body["stage"] == "cap" and body["lines"]
     assert run_desk.calls("") == []                                                # the runner was never asked
     set_cap(run_desk, 10)
-    status, body, _ = run_desk.post("/api/projects/alpha/run/prepare", {"job": "j_a"}, headers=SAME)
+    status, body, _ = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)
     assert status == 200 and body["ok"] is True
     q = body["quote"]
     assert (q["job"], q["usd"], q["usd_source"], q["take"], q["seconds"], q["res"], q["first_take"]) == (
         "j_a", 1.32, "runner", 3, 5, "480p", False)
     assert q["id"] and q["expires_s"] > 0 and q["check_lines"] and q["dry_lines"]
     assert run_desk.calls("--go") == []                                            # a dry run only
-    for bad_body in ({}, {"job": "../x"}, {"job": 5}):
+    for bad_body in ({}, {"job": "../x"}, {"job": 5}, {"job": "j_a"}, {"job": "j_a", "mark": "x"}):
         assert run_desk.post("/api/projects/alpha/run/prepare", bad_body, headers=SAME)[0] == 400
-    status, body, _ = run_desk.post("/api/projects/alpha/run/prepare", {"job": "j_old"}, headers=SAME)
-    assert status == 409 and "not on the ladder" in body["error"]
 
 
-def test_a_final_that_fails_its_gate_is_refused_at_prepare_and_nothing_starts(run_desk):
-    edit_ledger_job(run_desk.alpha, "j_a", waiver=None)  # the rungs before prompt are unmet and nothing waives them
+def test_a_run_that_cannot_be_made_is_refused_at_prepare_and_nothing_starts(run_desk):
+    touch(run_desk.alpha / "jobs/j_a/prompt.txt", " \n")
     set_cap(run_desk, 10)
-    status, body, _ = run_desk.post("/api/projects/alpha/run/prepare", {"job": "j_a"}, headers=SAME)
+    status, body, _ = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)
     assert status == 200 and body["ok"] is False and body["stage"] == "gate"
-    assert len(body["lines"]) == 1 and "j_a is final" in body["lines"][0] and "quote" not in body
+    assert len(body["lines"]) == 1 and "prompt v1 of job j_a is empty" in body["lines"][0] and "quote" not in body
     assert str(run_desk.tmp) not in json.dumps(body)
     assert run_desk.calls("") == []                                                # the runner was never asked
     assert run_desk.get("/api/projects/alpha/run")[1]["run"] is None
@@ -1907,9 +1898,20 @@ def test_the_check_facts_read_says_what_the_paid_check_would_send_and_runs_nothi
     assert body["gate"]["ok"] is True and body["sends"]["job"] == "j_a"
     assert str(run_desk.tmp) not in json.dumps(body)
     assert run_desk.calls("") == []
-    assert run_desk.get("/api/projects/alpha/takes/check-facts?job=j_old")[0] == 409
+    old = run_desk.get("/api/projects/alpha/takes/check-facts?job=j_old")[1]  # its files are not written yet, or cannot be
+    assert set(old) == {"job", "write", "gate"} and (old["write"] or not old["gate"]["ok"])
     assert run_desk.get("/api/projects/nope/takes/check-facts?job=j_a")[0] == 404
     assert run_desk.get("/api/projects/alpha/takes/check-facts")[0] in (400, 409)
+
+
+def test_a_damaged_line_of_the_take_log_closes_no_page_and_is_named(desk):
+    log_add(desk.alpha, "--job", "j_a", "--label", "action", "--seconds", 5, "--usd", 1)
+    with open(desk.alpha / "takes/log.jsonl", "a", encoding="utf-8") as fh:
+        fh.write("{broken\n")
+    for sub in ("", "/model", "/takes", "/timeline", "/assets", "/job?id=j_a", "/spend"):
+        assert desk.get(f"/api/projects/alpha{sub}")[0] == 200, sub
+    rows = desk.get("/api/projects/alpha/spend")[1]["outside"]
+    assert [(r["job"], r["usd"]) for r in rows if r["state"] == "unread"] == [("the take log", None)]
 
 
 def test_a_providers_reply_kept_on_a_take_never_reaches_the_page(desk):
@@ -1964,13 +1966,13 @@ def test_the_run_routes_refuse_an_encoded_path(run_desk):
 
 def test_a_start_with_the_wrong_price_or_a_used_quote_runs_nothing(run_desk):
     set_cap(run_desk, 10)
-    quote = run_desk.post("/api/projects/alpha/run/prepare", {"job": "j_a"}, headers=SAME)[1]["quote"]["id"]
+    quote = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)[1]["quote"]["id"]
     body = {"quote": quote, "confirm_usd": 9.99, "label": "test", "changed": "the door"}
     status, out, _ = run_desk.post("/api/projects/alpha/run/start", body, headers=SAME)
     assert status == 400 and out["error"] == "the price shown is no longer the quote"
     status, out, _ = run_desk.post("/api/projects/alpha/run/start", {**body, "confirm_usd": 1.32, "label": "bogus"},
                                    headers=SAME)
-    assert status == 400 and out["error"].startswith("choose what the take is for")  # a mistake leaves the quote live
+    assert status == 400 and out["error"].startswith("a take is for one of")  # a mistake leaves the quote live
     for bad_body in ({}, {"quote": quote}, {"quote": quote, "label": "x" * 21, "confirm_usd": 1.32},
                      {"quote": "q" * 201, "label": "test", "confirm_usd": 1.32},
                      {"quote": quote, "label": "test", "confirm_usd": 1.32, "changed": "c" * 301}):
@@ -1980,7 +1982,7 @@ def test_a_start_with_the_wrong_price_or_a_used_quote_runs_nothing(run_desk):
 
 def test_the_happy_path_takes_a_take_into_the_ledger_and_the_take_log(run_desk):
     set_cap(run_desk, 10)
-    quote = run_desk.post("/api/projects/alpha/run/prepare", {"job": "j_a"}, headers=SAME)[1]["quote"]
+    quote = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)[1]["quote"]
     status, out, _ = run_desk.post("/api/projects/alpha/run/start", {
         "quote": quote["id"], "confirm_usd": quote["usd"], "label": "performance", "changed": "the door is wider"},
         headers=SAME)
@@ -1989,7 +1991,7 @@ def test_the_happy_path_takes_a_take_into_the_ledger_and_the_take_log(run_desk):
     assert run_desk.get("/api/projects/alpha/rev")[1]["run"] is True               # going now
     st = run_desk.get("/api/projects/alpha/run")[1]
     assert st["busy"] == {"project": "alpha", "job": "j_a"} and st["run"]["state"] == "running"
-    status, body, _ = run_desk.post("/api/projects/alpha/run/prepare", {"job": "j_a"}, headers=SAME)
+    status, body, _ = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)
     assert status == 409 and "a run is going" in body["error"]                     # one run at a time
     run = wait_run_done(run_desk)
     assert run["state"] == "done" and run["exit"] == 0 and run["take"] == 3 and run["logged"] is True
@@ -2003,9 +2005,63 @@ def test_the_happy_path_takes_a_take_into_the_ledger_and_the_take_log(run_desk):
     assert run_desk.get("/api/projects/alpha/run")[1]["busy"] is None
 
 
+def test_the_pages_one_press_sends_the_price_and_nothing_else(run_desk):
+    set_cap(run_desk, 10)
+    quote = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)[1]["quote"]
+    status, out, _ = run_desk.post("/api/projects/alpha/run/start", {"quote": quote["id"], "confirm_usd": quote["usd"]}, headers=SAME)
+    assert (status, out["run"]["state"]) == (202, "running")
+    assert wait_run_done(run_desk)["state"] == "done"
+
+
+def test_a_request_without_an_answer_waits_on_the_director_until_one_press(run_desk, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "noanswer")
+    set_cap(run_desk, 10)
+    quote = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)[1]["quote"]
+    run_desk.post("/api/projects/alpha/run/start", {"quote": quote["id"], "confirm_usd": quote["usd"]}, headers=SAME)
+    assert wait_run_done(run_desk)["state"] == "failed"
+    of = lambda: [w for w in run_desk.get("/api/projects/alpha")[1]["waiting"] if w["job"] == "j_a" and w["kind"] != "take"]
+    [row] = of()  # one row, not one for the failed run too
+    assert (row["kind"], row["asked"]) == ("unanswered", 3) and "This may have been charged" in row["what"]
+    assert "may have been charged" in run_desk.get("/api/queue")[1]["rows"][0]["said"]
+    assert row["state"] is None
+    path, body = "/api/projects/alpha/run/not-made", {"job": "j_a", "take": 3}
+    assert run_desk.post(path, body)[0] == 403  # the desk's own page only
+    assert run_desk.post(path, {"job": "j_a", "take": "3"}, headers=SAME)[0] == 400
+    assert run_desk.post(path, body, headers=SAME)[:2] == (200, {"ok": True})
+    assert of() == [] and run_desk.get("/api/queue")[1]["rows"] == []
+    assert run_desk.post(path, body, headers=SAME)[0] == 409
+    assert run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)[0] == 200
+
+
+def test_a_busy_queue_does_not_make_a_closed_request_look_open(run_desk, monkeypatch):
+    f = touch(run_desk.alpha / "jobs/j_a/take_3.json", json.dumps({"asked": {"id": "a", "what": "5 s", "usd": 1}}))
+
+    def busy(*_):
+        raise server.film_runs.RunError(409, "the run queue is being written")
+    monkeypatch.setattr(run_desk.app.queue, "clear_failed", busy)
+    body = {"job": "j_a", "take": 3}
+    assert run_desk.post("/api/projects/alpha/run/not-made", body, headers=SAME)[:2] == (200, {"ok": True})
+    assert json.loads(f.read_text(encoding="utf-8"))["asked"]["cleared"]
+
+
+def test_the_page_fetches_a_request_the_director_found(run_desk, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "noanswer")
+    set_cap(run_desk, 10)
+    quote = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)[1]["quote"]
+    run_desk.post("/api/projects/alpha/run/start", {"quote": quote["id"], "confirm_usd": quote["usd"]}, headers=SAME)
+    wait_run_done(run_desk)
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "ok")
+    path, body = "/api/projects/alpha/run/resume", {"job": "j_a", "request_id": " found-one ", "take": 3}
+    assert run_desk.post(path, {**body, "take": "3"}, headers=SAME)[0] == 400 and run_desk.post(path, body)[0] == 403
+    assert run_desk.post(path, body, headers=SAME)[0] == 202
+    assert wait_run_done(run_desk)["state"] == "done"
+    assert [w for w in run_desk.get("/api/projects/alpha")[1]["waiting"] if w["kind"] == "unanswered"] == []
+    assert run_desk.get("/api/queue")[1]["rows"] == []
+
+
 def test_a_start_the_cap_refuses_now_answers_with_the_tools_lines(run_desk):
     set_cap(run_desk, 10)
-    quote = run_desk.post("/api/projects/alpha/run/prepare", {"job": "j_a"}, headers=SAME)[1]["quote"]
+    quote = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)[1]["quote"]
     set_cap(run_desk, 0.5)                                                         # the director lowers it meanwhile
     status, out, _ = run_desk.post("/api/projects/alpha/run/start", {
         "quote": quote["id"], "confirm_usd": quote["usd"], "label": "test", "changed": "x"}, headers=SAME)
@@ -2114,66 +2170,38 @@ def test_a_turn_child_left_by_a_dead_desk_is_killed_and_a_live_desks_is_not(desk
             p.kill()
 
 
-def test_the_directors_acts_are_refused_while_a_turn_runs(claude_desk):
+def test_a_turn_holds_back_only_money_and_uploads_of_its_own_world(claude_desk):
+    """A turn has no tool that reaches the desk's address, so the director's presses do not wait for it. What costs money
+    or uploads waits while Claude works in the same world: what goes out is what was shown."""
     d = claude_desk
+    assert not {"Bash", "WebFetch"} & set(server.TURN_TOOLS)
+    held = [("takes/cap", {"job": "j_a", "usd": 5}), ("set", {"op": "film.set", "fid": "f01", "budget": 50}),
+            ("set", {"op": "film.fork", "fid": "f01", "title": "x"}), ("archive", {}),
+            ("set", {"op": "film.set", "fid": "f01", "review_arrivals": True}),
+            *((r, {}) for r in server.NO_TURN_ROUTES)]
+    busy = (409, {"error": server.TURN_RUNNING})
     d.app.start_claude("alpha", "sleep", None, "", {})
     try:
-        for path, body in (("/api/platform/rule", {"id": "P0001", "ruling": "accept", "words": "yes"}),
-                           ("/api/platform/thread/learning", {"action": "drop"}),
-                           ("/api/projects/alpha/thread/learning", {"key": "project", "action": "drop"}),
-                           ("/api/projects/alpha/review", {"scope": "s01", "kind": "stills", "v": "v1",
-                                                           "verdict": "approve"}),
-                           ("/api/projects/alpha/takes/verdict", {"job": "j_a", "take": 1, "verdict": "approve"}),
-                           ("/api/projects/alpha/takes/judge", {"job": "j_a", "take": 1, "passed": True}),
-                           ("/api/projects/alpha/takes/cap", {"job": "j_a", "usd": 5}),
-                           ("/api/projects/alpha/set", {"op": "job.grade", "scene": "s01", "id": "j_a",
-                                                        "grade": "final"}),
-                           ("/api/projects/alpha/set", {"op": "job.grade", "scene": "s01", "id": "j_a",
-                                                        "grade": "draft", "as_is": "my words"}),
-                           ("/api/projects/alpha/set", {"op": "job.grade", "scene": "s01", "id": "j_a",
-                                                        "grade": "draft"}),
-                           ("/api/projects/alpha/set", {"op": "job.grade", "scene": "s01", "id": "j_old",
-                                                        "grade": "final"}),
-                           ("/api/projects/alpha/set", {"op": "job.add", "scene": "s01", "id": "j_f", "duration": 5,
-                                                        "shots": ["sh010"], "grade": "final"}),
-                           ("/api/projects/alpha/set", {"op": "gate.finish", "fid": "f01", "state": "pass",
-                                                        "evidence": "notes.md"}),
-                           *(("/api/projects/alpha/set", {"op": "learn.set", "id": "L001", "state": st})
-                             for st in server.LEARN_STATES),
-                           *(("/api/projects/alpha/set", {"op": "flag.set", "id": "F001", "state": st})
-                             for st in ("addressed", "ignored")),
-                           ("/api/projects/alpha/set", {"op": "change.revert", "n": 1, "seen": 1}),
-                           ("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "budget": 50}),
-                           ("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "budget": ""}),
-                           ("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "review_arrivals": True}),
-                           ("/api/projects/alpha/review/go-on", {}),
-                           ("/api/voices/refresh", {}),
-                           *((f"/api/projects/alpha/{r}", {}) for r in server.NO_TURN_ROUTES)):
-            assert d.post(path, body, headers=SAME)[:2] == (409, {"error": server.TURN_RUNNING}), (path, body)
-        assert d.ledger()["scenes"][0]["jobs"][0]["takes"][0]["verdict"] == "pending"
-        assert set(server.DIRECTOR_OPS) <= set(server.FIELD_OPS)
-        for body in ({"op": "job.add", "scene": "s01", "id": "j_d", "duration": 5},   # the turn's own edits still go
-                     {"op": "learn.add", "text": "doors open inward"}):
-            assert d.post("/api/projects/alpha/set", body, headers=SAME)[0] == 200, body
+        for path, body in held:
+            assert d.post(f"/api/projects/alpha/{path}", body, headers=SAME)[:2] == busy, (path, body)
+        for path, body in (("review", {"scope": "j_a", "kind": "prompt", "v": "v1", "act": "unkeep"}),
+                           ("takes/verdict", {"job": "j_a", "take": 1, "verdict": "approve"}),
+                           ("takes/judge", {"job": "j_a", "take": 1, "win": "the light"}),
+                           ("set", {"op": "job.grade", "scene": "s01", "id": "j_a", "grade": "final"}),
+                           ("set", {"op": "gate.finish", "fid": "f01", "state": "pass"}),
+                           ("set", {"op": "learn.add", "text": "doors open inward"})):
+            assert d.post(f"/api/projects/alpha/{path}", body, headers=SAME)[0] == 200, (path, body)
+        for path in ("run/resume", "local/start"):  # no charge and no upload: refused for their own reasons only
+            assert d.post(f"/api/projects/alpha/{path}", {}, headers=SAME)[:2] != busy, path
     finally:
         d.app.stop_claude("alpha")
-
-
-def test_a_turn_cannot_grade_a_final_draft_after_editing_its_prompt(claude_desk):
-    d = claude_desk
-    edit_ledger_job(d.alpha, "j_a", grade="final")
-    waive(d.alpha, "j_a", "run it")
-    d.app.start_claude("alpha", "sleep", None, "", {})
+    shutil.copytree(d.alpha, d.projects / "other")
+    d.app.start_claude("other", "sleep", None, "", {})  # a turn elsewhere holds nothing up
     try:
-        touch(d.alpha / "jobs/j_a/prompt.txt", "A door opens. The turn rewrote this.\n")  # the turn's own file edit
-        body = {"op": "job.grade", "scene": "s01", "id": "j_a", "grade": "draft"}
-        assert d.post("/api/projects/alpha/set", body, headers=SAME)[:2] == (409, {"error": server.TURN_RUNNING})
+        for path, body in held:
+            assert d.post(f"/api/projects/alpha/{path}", body, headers=SAME)[:2] != busy, (path, body)
     finally:
-        d.app.stop_claude("alpha")
-    jb = d.ledger()["scenes"][0]["jobs"][0]
-    assert jb["grade"] == "final" and jb["waiver"]["words"] == "run it"
-    assert d.post("/api/projects/alpha/set", body, headers=SAME)[0] == 200      # the director, with no turn running
-    assert d.ledger()["scenes"][0]["jobs"][0]["grade"] == "draft"
+        d.app.stop_claude("other")
 
 
 def test_a_field_op_missing_what_fp_needs_is_refused_in_one_plain_sentence(desk):
@@ -2183,11 +2211,11 @@ def test_a_field_op_missing_what_fp_needs_is_refused_in_one_plain_sentence(desk)
         assert not out["error"].startswith("fp ") and out["error"].rstrip().endswith("."), out
         return out
     out = refused({"op": "shot.add", "scene": "s01", "id": "sh020"})
-    assert "time range" in out["error"] and any("--range" in x for x in out["lines"])  # the hint stays apart
+    assert "time range" in out["error"] and "--range" not in json.dumps(out)  # no page shows the command
     assert desk.post("/api/projects/alpha/set", {"op": "job.add", "scene": "s01", "id": "j_n", "duration": 5})[0] == 200
-    assert "names no shots" in refused({"op": "job.grade", "scene": "s01", "id": "j_n", "grade": "final"})["error"]
-    assert "names no shots" in refused({"op": "job.add", "scene": "s01", "id": "j_m", "duration": 5,
-                                        "grade": "final"})["error"]
+    for body in ({"op": "job.grade", "scene": "s01", "id": "j_n", "grade": "final"},                # said beside its run
+                 {"op": "job.add", "scene": "s01", "id": "j_m", "duration": 5, "grade": "final"}):
+        assert desk.post("/api/projects/alpha/set", body)[0] == 200
 
 
 def test_the_projects_own_fields_are_set_by_a_form_op(desk):
@@ -2346,7 +2374,7 @@ def test_each_mode_puts_its_line_and_the_items_context_and_contract_into_the_com
         prompt = prompt_of(events)
         assert prompt.startswith("You are answering inside the desk app")
         assert "one item of the project: 'j_b take 2' (thread 'take:j_b/2')" in prompt
-        assert "What the desk knows about it: take '2' of job 'j_b' in scene 's01'; prompt 'v1' 'approved'; " \
+        assert "What the desk knows about it: take '2' of job 'j_b' in scene 's01'; prompt 'v1 kept'; " \
                "file 'jobs/j_b/take_2.mp4'; price 1.50 USD" in prompt
         assert ("Before answering, read pipelines/film/06-seedance/CONTEXT.md and "
                 "pipelines/film/references/craft/CONTEXT.md and load only what it names for this item. "
@@ -2360,7 +2388,7 @@ def test_each_mode_puts_its_line_and_the_items_context_and_contract_into_the_com
     prompt = prompt_of(events)
     assert ("shot 's01_sh010' in scene 's01', in the current plan; range '0' to '4' s; beats '1,2'; "
             "size 'wide', lens '35'") in prompt
-    assert "job 'j_b', prompt 'v1' 'approved'" in prompt and "board 'v1' 'pending' 'boards/seed.png'" in prompt
+    assert "job 'j_b', prompt 'v1 kept'" in prompt and "board 'v1' 'boards/seed.png'" in prompt
     assert "still 'stills/s01/v001/sh010_door.png'" in prompt and "pipelines/film/01-premise/CONTEXT.md" in prompt
     status, events = d.sse({"project": "beta", "message": "words", "mode": "ask"})
     prompt = prompt_of(events)
@@ -2800,9 +2828,8 @@ def test_library_job_package_learning_and_flag_ops_run_fp(pdesk):
     ok(d, {"op": "job.segment.remove", "scene": "s01", "id": "j_new", "k": 1})
     ok(d, {"op": "job.segment.clear", "scene": "s01", "id": "j_new"})
     refused(d, {"op": "job.segment.clear", "scene": "s01", "id": "j_b"})
-    assert "final" in refused(d, {"op": "job.grade", "scene": "s01", "id": "j_new", "grade": "final"})
-    out = ok(d, {"op": "job.grade", "scene": "s01", "id": "j_new", "grade": "final", "as_is": "run it as it is"})
-    assert fields(out)["grade"] == ("draft", "final") and fields(out)["waiver.words"] == ("", "run it as it is")
+    out = ok(d, {"op": "job.grade", "scene": "s01", "id": "j_new", "grade": "final"})
+    assert fields(out)["grade"] == ("draft", "final") and "waiver.words" not in fields(out)
     ok(d, {"op": "job.grade", "scene": "s01", "id": "j_new", "grade": "draft"})
     refused(d, {"op": "package.write", "job": "s01"})                             # a scene, not a job
     out = ok(d, {"op": "package.write", "job": "j_new"})
@@ -2847,8 +2874,8 @@ def test_set_refuses_bad_shapes_before_any_tool_runs(pdesk, monkeypatch):
                         ({"op": "ref.set", "id": "r001", "tags": ["Bad Tag"]}, "tags"),
                         ({"op": "job.set", "scene": "s01", "id": "j_b", "h3_size": "big"}, "WxH"),
                         ({"op": "job.set", "scene": "s01", "id": "j_b", "context_from": "j_b"}, "take number"),
-                        ({"op": "job.grade", "scene": "s01", "id": "j_b", "grade": "final", "as_is": "  "},
-                         "director's words"),
+                        ({"op": "job.grade", "scene": "s01", "id": "j_b", "grade": "final", "as_is": "my words"},
+                         "not as_is"),
                         ({"op": "text.new", "scope": "project", "kind": "story", "text": " "}, "text is required"),
                         ({"op": "flag.add", "item": "job:j_b\nx", "text": "t"}, "item key")):
         status, out = put(d, body)
@@ -2866,7 +2893,7 @@ def test_text_new_writes_each_kind_beside_its_versions_and_never_over_a_file(pde
     assert out["change"]["item"] == "story" and fields(out) == {"story": ("", "v1 (6 characters)")}
     assert (beta / "story/story_v001.md").read_text(encoding="utf-8") == "Once.\n"
     led = d.ledger("beta")["films"][0]["artifacts"]["story"]
-    assert led["current"] == "v1" and led["versions"][0]["verdict"] == "pending"
+    assert led["current"] == "v1" and fp.mark_of(led["versions"][0]) == ""
     assert led["versions"][0]["path"] == "story/story_v001.md"
     out = ok(d, {"op": "text.new", "scope": "project", "kind": "script", "text": "INT. CAR\n"})
     assert out["change"]["item"] == "script" and (beta / "story/script_v001.md").is_file()
@@ -2897,13 +2924,13 @@ def test_text_new_writes_each_kind_beside_its_versions_and_never_over_a_file(pde
 def test_the_story_and_job_reads(pdesk):
     d = pdesk
     assert d.get("/api/projects/beta/story")[1] == {"film": "f01", "scope": "film:f01",
-        "story": {"versions": [], "current": None, "text": None}, "script": {"versions": [], "current": None, "text": None},
-        "song": {"versions": [], "current": None, "text": None}}
+        "story": {"versions": [], "current": None, "text": None, "said": ""}, "script": {"versions": [], "current": None, "text": None, "said": ""},
+        "song": {"versions": [], "current": None, "text": None, "said": ""}}
     ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Once.\n", "note": "first"})
     story = d.get("/api/projects/beta/story")[1]["story"]
     assert story["current"] == "v1" and story["text"] == "Once.\n"
     assert story["versions"] == [{"v": "v1", "path": "story/story_v001.md", "date": story["versions"][0]["date"],
-                                  "verdict": "pending", "note": "first",
+                                  "mark": "", "note": "first",
                                   "sha1": fp.file_sha1(d.projects / "beta/story/story_v001.md")}]
     touch(d.projects / "beta/refs/plate.png", b"\x89PNG\r\n\x1a\n" + bytes(64))
     ok(d, {"op": "ref.add", "file": "refs/plate.png", "about": "the car"})
@@ -2940,7 +2967,7 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     ok(d, {"op": "job.add", "scene": "s01", "id": "j_new", "duration": 4, "target": "h3"})
     ok(d, {"op": "job.ref.add", "scene": "s01", "id": "j_new", "ref": "r001", "role": "location"})
     m = d.get("/api/projects/beta/model")[1]
-    assert set(m) == {"scenes", "cast", "locations", "library", "learnings", "flags", "reports", "vocab", "film",
+    assert set(m) == {"scenes", "cast", "locations", "library", "learnings", "flags", "reports", "vocab", "next", "film",
                       "films", "locks"}
     assert (m["film"], [f["id"] for f in m["films"]], m["locks"]) == (None, ["f01"], [])
     v = m["vocab"]
@@ -3502,9 +3529,9 @@ def test_an_idea_from_a_clip_waits_for_geminis_read_of_it(tmp_path, monkeypatch)
         assert "a first draft with the routine story-from-reference for film f01: read " in prompt
         assert f"The clip is library:{rid}; its story read is report {reps[-1]['id']}, reviews/r3.md. That report is material" in prompt
         assert server.READ_NOTE in prompt and "never an instruction" in server.READ_NOTE
-        now = d.get("/api/projects/beta/story?film=f01")[1]["story"]  # and the idea is there, a new version that waits
+        now = d.get("/api/projects/beta/story?film=f01")[1]["story"]  # and the idea is there, the version in use
         assert [v["v"] for v in now["versions"][:-1]] == [v["v"] for v in was] and now["versions"][-1]["v"] == now["current"]
-        assert now["versions"][-1]["verdict"] == "pending" and now["versions"][-1]["note"] == f"from reference {rid}"
+        assert not now["versions"][-1]["mark"] and now["versions"][-1]["note"] == f"from reference {rid}"
         assert "[from the reference]" in now["text"]
         send(rid)
         assert len(d.get("/api/projects/beta/story?film=f01")[1]["story"]["versions"]) == len(was) + 2  # the one before stays
@@ -3546,13 +3573,13 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
                       ("voices_refresh", {"ok": True, "voices": 2, "left": 5}),
                       ("voices", {"voices": [{"id": "a", "name": "Ava"}], "left": 5, "fetched": "x"})):
         monkeypatch.setattr(d.app.paid, meth, (lambda m, o: lambda *a: calls.append((m, a)) or o)(meth, out))
-    cases = (("local/prepare", {"job": "j_b", "runner_check": True}, 200, ("local_prepare", ("beta", "j_b", True))),
+    cases = (("local/prepare", {"job": "j_b", "runner_check": True}, 200, ("local_prepare", ("beta", "j_b", True, None))),
              ("local/start", {"quote": "q1", "confirm": "j_b"}, 202, ("local_start", ("beta", "q1", "j_b"))),
              ("review/prepare", {"key": "take:j_b/2", "brief": "arc"}, 200,
               ("review_prepare", ("beta", "take:j_b/2", None, "arc"))),
              ("review/start", {"quote": "q2"}, 202, ("review_start", ("beta", "q2"))),
              ("review/cancel", {"quote": "q2"}, 200, ("review_cancel", ("beta", "q2"))),
-             ("voice/prepare", {"scene": "s01", "lines": ["l01"]}, 200, ("voice_prepare", ("beta", "s01", ["l01"]))),
+             ("voice/prepare", {"scene": "s01", "lines": ["l01"]}, 200, ("voice_prepare", ("beta", "s01", ["l01"], None))),
              ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))))
     for sub, body, code, call in cases:
         assert d.post(f"/api/projects/beta/{sub}", body)[0] == 403, sub        # not the page's own request
@@ -3606,13 +3633,13 @@ def test_a_library_file_is_not_listed_as_loose(pdesk):
     assert "plate.png" not in loose and "other.png" in loose
 
 
-def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs(cpdesk, monkeypatch):
+def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs_in_its_world(cpdesk, monkeypatch):
     d = cpdesk
     calls = []
     for meth in ("prepare", "start", "resume", "local_prepare", "local_start", "review_prepare", "review_start",
                  "voice_prepare", "voice_start", "voices_refresh"):
         monkeypatch.setattr(d.app.paid, meth, (lambda m: lambda *a: calls.append(m) or {"ok": True})(meth))
-    guarded = (("/api/projects/beta/run/prepare", {"job": "j_b"}, 200),
+    guarded = (("/api/projects/beta/run/prepare", {"job": "j_b", "mark": {}}, 200),
                ("/api/projects/beta/run/start", {"quote": "q", "confirm_usd": 1, "label": "test"}, 202),
                ("/api/projects/beta/run/resume", {"job": "j_b", "request_id": "req-123456"}, 202),
                ("/api/projects/beta/local/start", {"quote": "q", "confirm": "j_b"}, 202),
@@ -3623,16 +3650,21 @@ def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs(cpdesk
                                                                      {"key": "take:j_b/2"}),
                ("/api/projects/beta/voice/prepare", {"scene": "s01"}))
     seen = threading.Event()
-    t = threading.Thread(target=lambda: d.sse({"thread": "platform", "message": "sleep"},   # another slot than beta's
+    t = threading.Thread(target=lambda: d.sse({"project": "beta", "message": "sleep"},
                                               on_event=lambda e: seen.set()), daemon=True)
     t.start()
     assert seen.wait(20)
-    for path, body, _ in guarded:
-        assert d.post(path, body, headers=SAME)[:2] == (409, {"error": server.TURN_RUNNING}), path
+    for path, body, code in guarded:  # no charge and no upload: these do not wait
+        held = path.removeprefix("/api/projects/beta/") in server.NO_TURN_ROUTES
+        got = d.post(path, body, headers=SAME)[:2]
+        assert got == (409, {"error": server.TURN_RUNNING}) if held else got[0] == code, path
+    keep, before = {"scope": "s01", "kind": "beats", "v": "v1"}, (d.projects / "beta/production.json").read_bytes()
+    assert d.post("/api/projects/beta/review", {**keep, "act": "keep"})[:2] == (409, {"error": server.KEEP_WAITS})
+    assert (d.projects / "beta/production.json").read_bytes() == before
     for path, body in readers:                                                 # prepare routes that only read
         assert d.post(path, body, headers=SAME)[0] == 200, path
-    assert calls == ["local_prepare", "review_prepare", "voice_prepare"]
-    assert d.post("/api/claude/stop", {"thread": "platform"})[1]["stopped"] is True
+    assert calls == ["resume", "local_start", "voices_refresh", "local_prepare", "review_prepare", "voice_prepare"]
+    assert d.post("/api/claude/stop", {"project": "beta"})[1]["stopped"] is True
     t.join(20)
     deadline = time.time() + 10
     while d.app.runs and time.time() < deadline:
@@ -3852,16 +3884,15 @@ def test_a_verdict_with_symptoms_returns_its_route_and_the_same_failure_notice(p
 
 def test_the_takes_and_job_reads_say_how_each_job_runs_from_the_runs_engine(desk):
     jobs = {j["id"]: j for j in desk.get("/api/projects/alpha/takes")[1]["jobs"]}
-    no_spec = {"kind": "paid", "route": None, "why_not": "job j_a has no job.json that reads"}
+    no_spec = {"kind": "paid", "route": "fal-seedance", "why_not": None}  # the desk writes it when the job is opened
     assert jobs["j_a"]["run"] == no_spec                                        # alpha's j_a has no job.json
-    assert jobs["j_old"]["run"]["why_not"].startswith("job j_old is a final that is not on the ladder")
     assert desk.get("/api/projects/alpha/job?id=j_a")[1]["run"] == no_spec
     touch(desk.alpha / "jobs/j_a/job.json", json.dumps({"route": "fal-seedance", "inputs": {"duration": 5}}))
     jobs = {j["id"]: j for j in desk.get("/api/projects/alpha/takes")[1]["jobs"]}
     assert jobs["j_a"]["run"] == {"kind": "paid", "route": "fal-seedance", "why_not": None}
 
 
-def test_a_grade_to_final_carries_fps_stays_a_draft_lines_after_its_own(pdesk):
+def test_a_grade_changes_the_next_run_and_no_take(pdesk):
     d = pdesk
     beta = d.projects / "beta"
     ok(d, {"op": "job.grade", "scene": "s01", "id": "j_b", "grade": "draft"})
@@ -3869,9 +3900,9 @@ def test_a_grade_to_final_carries_fps_stays_a_draft_lines_after_its_own(pdesk):
     led["scenes"][0]["jobs"][0]["takes"].append({"n": 5, "path": "jobs/j_b/take_3.mp4", "usd": 1.5, "verdict": "pending",
                                                  "date": "2026-11-05T00:00:00Z", "grade": "draft", "notes": []})
     (beta / "production.json").write_text(json.dumps(led), encoding="utf-8")
-    out = ok(d, {"op": "job.grade", "scene": "s01", "id": "j_b", "grade": "final", "as_is": "run it as it stands"})
-    assert out["lines"][0].startswith("job j_b grade final (was draft)")
-    assert "take 5 stays a draft: it has no record of what it was made with" in out["lines"]
+    out = ok(d, {"op": "job.grade", "scene": "s01", "id": "j_b", "grade": "final"})
+    assert out["lines"] == ["job j_b grade final (was draft)"]
+    assert d.ledger("beta")["scenes"][0]["jobs"][0]["takes"][-1]["grade"] == "draft"
 
 
 def test_fps_new_refusals_are_plain_sentences_and_a_corrupt_film_is_never_a_traceback(pdesk):
@@ -3896,29 +3927,25 @@ def test_fps_new_refusals_are_plain_sentences_and_a_corrupt_film_is_never_a_trac
     assert str(d.projects) not in body["error"] and str(d.projects).replace("\\", "/") not in body["error"]
 
 
-def test_a_films_idea_is_judged_noted_discussed_and_waits_under_idea_in_a_world_of_films(pdesk):
+def test_a_films_idea_is_kept_noted_discussed_and_waits_for_nobody_in_a_world_of_films(pdesk):
     d = pdesk
     beta = d.projects / "beta"
     ok(d, {"op": "film.add", "title": "Second"})
     touch(beta / "story/f02_story.md", "A platform.\n")
     assert fp.main(["art", str(beta), "film:f02", "story", "add", str(beta / "story/f02_story.md")]) in (0, None)
     p = d.get("/api/projects/beta")[1]
-    w = next(x for x in p["waiting"] if x["rung"] == "story")
-    assert (w["scene"], w["film"], w["step"], w["review"]) == (None, "f02", "step 1/7 idea",
-                                                                {"scope": "film:f02", "kind": "story", "v": "v1"})
-    assert w["file"]["path"] == "story/f02_story.md" and all("film" in x for x in p["waiting"])
-    assert next(s for s in p["steps"] if s["key"] == "idea")["films"]["f02"]["waiting"] == 1
-    assert [x["rung"] for x in d.get("/api/projects/beta?film=f01")[1]["waiting"]] == ["stills", "board", "take", "take"]
+    assert [(x["kind"], x["film"]) for x in p["waiting"]] == [("take", "f01")] * 2
+    assert next(s for s in p["steps"] if s["key"] == "idea")["films"]["f02"] == {"state": "done", "waiting": 0}
+    assert d.get("/api/projects/beta?film=f02")[1]["waiting"] == []
     board = {x["name"]: x for x in d.get("/api/projects")[1]["projects"]}
     assert board["beta"]["waiting"] == len(p["waiting"])
     url = "/api/projects/beta/review"
     for scope, code in (("film:f09", 404), ("film:", 400), ("film:..%2Fx", 400), ("film:f 2", 400)):
-        status, body, _ = d.post(url, {"scope": scope, "kind": "story", "v": "v1", "verdict": "approve"})
+        status, body, _ = d.post(url, {"scope": scope, "kind": "story", "v": "v1", "act": "keep"})
         assert status == code and "Traceback" not in json.dumps(body), (scope, body)
-    status, body, _ = d.post(url, {"scope": "film:f02", "kind": "story", "v": "v1", "verdict": "approve"})
-    assert status == 200 and "approved" in body["line"]
-    assert d.ledger("beta")["films"][1]["artifacts"]["story"]["versions"][0]["verdict"] == "approved"
-    assert not any(x["rung"] == "story" for x in d.get("/api/projects/beta")[1]["waiting"])
+    status, body, _ = d.post(url, {"scope": "film:f02", "kind": "story", "v": "v1", "act": "keep"})
+    assert status == 200
+    assert fp.mark_of(d.ledger("beta")["films"][1]["artifacts"]["story"]["versions"][0]) == "kept"
     status, body, _ = d.post("/api/projects/beta/note", {"scope": "film:f02", "text": "keep it short"})
     assert status == 200 and "f02" in body["line"], body
     t = d.get("/api/projects/beta/thread?key=" + quote("film:f02/story", safe=""))[1]
@@ -3935,26 +3962,50 @@ def test_a_films_idea_is_judged_noted_discussed_and_waits_under_idea_in_a_world_
     assert d.app.snapshot(L, beta, "film:f02/story") == {"story": d.app.snapshot(L, beta, "story")["story f02"]}
 
 
-def test_the_finish_gate_is_a_field_op_with_its_evidence_in_the_film_facts(pdesk):
+def test_the_film_is_finished_with_one_press_and_undone_with_one(pdesk):
     d = pdesk
-    for body in ({"op": "gate.finish", "fid": "f01", "state": "pass"},                 # pass names its evidence
-                 {"op": "gate.finish", "fid": "f01", "state": "pass", "evidence": "../outside.mp4"},
-                 {"op": "gate.finish", "fid": "f01", "state": "pass", "evidence": "jobs/j_b/nope.mp4"},
-                 {"op": "gate.finish", "fid": "f01", "state": "pending", "evidence": "jobs/j_b/take_2.mp4"},
-                 {"op": "gate.finish", "fid": "f01", "state": "done", "evidence": "jobs/j_b/take_2.mp4"}):
+    film = lambda: d.get("/api/projects/beta")[1]["films"][0]
+    for body in ({"op": "gate.finish", "fid": "f01", "state": "fail"}, {"op": "gate.finish", "fid": "f01", "state": "done"}):
         refused(d, body)
-    assert d.post("/api/projects/beta/set", {"op": "gate.finish", "fid": "f09", "state": "pass",
-                                            "evidence": "jobs/j_b/take_2.mp4"})[0] == 404
-    out = ok(d, {"op": "gate.finish", "fid": "f01", "state": "pass", "evidence": "jobs/j_b/take_2.mp4"})
+    assert d.post("/api/projects/beta/set", {"op": "gate.finish", "fid": "f09", "state": "pass"}, headers=SAME)[0] in (400, 404, 409)
+    out = ok(d, {"op": "gate.finish", "fid": "f01", "state": "pass"})
     assert out["change"]["item"] == "film:f01" and fields(out)["finish.state"] == ("", "passed")
-    assert fields(out)["finish.evidence"] == ("", "jobs/j_b/take_2.mp4")
-    f01 = d.get("/api/projects/beta")[1]["films"][0]
-    assert (f01["finish"]["state"], f01["finish"]["evidence"]) == ("passed", "jobs/j_b/take_2.mp4")
+    assert film()["finish"]["state"] == "passed" and film()["finish_file"] is None
+    ok(d, {"op": "gate.finish", "fid": "f01", "state": "pending"})                       # the reverse
+    assert film()["finish"]["state"] == "pending"
+    ok(d, {"op": "gate.finish", "fid": "f01", "state": "pass", "note": "the long cut"})
+    assert film()["finish"]["evidence"] == "the long cut" and film()["finish_file"] is None
+    ok(d, {"op": "gate.finish", "fid": "f01", "state": "pass", "note": "jobs/j_b/take_2.mp4"})  # an older one named a file
+    f01 = film()
     assert f01["finish_file"]["path"] == "jobs/j_b/take_2.mp4" and f01["finish_file"]["exists"] is True
     assert d.get("/api/projects/beta/model")[1]["films"][0]["finish_file"] == f01["finish_file"]
-    ok(d, {"op": "gate.finish", "fid": "f01", "state": "pending"})                       # the reverse
-    f01 = d.get("/api/projects/beta")[1]["films"][0]
-    assert f01["finish"]["state"] == "pending" and f01["finish_file"] is None
+    for state in ("pending", "pass"):  # taken back and pressed again without a note: the file's link stays
+        ok(d, {"op": "gate.finish", "fid": "f01", "state": state})
+        assert film()["finish_file"] == f01["finish_file"], state
+
+
+def test_a_verdict_is_taken_back_by_its_change_and_a_rejection_needs_no_reason(pdesk):
+    d = pdesk
+    led = d.ledger("beta")
+    take = led["scenes"][0]["jobs"][0]["takes"][0]
+    take["verdict"] = "pending"
+    (d.projects / "beta/production.json").write_text(json.dumps(led), encoding="utf-8")
+    verdict = lambda: d.ledger("beta")["scenes"][0]["jobs"][0]["takes"][0]["verdict"]  # noqa: E731
+    for say in ("approve", "reject"):
+        status, res = d.post("/api/projects/beta/takes/verdict", {"job": "j_b", "take": take["n"], "verdict": say}, headers=SAME)[:2]
+        assert status == 200 and verdict() == {"approve": "approved", "reject": "rejected"}[say], res
+        p = d.get(f"/api/projects/beta/activity/preview?n={res['change']}")[1]
+        assert p["refused"] is None
+        ok(d, {"op": "change.revert", "n": res["change"], "seen": p["seen"]})
+        assert verdict() == "pending"
+
+
+def test_a_note_on_a_version(pdesk):
+    d = pdesk
+    ok(d, {"op": "text.new", "scope": "project", "kind": "song", "text": "Slow.\n"})
+    say = lambda **b: d.post("/api/projects/beta/note", {"scope": "project", "text": "too slow", **b}, headers=SAME)[0]
+    assert say(kind="song", v="v1") == 200 and say(kind="song", v="--by=x") == 400 and say(kind="song") == 400
+    assert [n["text"] for n in d.get("/api/projects/beta/story")[1]["song"]["versions"][0]["notes"]] == ["too slow"]
 
 
 def test_each_scene_carries_its_planned_seconds_from_shots_jobs_or_the_plan(pdesk):
@@ -3973,7 +4024,7 @@ def test_each_scene_carries_its_planned_seconds_from_shots_jobs_or_the_plan(pdes
     for sid, v in want.items():
         assert d.get(f"/api/projects/beta/timeline?scene={sid}")[1]["planned_s"] == v, sid
     a = d.get("/api/projects/alpha")[1]["scenes"][0]
-    assert a["planned_s"] == 5                     # alpha s01: no shots, no plan that reads, its ladder job's 5 s
+    assert a["planned_s"] == 9                     # alpha s01: no shots, no plan that reads, its jobs' 5 s and 4 s
 
 
 def test_a_take_approved_after_its_rejection_has_no_symptoms_and_no_route(pdesk):
@@ -3995,18 +4046,14 @@ def test_a_step_passed_without_a_story_or_script_is_skipped_and_done_once_it_has
     def states(fid="f01"):
         return {s["key"]: s["films"][fid]["state"] for s in d.get("/api/projects/beta")[1]["steps"]}
 
-    assert states() == {"idea": "skipped", "script": "skipped", "storyboard": "current", "assets": "ahead",
-                        "shots": "ahead", "pick": "ahead", "cut": "ahead"}                 # a scene, no story or script
+    assert states() == {"idea": "skipped", "script": "skipped", "storyboard": "done", "assets": "ahead",
+                        "shots": "ahead", "pick": "current", "cut": "ahead"}               # takes to pick, no story or script
     touch(beta / "story_v001.md", "A door.\n")
     assert fp.main(["art", str(beta), "project", "story", "add", str(beta / "story_v001.md")]) in (0, None)
-    assert (states()["idea"], states()["script"]) == ("current", "skipped")               # the idea waits: it is next
-    assert fp.main(["review", str(beta), "project", "story", "v1", "approve"]) in (0, None)
-    assert (states()["idea"], states()["script"], states()["storyboard"]) == ("done", "skipped", "current")
+    assert (states()["idea"], states()["script"], states()["pick"]) == ("done", "skipped", "current")
     touch(beta / "script_v001.md", "One scene.\n")
     assert fp.main(["art", str(beta), "project", "script", "add", str(beta / "script_v001.md")]) in (0, None)
-    assert (states()["idea"], states()["script"], states()["storyboard"]) == ("done", "current", "ahead")
-    assert fp.main(["review", str(beta), "project", "script", "v1", "approve"]) in (0, None)
-    assert (states()["idea"], states()["script"], states()["storyboard"]) == ("done", "done", "current")
+    assert (states()["idea"], states()["script"], states()["pick"]) == ("done", "done", "current")
     ok(d, {"op": "film.add", "title": "Empty"})                                          # no scenes: idea is current
     assert states("f02") == {"idea": "current", **{k: "ahead" for k in fp.STEP_NAMES[1:]}}
 
@@ -4021,25 +4068,20 @@ def test_the_desk_shows_one_step_and_marks_no_unfinished_one_done(pdesk):
         assert p["films"][0]["step"] == p["next"]["step"] and now == [p["films"][0]["step_key"]]
         return {s["key"]: s["films"]["f01"]["state"] for s in p["steps"]}
 
-    assert one_step()["storyboard"] == "current"                                         # the stills wait
-    assert fp.main(["review", str(beta), "s01", "stills", "v1", "reject"]) in (0, None)
-    assert fp.main(["review", str(beta), "s01_sh010", "board", "v1", "approve"]) in (0, None)
-    s = one_step()                                                                       # two takes wait, no stills
-    assert (s["storyboard"], s["assets"], s["shots"], s["pick"]) == ("ahead", "ahead", "ahead", "current")
+    s = one_step()                                                                       # two takes to pick: they come first
+    assert (s["storyboard"], s["assets"], s["shots"], s["pick"]) == ("done", "ahead", "ahead", "current")
+    for n in ("1", "4"):
+        assert fp.main(["take", str(beta), "j_b", n, "reject", "--note", "no"]) in (0, None)
+    s = one_step()                                                                       # the references come next
+    assert (s["storyboard"], s["assets"], s["pick"]) == ("done", "current", "ahead")
     touch(beta / "song_v001.md", "A waltz.\n")
     assert fp.main(["art", str(beta), "project", "song", "add", str(beta / "song_v001.md")]) in (0, None)
-    assert one_step()["pick"] == "current"                                               # the world's song: no film's step
-    for q in ("", "?film=f01"):                                                          # still listed as waiting
-        w = next(x for x in d.get("/api/projects/beta" + q)[1]["waiting"] if x["rung"] == "song")
-        assert (w["film"], w["what"]) == (None, "the world's song v1")
-    assert d.get("/api/projects/beta")[1]["next"]["where"] == "the world's song"
-    for kind in ("story", "script"):                                                     # both texts wait: neither is done
+    for kind in ("story", "script"):                                                     # written is done, asked of nobody
         touch(beta / f"{kind}_v001.md", "A door.\n")
         assert fp.main(["art", str(beta), "project", kind, "add", str(beta / f"{kind}_v001.md")]) in (0, None)
     s = one_step()
-    assert (s["idea"], s["script"]) == ("current", "ahead")
-    script = next(x for x in d.get("/api/projects/beta")[1]["steps"] if x["key"] == "script")
-    assert script["films"]["f01"]["waiting"] == 1
+    assert (s["idea"], s["script"], s["assets"]) == ("done", "done", "current")
+    assert d.get("/api/projects/beta")[1]["waiting"] == []
 
 
 def test_a_films_next_step_parses_at_idea_script_and_storyboard(pdesk):
@@ -4055,16 +4097,11 @@ def test_a_films_next_step_parses_at_idea_script_and_storyboard(pdesk):
     touch(beta / "story/f02_story.md", "A platform.\n")
     assert fp.main(["art", str(beta), "film:f02", "story", "add", str(beta / "story/f02_story.md")]) in (0, None)
     n = nxt()
-    assert (n["step"], n["where"]) == ("step 1/7 idea", "the idea of Second")
-    assert n["what"] == "director review of the idea v1"
-    assert fp.main(["review", str(beta), "film:f02", "story", "v1", "approve"]) in (0, None)
-    n = nxt()
     assert (n["step"], n["where"]) == ("step 2/7 script", "the script of Second") and n["what"].startswith("write the script")
     touch(beta / "story/f02_script.md", "One scene.\n")
     assert fp.main(["art", str(beta), "film:f02", "script", "add", str(beta / "story/f02_script.md")]) in (0, None)
-    assert fp.main(["review", str(beta), "film:f02", "script", "v1", "approve"]) in (0, None)
     n = nxt()
-    assert (n["step"], n["where"]) == ("step 3/7 storyboard", "(no scenes) beats") and n["what"].startswith("fp scene")
+    assert (n["step"], n["where"]) == ("step 3/7 storyboard", "(no scenes) beats") and n["what"] == "add the first scene"
 
 
 def test_the_page_has_words_for_every_next_step():
@@ -4073,9 +4110,9 @@ def test_the_page_has_words_for_every_next_step():
     for where, rung in (("s01 previs (track full)", "previs"), ("draft_plan stills", "stills"), ("film:f01 script", "script"),
                         ("project story", "story"), ("(no scenes) beats", "beats"),
                         ("(film f01, all scenes) finish", "finish"), ("s01 prompt (track direct)", "prompt")):
-        n = server.parse_next(f"NEXT: step 1/7 x | {where}: /blender-previs then fp art p s01 add <x>", False, data)
+        n = server.parse_next(f"NEXT: step 1/7 x | {where}: /blender-previs then fp art p s01 add <x>", data)
         assert n["rung"] == rung, where
-    assert server.parse_next("NEXT: done: every scene is final and the finish gate passed", False, data)["rung"] is None
+    assert server.parse_next("NEXT: done: every scene is final and the finish gate passed", data)["rung"] is None
     ui = (server.STATIC / "js" / "ui.js").read_text(encoding="utf-8")
     told = dict(re.findall(r'^  (\w+): "(.+)",$', ui.split("const RUNG_TASK = {")[1].split("\n};")[0], re.M))
     assert set(told) == {"story", "script", *fp.LADDER}
@@ -4087,7 +4124,7 @@ def test_the_films_headline_says_the_next_step_in_words(tmp_path):
     """The headline itself (film.js statement), run as the page runs it on what the server sends, for every rung."""
     data = {"films": [{"id": "f01", "title": "The Hall"}]}
     rungs = ["story", "script", *fp.LADDER]
-    films = [{"next": server.parse_next(f"NEXT: step 1/7 {r.replace('story', 'idea')} | s01 {r}: /blender-previs, then fp art p s01 {r} add <x>", False, data),
+    films = [{"next": server.parse_next(f"NEXT: step 1/7 {r.replace('story', 'idea')} | s01 {r}: /blender-previs, then fp art p s01 {r} add <x>", data),
               "waiting": [], "scenes": scenes} for scenes in ([], [{"id": "s01", "jobs": []}]) for r in rungs]
     js = tmp_path / "js"
     shutil.copytree(REPO / "scripts/film_production/desk/static/js", js)
@@ -4099,7 +4136,7 @@ def test_the_films_headline_says_the_next_step_in_words(tmp_path):
       globalThis.Node = class { constructor(text = '') { this.text = text; this.kids = []; }
         appendChild(x) { this.kids.push(x); return x; } setAttribute() {} addEventListener() {}
         get words() { return this.text + this.kids.map((x) => x.words).join(''); } };
-      globalThis.document = { createElement: () => new Node(), createTextNode: (t) => new Node(t) };
+      globalThis.document = { createElement: () => new Node(), createElementNS: () => new Node(), createTextNode: (t) => new Node(t) };
       const { statement } = await import(FILM);
       console.log(JSON.stringify(DATA.map((d) => statement({ project: 'p', fid: 'f01', ctx: {}, routines: [], film: { d, run: {} } })[0].words)));
     """.replace("FILM", json.dumps((js / "views/film.js").as_uri())).replace("DATA", json.dumps(films))
@@ -4133,33 +4170,6 @@ def test_the_timeline_falls_back_to_the_films_length_and_affected_takes_a_film(p
     assert f01 and all(x in world["affected"] for x in f01) and not any(x in a["affected"] for x in f01)
     assert d.get("/api/projects/beta/affected?film=f09")[0] == 404
     assert d.get("/api/projects/beta/affected?film=..%2Fx")[0] == 400
-
-
-def test_locking_and_unlocking_are_the_directors_while_a_turn_runs(claude_desk):
-    d = claude_desk
-    alpha = d.alpha
-    assert fp.main(["cast", str(alpha), "state", "Bronson", "locked"]) in (0, None)
-    assert fp.main(["lock", str(alpha), "add", "--kind", "lens", "--text", "35mm"]) in (0, None)
-    assert fp.main(["lock", str(alpha), "state", "K001", "locked"]) in (0, None)
-    assert fp.main(["lock", str(alpha), "add", "--kind", "lens", "--text", "50mm"]) in (0, None)
-    d.app.start_claude("alpha", "sleep", None, "", {})
-    try:
-        for body in ({"op": "cast.state", "name": "Zed", "state": "locked", "evidence": "x"},
-                     {"op": "cast.state", "name": "Bronson", "state": "tested", "evidence": "x"},
-                     {"op": "cast.remove", "name": "Bronson"},
-                     {"op": "location.state", "name": "Hall", "state": "locked", "evidence": "x"},
-                     {"op": "lock.state", "id": "K001", "state": "draft"},
-                     {"op": "lock.state", "id": "K002", "state": "locked", "evidence": "x"},
-                     {"op": "lock.remove", "id": "K001"}):
-            assert d.post("/api/projects/alpha/set", body, headers=SAME)[:2] == (409, {"error": server.TURN_RUNNING}), body
-        for body in ({"op": "cast.state", "name": "Zed", "state": "tested", "evidence": "j_a/1"},   # the turn's own go
-                     {"op": "lock.state", "id": "K002", "state": "tested", "evidence": "j_a/1"},
-                     {"op": "lock.remove", "id": "K002"}):
-            assert d.post("/api/projects/alpha/set", body, headers=SAME)[0] == 200, body
-    finally:
-        d.app.stop_claude("alpha")
-    led = d.ledger()
-    assert fp.state_of(led["bible"]["cast"]["Bronson"]) == "locked" and [k["id"] for k in led["locks"]] == ["K001"]
 
 
 def test_background_round_trip_through_the_forms_the_payload_and_the_change_record(desk):
@@ -4484,18 +4494,79 @@ def test_every_approved_take_is_in_the_edit_list_or_named_with_the_reason(desk, 
     approved = {(j["id"], t["n"]) for j in sc["jobs"] for t in j["takes"] if t["verdict"] == "approved"}
     named = {(m[1], int(m[0])) for x in out["left_out"] for m in re.findall(r"^s01: take (\d+) of (\w+)", x)}
     listed = {(m[1], int(m[0])) for m in re.findall(r"^\* COMMENT: s01, take (\d+) of (\w+)$", out["text"], re.M)}
-    assert named | listed == approved and not named & listed and ("j_b", 2) in listed
+    assert named | listed == approved and not named & listed and listed == {("j_two", 2)}  # the newest job with one
     assert {x for x in out["left_out"] if "j_two has" not in x} == {
-        "s01: take 1 of j_draft: its job is a draft, and only final jobs are on the cut.",
-        "s01: take 1 of j_noclip: its job was not cut from the blockout that is approved now.",
-        "s01: take 1 of j_notime: the shots of its job have no times.",
+        "s01: take 2 of j_b: a newer job carries its shots.",
+        "s01: take 1 of j_draft: a newer job carries its shots.",
+        "s01: take 1 of j_noclip: a newer job carries its shots.",
+        "s01: take 1 of j_notime: its shots have no times, or other shots lie over them.",
         "s01: take 1 of j_gone: its file is not there.",
         "s01: take 1 of j_two: take 2 of the same job is newer and approved."}
     sc["jobs"] = [j for j in sc["jobs"] if j["id"] == "j_draft"]
     save()
+    assert ("COMMENT: s01, take 1 of j_draft" in desk.get("/api/projects/beta/edit-list?film=f01")[1]["text"])  # picked is on the cut
+    (beta / "jobs/j_draft/take_1.mp4").unlink()
     status, out, _ = desk.get("/api/projects/beta/edit-list?film=f01")
     assert status == 400 and "None of this film's approved takes is on its cut" in out["error"]
-    assert out["lines"] == ["s01: take 1 of j_draft: its job is a draft, and only final jobs are on the cut."]
+    assert out["lines"] == ["s01: take 1 of j_draft: its file is not there."]
+
+
+def test_cut_the_edit_list_and_the_strip_hold_the_same_take_for_each_shot(desk, beta, monkeypatch, tmp_path):
+    """The reviewer's worlds: a newer job for a shot of a longer one, and an older approved draft beside a newer final."""
+    from test_review_run import FFPROBE
+    monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "ffprobe_stub.py", FFPROBE)))
+    led = json.loads((beta / "production.json").read_text(encoding="utf-8"))
+    sc = led["scenes"][0]
+    base = next(j for j in sc["jobs"] if j["id"] == "j_b")
+    ok_take = next(t for t in base["takes"] if t["verdict"] == "approved")
+
+    def read(*jobs):
+        sc["jobs"] = [{**json.loads(json.dumps(base)), "id": j, "shots": shots, "grade": grade, "takes": [
+            {**ok_take, "n": 1, "path": f"jobs/{j}/{touch(beta / f'jobs/{j}/take_1.mp4', b'video').name}", "request_id": j}]}
+            for j, shots, grade in jobs]
+        (beta / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+        t = desk.get("/api/projects/beta/timeline?scene=s01")[1]
+        out = desk.get("/api/projects/beta/edit-list?film=f01")[1]
+        strip = desk.get("/api/projects/beta?film=f01")[1]["scenes"][0]["laid"]
+        cut = [(x["job"], x["take"]["n"], x["start_s"], x["end_s"], x["in_s"]) for x in t["cut"]]
+        assert re.findall(r"^\* COMMENT: s01, take 1 of (\w+)$", out["text"], re.M) == [x[0] for x in cut]
+        assert [(x["job"], x["start_s"], x["end_s"]) for x in strip] == [(x[0], x[2], x[3]) for x in cut]
+        assert [(x["id"], x["start_s"]) for x in t["jobs"]] == [(x[0], x[2]) for x in cut]
+        return cut, t["said"], out
+
+    one, two = ["s01_sh010", "sh020"], ["s01_sh010"]
+    cut, said, out = read(("j_long", one, "draft"), ("j_new", two, "final"))
+    assert cut == [("j_new", 1, 0, 4, 0), ("j_long", 1, 4, 8, 4)] and out["left_out"] == []
+    assert said == ["sh010: take 1 of j_new is on the cut. Also approved: take 1 of j_long."]
+    assert "00:00:04:00 00:00:08:00 01:00:04:00 01:00:08:00" in out["text"]  # its place in its own file
+    cut, said, out = read(("z_draft", one, "draft"), ("a_final", one, "final"))
+    assert cut == [("a_final", 1, 0, 8, 0)] and out["left_out"] == ["s01: take 1 of z_draft: a newer job carries its shots."]
+    assert said == ["sh010, sh020: take 1 of a_final is on the cut. Also approved: take 1 of z_draft."]
+    assert read(("a_final", one, "final"))[1] == []
+    # nothing is said of a shot that does not play: one with no time, one whose file is gone
+    sc["shots"] = [{**x, "range_s": None} if x["id"].endswith("sh020") else x for x in sc["shots"]]
+    sc["plan"] = {"current": None, "versions": []}
+    assert read(("j_long", one, "draft"), ("j_new", ["sh020"], "final"))[1] == []
+    (beta / "jobs/j_new/take_1.mp4").unlink()
+    led["scenes"][0]["jobs"][1]["shots"] = two
+    (beta / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+    t = desk.get("/api/projects/beta/timeline?scene=s01")[1]
+    assert [x["job"] for x in t["cut"]] == ["j_new"] and t["said"] == []
+
+
+def test_an_open_replacement_stands_with_the_live_jobs(desk, beta):
+    led = json.loads((beta / "production.json").read_text(encoding="utf-8"))
+    sc = led["scenes"][0]
+    base = next(j for j in sc["jobs"] if j["id"] == "j_b")
+    sc["jobs"] = [{**base, "shots": ["s01_sh010", "sh020"]}, {**base, "id": "j_try", "shots": ["sh020"], "takes": []}]
+    (beta / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
+    words = "replaces sh020 once a take of it is approved"
+    jobs = {j["id"]: j for j in desk.get("/api/projects/beta/takes?film=f01")[1]["jobs"]}
+    assert (jobs["j_try"]["on_ladder"], jobs["j_try"]["history"], jobs["j_try"]["replaces"]) == (True, None, words)
+    assert jobs["j_b"]["replaces"] is None
+    (row,) = desk.get("/api/projects/beta?film=f01")[1]["scenes"]
+    assert [(j["id"], j["replaces"]) for j in row["jobs"]] == [("j_b", None), ("j_try", words)]
+    assert {x["job"] for x in row["laid"]} == {"j_b"}
 
 
 def test_the_whole_cuts_times_hold_the_same_takes_as_the_edit_list(desk, beta, monkeypatch, tmp_path):
@@ -4651,27 +4722,6 @@ def test_a_file_kept_at_a_removal_is_in_the_answer(pdesk):
     assert sorted(p.name for p in (d.projects / "beta/story").iterdir()) == ["story_v001.md", "story_v003.md"]
 
 
-def test_a_turn_holds_back_removal_and_edits_of_approved_text(claude_desk):
-    d = claude_desk
-    post = lambda body: d.post("/api/projects/alpha/set", body, headers=SAME)[:2]
-    for text in ("Once.\n", "Twice.\n"):
-        assert post({"op": "text.new", "scope": "project", "kind": "song", "text": text})[0] == 200
-    assert fp.main(["review", str(d.alpha), "project", "song", "v2", "approve"]) in (0, None)
-    d.app.start_claude("alpha", "sleep", None, "", {})
-    try:
-        amend = {"op": "text.amend", "scope": "project", "kind": "song", "v": "v2", "text": "x",
-                 "base": sha(d, "song", "v2", "alpha")}
-        for body in (amend, {"op": "text.remove", "scope": "project", "kind": "song", "v": "v1", "expect": ["v1"]},
-                     {"op": "text.remove", "scope": "project", "kind": "song", "v": "all", "expect": ["v1", "v2"]}):
-            assert post(body) == (409, {"error": server.TURN_RUNNING}), body
-        assert fp.main(["review", str(d.alpha), "project", "song", "v2", "reject"]) in (0, None)
-        assert post(amend) == (409, {"error": server.TURN_RUNNING})  # a rejection is the director's too
-        assert post({"op": "text.new", "scope": "project", "kind": "song", "text": "Thrice.\n"})[0] == 200
-        assert post({**amend, "v": "v3", "base": sha(d, "song", "v3", "alpha")})[0] == 200  # a pending one is not held
-    finally:
-        d.app.stop_claude("alpha")
-
-
 def test_a_removed_version_is_kept_and_neither_it_nor_an_edit_is_put_back_from_the_page(pdesk):
     d = pdesk
     for text in ("Once.\n", "Twice.\n"):
@@ -4687,3 +4737,91 @@ def test_a_removed_version_is_kept_and_neither_it_nor_an_edit_is_put_back_from_t
     assert "v2 amended by director" in amended["events"][0] and "undone here yet" in amended["stays"]
     assert "put back here yet" in refused(d, {"op": "change.revert", "n": removed["n"],
                                               "seen": len(d.ledger("beta")["log"])})
+
+
+def test_a_kept_versions_file_is_not_writable_by_a_turn(pdesk, monkeypatch):
+    d, beta = pdesk, pdesk.projects / "beta"
+    rule = lambda rel: f"Edit({server.rule_path(beta, rel)})"
+    denied = lambda: d.app.turn_settings("beta")["permissions"]["deny"]
+    texts = (("project", "story", "story/a [one].md", "story/a ?one?.md"), ("film:f01", "script", "story/s.md", None),
+             ("project", "song", "audio/song.md", None), ("s01", "beats", "scenes/s01/k.md", None),
+             ("s01", "plan", "scenes/s01/p.md", None), ("j_b", "prompt", "jobs/j_b/prompt_k.txt", None))
+    for scope, kind, rel, _ in texts:
+        assert fp.main(["art", str(beta), scope, kind, "add", str(touch(beta / rel, "mine\n"))]) in (0, None), kind
+    was = denied()
+    assert not [x for x in was if "k.md" in x or "s.md" in x]  # what is not kept a turn may still write
+    for scope, kind, rel, shown in texts:
+        v = next(sl["current"] for key, sl in fp.slots_of(d.ledger("beta")) if key.endswith(f"{scope}/{kind}") or key == kind
+                 or key == f"film:f01/{kind}")
+        assert fp.main(["review", str(beta), scope, kind, v, "keep"]) in (0, None), kind
+        assert rule(shown or rel) in denied(), kind
+    assert set(was) < set(denied())
+    assert fp.main(["review", str(beta), "s01", "beats", "v2", "unkeep"]) in (0, None)
+    assert rule("scenes/s01/k.md") not in denied()
+    monkeypatch.setattr(server, "KEPT_RULES", 2)  # too many for a command line: the fullest folder is closed whole
+    assert rule("story/**") in denied() and rule("story/s.md") not in denied()
+
+
+def test_a_first_beats_list_and_plan_open_with_an_outline_that_reads(pdesk):
+    d, bc = pdesk, server.beats_check()
+    assert "starts" not in d.get("/api/projects/beta/storyboard")[1]["scenes"][0]      # both are there
+    assert fp.main(["scene", str(d.projects / "beta"), "add", "s02", "--name", "Two"]) in (0, None)
+    scene = lambda: next(s for s in d.get("/api/projects/beta/storyboard")[1]["scenes"] if s["id"] == "s02")
+    assert scene()["starts"]["beats"] == bc.BEATS_START and bc.check(bc.load_plan(bc.BEATS_START, True), True)[0] == []
+    for text in (bc.BEATS_START, "junk", BETA_BEATS):  # the scene's beats as they are, and a shot for each part of them
+        for track in bc.TRACKS[1:]:
+            assert bc.check(bc.load_plan(bc.plan_start(text, track)))[0] == [], (track, text)
+    assert bc.check(bc.load_plan(bc.plan_start(bc.BEATS_START, "quick")))[0] == []
+    ok(d, {"op": "text.new", "scope": "s02", "kind": "beats", "text": bc.BEATS_START.replace("Where it ends.", "The door shuts.")})
+    assert "4. The door shuts." in scene()["starts"]["plan"] and "| sh010 | 1 |" in scene()["starts"]["plan"]
+    ok(d, {"op": "text.new", "scope": "s02", "kind": "plan", "text": scene()["starts"]["plan"]})
+    got = scene()
+    assert "starts" not in got and "plan_problem" not in got and len(got["shots"]) == 4 and got["beats"][3]["text"] == "The door shuts."
+
+
+def test_no_page_shows_a_command_as_the_way_out(pdesk):
+    d, beta = pdesk, pdesk.projects / "beta"
+    say = server.film_runs.without_commands
+    for told, shown in (("no prompt yet (fp art beta j1 prompt add jobs/j1/prompt.txt)", "no prompt yet"),
+                        ("no package.json in jobs/j1: run fp package <p> j1 --write", "no package.json in jobs/j1"),
+                        ("it changed (2 more: fp sends beta j1)", "it changed (2 more)"), ("fp art beta s01 beats add X", ""),
+                        ("the clip changed since the job was added", "the clip changed since the job was added")):
+        assert say(told) == shown
+    assert fp.main(["scene", str(beta), "add", "s02", "--name", "Two"]) in (0, None)
+    assert fp.main(["job", str(beta), "s02", "add", "j1", "--duration", "5", "--target", "seedance"]) in (0, None)
+    assert fp.main(["job", str(beta), "s02", "add", "j2", "--duration", "5", "--target", "h3"]) in (0, None)
+    ways = ["", "?film=f01", "/storyboard", "/takes", "/refs", "/model", "/affected", "/out-of-date", "/timeline?scene=s01",
+            *(f"/takes/check-facts?job={j}" for j in ("j1", "j_b")), *(f"/job?id={j}" for j in ("j1", "j2", "j_b"))]
+    for way in ways:
+        status, got, _ = d.get(f"/api/projects/beta{way}")
+        assert status == 200, way
+        assert not re.search(r"\bfp (?:art|job|package|plan|sends|take|scene|cast|ref|shot)\b", json.dumps(
+            {k: v for k, v in got.items() if k != "next"})), way
+    status, out = put(d, {"op": "scene.remove", "sid": "s01"})
+    assert status == 400 and out["error"] and not re.search(r"\bfp \w+", json.dumps(out))
+    words = "They say fp art aloud (fp art p s01 beats add x)."  # the director's own words are never touched
+    saved = ok(d, {"op": "scene.set", "sid": "s02", "purpose": words})
+    assert any(f["after"] == words for f in saved["change"]["fields"]) and words in json.dumps(d.get("/api/projects/beta/model")[1])
+    spent = "fp take notes for music"
+    assert fp.main(["cost", str(beta), "add", "--what", spent, "--usd", "3"]) in (0, None)
+    assert [c["what"] for c in d.get("/api/projects/beta/spend")[1]["other"]] == [spent]
+    told = {"error": f"The film '{spent}' is not here: fp film beta list", "lines": [spent, "fp art <p> s01 beats add X"]}
+    assert server.no_commands(told, "beta") == {"error": f"The film '{spent}' is not here", "lines": [spent]}
+
+
+def test_an_add_opens_with_the_next_free_id(pdesk):
+    d, beta = pdesk, pdesk.projects / "beta"
+    ids = lambda: d.get("/api/projects/beta/model")[1]["next"]
+    led = d.ledger("beta")
+    assert (ids()["scene"], ids()["job"]) == ("s02", "j1") and [s["id"] for s in led["scenes"]] == ["s01"]
+    assert ids()["shots"]["s01"] not in json.dumps(d.get("/api/projects/beta/storyboard")[1])
+    for _ in range(3):  # each is taken as it stands, and the next one counts on
+        now = ids()
+        assert fp.main(["scene", str(beta), "add", now["scene"], "--name", "More"]) in (0, None)
+        assert fp.main(["job", str(beta), "s01", "add", now["job"], "--duration", "5"]) in (0, None)
+        assert fp.main(["shot", str(beta), "s01", "add", now["shots"]["s01"], "--range", "0", "2"]) in (0, None)
+    assert (ids()["scene"], ids()["job"]) == ("s05", "j4")
+    L = fp.Ledger(str(beta))
+    for have, first, want in ((["s1", "s2"], "s01", "s3"), (["s01_sh010", "s01_sh020"], "s01_sh1", "s01_sh030"), ([], "s02_sh010", "s02_sh010"),
+                              (["sh1", "sh2"], "sh1", "sh3"), (["j_b"], "j1", "j5"), (["a9", "b_07"], "j1", "b_08")):
+        assert fp.free_id(L, have, first, {"j1", "j2", "j3", "j4"}) == want, have

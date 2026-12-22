@@ -10,8 +10,8 @@ from film_production import edit_list
 EVENT = re.compile(r"^(\d{3})  (\S{1,8}) +(V|A|A2|B|NONE) +C {8}((?:\d\d:\d\d:\d\d:\d\d ?){4})$")
 
 
-def take(job, start, end, dur=20.0, sound=True, n=1, file=None):
-    return {"job": job, "n": n, "start_s": start, "end_s": end, "file": file or f"C:/w/{job}.mp4", "dur_s": dur,
+def take(job, start, end, dur=20.0, sound=True, n=1, file=None, in_s=0):
+    return {"job": job, "n": n, "start_s": start, "end_s": end, "in_s": in_s, "shots": [f"sh_{job}"], "file": file or f"C:/w/{job}.mp4", "dur_s": dur,
             "sound": sound}
 
 
@@ -53,13 +53,21 @@ def test_the_scenes_follow_one_another_and_an_empty_span_is_named():
     assert "* FROM CLIP NAME: j1.mp4\n* SOURCE FILE: C:/w/j1.mp4\n* COMMENT: s01, take 1 of j1" in out["text"]
 
 
-def test_an_overlap_goes_to_the_earlier_job_and_a_short_take_ends_where_it_ends():
+def test_a_take_in_two_pieces_keeps_its_place_in_its_file_and_counts_once():
+    out = edit_list.build("F", 24, [scene("s01", 9, [take("j1", 0, 3), take("j2", 3, 6), take("j1", 6, 9, in_s=6, dur=8)])])
+    assert events(out) == [(1, "T001", "B", 0, 72, 0, 72), (2, "T002", "B", 0, 72, 72, 144), (3, "T001", "B", 144, 192, 144, 192)]
+    assert out["takes"] == 2 and out["gaps"] == ["s01, 8 to 9 s"]
+    gone = edit_list.build("F", 24, [scene("s01", 9, [{**take("j1", a, a + 3), "file": None} for a in (0, 6)])])
+    assert gone["left_out"] == ["s01: take 1 of j1: its file is not there."]
+
+
+def test_an_overlap_goes_to_the_earlier_piece_and_a_short_take_ends_where_it_ends():
     out = edit_list.build("F", 24, [scene("s01", 10, [take("j1", 0, 6, dur=6), take("j2", 4, 10, dur=5)])])
     assert events(out) == [(1, "T001", "B", 0, 144, 0, 144), (2, "T002", "B", 48, 120, 144, 216)]
     assert out["gaps"] == ["s01, 9 to 10 s"]
     out = edit_list.build("F", 24, [scene("s01", 10, [take("j1", 0, 6), take("j2", 1, 5), take("j3", 6, 10, file=None)])])
     out2 = edit_list.build("F", 24, [scene("s01", 5, [{**take("j1", 0, 5), "file": None}])])
-    assert out["left_out"] == ["s01: take 1 of j2 has nothing to show in its span."]
+    assert out["left_out"] == ["s01, sh_j2: take 1 of j2 has nothing to show there."]
     assert out2["left_out"] == ["s01: take 1 of j1: its file is not there."] and out2["gaps"] == ["s01, 0 to 5 s"]
 
 

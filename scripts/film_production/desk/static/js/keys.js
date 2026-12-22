@@ -1,6 +1,6 @@
-// barsheet: the director's keys, one way for every page. A approves, R rejects, N and P go to the next and previous,
-// J opens the jump box. A and R press the item's own button, which opens the verdict's dialog (verdicts.js): nothing is
-// ruled by a key alone. A page marks what the keys act on: ruleItem on each thing that offers a verdict, ruleKey on its
+// barsheet: the director's keys, one way for every page. A approves a take, R rejects it, N and P go to the next and
+// previous, J opens the jump box. A and R press the item's own button, which opens the verdict's dialog (verdicts.js):
+// nothing is ruled by a key alone. A page marks what the keys act on: ruleItem on each take to pick or run that failed, ruleKey on its
 // buttons, ruleThere on the way to a thing that is ruled where it opens. A view with step(dir) moves itself instead (the
 // take on Pick, the job on Shots) and answers a sentence when there is nowhere to go; one with `byClick` is ruled another
 // way, and says how. pageDialog marks a dialog that has its own address (a shot's): J opens over it as over a page.
@@ -70,7 +70,7 @@ function say(text) {
   said = document.getElementById("toasts").lastElementChild;
 }
 
-const NOTHING = "Nothing on this page asks for a verdict. Waiting on you lists what does.";
+const NOTHING = "No take on this page waits for your pick. Waiting on you lists those that do.";
 
 /** root: the page; dock: the conversation; view(): the page's module; jump(): opens the jump box. */
 export function bindKeys({ root, dock, view, jump }) {

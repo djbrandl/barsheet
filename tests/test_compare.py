@@ -1,13 +1,13 @@
 """Takes side by side (views/compare.js) and a review's facts on the page (facts.js), run in node: E12, E38."""
 from __future__ import annotations
 
-from test_film_desk import desk  # noqa: F401  (a fixture)
+from test_film_desk import desk, touch  # noqa: F401  (desk is a fixture)
 from test_find import NODE, edit_ledger, page_code, run
 
 
-def job(jid, shots, takes, **at) -> dict:
+def job(jid, shots, takes) -> dict:
     video = {"kind": "video", "exists": True, "url": f"/media/{jid}.mp4"}
-    return {"id": jid, "shots": shots, "shot_at": at, "takes": [{"n": i, "verdict": "pending", **t} if t is not None else
+    return {"id": jid, "shots": shots, "takes": [{"n": i, "verdict": "pending", **t} if t is not None else
             {"n": i, "verdict": "pending", "file": video} for i, t in enumerate(takes, 1)]}
 
 
@@ -27,8 +27,8 @@ def test_the_takes_of_a_shot_are_those_of_every_job_that_covers_it_in_their_orde
 
 @NODE
 def test_takes_of_two_jobs_line_up_where_the_shot_they_share_starts(tmp_path):
-    a, b = job("j_a", ["s2"], [], s2=12), job("j_b", ["s1", "s2", "s3"], [], s1=10, s2=12, s3=20)
-    pairs = [[a, b], [b, a], [a], [a, job("j_c", ["s2"], [])], [a, job("j_d", ["s9"], [], s9=0)], [{"id": "old"}, a]]
+    a, b = {"shot_at": {"s2": 0}}, {"shot_at": {"s1": 0, "s2": 2, "s3": 10}}
+    pairs = [[a, b], [b, a], [a], [a, {"shot_at": {}}], [a, {"shot_at": {"s9": 0}}], [{"n": 1}, a]]
     code = "const { sharedStart } = await import('./js/views/compare.js'); out(DATA.map((x) => sharedStart(x)));"
     assert page_code(tmp_path, code, pairs) == [{"shot": "s2", "at": [0, 2]}, {"shot": "s2", "at": [2, 0]},
                                                 {"shot": "s2", "at": [0]}, None, None, None]
@@ -73,12 +73,16 @@ def test_how_an_answer_came_is_said_in_words(tmp_path):
     assert (span, start, none) == ("00:02.10 to 00:03.00", "00:00.00", "")
 
 
-def test_the_takes_say_where_each_of_a_jobs_shots_starts(desk):  # noqa: F811
+def test_each_take_says_where_the_shots_in_its_file_start(desk):  # noqa: F811
     p = desk.projects / "alpha"
     for shot, *span in (("sh1", "--range", "2", "4"), ("sh2", "--range", "4", "6"), ("sh3", "--range", "6", "8")):
         run("shot", p, "s01", "add", shot, *span)
     run("job", p, "s01", "add", "j_two", "--shots", "sh2,sh1,sh3", "--duration", "4", "--grade", "draft")
-    starts = lambda: {j["id"]: j for j in desk.get("/api/projects/alpha/takes")[1]["jobs"]}["j_two"]["shot_at"]  # noqa: E731
-    assert starts() == {"sh1": 2, "sh2": 4, "sh3": 6}
-    edit_ledger(p, lambda d: d["scenes"][0]["shots"][-3].update(range_s=None))  # an older shot
-    assert starts() == {}  # where the take itself starts is not known: it is not lined up
+    run("take", p, "j_two", "add", touch(p / "jobs/j_two/take_1.mp4", b"one"))
+    starts = lambda: [t["shot_at"] for j in desk.get("/api/projects/alpha/takes")[1]["jobs"] if j["id"] == "j_two" for t in j["takes"]]  # noqa: E731
+    assert starts() == [{"sh1": 0, "sh2": 2, "sh3": 4}]
+    run("job", p, "s01", "set", "j_two", "--shots", "sh3,sh2")  # the shots change: the first take still holds the three
+    run("take", p, "j_two", "add", touch(p / "jobs/j_two/take_2.mp4", b"two"))
+    assert starts() == [{"sh1": 0, "sh2": 2, "sh3": 4}, {"sh2": 0, "sh3": 2}]
+    edit_ledger(p, lambda d: d["scenes"][0]["shots"][-1].update(range_s=None))  # an older shot
+    assert starts() == [{"sh1": 0, "sh2": 2, "sh3": 4}, {}]  # where its shots start is not known: it is not lined up

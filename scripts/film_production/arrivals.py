@@ -14,7 +14,12 @@ import json
 import os
 import re
 import secrets
+import sys
 from pathlib import Path
+
+if (_scripts := str(Path(__file__).resolve().parents[1])) not in sys.path:
+    sys.path.insert(0, _scripts)
+from film_production.core import cut, files  # noqa: E402
 
 FIELD = "review_arrivals"  # on the film: {"on_since", "go"}
 GOES = ".film_desk_turns/arrivals"  # in the projects folder: <go>.json per switch that is on, {"world", "folder"}
@@ -38,7 +43,7 @@ def give(world: Path) -> str:
     go = secrets.token_hex(16)
     f = _go_file(world, go)
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(_place(world)) + "\n", encoding="utf-8")
+    files.swap_in(f, files.as_json(_place(world)))
     return go
 
 
@@ -188,12 +193,10 @@ def waits(data, a: dict) -> bool:
     if kind == "library":
         return any(x["id"] == ident and x.get("path") == a["path"] for x in data.get("library") or []) and not reported(data, a)
     entry = None
-    for sc in data["scenes"]:
-        if kind == "take":
-            jid, _, n = ident.partition("/")
-            entry = entry or next((t for jb in sc["jobs"] if jb["id"] == jid for t in jb["takes"]
-                                   if str(t["n"]) == n and t.get("path") == a["path"]), None)
-            continue
+    if kind == "take":
+        entry = cut.take_ref(data, ident)
+        entry = entry if entry and entry.get("path") == a["path"] else None
+    for sc in data["scenes"] if kind != "take" else []:
         holders = [(sc, (ident.partition("/")[2],))] if kind == "rung" and sc["id"] == ident.partition("/")[0] else \
             [(sh, BOARDS) for sh in sc["shots"] if sh["id"] == ident] if kind == "shot" else []
         for holder, kinds in holders:

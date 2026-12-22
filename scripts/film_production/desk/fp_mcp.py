@@ -12,7 +12,7 @@ the tool's own documentation gives it, after the program name.
 Each runs one program, as an argument list (never a shell), with FILM_DESK_PANEL=1 in its environment, the turn's
 project folder as its folder (the projects folder for the platform turn, so a relative path means what it says there),
 a time limit and its output capped. Before anything runs, a call is refused, in one sentence, when it is the director's
-act (a verdict, removing a version, changing a job's grade, the director's words, a ruling, keeping or dropping a learning, marking a flag
+act (picking a take, keeping a version or going back to one, removing a version, changing a job's grade, a ruling, keeping or dropping a learning, marking a flag
 addressed or ignored, setting a gate, speaking as the director, locking an asset or a lock, changing the state of one
 that is locked), writes anything but its own new versions (a redraft turn: --new-versions), names another project (a project turn), names a path
 outside the project (outside the projects folder for the platform turn), or is not one of the program's own commands.
@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import fnmatch
 import io
 import json
 import logging
@@ -47,6 +46,7 @@ if str(FP_DIR) not in sys.path:
     sys.path.insert(0, str(FP_DIR))
 import fp  # noqa: E402  (its parser only: every call runs fp.py as its own process)
 import learnings as platform_learnings  # noqa: E402  (its parser and inbox variable only)
+from film_production.core import files as files_  # noqa: E402
 
 log = logging.getLogger("fp-mcp")
 
@@ -74,7 +74,8 @@ TOOL_DOCS = {
            "Backstory and context: [\"background\", \"<project>\"] reads the world's, with \"--film\", \"f01\" that film's; "
            "project set and film set take --background. "
            "Who changed what: [\"history\", \"<project>\", \"--item\", \"job:j1\"]. "
-           "Name the project by its name. Verdicts, changing a job's grade, the director's words, locking a cast member, "
+           "Name the project by its name. A version you register is the one in use, and the next text follows from it. "
+           "Picking takes, keeping a version or going back to one, changing a job's grade, locking a cast member, "
            "place, library entry or lock, changing one that is locked, replacing the words or picture of a design "
            "marked as from a real game or world (--real, --real-refs) or writing a lock of one are the director's on "
            "the desk and are refused here (what such a design has none of yet may be filled in from its source "
@@ -84,7 +85,7 @@ TOOL_DOCS = {
                   "after `learnings`, e.g. [\"add\", \"--text\", \"...\", \"--by\", \"claude\"] or [\"list\"]. A ruling "
                   "is the director's on the desk and is refused here."),
     "beats_check": ("The beats and plan checker, scripts/film_production/beats_check.py. args: [\"<file>\"] plus "
-                    "optional \"--beats-only\" and \"--approved\" \"<beats file>\"; every file inside the project."),
+                    "optional \"--beats-only\" and \"--against\" \"<beats file>\"; every file inside the project."),
 }
 
 
@@ -145,18 +146,16 @@ def looks_like_path(value: str) -> bool:
 
 def check_path(cfg: Config, value: str) -> None:
     """Refuse a path that resolves (from the turn's base, where the program runs) outside that base, and a file whose
-    name reads as a key or a secret (fp.KEY_NAMES, the names the turn's own Read is denied): an fp option that takes a
-    text file would otherwise carry its words into the ledger and back out."""
+    name reads as a key or a secret (fp.KEY_NAMES, the names the turn's own Read is denied; never a picture, video, sound or
+    Blender file): an fp option that takes a text file would otherwise carry its words into the ledger and back out."""
     p = Path(value.strip())
-    if any(fnmatch.fnmatchcase(p.name.lower(), n) for n in fp.KEY_NAMES):
+    if fp.reads_as_key(p.name, fp.MEDIA_EXT):
         raise Refused("that file's name reads as a key or a secret; a turn does not read those.")
-    full = p if p.is_absolute() else cfg.base / p
     try:
-        res = full.resolve()
-    except (OSError, ValueError, RuntimeError):
+        inside = files_.inside(cfg.base, p)
+    except files_.NotAPath:
         raise Refused("that path cannot be read.")
-    base = cfg.base.resolve()
-    if not (res == base or res.is_relative_to(base)):
+    if not inside:
         where = "the project" if cfg.project else "the projects folder"
         raise Refused(f"the path {value.strip()[:120]} is outside {where}.")
 
@@ -183,7 +182,7 @@ def fp_commands() -> tuple[str, ...]:
 def director_act(a) -> str | None:
     """What an fp command does that is the director's alone, or None."""
     if a.cmd == "review":
-        return "recording a verdict"
+        return "going back to a version" if a.act == "use" else "marking a version kept or not"
     if a.cmd == "take":
         rest = list(a.args)
         if len(rest) >= 2 and rest[1] in ("approve", "reject"):
@@ -193,12 +192,10 @@ def director_act(a) -> str | None:
     if a.cmd == "art" and a.op == "remove":
         return "removing a version"
     if a.cmd == "adopt" and a.verdict in ("approved", "rejected"):
-        return "adopting a version with a verdict"
+        return "marking a version"
     if a.cmd == "job":
-        if getattr(a, "as_is", None) is not None:
-            return "giving the director's words (--as-is)"
-        # either direction, whatever the job is now (fp's panel refusal words, read without the ledger): a draft runs
-        # on the paid route and loses the final's waiver. A grade change through add is fp's own refusal.
+        # either direction, whatever the job is now (fp's panel refusal words, read without the ledger): what its takes
+        # are meant for is the director's. A grade change through add is fp's own refusal.
         if a.op == "grade" and a.rest == ["draft"]:
             return f"making final job {a.jid} a draft"
         if a.op == "grade" or a.grade == "final":
@@ -381,18 +378,18 @@ def beats_argv(cfg: Config, args: list[str]) -> list[str]:
         a = args[i]
         if a == "--beats-only":
             out.append(a)
-        elif a == "--approved" or a.startswith("--approved="):
-            if a == "--approved":
+        elif a == "--against" or a.startswith("--against="):
+            if a == "--against":
                 i += 1
                 if i >= len(args):
-                    raise Refused("--approved needs the approved beats file.")
+                    raise Refused("--against needs a beats file.")
                 v = args[i]
             else:
                 v = a.split("=", 1)[1]
             files.append(v)
-            out.append(f"--approved={v}")
+            out.append(f"--against={v}")
         elif a.startswith("-"):
-            raise Refused("beats_check takes a file, --beats-only and --approved <file>.")
+            raise Refused("beats_check takes a file, --beats-only and --against <file>.")
         else:
             files.append(a)
             out.append(a)

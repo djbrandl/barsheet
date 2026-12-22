@@ -62,10 +62,9 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import arrivals, cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
+from film_production.core import cut as cut_, files as files_  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS, EXIT_TURNED = range(10)
-# one session's settings: what every start is held to, and no action but reading the files in the run's folder
-SETTINGS = gemini_tool.settings(permissions=gemini_tool.denied(but=("read_file",)))
 DEFAULT_MAX_MB = 20.0
 DEFAULT_TIMEOUT_S = 600
 PROXY_TIMEOUT_S = 900
@@ -171,9 +170,11 @@ def file_line(names: list[str], beside: list[str] = ()) -> str:
 def reviewer_command(tool: list[str], prompt: str, model: str | None, timeout_s: float) -> list[str]:
     """Google's Antigravity CLI, headless, from its docs (antigravity.google/docs/cli/reference and /headless):
     `agy -p "<prompt>" --output-format stream-json --print-timeout <N>m <gemini_tool.arguments> [--model <slug>]`, started in the run's folder
-    (there is no --cwd flag). Never --dangerously-skip-permissions: an action it cannot get approval for is denied."""
+    (there is no --cwd flag). Never --dangerously-skip-permissions: every action but reading a file is denied by name, and in
+    this permission mode, whatever the owner's own is, one without a rule has to be asked for, which a headless run cannot."""
     minutes = max(1, int(-(-timeout_s // 60)))
-    cmd = [*tool, "-p", prompt, "--output-format", "stream-json", "--print-timeout", f"{minutes}m", *gemini_tool.arguments(SETTINGS)]
+    held = gemini_tool.settings(toolPermission="request-review", permissions=gemini_tool.denied(("read_file",), tool[-1]))
+    cmd = [*tool, "-p", prompt, "--output-format", "stream-json", "--print-timeout", f"{minutes}m", *gemini_tool.arguments(held)]
     if model:
         cmd += ["--model", model]
     return cmd
@@ -475,14 +476,14 @@ def resolve(L, key: str) -> Item:
                                    f"{'animatic_vNNN.mp4' if what == 'animatic' else 'guide'}: name one with --file")
         else:
             files = pictures_of(root)
-        return Item(key, what, f"{sid} {rung} {cur['v']} ({cur.get('verdict')})", root, files, sc=sc, version=cur)
+        return Item(key, what, f"{sid} {rung} {fp.version_words(cur)}", root, files, sc=sc, version=cur)
     if kind == "shot":
         shot, sc = find_shot(L, ident)
         for art in ("board", "paint"):
             cur = fp.current(fp.slot("shot", shot, art))
             if cur:
                 root = need_media(fp.abs_path(L, cur["path"]), f"shot {ident} {art} {cur['v']}")
-                return Item(key, "board", f"shot {ident} {art} {cur['v']} ({cur.get('verdict')})", root,
+                return Item(key, "board", f"shot {ident} {art} {fp.version_words(cur)}", root,
                             pictures_of(root), sc=sc, shot=shot, version=cur)
         raise fp.UserError(f"shot {ident} has no board or paint version")
     if kind == "library":
@@ -559,12 +560,12 @@ def plan_cut(L, item: Item, cap: int, ffprobe, ffmpeg) -> tuple[list[dict], list
     if ffprobe is None:
         return [], ["ffprobe is not on this PC (or give --ffprobe): the lengths of the takes cannot be read"], []
     cut = item.ctx["cut"] = cut_reel.layout(L, item.ctx["film"], lambda f: probe(ffprobe, f))
-    if not cut["takes"]:
+    if not cut["laid"]:
         raise fp.UserError("no approved take of this film is on its cut, so there is nothing to watch: approve takes at Pick first")
     if cut_reel.too_long(cut["length_s"], cap):
         return [], [f"the cut runs {clock(cut['length_s'])}, and one review takes at most {clock(cut_reel.longest_s(cap))}"], []
     parts = [{"src": x["file"], "bytes": x["file"].stat().st_size, "sha1": fp.facts(x["file"])[0],
-              "says": f"{part_name(x)}, {clock(x['at_s'])}-{clock(x['end_s'])}"} for x in (*cut["takes"], *cut["sounds"])]
+              "says": f"{part_name(x)}, {clock(x['at_s'])}-{clock(x['end_s'])}"} for x in (*cut["laid"], *cut["sounds"])]
     left = [f"{clock(a)}-{clock(b)} ({sid}) is black: {why}" for a, b, sid, why in cut["gaps"]] + cut["left_out"]
 
     def join(out: Path) -> tuple[list[list[str]], dict[str, str]]:
@@ -606,7 +607,9 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     job, lib = item.ctx["job"], {e["id"]: e for e in fp.library_of(L.data)}
     sent = [lib[r["ref"]] for r in job.get("refs") or [] if r.get("ref") in lib]
     found, none, kept = {}, [], {}
-    names, places = fp.job_cast_places(L.data, job)
+    mine = [sh for _, sh, _ in in_file(L, item.ctx["sc"], job, item.ctx["take"]) if sh]
+    names = list(dict.fromkeys(n for sh in mine for n in sh.get("cast") or []))
+    places = list(dict.fromkeys(sh["location"] for sh in mine if sh.get("location")))
     for book, field, who in (("cast", "sheet", names), ("locations", "plate", places)):
         for n in who:
             entry = (L.data["bible"].get(book) or {}).get(n) or {}
@@ -630,7 +633,7 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
 
 
 def inside(L, p: Path) -> bool:
-    return p.resolve().is_relative_to(L.dir.resolve())
+    return files_.inside(L.dir, p)
 
 
 def not_registered(L, item: Item) -> str | None:
@@ -700,16 +703,18 @@ def num(x) -> str:
     return str(fp.num(x))
 
 
-def shot_line(sh: dict, offset: float | None = None) -> str:
+def in_file(L, sc: dict, job: dict, take: dict) -> list[tuple[str, dict | None, tuple[float, float] | None]]:
+    """The shots a take's file holds, in its order: (id, the scene's entry or None when it is gone, its start and end in the
+    file), no times when one of the lengths is not known."""
+    held = fp.shots_in(L, sc, job, take)
+    known, at = {cut_.short_id(sc, sh["id"]): sh for sh in sc["shots"]}, held.timed()
+    return [(sid, known.get(cut_.short_id(sc, sid)), (at[sid], at[sid] + s) if at else None) for sid, s in held.shots]
+
+
+def shot_line(sh: dict, here: tuple[float, float] | None = None) -> str:
     rng = sh.get("range_s")
-    parts = []
-    if rng:
-        t = f"{num(rng[0])}-{num(rng[1])} s on the scene clock"
-        if offset is not None:
-            t += f" ({clock(rng[0] - offset)}-{clock(rng[1] - offset)} in this file)"
-        parts.append(t)
-    else:
-        parts.append("no time range")
+    t = f"{num(rng[0])}-{num(rng[1])} s on the scene clock" if rng else "no time range"
+    parts = [t + (f" ({clock(here[0])}-{clock(here[1])} in this file)" if here else "")]
     for k, label in (("size", "size"), ("lens", "lens mm"), ("angle", "angle"), ("height", "camera height"),
                      ("move", "camera"), ("location", "location")):
         if sh.get(k) not in (None, ""):
@@ -754,17 +759,18 @@ def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple
     v = v or (fp.current(sl) if versions else None)
     if v is None:
         return "no prompt version", ""
-    f = fp.abs_path(L, v["path"])
+    at = files_.named(L.dir, v["path"])
     try:
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = files_.text(at, "replace")
+    except files_.Outside:  # never uploaded: a world from an archive can name any file of this PC
+        return f"prompt {v['v']} (outside this world, not sent)", ""
     except OSError:
         return f"prompt {v['v']} (missing on disk: {v['path']})", ""
-    if as_kept and (fp.facts(f)[0] != v.get("sha1") or not inside(L, f)):
-        why = "was changed since it was registered" if inside(L, f) else "is not in the world's folder"
-        return f"prompt {v['v']} (its file {why}, so its text is left out)", ""
+    if as_kept and fp.facts(at.file)[0] != v.get("sha1"):
+        return f"prompt {v['v']} (its file was changed since it was registered, so its text is left out)", ""
     if len(text) > PROMPT_MAX:
         text = text[:PROMPT_MAX] + f"\n[cut at {PROMPT_MAX} characters]"
-    return f"prompt {v['v']} ({v.get('verdict')})", text
+    return f"prompt {fp.version_words(v)}", text
 
 
 def unspoken(scenes: list[dict]) -> str:
@@ -775,18 +781,17 @@ def unspoken(scenes: list[dict]) -> str:
 
 def brief_take(L, item: Item, sends) -> list[str]:
     sc, job, take = item.ctx["sc"], item.ctx["job"], item.ctx["take"]
-    shots = {sh["id"]: sh for sh in sc["shots"]}
-    mine = [shots[s] for s in job.get("shots") or [] if s in shots]
-    starts = [sh["range_s"][0] if sh.get("range_s") else None for sh in mine]
-    offset = min(starts) if starts and None not in starts else None  # a shot with no time: where the file starts is not known
+    held = in_file(L, sc, job, take)
+    mine = [sh for _, sh, _ in held if sh]
+    have = {sh["id"] for sh in sc["shots"]}
     d = job.get("duration_s")
     lines = [f"Item: a generated video take, take {take['n']} of job {job['id']}, target "
              f"{job.get('target') or 'not set'}, planned length {num(d) + ' s' if d is not None else 'not set'}.",
              *scene_head(sc), files_line(sends), "",
-             "Shots this take covers" + (" (the file's clock starts at the first shot's start):" if offset is not None
+             "Shots this take covers" + (" (the file's clock starts at the first shot's start):" if any(at for *_, at in held)
                                          else ":")]
-    lines += [shot_line(sh, offset) for sh in mine] or ["- no shots listed for this job"]
-    missing = [s for s in job.get("shots") or [] if s not in shots]
+    lines += [shot_line(sh, at) for _, sh, at in held if sh] or ["- no shots listed for this job"]
+    missing = [s for s, sh, _ in held if not sh] or ([] if cut_.filmed(take) else [s for s in job.get("shots") or [] if s not in have])
     if missing:
         lines.append(f"- not in the scene any more: {', '.join(missing)}")
     label, text = prompt_text(L, job, take, bool(item.ctx.get("arrival")))
@@ -984,7 +989,7 @@ def brief_cut(L, item: Item, sends) -> list[str]:
         sh = shots[s["id"]]
         at = f"{clock(s['plan'][0])}-{clock(s['plan'][1])}" if s["plan"] else "no time in the plan"
         said = [str(sh[k])[:most] for k in ("size", "move") if sh.get(k) and most] + ([q(str(sh["action"])[:most])] if sh.get("action") and most else [])
-        lines.append(f"- {s['id']}: {'; '.join([at, *said])}" + ("" if s["takes"] or not s["plan"] else "; black in this file"))
+        lines.append(f"- {s['id']}: {'; '.join([at, *said])}" + ("" if s["covered_s"] or not s["plan"] else "; black in this file"))
     if cut["gaps"]:
         lines += ["", "Where this file is black, and why:", *(f"- {clock(a)}-{clock(b)}: {why}" for a, b, _, why in cut["gaps"])]
     if cut["sounds"]:
@@ -1004,18 +1009,17 @@ def brief_cut(L, item: Item, sends) -> list[str]:
 
 def shots_on(item: Item) -> list[str]:
     """The shots an approved take shows, in the whole cut."""
-    return [s["id"] for s in item.ctx["cut"]["shots"] if s["takes"]]
+    return [s["id"] for s in item.ctx["cut"]["shots"] if s["covered_s"]]
 
 
-def fields_of(item: Item, brief: str) -> tuple[list[str], bool] | None:
+def fields_of(L, item: Item, brief: str) -> tuple[list[str], bool] | None:
     """(the shot ids a review's facts are filed on, whether they have a time); None where the answer stays text."""
     if brief != "review" or item.kind not in ("take", "guide", "animatic", "stills", "board", "cut"):
         return None
     if item.kind == "cut":
         return shots_on(item), True
-    have = [sh["id"] for sh in item.ctx["sc"]["shots"]]
-    ids = ([s for s in item.ctx["job"].get("shots") or [] if s in have] if item.kind == "take"
-           else [item.ctx["shot"]["id"]] if item.kind == "board" else have)
+    ids = ([sh["id"] for _, sh, _ in in_file(L, *(item.ctx[k] for k in ("sc", "job", "take"))) if sh] if item.kind == "take"
+           else [item.ctx["shot"]["id"]] if item.kind == "board" else [sh["id"] for sh in item.ctx["sc"]["shots"]])
     return ids, item.kind in ("take", "guide", "animatic") and media_kind(item.files[0]) != "image"
 
 
@@ -1028,7 +1032,7 @@ def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> st
         "refs": brief_pictures, "board": brief_pictures, "library": brief_library, "cast": brief_bible,
         "location": brief_bible, "cut": brief_cut}[item.kind]
     head = ["This is a review request from a film production ledger. Report facts only, in the sections asked for.", ""]
-    fields = fields_of(item, brief)
+    fields = fields_of(L, item, brief)
     body = [*head, *build(L, item, sends), "", RULES, "", check_request(sends),
             *(["", *review_flags.request_times(fields[0]), ""] if item.kind == "cut" else []),
             *(review_flags.request(*fields) if fields else review_flags.request_words() if brief == "describe" else []), "",
@@ -1039,39 +1043,6 @@ def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> st
 # --------------------------------------------------------------------------- files written by --go
 def slug(key: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-")[:80] or "item"
-
-
-class RunLog:
-    """reviews/<slug>_<stamp>[_k].log: a new name per run (created exclusively); its stem is the report's."""
-
-    def __init__(self, reviews: Path, key: str):
-        reviews.mkdir(parents=True, exist_ok=True)
-        base = f"{slug(key)}_{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
-        k = 0
-        while True:
-            stem = base if k == 0 else f"{base}_{k}"
-            self.path = reviews / f"{stem}.log"
-            self.report = reviews / f"{stem}.md"
-            if not self.report.exists():
-                try:
-                    os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-                    break
-                except FileExistsError:
-                    pass
-            k += 1
-        self.lines: list[str] = []
-
-    def add(self, text: str) -> None:
-        self.lines += str(text).rstrip("\n").splitlines() or [""]
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text("\n".join(self.lines) + "\n", encoding="utf-8")
-        os.replace(tmp, self.path)
-
-
-def write_beside(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -1115,7 +1086,7 @@ def remove_folder(d: Path) -> bool:
     return False
 
 
-def report_text(L, item: Item, sends, of: Path, model, brief: str, answer: str, log: RunLog, cap: int,
+def report_text(L, item: Item, sends, of: Path, model, brief: str, answer: str, log: files_.RunLog, cap: int,
                 check: str, brief_name: str = "review", not_sent: list[str] = (), arrival: str | None = None) -> str:
     rel = lambda p: fp.store_path(L, Path(p))  # noqa: E731
     head = [f"# Gemini review: {item.key}", "", f"- item: {item.key} ({item.label})", f"- brief: {brief_name}",
@@ -1232,7 +1203,7 @@ def run(argv=None) -> int:
               f"{REVIEWS}/<item slug>_<stamp>{cut_reel.LIST_SUFFIX}" if item.kind == "cut" else fp.store_path(L, of)] + (["--model", a.model] if a.model
                                                                                    else [])
     fp_cmd += ["--brief", a.brief] if a.brief != "review" else []
-    fields = fields_of(item, a.brief)
+    fields = fields_of(L, item, a.brief)
     if fields:
         fp_cmd += ["--flags", f"{REVIEWS}/<item slug>_<stamp>.flags.json"]
 
@@ -1301,7 +1272,7 @@ def run_folder() -> tuple[Path, fp.FileLock]:
     return tmp, lock
 
 
-def put(s: dict, tmp: Path, ffmpeg, log: RunLog) -> str | None:
+def put(s: dict, tmp: Path, ffmpeg, log: files_.RunLog) -> str | None:
     """Put one file into the run's folder, as it is or as a smaller copy: None, or UNSHRUNK, CHANGED or UNREADABLE with
     nothing of it left there."""
     out, why = tmp / s["name"], None
@@ -1313,7 +1284,7 @@ def put(s: dict, tmp: Path, ffmpeg, log: RunLog) -> str | None:
                 work.mkdir()
             try:
                 for name, text in texts.items():
-                    (work / name).write_text(text, encoding="utf-8")
+                    files_.pour(work / name, [files_.as_text(text)], sync=False)
                 for pc in runs:
                     log.add(f"proxy: {subprocess.list2cmdline(pc)}")
                     code, so, se = run_tool(pc, work, None, PROXY_TIMEOUT_S)
@@ -1325,8 +1296,9 @@ def put(s: dict, tmp: Path, ffmpeg, log: RunLog) -> str | None:
                     remove_folder(work)
             why = UNSHRUNK if code != 0 or not out.is_file() else None
         else:
-            shutil.copyfile(s["src"], out)
-        if why is None and any(fp.facts(p["src"])[0] != p["sha1"] for p in s.get("parts") or [s]):
+            files_.copy_new(s["src"], out)
+        # what goes is what was shown: the copy itself, or what a smaller copy or a cut was made from
+        if why is None and any(fp.facts(p["src"] if s["proxy"] else out)[0] != p["sha1"] for p in s.get("parts") or [s]):
             why = CHANGED
         if why is None:
             s["sent_bytes"] = out.stat().st_size
@@ -1342,7 +1314,8 @@ def put(s: dict, tmp: Path, ffmpeg, log: RunLog) -> str | None:
 
 
 def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, ffmpeg, ffprobe, not_sent) -> int:
-    log = RunLog(L.dir / REVIEWS, item.key)
+    log = files_.RunLog(L.dir / REVIEWS, f"{slug(item.key)}_{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}", but=".md")
+    report = log.path.with_suffix(".md")  # its stem is the report's
     tmp, lock = run_folder()
     log.add(f"{fp.now()} review {item.key}; temp folder {fp.posix(tmp)}")
     lost = []  # the pictures to compare with that could not go: the review runs without them
@@ -1398,6 +1371,9 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             log.add(f"refused: {paid}")
             print(f"refused: {paid}; nothing was sent; log {fp.posix(log.path)}")
             return EXIT_REFUSED
+        ran = gemini_tool.build(cmd[1] if cmd[0] == sys.executable else cmd[0])
+        if ran:
+            log.add(f"tool: {gemini_tool.CHECKED.get(ran[0]) or 'a version the desk was not checked with'}, sha1 {ran[0]}")
         log.add(f"{fp.now()} start: {subprocess.list2cmdline(cmd)}")
         print(f"{HANDED}{len(sends)} {'file' if len(sends) == 1 else 'files'}, {sent_size(sent)}", flush=True)
         try:
@@ -1456,22 +1432,22 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         model = a.model
         if item.kind == "cut":  # what is kept of the cut: a list of what it held, never the file
             seen = review_flags.times(text, shots_on(item), (sends[0]["probe"] or {}).get("duration"), verified)
-            of = log.report.with_name(log.report.stem + cut_reel.LIST_SUFFIX)
-            write_beside(of, json.dumps(cut_reel.note(item.ctx["cut"], item.ctx["film"], seen), indent=1, ensure_ascii=False) + "\n")
-        write_beside(log.report, report_text(L, item, sends, of, model, brief, text, log, cap, check, a.brief,
-                                             not_sent, a.arrival))
-        log.add(f"{fp.now()} report {fp.posix(log.report)}")
+            of = report.with_name(report.stem + cut_reel.LIST_SUFFIX)
+            files_.swap_in(of, files_.as_json(cut_reel.note(item.ctx["cut"], item.ctx["film"], seen)))
+        files_.swap_in(report, files_.as_text(report_text(L, item, sends, of, model, brief, text, log, cap, check, a.brief,
+                                                          not_sent, a.arrival)))
+        log.add(f"{fp.now()} report {fp.posix(report)}")
         reg = [*tool_cmd(a.fp), "report", str(L.dir), "add", "--item", item.key, "--by", "gemini", "--file",
-               str(log.report), "--of", str(of)] + (["--model", model] if model else [])
+               str(report), "--of", str(of)] + (["--model", model] if model else [])
         reg += ["--brief", a.brief] if a.brief != "review" else []
-        fields = fields_of(item, a.brief)
+        fields = fields_of(L, item, a.brief)
         if fields:
             facts = review_flags.read(text, item.key, *fields, (sends[0]["probe"] or {}).get("duration"), verified)
             review_flags.lean(facts, unopened(text, sends, lost), {
                 sh["id"]: {"cast": sh.get("cast") or [], "locations": [sh["location"]] if sh.get("location") else []}
                 for sh in item.ctx["sc"]["shots"] if sh["id"] in fields[0]})
-            listed = log.report.with_suffix(".flags.json")
-            write_beside(listed, json.dumps(facts, indent=1, ensure_ascii=False) + "\n")
+            listed = report.with_suffix(".flags.json")
+            files_.swap_in(listed, files_.as_json(facts))
             reg += ["--flags", str(listed)]
         log.add(f"register: {subprocess.list2cmdline(reg)}")
         try:
@@ -1481,7 +1457,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         except (OSError, subprocess.TimeoutExpired):
             rcode, rout = None, "fp could not be run or did not finish"
         log.add(f"fp exit {rcode}\n{rout}")
-        print(f"report: {fp.posix(log.report)}")
+        print(f"report: {fp.posix(report)}")
         if not verified:
             print("note: the report is marked not verified as having read the file")
         print(f"log: {fp.posix(log.path)}")

@@ -29,7 +29,7 @@ PAGE = r"""
     getBoundingClientRect() { return { right: 0 }; }
   };
   const [body, overlays, toasts] = [new Node('body'), new Node('div'), new Node('div')];
-  globalThis.document = { body, activeElement: body, hidden: false, createElement: (t) => new Node(t), createTextNode: (t) => new Node('', t),
+  globalThis.document = { body, activeElement: body, hidden: false, createElement: (t) => new Node(t), createElementNS: (_, t) => new Node(t), createTextNode: (t) => new Node('', t),
     getElementById: (id) => ({ overlays, toasts })[id], addEventListener() {}, removeEventListener() {} };
   body.appendChild(overlays); body.appendChild(toasts);
   const kept = new Map();

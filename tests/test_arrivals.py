@@ -422,6 +422,7 @@ def test_two_desks_never_work_one_row_and_a_stop_seen_by_one_holds_both(w, monke
             break
         assert "Another desk" in other.status("proj")["review"]["arrivals"]["held"]
         time.sleep(0.1)
+    until(lambda: w.mgr._review_runs["proj"]["state"] != "running", timeout=20)  # the desk that started it has seen it end too
     monkeypatch.setenv("STUB_MODE", "ok")
     for d in (other, w.mgr, other, w.mgr, other):
         d.arrivals.look()
@@ -456,10 +457,10 @@ def test_the_director_stops_the_one_that_goes_and_the_row_waits(w, monkeypatch):
 def test_nothing_goes_while_a_turn_runs_or_when_it_is_turned_off_during_the_dry_run(w, monkeypatch):
     w.on()
     new = w.take()
-    w.mgr.arrivals.turn = lambda: True
+    w.mgr.arrivals.turn = lambda world: True
     st = w.look(2)
     assert w.sent() == [] and "Claude turn" in st["held"] and st["films"]["f01"]["waiting"] == [new]
-    w.mgr.arrivals.turn = lambda: False
+    w.mgr.arrivals.turn = lambda world: False
     real = w.mgr._review_prepare
 
     def meanwhile(change):
@@ -468,9 +469,9 @@ def test_nothing_goes_while_a_turn_runs_or_when_it_is_turned_off_during_the_dry_
             change()
             return q
         return prepare
-    monkeypatch.setattr(w.mgr, "_review_prepare", meanwhile(lambda: setattr(w.mgr.arrivals, "turn", lambda: True)))
+    monkeypatch.setattr(w.mgr, "_review_prepare", meanwhile(lambda: setattr(w.mgr.arrivals, "turn", lambda world: True)))
     w.look(1)
-    w.mgr.arrivals.turn = lambda: False
+    w.mgr.arrivals.turn = lambda world: False
     monkeypatch.setattr(w.mgr, "_review_prepare", meanwhile(lambda: w.do("film", "set", "f01", "--review-arrivals", "off")))
     w.look(1)
     assert w.sent() == [] and w.items() == []
@@ -572,7 +573,7 @@ def test_a_picture_the_review_does_not_read_is_named_not_mistaken_for_another(w)
         {"key": "shot:s01_01", "said": "A review of this shot reads its board, not this picture."}]
 
 
-def test_the_desk_turns_it_on_and_goes_on_but_not_during_a_turn(desk, monkeypatch):  # noqa: F811
+def test_the_desk_turns_it_on_but_not_during_a_turn_of_that_world(desk):  # noqa: F811
     same = {"Sec-Fetch-Site": "same-origin"}
     on = {"op": "film.set", "fid": "f01", "review_arrivals": True}
     status, out, _ = desk.post("/api/projects/alpha/set", on, headers=same)
@@ -581,10 +582,14 @@ def test_the_desk_turns_it_on_and_goes_on_but_not_during_a_turn(desk, monkeypatc
     assert film()["review_arrivals"] and desk.get("/api/projects/alpha/run")[1]["review"]["arrivals"] is None  # no watch here
     assert desk.post("/api/projects/alpha/review/go-on", {}, headers=same)[0] == 200
     assert desk.post("/api/projects/alpha/review/go-on", {}, headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
-    monkeypatch.setattr(type(desk.app), "refuse_during_turn", lambda self: (_ for _ in ()).throw(server_error(desk)))
-    assert desk.post("/api/projects/alpha/set", {**on, "review_arrivals": False}, headers=same)[0] == 409
-    assert desk.post("/api/projects/alpha/review/go-on", {}, headers=same)[0] == 409
-    assert film()["review_arrivals"]
+    off = {**on, "review_arrivals": False}
+    desk.app.runs["alpha"] = object()
+    assert desk.post("/api/projects/alpha/set", on, headers=same)[0] == 409  # it starts uploads
+    assert film()["review_arrivals"] and desk.post("/api/projects/alpha/set", off, headers=same)[0] == 200  # off stops them: at any time
+    assert not film()["review_arrivals"] and desk.post("/api/projects/alpha/set", on, headers=same)[0] == 409
+    desk.app.runs["elsewhere"] = desk.app.runs.pop("alpha")
+    assert desk.post("/api/projects/alpha/set", on, headers=same)[0] == 200
+    desk.app.runs.clear()
 
 
 def test_a_desk_that_starts_watches_for_what_arrives_and_waits_for_a_turn(tmp_path, monkeypatch, capsys):
@@ -601,14 +606,9 @@ def test_a_desk_that_starts_watches_for_what_arrives_and_waits_for_a_turn(tmp_pa
     monkeypatch.setattr(runs.arrival_runs.Arrivals, "watch", lambda self: began.append(self))
     assert t.server.main(["--projects", str(tmp_path), "--no-open", "--port", "8899"]) == 0
     [app] = apps
-    assert began == [app.paid.arrivals] and app.paid.arrivals.turn() is False
+    assert began == [app.paid.arrivals] and app.paid.arrivals.turn("alpha") is False
     app.runs["alpha"] = object()
-    assert app.paid.arrivals.turn() is True
-
-
-def server_error(desk):  # noqa: F811
-    import test_film_desk as t
-    return t.server.HttpError(409, t.server.TURN_RUNNING)
+    assert app.paid.arrivals.turn("alpha") is True and app.paid.arrivals.turn("beta") is False
 
 
 @NODE

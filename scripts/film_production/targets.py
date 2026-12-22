@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, prompt_lint  # noqa: E402
+from film_production.core import cut, files as files_  # noqa: E402
 
 PACKAGE = "package.json"
 PACKAGE_SCHEMA = "film_package/v1"
@@ -164,19 +165,19 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
     cur = fp.current(sl) if isinstance(sl.get("versions"), list) else None
     jid = job["id"]
     if cur is None:
-        problems.append(f"no prompt version yet: write jobs/{jid}/prompt.txt and register it "
+        problems.append(f"no prompt version yet "
                         f"(fp art {L.cli} {jid} prompt add jobs/{jid}/prompt.txt)")
         return None
     f = fp.abs_path(L, cur["path"])
-    part = {"path": cur["path"], "v": cur.get("v"), "verdict": cur.get("verdict"), "sha1": None}
+    part = {"path": cur["path"], "v": cur.get("v"), "sha1": None}
+    if outside := fp.outside_prompt(L, job):
+        problems.append(outside)
+        return part
     if not f.is_file():
-        problems.append(f"prompt {cur.get('v')} is missing on disk: {cur['path']}")
+        problems.append(f"prompt {cur.get('v')} is missing on disk: {cur['path']}. Write a new version")
         return part
     part["sha1"] = fp.facts(f)[0]
-    if cur.get("sha1") and part["sha1"] != cur["sha1"]:
-        problems.append(f"prompt {cur.get('v')} ({cur['path']}) changed on disk since it was registered: register the "
-                        f"file as a new version (fp art {L.cli} {jid} prompt add {cur['path']})")
-    return part
+    return part  # a file edited since it was saved is sent as it is now; fp.send_facts says so
 
 
 def ref_entries(L, job: dict, problems: list[str]) -> list[dict]:
@@ -228,7 +229,7 @@ def clip_video(L, job: dict, problems: list[str]) -> dict | None:
         return g
     g["sha1"] = fp.facts(f)[0]
     if clip.get("path") and clip.get("sha1") and clip["sha1"] != g["sha1"]:
-        problems.append(f"the job clip {stored} changed since fp job add: cut a new job from the blockout")
+        problems.append(f"the job clip {stored} changed since the job was added: cut a new job from the blockout")
     return g
 
 
@@ -315,19 +316,12 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
             "price": seedance_price(inputs["duration"], bool(videos)) if isinstance(inputs["duration"], int) else None,
             "written_by": WRITTEN_BY, "package": PACKAGE}
     pkg["job_json"] = {"path": rel_to(Path(L.dir), jj), "by": "model", "spec": spec,
-                       "note": "model-driven: fp package --write writes it from the ledger"}
+                       "note": "model-driven: written from the ledger"}
 
 
 # --------------------------------------------------------------------------- h3
 def find_take_ref(data, ref: str) -> bool:
-    jid, sep, n = str(ref).partition("/")
-    if not sep or not n.isdigit():
-        return False
-    for sc in data.get("scenes") or []:
-        for jb in sc.get("jobs") or []:
-            if jb.get("id") == jid:
-                return any(t.get("n") == int(n) for t in jb.get("takes") or [])
-    return False
+    return cut.take_ref(data, ref) is not None
 
 
 BLOCK = re.compile(r"^\s*\[(header|footer|segment\s+(\d+))\]\s*$", re.I)
@@ -361,11 +355,8 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
     pipelines/long-take/procedure.md's spec rules check it, so the runner never refuses what compiled clean."""
     jid, sid = job["id"], sc["id"]
     setp, segp = f"fp job {L.cli} {sid} set {jid}", f"fp job {L.cli} {sid} segment {jid}"
-    h3 = job.get("h3")
+    h3 = job.get("h3") or {}  # nothing set: the runner's defaults
     cont = pkg["continuity"]
-    if h3 is None:
-        problems.append(f"this job has no H3 settings: {setp} --continuity chain")
-        return
     for e in refs:
         problems.append(f"a chained job sends only its segments' panels: {e['id']} ({e['role']}) is not sent; remove it "
                         f"(fp job {L.cli} {sid} ref {jid} remove {e['id']})")
@@ -427,7 +418,7 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
     text, blocks = "", {}
     if pkg.get("prompt") and pkg["prompt"].get("sha1"):
         try:
-            text = fp.abs_path(L, pkg["prompt"]["path"]).read_text(encoding="utf-8")
+            text = files_.text(files_.named(L.dir, pkg["prompt"]["path"]))
         except (OSError, UnicodeDecodeError):
             problems.append(f"the prompt {pkg['prompt']['path']} does not read as UTF-8 text")
         blocks, bp = prompt_blocks(text)
@@ -474,6 +465,14 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
                  "duration_s": job.get("duration_s"), "args": [], "runner": LT_RUNNER}
 
 
+def mode_from(refs: list[dict]) -> str:
+    """The mode of a job that names none, from the pictures it sends: there is one that takes them."""
+    roles = {e["role"] for e in refs}
+    if "first" in roles or "last" in roles:
+        return "fl2v" if "last" in roles else "i2v"
+    return "ref2v" if roles & set(PICTURE_ROLES) else "t2v"
+
+
 def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
     jid, sid = job["id"], sc["id"]
     setp = f"fp job {L.cli} {sid} set {jid}"
@@ -507,10 +506,8 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             problems.append(f"role panel is for a chained job, where each segment names its panel "
                             f"(fp job {L.cli} {sid} segment {jid} add --panel {e['id']}); a single job does not "
                             f"take it: change the role of {e['id']} or remove it")
-    if h3 is None:
-        problems.append(f"this job has no H3 settings: {setp} --h3-mode t2v|i2v|fl2v|ref2v")
-        return
-    mode = h3.get("mode")
+    h3 = h3 or {}
+    mode = h3.get("mode") or mode_from(refs)
     w = h3.get("width") or H3_SIZE[0]
     h = h3.get("height") or H3_SIZE[1]
     final = bool(h3.get("final"))
@@ -609,16 +606,16 @@ def sent_prompt(L, job: dict, inputs: dict, text: str | None, v: str | None) -> 
     """(the text of the prompt file a hand-written job.json names, how to call it): the current version when it is that
     file, else the file by its path in the project (text None: it does not read, or lies outside the project)."""
     named = inputs.get("prompt_file")
-    f = (job_dir(L, job) / (named if isinstance(named, str) and named else "prompt.txt")).resolve()
-    cur, root = fp.current(fp.slot("job", job, "prompt")), Path(L.dir).resolve()
-    if cur and f == fp.abs_path(L, cur["path"]).resolve():
+    at = files_.named(L.dir, named if isinstance(named, str) and named else "prompt.txt", job_dir(L, job))
+    cur = fp.current(fp.slot("job", job, "prompt"))
+    if cur and at.file == files_.named(L.dir, cur["path"]).file:
         return text, v
-    if not f.is_relative_to(root):
-        return None, "the file job.json names, outside the project"
     try:
-        return f.read_text(encoding="utf-8"), rel_to(root, f)
+        return files_.text(at), at.stored
+    except files_.Outside:
+        return None, "the file job.json names, outside the project"
     except (OSError, ValueError):
-        return None, rel_to(root, f)
+        return None, at.stored
 
 
 def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
@@ -703,9 +700,7 @@ def compile(L, sc: dict, job: dict) -> tuple[dict, list[str]]:  # noqa: A001 (th
 def write_json(path: Path, obj: dict) -> None:
     """Written beside, then swapped whole (contract law 7)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    files_.swap_in(path, files_.as_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n"))
 
 
 def write_package(L, sc: dict, job: dict) -> tuple[list[str], list[str]]:
@@ -719,8 +714,8 @@ def write_package(L, sc: dict, job: dict) -> tuple[list[str], list[str]]:
     jj = pkg.get("job_json")
     write_jj = bool(pkg["target"] == "seedance" and jj and jj["by"] == "model" and not problems)
     if jj and jj["by"] == "model" and problems:
-        jj["note"] = ("not written: the package has problems; a job.json already in the job folder is from an earlier "
-                      "fp package --write")
+        jj["note"] = ("not written: the package has problems; a job.json already in the job folder is from an "
+                      "earlier write")
     paths = []
     write_json(jdir / PACKAGE, pkg)
     paths.append(fp.posix(jdir / PACKAGE))

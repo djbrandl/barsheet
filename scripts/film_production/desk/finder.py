@@ -1,6 +1,6 @@
 """What the desk's jump box finds in a world (GET /api/find): its films, scenes, shots, jobs, cast, places, takes and
-versions. Read only. A take's and a version's row has the shape of a row of Waiting on you (server.waiting_view), so the
-page names it and addresses it the same way."""
+versions. Read only. A take's row has the shape of a row of Waiting on you (server.waiting_view), so the page names it
+and addresses it the same way."""
 from __future__ import annotations
 
 import fp
@@ -31,7 +31,7 @@ def rows(L: fp.Ledger, file_of) -> list[dict]:
             is_current = x.get("v") == sl["current"]
             on_page = shown == "every" or (shown == "current" and is_current)
             out.append({"kind": "version", "rung": kind, "review": {"scope": scope, "kind": kind, "v": x.get("v")},
-                        "verdict": x.get("verdict"), "current": is_current,
+                        "mark": fp.mark_of(x, is_current), "current": is_current,
                         "file": None if on_page else file_of(x.get("path")), **at})
 
     for f in fp.films_in_order(data):

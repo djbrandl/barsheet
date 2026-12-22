@@ -15,13 +15,13 @@ side by side (S), compare with another version of the scene (V), loop a shot (L)
 and sent to the ledger from the page (one `fp note ... --t SEC` per note). Its tabs carry the hand-off sheet (cut list
 rows seek), the audit (shots, frames and times seek), the stills, the contact sheet, a beats checklist ("reads on
 screen", marked at a frame) and the version compare. `?` lists every key. Opened straight from disk (file://) the page
-keeps notes in the browser and exports them; it cannot capture thumbnails or reach the ledger there. Record the
-verdict in the ledger, which registers the version's `guide_vNNN.mp4` file, not the folder. A note becomes a change to
+keeps notes in the browser and exports them; it cannot capture thumbnails or reach the ledger there. Notes go
+to the ledger, which registers the version's `guide_vNNN.mp4` file, not the folder. A note becomes a change to
 set.json or scene.py and a new version, never a live edit left in the .blend.
 
 ## Handoff to seedance-prompt-writing
 
-The prompt is written from `handoff_vNNN.md`, the job clips (`jobs.json`: clip, start, end, shots) and the approved
+The prompt is written from `handoff_vNNN.md`, the job clips (`jobs.json`: clip, start, end, shots) and the
 refs. The sheet's legend maps every colour to what it becomes. Its artifacts and tie-breaks say which dark frames
 are story events. Never describe the blockout's look in the prompt: its proxies' shapes anchor the model on them.
 

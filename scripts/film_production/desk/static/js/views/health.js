@@ -16,7 +16,7 @@ function fact(label, x) {
     x && x.note ? h("div", { class: "small faint" }, x.note) : null);
 }
 
-/** What is known of a plan's quota: the tool gives no figure, so the last refusal and what went through since. */
+/** What is known of a plan's quota: what is left is not asked for (that is a call to Google), so the last refusal and what went through since. */
 const TURNED_AWAY = {
   quota: "said the plan was used up", turned: "turned a review away for the moment, which says nothing of the plan",
   signin: "was not signed in", credits: "reported paid credits",
@@ -27,7 +27,7 @@ export function planWords(p) {
   const reviews = (n) => (n ? `${n} ${n === 1 ? "review has" : "reviews have"} gone through` : "no review has gone through");
   const out = met.map((r) => `On ${fmt.datetime(r.at) || r.at} it ${TURNED_AWAY[r.kind] || "refused a review"}${r.item ? ` (${r.item}, in ${r.world})` : ""}${r.words ? `: "${r.words}"` : ""}. Since then ${reviews(r.since)}.`);
   if (!met.some((r) => r.kind === "quota")) out.push(`It has not said so far that the plan is used up${met.length ? "" : `; ${reviews(p.through)}`}.`);
-  return `Gemini's tool gives no figure for what is left of the plan. ${out.join(" ")}`;
+  return `What is left of the plan is not looked up here. ${out.join(" ")}`;
 }
 
 function toolRows(t) {
@@ -38,6 +38,7 @@ function toolRows(t) {
       h("td", { attrs: { "data-label": COLUMNS[1] } }, WIRED[t.wired] || "not known"),
       fact(COLUMNS[2], t.reach),
       fact(COLUMNS[3], t.key)),
+    t.build ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "4" }, class: "small amber" }, t.build)) : null,
     t.plan ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "4" }, class: "small" }, planWords(t.plan))) : null,
     blocked.map((b) => h("tr", { class: "hp-blocked" }, h("td", { attrs: { colspan: "4" } }, h("b", {}, `Cannot run now: ${b.work}. `), b.why.join(" ")))));
 }
