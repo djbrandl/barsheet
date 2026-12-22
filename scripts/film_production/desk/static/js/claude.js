@@ -986,7 +986,7 @@ export function mountPanel(el, shell) {
     const r = runningT(t.project);
     if (goingNext(t.project)) return; // it stays in the box: the held one goes first
     // while a turn runs, what he typed is held; a full hold or a turn on its way out leaves it in the box
-    if (r && (!typed || r.stopping || !holdNext(t, message, model))) return;
+    if (r && (!typed || r.stopping || !holdNext(t, message, true, model))) return;
     if (typed) box.value = "";
     t.draft = "";
     if (typed) t.typedFor = null;
@@ -994,7 +994,10 @@ export function mountPanel(el, shell) {
   }
 
   /** Hold what he typed or pressed behind the running turn; false when a message is held already. */
-  const holdNext = (t, text, model = modelFor(t, t.mode)) => next.hold(t.project, { t, text, typed: true, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t), model });
+  const holdNext = (t, text, typed = true, model = modelFor(t, t.mode)) => next.hold(t.project, { t, text, typed, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t), model });
+
+  /** Whether exactly this message runs in project `p` now, or is held to go next. */
+  const withClaude = (p, text) => [runningT(p), next.of(p)].some((x) => x && (x.asked || x.text) === text);
 
   /** How a message of `t` is asked in `mode`, as chosen now: the mode, the model and the page they look at. */
   const asked = (t, mode = t.mode) => ({ mode, model: modelFor(t, mode), choice: pickOf(t.project), focus: t.project === project && !isPlat(t.project) ? focus : null });
@@ -1228,6 +1231,7 @@ export function mountPanel(el, shell) {
     if (how.focus) body.focus = how.focus;
 
     t.running = true;
+    t.asked = message;
     t.status = statusLine(t);
     t.status.who = who;
     t.stopping = false;
@@ -1666,10 +1670,11 @@ export function mountPanel(el, shell) {
     if (mode && MODES.some(([m]) => m === mode)) t.mode = mode;
     updateControls();
     if (typeof text === "string" && text) {
+      if (sendNow && withClaude(t.project, text)) return void toast("That is asked already: it runs now, or goes next.", "info"); // a second press
       if (sendNow && canAnswer(modelFor(t, t.mode)) && !t.busy && !goingNext(t.project)) {
         const r = runningT(t.project);
         if (!r) return void send(text);
-        if (!r.stopping && holdNext(t, text)) return;
+        if (!r.stopping && holdNext(t, text, false)) return;
       }
       putText(text);
       return;

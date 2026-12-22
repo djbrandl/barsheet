@@ -13,7 +13,7 @@
 - **Gate:** the director approves the prompt AND the price line before anything is sent.
 - **fp:** `fp job <p> <sid> add <jid> --clip jobs/<jid>/guide_v001_job01.mp4 --shots <sid>_sh010,<sid>_sh020
   --route fal-seedance --duration S` (the blockout version is read from `jobs.json`; `--blockout vN` overrides);
-  `fp art <p> <jid> prompt add jobs/<jid>/prompt.txt --note "..."`; review. A job without `--clip` stays off the
+  `fp art <p> <jid> prompt add jobs/<jid>/prompt.txt --note "..."` (a desk turn: `-` for the file and the words as the call's `text`); review. A job without `--clip` stays off the
   ladder (history). A new clip for a job that already has a prompt or takes is a new job id.
 
 ## 8. Take

@@ -136,6 +136,33 @@ export function versionSelect(versions, chosen, current, label, onPick) {
   return sel;
 }
 
+/**
+ * What an item offers beside its named buttons, under one small "More", last in its row. `items`: [words, onClick] each,
+ * or null for one that does not apply now; with none there is no More. `what` names the item for a screen reader.
+ */
+export function moreMenu(what, items) {
+  const rows = items.filter(Boolean);
+  if (!rows.length) return null;
+  const summary = h("summary", { class: "btn small ghost", attrs: { "aria-label": `More for ${what}` } }, "More");
+  const list = h("div", { class: "more-list", attrs: { role: "group", "aria-label": `More for ${what}` } });
+  const more = h("details", { class: "more" }, summary, list);
+  const shut = () => { more.open = false; };
+  const outside = (e) => { if (!more.contains(e.target)) shut(); };
+  add(list, rows.map(([words, onClick]) => button(words, { kind: "ghost", small: true, onClick: () => { shut(); summary.focus(); onClick(); } })));
+  more.addEventListener("toggle", () => {
+    document[more.open ? "addEventListener" : "removeEventListener"]("mousedown", outside);
+    list.classList.remove("end");
+    if (more.open && list.getBoundingClientRect().right > document.documentElement.clientWidth) list.classList.add("end");
+  });
+  more.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !more.open) return;
+    e.stopPropagation();
+    shut();
+    summary.focus();
+  });
+  return more;
+}
+
 /** A job's grade. No stored grade reads as the model reads it: final, made before drafts existed. */
 export function gradePill(grade) {
   const el = pill(!grade || grade === "final" ? "approved" : "none", grade || "final");

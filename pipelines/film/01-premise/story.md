@@ -17,10 +17,10 @@ A story file holds, in this order:
 4. **Cast**: who appears, one line each (what they want here). Names as the ledger's cast spells them.
 5. **Places**: each place once, one line.
 6. **Fixed inputs**: length, song or sound that is already decided, canon the story must not break (`bible.canon`).
-7. **Open questions**: what the director has not decided. Never filled in by me.
+7. **Open questions**: what the director has not decided. Never filled in by me. `[left open]` after one: the director saw it on the desk and leaves it open for now.
 
-- **Out:** `story/story_vNNN.md`, registered `fp art <p> project story add <file>`; verdict `fp review <p> project story vN approve|reject --note "<their words>"`.
-- A change is a new version file by default. The current idea, script or song brief may be edited in place (`fp art <p> <scope> <kind> amend vN <file>`) when the director asks for it; older versions may be removed, by the director only.
+- **Out:** `story/story_vNNN.md`, registered `fp art <p> project story add <file>` (in a desk turn: `-` for the file and the words as the fp tool's `text`; fp names and writes the file); verdict `fp review <p> project story vN approve|reject --note "<their words>"`.
+- A change is a new version file by default. The current idea, script or song brief may be edited in place (`fp art <p> <scope> <kind> amend vN <file> --base SHA1`) when the director asks for it: `fp art ... show vN` first, its first line is the base (a desk turn gets a long text in parts, the base with the last); then the whole new text, in a file of its own or, in a desk turn, `-` with the words as `text`, never written over the version's own file; older versions may be removed, by the director only.
 
 ## Script
 
@@ -33,7 +33,7 @@ Written from the approved story (or from the current one, when the director work
   - **Action** lines in the present tense: only what a camera could see or a microphone hear. No thoughts, no backstory, no camera directions (those are the plan's);
   - **Dialogue** as `NAME: line`, only lines that will be spoken.
 - The outline's lines map onto scenes: none dropped, none reordered; a scene the outline does not hold is marked `[added]`.
-- **Out:** `story/script_vNNN.md`, registered `fp art <p> project script add <file>`, reviewed like the story.
+- **Out:** `story/script_vNNN.md`, registered `fp art <p> project script add <file>` (a desk turn: `-` and `text`, as above), reviewed like the story.
 
 ## From script to scenes
 

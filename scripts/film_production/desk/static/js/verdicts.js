@@ -3,7 +3,7 @@
 // work goes back to). A page opens a dialog here and redraws itself; nothing here rules without his press, and nothing
 // is prefilled.
 
-import { api } from "./api.js";
+import { api, seenAt } from "./api.js";
 import { h, clear, field, toast, attempt, confirmDialog, promptDialog, modal, refusalWords } from "./ui.js";
 import { itemHref } from "./form.js";
 import { stepHref, STEP_LABELS } from "./nav.js";
@@ -31,11 +31,13 @@ async function askVerdict(verdict, what, act = null) {
 }
 
 /**
- * The director's verdict on a waiting version: {scope, kind, v}, named `what` in the dialog. Resolves true once it is
- * kept, false when he backed out; a refusal stays in the dialog with what was typed.
+ * The director's verdict on a waiting version: {scope, kind, v, seen}, named `what` in the dialog. It is on the words he
+ * read: `seen` is the mark the page was given with the version, and `url` its text's address when it is read in a
+ * dialog of its own (the mark of that reading then counts); a version rewritten since is refused. Resolves true once it
+ * is kept, false when he backed out; a refusal stays in the dialog with what was typed.
  */
-export async function ruleVersion(project, { scope, kind, v }, verdict, what) {
-  const body = { scope, kind, v, verdict };
+export async function ruleVersion(project, { scope, kind, v, seen, url = null }, verdict, what) {
+  const body = { scope, kind, v, verdict, seen: seenAt(url) || seen };
   const ans = await askVerdict(verdict, what, (note) => api.review(project, note ? { ...body, note } : body));
   if (!ans) return false;
   toast(verdict === "approve" ? "Approved." : "Rejected.", "ok");

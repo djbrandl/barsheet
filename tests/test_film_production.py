@@ -3844,13 +3844,17 @@ def test_amend_puts_the_old_words_back_when_the_ledger_cannot_be_saved(capsys, p
     target, raw = proj / "story/story_v001.md", (proj / "production.json").read_bytes()
     old, seen = target.read_bytes(), []
 
-    def broken(self, *events):
+    real = os.replace
+
+    def broken(a, b):
+        if Path(b) != proj / "production.json":
+            return real(a, b)
         seen.append(target.read_bytes())
         raise OSError("disk full")
 
     new = touch(proj / "new.md", "new words\n")
     with monkeypatch.context() as m:
-        m.setattr(fp.Ledger, "save", broken)
+        m.setattr(fp.os, "replace", broken)
         with pytest.raises(OSError, match="disk full"):
             fp.main(["art", str(proj), "project", "story", "amend", "v1", str(new)])
     assert seen == [new.read_bytes()] and target.read_bytes() == old
@@ -3909,7 +3913,8 @@ def test_the_panel_mark_on_amend_and_remove(capsys, proj, monkeypatch):
     texts(capsys, proj, 2)
     new = touch(proj / "new.md", "words\n")
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
-    ok(capsys, "art", proj, "project", "story", "amend", "v2", new)
+    base = ok(capsys, "art", proj, "project", "story", "show", "v2").split()[1]
+    ok(capsys, "art", proj, "project", "story", "amend", "v2", new, "--base", base)
     assert story(proj)["versions"][1]["edited_by"] == "claude"
     monkeypatch.delenv("FILM_DESK_PANEL")
     ok(capsys, "review", proj, "project", "story", "v2", "approve")
@@ -3936,6 +3941,41 @@ def test_a_turn_amends_only_a_pending_version(capsys, proj, monkeypatch, verdict
     assert code == 1 and "waits on a verdict" in err
     assert (proj / "production.json").read_bytes() == raw
     assert (proj / "story/story_v001.md").read_text(encoding="utf-8") == "text 1\n"
+
+
+def test_a_turn_amends_only_the_words_it_read(capsys, proj, monkeypatch):
+    texts(capsys, proj)
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    shown = ok(capsys, "art", proj, "project", "story", "show", "v1")
+    base = shown.split()[1]
+    assert base == fp.file_sha1(proj / "story/story_v001.md") and shown.rstrip().endswith("text 1")
+    new = touch(proj / "new.md", "Claude's.\n")
+    code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v1", new)
+    assert code == 1 and "names the words it read" in err and "show v1" in err
+    monkeypatch.delenv("FILM_DESK_PANEL")
+    ok(capsys, "art", proj, "project", "story", "amend", "v1", touch(proj / "mine.md", "The director's.\n"))
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v1", new, "--base", base)
+    assert code == 1 and "changed since you opened it" in err
+    assert (proj / "story/story_v001.md").read_text(encoding="utf-8") == "The director's.\n" and new.is_file()
+
+
+def test_an_edit_in_place_is_refused_when_the_file_itself_was_written_over(capsys, proj):
+    texts(capsys, proj)
+    registered = story(proj)["versions"][0]["sha1"]
+    target = touch(proj / "story/story_v001.md", "Written over.\n")  # by a turn's file edit: the ledger does not know
+    new = touch(proj / "new.md", "Mine.\n")
+    code, _, err = run(capsys, "art", proj, "project", "story", "amend", "v1", new, "--base", registered)
+    assert code == 1 and "changed since you opened it" in err and target.read_text(encoding="utf-8") == "Written over.\n"
+    ok(capsys, "art", proj, "project", "story", "amend", "v1", new, "--base", fp.file_sha1(target))
+    assert story(proj)["versions"][0]["sha1"] == fp.file_sha1(target) and target.read_text(encoding="utf-8") == "Mine.\n"
+
+
+def test_status_gives_the_next_number_after_a_removal(capsys, proj):
+    texts(capsys, proj, 2)
+    assert "next is" not in ok(capsys, "status", proj)
+    ok(capsys, "art", proj, "project", "story", "remove", "all")
+    assert "story - (next is v3)" in ok(capsys, "status", proj)
 
 
 def test_remove_versions_and_their_files(capsys, proj):
