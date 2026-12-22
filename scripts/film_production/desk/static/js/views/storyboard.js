@@ -8,10 +8,14 @@ import { askVerdict } from "./film.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
-import { routineButton } from "../routines.js";
+import { routineButton, draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 
 const enc = encodeURIComponent;
+/** Whether the open film's script has a version to draft scenes from. */
+const hasScript = (L) => !!arr(L.ctx.data && L.ctx.data.films).find((f) => f.id === L.film && f.has_script);
+// beats are drafted from the script, or with none from the story: with neither there is nothing to draft from
+const hasText = (L) => !!arr(L.ctx.data && L.ctx.data.films).find((f) => f.id === L.film && (f.has_script || f.has_story));
 const RUNGS = [["beats", "Beats"], ["plan", "Plan"], ["stills", "Stills"], ["previs", "Pre-vis"], ["blockout", "Blockout"]];
 const FLIP_LABEL = { still: "still", plate: "plate", previs: "pre-vis", board: "board" };
 const IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
@@ -138,7 +142,7 @@ function apply(L) {
   const scene = currentScene(L);
   const want = L.ctx.params[1] || null;
   const missing = !!(scene && want && !findShot(scene, want));
-  const key = [scene ? scene.id : "", L.sig, layout, missing ? want : ""].join("|");
+  const key = [scene ? scene.id : "", L.sig, layout, missing ? want : "", hasScript(L), hasText(L)].join("|");
   if (key !== L.paintKey) {
     L.paintKey = key;
     render(L, scene, missing ? want : null);
@@ -200,6 +204,7 @@ function page(L, scene, missingShot) {
   if (!scene) {
     return h("div", { class: "sb" }, emptyState("This film has no scenes yet."),
       h("div", { class: "row wrap" },
+        hasScript(L) ? draftButton(L.ctx, "script-to-scenes", L.film, "Draft the scenes from the script", false) : null,
         button("Add a scene", { onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(storyHref(L.project, sid))) }),
         routineButton(L.ctx, "script-to-scenes", "Run the routine: script to scenes")));
   }
@@ -210,6 +215,7 @@ function page(L, scene, missingShot) {
     empty
       ? h("div", { class: "sb-empty" },
           emptyState("No beats yet."),
+          hasText(L) ? keyed(draftButton(L.ctx, "beats-from-script", scene.id, "Draft the beats from the script", false), "draft-beats") : null,
           keyed(button("Ask Claude to write the beats", {
             onClick: () => L.ctx.discuss(`rung:${scene.id}/beats`, `the beats of ${scene.id}`, { mode: "revise", text: `Write the purpose card and the beats list for ${scene.id}.` }),
           }), "write-beats"))
@@ -261,7 +267,11 @@ function rungTile(L, scene, key, label) {
     return h("div", { class: "sb-rung none" },
       h("span", { class: "sb-rung-name" }, label),
       pill("none", "not yet"),
-      h("div", { class: "row wrap sb-rung-actions" }, write, discuss));
+      h("div", { class: "row wrap sb-rung-actions" },
+        key === "plan" && (scene.beats.length || scene.rungs.beats)
+          ? keyed(draftButton(L.ctx, "plan-from-beats", scene.id, "Draft the plan"), "draft-plan")
+          : null,
+        write, discuss));
   }
   const pending = isPending(v);
   const state = pending ? "pending" : v.verdict || "none";

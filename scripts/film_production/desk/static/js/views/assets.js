@@ -9,7 +9,7 @@ import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLo
 import { runOp } from "../form.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
-import { routineButton } from "../routines.js";
+import { routineButton, draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 
 const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
@@ -85,7 +85,8 @@ async function refresh(force) {
     const [assets, refs, model] = await Promise.all([
       api.assets(L.project, L.film), api.refs(L.project, L.film), api.model(L.project, L.film).catch(() => null)]);
     if (live !== L) return;
-    const next = { assets, refs, model };
+    const film = arr(L.ctx.data && L.ctx.data.films).find((f) => f.id === (assets && assets.film));
+    const next = { assets, refs, model, draftFrom: film && (film.has_script || film.has_story) ? film.id : null, draftWord: film && film.has_script ? "script" : "idea" };
     const before = new Map(L.resolved);
     L.cache = new Map();
     L.resolved = new Map();
@@ -887,6 +888,11 @@ function buildPage(d) {
   const plates = places.map((l) => l.plate).filter(Boolean);
   const loose = d.refs.loose || [];
   return h("div", { class: "as-page" },
+    d.draftFrom && !cast.length && !places.length && !arr(a.library).some((e) => e.wanted)
+      ? h("div", { class: "row wrap" },
+          h("span", { class: "muted" }, "Nothing is listed for this film yet."),
+          draftButton(L.ctx, "assets-from-script", d.draftFrom, `Draft the list from the ${d.draftWord}`))
+      : null,
     readinessSection(d),
     h("div", { class: "section", dataset: { item: "section:cast" } },
       sectionHead("Cast", cast.length, [

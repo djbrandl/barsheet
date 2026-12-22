@@ -19,6 +19,7 @@ import re
 import sys
 import time
 import unicodedata
+import uuid
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -720,11 +721,19 @@ def get_version(sl: dict, v: str) -> dict:
     raise UserError(f"no version {v} (have: {', '.join(x['v'] for x in sl['versions']) or 'none'})")
 
 
+def next_vnum(sl: dict) -> int:
+    """The next version's number: the highest ever used + 1, so a removed version's number is never given again."""
+    return max([vnum(x.get("v", "")) for x in sl["versions"]] + [sl.get("removed_max", 0)]) + 1
+
+
 def new_version(L: Ledger, sl: dict, f: Path, note=None, parent=None, v=None, date=None) -> dict:
     """Register a file as the next version (or an explicit one); the highest version becomes current."""
-    v = v or f"v{max((vnum(x['v']) for x in sl['versions']), default=0) + 1}"
+    v = v or f"v{next_vnum(sl)}"
     if any(x.get("v") == v for x in sl["versions"]):
         raise UserError(f"{v} is already registered")
+    if vnum(v) <= sl.get("removed_max", 0):
+        raise refusal(f"{v} is not given again: versions up to v{sl['removed_max']} were removed here. "
+                      f"The next version is v{next_vnum(sl)}.")
     if parent:
         parent = norm_v(parent)
         get_version(sl, parent)
@@ -2325,8 +2334,16 @@ def cmd_art(a):
     L = Ledger(a.project).load()
     kind_type, obj, sc = resolve_scope(L.data, a.scope)
     kind_type, obj = scope_owner(L.data, a, kind_type, obj, a.kind)
+    if a.file is not None and a.op != "amend":
+        raise refusal("A text file is named only when a version is edited in place.")
+    if a.base is not None and a.op != "amend":
+        raise refusal("The text a version held before is named only when it is edited in place.")
+    if a.expect is not None and a.op != "remove":
+        raise refusal("The versions expected are named only when versions are removed.")
     if a.op == "retire":
         return _retire(L, a, kind_type, obj, a.kind)
+    if a.op in ("amend", "remove"):
+        return (_amend if a.op == "amend" else _remove)(L, a, kind_type, obj, a.kind)
     _register(L, a, kind_type, obj, a.kind, sc)
 
 
@@ -2349,6 +2366,190 @@ def _retire(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         sl["current"] = max(live, key=lambda x: vnum(x["v"]))["v"] if live else None
     L.save(f"{oid(obj)} {kind} {entry['v']} retired (was {entry['retired_from']}): {a.note}")
     print(f"{oid(obj)} {kind} {entry['v']} retired (was {entry['retired_from']}); current {sl['current'] or '-'}")
+
+
+def _text_versions(a, kind_type: str, obj: dict, kind: str) -> dict:
+    """The slot whose versions may be edited in place or removed: the idea (story), the script, the song brief."""
+    if kind not in KINDS[PROJECT]:
+        raise refusal("Only the idea, the script and the song brief are edited in place or removed; any other version "
+                      "has gates that run on its approval, so register a new one or retire it.")
+    if a.parent or a.out_of_order is not None:
+        raise refusal("A parent version and working ahead apply when a version is added.")
+    return slot(kind_type, obj, kind)
+
+
+# keys of the ledger that hold words, names or ids: a lone word under one of them (a flag on the item `story`, a film
+# titled Story) is not the folder of that name. Under any other key it is taken for a folder, so a file is kept rather
+# than deleted. A string with a slash, or one that is the file itself, is a path under every key.
+WORD_KEYS = {"about", "action", "angle", "background", "beat", "beats", "by", "cast", "cause", "colour", "cut_out",
+             "film", "grade", "height", "id", "intent", "item", "kind", "label", "location", "locations", "mode",
+             "model", "move", "name", "note", "owner", "project", "prompt", "purpose", "role", "route", "scenes",
+             "shots", "size", "source", "state", "status", "surface", "tags", "target", "text", "title", "track",
+             "verdict", "what", "who", "words"}
+
+
+def _named_paths(L: Ledger, but: dict | None = None) -> tuple[set[str], set[str]]:
+    """Every path the ledger names, resolved: (as a file, as a folder). Every string counts, whatever its key, so a new
+    field that holds a path needs no change here; only the entry `but` and the log (what happened, not what is used)
+    are left out. A path as typed may start at the project or at the workspace."""
+    texts: dict[str, bool] = {}  # text -> whether it is only ever a lone word under a key of WORD_KEYS
+
+    def walk(x, key: str = "") -> None:
+        if isinstance(x, str):
+            if x.strip() and "\n" not in x:
+                texts[x] = texts.get(x, True) and key in WORD_KEYS and "/" not in x and "\\" not in x
+        elif isinstance(x, dict):
+            if x is not but:
+                for k, y in x.items():
+                    walk(y, k)
+        elif isinstance(x, list):
+            for y in x:
+                walk(y, key)
+
+    for k, x in L.data.items():
+        if k != "log":
+            walk(x, k)
+    files, folders = set(), set()
+    for text, word in texts.items():
+        for base in (L.dir.resolve(), ROOT):
+            p = base / text
+            try:
+                # a text that starts with two slashes reads as a network share: taken as written, never looked up
+                p = os.path.normcase(os.path.normpath(p) if text.startswith(("//", "\\\\")) else str(p.resolve()))
+            except (OSError, ValueError, RuntimeError):
+                continue  # not a path this system can have
+            files.add(p)
+            if not word:
+                folders.add(p)
+    return files, folders
+
+
+def _in_use(L: Ledger, f: Path, named: tuple[set[str], set[str]]) -> bool:
+    """Whether the file `f` is among the paths of _named_paths, itself or by a folder of the project that holds it."""
+    root = L.dir.resolve()
+    return os.path.normcase(str(f)) in named[0] or any(
+        os.path.normcase(str(p)) in named[1] for p in f.parents if p != root and p.is_relative_to(root))
+
+
+def _utf8(raw: bytes, what: str) -> str:
+    """A text file's words, without a byte order mark and with one kind of line end."""
+    try:
+        return raw.decode("utf-8-sig").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        raise UserError(f"{what} is not UTF-8 text")
+
+
+def _swap(target: Path, raw: bytes) -> None:
+    """Write a file whole: beside it, then swapped in."""
+    tmp = target.with_name(f".amend-{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_bytes(raw)
+        _retry(lambda: os.replace(tmp, target), 10.0)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
+    """Write a text file's words over the current version's own file; the old words are put back when the ledger cannot
+    be saved. A desk turn edits only a version that waits on a verdict (panel_refusal says the same before the lock)."""
+    sl = _text_versions(a, kind_type, obj, kind)
+    if a.file is None:
+        raise refusal("Editing in place needs the version and the file that holds the new text.",
+                      f"fp art {L.cli} SCOPE {kind} amend vN FILE")
+    entry = get_version(sl, norm_v(a.path))
+    v = entry["v"]
+    if entry.get("verdict") == "retired":
+        raise UserError(f"{oid(obj)} {kind} {v} is retired: history is not edited")
+    if v != sl.get("current"):
+        raise UserError(f"only the current version is edited in place (current {sl.get('current') or '-'}): "
+                        f"save {v} as a new version instead")
+    who, was = "claude" if PANEL_MARK in os.environ else "director", entry.get("verdict")
+    if who == "claude" and was != "pending":
+        raise refusal(f"{v} is {was}: a turn edits in place only a version that waits on a verdict. Write a new version.")
+    if a.base is not None and a.base.strip().lower() != entry.get("sha1"):
+        raise refusal("This version changed since you opened it; reopen it.")
+    root = L.dir.resolve()
+    target = abs_path(L, entry["path"]).resolve()
+    source = need_file(L, a.file)
+    if not target.is_relative_to(root) or not source.is_relative_to(root):
+        raise UserError("the version's file and the new text must both be inside the project")
+    if not target.is_file():
+        raise UserError(f"the file of {kind} {v} is missing: {entry['path']}")
+    if _in_use(L, target, _named_paths(L, but=entry)):
+        raise UserError(f"another registered entry or a setting of this world names {entry['path']}, or a folder that "
+                        "holds it: save a new version instead")
+    old, new = target.read_bytes(), source.read_bytes()
+    words = _utf8(new, "the new text")
+    if not words.strip():
+        raise UserError("the new text is empty")
+    if words == _utf8(old, f"the file of {kind} {v}"):
+        raise UserError("nothing changed")
+    old_sha, new_sha = (hashlib.sha1(x).hexdigest() for x in (old, new))
+    entry["sha1"], entry["bytes"] = new_sha, len(new)
+    entry["edited"], entry["edited_by"] = now(), who
+    if was == "rejected":
+        entry["verdict"] = "pending"
+    if a.note:
+        add_note(entry, a.note, None, who)
+    _swap(target, new)
+    try:
+        L.save(f"{oid(obj)} {kind} {v} amended by {who} (was {was}; sha1 {old_sha[:8]} -> {new_sha[:8]}, "
+               f"{len(old)} -> {len(new)} bytes): {entry['path']}")
+    except BaseException:
+        _swap(target, old)  # the ledger still holds the old words' sha1
+        raise
+    print(f"{oid(obj)} {kind} {v} amended ({entry['verdict']}): {entry['path']}")
+
+
+KEPT = ("still used elsewhere", "outside the project", "it could not be deleted")  # why a removed version's file stays
+KEPT_LINE = re.compile(rf"kept (v\d+) \(({'|'.join(KEPT)})\): (.+)")  # one stdout line per file kept; the desk reads it
+
+
+def _remove(L: Ledger, a, kind_type: str, obj: dict, kind: str):
+    """Take versions out of the ledger and delete their files. The current version stays, unless all of them go. A file
+    that stays is said, with why (KEPT_LINE)."""
+    sl = _text_versions(a, kind_type, obj, kind)
+    if a.note:
+        raise refusal("A removed version takes no note.")
+    cur = sl.get("current")
+    expect = None if a.expect is None else {norm_v(x) for x in a.expect.split(",") if x.strip()}
+    if a.path in ("older", "all"):
+        gone = [x for x in sl["versions"] if a.path == "all" or (cur and vnum(x["v"]) < vnum(cur))]
+        if not gone:
+            raise UserError("nothing to remove")
+    else:
+        gone = [get_version(sl, norm_v(a.path))]
+        if gone[0]["v"] == cur:
+            raise UserError(f"{oid(obj)} {kind} {cur} is the current version: it is not removed")
+    if expect is not None and expect != {x["v"] for x in gone}:
+        raise refusal("The versions changed since this was shown; look again.")
+    sl["versions"] = [x for x in sl["versions"] if x not in gone]
+    if a.path == "all":
+        sl["current"] = None
+    sl["removed_max"] = max([sl.get("removed_max", 0)] + [vnum(x["v"]) for x in gone])
+    named = _named_paths(L)
+    L.save(*(f"{oid(obj)} {kind} {x['v']} removed by director (was {x.get('verdict')}): {x.get('path')}"
+             for x in gone))
+    for x in gone:
+        print(f"{oid(obj)} {kind} {x['v']} removed")
+        why = _delete_file(L, abs_path(L, x["path"]).resolve(), named) if x.get("path") else None
+        if why:
+            print(f"kept {x['v']} ({why}): {x['path']}")
+
+
+def _delete_file(L: Ledger, f: Path, named: tuple[set[str], set[str]]) -> str | None:
+    """Delete a removed version's file; why it stays (one of KEPT) when it does. A file already gone is no news."""
+    if not f.exists():
+        return None
+    if not f.is_relative_to(L.dir.resolve()):
+        return KEPT[1]
+    if f == L.path.resolve() or _in_use(L, f, named):
+        return KEPT[0]
+    try:
+        _retry(lambda: f.unlink(missing_ok=True), 3.0)
+    except OSError:
+        return KEPT[2]
+    return None
 
 
 def new_shot(shot_id: str) -> dict:
@@ -4079,24 +4280,33 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
             add(PROJECT, "length", f"every scene is planned and they run {num(round(sum(lengths), 3))} s; "
                 f"{whose} target is {num(target)} s", "target length")
 
-    def date_of(sl):
+    def date_of(sl):  # when the current version's words are from: registered, or edited in place later
         c = current(sl)
-        return c.get("date") if c else None
+        return (max(c.get("date") or "", c.get("edited") or "") or None) if c else None
 
-    scripts = {}
+    def edited_last(sl):  # the date date_of gives is an edit's
+        c = current(sl) or {}
+        return (c.get("edited") or "") > (c.get("date") or "")
+
+    scripts, script_edited = {}, {}
     for f in films_in_order(data):
+        story_edited, script_edited[f["id"]] = (edited_last(slot("film", f, k)) for k in FILM_KINDS)
         story, script = date_of(slot("film", f, "story")), date_of(slot("film", f, "script"))
         scripts[f["id"]] = script
         if story and script and script < story:  # older-than: built before what it is built from
-            add("script", "older-than", "the current script was registered before the current story"
+            add("script", "older-than", ("the current script was written before the current story was last edited"
+                                         if story_edited else
+                                         "the current script was registered before the current story")
                 + ("" if single else f" (film {f['id']})"), "story")
     for sc in scenes_in_order(data):
         sid = sc["id"]
         script = scripts.get(sc.get("film"))
         beats, plan = date_of(slot("scene", sc, "beats")), date_of(slot("scene", sc, "plan"))
         if script and beats and beats < script:
-            add(f"rung:{sid}/beats", "older-than", f"{sid}'s current beats were registered before the current "
-                f"script", "script")
+            add(f"rung:{sid}/beats", "older-than",
+                f"{sid}'s current beats were written before the current script was last edited"
+                if script_edited.get(sc.get("film")) else
+                f"{sid}'s current beats were registered before the current script", "script")
         if beats and plan and plan < beats:
             add(f"rung:{sid}/plan", "older-than", f"{sid}'s current plan was registered before its current beats",
                 "beats")
@@ -5329,8 +5539,11 @@ def build_parser() -> Parser:
 
     film_flag_ = {"help": "project story|script: the film (default: the only film)"}
     s = sub("art", cmd_art, "scope", "kind")
-    s.add_argument("op", choices=["add", "retire"])
-    s.add_argument("path", help="add: the file or folder | retire: the version, vN")
+    s.add_argument("op", choices=["add", "retire", "amend", "remove"])
+    s.add_argument("path", help="add: the file or folder | retire, amend: the version, vN | remove: vN, older or all")
+    s.add_argument("file", nargs="?", help="amend: the text file whose words replace the version's")
+    s.add_argument("--base", help="amend: the sha1 the version had when it was opened; refused when it changed since")
+    s.add_argument("--expect", help="remove: the versions that go, v1,v2; refused when they are not exactly these")
     s.add_argument("--note")
     s.add_argument("--parent")
     s.add_argument("--out-of-order", **out_of_order)
@@ -5472,6 +5685,10 @@ def panel_refusal(a) -> str | None:
         return None
     if a.cmd == "review":
         return f"recording a verdict ({a.scope} {a.kind} {a.v} {a.verdict})"
+    if a.cmd == "art" and a.op == "remove":
+        return f"removing versions ({a.scope} {a.kind} {a.path})"
+    if a.cmd == "art" and a.op == "amend" and (was := stored_verdict(a)) in ("approved", "rejected"):
+        return f"editing {'an' if was == 'approved' else 'a'} {was} version ({a.scope} {a.kind} {a.path})"
     if a.cmd == "take":
         args = list(a.args)
         if len(args) >= 2 and args[1] in ("approve", "reject"):
@@ -5507,6 +5724,18 @@ def stored_job_grade(a) -> str | None:
         sc = find_scene(Ledger(a.project).load().data, a.sid)
         jb = next((x for x in sc["jobs"] if x["id"] == a.jid), None)
         return job_grade(jb) if jb else None
+    except (UserError, LedgerError, OSError):
+        return None
+
+
+def stored_verdict(a) -> str | None:
+    """The verdict the ledger holds now for the version an `fp art` command names (None when it cannot be read: the
+    command itself then says why)."""
+    try:
+        data = Ledger(a.project).load().data
+        kind_type, obj, _ = resolve_scope(data, a.scope)
+        kind_type, obj = scope_owner(data, a, kind_type, obj, a.kind)
+        return get_version(slot(kind_type, obj, a.kind), norm_v(a.path)).get("verdict")
     except (UserError, LedgerError, OSError):
         return None
 

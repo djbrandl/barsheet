@@ -10,6 +10,7 @@ import { opAction, runOp } from "../form.js";
 import { askVerdict } from "./film.js";
 import { runPanel, quoteFacts, listOr, sendsRows, promptWords } from "../runs.js";
 import { stepHref } from "../nav.js";
+import { draftButton } from "../routines.js";
 
 const RESOLUTIONS = ["480p", "720p", "1080p"];
 const PRICE_DEBOUNCE_MS = 400;
@@ -266,7 +267,10 @@ function renderDetail() {
   const { sel } = S;
   if (sel.kind === "none") {
     resetPane();
-    patch(S.detail, "none", () => emptyState("No jobs in this film yet. Add a job to give a shot its prompt and its run."));
+    const scene = ((S.ctx.data && S.ctx.data.scenes) || []).find((s) => s.shots > 0); // in the film's order
+    patch(S.detail, `none ${scene ? scene.id : ""}`, () => h("div", { class: "col" },
+      scene ? h("div", { class: "row wrap st-routines" }, draftButton(S.ctx, "scenes-to-prompt", scene.id, "Draft a prompt from the storyboard")) : null,
+      emptyState("No jobs in this film yet. Add a job to give a shot its prompt and its run.")));
     return;
   }
   const { job } = sel;

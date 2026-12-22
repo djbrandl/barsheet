@@ -34,6 +34,16 @@ Colour means one thing each: filled amber waits on the director; a hollow amber 
 
 Background (backstory and context, the director's words) is a section of the world page for the world and of a film's home, above "This film", for the film; "Edit background" opens it as one text.
 
+## Idea, script and song brief: editing and removing versions
+
+"Edit" opens the chosen version's text. "Save as a new version" writes the next version, waiting on a verdict. "Save", offered on the current version only, changes that version itself: an approved one stays approved, a rejected one waits again, and the page shows when it was edited. It is refused when the version changed since the box was opened (reopen it), and when anything else in the world names its file or a registered folder that holds it (save a new version instead). With no version yet the button reads "Write the first version". "Remove this version" (any version but the current one) and "Remove older versions" delete the files and cannot be undone. Exactly the versions the dialog lists are removed: when they changed meanwhile it is refused, and you look again. A file still used elsewhere, outside the project, or that could not be deleted is kept, and the message says so. Removing, and saving over an approved or rejected version, are refused while a conversation turn runs; a turn itself edits only a version that waits on a verdict.
+
+"Wipe the idea" (script, song brief), offered with the current version on screen, removes every version and deletes their files after one confirmation; it cannot be undone. Scenes, beats and plans made from it stay. The column is empty again and the next version number counts on. A note typed with "Save" shows under the version's note with its date.
+
+## Draft buttons on an empty step
+
+Where a step holds nothing and the step before has something, a button asks for a first draft: the idea from the background or the film's about line, the script from the idea, the scenes from the script, a scene's beats, a scene's plan from its beats, the asset list from the script or idea, and a prompt from the storyboard. It sends `Draft the routine <name> for <id>.` as a Do turn in the world conversation. The turn reads the routine and `pipelines/film/routines/CONTEXT.md` (A first draft), takes the recommendation instead of asking, registers what it writes as pending and says what it assumed. It can register story, script and beats versions and plans, add and set scenes, add cast, list wanted pictures, add draft jobs and write a package. It cannot give a verdict, remove anything, make a job final or start a run; a new place needs its plate picture, so it cannot add a place without one. A press while a turn runs sends nothing: the message waits in the conversation's box.
+
 ## Assets: state, locks, wanted
 
 - **State.** A cast member, a place and a library entry are `draft`, `tested` or `locked`. `tested` records the evidence. `locked` and unlocking are the director's own acts; a locked thing refuses a change of its files and removal until the director unlocks it.

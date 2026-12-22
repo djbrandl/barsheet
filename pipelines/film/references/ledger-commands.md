@@ -42,6 +42,18 @@ fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--out-
     #   fp plan) | shot: board paint | job: prompt. review, note and adopt take the same scopes and --film
     # ahead of the recommended path it registers with a note (ledger.md, The order ruling)
 fp art <p> <scope> <kind> retire <vN> --note "..."         # history without a verdict
+fp art <p> <scope> <kind> amend <vN> <file> [--base SHA1] [--note "..."] [--film F]
+    # story, script, song only: the file's text (UTF-8, inside the project) is written over the CURRENT version's own
+    #   file; sha1, bytes, edited and edited_by are updated. An approved version stays approved, a rejected one goes
+    #   back to pending: both are the director's act, a desk turn amends only a pending version. --base: the sha1 the
+    #   version had when it was opened; refused when it changed since. Refused when anything else in the ledger names
+    #   the file or a folder that holds it. The log line holds the verdict it had, both sha1s and both sizes
+fp art <p> <scope> <kind> remove <vN>|older|all [--expect v1,v2] [--film F]
+    # story, script, song only, the director's act: any version but the current, every one older than it, or all of
+    #   them, the current included (the slot is then empty). The entry goes, and its file with it; the number is never
+    #   given again (adopt --v refuses it too). --expect: the versions that go; refused when they are not exactly
+    #   these. A file that stays prints one line, `kept vN (still used elsewhere|outside the project|it could not be
+    #   deleted): <path>`; it is in use when anything in the ledger but the log names it or a folder that holds it
 fp review <p> <scope> <kind> <vN> approve|reject [--note "..."] [--t SEC]   # director verdicts; --t anchors the note
 fp note <p> <scope> [<kind> <vN> | take <N>] --text "..." [--t SEC] [--by director|claude]
 fp job <p> <sid> add <jid> --duration S [--shots a,b] [--target seedance|h3] [--route R] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N] [--out-of-order "<words>"]

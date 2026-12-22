@@ -99,6 +99,11 @@ The world (top level) and each film may hold `background`: free text, at most 12
 
 Spoken lines, cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
 
+A `story`, `script` or `song` version may hold `edited` (when its file was last edited in place, `fp art ... amend`) and
+`edited_by` (`claude|director`); the out-of-date checks use the later of `date` and `edited`. Removing versions
+(`fp art ... remove`) drops their entries; their slot holds `removed_max`, the highest number removed: a number
+up to it that is not in the slot is not given again (both added with no schema bump).
+
 A scene may also hold `audio` (optional, added 2026-12-20 with no schema bump): the sound laid under its cut, one
 entry per file, `{"id": "a01", "kind": "song|voice|sfx", "path", "label", "at_s", "in_s", "gain_db", "mute", "sha1",
 "bytes", "date"}`. `at_s` is where the file starts on the scene's clock, `in_s` the seconds skipped at its head.
