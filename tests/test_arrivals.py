@@ -66,7 +66,7 @@ def test_what_the_director_adds_goes_once_and_what_was_there_or_claude_adds_does
     new, _ = w.take(), w.take(by="claude")
     st = w.look(3)
     assert w.items() == [new] and len(w.sent()) == 1 and old not in w.items()
-    assert st == {"films": {"f01": {"waiting": [], "going": None, "left": []}}, "stopped": None, "tool": True}
+    assert st == {"films": {"f01": {"waiting": [], "going": None, "left": []}}, "stopped": None, "held": None, "tool": True}
     w.on()  # pressed again: nothing starts over
     w.look(2)
     assert len(w.sent()) == 1
@@ -186,6 +186,21 @@ def test_it_stands_back_while_the_director_reviews_and_when_the_tool_is_not_here
     assert len(w.sent()) == 2 and st["tool"] is False and len(st["films"]["f01"]["waiting"]) == 1
 
 
+def test_it_waits_while_paid_credits_are_on_and_goes_on_by_itself_when_they_are_off(w, monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    kept = touch(home / ".gemini/antigravity-cli/settings.json", '{"useG1Credits": true}')
+    w.on()
+    keys = [w.take(), w.take(), w.take()]
+    st = w.look(3)
+    assert w.sent() == [] and "antigravity-cli/settings.json has them on" in st["held"] and st["stopped"] is None
+    assert st["films"]["f01"] == {"waiting": keys, "going": None, "left": []}
+    touch(kept, '{"useG1Credits": false}')
+    st = w.look(4)
+    assert w.items() == keys and st["held"] is None
+
+
 def test_a_desk_that_closed_on_a_review_neither_loses_nor_repeats_it(w, monkeypatch):
     w.on()
     key = w.take()
@@ -258,9 +273,10 @@ def test_the_films_page_says_what_waits_goes_and_was_not_read(tmp_path):
     given = [None, {"films": {}}, {"films": {"f01": film}, "stopped": None, "tool": True},
              {"films": {"f01": {**film, "waiting": []}}, "stopped": None, "tool": True},
              {"films": {"f01": {**film, "going": "take:j/2"}}, "stopped": None, "tool": True},
+             {"films": {"f01": film}, "stopped": None, "held": "Credits are on", "tool": True},
              {"films": {"f01": film}, "stopped": "The quota.", "tool": True}, {"films": {"f01": film}, "stopped": None, "tool": False}]
     code = "const { arrivalWords } = await import('./js/arrivals.js'); out(DATA.map((x) => arrivalWords(x, 'f01').state));"
     assert page_code(tmp_path, code, given) == [
         *["The desk looks for new ones every few seconds."] * 2, "1 waits for a review.", "Nothing waits for a review.",
-        {"key": "take:j/2", "waits": "1 waits"}, "Stopped; 1 waits. The quota.",
+        {"key": "take:j/2", "waits": "1 waits"}, "Nothing is sent now; 1 waits. Credits are on.", "Stopped; 1 waits. The quota.",
         "The Gemini tool is not on this PC, so nothing is sent; 1 waits."]

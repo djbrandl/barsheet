@@ -18,7 +18,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
-from film_production import review_run  # noqa: E402
+from film_production import gemini_tool, review_run  # noqa: E402
 
 AGY = r'''import json, os, sys, time
 args = sys.argv[1:]
@@ -363,12 +363,33 @@ def test_the_tool_gets_no_credits_no_api_key_and_no_paid_login(env, capsys, monk
         monkeypatch.setenv(n, "1")
     assert run(env, "take:j_a/1", "--go", capsys=capsys)[0] == 0
     [call] = env.calls()
-    assert json.loads(call["args"][call["args"].index("--settings") + 1]) == {
-        "useG1Credits": False, "modelProvider": "", "sharedServer": "off"}
+    given = json.loads(call["args"][call["args"].index("--settings") + 1])
+    assert given == {**gemini_tool.PINNED, "permissions": gemini_tool.denied(but=("read_file",))} and given["useG1Credits"] is False
+    assert {"--no-server", "--disable-slash-commands"} <= set(call["args"]) and not [x for x in call["args"] if "dangerously" in x]
     got = {k.upper() for k in call["env"]}
     assert not got & set(names) and "PATH" in got
-    kept = {k for k in review_run.environment({**dict.fromkeys(names, "1"), "Path": "x", "UserProfile": "y", "STUB_MODE": "ok"})}
-    assert kept == {"Path", "UserProfile", "STUB_MODE"}
+    given = {**dict.fromkeys(names, "1"), "Path": "x", "UserProfile": "y", "STUB_MODE": "ok"}
+    assert set(review_run.environment(given)) == {"Path", "UserProfile"}
+    assert set(review_run.environment(given, stand_in=True)) == {"Path", "UserProfile", "STUB_MODE"}
+
+
+def test_nothing_is_sent_while_paid_credits_are_on_or_unknown(env, capsys, monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    kept = touch(home / ".gemini/config/config.json", '{"userSettings": {"useAiCredits": true}}')
+    code, out = run(env, "take:j_a/1", capsys=capsys)
+    assert code == 0 and "blocked: " in out and "~/.gemini/config/config.json has them on" in out and "would be refused" in out
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 3 and "~/.gemini/config/config.json has them on" in out and env.calls() == [] and not reports(env)
+    touch(kept, "{half")
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 3 and "cannot be read" in out and env.calls() == []
+    touch(kept, "{}")
+    said = iter([None, "it was turned on meanwhile"])  # between the check and the start
+    monkeypatch.setattr(gemini_tool, "credits_refusal", lambda: next(said))
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 3 and "refused: it was turned on meanwhile; nothing was sent" in out and env.calls() == [] and not reports(env)
 
 
 def test_a_report_that_cost_credits_is_kept_and_the_run_says_so(env, capsys, monkeypatch):

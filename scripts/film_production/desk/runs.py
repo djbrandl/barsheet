@@ -120,7 +120,7 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
     "quota": "The plan's quota is used up for now; try the review again later.",
     "unregistered": "The report was written but not registered; the run log says how to register it by hand.",
     "credits": "The reviewer tool reports that it used AI credits, which cost money past the plan. Turn off Use AI Credits "
-               "in agy's settings before the next review.",
+               "in its settings (run agy, then /settings) before the next review.",
     "error": "review_run could not read the item or the ledger; nothing was sent.",
     "unknown": "The review ended without a final line; the run log says what happened.",
 }

@@ -26,8 +26,9 @@ export function arrivalWords(st, fid) {
   const waits = n ? `${n} ${n === 1 ? "waits" : "wait"}` : "";
   const state = st.stopped ? `Stopped${waits ? `; ${waits}` : ""}. ${st.stopped}`
     : st.tool === false ? `The Gemini tool is not on this PC, so nothing is sent${waits ? `; ${waits}` : ""}.`
-      : mine.going ? { key: mine.going, waits }
-        : waits ? `${waits} for a review.` : "Nothing waits for a review.";
+      : st.held && !mine.going ? `Nothing is sent now${waits ? `; ${waits}` : ""}. ${st.held}.`
+        : mine.going ? { key: mine.going, waits }
+          : waits ? `${waits} for a review.` : "Nothing waits for a review.";
   return { state, left: arr(mine.left), stopped: st.stopped || null };
 }
 

@@ -39,8 +39,8 @@ has no sign-in (`agy login`); 6 the plan's quota is used up; 7 the report was wr
 says how to register it by hand); 8 the tool reported that it used AI credits, which cost money past the plan (a report
 it gave is kept and registered).
 
-The tool never spends past the plan: SETTINGS turn its credits and its API-key mode off for the run (`--settings`, never
-saved), and only the variables in ENV_KEEP reach it, so none can sign it in to a paid cloud account.
+The tool never spends past the plan: gemini_tool.py pins its settings and the variables that reach it, and nothing is sent
+while any settings file of its own has paid credits on or cannot be read (asked at the dry run and again before the start).
 """
 from __future__ import annotations
 
@@ -57,15 +57,11 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import cut_reel, fp, review_flags, targets  # noqa: E402
+from film_production import cut_reel, fp, gemini_tool, review_flags, targets  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_SIGNIN, EXIT_QUOTA, EXIT_UNREGISTERED, EXIT_CREDITS = range(9)
-# agy's own settings for one run: no AI credits when the plan's quota is used up, no API key in place of the plan's login,
-# and no shared server, which would run on its own settings
-SETTINGS = {"useG1Credits": False, "modelProvider": "", "sharedServer": "off"}
-# what agy needs to start, to find its login and to write a temp file; nothing else of this environment reaches it
-ENV_KEEP = {"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE",
-            "HOMEPATH", "HOME", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "USERNAME", "USER", "LANG"}
+# one session's settings: what every start is held to, and no action but reading the files in the run's folder
+SETTINGS = gemini_tool.settings(permissions=gemini_tool.denied(but=("read_file",)))
 DEFAULT_MAX_MB = 20.0
 DEFAULT_TIMEOUT_S = 600
 PROXY_TIMEOUT_S = 900
@@ -92,10 +88,6 @@ KEY_USAGE = ("take:<jid>/<n>, rung:<sid>/blockout|previs|stills|refs, shot:<id>,
 QUOTA = re.compile(r"credits? balance|out of credits|quota|\b429\b|resource[_ ]exhausted|rate[ -]?limit|too many requests", re.I)
 SIGNIN = re.compile(r"authentication required|not (?:signed|logged) in|sign[ -]?in|log[ -]?in|unauthenticated|"
                     r"credential|\b401\b", re.I)
-CREDIT_USE = re.compile(r"us(?:e|ed|age)(?![a-z])|spen[dt]|cost|consum|charg|enabled", re.I)  # in a name beside "credit"
-CREDIT_LEFT = re.compile(r"remain|availab|balance|left", re.I)
-CREDITS_SAID = re.compile(r"(?:us(?:ed|ing)|spen[dt]\w*|consum\w+|charg\w+)\b.{0,40}\b(?:AI|G1) credits?\b|"
-                          r"\b(?:AI|G1) credits are (?:on\b|now |paying)", re.I)
 CREDITS = "the agy tool reports that it used AI credits, which cost money past the plan"
 DENIED = re.compile(r"den(?:y|ied)|not approved|approval|permission", re.I)
 READING = re.compile(r"read|view|open|file|media|video|image", re.I)
@@ -156,19 +148,18 @@ def file_line(names: list[str], beside: list[str] = ()) -> str:
 
 def reviewer_command(tool: list[str], prompt: str, model: str | None, timeout_s: float) -> list[str]:
     """Google's Antigravity CLI, headless, from its docs (antigravity.google/docs/cli/reference and /headless):
-    `agy -p "<prompt>" --output-format json --print-timeout <N>m --settings <SETTINGS> [--model <slug>]`, started in the run's folder
+    `agy -p "<prompt>" --output-format json --print-timeout <N>m <gemini_tool.arguments> [--model <slug>]`, started in the run's folder
     (there is no --cwd flag). Never --dangerously-skip-permissions: an action it cannot get approval for is denied."""
     minutes = max(1, int(-(-timeout_s // 60)))
-    cmd = [*tool, "-p", prompt, "--output-format", "json", "--print-timeout", f"{minutes}m", "--settings",
-           json.dumps(SETTINGS)]
+    cmd = [*tool, "-p", prompt, "--output-format", "json", "--print-timeout", f"{minutes}m", *gemini_tool.arguments(SETTINGS)]
     if model:
         cmd += ["--model", model]
     return cmd
 
 
-def environment(env) -> dict:
-    """What agy is started with: ENV_KEEP, and the STUB_ variables a test's stand-in reads (agy knows none of that name)."""
-    return {k: v for k, v in env.items() if k.upper() in ENV_KEEP or k.upper().startswith("STUB_")}
+def environment(env, stand_in: bool = False) -> dict:
+    """What agy is started with: gemini_tool's list; a test's stand-in, a .py file, gets the STUB_ variables it reads too."""
+    return gemini_tool.environment(env) | ({k: v for k, v in env.items() if k.upper().startswith("STUB_")} if stand_in else {})
 
 
 def envelope(out: str) -> dict | None:
@@ -183,20 +174,8 @@ def envelope(out: str) -> dict | None:
 
 
 def credits_used(out: str, err: str) -> bool:
-    """Whether agy says it spent credits or has them on: a field of its envelope named for that, or a line of its notices.
-    The answer's own words are never read for it."""
-    def spent(x, path: str) -> bool:
-        if isinstance(x, dict):
-            return any(spent(v, f"{path} {k}") for k, v in x.items() if k != "response")
-        if isinstance(x, list):
-            return any(spent(v, path) for v in x)
-        if "credit" not in path.lower() or not CREDIT_USE.search(path) or CREDIT_LEFT.search(path):
-            return False
-        try:
-            return float(x) > 0  # True counts as 1: the setting is on
-        except (TypeError, ValueError):
-            return False
-    return spent(envelope(out) or {}, "") or bool(CREDITS_SAID.search(err or ""))
+    """Whether agy says it spent credits or has them on, in its envelope or its notices; never read from the answer's words."""
+    return gemini_tool.names_credits(envelope(out) or {}) or gemini_tool.says_credits_used(err, notices=True)
 
 
 def parse_answer(out: str) -> tuple[str, str | None, str | None]:
@@ -1051,6 +1030,9 @@ def run(argv=None) -> int:
         blockers.append("the agy command-line tool is not installed on this PC (or give --reviewer-tool)")
     elif tool.lower().endswith((".cmd", ".bat")):  # cmd.exe reads the settings' quotes again: credits might stay on
         blockers.append("the agy tool here is a batch file, which cannot be given its settings safely: install agy itself")
+    paid = gemini_tool.credits_refusal()
+    if paid:
+        blockers.append(paid)
     if any(s["proxy"] for s in sends) and not ffmpeg:
         blockers.append("a proxy is needed and ffmpeg is not on this PC's PATH (or give --ffmpeg)")
     brief = compile_brief(L, item, sends, a.brief)
@@ -1181,9 +1163,14 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             print(f"refused: the temp folder held files other than the reviewed ones; nothing was sent; log "
                   f"{fp.posix(log.path)}")
             return EXIT_REFUSED
+        paid = gemini_tool.credits_refusal()  # joining a cut or shrinking a file can take minutes
+        if paid:
+            log.add(f"refused: {paid}")
+            print(f"refused: {paid}; nothing was sent; log {fp.posix(log.path)}")
+            return EXIT_REFUSED
         log.add(f"{fp.now()} start: {subprocess.list2cmdline(cmd)}")
         try:
-            code, out, err = run_tool(cmd, tmp, None, a.timeout, environment(os.environ))
+            code, out, err = run_tool(cmd, tmp, None, a.timeout, environment(os.environ, cmd[0] == sys.executable))
         except OSError:
             log.add("failed: the agy tool could not be started")
             print(f"failed: the agy tool could not be started; log {fp.posix(log.path)}")

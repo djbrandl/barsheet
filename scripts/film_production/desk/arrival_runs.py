@@ -4,7 +4,7 @@ one at a time, through the same dry run, the same slot and the same runner as th
 What was tried is kept in <world>/takes/runs/arrivals.json before anything starts, so nothing is sent twice: not after a
 failure, not after a desk that closed. The queue stops, and says so on the film's page, when the tool has no sign-in, when the
 plan's quota is used up, when the tool reports credit use, or after two failures in a row; the director's Go on starts it
-again. It stands back while the director reads a review's files before starting it.
+again. It stands back while the director reads a review's files before starting it, and while the tool may spend paid credits.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from pathlib import Path
 
 import arrivals
 import fp
+import gemini_tool
 
 log = logging.getLogger("film_desk.arrivals")
 LOOK_S = 5
@@ -96,13 +97,14 @@ class Arrivals:
         if rec["going"] and self._end(pdir, rec):
             films = self._films(pdir)  # the report it left
         waiting = [a for xs in films.values() for a in xs if a["id"] not in rec["tried"]]
-        self._tell(pdir, films, rec)
-        if rec["going"] or rec["stopped"] or not waiting or not self._free(pdir):
+        held = gemini_tool.credits_refusal() if waiting else None  # nothing is tried, so nothing is lost: it waits
+        self._tell(pdir, films, rec, held)
+        if rec["going"] or rec["stopped"] or held or not waiting or not self._free(pdir):
             return
         self._send(pdir, rec, min(waiting, key=lambda a: a["date"]))
         self._tell(pdir, self._films(pdir), rec)
 
-    def _tell(self, pdir: Path, films: dict, rec: dict) -> None:
+    def _tell(self, pdir: Path, films: dict, rec: dict, held: str | None = None) -> None:
         now = rec["going"] and rec["going"]["id"]
         out = {f: {"waiting": [a["key"] for a in xs if a["id"] not in rec["tried"] and a["id"] != now],
                    "going": next((a["key"] for a in xs if a["id"] == now), None),
@@ -110,7 +112,7 @@ class Arrivals:
                             if a["id"] in rec["tried"] and rec["tried"][a["id"]]["said"]]} for f, xs in films.items()}
         with self._guard:
             self._said[pdir.name] = {"films": out, "stopped": rec["stopped"] and rec["stopped"]["said"],
-                                     "tool": self.m.reviewer_kind() != "none"}
+                                     "held": held, "tool": self.m.reviewer_kind() != "none"}
 
     def _free(self, pdir: Path) -> bool:
         """Whether a review may start now: the tool is here, no review goes, the director prepares none, no archive is made."""
