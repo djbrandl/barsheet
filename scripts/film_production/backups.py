@@ -5,10 +5,11 @@ The place is `backups/<world>/` beside the `projects` folder (for a world kept a
 inside the world (pipelines/film/rules.md):
 
   removed/<when>_<change>/    one per save that took something out: removed.json (when, who, what, its files),
-                              production.json as it was before, files/ with the files the removal deletes
+                              production.json as it was before, files/ with the files the removal deletes; for an edit in
+                              place ("edit": true) only the file as it was. Emptied after a time the world sets (empty)
   archives/<world>_<when>.zip the world's whole folder under its name, and MANIFEST beside it
 
-keep, kept and drop are the store of removed things. A removal that leaves its files on disk copies the ledger and names
+keep, kept, empty and drop are the store of removed things; an archive is never emptied. A removal that leaves its files on disk copies the ledger and names
 the files; one that deletes files says so (Ledger.save(deletes=...)) and they are copied first."""
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import time
 import uuid
 import zipfile
 import zlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -113,15 +114,17 @@ def _tree(folder: Path, is_key, onerror=_raise):
 # --------------------------------------------------------------------------- what was removed
 def keep(world: Path, files: list[tuple[str, Path, bool]], facts: dict, is_key) -> Path:
     """Before a removal: copy the ledger as it is on disk, name the files of what goes ((path as the ledger has it, where
-    it is, whether the removal deletes it)) and copy those it deletes; the folder they are in. Raises OSError when a copy
-    cannot be made: then nothing may be removed."""
+    it is, whether the removal deletes it)) and copy those it deletes; the folder they are in. An edit in place (facts
+    say edit) writes over its files and takes nothing out, so the ledger is not copied. Raises OSError when a copy
+    cannot be made: then nothing may be removed or written over."""
     folder = home(world) / "removed"
     folder.mkdir(parents=True, exist_ok=True)
     _sweep(folder, PART)
     tmp = folder / f"{PART}{uuid.uuid4().hex}"
     tmp.mkdir()
     try:
-        shutil.copy2(Path(world) / LEDGER, tmp / LEDGER)
+        if not facts.get("edit"):
+            shutil.copy2(Path(world) / LEDGER, tmp / LEDGER)
         rows = []
         for i, (stored, f, deleted) in enumerate(files, 1):
             why = "it was not there any more" if not f.exists() else KEY_WHY if deleted and is_key(f.name) else None
@@ -162,11 +165,36 @@ def kept(world: Path) -> list[dict]:
         try:
             facts = json.loads((d / FACTS).read_text(encoding="utf-8"))
             out.append({"at": facts["at"], "by": facts["by"], "n": facts["n"], "said": list(facts["said"]),
-                        "files": list(facts["files"]), "bytes": int(facts["bytes"]), "id": d.name})
+                        "files": list(facts["files"]), "bytes": int(facts["bytes"]), "id": d.name,
+                        "edit": facts.get("edit") is True})
         except (OSError, ValueError, KeyError, TypeError):
             out.append({"at": None, "by": None, "n": None, "said": ["What was kept here cannot be read."], "files": [],
-                        "bytes": 0, "id": d.name})
+                        "bytes": 0, "id": d.name, "edit": False})
     return out
+
+
+def goes(name: str, days: int) -> datetime | None:
+    """When a kept folder is emptied, by the date in its name; None for a name that has none."""
+    try:
+        return datetime.strptime(name[:17], "%Y-%m-%d_%H%M%S") + timedelta(days=days)
+    except ValueError:
+        return None
+
+
+def empty(world: Path, days: int) -> None:
+    """Delete what was kept before a removal or an edit more than `days` days ago. Never an archive. What cannot be
+    deleted now is left for the next time."""
+    folder = home(world) / "removed"
+    for d in list(folder.iterdir()) if folder.is_dir() else ():
+        when = goes(d.name, days)
+        if when is None or datetime.now() <= when:
+            continue
+        gone = folder / f"{PART}{uuid.uuid4().hex}"  # no longer listed, also when deleting it is cut short
+        try:
+            os.rename(d, gone)
+        except OSError:
+            continue
+        drop(gone)
 
 
 def drop(folder: Path) -> None:

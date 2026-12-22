@@ -7,6 +7,7 @@ fp init <p> --title T [--aspect 16:9] [--fps 24] [--length S] [--bpm N] [--meter
 fp project <p> set [init's flags but --title optional; --length ""/--bpm "" clear] [--json]   # bar_s follows; logs who
     # --stills is krea2 or nano-banana-3; --length also moves the only film's target when it equalled the old one
 fp project <p> set --background T | --background-file F               # the world's background: backstory, context; "" clears
+fp project <p> set --bin-days N   # how long what was removed or edited over is kept: 1 to 3650, 0 for good; 30 when never set. The director's
 fp film <p> add --title T [--about T] [--length S] [--order k]   # a new film fNN (never reused)
 fp film <p> set <fid> [--title T] [--about T] [--length S|""] [--order k] | remove <fid> | list [--json]
     # add and set also take --budget USD (0.01 to 100000, "" clears; what the director means to spend: a desk turn may not
@@ -60,7 +61,7 @@ fp art <p> <scope> <kind> remove <vN>|older|all [--expect v1,v2] [--film F]
     #   these. The ledger and every file that goes are copied to the backups first (no copy, no removal). A file that
     #   stays prints one line, `kept vN (still used elsewhere|outside the project|it could not be deleted|its name
     #   reads as a key, so no copy of it is made): <path>`; it is in use when anything in the ledger but the log names
-    #   it or a folder that holds it. Neither amend nor remove can be reverted yet
+    #   it or a folder that holds it. fp revert undoes amend and remove while the copy each makes first is kept (--bin-days)
 fp review <p> <scope> <kind> <vN> approve|reject [--note "..."] [--t SEC] [--seen SHA1]
     # director verdicts; --t anchors the note; --seen: the mark of the words that were read, refused when the version
     #   changed since (the desk always gives it)
@@ -179,13 +180,15 @@ job before its plan; history jobs are left out); `missing` (a shot, a library en
 
 **Who changed what**: `fp history <p> [--item KEY] [--limit N] [--json]` lists the changes, newest first, of the world or of
 one item and what is inside it (KEY: an item key as above). `fp revert <p> <n> [--seen N]` puts back what change n
-changed, as a new change that can itself be reverted. It is refused, with the reason, when: the change edited a version in place or removed one; it brought in a take,
+changed, as a new change that can itself be reverted. An edit in place and a removed version come back with their words, from the copy
+kept before them. It is refused, with the reason, when: that copy is gone (older than --bin-days, or from before copies were made); an edited file
+was written over since outside the ledger, or its version was approved or rejected since; it brought in a take,
 a cost, a review report or a job that was run, or a prompt version or library entry a take was made with or a run may have
 used (they stay on record); an entry, a verdict, a state or a current version was changed again since (a plain field goes
 back whatever it holds now); the result would break a rule of the commands that holds now (`fp.ledger_problems`: every rule
 is the function the command itself calls, so a new rule belongs in a `check_*` that both call); a registered file is gone
 or differs. A `notice:` line says what does not come back: a sheet, plate or voice file that is gone, a voice run and its
-cost. It moves and deletes no file.
+cost. A version whose slot has another current one by now comes back beside it. It deletes no file.
 `--seen`: the log's length when it was looked at; refused when it grew.
 
 **Backups** (`backups.py`; `backups/<world>/` beside `projects/`): every save that takes an entry out first copies the

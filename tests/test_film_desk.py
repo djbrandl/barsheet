@@ -4034,7 +4034,7 @@ def test_an_items_activity_and_putting_a_change_back(desk):
     assert name() == was
     now = acts("scene:s01")["changes"]
     assert now[1]["reverted_by"] == now[0]["n"] and now[0]["by"] == "director"
-    assert "already reverted" in preview(c["n"])["refused"][0]
+    assert "already undone" in preview(c["n"])["refused"][0]
 
 
 def test_activity_reads_refuse_what_they_cannot_read(desk):
@@ -4429,21 +4429,46 @@ def test_a_turn_holds_back_removal_and_edits_of_approved_text(claude_desk):
         d.app.stop_claude("alpha")
 
 
-def test_a_removed_version_is_kept_and_neither_it_nor_an_edit_is_put_back_from_the_page(pdesk):
+def test_an_edit_and_a_removed_version_are_put_back_from_the_page(pdesk):
     d = pdesk
     for text in ("Once.\n", "Twice.\n"):
         ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": text})
     ok(d, {"op": "text.amend", "scope": "film:f01", "kind": "story", "v": "v2", "text": "Mine.\n", "base": sha(d, "story", "v2")})
     ok(d, {"op": "text.remove", "scope": "film:f01", "kind": "story", "v": "v1", "expect": ["v1"]})
-    (row,) = d.get("/api/projects/beta/backups")[1]["removed"]
-    assert row["by"] == "director" and [f["path"] for f in row["files"]] == ["story/story_v001.md"]
+    backups = d.get("/api/projects/beta/backups")[1]
+    (row,) = backups["removed"]
+    assert backups["days"] == 30 and backups["edits"]["count"] == 1 and row["said"] == ["Idea v1 removed, film f01"]
+    assert row["goes"] and not row["undone"] and row["by"] == "director" and [f["path"] for f in row["files"]] == ["story/story_v001.md"]
     kept = d.tmp / "backups/beta/removed" / row["id"] / row["files"][0]["kept"]
     assert kept.read_text(encoding="utf-8") == "Once.\n"
     removed, amended = d.get("/api/projects/beta/activity?item=film:f01/story")[1]["changes"][:2]
-    assert "v1 removed by director" in removed["events"][0] and "put back here yet" in removed["stays"]
-    assert "v2 amended by director" in amended["events"][0] and "undone here yet" in amended["stays"]
-    assert "put back here yet" in refused(d, {"op": "change.revert", "n": removed["n"],
-                                              "seen": len(d.ledger("beta")["log"])})
+    assert (removed["events"], amended["events"]) == (["Idea v1 removed, film f01"], ["Idea v2 edited in place, film f01"])
+    assert removed["stays"] is None and amended["stays"] is None and row["change"] == removed["n"]
+    assert not re.search(r"sha1|[0-9a-f]{8,}", json.dumps([removed["fields"], amended["fields"]]))
+    look = lambda q: d.get(f"/api/projects/beta/activity/preview?{q}")[1]
+    p = look("n=last&item=film:f01/story")
+    assert p["n"] == removed["n"] and p["refused"] is None and p["texts"] == []
+    ok(d, {"op": "change.revert", "n": p["n"], "seen": p["seen"]})
+    assert (d.projects / "beta/story/story_v001.md").read_bytes() == b"Once.\n"
+    assert d.get("/api/projects/beta/backups")[1]["removed"][0]["undone"] is True
+    p = look("n=last")
+    assert p["n"] == amended["n"] and ["".join(t for t, _ in r["b"]["text"]) for r in p["texts"][0]["rows"] if r["b"]] == ["Twice."]
+    ok(d, {"op": "change.revert", "n": p["n"], "seen": p["seen"]})
+    assert (d.projects / "beta/story/story_v002.md").read_bytes() == b"Twice.\n"
+    assert look("n=last&item=song") == {"n": None}
+    assert d.get("/api/projects/beta/activity/preview?n=first")[0] == 400
+
+
+def test_how_long_removed_things_are_kept_is_a_setting_of_the_world(pdesk):
+    d = pdesk
+    assert d.get("/api/projects/beta")[1]["bin_days"] == 30
+    ok(d, {"op": "project.set", "bin_days": 7})
+    assert d.get("/api/projects/beta")[1]["bin_days"] == 7 == d.get("/api/projects/beta/backups")[1]["days"]
+    assert put(d, {"op": "project.set", "bin_days": 3651})[0] == 400
+    path = d.projects / "beta/production.json"
+    path.write_text("not a ledger", encoding="utf-8")  # what was kept is most wanted now: it is listed, and nothing goes
+    status, out, _ = d.get("/api/projects/beta/backups")
+    assert status == 200 and out["days"] is None
 
 
 def test_a_verdict_is_on_the_words_that_were_read(pdesk):

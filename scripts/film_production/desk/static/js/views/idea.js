@@ -5,7 +5,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, moreMenu, spinner, discussButton, versionSelect } from "../ui.js";
-import { activityButton } from "../activity.js";
+import { activityButton, undoItem } from "../activity.js";
 import { compareItem } from "../compare.js";
 import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
@@ -122,13 +122,13 @@ function paintColumn(L, kind) {
         button(versions.length ? "Edit" : "Write the first version", { small: true, onClick: () => edit(L, kind, version) }),
         activityButton(L.ctx, threadOf(L, kind), words),
         discussButton(L.ctx, threadOf(L, kind), words),
-        moreMenu(words, version ? [
+        moreMenu(words, [...(version ? [
           compareItem(L.ctx, { scope: scopeOf(L, kind), kind, what: words, count: versions.length, v }),
           version.v !== block.current
             ? ["Remove this version", () => removeVersions(L, kind, version.v, [version.v])]
             : olderOf(block).length ? [`Remove older versions (${olderOf(block).length})`, () => removeVersions(L, kind, "older", olderOf(block).map((x) => x.v))] : null,
           version.v === block.current ? [`Wipe ${words}`, () => wipe(L, kind, versions.map((x) => x.v))] : null,
-        ] : []))),
+        ] : []), undoItem(L.ctx, threadOf(L, kind), words)]))),
     kind === "song"
       ? h("div", { class: "row wrap" },
           h("span", { class: "small faint" }, "The world's brief for the music you make by hand: style, lyrics or instrumental, length, where the hits fall. Every film of the world shares it."),
@@ -257,7 +257,7 @@ async function edit(L, kind, version) {
 }
 
 /** What a removal's dialog says is kept, and where. */
-const keptFirst = (L, n) => ` First a copy is kept of ${n === 1 ? "the file" : "the files"} and of the ledger as it is now, in the platform's folder under backups/${L.project}/removed; the world page lists it under Backup. If the copy cannot be made, nothing is removed. The desk cannot put it back by itself yet.`;
+const keptFirst = (L, n) => ` First a copy is kept of ${n === 1 ? "the file" : "the files"} and of the ledger as it is now, in the platform's folder under backups/${L.project}/removed; the world page lists it under Backup. If the copy cannot be made, nothing is removed. Undo puts it back while the copy is kept.`;
 
 /** Confirm, then remove versions and their files. `which` is a version or "older"; `names` what it covers. */
 function removeVersions(L, kind, which, names) {

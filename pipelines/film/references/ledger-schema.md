@@ -104,6 +104,8 @@ with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`); a cast member's `s
 world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `fp init` writes one
 film `f01` titled as the project, target null.
 
+The world may hold `bin_days`: how many days what was removed or edited over is kept in the backups, 0 for good; absent reads as 30, and a value
+that cannot be read empties nothing (added with no schema bump).
 The world (top level) and each film may hold `background`: free text, at most 12000 characters; absent reads as empty (added with no schema bump).
 
 Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).

@@ -158,10 +158,10 @@ export const api = {
   affected: (p) => request("GET", pUrl(p, "/affected")),
   /** The reports registered on an item: {reports: [{id, by, model, date, path, stale, verified, file}]}. */
   reviews: (p, key) => request("GET", pUrl(p, "/reviews?" + query({ key }))),
-  /** An item's changes, newest first: {changes: [{n, at, by, events, fields, elsewhere, reverted_by, stays}], older, next}. */
+  /** An item's changes, newest first: {changes: [{n, at, by, events, fields, elsewhere, reverts, reverted_by, stays}], older, next}. */
   activity: (p, item, before) => request("GET", pUrl(p, "/activity?" + query({ item, before }))),
-  /** What reverting change `n` would put back: {n, refused, seen, fields}. */
-  revertPreview: (p, n) => request("GET", pUrl(p, "/activity/preview?" + query({ n }))),
+  /** What undoing change `n` ("last": the newest that stands, of `item` or the world) would put back: {n, at, by, events, refused, seen, fields, texts, notices}; n null: none. */
+  revertPreview: (p, n, item = null) => request("GET", pUrl(p, "/activity/preview?" + query({ n, item }))),
   /** A project text file as text: {text, truncated}. */
   projectText: (p, path) => request("GET", pUrl(p, "/text?" + query({ path }))),
   /** The film platform: {inbox, capabilities}. */

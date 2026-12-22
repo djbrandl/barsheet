@@ -990,6 +990,7 @@ const projectValues = (d) => {
   return {
     title: d.title || "", aspect: f.aspect || "", fps: f.fps ?? null, length: f.target_length_s ?? null, bpm: f.bpm ?? null,
     meter: f.meter || "", video: r.video || "", platform: r.platform || "", stills: r.stills || "", previs: r.previs || "",
+    bin_days: d.bin_days ?? null,
   };
 };
 
@@ -1011,6 +1012,7 @@ export function openProjectFacts(ctx) {
           { key: "platform", label: "Platform", kind: "text", says: ["platform route"] },
           { key: "stills", label: "Stills route", kind: "select", options: () => [["", "(none)"], ...vocab(data, "stills_routes").map((r) => [r, ROUTE_WORDS[r] || r])], says: ["stills route"] },
           { key: "previs", label: "Pre-vis route", kind: "text", says: ["previs route"] },
+          { key: "bin_days", label: "Keep removed things for (days)", kind: "int", hint: "What was removed or edited over can be put back for this long, then it goes for good; 0 keeps it for good. A shorter time empties what is older when you save. Archives are never emptied.", says: ["removed things"] },
         ],
       });
       return {

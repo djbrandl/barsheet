@@ -3844,13 +3844,17 @@ def test_amend_puts_the_old_words_back_when_the_ledger_cannot_be_saved(capsys, p
     target, raw = proj / "story/story_v001.md", (proj / "production.json").read_bytes()
     old, seen = target.read_bytes(), []
 
-    def broken(self, *events):
+    real = os.replace
+
+    def broken(a, b):
+        if Path(b) != proj / "production.json":
+            return real(a, b)
         seen.append(target.read_bytes())
         raise OSError("disk full")
 
     new = touch(proj / "new.md", "new words\n")
     with monkeypatch.context() as m:
-        m.setattr(fp.Ledger, "save", broken)
+        m.setattr(fp.os, "replace", broken)
         with pytest.raises(OSError, match="disk full"):
             fp.main(["art", str(proj), "project", "story", "amend", "v1", str(new)])
     assert seen == [new.read_bytes()] and target.read_bytes() == old

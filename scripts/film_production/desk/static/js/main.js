@@ -14,6 +14,7 @@ import { setRamifyStarter } from "./form.js";
 import { STEPS, STEP_LABELS, stepHref, spendHref } from "./nav.js";
 import { bindKeys } from "./keys.js";
 import { openJump } from "./jump.js";
+import { openUndo } from "./activity.js";
 import board, { newProject } from "./views/board.js";
 import film from "./views/film.js";
 import world, { openFilmAdd, spentWords, overBudget, showSpend } from "./views/world.js";
@@ -584,6 +585,7 @@ function worldMenu() {
       h("span", { class: "sub" }, p.error ? "ledger problem" : `${p.scenes ?? 0} ${p.scenes === 1 ? "scene" : "scenes"}, ${fmt.money(p.spend_usd)} spent`))),
     list.length ? h("div", { class: "top-menu-rule" }) : null,
     h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: jump } }, "Find and go to (J)"),
+    d ? h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: () => { close(); openUndo(ctx(), { item: "project", label }); } } }, "Undo the last change") : null,
     h("a", { class: `top-menu-item${state.tab === "board" ? " on" : ""}`, href: "#/", on: { click: close } }, "All worlds"),
     h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: () => { close(); newProject(ctx()); } } }, "New world"),
     h("div", { class: "top-menu-rule" }),

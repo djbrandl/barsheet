@@ -4,7 +4,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, moreMenu, mediaThumb, openFile, spinner, discussButton } from "../ui.js";
-import { activityButton } from "../activity.js";
+import { activityButton, undoItem } from "../activity.js";
 import { compareItem } from "../compare.js";
 import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey, ruleThere, pageDialog } from "../keys.js";
@@ -296,6 +296,7 @@ function rungTile(L, scene, key, label) {
       discuss,
       writable ? moreMenu(`the ${label.toLowerCase()} of ${scene.id}`, [
         compareItem(L.ctx, { scope: scene.id, kind: key, what: `the ${label.toLowerCase()} of ${scene.id}`, count: v.count }),
+        undoItem(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`),
       ]) : null,
       file && file.exists && ["stills", "previs", "blockout"].includes(key)
         ? reviewButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`).map((b) => keyed(b, `review:rung:${key}`))

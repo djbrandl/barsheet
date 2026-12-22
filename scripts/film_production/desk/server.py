@@ -27,7 +27,8 @@ GET  /api/backups                   {folder, archives: [{file, world, title, sav
                                     time: what opening one took before
 POST /api/backups/open              {file: one of those, name}                       -> fp open-archive (a new world)
 GET  /api/projects/<p>/backups      {folder, bytes, saving, archives: [this world's], removed: [{id, at, by, n, said, files,
-                                    bytes}], now}: ?measure=1: now {files, bytes, time}, what an archive would hold and what saving one
+                                    bytes, goes, change, undone}], edits: {count, bytes}, days, now}: days: how long what was
+                                    removed is kept (0 for good); change: the one that puts it back; ?measure=1: now {files, bytes, time}, what an archive would hold and what saving one
                                     took before
 POST /api/projects/<p>/archive      {} -> {ok, lines}: fp archive; refused while a turn or a run of the world is going
 GET  /api/projects/<p>/edit-list?film=  {name, text, takes, sounds, length_s, gaps, left_out}: the film's cut as an edit
@@ -102,10 +103,11 @@ GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_erro
                                     refs, takes, sends (fp.send_facts: what a start would send; null when unreadable)}
 GET  /api/projects/<p>/affected     {film, affected (fp affected [--film]), flags (the world's), by_item: {key: {affected, flags}}}
 GET  /api/projects/<p>/activity?item=KEY[&before=N]  {item, changes: [{n, at, by, events, fields: [{field, before,
-                                    after}], elsewhere, reverted_by, stays}], older, next}: fp.history, newest first;
+                                    after}], elsewhere, reverts, reverted_by, stays}], older, next}: fp.history, newest first;
                                     stays: why it is never reverted; older: entries logged before changes were kept
-GET  /api/projects/<p>/activity/preview?n=N  {n, refused: [sentences] | null, seen, fields: now -> put back}; the press is
-                                    the field op change.revert {n, seen}
+GET  /api/projects/<p>/activity/preview?n=N|last[&item=KEY]  {n, at, by, events, refused: [sentences] | null, seen,
+                                    fields: now -> put back, texts: [{path, rows}], notices}; last: the newest change that
+                                    stands (n null: none); the press is the field op change.revert {n, seen}
 GET  /api/projects/<p>/reviews?key= {reports: [{id, by, model, date, path, stale, verified, file}]}
 GET  /api/platform                  {inbox (learnings.py list), capabilities (pipelines/film-platform/capabilities.md)}
 POST /api/platform/rule             {id, ruling: accept|decline, words} -> learnings.py rule (Sec-Fetch-Site: same-origin)
@@ -1035,7 +1037,7 @@ CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "tak
                 "locks": "lock", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
                 "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
                 "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
-                "(order)": "order"}
+                "(order)": "order", "bin_days": "days removed things are kept"}
 
 
 def change_label(path: list, depth: int = 0) -> str:
@@ -1310,6 +1312,7 @@ DIRECTOR_OPS = {
     "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
     **{op: lambda v, d: v.get("budget") is not None for op in ("film.add", "film.set")},  # money, like a job's cap
     "text.remove": lambda v, d: True,  # removing versions deletes their files
+    "project.set": lambda v, d: v.get("bin_days") is not None,  # a shorter time empties what is older
     "text.amend": lambda v, d: text_verdict(d, v) not in (None, "pending"),  # a turn edits only a pending version
     "gate.finish": lambda v, d: True,  # every gate write is the director's (fp's panel refusal says the same)
     "change.revert": lambda v, d: True,  # it can put back a verdict, a lock or a grade
@@ -1328,7 +1331,8 @@ FIELD_OPS = {
         _text("title", "--title", 200), _text("aspect", "--aspect", 20), Arg("fps", "int", "--fps", lo=1, hi=1000),
         Arg("length", "num", "--length", above=True, clear=True),
         Arg("bpm", "num", "--bpm", hi=1000, above=True, clear=True), _text("meter", "--meter", 20),
-        *(_text(k, f"--{k}", 80) for k in fp.PROJECT_ROUTE), _text("background", "--background", fp.BACKGROUND_MAX)),
+        *(_text(k, f"--{k}", 80) for k in fp.PROJECT_ROUTE), _text("background", "--background", fp.BACKGROUND_MAX),
+        Arg("bin_days", "int", "--bin-days", lo=0, hi=fp.BIN_MOST)),
         lambda v, b, a: "project"),
     "film.add": Op(("film", P, "add"), (_text("title", "--title", 200, required=True), *FILM_FIELDS), _world),
     "film.set": Op(("film", P, "set", "{fid}"), (FILM_ARG, _text("title", "--title", 200), *FILM_FIELDS), _world),
@@ -2052,7 +2056,7 @@ class App:
         bible = data["bible"]
         return {"name": name, "title": data.get("title"), "updated": data.get("updated"), "rev": self.rev(name),
                 "format": data.get("format"), "format_line": fp.format_line(data), "route": data.get("route"),
-                "background": fp.background_of(data),
+                "background": fp.background_of(data), "bin_days": fp.bin_days(data),
                 "spend": {"takes_usd": spent["takes"], "costs_usd": spent["costs"], "outside_usd": spent["outside"],
                           "total_usd": spent["total"], "unpriced": spent["unpriced"]},
                 # a film's next line leaves out the world's song (its waiting row names no film)
@@ -2735,12 +2739,28 @@ class App:
         place = fp.backups.place(self.root)
         with self.guard:
             saving = name in self.archiving
+        try:
+            data = self.load(name)[0].data
+        except HttpError:  # the copies are most wanted when the ledger cannot be read: nothing is emptied then
+            data = None
+        days = fp.bin_days(data) if data else None
+        if days:
+            fp.backups.empty(world, days)
         archives, removed = fp.backups.archives(place, name), fp.backups.kept(world)
+        saves = {(s["n"], s["date"]): s for s in (fp.history(data) if data else ())}
+        for r in removed:
+            save = saves.get((r["n"], r["at"]))
+            when = fp.backups.goes(r["id"], days) if days else None
+            r.update(said=[self.scrub(fp.plain_event(x), name) for x in r["said"]], goes=when.isoformat(timespec="seconds") if when else None,
+                     change=save["n"] if save else None, undone=bool(save and save["reverted_by"]))
+        edits = [r for r in removed if r["edit"]]
         now = fp.backups.measure(world, fp.reads_as_key) if measure else None
         if now:
             now["time"] = self.paid.time_said("archive", film_runs.size_text(now["bytes"]), "desk")
         return {"folder": f"{place.name}/{name}", "saving": saving, "archives": self.with_time(archives),
-                "removed": removed, "bytes": sum(x["bytes"] for x in (*archives, *removed)), "now": now}
+                "removed": [r for r in removed if not r["edit"]], "days": days,
+                "edits": {"count": len(edits), "bytes": sum(r["bytes"] for r in edits)},
+                "bytes": sum(x["bytes"] for x in (*archives, *removed)), "now": now}
 
     def archive(self, name: str, body: dict) -> dict:
         """Save the world as one archive. No project lock: a long copy must not hold up the world's other saves."""
@@ -3211,8 +3231,8 @@ class App:
         a change elsewhere, left out)."""
         rows = []
         for c, depth in zip(found, depths or [0] * len(found)):
-            if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited_by")):
-                continue  # of an edit in place the logged words say it: who, and how much
+            if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited", "edited_by")):
+                continue  # of an edit in place the logged words say it: who and when
             # a field is hidden by its own name, an entry by what is in it
             before, after = (hide_replies({c["path"][-1]: c.get(k)})[c["path"][-1]] for k in ("before", "after"))
             b, a = change_value(before), change_value(after)
@@ -3241,30 +3261,44 @@ class App:
         used = fp.run_used(L)
         for s in kept[:MAX_ACTIVITY]:
             why = fp.on_record(L, s, used)
-            out.append({"n": s["n"], "at": s["date"], "by": s["by"], "events": [self.scrub(e, name) for e in s["events"]],
+            out.append({"n": s["n"], "at": s["date"], "by": s["by"], "events": [self.scrub(fp.plain_event(e), name) for e in s["events"]],
                         "fields": self.change_rows(name, s["changes"], s["depth"]),
                         "elsewhere": sum(1 for d in s["depth"] if d is None),
-                        "reverted_by": s["reverted_by"], "stays": why})
+                        "reverts": s["reverts"], "reverted_by": s["reverted_by"], "stays": why})
         if len(kept) <= MAX_ACTIVITY:  # the end of the list: what was logged before changes were kept
             out += [{"n": None, "at": s["date"], "by": None, "events": [self.scrub(e, name) for e in s["events"]],
-                     "fields": [], "elsewhere": 0, "reverted_by": None, "stays": None}
+                     "fields": [], "elsewhere": 0, "reverts": None, "reverted_by": None, "stays": None}
                     for s in found if s["n"] is None][:MAX_ACTIVITY]
         return {"item": item, "changes": out, "older": older,
                 "next": kept[MAX_ACTIVITY - 1]["n"] if len(kept) > MAX_ACTIVITY else None}
 
-    def revert_preview(self, name: str, n) -> dict:
-        """What a revert would put back, as {fields: now -> then} over the whole change, with notices of what it does
-        not bring back, or the sentence it is refused with; seen goes with the press, which is refused when the world changed in between. Writes nothing."""
+    def revert_preview(self, name: str, n, item: str | None = None) -> dict:
+        """What undoing change n ("last": the last one of the world, or of item) would put back, as {fields: now ->
+        then} over the whole change and the words of a text it changes, with notices of what it does not bring back, or
+        the sentence it is refused with; seen goes with the press, which is refused when the world changed in between.
+        Writes nothing."""
         L, _ = self.load(name, hide=False)
-        if not isinstance(n, str) or not re.fullmatch(r"\d{1,9}", n):
-            raise bad("n must be a change's number")
+        if n != "last" and (not isinstance(n, str) or not re.fullmatch(r"\d{1,9}", n)):
+            raise bad("n must be a change's number, or last")
         try:
-            data, _, notices = fp.revert_plan(L, int(n))
+            save = (fp.last_change(L.data, item) if n == "last"
+                    else next((s for s in fp.history(L.data) if s["n"] == int(n)), None))
+        except fp.UserError as exc:
+            raise bad(self.scrub(str(exc).splitlines()[0], name))
+        if save is None and n == "last":
+            return {"n": None}
+        out = {"n": save["n"] if save else int(n), **({"at": save["date"], "by": save["by"], "events": [
+            self.scrub(fp.plain_event(e), name) for e in save["events"]]} if save else {})}
+        try:
+            data, _, notices, writes = fp.revert_plan(L, out["n"])
         except (fp.UserError, fp.LedgerError) as exc:
-            return {"n": int(n), "refused": [self.scrub(r, name) for r in str(exc).splitlines() if r.strip()]}
-        return {"n": int(n), "refused": None, "seen": len(L.data["log"]),
+            return {**out, "refused": [self.scrub(r, name) for r in str(exc).splitlines() if r.strip()]}
+        over = [(p, fp.abs_path(L, p), raw) for p, raw in writes]
+        return {**out, "refused": None, "seen": len(L.data["log"]),
                 "notices": [self.scrub(x, name) for x in notices],
-                "fields": self.change_rows(name, fp.changes.diff(L.data, data))}
+                "fields": self.change_rows(name, fp.changes.diff(L.data, data)),
+                "texts": [{"path": p, "rows": compare.rows(*(x.decode("utf-8", "replace") for x in (f.read_bytes(), raw)))}
+                          for p, f, raw in over if f.is_file()]}
 
     @staticmethod
     def package_text(base: Path, jid: str) -> str:
@@ -3342,6 +3376,7 @@ class App:
         elif key == "project":  # its own fields (project.set), its films, locks and learnings
             flatten({k: data.get(k) for k in ("title", "format", "route")}, "", out)
             out["background"] = background_value(data)
+            out[CHANGE_WORDS["bin_days"]] = short_value(fp.bin_days(data))
             for f in data.get("films") or []:
                 flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd")}, f"film {f['id']}", out)
                 out[f"film {f['id']}.background"] = background_value(f)
@@ -5400,7 +5435,7 @@ def make_handler(app: App):
                      "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
                      "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
                      "activity": lambda: app.activity(name, (q.get("item") or [""])[0], (q.get("before") or [None])[0]),
-                     "activity/preview": lambda: app.revert_preview(name, (q.get("n") or [""])[0])}
+                     "activity/preview": lambda: app.revert_preview(name, (q.get("n") or [""])[0], (q.get("item") or [None])[0])}
             if sub in reads:
                 return self._json(200, reads[sub]())
             raise HttpError(404, "no such endpoint")

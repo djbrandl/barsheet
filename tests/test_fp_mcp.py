@@ -71,6 +71,7 @@ def refused(cfg, tool, args) -> str:
     ["take", "alpha", "j_a", "add", "jobs/j_a/take_1.mp4", "--verdict", "approved"],
     ["adopt", "alpha", "s01", "stills", "stills/s01/v001", "--verdict", "approved"],
     ["job", "alpha", "s01", "grade", "j_a", "final"],
+    ["project", "alpha", "set", "--bin-days", "1"],
     ["job", "alpha", "s01", "grade", "j_a", "draft", "--as-is", "my words"],
     ["job", "alpha", "s01", "grade", "j_a", "draft"],
     ["job", "alpha", "s01", "grade", "j_old", "final"],
