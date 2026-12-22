@@ -21,6 +21,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import comfy_canvas
+
 HERE = Path(__file__).resolve().parent
 FP_DIR = HERE.parent
 ROOT = FP_DIR.parents[1]
@@ -41,7 +43,7 @@ PAID = (
      "env": "FAL_KEY", "key": TOOLS_DIR / "fal_token.txt", "host": "queue.fal.run"},
     {"id": "replicate", "route": "replicate", "name": "Replicate", "use": "Only a job that names this paid route",
      "work": "a job that names the Replicate route", "env": "REPLICATE_API_TOKEN",
-     "key": ROOT / "custom_nodes" / "comfyui_replicate_video" / "replicate_token.txt", "host": "api.replicate.com"},
+     "key": TOOLS_DIR / "replicate_token.txt", "host": "api.replicate.com"},
     {"id": "wavespeed", "route": "wavespeed", "name": "WaveSpeed", "use": "Only a job that names this paid route",
      "work": "a job that names the WaveSpeed route", "env": "WAVESPEED_API_KEY",
      "key": TOOLS_DIR / "wavespeed_token.txt", "host": "api.wavespeed.ai"},
@@ -171,7 +173,7 @@ def comfyui(app) -> dict:
     h3 = importlib.import_module("h3_run")
     paid = app.paid
     home = h3.fp.comfy_home()  # read again now, as the render's own process will
-    url = paid.comfy or os.environ.get("COMFY_URL") or h3.DEFAULT_COMFY
+    url = comfy_canvas.address(paid)
     studio = paid.h3_studio or os.environ.get("FILM_H3_STUDIO") or home / h3.targets.H3_STUDIO
     chain = paid.longtake or os.environ.get("FILM_LONGTAKE") or home / h3.targets.LT_RUNNER
 

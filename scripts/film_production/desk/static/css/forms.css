@@ -28,7 +28,8 @@
 .fm-aff-item { font-weight: 600; color: var(--text); }
 .fm-aff-item:hover { text-decoration: underline; }
 .fm-action { display: flex; flex-direction: column; gap: 6px; }
-.fm-danger { border-top: 1px solid var(--line-soft); margin-top: 14px; padding-top: 10px; }
+.fm-danger, .fm-variant { border-top: 1px solid var(--line-soft); margin-top: 14px; padding-top: 10px; }
+.fm-variant > p { margin-bottom: 10px; max-width: 90ch; }
 .fm-dialog { min-height: 120px; }
 .fm-job { display: flex; flex-direction: column; gap: 12px; }
 .fm-reflist { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
@@ -44,6 +45,15 @@
 .pk-refs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .pk-ref { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .pk-problems { margin: 0; padding-left: 20px; }
+.pc-group { display: flex; flex-direction: column; gap: 6px; }
+.pc-group + .pc-group { margin-top: 8px; }
+.pc-group summary { cursor: pointer; }
+.pc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pc-group details .pc-list { margin-top: 8px; }
+.pc-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; align-items: start; }
+.pc-row .pill { justify-self: start; }
+.pc-hits { margin: 4px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 6px; }
+.pc-words { overflow-wrap: anywhere; font-style: italic; }
 .pk-reports:empty { display: none; }
 .pk-replist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .pk-replist li { gap: 8px; align-items: center; }
