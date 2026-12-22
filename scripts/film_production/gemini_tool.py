@@ -59,7 +59,7 @@ HARMLESS = re.compile("|".join((
     rf"(?:quota reached\. )?enable {_AI} to keep using the model",
     rf"(?:you have )?\d+ {_AI} (?:available|remaining|left)", rf"(?:available|remaining) {_AI}: ?\d+")), re.I)
 _STAMP = re.compile(r"(?:[^\]\n]{0,80}\] |(?:notice|info|warn(?:ing)?|error): )+", re.I)  # what a log puts before the words
-_NAMED = re.compile(r"\S{1,200}\.(?:mp4|mov|webm|mkv|m4v|wav|mp3|flac|ogg|m4a|png|jpe?g|webp|gif|md|txt|json)\b", re.I)  # a file's name
+_NAMED = re.compile(r"[^\s=:,;()\[\]]{1,200}\.(?:mp4|mov|webm|mkv|m4v|wav|mp3|flac|ogg|m4a|png|jpe?g|webp|gif|md|txt|json)\b", re.I)  # a file's name
 
 
 def _words(x) -> str:
@@ -69,15 +69,18 @@ def _words(x) -> str:
 
 def harmless(line: str) -> bool:
     stamp = _STAMP.match(line)
-    said = line[stamp.end():] if stamp and not CREDIT.search(stamp.group(0)) else line
+    said = line[stamp.end():] if stamp and not (CREDIT.search(stamp.group(0)) or USE.search(stamp.group(0))) else line
     return bool(HARMLESS.fullmatch(re.sub(r"(?<=[a-z0-9])(?=[A-Z])|[_\s]+", " ", said).strip().rstrip(".!")))
 
 
 def says_credits_used(text: str, notices: bool = False) -> bool:
     """Whether a sentence of the tool says that paid credits were used or are on. An offer of them, a refusal for want of them
-    and what is left of them say no such thing. notices: its stderr, where any line that names them does, but for HARMLESS."""
+    and what is left of them say no such thing. notices: its stderr, where any line that names them does, but for HARMLESS;
+    what is left, said twice, must be the same number."""
     if notices:
-        return any(CREDIT.search(x) and not harmless(x) for x in (_NAMED.sub("", line) for line in (text or "").splitlines()))
+        lines = [x for x in (_NAMED.sub("", line) for line in (text or "").splitlines()) if CREDIT.search(x)]
+        counts = {int(n) for x in lines if LEFT.search(x) for n in re.findall(r"(?<![\w.])\d+(?![\w.])", _STAMP.sub("", x, count=1))}
+        return len(counts) > 1 or not all(map(harmless, lines))
     for line in re.split(r"(?<=[.!?;])\s+|\n", text or ""):
         line = re.sub(r"[_\s]+", " ", _FILE.sub(" ", line))
         for m in SAID.finditer(line):

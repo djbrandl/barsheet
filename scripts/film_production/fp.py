@@ -136,13 +136,15 @@ BACKGROUND_MAX = 12000  # the world's and a film's background: backstory and con
 # By its name (KEY_NAMES, an ordered list: the last pattern that fits decides, "!" says it is none): the fixed names and
 # extensions of key files (KEY_FILES), and in a .txt, .json, .cfg, .ini, .yaml, .yml or .toml file, or one with no extension, a
 # name with key, keys, token, secret, password or credential in it. "key" may end a longer word (falkey) but not a plain one
-# (monkey). No other type is a key by such a word: a script, a picture, a sheet or a 3D file never is.
+# (monkey), and a film's own keys (shape keys, a colour key, key frames: FILM_KEYS) are none. No other type is a key by such
+# a word: a script, a picture, a sheet or a 3D file never is.
 # By what it holds (holds_key): also what is named otherwise. A file the ledger names is never refused by its name, only by
 # this. An archive leaves out by KEY_FILES and by this, never by a word in a name (archive_leaves).
 # A Claude turn's own Read is denied by these very patterns (server.py turn_settings; Claude Code reads them as a .gitignore).
 KEY_TYPES = ("txt", "json", "cfg", "ini", "yaml", "yml", "toml")
 PLAIN_WORDS = ("monkey", "donkey", "turkey", "hockey", "jockey", "mickey", "whiskey", "smokey", "lackey", "malarkey", "flunkey",
                "hickey", "pokey", "jokey")
+FILM_KEYS = (*(f"{w}{gap}key" for w in ("shape", "color", "colour", "chroma") for gap in ("", "?")), "key?light", "key?frame", "key?pose")
 OTHER_EXT = (".md", ".pdf", ".doc*", ".rtf", ".odt", ".html", ".fountain", ".fdx", ".srt", ".vtt", ".png", ".jp*g", ".webp", ".gif",
              ".bmp", ".tif*", ".exr", ".hdr", ".psd", ".svg", ".mp[34]", ".mov", ".webm", ".mkv", ".m4[av]", ".avi", ".wav", ".flac",
              ".ogg", ".aac", ".aif*", ".blend*", ".fbx", ".glb", ".gltf", ".obj")
@@ -150,9 +152,11 @@ OTHER_EXT = (".md", ".pdf", ".doc*", ".rtf", ".odt", ".html", ".fountain", ".fdx
 
 def _key_words(ends: tuple[str, ...], plain_end: str) -> list[str]:
     key = [f"{k}{rest}" for k in ("key", "keys") for rest in ("", "[!a-z]*")]
-    return [*(f"*{k}{e}" for e in ends for k in key),
-            *(f"!*{w}{s}{rest}{plain_end}" for w in PLAIN_WORDS for s in ("", "s") for rest in ("", "[!a-z]*")),
-            *(f"*{w}{e}" for e in ends for w in (*(f"[!a-z]{k}" for k in key), "token*", "password*", "passwd*", "credential*",
+
+    def none(words) -> list[str]:
+        return [f"!*{w}{s}{rest}{plain_end}" for w in words for s in ("", "s") for rest in ("", "[!a-z]*")]
+    return [*(f"*{k}{e}" for e in ends for k in key), *none(PLAIN_WORDS), *(f"*[!a-z]{k}{e}" for e in ends for k in key), *none(FILM_KEYS),
+            *(f"*{w}{e}" for e in ends for w in ("token*", "password*", "passwd*", "credential*",
                                                  "secret", "secret[!a]*"))]  # not a secretary
 
 

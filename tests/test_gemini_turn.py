@@ -977,7 +977,7 @@ FIXED = [".env", ".env.local", "prod.env", "x.key", "server.pem", "cert.pfx", "c
          ".netrc", ".npmrc", ".pypirc", "service-account.json", "service-account-prod.json", "auth.json", "passwd.txt", "passwd", "credentials.txt",
          "credentials_old.json", "credentials", "credentials.csv"]
 KEYS = [*FIXED, "keys.txt", "password.txt", "API Keys.txt", "fal_token.txt", "client_secret.txt", "my_api_key_old.txt", "apikey.txt",
-        "secrets_prod.json", "falkey.txt", "token_prod.txt", "passwords 2024.txt", "key.json", "keys.json", "color_key.json", "replicateKEY.txt",
+        "secrets_prod.json", "falkey.txt", "token_prod.txt", "passwords 2024.txt", "key.json", "keys.json", "shape_key_token.json", "key_lightricks.txt", "replicateKEY.txt",
         "openrouterkey.txt", "anthropickey.txt", "elevenlabskey.yaml", "amazonkey.txt", "monkey_key.txt", "monkey_token.txt", "secret.json",
         "fal_token", "client_secret", "secrets", "password", "elevenlabs_key", "secrets_prod", "fal_key - Copy.txt", "fal_key (2).txt",
         "key_fal.txt", "fal_key_old.txt", "fal_key_v2.txt", "fal_key1.txt", "keys-fal.txt", "secret.toml", "token.cfg", "my.key.ini", "The_Silver_Key.txt",
@@ -987,6 +987,7 @@ MEDIA = ("png", "jpg", "jpeg", "webp", "gif", "mp4", "mov", "webm", "mkv", "m4v"
 NO_KEYS = ["monkey.md", "monkey.txt", "Monkeys.txt", "Turkey.txt", "the_monkey.txt", "donkey.json", "whiskey.txt", "keyframe.md", "monkey",
            "keyframes.txt", "turkey_scene.md", "turkey 2.txt", "keynote.md", "keynote.txt", "hockeys.md", "keystone.txt", "the_keystone.md",
            "token_ring.md", "secretary.md", "secretary.txt", "The Secret Door.md", "The_Silver_Key.md", "The_Secret.md", "low_key.md", "key.md",
+           "shape_keys.json", "ShapeKeys_v2.json", "color_key.json", "colour key.txt", "key_light.yaml", "key_frames.json", "key_poses",
            "fal_key.md", "tokens.md", "fal_token.pdf", "lost_keys.srt", "color_key.csv", "The_Silver_Key.fountain", "credentials.png", "notes.v2",
            *(f"{n}.{x}" for n in ("color_key", "hall_key", "chroma key", "key", "falkey", "secret_door", "api_key", "token") for x in MEDIA),
            "hall_key/v001.png", "secrets/v001.png", "color_key/notes.txt", "films/keys/a.txt", "secrets/prod.txt", "keys/fal.md"]
@@ -1105,15 +1106,15 @@ def test_a_link_with_a_plain_name_to_a_key_is_refused(desk, tmp_path):
 
 def test_the_rules_a_claude_turn_is_started_with_are_the_same_list(desk, tmp_path):
     """Claude Code reads its Read rules as a .gitignore, so git itself judges them here."""
-    ours = ["story/Hall [old] (1)_key.txt", "color_key.json"]
+    ours = ["story/Hall [old] (1)_key.txt", "low_key.json"]
     for x in ours:
         named(desk, x, "{}")
     deny = desk.app.turn_settings("alpha")["permissions"]["deny"]
     rules = [r[5:-1] for r in deny if r.startswith("Read(") and not r.startswith(("Read(//", "Read(~"))]
     n = len(fp.KEY_NAMES)  # in this order: a later one takes back an earlier one
-    assert rules[:n] == list(fp.KEY_NAMES) and rules[n:] == ["!color_key.json", "*/**/color_key.json", "!story/Hall ?old? ?1?_key.txt", "!*/"]
+    assert rules[:n] == list(fp.KEY_NAMES) and rules[n:] == ["!low_key.json", "*/**/low_key.json", "!story/Hall ?old? ?1?_key.txt", "!*/"]
     touch(tmp_path / "w/.gitignore", "\n".join(rules))
-    names = [f"{'nested' if '/' in n else 'story'}/{n}" for n in (*KEYS, *NO_KEYS)] + ours + ["a/b/color_key.json"]
+    names = [f"{'nested' if '/' in n else 'story'}/{n}" for n in (*KEYS, *NO_KEYS)] + ours + ["a/b/low_key.json"]
     for x in names:
         touch(tmp_path / "w" / x, "x")
     git = lambda *a, **k: subprocess.run(["git", "-C", str(tmp_path / "w"), *a], capture_output=True, **k)  # noqa: E731
