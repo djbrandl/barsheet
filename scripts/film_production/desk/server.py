@@ -1160,6 +1160,7 @@ CAST_FIELDS = (Arg("sheet", "file", "--sheet", exts=tuple(IMAGE_EXT), clear=True
                Arg("voice", "file", "--voice", exts=tuple(AUDIO_EXT), clear=True), _text("height", "--height", 40),
                _text("colour", "--colour", 40), _text("lora", "--lora", 300), _text("about", "--about"),
                _text("voice_id", "--voice-id", 64), _text("voice_name", "--voice-name", 120))
+REAL_FIELDS = (_text("real", "--real", fp.real_designs.NAME_MAX), Arg("real_refs", "ids", "--real-refs"))
 LINE_FIELDS = (Arg("who", "name", "--who"), _text("text", "--text", fp.LINE_TEXT_MAX),
                _text("voice_id", "--voice-id", 64), Arg("at", "num", "--at", clear=True), _text("note", "--note"),
                Arg("pos", "int", "--pos", lo=1, hi=10000))
@@ -1261,12 +1262,21 @@ def _locking(kind: str, key: str):
     return lambda v, d: v.get("state") == "locked" or asset_state(d, kind, v.get(key)) == "locked"
 
 
-def _locked(kind: str, key: str):
-    return lambda v, d: asset_state(d, kind, v.get(key)) == "locked"
+def _real(kind: str, key: str):
+    """An edit of a design marked real that a turn may not make (fp.check_real_kept)."""
+    return lambda v, d: any(k == kind and name == v.get(key) and fp.real_designs.touches(k, e, v)
+                            for k, name, e in fp.real_designs.entries(d))
 
 
-# the field ops fp treats as the director's under the panel mark (fp.panel_refusal), and the removal of a locked
-# thing: refused while any turn runs. Each reads the values and the ledger as it is before the op.
+def _going(kind: str, key: str):
+    """The removal of a thing that is locked, or of a design marked real."""
+    return lambda v, d: asset_state(d, kind, v.get(key)) == "locked" or any(
+        k == ("library" if kind == "ref" else kind) and name == v.get(key) and fp.real_designs.source(e)
+        for k, name, e in fp.real_designs.entries(d))
+
+
+# the field ops fp treats as the director's under the panel mark (fp.panel_refusal, fp.check_real_kept), and the
+# removal of a locked thing: refused while any turn runs. Each reads the values and the ledger as it is before the op.
 DIRECTOR_OPS = {
     "job.grade": lambda v, d: True,  # either direction: a draft runs on the paid route and loses the final's waiver
     "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
@@ -1277,8 +1287,9 @@ DIRECTOR_OPS = {
     "flag.set": lambda v, d: v.get("state") in ("addressed", "ignored"),
     **{f"{k}.state": _locking(k, key) for k, key in (("cast", "name"), ("location", "name"), ("ref", "id"),
                                                        ("lock", "id"))},
-    **{f"{k}.remove": _locked(k, key) for k, key in (("cast", "name"), ("location", "name"), ("ref", "id"),
-                                                       ("lock", "id"))},
+    **{f"{k}.remove": _going(k, key) for k, key in (("cast", "name"), ("location", "name"), ("ref", "id"),
+                                                      ("lock", "id"))},
+    "cast.set": _real("cast", "name"), "location.set": _real("location", "name"), "ref.set": _real("library", "id"),
 }
 
 
@@ -1305,14 +1316,15 @@ FIELD_OPS = {
                    lambda v, b, a: f"shot:{v['id']}"),
     "shot.remove": Op(("shot", P, "{scene}", "remove", "{id}"), (JOB_SCENE, JOB_ID),
                       lambda v, b, a: f"shot:{v['id']}"),
-    "cast.set": Op(("cast", P, "{verb}", "{name}"), (Arg("name", "name", required=True), *CAST_FIELDS),
+    "cast.set": Op(("cast", P, "{verb}", "{name}"), (Arg("name", "name", required=True), *CAST_FIELDS, *REAL_FIELDS),
                    lambda v, b, a: f"cast:{v['name']}",
                    pick=lambda v, L: {"verb": "set" if v["name"] in (L.data["bible"].get("cast") or {}) else "add"}),
     "cast.remove": Op(("cast", P, "remove", "{name}"), (Arg("name", "name", required=True),),
                       lambda v, b, a: f"cast:{v['name']}"),
     "location.set": Op(("location", P, "{verb}", "{name}"),
                        (Arg("name", "name", required=True),
-                        Arg("plate", "file", "--plate", exts=tuple(IMAGE_EXT), clear=True), _text("about", "--about")),
+                        Arg("plate", "file", "--plate", exts=tuple(IMAGE_EXT), clear=True), _text("about", "--about"),
+                        *REAL_FIELDS),
                        lambda v, b, a: f"location:{v['name']}",
                        pick=lambda v, L: {"verb": "set" if v["name"] in (L.data["bible"].get("locations") or {})
                                           else "add"}),
@@ -1327,13 +1339,13 @@ FIELD_OPS = {
     "location.state": Op(("location", P, "state", "{name}", "{state}"),
                          (Arg("name", "name", required=True), *STATE_ARGS), lambda v, b, a: f"location:{v['name']}"),
     "ref.add": Op(("ref", P, "add", "{file}"), (Arg("file", "file", required=True, exts=REF_EXTS), *REF_FIELDS,
-                                                *REF_MADE), _added_ref),
-    "ref.set": Op(("ref", P, "set", "{id}"), (JOB_ID, *REF_FIELDS, *REF_MADE), lambda v, b, a: f"library:{v['id']}"),
+                                                *REF_MADE, *REAL_FIELDS), _added_ref),
+    "ref.set": Op(("ref", P, "set", "{id}"), (JOB_ID, *REF_FIELDS, *REF_MADE, *REAL_FIELDS), lambda v, b, a: f"library:{v['id']}"),
     "ref.remove": Op(("ref", P, "remove", "{id}"), (JOB_ID,), lambda v, b, a: f"library:{v['id']}"),
     "ref.state": Op(("ref", P, "state", "{id}", "{state}"), (JOB_ID, *STATE_ARGS), lambda v, b, a: f"library:{v['id']}"),
     "ref.want": Op(("ref", P, "want"), (Arg("kind", "choice", "--kind", required=True, choices=tuple(fp.REF_KINDS)),
                                         _text("about", "--about", required=True),
-                                        *(a for a in REF_FIELDS if a.key != "about")), _added_ref),
+                                        *(a for a in REF_FIELDS if a.key != "about"), *REAL_FIELDS), _added_ref),
     "ref.fill": Op(("ref", P, "fill", "{id}", "{file}"),  # the file: one the upload put in the inbox, or the project's
                    (JOB_ID, Arg("file", "file", required=True, exts=REF_EXTS), *REF_MADE),
                    lambda v, b, a: f"library:{v['id']}"),
@@ -3334,10 +3346,10 @@ class App:
                                       "file": self.file_obj(name, base, x.get("path"))}
                                      for x in sc.get("audio") or [] if isinstance(x.get("id"), str)]})
         bible = data["bible"]
-        cast = [{"name": who, **(e or {}), "sheet_file": self.file_obj(name, base, (e or {}).get("sheet")),
+        cast = [{"name": who, **(e or {}), **fp.real_designs.view(e), "sheet_file": self.file_obj(name, base, (e or {}).get("sheet")),
                  "voice_file": self.file_obj(name, base, (e or {}).get("voice"))}
                 for who, e in (bible.get("cast") or {}).items()]
-        places = [{"name": where, **(e or {}), "plate_file": self.file_obj(name, base, (e or {}).get("plate"))}
+        places = [{"name": where, **(e or {}), **fp.real_designs.view(e), "plate_file": self.file_obj(name, base, (e or {}).get("plate"))}
                   for where, e in (bible.get("locations") or {}).items()]
         library = [self.library_row(name, base, x, used) for x in fp.library_of(data)]
         try:
@@ -3364,7 +3376,7 @@ class App:
                 "cast": x.get("cast") or [], "locations": x.get("locations") or [],
                 "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []),
                 "wanted": bool(x.get("wanted")), "route": x.get("route"), "surface": x.get("surface"),
-                "prompt": x.get("prompt"), "uses": x.get("uses"), "state": fp.state_of(x),
+                "prompt": x.get("prompt"), "uses": x.get("uses"), **fp.real_designs.view(x), "state": fp.state_of(x),
                 "state_log": x.get("state_log") or []}
 
     def assets(self, name: str, fid: str | None = None) -> dict:
@@ -3385,10 +3397,10 @@ class App:
 
         cast = [{"name": who, "about": (e or {}).get("about") or "", "height": (e or {}).get("height"),
                  "colour": (e or {}).get("colour"), "sheet": self.file_obj(name, base, (e or {}).get("sheet")),
-                 **state(e), "locks": owned(who, ("behaviour", "voice", "other"))}
+                 **fp.real_designs.view(e), **state(e), "locks": owned(who, ("behaviour", "voice", "other"))}
                 for who, e in (bible.get("cast") or {}).items()]
         places = [{"name": where, "about": (e or {}).get("about") or "",
-                   "plate": self.file_obj(name, base, (e or {}).get("plate")), **state(e),
+                   "plate": self.file_obj(name, base, (e or {}).get("plate")), **fp.real_designs.view(e), **state(e),
                    "locks": owned(where, ("light", "other"))}
                   for where, e in (bible.get("locations") or {}).items()]
         voices = [{"name": who, "voice_id": (e or {}).get("voice_id"), "voice_name": (e or {}).get("voice_name"),
@@ -4220,6 +4232,7 @@ class App:
                          else f"no {k}")
         lines += [f"{k} {q(row[k])}" for k in ("height", "colour", "lora") if row.get(k)]
         lines.append(self.about_line(cast[ident]))
+        lines += self.real_lines(L, name, base, "cast", ident, cast[ident])
         lines.append(self.motion_test_line(base, L, ident))
         return f"Cast {ident}", lines
 
@@ -4228,6 +4241,9 @@ class App:
         words = (entry or {}).get("about")
         return f"about {q(words, fp.ABOUT_MAX)}" if words else "nothing written about it"
 
+    def real_lines(self, L, name, base, kind, ident, entry) -> list[str]:
+        return fp.real_designs.facts(kind, ident, entry, L.data, lambda p: self.path_of(name, base, p))
+
     def item_location(self, L, name, base, ident):
         places = L.data["bible"].get("locations") or {}
         if ident not in places:
@@ -4235,7 +4251,8 @@ class App:
         plate = self.file_obj(name, base, (places[ident] or {}).get("plate"))
         lines = [f"location {q(ident)}",
                  f"plate {q(plate['path'])}" + ("" if plate["exists"] else " (missing)") if plate else "no plate",
-                 self.about_line(places[ident]), self.motion_test_line(base, L, ident)]
+                 self.about_line(places[ident]), *self.real_lines(L, name, base, "location", ident, places[ident]),
+                 self.motion_test_line(base, L, ident)]
         return f"Place {ident}", lines
 
     def ref_path(self, base: Path, ident) -> Path | None:
@@ -4414,7 +4431,9 @@ class App:
         lines = [f"library entry {q(ident)}: {q(e.get('kind'))}, file {self.path_of(name, base, e.get('path'))}",
                  listed("tags", e.get("tags")) or "no tags", f"about {q(e.get('about'))}" if e.get("about") else "",
                  listed("cast", e.get("cast")), listed("locations", e.get("locations")),
-                 listed("scenes", e.get("scenes")), listed("used by jobs", used) or "used by no job"]
+                 listed("scenes", e.get("scenes")), listed("used by jobs", used) or "used by no job",
+                 *self.real_lines(L, name, base, "library", ident, e),
+                 listed("a source picture of", fp.real_designs.source_of(L.data, ident))]
         return f"Library {ident}", lines
 
     def item_line(self, L, name, base, ident):

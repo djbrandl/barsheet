@@ -19,6 +19,8 @@ fp bible <p> set story|canon|style|lessons <path-or-ref>
 fp cast <p> add|set <Name> [--sheet P] [--voice P] [--height "6'8\""] [--colour red] [--lora P] [--about T] [--voice-id ID] [--voice-name N]   # also: list
 fp cast <p> remove <Name>                                   # refused while a shot, line, library entry or lock names it
 fp location <p> add|set <name> [--plate P] [--about T]      # add needs one of them; also: list, remove <name>
+    # cast, location and ref add|set (ref want too): [--real "<real game or world>"] [--real-refs r004,r007]; "" clears.
+    #   A desk turn does not change such a design's words, height, sheet or plate, nor remove it
 fp cast|location <p> fill <name> <file>                     # the sheet or plate it has none of (or whose file is gone); never replaces one
 fp cast|location <p> state <name> draft|tested|locked [--evidence E] [--note T]   # tested needs --evidence; a place whose plate is not there stays draft
     # locked, and leaving locked, are the director's; while locked --sheet/--voice/--plate and remove are refused
