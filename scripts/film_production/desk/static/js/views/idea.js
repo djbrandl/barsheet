@@ -12,6 +12,7 @@ import { assumedCard } from "../assumed.js";
 import { versionActs } from "../verdicts.js";
 import { ramifyToggle, runOp } from "../form.js";
 import { routineButton, draftButton } from "../routines.js";
+import { clipButton, clipItem, clipLine } from "../clipidea.js";
 
 // kind -> [column title, the words for it in a sentence]
 const WORDS = { story: ["Idea", "the idea"], script: ["Script", "the script"], song: ["Song brief", "the song brief"] };
@@ -46,7 +47,7 @@ function emptyColumn(L, kind, words) {
     kind === "story"
       ? h("div", { class: "row wrap st-routines" },
           draft ? null : routineButton(L.ctx, "story-from-idea", "Run the routine: story from an idea"),
-          routineButton(L.ctx, "story-from-reference", "Run the routine: story from a reference clip"))
+          clipButton(L.ctx, "Start from a clip"))
       : null,
   ];
 }
@@ -127,7 +128,9 @@ function paintColumn(L, kind) {
             ? ["Remove this version", () => removeVersions(L, kind, version.v, [version.v])]
             : olderOf(block).length ? [`Remove older versions (${olderOf(block).length})`, () => removeVersions(L, kind, "older", olderOf(block).map((x) => x.v))] : null,
           version.v === block.current ? [`Wipe ${words}`, () => wipe(L, kind, versions.map((x) => x.v))] : null,
+          kind === "story" ? clipItem(L.ctx, "Start again from a clip") : null,
         ] : []), undoItem(L.ctx, threadOf(L, kind), words)]))),
+    kind === "story" ? clipLine(L.ctx, versions) : null,
     kind === "song"
       ? h("div", { class: "row wrap" },
           h("span", { class: "small faint" }, "The world's brief for the music you make by hand: style, lyrics or instrumental, length, where the hits fall. Every film of the world shares it."),

@@ -15,6 +15,7 @@ import { opAction, refusalView } from "../form.js";
 import { h, add, clear, fmt, button, section, field, emptyState, spinner, toast, attempt, modal, confirmDialog, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
 import { relabel } from "../icons.js";
 import { activityButton } from "../activity.js";
+import { cutWatch } from "../cutwatch.js";
 
 const DEFAULT_FPS = 24;
 const SPEEDS = [0.5, 1];
@@ -847,6 +848,7 @@ function apply(mine, D) {
   if (mine.D && sceneChanged) resetForScene(mine);
   mine.D = D;
   if (!mine.built) build(mine);
+  else mine.watch.reload();
   const E = mine.eng;
   E.t = Math.min(E.t, D.length);
   if (E.playing && !(D.length > 0)) halt(mine, 0);
@@ -874,6 +876,20 @@ function apply(mine, D) {
   paint(mine);
   reflect(mine);
   if (sceneChanged) announceFocus(mine);
+  if (mine.goTo && mine.goTo.sid === D.scene.id) goToMoment(mine, D.scene.id, mine.goTo.t);
+}
+
+/** Put the player at a moment of a scene of this film; another scene is opened first (apply comes back here). */
+function goToMoment(mine, sid, t) {
+  if (T !== mine || !mine.D) return;
+  if (mine.D.scene.id !== sid) {
+    mine.goTo = { sid, t };
+    location.hash = hashTo(mine.project, "cut", sid);
+    return;
+  }
+  mine.goTo = null;
+  seek(mine, t);
+  mine.els.monitor.scrollIntoView({ block: "nearest" });
 }
 
 async function afterWrite(mine, project) {
@@ -983,6 +999,7 @@ function build(mine) {
   els.insp = h("div", { class: "tl-inspbox" });
   els.sound = h("div", {});
   els.editList = editListSection(mine);
+  mine.watch = cutWatch(mine.ctx, mine.film, (sid, t) => goToMoment(mine, sid, t));
   els.finish = h("div", {});
 
   add(clear(mine.root),
@@ -996,6 +1013,7 @@ function build(mine) {
       hint,
       els.insp,
       els.sound,
+      mine.watch.el,
       els.editList,
       els.finish));
   mine.built = true;

@@ -21,6 +21,8 @@ fp film <p> fork <fid> [--title T]                        # the director's: the 
     #   its jobs was run, a report is about it, or it holds a scene that was not copied with it
     # add and set also take --budget USD (0.01 to 100000, "" clears; what the director means to spend: a desk turn may not
     #   set it, and going over it refuses nothing)
+    # set also takes --review-arrivals on|off: from then on each take and picture the director adds to the film is uploaded
+    #   to Google for Gemini's facts, by the running desk; off by default, and the director's alone (desk.md, Runs)
     # add and set also take --background T | --background-file F (the film's background, at most 12000 characters; "" clears)
 fp background <p> [--film F] [--json]                            # read: the world's background, or with --film that film's
     # remove: only a film with no scene and no story or script version that is not retired (fp art <p> film:<fid>
@@ -118,7 +120,10 @@ fp symptoms [--json]              # the symptom table (no project)
 fp sends <p> <jid> [--json]       # read-only: what a run of the job would send, what stops it, what is missing or changed
 fp flag <p> add --item KEY --text T [--cause C] [--by claude|director|gemini|platform]
 fp flag <p> set <FNNN> --state open|addressed|task|ignored [--note T] | list [--state S] [--item KEY] [--json]
-fp report <p> add --item KEY --by gemini|claude --file <report.md> --of <reviewed file> [--model M]
+fp report <p> add --item KEY --by gemini|claude --file <report.md> --of <reviewed file> [--model M] [--flags <flags.json>] [--brief arc|describe]
+    # --flags (review_run.py writes it): each fact becomes an open flag on its shot, in the same save; open flags of earlier
+    # reviews of that file are closed. A rejection of the take, or of the scene's or shot's version, closes them too; a task stays
+    # --brief (review_run.py writes it): a story read or a description, not a review
 fp report <p> list [--item KEY] [--json]
 fp take <p> <jid> add <path> [--usd X] [--request-id ID] [--note "..." [--t SEC]] [--date ISO] [--verdict approved|rejected|pending] [--symptom K ...]
 fp take <p> <jid> <N> approve|reject [--note "..."] [--t SEC] [--symptom K ...]
@@ -144,13 +149,13 @@ fp handoff <p> [--note "..."] [--film F]   # writes HANDOFF_<YYYY-MM-DD>.md (sta
 Item keys (flags, reports, `affected`): `project`, `story`, `script` (the only film's; with several films an
 `affected` text names the film), `scene:<sid>`, `rung:<sid>/<kind>`, `shot:<id>`,
 `job:<jid>`, `take:<jid>/<n>`, `timeline:<sid>`, `audio:<sid>/<aNN>`, `cast:<name>`, `location:<name>`, `ref:<path>`,
-`library:<rNNN>`, `line:<sid>/<lNN>`, `song`; a flag's or report's key must name something that exists.
+`library:<rNNN>`, `line:<sid>/<lNN>`, `song`, `film:<fid>` (a report on it is of its whole cut); a flag's or report's key must name something that exists.
 
 `--json`: `flag list`, `report list`, `line list`, `lock list` print entries as stored (ledger-schema.md,
 ledger-sound.md); `film list` prints `fp.film_facts`; `ready` prints `fp.readiness`; `symptoms` prints `fp.SYMPTOMS`.
 
 **For the desk** (functions the server calls): `fp.film_facts(data, fid)` -> `{id, title, about, order, background_characters,
-target_length_s (its own, else the format's), budget_usd (or null), over (dollars past it, or null), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
+target_length_s (its own, else the format's), budget_usd (or null), over (dollars past it, or null), review_arrivals (since when, or null), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
 (entries naming its jobs), outside (its jobs' takes the ledger does not hold: `fp.off_ledger`), total, unpriced (no figure, or one that cannot be read)}, waiting (takes to pick), step ("step N/7 name"), step_key, finish, forked_from {film, title, gone} or null}`;
 `fp.film_step(L, film)` (the step of `fp.next_work(L, film)`); `fp.readiness(L, film=None, scene=None, job=None)` -> `{"films": [{id, title, counts,
 scenes: [{id, name, track, counts, needs, shots: [{shot, range_s, job, needs [{key, kind, label, exists, state,
@@ -226,7 +231,7 @@ unfetched paid requests that stay with the world that sent them.
 **The desk's Claude panel** (`FILM_DESK_PANEL` set, any value): exit 3, "that is the director's to do on the desk:
 ...", for `review`, a take `approve|reject` or `--verdict approved|rejected`, `adopt --verdict approved|rejected`,
 `art amend` of a version the director kept, `job grade final`, `job add --grade final`, `job grade draft` of a final job
-("making final job <jid> a draft"), every `gate` write, every `revert`, `archive`, `open-archive`, `learn set --state`, `flag set --state addressed|ignored`,
+("making final job <jid> a draft"), every `gate` write, every `revert`, `archive`, `open-archive`, `learn set --state`, `flag set --state addressed|ignored`, `report add --flags`,
 a `cast|location|ref|lock state` to `locked` or of a thing that is locked; takes.py: `log judge`, `log cap`, `log add` with a verdict, `check --cap-usd` or a raised `--cap-takes`. Under it a version's
 note is Claude's (`note_by: claude`).
 

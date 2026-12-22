@@ -104,3 +104,5 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .tl-upline { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 12px; align-items: center; }
 .tl-inbox { gap: 6px; }
 .tl-inbox-item { display: grid; grid-template-columns: minmax(0, 1fr) 70px minmax(160px, 260px) max-content; gap: 12px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.tl-times { margin-bottom: 10px; }
+.tl-times th, .tl-times td { vertical-align: middle; }

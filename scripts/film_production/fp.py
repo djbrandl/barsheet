@@ -1100,6 +1100,11 @@ def _to_film(L: Ledger, sc: dict, jb: dict) -> cut.Filmed:
     return cut.to_film(sc, jb, list(shots.values()))
 
 
+def shots_in(L: Ledger, sc: dict, jb: dict, take: dict) -> cut.Filmed:
+    """The shots a take's file holds: as kept with it, else as its job's shots stand."""
+    return cut.filmed(take) or _to_film(L, sc, jb)
+
+
 def filmed_now(L: Ledger, sc: dict, jb: dict) -> list[dict]:
     return _to_film(L, sc, jb).stored()
 
@@ -1520,9 +1525,15 @@ def film_facts(L: Ledger, fid: str) -> dict:
             "background_characters": len(background_of(film)), "forked_from": forks.parent(data, film),
             "target_length_s": film_target(data, film), "budget_usd": film.get("budget_usd"),
             "over": over_by(spent["total"], film.get("budget_usd")), "scenes": [sc["id"] for sc in scenes],
+            "review_arrivals": reviews_arrivals(L, film),
             "planned_s": num(round(sum(scene_planned_s(L, sc) or 0 for sc in scenes), 3)),
             "spend": spent,
             "waiting": waiting, "step": st, "step_key": step_key(st), "finish": film.get("finish")}
+
+
+def reviews_arrivals(L: Ledger, film: dict) -> str | None:
+    """Since when what the director adds to the film goes to Gemini by itself, or None: the switch is off."""
+    return film[arrivals.FIELD].get("on_since") if arrivals.since(L.data, film, L.dir) is not None else None
 
 
 def film_budget(L: Ledger, jid: str, adding: float | None) -> dict | None:
@@ -1928,6 +1939,8 @@ def sibling(name: str):
 
 changes = sibling("changes")
 backups = sibling("backups")
+review_flags = sibling("review_flags")
+arrivals = sibling("arrivals")
 real_designs = sibling("real_designs")
 forks = sibling("forks")
 continuity = sibling("continuity")
@@ -2236,7 +2249,7 @@ def _list_entries(entries: dict, empty: str) -> None:
 def entry_fields(e: dict) -> str:
     """A cast or place entry's fields as words; its state is shown on its own and its state log never."""
     return ", ".join(f"{k} {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in e.items()
-                     if v not in (None, "") and k not in ("state", "state_log"))
+                     if v not in (None, "") and k not in ("state", "state_log", "sheet_sha1", "plate_sha1"))
 
 
 # what being locked holds: these fields of the entry and its removal (None: every field)
@@ -2391,6 +2404,18 @@ def check_plate(L: Ledger, name: str, entry: dict, was: dict | None, how: str | 
         raise refusal(f"The place {name} needs words that describe it, or its plate picture.", how)
 
 
+def mark_picture(L: Ledger, entry: dict, key: str) -> None:
+    """Keep the contents of the sheet or plate the entry names, as a library entry's are kept: a review on arrival sends
+    only what is still what was named."""
+    p = abs_path(L, entry[key]) if entry.get(key) else None
+    try:
+        entry[f"{key}_sha1"] = facts(p)[0] if p is not None and p.exists() else None
+    except OSError:
+        entry[f"{key}_sha1"] = None
+    if entry[f"{key}_sha1"] is None:
+        del entry[f"{key}_sha1"]
+
+
 def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
     """fill NAME FILE: the picture a cast member (key sheet) or place (plate) still wants. Unlike set it never replaces
     one that is there and never makes the entry, whatever changed since the caller looked."""
@@ -2407,6 +2432,7 @@ def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
         raise refusal(f"The {key} of {a.name} is a picture; {f.name} is {ref_kind(f)}.")
     was = {k: v for k, v in entry.items() if k != key}  # one that is named here is not there
     entry[key] = store_path(L, f)
+    mark_picture(L, entry, key)
     check_real_kept(L.data, what, a.name, was, entry)
     L.save(f"{what} {a.name} {key} filled: {entry[key]}")
     print(f"{what} {a.name} [{state_of(entry)}]: " + entry_fields(entry))
@@ -2466,6 +2492,8 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
             entry[key] = free_text(value, "the voice name", 120)
         else:
             entry[key] = path_or_ref(L, value) if key in path_keys else value
+        if key == path_keys[0]:
+            mark_picture(L, entry, key)
     changed = bool(set_real(L, a, what, a.name, entry)) or changed
     if a.op == "set" and not changed:
         raise refusal(f"Nothing to change: give {what} {a.name} at least one new value.",
@@ -2705,7 +2733,8 @@ def _remove_scene(L: Ledger, sc: dict):
     held += [f"{len(sc[k])} {k}" for k in ("shots", "jobs") if sc[k]]
     held += ["sound"] if sc.get("audio") else []
     held += [f"{len(sc['lines'])} spoken line(s)"] if sc.get("lines") else []
-    flagged = [x["id"] for x in L.data.get("flags") or [] if item_scene(x.get("item")) == sc["id"]]
+    flags = [x for x in L.data.get("flags") or [] if item_scene(x.get("item")) == sc["id"]]
+    flagged = [x["id"] for x in flags if not x.get("report")]  # a review's facts hold nothing back: its report keeps them
     held += [f"flag(s) {', '.join(flagged)}"] if flagged else []
     if PANEL_MARK in os.environ and sc.get("continuity"):  # a turn may not rewrite it by removing the scene (E14)
         held.append("continuity")
@@ -2714,6 +2743,8 @@ def _remove_scene(L: Ledger, sc: dict):
         raise refusal(f"Scene {sc['id']} holds {', '.join(held + users)}; only an empty scene is removed (retire its "
                       f"versions instead).", f"fp art {L.cli} {sc['id']} KIND retire vN")
     L.data["scenes"] = [x for x in L.data["scenes"] if x is not sc]
+    if flags:
+        L.data["flags"] = [x for x in L.data["flags"] if x not in flags]
     L.save(f"scene {sc['id']} removed")
     print(f"scene {sc['id']} removed")
     return 0
@@ -4664,6 +4695,8 @@ def cmd_take(a):
         take.pop("symptoms", None)
     if a.note:
         add_note(take, a.note, a.t, "director")
+    if verdict == "rejected":  # approved, its flags stay open: nothing they name was addressed
+        review_flags.close(L.data, f"take:{job['id']}/{take['n']}", "the take was rejected", [take.get("path") or ""])
     tail = f"; superseded take {', '.join(str(x['n']) for x in sup)}" if sup else ""
     tail += f"; symptoms {', '.join(symptoms)}" if symptoms else ""
     L.save(f"take {job['id']}/{take['n']} {verdict}" + (f": {a.note}" if a.note else "") + tail)
@@ -5175,6 +5208,8 @@ def item_in_film(data, item: str, text: str, film: dict) -> bool:
         return len(data.get("films") or []) == 1 or f"(film {film['id']})" in text
     if item == PROJECT:
         return len(data.get("films") or []) == 1 or f"film {film['id']}'s" in text
+    if item == FILM_SCOPE + film["id"]:
+        return True
     m = re.fullmatch(r"(?:scene|timeline|shot|job):(.+)|(?:rung|take|audio|line):([^/]+)/.+", item)
     return bool(m) and (m.group(1) or m.group(2)) in ids
 
@@ -5192,7 +5227,8 @@ def cmd_affected(a):
 
 
 ITEM_RE = re.compile(r"(project|story|script|song)|(scene|timeline):(.+)|rung:([^/]+)/(.+)|(shot|job):(.+)|"
-                     r"take:([^/]+)/(\d+)|audio:([^/]+)/(.+)|(cast|location|ref|library):(.+)|line:([^/]+)/(.+)")
+                     r"take:([^/]+)/(\d+)|audio:([^/]+)/(.+)|(cast|location|ref|library):(.+)|line:([^/]+)/(.+)|"
+                     r"film:([^/]+)")
 
 
 def item_scene(key) -> str | None:
@@ -5207,10 +5243,10 @@ def check_item(L: Ledger, key: str) -> str:
     m = ITEM_RE.fullmatch((key or "").strip())
     if not m:
         raise refusal(f"'{key}' does not name a part of the project (the project, story, script, song, a scene, "
-                      f"step, shot, job, take, timeline, sound, cast member, location, reference, library entry or "
-                      f"line).", "project, story, script, scene:<sid>, rung:<sid>/<kind>, shot:<id>, job:<jid>, "
+                      f"step, shot, job, take, timeline, sound, cast member, location, reference, library entry, "
+                      f"line or film).", "project, story, script, scene:<sid>, rung:<sid>/<kind>, shot:<id>, job:<jid>, "
                       "take:<jid>/<n>, timeline:<sid>, audio:<sid>/<aNN>, cast:<name>, location:<name>, ref:<path>, "
-                      "library:<rNNN>, line:<sid>/<lNN>, song")
+                      "library:<rNNN>, line:<sid>/<lNN>, song, film:<fid>")
     key = m.group(0)
     if m.group(2):
         find_scene(data, m.group(3))
@@ -5242,6 +5278,8 @@ def check_item(L: Ledger, key: str) -> str:
             raise UserError(f"no {cat} {name}")
     elif m.group(14):
         find_line(find_scene(data, m.group(14)), m.group(15))
+    elif m.group(16):
+        find_film(data, m.group(16))
     return key
 
 
@@ -5262,7 +5300,10 @@ def cmd_flag(a):
         elif not hits:
             print("no flags")
         for x in hits if not a.json else ():
-            print(f"{x['id']} [{x['state']}] {x['item']} by {x['by']}: {x['text']}"
+            at = " ".join(y for y in (review_flags.stamp(x), x.get("kind")) if y)
+            without = review_flags.without_words(x.get("without"))
+            print(f"{x['id']} [{x['state']}] {x['item']} by {x['by']}: " + (f"{at}: " if at else "") + x["text"]
+                  + (f" ({without})" if without else "")
                   + (f" (cause: {x['cause']})" if x.get("cause") else "") + (f" | note {x['note']}" if x.get("note") else ""))
         return 0
     if a.op == "add":
@@ -5314,7 +5355,7 @@ def cmd_report(a):
         return 0
     if not a.item or not a.file or not a.of or not a.by:
         raise UserError("fp report <p> add --item KEY --by gemini|claude --file <report.md> --of <reviewed file> "
-                        "[--model M]")
+                        "[--model M] [--flags <flags.json>]")
     item = check_item(L, a.item)
     rep, of = need_file(L, a.file), locate(L, a.of, "any")
     if of is None:
@@ -5322,12 +5363,72 @@ def cmd_report(a):
     rid, n = next_id(reports, "R", L.data, "reports_seq")
     entry = {"id": rid, "item": item, "by": a.by, "model": free_text(a.model or "", "--model", 120) or None,
              "path": store_path(L, rep), "sha1": facts(rep)[0], "of": store_path(L, of), "of_sha1": facts(of)[0],
-             "date": now()}
+             "date": now(), **({"brief": a.brief} if a.brief else {})}
+    tail = file_facts(L, entry, a.flags) if a.flags else ""
     reports.append(entry)
     L.data["reports_seq"] = n
-    L.save(f"report {rid} on {item} by {a.by}: {entry['path']} of {entry['of']}")
-    print(f"report {rid} registered on {item}: {entry['path']}")
+    L.save(f"report {rid} on {item} by {a.by}: {entry['path']} of {entry['of']}{tail}")
+    print(f"report {rid} registered on {item}: {entry['path']}{tail}")
     return 0
+
+
+def ruled(L: Ledger, item: str, of: str) -> str | None:
+    """Why the facts of a review of this file ask for nothing any more: the verdict its take has, or that another version of
+    the text or picture is in use. None: they are open."""
+    m = ITEM_RE.fullmatch(item)
+    if m.group(8):
+        job = next(o for c, o, _ in id_owners(L.data, m.group(8)) if c == "job")
+        verdict = find_take(job, m.group(9)).get("verdict")
+        return None if verdict == "pending" else f"it was already {verdict}"
+    slots = []
+    if m.group(4):
+        sc = find_scene(L.data, m.group(4))
+        slots = [sc.get("plan") if m.group(5) == "plan" else (sc.get("artifacts") or {}).get(m.group(5))]
+    elif m.group(6) == "shot":
+        shot = next(o for c, o, _ in id_owners(L.data, m.group(7)) if c == "shot")
+        slots = (shot.get("artifacts") or {}).values()
+    of_it = [v["v"] == sl.get("current") for sl in slots for v in (sl or {}).get("versions") or []
+             if v.get("path") and (v["path"] == of or of.startswith(f"{v['path']}/"))]
+    return "another version is in use" if of_it and not any(of_it) else None
+
+
+def file_facts(L: Ledger, entry: dict, given: str) -> str:
+    """The facts a review lists (review_run.py's flags file), each filed as an open flag on its shot, in the report's own
+    save; as a closed one when the take has its verdict or the version is not in use any more, so they stay with the report
+    and ask for nothing. A new reading takes the place of the open flags of earlier reviews of the same file. Returns the tail of the
+    line that says so."""
+    f = need_file(L, given)
+    try:
+        facts_ = review_flags.check(json.loads(f.read_text(encoding="utf-8-sig")))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        why = "it is not JSON" if isinstance(exc, (OSError, UnicodeDecodeError, json.JSONDecodeError)) else exc
+        raise refusal(f"{f.name} is not a list of a review's facts: {why}.")
+    entry.update(answer=facts_["answer"], left=facts_["left"])
+    if facts_["unread"]:
+        entry["unread"] = facts_["unread"]
+    if facts_["answer"] == "text":
+        return "; kept as text"
+    # it takes the place of the earlier ones of this file, of a version not in use any more, and of any earlier whole cut
+    of = [r["of"] for r in L.data["reports"] if r["item"] == entry["item"] and (
+        r["of"] == entry["of"] or entry["item"].startswith(FILM_SCOPE) or not entry["item"].startswith("take:") and ruled(L, r["item"], r["of"]))]
+    closed = review_flags.close(L.data, entry["item"], f"replaced by a newer review ({entry['id']})", of)
+    note = ruled(L, entry["item"], entry["of"]) or ""
+    state = "addressed" if note else "open"
+    flags = L.data.setdefault("flags", [])
+    for x in facts_["flags"]:
+        try:
+            item = check_item(L, x["item"])
+        except UserError:  # a shot that went while the review ran: the fact stays on what was reviewed
+            item = entry["item"]
+        fid, L.data["flags_seq"] = next_id(flags, "F", L.data, "flags_seq")
+        flags.append({"id": fid, "item": item, "text": free_text(x["text"], "the flag's text", ABOUT_MAX), "cause": "",
+                      "by": entry["by"], "state": state, "date": entry["date"], "note": note, "report": entry["id"],
+                      "kind": x["kind"], "t": x.get("t"), "t_end": x.get("t_end"),
+                      **({"without": x["without"]} if x.get("without") else {})})
+    n = len(facts_["flags"])
+    return (f"; {n} fact{'' if n == 1 else 's'} "
+            + (f"kept with the report, no open flags: {note}" if note else "filed as flags") if n else "; it lists nothing to flag") \
+        + (f"; {len(closed)} earlier flag{'' if len(closed) == 1 else 's'} closed" if closed else "")
 
 
 def ref_kind(f: Path) -> str:
@@ -5877,7 +5978,8 @@ def _fork_film(L: Ledger, a, film: dict) -> int:
     if not title:
         raise refusal("The variant needs a title.", f"fp film {L.cli} fork {film['id']} --title T")
     fid, seq = next_id(films, "f", data, "films_seq", 2)
-    new = copy.deepcopy({k: v for k, v in film.items() if k not in ("budget_usd", "finish", "created", "forked_from")})
+    new = copy.deepcopy({k: v for k, v in film.items() if k not in ("budget_usd", "finish", "created", "forked_from",
+                                                                            arrivals.FIELD)})  # a standing upload is given per film
     new.update(id=fid, title=title, order=max((f.get("order", 0) for f in films), default=0) + 1, finish=None,
                created=now(), forked_from={"film": film["id"], "title": film.get("title")})
     order = max((sc.get("order", 0) for sc in data["scenes"]), default=0)
@@ -6004,6 +6106,9 @@ def cmd_film(a):
             raise refusal("The budget is a dollar amount from 0.01 to 100000.")
         return num(round(x, 2))
 
+    if a.review_arrivals is not None and (a.op != "set" or actor() == "claude"):
+        raise refusal("Review on arrival uploads what is added to a film to Google without asking again: only the director "
+                      "turns it on or off, in the film's settings. A new film starts with it off.")
     if a.op == "add":
         if a.fid:
             raise UserError(f"unexpected argument '{a.fid}': add numbers the film itself")
@@ -6045,6 +6150,14 @@ def cmd_film(a):
             raise refusal(f"Film {film['id']} still has {' and '.join(words.get(k, k) for k in kept)} with versions; "
                           f"removing the film would drop them. Retire them first.",
                           " | ".join(f"fp art {L.cli} film:{film['id']} {k} retire vN" for k in kept))
+        flags = [x for x in data.get("flags") or [] if x.get("item") == FILM_SCOPE + film["id"]
+                 and x.get("state") not in ("addressed", "ignored")]
+        flagged = [x["id"] for x in flags if not x.get("report") or x["state"] == "task"]
+        if flagged:
+            raise refusal(f"Film {film['id']} still has open flag(s) {', '.join(flagged)}. Close them first.",
+                          f"fp flag {L.cli} set {flagged[0]} --state addressed|ignored")
+        for x in flags:  # what a review lists waits on nobody
+            x.update(state="addressed", note="the film was removed")
         data["films"] = [f for f in films if f is not film]
         L.save(f"film {film['id']} removed: {film.get('title')}")
         print(f"film {film['id']} removed")
@@ -6071,10 +6184,27 @@ def cmd_film(a):
     if a.order is not None:
         film["order"] = a.order
         changed.append(f"order {a.order}")
+    was_go = film[arrivals.FIELD].get("go") if isinstance(film.get(arrivals.FIELD), dict) else None
+    if a.review_arrivals == "off":
+        film.pop(arrivals.FIELD, None)
+        changed.append("review on arrival off")
+    elif a.review_arrivals == "on":
+        if reviews_arrivals(L, film) is None:  # on already: what waits since then still counts
+            film[arrivals.FIELD] = {"on_since": now(), "go": arrivals.give(L.dir)}
+            for book, key in (("cast", "sheet"), ("locations", "plate")):  # they go with a take: as they are now
+                for e in (data["bible"].get(book) or {}).values():
+                    if e.get(key) and f"{key}_sha1" not in e:
+                        mark_picture(L, e, key)
+        else:
+            was_go = None
+        changed.append("review on arrival on: what the director adds from now on is uploaded to Google for Gemini's facts")
     if not changed:
         raise refusal(f"Nothing to change: give film {film['id']} at least one new value.",
-                      "fields: --title, --about, --length, --budget, --order, --background, --background-file")
+                      "fields: --title, --about, --length, --budget, --order, --background, --background-file, "
+                      "--review-arrivals")
     L.save(f"film {film['id']} set: {', '.join(changed)}")
+    if a.review_arrivals is not None:
+        arrivals.take_back(L.dir, was_go)
     print(f"film {film['id']} set: {', '.join(changed)}")
     return 0
 
@@ -6211,6 +6341,8 @@ def item_path(data, key) -> list[str] | None:
         cat, ident = m.group(6) or "job", m.group(7) or m.group(8)
         sid = next((sc["id"] for c, _, sc in id_owners(data, ident) if c == cat), None)
         return sid and ["scenes", sid, f"{cat}s", ident, *(["takes", m.group(9)] if m.group(8) else [])]
+    if m.group(16):
+        return ["films", m.group(16)]
     sid = item_scene(key)
     if m.group(2):
         return ["scenes", sid, *(["audio"] if m.group(2) == "timeline" else [])]
@@ -6685,8 +6817,12 @@ OPENED, requests_elsewhere = requests_store.ELSEWHERE, requests_store.elsewhere
 
 def settle_opened(L: Ledger, name: str, came_from: str) -> None:
     """What an opened world may not take over from the one that was archived. Its conversations keep their text, and the
-    next turn starts a new Claude session (the old ones are not in the archive). A paid request that was sent and never
+    next turn starts a new Claude session (the old ones are not in the archive). No film uploads what is added to it. A paid request that was sent and never
     fetched stays the world's that sent it, unless this is that world again, under its own name."""
+    on = [f for f in L.data["films"] if f.pop(arrivals.FIELD, None) is not None]
+    if on:
+        with ledger_lock(L.dir):
+            L.save(f"opened from an archive: review on arrival off for {', '.join(f['id'] for f in on)}")
     for f in sorted((L.dir / "discussions").glob("*.jsonl")):
         text = f.read_bytes()
         with open(f, "ab") as fh:
@@ -7065,6 +7201,8 @@ def build_parser() -> Parser:
     s.add_argument("--length", help="the film's target length in seconds; \"\" clears")
     s.add_argument("--budget", help="the film's budget in dollars (the director's; it warns, a job's cap refuses); \"\" clears")
     s.add_argument("--order", type=int)
+    s.add_argument("--review-arrivals", choices=["on", "off"], help="set: each take and picture the director adds from now "
+                   "on is uploaded to Google for Gemini's facts (the director's alone)")
     s.add_argument("--background", help="the film's backstory and context; \"\" clears")
     s.add_argument("--background-file", help="a text file holding the background")
     s.add_argument("--json", action="store_true")
@@ -7174,6 +7312,8 @@ def build_parser() -> Parser:
     s.add_argument("--file", help="add: the report file")
     s.add_argument("--of", help="add: the reviewed file")
     s.add_argument("--model")
+    s.add_argument("--brief", choices=("arc", "describe"), help="add: what Gemini was asked for, when it was not facts")
+    s.add_argument("--flags", help="add: the facts the review lists (review_run.py's flags file), filed as flags")
     s.add_argument("--json", action="store_true")
 
     s = sub("plan", cmd_plan, "sid")
@@ -7385,6 +7525,8 @@ def panel_refusal(a) -> str | None:
         return "choosing who answers a step"
     if a.cmd == "project" and a.bin_days is not None:
         return "setting how long removed things are kept"
+    if a.cmd == "film" and a.review_arrivals is not None:
+        return "turning a film's review on arrival on or off"
     if a.cmd == "continuity" and any(getattr(a, f"{f}_why") is not None for f in (*continuity.KEYS, *continuity.FIELDS)):
         return "ruling that a change between scenes is meant"
     if a.cmd == "film" and a.op == "fork":  # the parent's verdicts go along
@@ -7397,6 +7539,8 @@ def panel_refusal(a) -> str | None:
         return f"marking learning {a.target} {a.state}"
     if a.cmd == "flag" and a.op == "set" and a.state in ("addressed", "ignored"):
         return f"marking flag {a.target} {a.state}"
+    if a.cmd == "report" and a.op == "add" and a.flags:  # it closes the flags of the item's earlier reviews
+        return "filing a review's facts as flags"
     if a.cmd in ("cast", "location", "ref", "lock") and getattr(a, "op", None) == "state":
         name = a.name if a.cmd in ("cast", "location") else a.target
         if a.value == "locked":

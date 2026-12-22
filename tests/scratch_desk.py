@@ -166,6 +166,7 @@ def main() -> int:
     agy = tfd.touch(tools / "agy_stub.py", SLOW + FAKE_GEMINI)
     os.environ["FILM_FFPROBE"] = str(tfd.touch(tools / "ffprobe_stub.py", FFPROBE))
     os.environ["FILM_FFMPEG"] = str(tfd.touch(tools / "ffmpeg_stub.py", FFMPEG))
+    os.environ["USERPROFILE"] = os.environ["HOME"] = str(root / "home")  # the real tool's settings are not read here
     os.environ["STUB_MARKER"] = str(root / "stub_marker.txt")
     os.environ["BARSHEET_STATE"] = str(root / "state")
     os.environ["STUB_FFMPEG_MARKER"] = str(root / "ffmpeg_marker.txt")
@@ -190,6 +191,8 @@ def main() -> int:
     app = server.App(projects, a.port, claude_cmd=[sys.executable, str(fake_claude)], media_root=root,
                      runner_cmd=[sys.executable, str(tfd.FAKE_RUNNER)], platform_dir=plat, run_options=run_options)
     assert app.paid.runner == "test", app.paid.runner
+    assert app.paid.reviewer_kind() == "test", app.paid.reviewer_kind()
+    app.paid.arrivals.watch()
     httpd = server.make_server(app)
     print(f"scratch desk on http://127.0.0.1:{app.port}/ (pid {os.getpid()}), files in {root}", flush=True)
     print(f"projects: {alpha.name}, {h3demo.name}; runner {app.paid.runner}", flush=True)

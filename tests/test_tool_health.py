@@ -20,6 +20,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tests"))
 from test_film_desk import FAKE_CLAUDE, FAKE_RUNNER, Desk, server, touch  # noqa: E402
+from test_find import NODE, page_code  # noqa: E402
 from test_h3_run import Comfy  # noqa: E402
 
 health = server.tool_health
@@ -333,3 +334,61 @@ def test_the_health_read_refuses_another_site(make):
     d = make()
     assert d.get("/api/health/tools", headers={"Host": "evil.example"})[0] == 403
     assert d.get("/api/health/tools", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
+
+
+def test_the_plan_meter_names_the_last_refusal_and_what_went_through_since(tmp_path):
+    assert health.plan_meter(tmp_path) == {"refusals": [], "through": 0}  # no world, no review yet
+    runs, item = tmp_path / "alpha/takes/runs", "item: take:j/3: take 3 of job j (scene s01)\n"
+    quota = item + "failed: the plan's quota is used up for now; try again later; log x.log\n"
+    touch(runs / "review_20261220T090000_aaaa.log", quota)
+    touch(tmp_path / "beta/takes/runs/review_20261221T090000_bbbb.log", quota.replace("j/3: take 3", "k/1: take 1"))
+    touch(runs / "review_20261221T100000_cccc.log", item + "report: reviews/a.md\nreport R001 registered on take:j/3\n")
+    touch(runs / "review_20261221T110000_dddd.log", item + "failed: the agy tool gave no report (exit 1)\n")
+    touch(runs / "review_20261221T120000_eeee.log", item + "handed to Gemini's tool: 1 file, 0.1 MB\n")  # one that goes
+    touch(runs / "review_notes.log", quota)
+    touch(tmp_path / "alpha_2/takes/runs/review_20261221T100000_cccc.log", (runs / "review_20261221T100000_cccc.log").read_bytes())
+    last = {"kind": "quota", "at": "2026-12-21T09:00:00Z", "world": "beta", "item": "take 1 of job j (scene s01)", "words": "", "since": 1}
+    assert health.plan_meter(tmp_path) == {"through": 1, "refusals": [last]}
+    turned = item + 'failed: Gemini turned the review away for now ("too many requests"); try again in a few minutes; log x.log\n'
+    touch(runs / "review_20261221T130000_ffff.log", turned)
+    got = health.plan_meter(tmp_path)["refusals"]  # a limit of the moment is told as one, beside the used-up plan
+    assert [(r["kind"], r["words"], r["since"]) for r in got] == [("turned", "too many requests", 0), ("quota", "", 1)]
+    touch(runs / "review_20261221T140000_abcd.log", item + "report: reviews/b.md\nreport R002 registered on take:j/3\n")
+    assert [r["kind"] for r in health.plan_meter(tmp_path)["refusals"]] == ["quota"]  # one went through since: over
+    touch(runs / "review_20261221T150000_abce.log", item + "failed: the agy tool has no sign-in on this PC; the owner runs agy login once\n")
+    assert [r["kind"] for r in health.plan_meter(tmp_path)["refusals"]] == ["signin", "quota"]
+
+
+def test_the_reviewers_row_says_when_paid_credits_hold_it(make, tmp_path, monkeypatch):
+    answers(monkeypatch)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    f = touch(tmp_path / "home/.gemini/config/config.json", '{"userSettings": {"useAiCredits": true}}')
+    stub = touch(tmp_path / "stub.py", "")
+    d = make(run_options={"reviewer_tool": str(stub)})
+    [why] = whys(table(d)["gemini"])["a review with Gemini"]
+    assert "config/config.json" in why and str(tmp_path) not in why
+    touch(f, '{"userSettings": {"useAiCredits": false}}')
+    assert whys(table(d)["gemini"]) == {} and table(d)["gemini"]["plan"] == {"refusals": [], "through": 0}
+
+
+def test_the_reviewers_row_names_a_program_the_desk_was_not_checked_with(make, tmp_path, monkeypatch):
+    answers(monkeypatch)
+    exe = touch(tmp_path / "agy.exe", b"another version")  # read, never started: it is no program
+    d = make(run_options={"reviewer_tool": str(exe)})
+    row = table(d)["gemini"]
+    assert "a version this desk was not checked with" in row["build"] and whys(row) == {}  # said; nothing is refused
+    monkeypatch.setitem(health.gemini_tool.CHECKED, health.gemini_tool.build(exe)[0], "9.9")
+    assert table(d)["gemini"]["build"] is None
+
+
+@NODE
+def test_the_page_says_what_is_known_of_the_plan(tmp_path):
+    code = "const { planWords } = await import('./js/views/health.js'); out(DATA.map(planWords));"
+    r = {"kind": "quota", "at": "2026-12-21T09:00:00Z", "world": "beta", "item": "take 1 of job k", "words": "", "since": 1}
+    none, one, moment, no = page_code(tmp_path, code, [{"refusals": [], "through": 2}, {"refusals": [r], "through": 5},
+                                      {"refusals": [{**r, "kind": "turned", "words": "too many requests", "since": 0}], "through": 5}, None])
+    assert "What is left of the plan is not looked up here." in none and "It has not said so far that the plan is used up; 2 reviews have gone through." in none and no == ""
+    assert "it said the plan was used up (take 1 of job k, in beta). Since then 1 review has gone through." in one
+    assert 'turned a review away for the moment, which says nothing of the plan (take 1 of job k, in beta): "too many requests". Since then no review' in moment
+    assert moment.endswith("It has not said so far that the plan is used up.")

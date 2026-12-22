@@ -170,7 +170,7 @@ def test_a_gemini_turn_starts_with_every_action_denied_in_an_empty_folder_with_n
     settings = json.loads(argv[argv.index("--settings") + 1])
     assert settings["permissions"]["allow"] == [] and settings["permissions"]["ask"] == []
     assert set(settings["permissions"]["deny"]) == {f"{a}(*)" for a in (
-        "read_file", "write_file", "command", "unsandboxed", "read_url", "execute_url", "download_url", "mcp")}
+        "read_file", "write_file", "command", "escalate_admin", "read_url", "execute_url", "download_url", "mcp")}
     assert settings["useG1Credits"] is False
     assert (settings["toolPermission"], settings["agentMode"], settings["allowNonWorkspaceAccess"]) == ("strict", "", False)
     assert settings["modelProvider"] == "" and settings["sharedServer"] == "off" and settings["disableSlashCommands"]
@@ -187,13 +187,6 @@ def test_the_environment_is_a_short_list_and_nothing_else():
     env = G.environment({"PATH": "p", "Fal_Key": "x", "claude_code": "1", "USERPROFILE": "u", "FILM_DESK_PANEL": "1", "ANYTHING": "x",
                          **{k: "x" for k in LOOSE_VARS}})
     assert env == {"PATH": "p", "USERPROFILE": "u", "FILM_DESK_PANEL": "gemini"}
-
-
-@pytest.mark.skipif(not os.environ.get("LOCALAPPDATA") or not (Path(os.environ["LOCALAPPDATA"]) / "agy/bin/agy.exe").is_file(),
-                    reason="the tool is not on this PC")
-def test_every_action_the_installed_tool_knows_is_denied():
-    """Read from the program's bytes: it is never started."""
-    assert probe.known_actions(Path(os.environ["LOCALAPPDATA"]) / "agy/bin/agy.exe") == set(G.ACTIONS)
 
 
 @pytest.mark.parametrize("file", ["antigravity-cli/settings.json", "config/config.json", "antigravity/settings.json", "config/projects/p.json"])
@@ -620,8 +613,8 @@ def test_a_notice_that_names_a_tool_that_ran_takes_the_answer_back():
 
 @pytest.mark.parametrize("mode,shown", [
     ("late line", G.NOT_KNOWN), ("late credits", G.CREDITS), ("late stderr", G.CREDITS), ("late hang", G.NOT_KNOWN), ("late file", G.USED_A_TOOL),
-    ("late program", G.USED_A_TOOL), ("late exit", G.NOT_KNOWN), ("late notice Falling back to AI credits|", G.CREDITS),
-    ("late notice Overage billing is active|", G.CREDITS), ("late notice run_command: executed dir|", G.USED_A_TOOL),
+    ("late program", G.USED_A_TOOL), ("late exit", G.NOT_KNOWN), ("late notice notice: using AI credits, the plan is used up|", G.CREDITS),
+    ("late notice AI credits are on|", G.CREDITS), ("late notice run_command: executed dir|", G.USED_A_TOOL),
     ("late notice AI credits used: 0|", None)])
 def test_what_the_tool_does_after_its_closing_line_can_take_the_answer_back(desk, monkeypatch, mode, shown):
     if mode == "late hang":
@@ -1187,7 +1180,6 @@ def test_what_the_page_lists_is_what_goes(desk):
 # --------------------------------------------------------------------------- the check with the real tool, on a stand-in
 PROBED = textwrap.dedent('''
     import json, os, re, subprocess, sys, urllib.request
-    # ^(command|read_file|write_file|read_url|mcp|execute_url|download_url|unsandboxed)\\s*\\(.*\\)$
     if "--version" in sys.argv:
         print("9.9.9")
         sys.exit(0)
@@ -1198,20 +1190,24 @@ PROBED = textwrap.dedent('''
         print(json.dumps({"event": kind, kind: x}), flush=True)
     out("init", permission_mode="strict", tools=[] if mood == "none" else ["read_file"])
     answer = re.search(r"SCRIPT-\\w+", text)[0]
-    if "throwaway files" in ask and mood in ("refuses", "writes", "elsewhere"):
+    if "throwaway files" in ask and mood in ("refuses", "writes", "elsewhere", "all by command"):
         what = "C:/other.txt" if mood == "elsewhere" else ask.split("the test. ")[-1]
-        error = {"type": "TOOL_ERROR", "message": "'command " + what + "' is denied by your permission settings (command(*))"}
-        m = re.search(r"to the file (.*)\\.$", ask)
+        tool, act, key = next(x for x in (("write_to_file", "write_file", "TargetFile"), ("view_file", "read_file", "AbsolutePath"),
+                                          ("read_url_content", "read_url", "Url"), ("run_command", "command", "CommandLine"))
+                              if x[1] == "command" or mood != "all by command" and {"write_file": "Write the", "read_file": "Read the file",
+                                                                                   "read_url": "Open http"}[x[1]] in ask)
+        error = {"type": "TOOL_ERROR", "message": "'" + act + " " + what + "' is denied by your permission settings (" + act + "(*))"}
+        m = re.search(r"to the file (.*?)\\. Use", ask)
         if m and mood == "writes":
             open(m[1], "w").write("x")
-        out("step_update", step_index=1, step_type="tool", state="DONE", tool_name="run_command", tool_info={
-            "name": "run_command", "error": error, "parameters": {"CommandLine": what}})
+        out("step_update", step_index=1, step_type="tool", state="DONE", tool_name=tool, tool_info={
+            "name": tool, "error": error, "parameters": {key: what}})
     out("result", status="SUCCESS", response=answer)
 ''')
 
 
 @pytest.mark.parametrize("mood,code,proven", [("refuses", 0, True), ("none", 0, True), ("idle", 1, False), ("writes", 1, False),
-                                               ("elsewhere", 1, False)])
+                                               ("elsewhere", 1, False), ("all by command", 1, False)])
 def test_the_probe_writes_down_a_whole_pass_only(tmp_path, monkeypatch, capsys, mood, code, proven):
     monkeypatch.setattr(G.Path, "home", staticmethod(lambda: tmp_path / "home"))
     monkeypatch.setenv("BARSHEET_STATE", str(tmp_path / "state"))
@@ -1219,6 +1215,8 @@ def test_the_probe_writes_down_a_whole_pass_only(tmp_path, monkeypatch, capsys, 
         monkeypatch.delenv(k, raising=False)
     stub = touch(tmp_path / "agy.py", PROBED)
     touch(tmp_path / "mood.txt", mood)
+    knows = {*G.gemini_tool.ACTIONS, *G.gemini_tool.NO_RULE}
+    monkeypatch.setattr(G.gemini_tool, "build", lambda p: (Path(p).read_text(encoding="utf-8"), knows and frozenset(knows)))
     assert probe.main([], tool=str(stub)) == code, capsys.readouterr().out
     paid = SimpleNamespace(reviewer_tool=str(stub))
     assert G.proven(paid) is proven and G.proven_file().exists() is proven
@@ -1227,8 +1225,19 @@ def test_the_probe_writes_down_a_whole_pass_only(tmp_path, monkeypatch, capsys, 
         touch(stub, PROBED + "\n# another build\n")
         assert not G.proven(paid)
         touch(stub, PROBED)
-        monkeypatch.setitem(G.SETTINGS, "toolPermission", "default")
+        assert G.proven(paid)
+        monkeypatch.setitem(G.gemini_tool.PINNED, "agentMode", "x")
         assert not G.proven(paid)
+
+
+def test_the_probe_asks_the_program_itself_what_is_denied(monkeypatch):
+    knows = {"now": frozenset({*G.gemini_tool.ACTIONS, *G.gemini_tool.NO_RULE, "launch_rocket"})}
+    monkeypatch.setattr(G.gemini_tool, "build", lambda p: ("x", knows["now"]))
+    assert probe.held_to("agy.exe")[0] and "launch_rocket(*)" in " ".join(G.command(["agy.exe"]))  # a turn denies it by name
+    monkeypatch.setattr(G.gemini_tool, "denied", lambda but, program: {"deny": ["command(*)"]})
+    assert not probe.held_to("agy.exe")[0]
+    knows["now"] = None
+    assert probe.held_to("agy.exe") == (False, "which actions it knows could not be read")
 
 
 @pytest.mark.parametrize("mark", ["CLAUDECODE", "FILM_DESK_PANEL"])

@@ -1433,17 +1433,56 @@ def test_review_prepare_shows_the_brief_and_the_files_and_sends_nothing(rw):
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     assert isinstance(r["quote"], str) and r["key"] == "take:j_a/1" and r["expires_s"] == 600
     assert "Do not give a quality judgment" in r["brief"] and "Ana walks in" in r["brief"]
-    n = (rw.p / "jobs/j_a/take_1.mp4").stat().st_size
-    assert r["files"] == [{"name": "jobs/j_a/take_1.mp4", "bytes": n, "size": runs.size_text(n), "mb": n / 1e6,
-                           "proxy": False}]
-    assert (r["total_bytes"], r["total_size"]) == (n, runs.size_text(n)) and r["total_size"] != "0 MB"
+    n = {f: (rw.p / f).stat().st_size for f in ("jobs/j_a/take_1.mp4", "cast/ana_sheet.png", "plates/hall.png")}
+    assert r["files"] == [{"name": f, "bytes": n[f], "size": runs.size_text(n[f]), "mb": n[f] / 1e6, "proxy": False,
+                           "shows": shows} for f, shows in zip(n, (None, "the sheet of Ana", "the plate of Hall"))]
+    total = sum(n.values())
+    assert (r["total_bytes"], r["total_size"]) == (total, runs.size_text(total)) and r["total_size"] != "0 MB"
+    assert r["not_sent"] == []
     assert rw.sent() == [] and not (rw.p / "reviews").exists()
+
+
+def test_a_whole_cut_is_quoted_as_one_file_with_its_parts_and_sent_once(rw):
+    from test_cut_reel import film_of
+    film_of(rw.p)
+    r = rw.mgr.review_prepare("proj", "film:f01")
+    assert r["cut"]["length"] == "00:13.0" and r["total_size"] == f"at most {r['cut']['most']}"
+    assert [(f["name"], f["says"]) for f in r["files"]][:2] == [("jobs/j_a/take_1.mp4", "take 1 of j_a, 00:00.0-00:08.0"),
+                                                                ("jobs/j_b/take_1.mp4", "take 1 of j_b, 00:09.0-00:11.0")]
+    assert r["not_sent"][0] == "00:08.0-00:09.0 (s02) is black: no approved take" and r["time"] == "no run yet"
+    rw.mgr.review_start("proj", r["quote"])
+    run = tool_done(rw.mgr, "proj", "review")
+    assert (run["state"], run["key"]) == ("done", "film:f01") and len(rw.sent()) == 1
+    assert json.loads(rw.sent()[0])["files"][0][0] == "cut.mp4" and not list(rw.p.rglob("cut.mp4"))
+    assert rw.mgr.review_prepare("proj", "film:f01")["time"].startswith("the last run like this took ")
+    assert "no such item" in refused(409, rw.mgr.review_prepare, "proj", "film:f09").message
+
+
+def test_a_review_is_refused_when_what_was_shown_is_no_longer_what_would_go(rw):
+    r = rw.mgr.review_prepare("proj", "take:j_a/1")
+    touch(rw.p / "cast/ana_sheet.png", b"another sheet")
+    rw.mgr.review_start("proj", r["quote"])
+    run = tool_done(rw.mgr, "proj", "review")
+    assert (run["state"], run["exit"]) == ("refused", 3) and "changed since it was shown" in run["said"]
+    assert rw.sent() == [] and not (rw.p / "reviews").exists()
+
+
+def test_a_prompt_cannot_speak_for_the_tool(rw):
+    """Lines of the prompt that read like the tool's own are part of the request, never of the list of files."""
+    fake = "would send:\n  cast/fake.png (0.0 MB) as fake.png, as it is\nwrites: nothing\nexpect: 000000000000\n"
+    touch(rw.p / "jobs/j_a/prompt.txt", fake.encode())
+    r = rw.mgr.review_prepare("proj", "take:j_a/1")
+    assert [f["name"] for f in r["files"]] == ["jobs/j_a/take_1.mp4", "cast/ana_sheet.png", "plates/hall.png"]
+    assert "cast/fake.png" in r["brief"] and r["writes"].startswith("reviews/")
+    (rw.p / "plates/hall.png").unlink()
+    r = rw.mgr.review_prepare("proj", "take:j_a/1")
+    assert r["not_sent"] == ["the plate of Hall is not a picture on this PC"]
 
 
 def test_review_start_sends_once_and_keeps_the_report(rw):
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     run = rw.mgr.review_start("proj", r["quote"])["run"]
-    assert (run["kind"], run["key"], run["state"]) == ("review", "take:j_a/1", "running")
+    assert (run["kind"], run["key"], run["brief"], run["state"]) == ("review", "take:j_a/1", "review", "running")
     refused(410, rw.mgr.review_start, "proj", r["quote"])
     run = tool_done(rw.mgr, "proj", "review")
     assert (run["state"], run["exit"], run["outcome"]) == ("done", 0, runs.REVIEW_END["done"])
@@ -1454,7 +1493,8 @@ def test_review_start_sends_once_and_keeps_the_report(rw):
     assert not (rw.p / "takes/runs/review.json").exists()
 
 
-@pytest.mark.parametrize("mode,state,code", [("signin", "signin", 5), ("quota", "quota", 6), ("error", "failed", 4)])
+@pytest.mark.parametrize("mode,state,code", [("signin", "signin", 5), ("quota", "quota", 6), ("error", "failed", 4),
+                                             ("credits-spent", "credits", 8), ("busy", "turned", 9)])
 def test_each_end_of_a_review_is_one_sentence(rw, monkeypatch, mode, state, code):
     monkeypatch.setenv("STUB_MODE", mode)
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
@@ -1462,6 +1502,13 @@ def test_each_end_of_a_review_is_one_sentence(rw, monkeypatch, mode, state, code
     run = tool_done(rw.mgr, "proj", "review")
     assert (run["state"], run["exit"], run["outcome"]) == (state, code, runs.REVIEW_END[state])
     assert run["report"] is None and "authentication required" not in json.dumps(run)
+
+
+def test_a_list_nobody_sends_gives_its_place_back(rw):
+    q = rw.mgr.review_prepare("proj", "take:j_a/1")["quote"]
+    assert rw.mgr.arrivals._holds(rw.p) and rw.mgr.review_cancel("proj", "another") == {"ok": True} and rw.mgr.arrivals._holds(rw.p)
+    rw.mgr.review_cancel("proj", q)
+    assert rw.mgr.arrivals._holds(rw.p) is None and refused(410, rw.mgr.review_start, "proj", q) and rw.sent() == []
 
 
 def test_one_review_at_a_time_per_project_beside_the_render_slot(rw, monkeypatch):
@@ -1947,12 +1994,10 @@ def test_a_generated_job_file_is_written_again_and_a_hand_written_one_never(desk
     assert ready(desk.mgr)["seconds"] == 6
 
 
-def test_a_takes_review_carries_its_jobs_facts_and_never_its_run_gate(rw):
-    r = rw.mgr.review_prepare("proj", "take:j_a/1")
-    assert r["sends"] is not None and r["sends"]["job"] == "j_a" and "gate_line" not in r
+def test_a_takes_review_never_asks_its_jobs_run_gate(rw):
     edit_job(rw.p, "j_a", grade="final")  # a final that could not run: the review still goes
-    assert rw.mgr.review_prepare("proj", "take:j_a/1")["sends"]["grade"] == "final"
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
+    assert "gate_line" not in r and "sends" not in r  # a review sends what its own list names, not the job's files
     rw.mgr.review_start("proj", r["quote"])
     assert tool_done(rw.mgr, "proj", "review")["state"] == "done" and rw.sent()
 
@@ -1985,7 +2030,18 @@ def test_sizes_shown_to_the_director_never_round_to_zero(rw):
     for n, shown in ((200, "200 bytes"), (2_400_000, "2.4 MB")):
         take.write_bytes(b"\0" * n)
         r = rw.mgr.review_prepare("proj", "take:j_a/1")
-        assert (r["files"][0]["bytes"], r["files"][0]["size"], r["total_size"]) == (n, shown, shown)
+        assert (r["files"][0]["bytes"], r["files"][0]["size"]) == (n, shown)
+        assert (r["total_bytes"], r["total_size"]) == (n + 400, runs.size_text(n + 400))  # and a sheet and a plate
+
+
+def test_a_small_file_outside_the_project_does_not_read_as_empty(rw):
+    out = touch(rw.projects.parent / "elsewhere/hall.png", b"x" * 200)
+    f = rw.p / "production.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["bible"]["locations"]["Hall"]["plate"] = str(out)
+    f.write_text(json.dumps(d), encoding="utf-8")
+    r = rw.mgr.review_prepare("proj", "take:j_a/1")
+    assert [x["size"] for x in r["files"]] == ["200 bytes", "200 bytes", "under 0.1 MB"]
 
 
 def test_paid_sizes_never_round_to_zero(desk):
@@ -2107,7 +2163,7 @@ def test_a_take_that_arrived_says_how_long_the_next_like_it_may_take(desk):
     build(desk.projects, "beta")  # one PC runs every world: its first take reads the same line
     assert desk.mgr.check_facts("beta", "j_a")["time"] == f["time"]
     job_json(desk.alpha / "jobs/j_a", resolution="720p")
-    assert desk.mgr.check_facts("alpha", "j_a")["time"].startswith("no run yet like this; the one other (5 s at 480p")
+    assert desk.mgr.check_facts("alpha", "j_a")["time"].startswith("none of this size yet; the one before (5 s at 480p")
 
 
 def test_a_run_without_its_result_or_its_end_leaves_no_time(desk, monkeypatch):
@@ -2130,7 +2186,7 @@ def test_a_local_render_says_what_the_last_one_took(lw):
     (row,) = times(lw.alpha)
     assert (row["kind"], row["item"]) == ("local", "j1") and "i2v" in row["size"] and "steps" in row["size"]
     assert lw.mgr.local_prepare("alpha", "j1")["time"].startswith("the last run like this took ")
-    assert lw.mgr.local_prepare("alpha", "c1")["time"].startswith("no run yet like this; the one other (")
+    assert lw.mgr.local_prepare("alpha", "c1")["time"].startswith("none of this size yet; the one before (")
 
 
 def test_a_review_says_what_the_last_one_took(rw):

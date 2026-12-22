@@ -60,9 +60,15 @@ v4 adds, at project level (v5 moves `story` and `script` into the film; `song` s
 "learnings": [{"id": "L001", "text": "...", "source": "...", "by": "claude|director", "state": "open|kept|dropped",
                "date": "...", "note": "", "platform": "P0001 or null"}],
 "flags": [{"id": "F001", "item": "take:j1/1", "text": "...", "cause": "...", "by": "claude|director|gemini|platform",
-           "state": "open|addressed|task|ignored", "date": "...", "note": ""}],
+           "state": "open|addressed|task|ignored", "date": "...", "note": "",
+           "report": "R001", "kind": "departure|cast|place|sound|defect", "t": 2.1, "t_end": 3.0}],  # these four only on a
+           # fact a review lists: t and t_end are seconds of the reviewed file, null for a picture's; "without": the
+           # sheets and plates it leans on that the reviewer did not confirm opening, only where there are any
 "reports": [{"id": "R001", "item": "take:j1/1", "by": "gemini|claude", "model": "... or null", "path": "reviews/...md",
-             "sha1": "...", "of": "<the reviewed file>", "of_sha1": "...", "date": "..."}]
+             "sha1": "...", "of": "<the reviewed file>", "of_sha1": "...", "date": "...",
+             "answer": "flags|none|text", "left": 0,  # only where facts were asked for as fields; left: lines that did not fit
+             "brief": "arc|describe",  # only on a story read or a description: those are not the facts a review gives
+             "unread": ["the sheet of Ana"]}]  # what the reviewer did not confirm opening, only where there is any
 ```
 per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may be `direct`; per job:
 ```json
@@ -101,7 +107,7 @@ per scene `"film": "f01"` (a scene is in exactly one film; one with `film` null 
 no film"; one naming a film the world does not hold, or a film without a title or its `story` and `script` slots,
 makes the ledger corrupt, exit 2); per cast member, place and library entry the optional `state` (absent reads as `draft`) and
 `state_log: [{"state", "by": "claude|director", "date", "evidence", "note"}]`; a library entry may be `"wanted": true`
-with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
+with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; `sheet_sha1` and `plate_sha1` beside them are the contents when the picture was set, which a review on arrival holds the file to; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
 (`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means the format's. `finish` is the director's word on the film's cut (`gates` keeps the
 world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `fp init` writes one
 film `f01` titled as the project, target null.
@@ -114,6 +120,8 @@ A scene may hold `continuity`: `{"time": "dusk", "time_why": "", "new_day": true
 The world (top level) and each film may hold `background`: free text, at most 12000 characters; absent reads as empty (added with no schema bump).
 
 The world may hold `models`: `{"<step>": "fable|opus|sonnet|haiku|gemini"}`, who answers a conversation about that step first; a step not named has Claude with the account's default. The desk skips an entry the command would refuse (added with no schema bump).
+
+Each film may hold `review_arrivals`: `{"on_since", "go"}` while its review on arrival is on, absent when off (added with no schema bump). It counts only while `go` names a file in `projects/.film_desk_turns/arrivals/` that was made for this very folder (a copy of the folder is another) and the save that wrote it is the director's in `log` (`arrivals.py`). What the desk tried is in `takes/runs/arrivals.json`. A cast entry's `sheet_sha1` and a place's `plate_sha1` are the contents when the picture was named (or when a film's switch went on): a review on arrival sends the picture only while they match.
 
 Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). A variant holds `forked_from: {"film": "f01", "title": "..."}` (the parent, its title then), its scenes `forked_from: {"film": "f02", "scenes": ["s03", "s01"]}` (the variant it was copied for; the scenes it comes from, the nearest first; added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
 

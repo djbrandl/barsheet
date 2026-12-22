@@ -82,6 +82,8 @@ const SECTIONS = {
   "What the draft assumed": "claude", Wanted: "inbox", Library: "library", Inbox: "inbox", "Loose files": "inbox",
   Locks: "lock", Package: "package", Run: "start", Takes: "film", Review: "read", "What was logged": "list", "Recorded call": "list",
   "Add sound": "sound", "Edit list of this film": "list", "Finish of this film": "finish", Capabilities: "list", "Run queue": "queue",
+  "The whole cut, watched": "read", "Side by side": "storyboard",
+  "Who answers": "chat", Contradictions: "compare",
 };
 
 /** A section's title with its icon before it. */
@@ -94,14 +96,15 @@ export function titled(title) {
 // Which icon a button has, by the words it begins with; the first line that fits. One that is not here has words only.
 const ACTIONS = [
   [/^(Draft|Redraft|Ask Claude|Review (these )?with Claude|Run the routine)\b/, "claude"],
-  [/^Discuss\b/, "chat"], [/^Activity$/, "history"],
+  [/^(Discuss|Ask Gemini)\b/, "chat"], [/^Activity$/, "history"],
   [/^(Edit|Write|Rename)\b/, "edit"], [/^Add a flag$/, "flag"], [/^(Add a note|Add note|Note)\b/, "note"],
   [/^Add to the run queue$/, "queue"], [/^(Add|New)\b/, "add"],
-  [/^(Start the|Play$|Get the exact price)/, "start"], [/^Pause$/, "pause"], [/^To start$/, "toStart"], [/^Frame back$/, "back"], [/^Frame forward$/, "forward"],
+  [/^Start (again )?from a clip/, "film"], [/^Compare takes$/, "storyboard"], [/^Describe/, "note"],
+  [/^(Start the|Go on$|Play$|Get the exact price)/, "start"], [/^Pause$/, "pause"], [/^To start$/, "toStart"], [/^Frame back$/, "back"], [/^Frame forward$/, "forward"],
   [/^Send\b/, "send"], [/^Stop$/, "stop"], [/^(Approve|This film is finished)/, "check"], [/^Reject$/, "reject"],
   [/^Copy\b/, "copy"], [/^(Remove|Wipe)\b/, "remove"], [/^(Read|Look$|Watch|Review with Gemini)/, "read"],
   [/^(Choose (a|the) .*file|Choose files|Drop in|Upload)/, "upload"], [/^(Save .*\.edl|Make the edit list)/, "download"],
-  [/^(Revert|Put (it )?back|Undo)\b/, "revert"], [/^Compare\b/, "compare"], [/^Accept$/, "check"], [/^Strike$/, "strike"], [/^(Lock|Unlock) it$/, "lock"], [/^Set (a )?(cap|budget)/, "money"], [/^(Film s|S)ettings$/, "settings"],
+  [/^(Revert|Put (it )?back|Undo)\b/, "revert"], [/^(Compare|Check for contradictions)\b/, "compare"], [/^Accept$/, "check"], [/^Strike$/, "strike"], [/^(Lock|Unlock) it$/, "lock"], [/^Set (a )?(cap|budget)/, "money"], [/^(Film s|S)ettings$/, "settings"],
 ];
 
 function actionName(label) {

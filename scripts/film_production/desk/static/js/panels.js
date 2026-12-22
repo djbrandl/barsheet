@@ -5,6 +5,8 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
 import { opAction } from "./form.js";
+import { answerWords, factRows, withFacts, withoutWords } from "./facts.js";
+import { stepHref } from "./nav.js";
 import { promptCheck } from "./promptcheck.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -93,8 +95,12 @@ export function packagePanel(ctx, jid) {
 }
 
 // ----------------------------------------------------------------------------- reports
-/** The reports registered on an item: by, model, date, file changed since, not verified; the text read as text. */
-export function reportsBlock(ctx, key, { title = "Reports" } = {}) {
+/**
+ * The reports registered on an item: by, model, date, file changed since, not verified; the text read as text. The newest
+ * one that lists facts shows them, and any with a flag still open (seek: their times go to that place in the player), then the open ones that reviews of
+ * other items filed here (a shot's, from its takes). none: what is said when there is no report.
+ */
+export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = "" } = {}) {
   const host = h("div", { class: "pk-reports" });
   let seq = 0;
   let lastSig = "";
@@ -109,11 +115,25 @@ export function reportsBlock(ctx, key, { title = "Reports" } = {}) {
     }
     if (mine !== seq) return;
     const reports = arr(d.reports);
-    const sig = JSON.stringify(reports);
+    const here = arr(d.flags).filter((f) => f.state === "open" || f.state === "task");
+    const shown = withFacts(reports);
+    const sig = JSON.stringify([reports, here]);
     if (sig === lastSig) return;
     lastSig = sig;
     clear(host);
-    if (!reports.length) return;
+    if (here.length) {
+      add(host,
+        h("div", { class: "fm-sub" }, `What Gemini lists in reviews of its takes, guides and cut (${here.length})`),
+        factRows(here, { lead: (f) => {
+          const m = /^take:([^/]+)\/(\d+)$/.exec(f.of || "");
+          if (/^film:/.test(f.of || "")) return h("a", { class: "small", href: stepHref(ctx.project, f.of.slice(5), "cut") }, "the whole cut");
+          return m ? h("a", { class: "small", href: `${stepHref(ctx.project, ctx.film, "pick", m[1])}/${m[2]}` }, `take ${m[2]} of ${m[1]}`) : h("span", { class: "small muted" }, String(f.of || "").replace(/^rung:/, ""));
+        } }));
+    }
+    if (!reports.length) {
+      if (none) add(host, h("p", { class: "small muted" }, none));
+      return;
+    }
     add(host,
       h("div", { class: "fm-sub" }, `${title} (${reports.length})`),
       h("ul", { class: "pk-replist" }, reports.map((r) =>
@@ -121,11 +141,15 @@ export function reportsBlock(ctx, key, { title = "Reports" } = {}) {
           h("span", { class: "small" }, `${r.by === "gemini" ? "Gemini" : r.by === "claude" ? "Claude" : r.by || "unknown"}'s report`),
           r.model ? h("span", { class: "small muted" }, r.model) : null,
           r.date ? h("span", { class: "small muted" }, fmt.datetime(r.date) || r.date) : null,
+          r.arrival ? h("span", { class: "small muted" }, "sent by the film's review on arrival") : null,
           r.stale ? pill("stale", "file changed since") : null,
           r.verified ? null : pill("none", "not verified as having read the file"),
+          withoutWords(r.unread) ? h("span", { class: "small amber", title: "The reviewer did not confirm opening it" }, withoutWords(r.unread)) : null,
           r.file && r.file.exists && r.file.text_url
             ? button("Read", { small: true, onClick: () => reader({ title: `${r.id}: ${r.path || ""}`, textUrl: r.file.text_url }) })
-            : h("span", { class: "small faint" }, "the report file is not on disk")))));
+            : h("span", { class: "small faint" }, "the report file is not on disk"),
+          answerWords(r) ? h("span", { class: "small muted" }, answerWords(r)) : null,
+          shown.includes(r) && arr(r.flags).length ? factRows(r.flags, { seek }) : null))));
   }
   reload();
   return { el: host, reload };

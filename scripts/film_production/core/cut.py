@@ -117,6 +117,11 @@ class Filmed:
             at += s or 0
         return out
 
+    def timed(self) -> dict[str, float]:
+        """starts, by the shots' own ids; empty when the length of one is not known."""
+        known = all(s for _, s in self.shots)
+        return {sid: sum(s for _, s in self.shots[:i]) for i, (sid, _) in enumerate(self.shots)} if known else {}
+
     def stored(self) -> list[dict]:
         """As the ledger keeps it."""
         return [{"id": sid, "length_s": s} for sid, s in self.shots]

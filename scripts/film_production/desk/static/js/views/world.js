@@ -14,10 +14,11 @@ import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
 import { whoAnswersSec } from "./models.js";
 import { consistencyBody } from "./consistency.js";
+import { ARRIVALS_FIELD } from "../arrivals.js";
 import { outOfDateSec } from "../outofdate.js";
 import { sourcesBody } from "../sources.js";
 import { variantOf, variantForm, filmMade } from "../forks.js";
-import { sec, flagRow, learningRow, learnComposer, itemFilm } from "./film.js";
+import { sec, flagsSection, learningRow, learnComposer, itemFilm } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, strips, busy, learn, seq}
@@ -30,9 +31,10 @@ const FILM_FIELDS = (adding) => [
   { key: "length", label: "Target length (seconds)", kind: "num", clearable: !adding, hint: adding ? "Empty: the world's format length." : "Empty clears it.", says: ["length"] },
   { key: "budget", label: BUDGET, kind: "num", clearable: !adding, hint: `What you mean to spend on this film. The desk says when a take goes over it; only a job's cap refuses one.${adding ? "" : " Empty clears it."}`, says: ["budget"] },
   { key: "order", label: "Order among the films", kind: "int", says: ["order"] },
+  ...(adding ? [] : [ARRIVALS_FIELD]),
 ];
 
-const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", budget: f.budget_usd ?? "", order: f.order ?? "" });
+const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", budget: f.budget_usd ?? "", order: f.order ?? "", review_arrivals: !!f.review_arrivals });
 
 /** A dialog holding one film form, with the dialog's one "Review ramifications" box in its footer; `field`: the label
     of the field to start on. */
@@ -235,14 +237,10 @@ function worldAttention(L) {
   const model = L.extra.model;
   if (!aff || !model) return h("p", { class: "small faint" }, "Out of date, flags and learnings could not be read.");
   const mine = (x) => itemFilm(x.item, L.data, model) === null;
-  const flags = arr(aff.flags).filter(mine);
-  const open = flags.filter((f) => f.state === "open");
-  const tasks = flags.filter((f) => f.state === "task");
   const learnings = [...arr(model.learnings)].sort((a, b) => (a.state === "open" ? 0 : 1) - (b.state === "open" ? 0 : 1));
   return [
     L.staleEl = outOfDateSec(L),
-    sec("Flags", open.length + tasks.length, null,
-      open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, "No open flags on the world's own things.")),
+    flagsSection(L, arr(aff.flags).filter(mine), "No open flags on the world's own things."),
     sec("Learnings", learnings.length, null,
       learnings.length ? learnings.map((x) => learningRow(L, x)) : h("p", { class: "muted" }, "No learnings in this world yet."),
       learnComposer(L)),
@@ -291,7 +289,7 @@ async function load(L) {
   ]);
   if (live !== L || mine !== L.seq) return;
   L.extra = { model, takes, run, aff, spend };
-  // learningRow and flagRow read L.film.model and L.film.aff
+  // learningRow and the flag rows read L.film.model and L.film.aff
   L.film = { model, aff, d: L.data };
   draw(L);
 }

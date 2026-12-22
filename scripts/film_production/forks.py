@@ -3,8 +3,9 @@ data; fp.py makes the ids and copies the files (fp film fork).
 
 What the variant gets: the film's idea, script, length, background and scenes, with every version and its mark, each
 scene's shots, lines and placed sound, and its current jobs. What stays the parent's alone: takes, their cost and
-their reviews, the budget, the finish gate, flags, and jobs that are history. The cast, places, locks and library are the
-world's: both films use the same ones. Every copied job starts as a draft with no takes."""
+their reviews, the budget, the switch that sends what arrives to Google, the finish gate, flags, and jobs that are history.
+The cast, places, locks and library are the world's: both films use the same ones. Every copied job starts as a draft with no
+takes."""
 from __future__ import annotations
 
 import copy

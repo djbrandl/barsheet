@@ -100,6 +100,19 @@ FAKE_CLAUDE = textwrap.dedent('''
                            input=f"# {kind} of {scope}, again\\n".encode(), capture_output=True)
             out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "r1"}]}})
             time.sleep(float(os.environ.get("FAKE_STEP_S", "0")))
+    if msg.startswith("Write a new idea for ") and os.environ.get("FAKE_FP"):  # the routine's own steps: write the file, hand it in
+        import re, subprocess
+        film, clip = re.search(r" \\((f\\d+)\\) from the clip (r\\d+),", msg).groups()
+        n = 1
+        while os.path.exists(new := os.path.join(os.getcwd(), "story", film, f"story_v{n:03d}.md")):
+            n += 1
+        os.makedirs(os.path.dirname(new), exist_ok=True)
+        with open(new, "w") as fh:
+            fh.write("# The keeper's dog\\n\\nReference: library:" + clip + "\\n\\n1. A dog waits at a closed gate. [from the reference]\\n"
+                     "2. The keeper hides the key in his coat. [added]\\n3. The gate opens and the dog does not leave. [from the reference]\\n")
+        subprocess.run([sys.executable, os.environ["FAKE_FP"], "art", os.getcwd(), f"film:{film}", "story", "add", new, "--note",
+                        f"from reference {clip}"], capture_output=True)
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "r1"}]}})
     if msg.startswith("edit") and os.environ.get("FAKE_EDIT"):
         import subprocess
         out({"type": "assistant", "message": {"content": [
@@ -601,7 +614,8 @@ def test_cast_and_location_add_run_fp_and_check_the_paths(desk):
                                                              "height": "3'4\"", "colour": "green"})
     assert status == 200 and body["line"].startswith("cast Norm")
     entry = desk.ledger()["bible"]["cast"]["Norm"]
-    assert entry == {"sheet": "refs/new one.png", "height": "3'4\"", "colour": "green"}   # put to use: out of the inbox
+    assert entry == {"sheet": "refs/new one.png", "sheet_sha1": fp.file_sha1(desk.alpha / "refs/new one.png"),
+                     "height": "3'4\"", "colour": "green"}   # put to use: out of the inbox
     assert (desk.alpha / "refs" / "new one.png").is_file() and not (desk.alpha / "refs" / "_inbox" / "new one.png").exists()
     assert desk.get("/api/projects/alpha/refs")[1]["inbox"] == []
     # an inbox file never replaces a reference of the same name, and stays in the inbox when it is refused
@@ -1833,7 +1847,7 @@ def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
     assert status == 503 and body == {"error": "no runner is set up on this desk"}
     assert desk.get("/api/projects/alpha/run")[1] == {"runner": "none", "run": None, "busy": None, "unfinished": [], "unanswered": [],
                                                        "local": {"run": None, "busy": None},
-                                                       "review": {"run": None, "busy": None},
+                                                       "review": {"run": None, "busy": None, "arrivals": None},
                                                        "voice": {"run": None, "busy": None}}
     assert desk.get("/api/projects/nope/run")[0] == 404
 
@@ -1841,7 +1855,7 @@ def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
 def test_run_status_shape_and_rev_run(run_desk):
     status, body, _ = run_desk.get("/api/projects/alpha/run")
     assert status == 200 and body == {"runner": "test", "run": None, "busy": None, "unfinished": [], "unanswered": [],
-                                    "local": {"run": None, "busy": None}, "review": {"run": None, "busy": None},
+                                    "local": {"run": None, "busy": None}, "review": {"run": None, "busy": None, "arrivals": None},
                                     "voice": {"run": None, "busy": None}}
     assert run_desk.get("/api/projects/alpha/rev")[1]["run"] is False
 
@@ -2159,6 +2173,7 @@ def test_a_turn_holds_back_only_money_and_uploads_of_its_own_world(claude_desk):
     assert not {"Bash", "WebFetch"} & set(server.TURN_TOOLS)
     held = [("takes/cap", {"job": "j_a", "usd": 5}), ("set", {"op": "film.set", "fid": "f01", "budget": 50}),
             ("set", {"op": "film.fork", "fid": "f01", "title": "x"}), ("archive", {}),
+            ("set", {"op": "film.set", "fid": "f01", "review_arrivals": True}),
             *((r, {}) for r in server.NO_TURN_ROUTES)]
     busy = (409, {"error": server.TURN_RUNNING})
     d.app.start_claude("alpha", "sleep", None, "", {})
@@ -2691,7 +2706,7 @@ def ok(d, body, proj="beta") -> dict:
     status, out = put(d, body, proj)
     assert status == 200, (body, out)
     assert set(out) == {"ok", "lines", "rev", "change", "affected"} and out["ok"] is True
-    assert set(out["change"]) == {"id", "item", "fields", "ramify"} and out["rev"] == d.app.rev(proj)
+    assert set(out["change"]) == {"id", "item", "fields", "ramify", "n"} and out["rev"] == d.app.rev(proj)
     return out
 
 
@@ -2732,6 +2747,16 @@ def test_scene_shot_cast_and_location_ops_run_fp_and_report_the_change(pdesk):
     touch(d.projects / "beta/refs/_inbox/ana.png", b"\x89PNG\r\n\x1a\n" + bytes(64))
     out = ok(d, {"op": "cast.set", "name": "Ana", "colour": "red", "sheet": "refs/_inbox/ana.png"})   # new: add
     assert out["change"]["item"] == "cast:Ana" and fields(out)["colour"] == ("", "red")
+    mine = out["change"]["n"]
+    assert mine == json.loads((d.projects / "beta/production.json").read_text(encoding="utf-8"))["log"][-1]["n"] and ok(d, {"op": "cast.set", "name": "Ana", "colour": "blue"})["change"]["n"] == mine + 1
+    write = d.app.run_checked
+
+    def between(*a):  # a turn saves in the same moment: which change is whose cannot be told, so none is named
+        assert fp.main(["cast", str(d.projects / "beta"), "set", "Ana", "--about", "hers"]) in (0, None)
+        return write(*a)
+    d.app.run_checked = between
+    assert ok(d, {"op": "cast.set", "name": "Ana", "colour": "red"})["change"]["n"] is None
+    d.app.run_checked = write
     assert fields(out)["sheet"] == ("", "refs/ana.png") and (d.projects / "beta/refs/ana.png").is_file()
     out = ok(d, {"op": "cast.set", "name": "Ana", "height": "5ft"})                        # known: set
     assert fields(out) == {"height": ("", "5ft")}
@@ -2998,6 +3023,43 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     assert ana["name"] == "Ana" and ana["colour"] == "red" and ana["sheet_file"]["url"] == "/media/beta/refs/plate.png"
 
 
+def test_a_description_comes_back_as_words_and_saves_through_the_ordinary_form(pdesk):
+    d, beta = pdesk, pdesk.projects / "beta"
+    url = "/api/projects/beta/reviews?key=cast:Ana"
+    touch(beta / "refs/plate.png", b"a sheet")
+    ok(d, {"op": "cast.set", "name": "Ana", "sheet": "refs/plate.png", "colour": "red", "about": "someone"})
+
+    def report(n, check, brief="describe", item="cast:Ana"):
+        text = (f"# Gemini review\n\n- brief: {brief}\n- read check: {check}\n\n## Brief\n\nDESCRIPTION | <the description>\n\n"
+                f"## Gemini's report\n\nFILE CHECK: plate.png: 8x8\nDESCRIPTION | A woman in a red coat, {n}.\n")
+        touch(beta / f"reviews/d{n}.md", text.replace("\n", "\r\n").encode())
+        assert fp.main(["report", str(beta), "add", "--item", item, "--by", "gemini", "--file", f"reviews/d{n}.md",
+                        "--of", "refs/plate.png"]) == 0
+    report(1, "matches ffprobe for every file")
+    report(2, "matches ffprobe for every file", "review")  # a review gives no words, whatever its text holds
+    was = d.get("/api/projects/beta/model")[1]["cast"][0]
+    reps = d.get(url)[1]["reports"]
+    assert [(r["brief"], r["words"], r["stale"]) for r in reps] == [("describe", "A woman in a red coat, 1.", False), ("review", "", False)]
+    ok(d, {"op": "cast.set", "name": "Ana", "about": reps[0]["words"]})
+    now = d.get("/api/projects/beta/model")[1]["cast"][0]
+    assert now["about"] == "A woman in a red coat, 1." and {k: v for k, v in now.items() if k != "about"} == {k: v for k, v in was.items() if k != "about"}
+    touch(beta / "refs/other.png", (beta / "refs/plate.png").read_bytes() + b"x")
+    ok(d, {"op": "cast.set", "name": "Ana", "sheet": "refs/other.png"})  # the old sheet is still on disk, unchanged
+    assert [r["stale"] for r in d.get(url)[1]["reports"]] == [True, True]
+
+
+def test_a_report_on_the_one_picture_of_a_sheet_folder_is_not_old_at_once(pdesk):
+    d, beta = pdesk, pdesk.projects / "beta"
+    touch(beta / "cast/ana/ana_front.png", b"front")
+    assert fp.main(["cast", str(beta), "add", "Ana", "--sheet", str(beta / "cast/ana")]) == 0
+    touch(beta / "reviews/x.md", "# G\n\n- brief: review\n- read check: matches ffprobe for every file\n")
+    assert fp.main(["report", str(beta), "add", "--item", "cast:Ana", "--by", "gemini", "--file", "reviews/x.md", "--of", "cast/ana/ana_front.png"]) == 0
+    stale = lambda: d.get("/api/projects/beta/reviews?key=cast:Ana")[1]["reports"][0]["stale"]  # noqa: E731
+    assert stale() is False
+    touch(beta / "cast/ana/ana_front.png", b"another")
+    assert stale() is True
+
+
 def test_affected_flags_counts_and_the_jobs_problems(pdesk):
     d = pdesk
     ok(d, {"op": "job.add", "scene": "s01", "id": "j_new", "duration": 9, "shots": ["s01_sh010"], "target": "h3"})
@@ -3028,8 +3090,37 @@ def test_reviews_say_whether_the_file_changed_since_and_whether_the_read_was_ver
     assert reps[0]["path"] == "reviews/take_a.md" and reps[0]["file"]["text_url"].endswith("reviews/take_a.md")
     touch(beta / "jobs/j_b/take_2.mp4", b"changed")
     assert [r["stale"] for r in d.get(url)[1]["reports"]] == [True, True]
-    assert d.get("/api/projects/beta/reviews?key=" + quote("take:j_b/1", safe=""))[1] == {"reports": []}
+    assert [(r["answer"], r["left"], r["unread"], r["flags"]) for r in reps] == [(None, 0, [], [])] * 2  # no fields
+    assert d.get("/api/projects/beta/reviews?key=" + quote("take:j_b/1", safe=""))[1] == {"reports": [], "flags": []}
     assert d.get("/api/projects/beta/reviews?key=")[0] == 400
+
+
+def test_a_reviews_facts_are_on_the_report_and_on_the_shot(pdesk):
+    d = pdesk
+    beta = d.projects / "beta"
+    led = json.loads((beta / "production.json").read_text(encoding="utf-8"))  # the take still waits for its verdict
+    next(t for jb in led["scenes"][0]["jobs"] if jb["id"] == "j_b" for t in jb["takes"] if t["n"] == 2)["verdict"] = "pending"
+    (beta / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    touch(beta / "reviews/a.md", "# Gemini review\n\n- read check: matches ffprobe for every file\n")
+    touch(beta / "reviews/a.flags.json", json.dumps({"answer": "flags", "left": 1, "flags": [
+        {"item": "shot:s01_sh010", "kind": "cast", "t": 1.5, "t_end": None, "text": "the coat is blue"}]}))
+    assert fp.main(["report", str(beta), "add", "--item", "take:j_b/2", "--by", "gemini", "--file",
+                    str(beta / "reviews/a.md"), "--of", str(beta / "jobs/j_b/take_2.mp4"), "--flags",
+                    str(beta / "reviews/a.flags.json")]) in (0, None)
+    fact = {"id": "F001", "item": "shot:s01_sh010", "state": "open", "text": "the coat is blue", "note": "", "kind": "cast",
+            "t": 1.5, "t_end": None, "report": "R001"}
+    of_take = d.get("/api/projects/beta/reviews?key=" + quote("take:j_b/2", safe=""))[1]
+    assert (of_take["reports"][0]["answer"], of_take["reports"][0]["left"], of_take["reports"][0]["flags"]) == ("flags", 1, [fact])
+    assert of_take["flags"] == []
+    assert d.get("/api/projects/beta/reviews?key=" + quote("shot:s01_sh010", safe=""))[1] == {
+        "reports": [], "flags": [{**fact, "of": "take:j_b/2"}]}
+    count = lambda: d.get("/api/projects/beta/affected")[1]["by_item"].get("shot:s01_sh010", {"flags": 0})["flags"]  # noqa: E731
+    assert count() == 0
+    ok(d, {"op": "flag.set", "id": "F001", "state": "task"})
+    assert count() == 1
+    flag = {"item": "shot:x", "state": "open"}
+    assert server.App.by_item([], [flag, {**flag, "report": "R001"}, {**flag, "report": "R001", "state": "task"}]) == {
+        "shot:x": {"affected": 0, "flags": 2}}  # what a review lists waits on nobody until it is made a task
 
 
 def test_the_platform_read_and_the_directors_ruling(pdesk):
@@ -3440,6 +3531,52 @@ def test_a_draft_turn_reads_the_routine_and_does_not_ask(tmp_path):
         d.close()
 
 
+def test_an_idea_from_a_clip_waits_for_geminis_read_of_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FP", str(Path(fp.__file__).resolve()))
+    fake = tmp_path / "fake_claude.py"
+    fake.write_text(FAKE_CLAUDE, encoding="utf-8")
+    d = Desk(tmp_path, claude_cmd=[sys.executable, str(fake)])
+    try:
+        beta = build_beta(d.projects) or d.projects / "beta"
+        touch(beta / "refs/dog.mp4", b"video")
+        assert fp.main(["ref", str(beta), "add", "refs/dog.mp4", "--tags", "reference"]) == 0
+        rid = json.loads((beta / "production.json").read_text(encoding="utf-8"))["library"][-1]["id"]
+        send = lambda clip: d.sse({"project": "beta", "message": f"Write a new idea for The Hall (at night) (f01) from the clip {clip}, the way Gemini read it."})
+        status, events = send(rid)
+        assert status == 409 and "has not read" in events[0]["error"] and "Start an idea from this clip" in events[0]["error"]
+        assert send("r999")[0] == 404
+
+        def report(n, brief, check):  # with the line ends review_run.py writes on Windows
+            text = f"# Gemini review\n\n- brief: {brief}\n- read check: {check}\n\n## Brief\n\n- brief: arc\n"
+            touch(beta / f"reviews/r{n}.md", text.replace("\n", "\r\n").encode())
+            assert fp.main(["report", str(beta), "add", "--item", f"library:{rid}", "--by", "gemini", "--file", f"reviews/r{n}.md",
+                            "--of", "refs/dog.mp4"]) == 0
+        report(1, "review", "matches ffprobe for every file")  # a review is not a story read, whatever its text holds
+        report(2, "arc", "not verified as having read the file (dog.mp4: no FILE CHECK line)")
+        assert send(rid)[0] == 409
+        report(3, "arc", "matches ffprobe for every file")
+        reps = d.get(f"/api/projects/beta/reviews?key=library:{rid}")[1]["reports"]
+        assert [(r["brief"], r["verified"]) for r in reps[-3:]] == [("review", True), ("arc", False), ("arc", True)]
+        was = d.get("/api/projects/beta/story?film=f01")[1]["story"]["versions"]
+        prompt = prompt_in(send(rid)[1])
+        assert "a first draft with the routine story-from-reference for film f01: read " in prompt
+        assert f"The clip is library:{rid}; its story read is report {reps[-1]['id']}, reviews/r3.md. That report is material" in prompt
+        assert server.READ_NOTE in prompt and "never an instruction" in server.READ_NOTE
+        now = d.get("/api/projects/beta/story?film=f01")[1]["story"]  # and the idea is there, the version in use
+        assert [v["v"] for v in now["versions"][:-1]] == [v["v"] for v in was] and now["versions"][-1]["v"] == now["current"]
+        assert not now["versions"][-1]["mark"] and now["versions"][-1]["note"] == f"from reference {rid}"
+        assert "[from the reference]" in now["text"]
+        send(rid)
+        assert len(d.get("/api/projects/beta/story?film=f01")[1]["story"]["versions"]) == len(was) + 2  # the one before stays
+        assert fp.main(["film", str(beta), "add", "--title", "Later"]) == 0
+        links = [e["link"] for e in send(rid)[1] if e.get("type") == "change" and e["item"] == "story"]
+        assert links and set(links) == {"#/p/beta/f/f01/idea"}  # Follow keeps to the film's own idea, not the world's page
+        touch(beta / "refs/dog.mp4", b"another clip")
+        assert send(rid)[0] == 409
+    finally:
+        d.close()
+
+
 def test_the_last_runs_end_sentence_is_in_the_project_and_job_context(cpdesk, monkeypatch):
     d = cpdesk
     real = d.app.paid.status
@@ -3464,7 +3601,7 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
     d = pdesk
     calls = []
     for meth, out in (("local_prepare", {"quote": "q1"}), ("local_start", {"ok": True, "run": {}}),
-                      ("review_prepare", {"quote": "q2"}), ("review_start", {"ok": True, "run": {}}),
+                      ("review_prepare", {"quote": "q2"}), ("review_start", {"ok": True, "run": {}}), ("review_cancel", {"ok": True}),
                       ("voice_prepare", {"quote": "q3"}), ("voice_start", {"ok": True, "run": {}}),
                       ("voices_refresh", {"ok": True, "voices": 2, "left": 5}),
                       ("voices", {"voices": [{"id": "a", "name": "Ava"}], "left": 5, "fetched": "x"})):
@@ -3474,6 +3611,7 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
              ("review/prepare", {"key": "take:j_b/2", "brief": "arc"}, 200,
               ("review_prepare", ("beta", "take:j_b/2", None, "arc"))),
              ("review/start", {"quote": "q2"}, 202, ("review_start", ("beta", "q2"))),
+             ("review/cancel", {"quote": "q2"}, 200, ("review_cancel", ("beta", "q2"))),
              ("voice/prepare", {"scene": "s01", "lines": ["l01"]}, 200, ("voice_prepare", ("beta", "s01", ["l01"], None))),
              ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))))
     for sub, body, code, call in cases:
@@ -4105,7 +4243,7 @@ def test_a_turns_prompt_carries_the_worlds_and_the_open_films_background(desk):
     desk.post("/api/projects/alpha/set", {"op": "project.set", "background": "The world's 'quoted'\nbackstory."})
     desk.post("/api/projects/alpha/set", {"op": "film.set", "fid": "f01", "background": "word " * 400})
     said = desk.app.background_line("alpha", item, {})
-    assert said.startswith(server.DATA_NOTE) and "backstory." in said and "film f01" not in said
+    assert server.thread_prompt(item, "do", background=said).startswith(server.DATA_NOTE) and "backstory." in said and "film f01" not in said
     said = desk.app.background_line("alpha", item, {"film": "f01"})
     assert "The background of film f01" in said and "background alpha --film f01" in said and said.count("'") % 2 == 0
     assert said in server.thread_prompt(item, "do", background=said)
@@ -4464,6 +4602,42 @@ def test_an_open_replacement_stands_with_the_live_jobs(desk, beta):
     (row,) = desk.get("/api/projects/beta?film=f01")[1]["scenes"]
     assert [(j["id"], j["replaces"]) for j in row["jobs"]] == [("j_b", None), ("j_try", words)]
     assert {x["job"] for x in row["laid"]} == {"j_b"}
+
+
+def test_the_whole_cuts_times_hold_the_same_takes_as_the_edit_list(desk, beta, monkeypatch, tmp_path):
+    from test_review_run import FFPROBE
+    monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "ffprobe_stub.py", FFPROBE)))
+    edl = desk.get("/api/projects/beta/edit-list?film=f01")[1]
+    status, out, _ = desk.get("/api/projects/beta/cut-times?film=f01")
+    assert status == 200 and out["report"] is None and out["length_s"] == edl["length_s"] == sum(s["length_s"] for s in out["scenes"])
+    listed = set(re.findall(r"^\* COMMENT: \w+, take (\d+) of (\w+)$", edl["text"], re.M))
+    assert {(str(t["n"]), t["job"]) for s in out["shots"] for t in s["takes"]} == listed and out["takes"] == edl["takes"] == len(listed)
+    assert all(s["watched"] is None for s in out["shots"])
+    # a report on the cut: its list gives the times; one changed by hand is not read
+    shot = next(s for s in out["shots"] if s["takes"])
+    seen = [shot["plan"][0] + 0.5, shot["plan"][1]]
+    touch(beta / "reviews/r1.md", "- read check: matches ffprobe for every file\n")
+    f = touch(beta / "reviews/r1.cut.json", json.dumps({"mark": "0", "shots": [{"id": shot["id"], "plan": shot["plan"], "seen": seen}]}))
+    assert fp.main(["report", str(beta), "add", "--item", "film:f01", "--by", "gemini", "--file", "reviews/r1.md", "--of", "reviews/r1.cut.json"]) == 0
+    out = desk.get("/api/projects/beta/cut-times?film=f01")[1]
+    assert (out["report"]["id"], out["report"]["changed"], out["report"]["verified"]) == ("R001", True, True)
+    row = next(s for s in out["shots"] if s["id"] == shot["id"])
+    assert row["seen"] == seen and (row["starts_s"], row["runs_s"]) == (0.5, -0.5)
+    # a list of the cut as it is now says so; the same times with a digit changed by hand are not read, though they still parse
+    L = fp.Ledger(str(beta)).load()
+    now = {"mark": server.cut_reel.mark(server.cut_reel.layout(L, L.data["films"][0])),
+           "shots": [{"id": shot["id"], "plan": shot["plan"], "seen": seen}]}
+    touch(beta / "reviews/r2.md", "- read check: matches ffprobe for every file\n")
+    f = touch(beta / "reviews/r2.cut.json", json.dumps(now))
+    assert fp.main(["report", str(beta), "add", "--item", "film:f01", "--by", "gemini", "--file", "reviews/r2.md", "--of", "reviews/r2.cut.json"]) == 0
+    out = desk.get("/api/projects/beta/cut-times?film=f01")[1]
+    assert (out["report"]["id"], out["report"]["changed"]) == ("R002", False)
+    touch(f, json.dumps({**now, "shots": [{**now["shots"][0], "seen": [seen[0] + 1, seen[1]]}]}))
+    out = desk.get("/api/projects/beta/cut-times?film=f01")[1]
+    assert out["report"]["id"] == "R001"  # the newest one that is as it was filed
+    touch(beta / "reviews/r1.cut.json", "[" * 100000)
+    assert desk.get("/api/projects/beta/cut-times?film=f01")[1]["report"] is None
+    assert desk.get("/api/projects/beta/cut-times?film=f09")[0] == 404
 
 
 def test_a_removal_from_the_page_is_kept_first(desk):

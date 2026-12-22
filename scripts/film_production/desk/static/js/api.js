@@ -80,6 +80,8 @@ export const api = {
   archive: (p) => request("POST", pUrl(p, "/archive"), {}),
   /** The film's cut as an edit list: {name, text, takes, sounds, length_s, gaps, left_out}. */
   editList: (p, film) => request("GET", pUrl(p, "/edit-list" + filmQuery(film))),
+  /** Each shot's planned time against the time Gemini's newest watch of the whole cut saw it. */
+  cutTimes: (p, film) => request("GET", pUrl(p, "/cut-times" + filmQuery(film))),
   /** The world, or with `film` that film's scenes, waiting and next step. */
   project: (p, film) => request("GET", pUrl(p, filmQuery(film))),
   rev: (p) => request("GET", pUrl(p, "/rev")),
@@ -259,6 +261,12 @@ export const api = {
   localStart: (p, body) => request("POST", pUrl(p, "/local/start"), body),
   reviewPrepare: (p, body) => request("POST", pUrl(p, "/review/prepare"), body),
   reviewStart: (p, body) => request("POST", pUrl(p, "/review/start"), body),
+  /** A list of what would go that nobody sends: its place is free again. */
+  reviewCancel: (p, body) => request("POST", pUrl(p, "/review/cancel"), body),
+  /** Ends the Gemini review that is going in this world. */
+  reviewStop: (p) => request("POST", pUrl(p, "/review/stop"), {}),
+  /** The reviews on arrival go on after a stop (GET run: review.arrivals). */
+  reviewGoOn: (p) => request("POST", pUrl(p, "/review/go-on"), {}),
   voicePrepare: (p, body) => request("POST", pUrl(p, "/voice/prepare"), body),
   voiceStart: (p, body) => request("POST", pUrl(p, "/voice/start"), body),
   /** {voices: [{id, name}], left, fetched, time: what past fetches took}. */

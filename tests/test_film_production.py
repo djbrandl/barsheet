@@ -228,9 +228,9 @@ def test_cast_location_scene_bible(capsys, proj):
     ok(capsys, "bible", proj, "set", "lessons", "tasks/lessons/krea.md")
     ok(capsys, "bible", proj, "set", "story", touch(proj / "story.md"))
     b = ledger(proj)["bible"]
-    assert b["cast"]["Bronson"] == {"sheet": "refs/bronson.png", "height": "6'8\"", "colour": "red",
+    assert b["cast"]["Bronson"] == {"sheet": "refs/bronson.png", "sheet_sha1": fp.file_sha1(proj / "refs/bronson.png"), "height": "6'8\"", "colour": "red",
                                     "lora": "krea2\\char\\sir_bronson.safetensors", "voice": "voice/b.mp3"}
-    assert b["locations"] == {"gold ballroom": {"plate": "refs/hall.png"}}
+    assert b["locations"] == {"gold ballroom": {"plate": "refs/hall.png", "plate_sha1": fp.file_sha1(proj / "refs/hall.png")}}
     assert b["canon"] == "memory:project_dnd_campaign_story.md" and b["story"] == "story.md"
     assert b["lessons"] == ["tasks/lessons.md", "tasks/lessons/krea.md"]
     assert [s["id"] for s in ledger(proj)["scenes"]] == ["s01", "s02"]
@@ -1525,7 +1525,8 @@ def test_cast_and_location_set_and_remove(capsys, proj):
         assert code == 1 and msg in err, (bad, err)
     ok(capsys, "location", proj, "add", "hall", "--plate", touch(proj / "refs" / "hall.png"))
     ok(capsys, "location", proj, "set", "hall", "--about", "gold ballroom at dusk")
-    assert ledger(proj)["bible"]["locations"]["hall"] == {"plate": "refs/hall.png", "about": "gold ballroom at dusk"}
+    assert ledger(proj)["bible"]["locations"]["hall"] == {
+        "plate": "refs/hall.png", "plate_sha1": fp.file_sha1(proj / "refs/hall.png"), "about": "gold ballroom at dusk"}
     ok(capsys, "location", proj, "set", "hall", "--plate", "")  # the words still say what the place is
     assert ledger(proj)["bible"]["locations"]["hall"] == {"about": "gold ballroom at dusk"}
     ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "3", "--cast", "Fury", "--location", "hall")
@@ -2353,6 +2354,7 @@ def test_affected_dates_notes_runtime_and_target(capsys, proj):
     (["learn", "{p}", "set", "L001", "--state", "kept"], "marking learning L001 kept"),
     (["flag", "{p}", "set", "F001", "--state", "ignored"], "marking flag F001 ignored"),
     (["film", "{p}", "set", "f01", "--budget", "50"], "setting a film's budget"),
+    (["film", "{p}", "set", "f01", "--review-arrivals", "on"], "turning a film's review on arrival on or off"),
     (["flag", "{p}", "set", "F001", "--state", "addressed"], "marking flag F001 addressed"),
 ])
 def test_the_desk_panel_mark_refuses_the_directors_acts(capsys, proj, monkeypatch, args, what):
@@ -3361,7 +3363,7 @@ def test_a_sheet_or_plate_whose_file_is_gone_is_wanted_again(capsys, proj):
     assert fp.state_of(ledger(proj)["bible"]["locations"]["Yard"]) == "draft"
     # fill gives the missing picture, and only that
     ok(capsys, "location", proj, "fill", "Hall", new)
-    assert ledger(proj)["bible"]["locations"]["Hall"] == {"plate": "refs/new.png"}
+    assert ledger(proj)["bible"]["locations"]["Hall"] == {"plate": "refs/new.png", "plate_sha1": fp.file_sha1(new)}
     ok(capsys, "location", proj, "state", "Hall", "tested", "--evidence", "x")
 
 

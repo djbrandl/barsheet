@@ -5,9 +5,9 @@ It is read only because it has nothing to act with:
 - The desk puts the text together (Packet) and writes it to the tool's stdin. A file goes only when it is .md or .txt, lies
   inside the world's folder under one name, and has no key's name unless the ledger names it (fp.name_refused). Whatever goes
   is looked at first: a text that holds a key (fp.holds_key) is left out.
-- SETTINGS, for this one session (`--settings`, never saved), deny every action the tool's own rule parser knows; a deny
-  rule holds in every mode there. Strict permission is set beside it; the plan's login, no paid credits and the few variables
-  that reach it are gemini_tool.py's, the reviews' too.
+- How it is started is gemini_tool.py's, the reviews' too: the plan's login, no paid credits, the few variables that reach it,
+  and a deny rule for every action the program's own rule parser knows, which holds in every mode there. A turn denies all of
+  them and sets strict permission beside it (command).
 - It spends nothing past the plan: no turn starts while any settings file of the tool may have paid credits on
   (gemini_tool.credits_refusal), and a stream or a notice that says some were used ends the turn.
 - Its working folder is a new, empty one. What the tool brings of its own is looked at before each start (own_ways): with a
@@ -19,12 +19,11 @@ It is read only because it has nothing to act with:
   and every tool call begun and refused in the tool's own words. A field, a value or an order that is not listed ends the
   turn with no answer; so does a new build that adds one, until it is listed here.
 The flags are from `agy --help`, the shapes from antigravity.google/docs/cli/headless and from the types the program itself
-declares (read from its bytes, 2026-12-22, 1.5.28). Whether the real tool keeps to them is what tests/probe_gemini_turn.py
+declares (read from its bytes, 2026-12-22, 1.5.28 and 1.6.2). Whether the real tool keeps to them is what tests/probe_gemini_turn.py
 tries, by the director's hand; `proven` reads what it wrote down.
 """
 from __future__ import annotations
 
-import functools
 import hashlib
 import json
 import logging
@@ -50,8 +49,6 @@ FILE_MAX = 60_000    # characters of one file
 TOTAL_MAX = 300_000  # characters of the world's text in one turn
 TALK_TURNS, TALK_EACH, TALK_MAX = 12, 4_000, 24_000  # the conversation so far
 TEXT_EXT = (".md", ".txt")
-ACTIONS = gemini_tool.ACTIONS  # tests/probe_gemini_turn.py reads them from the program itself
-SETTINGS = gemini_tool.settings(toolPermission="strict", permissions=gemini_tool.denied())
 MODE = "strict"  # the permission mode the opening line must name
 USED_A_TOOL = "Gemini used a tool, which a turn here may not do, so it was stopped and its answer is not shown."
 NOT_KNOWN = "Gemini's tool answered in a way the desk does not know, so the turn was stopped and its answer is not shown."
@@ -84,7 +81,8 @@ def tool(paid) -> list[str] | None:
 
 
 def command(tool_cmd: list[str]) -> list[str]:
-    return [*tool_cmd, "--input-format", "stream-json", "--output-format", "stream-json", *gemini_tool.arguments(SETTINGS)]
+    held = gemini_tool.settings(toolPermission=MODE, permissions=gemini_tool.denied((), tool_cmd[-1]))
+    return [*tool_cmd, "--input-format", "stream-json", "--output-format", "stream-json", *gemini_tool.arguments(held)]
 
 
 def above() -> list[Path]:
@@ -143,16 +141,11 @@ def proven_file() -> Path:
     return Path(os.environ.get("BARSHEET_STATE") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "barsheet") / "gemini_read_only.json"
 
 
-@functools.lru_cache(maxsize=4)
-def _file_mark(path: str, size: int, changed: int) -> str:
-    with open(path, "rb") as fh:
-        return hashlib.file_digest(fh, "sha256").hexdigest()
-
-
-def version_mark(tool_cmd: list[str]) -> str:
-    """This build of the tool, started the way the desk starts it now: another build, or other settings, is not proven."""
-    st = os.stat(tool_cmd[-1])
-    return hashlib.sha256((_file_mark(tool_cmd[-1], st.st_size, st.st_mtime_ns) + json.dumps(command([]))).encode()).hexdigest()
+def version_mark(tool_cmd: list[str]) -> str | None:
+    """This build of the tool, started the way the desk starts it now: another build, or other settings, is not proven. None
+    for a program that cannot be read."""
+    known = gemini_tool.build(tool_cmd[-1])
+    return known and hashlib.sha256((known[0] + json.dumps(command(tool_cmd)[len(tool_cmd):])).encode()).hexdigest()
 
 
 def passes() -> dict:
@@ -165,11 +158,8 @@ def passes() -> dict:
 
 def proven(paid) -> bool:
     """The probe passed on this PC with this build of the tool and these settings."""
-    try:
-        found, kept = tool(paid), passes()
-        return bool(found and kept) and version_mark(found) in kept
-    except OSError:
-        return False
+    found, kept = tool(paid), passes()
+    return bool(found and kept) and version_mark(found) in kept
 
 
 def note_pass(tool_cmd: list[str], version: str, at: str) -> Path:
@@ -413,7 +403,7 @@ def trouble(text: str) -> str:
     return "quota" if gemini_tool.CREDIT.search(text) else review_run.trouble(text)
 
 
-# The stream's shapes: {field: what its value may be}. No field of the tool's stream names credits (1.5.28).
+# The stream's shapes: {field: what its value may be}. No field of the tool's stream names credits.
 def is_text(v) -> bool:
     return isinstance(v, str)
 
@@ -516,7 +506,7 @@ def refusal(name: str, call: dict) -> bool:
 
 
 # the tool's stderr naming one of its tools beside what it did, with no word that it did not
-RAN = (re.compile(rf"\b(?:tools?|hooks?|{'|'.join({*ACTIONS, *ASKS} - {'mcp'})})\b", re.I),
+RAN = (re.compile(rf"\b(?:tools?|hooks?|{'|'.join({*gemini_tool.ACTIONS, *ASKS} - {'mcp'})})\b", re.I),
        re.compile(r"\b(?:ran|run|running|execut(?:ed|ing)|wrote|writing|written|created|deleted|invoked|completed|succeeded|finished|done)\b", re.I))
 RAN_NOT = re.compile(r"\b(?:den(?:y|ied)|refused|reject\w*|not|never|no|blocked|disabled|without|cannot|auto-denied)\b|n't\b", re.I)
 

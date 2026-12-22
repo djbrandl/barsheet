@@ -590,7 +590,7 @@ export function mountPanel(el, shell) {
     const at = whereabouts(awayTo);
     const more = running.length > 1 ? ` (and ${running.length - 1} more)` : "";
     const text = t ? `${t.status.who}${at ? ` in ${at}` : ""}: ${t.stopping ? "Stopping" : t.status.says}${more}` : `Next message not sent${at ? ` in ${at}` : ""}`;
-    if (awayGo.textContent !== text) awayGo.textContent = text;
+    relabel(awayGo, text);
     awayGo.title = t ? `${text}. Open its conversation` : `${WHY[m.why]} Open its conversation`;
     awayStop.hidden = !t;
     away.classList.toggle("running", !!t);
@@ -1659,7 +1659,7 @@ export function mountPanel(el, shell) {
   /** Open a thread of the open project; select `mode`; prefill `text`, or send it with `send`: while a turn runs it is
    *  held as the next message, and with one held already it goes in the box. */
   function discuss(key, label, { mode, text, send: sendNow = false } = {}) {
-    if (!project || typeof key !== "string" || !key) return;
+    if (!project || typeof key !== "string" || !key) return false;
     if (isPlat(project)) key = PLATFORM_KEY; // the platform has one thread
     if (key !== (openKey.get(project) || generalKey(project)) || !cur()) {
       leave();
@@ -1674,13 +1674,17 @@ export function mountPanel(el, shell) {
       if (sendNow && withClaude(t.project, text)) return void toast("That is asked already: it runs now, or goes next.", "info"); // a second press
       if (sendNow && canAnswer(modelFor(t, t.mode)) && !t.busy && !goingNext(t.project)) {
         const r = runningT(t.project);
-        if (!r) return void send(text);
-        if (!r.stopping && holdNext(t, text, false)) return;
+        if (!r) {
+          send(text);
+          return true;
+        }
+        if (!r.stopping && holdNext(t, text, false)) return true;
       }
       putText(text);
-      return;
+      return false;
     }
     focusBox();
+    return false;
   }
 
   // the page asks before it closes or loads again over a held message, which goes with it

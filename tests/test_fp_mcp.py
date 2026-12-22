@@ -82,6 +82,7 @@ def refused(cfg, tool, args) -> str:
     ["flag", "alpha", "set", "F001", "--state=ignored"],
     ["gate", "alpha", "previs", "pass"],
     ["film", "alpha", "set", "f01", "--budget", "50"],
+    ["film", "alpha", "set", "f01", "--review-arrivals", "on"], ["film", "alpha", "set", "f01", "--review-arrivals=off"],
     ["film", "alpha", "add", "--title", "More", "--budget="],
     ["project", "alpha", "set", "--model", "idea=gemini"],
     ["project", "alpha", "set", "--title", "T", "--model=idea="],
@@ -422,6 +423,15 @@ def test_a_turn_reads_and_sets_background_even_when_it_looks_like_a_path(world):
                  ["project", "alpha", "set", "--background-file", "my_token.txt"],
                  ["lock", "alpha", "add", "--kind", "other", "--title", "x", "--file", "my_token.txt"]):
         assert "key or a secret" in refused(cfg, "fp", args), args
+    # no picture, video, sound, Blender file or document is one by its name (a document is looked into: fp.holds_a_key)
+    for name in ("color_key.png", "hall_key.png", "chroma key.blend", "color_key.json", "The Secret.md", "secret_door.png", "token_spin.mp4", "api_key.wav"):
+        mcp.check_path(cfg, f"refs/{name}")
+    for name in ("secrets_prod.json", "falkey.txt", "key.json", "elevenlabs.key", ".env.local"):
+        with pytest.raises(mcp.Refused, match="key or a secret"):
+            mcp.check_path(cfg, f"refs/{name}")
+    (alpha / "The Secret.md").write_text("r8_" + "aB3d" * 9, encoding="utf-8")  # made up
+    with pytest.raises(mcp.Refused, match="holds what reads as a key"):
+        mcp.check_path(cfg, "The Secret.md")
     text, _ = call(cfg, "fp", ["background", "alpha", "--film", "f01"])
     assert "sk-not-for-a-turn" not in text
     # the longest background still comes back whole, as text and as JSON with every character escaped

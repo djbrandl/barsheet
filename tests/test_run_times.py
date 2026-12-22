@@ -25,9 +25,9 @@ def test_no_past_run_says_so_and_a_like_run_comes_first(tmp_path):
     rt.add(a, "local", "live", "r1", "5 s at 480p", 700)       # nor does another kind's
     assert said("5 s at 480p") == "no run yet"
     rt.add(a, "paid", "live", "r2", "10 s at 720p", 300)
-    assert said("5 s at 480p") == "no run yet like this; the one other (10 s at 720p) took 5 min"
+    assert said("5 s at 480p") == "none of this size yet; the one before (10 s at 720p) took 5 min"
     rt.add(b, "paid", "live", "r3", "15 s at 720p", 600)       # every world's runs are this PC's
-    assert said("5 s at 480p") == "no run yet like this; 2 others took 5 min to 10 min, the last (15 s at 720p) 10 min"
+    assert said("5 s at 480p") == "none of this size yet; 2 others took 5 min to 10 min"
     rt.add(b, "paid", "live", "r4", "5 s at 480p", 120)
     assert said("5 s at 480p") == "the last run like this took 2 min"
     rt.add(a, "paid", "live", "r5", "5 s at 480p", 180)

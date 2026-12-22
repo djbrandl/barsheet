@@ -10,6 +10,8 @@ import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, di
 import { face, titled } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
+import { factTime, factKind, factCaution, withoutWords } from "../facts.js";
+import { arrivalsLine } from "../arrivals.js";
 import { runRoutine } from "../routines.js";
 import { outOfDateSec } from "../outofdate.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
@@ -201,14 +203,29 @@ async function setState(L, op, id, state, note) {
   await L.ctx.refreshAll().catch(() => {});
 }
 
+/** The flags of a page: what someone flagged, and folded under it what Gemini's reviews list, which waits on nobody. */
+export function flagsSection(L, flags, none) {
+  const facts = flags.filter((f) => f.state === "open" && f.report);
+  const open = flags.filter((f) => f.state === "open" && !f.report);
+  const tasks = flags.filter((f) => f.state === "task");
+  return sec("Flags", open.length + tasks.length, null,
+    open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, none),
+    facts.length ? h("details", { class: "rn-tool", open: L.factsOpen || undefined, on: { toggle: (e) => { L.factsOpen = e.target.open; } } },
+      h("summary", {}, `${facts.length} ${facts.length === 1 ? "fact" : "facts"} from Gemini's reviews, to read: nothing waits on ${facts.length === 1 ? "it" : "them"}`), facts.map((f) => flagRow(L, f, false))) : null);
+}
+
 export function flagRow(L, f, asTask) {
   const states = arr(L.film.model && L.film.model.vocab && L.film.model.vocab.flag_states);
   const key = f.item || "project";
   const label = itemLabel(key, L.film.model);
+  const of = f.report ? arr(L.film.model && L.film.model.reports).find((r) => r.id === f.report) : null; // Gemini's own fact
   return h("div", { class: "fl-row" },
     h("div", { class: "fl-row-text" },
       h("span", {}, h("a", { class: "mono small", href: itemHref(L.project, key, L.film.model) }, label), h("span", { class: "small faint" }, `  ${[f.id, f.by ? `by ${f.by}` : "", f.date ? fmt.date(f.date) : ""].filter(Boolean).join(" · ")}`)),
+      f.kind ? h("span", { class: "small muted" }, [factTime(f), factKind(f), of ? `from the review of ${itemLabel(of.item, L.film.model)}` : ""].filter(Boolean).join(" · ")) : null,
       h("span", {}, f.text || ""),
+      factCaution(f) ? h("span", { class: "small muted" }, factCaution(f)) : null,
+      withoutWords(f.without) ? h("span", { class: "small amber" }, withoutWords(f.without)) : null,
       f.cause ? h("span", { class: "small faint" }, f.cause) : null,
       f.note ? h("span", { class: "small muted" }, `note: ${f.note}`) : null),
     h("div", { class: "fl-row-acts" },
@@ -289,6 +306,8 @@ export function itemFilm(key, d, model) {
     return sc ? sc.film || null : null;
   };
   switch (kind) {
+    case "film":
+      return id.split("/")[0];
     case "scene":
     case "timeline":
       return filmOfScene(id);
@@ -317,13 +336,9 @@ function attention(L) {
   if (!aff || !model) return h("p", { class: "small faint" }, "Out of date and flags could not be read.");
   // this film's own items; the world's (cast, places, library, locks) are on the world page
   const mine = (x) => itemFilm(x.item, L.film.d, model) === L.fid;
-  const flags = arr(aff.flags).filter(mine);
-  const open = flags.filter((f) => f.state === "open");
-  const tasks = flags.filter((f) => f.state === "task");
   return [
     outOfDateSec(L, L.fid),
-    sec("Flags", open.length + tasks.length, null,
-      open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, "No open flags on this film's scenes, shots or jobs.")),
+    flagsSection(L, arr(aff.flags).filter(mine), "No open flags on this film's scenes, shots or jobs."),
   ];
 }
 
@@ -340,6 +355,7 @@ function filmFactsSec(L) {
       row("Target length", f.target_length_s ? `${f.target_length_s} s` : null),
       row("Planned", L.lay && L.lay.planned !== null ? `${L.lay.planned} s` : "no length yet"),
       row("Budget", f.budget_usd ? fmt.money(f.budget_usd) : null),
+      h("dt", {}, "Review on arrival"), h("dd", {}, arrivalsLine(L.ctx, L.fid, f.review_arrivals, L.film.model)),
       row("Order among the films", f.order),
       row("Scenes", arr(f.scenes).length),
       row("Spent", `${spentWords(f)}${sp.unpriced ? `, ${sp.unpriced} ${sp.unpriced === 1 ? "take" : "takes"} not priced` : ""}`),
