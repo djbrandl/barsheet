@@ -859,7 +859,7 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
                           "| 90 | 0-3 s | medium / eye level / push in | hall | Zed | Zed waits | cut |\n")
     touch(p / "track.wav", b"RIFF" + bytes(40))
     touch(p / "report.md", "facts\n")
-    lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "scene", "ref", "learn", "flag", "report")]
+    lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "scene", "ref", "learn", "flag", "report", "continuity")]
     lists += [["audio", "s01", "list"], ["line", "s01", "list"]]
     reads = [["status"], ["next"], ["ready"], ["affected"], ["background"], ["history"], ["symptoms"], ["sends", "j_a"],
              ["verify"], ["package", "j_a"], *lists]
@@ -870,7 +870,7 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
               ["learn", "add", "--text", "doors open inward"], ["flag", "add", "--item", "scene:s01", "--text", "two doors"],
               ["report", "add", "--item", "take:j_a/1", "--by", "gemini", "--file", "report.md", "--of", "beats.md"],
               ["art", "s01", "beats", "add", "beats.md"], ["plan", "s01", "add", "beats.md"], ["shots", "s01", "import", "shots.md"],
-              ["shot", "s01", "add", "sh020", "--range", "0", "2"], ["note", "s01", "--text", "slower"],
+              ["shot", "s01", "add", "sh020", "--range", "0", "2"], ["continuity", "set", "s01", "--time", "dusk"], ["note", "s01", "--text", "slower"],
               ["audio", "s01", "add", "track.wav", "--kind", "sfx", "--at", "0"],
               ["line", "s01", "add", "--who", "Bronson", "--text", "Shut it."],
               ["job", "s01", "add", "j_n", "--shots", "sh020", "--duration", "5"], ["take", "j_a", "1", "price", "--usd", "2"],
@@ -2872,11 +2872,13 @@ def test_the_story_and_job_reads(pdesk):
     ok(d, {"op": "job.ref.add", "scene": "s01", "id": "j_new", "ref": "r001", "role": "location"})
     status, job, _ = d.get("/api/projects/beta/job?id=j_new")
     assert status == 200 and set(job) == {"job", "scene", "package", "problems", "package_error", "written", "prompt",
-                                          "refs", "takes", "sends", "film", "locks", "lock_notices", "same_failure", "run"}
+                                          "refs", "takes", "sends", "film", "locks", "lock_notices", "real_notices", "same_failure", "run",
+                                          "prompt_check"}
     assert (job["film"], job["locks"], job["lock_notices"], job["same_failure"]) == ("f01", [], [], [])
     assert job["scene"] == "s01" and job["job"]["id"] == "j_new" and "takes" not in job["job"]
     assert isinstance(job["package"], dict) and job["package"]
     assert isinstance(job["problems"], list) and job["package_error"] is None and job["prompt"] is None
+    assert job["prompt_check"] == {}  # no prompt to read
     assert job["written"] == {"exists": False, "stale": False}
     assert job["refs"] == [{"id": "r001", "role": "location", "at_s": None, "kind": "image", "path": "refs/plate.png",
                             "url": "/media/beta/refs/plate.png", "about": "the car"}]
@@ -2884,6 +2886,7 @@ def test_the_story_and_job_reads(pdesk):
     assert d.get("/api/projects/beta/job?id=j_new")[1]["written"] == {"exists": True, "stale": False}
     j_b = d.get("/api/projects/beta/job?id=j_b")[1]
     assert j_b["prompt"] == {"v": "v1", "text": "A door.\n"} and [t["n"] for t in j_b["takes"]] == [1, 2, 3, 4]
+    assert j_b["prompt_check"]["v"] == "v1" and {r["id"] for r in j_b["prompt_check"]["rows"]} >= {"buzzwords", "camera"}
     assert j_b["takes"][0]["file"]["url"] == "/media/beta/jobs/j_b/take_1.mp4"
     for bad_id in ("nope", "../x", ""):
         assert d.get("/api/projects/beta/job?id=" + quote(bad_id))[:2] == (404, {"error": "no such job"})

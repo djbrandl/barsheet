@@ -9,6 +9,13 @@ fp project <p> set [init's flags but --title optional; --length ""/--bpm "" clea
 fp project <p> set --background T | --background-file F               # the world's background: backstory, context; "" clears
 fp film <p> add --title T [--about T] [--length S] [--order k]   # a new film fNN (never reused)
 fp film <p> set <fid> [--title T] [--about T] [--length S|""] [--order k] | remove <fid> | list [--json]
+fp film <p> fork <fid> [--title T]                        # the director's: the film again as a variant, "<title> (variant)" by default
+    # new ids for its scenes, shots and current jobs, and an own file for each text (idea, script, beats, plan, prompts);
+    #   versions keep their verdict, jobs start as drafts with their prompt pending. Pictures, guides, clips and sounds
+    #   are named, not copied; cast, places, locks and library are shared. Takes, costs, caps, budget, flags, reports,
+    #   the finish gate and history jobs stay with the parent. A copied job's --context-from names the copy's take.
+    #   `remove <fid>` on a variant is the director's: it goes whole, its files stay, and it can be reverted. Refused once one of
+    #   its jobs was run, a report is about it, or it holds a scene that was not copied with it
     # add and set also take --budget USD (0.01 to 100000, "" clears; what the director means to spend: a desk turn may not
     #   set it, and going over it refuses nothing)
     # add and set also take --background T | --background-file F (the film's background, at most 12000 characters; "" clears)
@@ -19,6 +26,9 @@ fp bible <p> set story|canon|style|lessons <path-or-ref>
 fp cast <p> add|set <Name> [--sheet P] [--voice P] [--height "6'8\""] [--colour red] [--lora P] [--about T] [--voice-id ID] [--voice-name N]   # also: list
 fp cast <p> remove <Name>                                   # refused while a shot, line, library entry or lock names it
 fp location <p> add|set <name> [--plate P] [--about T]      # add needs one of them; also: list, remove <name>
+    # cast, location and ref add|set (ref want too): [--real "<real game or world>"] [--real-refs r004,r007]; "" clears.
+    #   A desk turn replaces no words, height, sheet, plate, LoRA or prompt of such a design, writes and removes no lock of it,
+    #   does not remove it, and replaces no wardrobe a scene gives it; with a source picture named it fills what is empty (ledger.md)
 fp cast|location <p> fill <name> <file>                     # the sheet or plate it has none of (or whose file is gone); never replaces one
 fp cast|location <p> state <name> draft|tested|locked [--evidence E] [--note T]   # tested needs --evidence; a place whose plate is not there stays draft
     # locked, and leaving locked, are the director's; while locked --sheet/--voice/--plate and remove are refused
@@ -30,6 +40,13 @@ fp lock <p> state <KNNN> draft|tested|locked [--evidence E] [--note T] | remove 
 fp scene <p> add <sid> --name N [--purpose "..."] [--order k] [--film F]   # default: the only film; also: list
 fp scene <p> set <sid> [--name N] [--purpose T] [--order k] [--film F] [--track quick|full|direct] [--motion none|context|chain] [--motion-note T]
     # --film moves the scene with its shots, jobs and takes
+fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|night] [--time-why W] [--new-day on|off]
+    # [--scene-props P [--scene-props-why W]]: props nobody carries, held against the last earlier scene in the same place
+    # [--cast <Name> --wardrobe W --props P --injuries I, each with its -why]; a few words each, parts apart by commas; "" clears
+    # --new-day: the scene starts another day (a dawn or morning after a night does by itself), so an earlier hour is no contradiction
+    # a value is held against the last earlier scene of the film that says something of the same thing; another one is a
+    #   contradiction until its -why says the change is meant (the director's; a new value drops it). A notice, no gate
+fp continuity <p> list [--film F] [--json]
 fp scene <p> remove <sid>                                   # only an empty scene (no versions, shots, jobs, audio)
 fp scene <p> track <sid> quick|full|direct                  # the director's track
 fp plan <p> <sid> add <plan.md> [--note "..."] [--out-of-order "<the director's words>"]   # reads Track:, sets the track
@@ -82,6 +99,7 @@ fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wan
 fp ref <p> set <rNNN> [add's flags; "" clears] | state <rNNN> draft|tested|locked [--evidence E] [--note T]
 fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a job sends it or it is locked
 fp package <p> <jid> [--write]    # targets.py compiles the job for its target; --write writes jobs/<jid>/package.json
+    # without --write, each prompt law the current prompt breaks follows as a notice: line, with its line number
 fp learn <p> add --text T [--source S] [--by director|claude] [--platform]   # --platform also files it as PNNNN
 fp learn <p> set <LNNN> [--state kept|dropped] [--note T] | list
 fp affected <p> [--film F] [--json]   # read-only: everything that no longer agrees (ledger.md, What a change touches)
@@ -123,7 +141,7 @@ ledger-sound.md); `film list` prints `fp.film_facts`; `ready` prints `fp.readine
 
 **For the desk** (functions the server calls): `fp.film_facts(data, fid)` -> `{id, title, about, order, background_characters,
 target_length_s (its own, else the format's), budget_usd (or null), over (dollars past it, or null), scenes [sid in order], planned_s (each scene's planned length: its shot ranges, else its current jobs' lengths, else its plan's runtime), spend {takes, costs
-(entries naming its jobs), outside (its jobs' takes the ledger does not hold: `fp.off_ledger`), total, unpriced}, waiting (pending verdicts), step ("step N/7 name"), step_key, finish}`;
+(entries naming its jobs), outside (its jobs' takes the ledger does not hold: `fp.off_ledger`), total, unpriced}, waiting (pending verdicts), step ("step N/7 name"), step_key, finish, forked_from {film, title, gone} or null}`;
 `fp.film_step(L, film)` (the step of `fp.next_work(L, film)`); `fp.readiness(L, film=None, scene=None, job=None)` -> `{"films": [{id, title, counts,
 scenes: [{id, name, track, counts, needs, shots: [{shot, range_s, job, needs [{key, kind, label, exists, state,
 own_job, note, optional[, notices]}], draft {ready, why}, final {ready, unmet [{rung, why}], waived, waived_unmet},
@@ -171,7 +189,8 @@ identity, place, look and voice at the cast, place and locks of the job's shots;
 runtime; a sound or timed note past the scene; a film's scenes over its target length (its own, else the format's),
 or under it once every scene has a plan); `older-than` (script before story, beats before script, plan before beats, the prompt of a ladder or draft
 job before its plan; history jobs are left out); `missing` (a shot, a library entry or a chain panel a job names);
-`stale-report`; `stale-voice` (ledger-sound.md).
+`stale-report`; `stale-voice` (ledger-sound.md); `continuity` (two scenes of a film that contradict each other in time of day,
+wardrobe, props or injuries, with no reason given).
 
 **Who changed what**: `fp history <p> [--item KEY] [--limit N] [--json]` lists the changes, newest first, of the world or of
 one item and what is inside it (KEY: an item key as above). `fp revert <p> <n> [--seen N]` puts back what change n

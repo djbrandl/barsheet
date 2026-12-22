@@ -24,6 +24,11 @@
 /* ---------------------------------------------------------------- pictures, versions and the inbox */
 .lib-refgrid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 .lib-ref { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.src-line { display: flex; flex-direction: column; gap: 6px; }
+.src-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.src-thumbs .thumb { width: 96px; font-size: 11px; }
+.src-group { margin-top: 12px; }
+.src-name { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
 
 .lib-look { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .lib-look-title { font-size: 14px; font-weight: 600; color: var(--text); }
