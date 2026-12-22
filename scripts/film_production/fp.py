@@ -5270,7 +5270,7 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
 
     for kind, key, what in (("cast", "cast", "sheet"), ("locations", "locations", "plate")):
         for name in entry.get(key) or []:
-            one, at = (bible.get(kind) or {}).get(name) or {}, words.find(name.lower())
+            one, at = (bible.get(kind) or {}).get(name) or {}, words.find(str(name).lower())
             at = at if at >= 0 else len(words)
             put(f"{name}'s {what}", one.get(what), at)
             for rid in real_designs.refs(one):
