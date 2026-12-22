@@ -96,7 +96,8 @@ function waitingFor(d) {
 
 /** The lamp of what waits on a job: a take to pick comes before a run that failed. */
 const waitLamp = (waits) => (waits.some((w) => w.kind === "take") ? ["you", "your pick"]
-  : waits.some((w) => w.kind === "unanswered") ? ["you", "no answer: it may have been charged"]
+  : waits.some((w) => w.kind === "unanswered" && w.state !== "running") ? ["you", "no answer: it may have been charged"]
+  : waits.some((w) => w.kind === "unanswered") ? ["you", "its run waits for the provider"]
   : waits.some((w) => w.kind === "unfetched") ? ["you", "paid for, not here yet"] : ["stop", "the last run failed"]);
 
 /** What runs now: [{kind, job?, key?, scene?}] from the run status, the machine's lamp. */

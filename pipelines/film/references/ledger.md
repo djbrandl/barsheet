@@ -189,8 +189,13 @@ a `--go` or `--resume`; the take gets its grade, target and `made_with`:
   ledger does not read, the record keeps the bare facts and they are told at registration. Without that record (a
   run of `seedance_comfy.py`, a video added by hand) a paid take's `made_with` is `null`;
 - `take_N.json` is written before the request goes out (`asked`: what, price, time) and gets the id after. A refusal removes
-  it. With no id it is open: it may have been charged, it counts as spent, and `--go` waits for `--not-made N`;
-- `--resume <id>` reads the route from that record, not from the job. An id no record holds is taken for the one open request;
+  it. With no id it is open: it may have been charged, it counts as spent, and `--go` waits for `--not-made N`. A record
+  that cannot be read is open too (`--not-made N` sets a damaged one aside as `take_N.json.set-aside`), unless the ledger
+  has its take. What another world sent is not open. `fp.unanswered` answers this for the desk and the runner;
+- `jobs/<jid>/send.lock` is held while a run waits for its answer: nothing closes that request meanwhile;
+- `--resume <id>` reads the route from that record, not from the job. An id no record holds is that of the open request;
+  with several open, `--take N` says which. `fp take <p> <jid> add <file> --request-id ID` (`--asked N`) closes it too;
+- a provider's key goes only to that provider's own host over https, whatever address a record names, and follows no redirect;
 - `--go --confirmed '{"usd", "mark"}'` (the desk always passes it; the mark is `fp.run_mark`, the one the page was shown)
   sends what is marked at that price or nothing. What is checked, priced and uploaded is a private copy taken at the start, in the
   dry run too. WaveSpeed's own quote is printed and not held to the confirmed price: that is the price computed here;

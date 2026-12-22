@@ -8,7 +8,7 @@ import { h, add, clear, fmt, button, errorText, emptyState, spinner, toast, atte
 import { stepHref } from "../nav.js";
 import { approveTake, rejectTake, undoVerdict, verdictNotices, routeView } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
-import { sec, waitTitle, lookButton, clearFailed, textRowHref } from "./film.js";
+import { sec, waitTitle, lookButton, clearFailed, notMadeLabel, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, worlds, sig, seq, busy, symptoms, said, list, head}
@@ -104,7 +104,7 @@ function row(L, world, w) {
       keyed(lookButton(w.file, world.name), "look"),
       w.kind === "take" ? [act("approve", "Approve", "approve"), act("reject", "Reject", "")] : null,
       w.kind === "failed" ? act("clear", "Clear", "") : null,
-      w.kind === "unanswered" ? act("clear", "It was not made", "") : null,
+      w.kind === "unanswered" && notMadeLabel(w) ? act("clear", notMadeLabel(w), "") : null,
       w.kind === "unfetched" ? h("a", { class: "btn small", href: pageOf(world, w) }, "Fetch it on Shots") : null)), key, `${name}, ${placeOf(world, w)}`);
 }
 

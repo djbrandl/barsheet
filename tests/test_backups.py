@@ -427,8 +427,10 @@ def test_an_opened_world_starts_new_sessions_and_leaves_a_sent_request_to_the_wo
     asked = {"at": "2026-12-20T10:00:00Z", "what": "5 s", "usd": 1}
     touch(world / "jobs/j1/take_3.json", json.dumps({"asked": {"id": "no-answer", **asked}}))
     touch(world / "jobs/j1/take_4.json", json.dumps({"asked": {"id": "not-made", **asked, "cleared": "2026-12-20T11:00:00Z"}}))
+    touch(world / "jobs/j1/fal_uploads.json", '{"sha": {"url": "https://elsewhere.test/x.png", "copied": true}}')
     _, z = archive(capsys, world)
     ok(capsys, "open-archive", tmp_path / "copy", z)
+    assert not (tmp_path / "copy/jobs/j1/fal_uploads.json").exists()  # an address from there is not sent from here
     text = (tmp_path / "copy/discussions/project.jsonl").read_text(encoding="utf-8").splitlines()
     assert text[1] == line and json.loads(text[2])["type"] == "opened"
     assert fp.requests_elsewhere(tmp_path / "copy") == {"req-unfetched": "proj", "no-answer": "proj"}

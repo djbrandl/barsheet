@@ -5,7 +5,8 @@
     python tests/fake_seedance_runner.py <job folder> --resume <id>   # finishes the take that id's take_N.json names
 
 What it sends is read, held to --confirmed and kept in take_N.json with the live runner's own functions.
-FAKE_RUNNER_MODE: ok (default) | notready | lint | nobill | crash (dry run) | fail | noledger | notake | refused | noanswer (--go).
+FAKE_RUNNER_MODE: ok (default) | notready | lint | nobill | crash (dry run) | fail | noledger | notake | refused | noanswer |
+unwritten (--go: the id is said and not written) | unknown (--resume: the provider does not know the id).
 FAKE_RUNNER_SECONDS: the wait of --go and --resume after take_N.json (default 2); FAKE_RUNNER_PRE_SECONDS: the wait of
 --go before it (default 0), as the live runner uploads and submits first. FAKE_RUNNER_MARKER: a file that gets one line per
 invocation (its arguments), so a test can count them.
@@ -75,6 +76,7 @@ def main() -> None:
     ap.add_argument("--route")
     ap.add_argument("--lint-override", metavar="REASON")
     ap.add_argument("--confirmed")
+    ap.add_argument("--take", type=int)
     args = ap.parse_args()
     marker = os.environ.get("FAKE_RUNNER_MARKER")
     if marker:
@@ -86,18 +88,18 @@ def main() -> None:
         sys.exit("refused: a paid run cannot be started from the desk's Claude panel. The director starts it.")
     job_dir = Path(args.job).resolve()
     if args.resume:
-        hit = None
-        for f in job_dir.glob("take_*.json"):
-            m = re.fullmatch(r"take_(\d+)\.json", f.name)
-            rec = json.loads(f.read_text(encoding="utf-8"))
-            if m and rec.get("prediction_id") == args.resume:
-                hit = (int(m.group(1)), rec)
-        job = {}
-        if hit is None:
+        real = live()
+        n, rec, opened = real.take_for(job_dir, args.resume, args.take)
+        if rec is None:
             sys.exit(f"no take_N.json holds request {args.resume}")
         print(f"  resuming request {args.resume} (no new charge)", flush=True)
         time.sleep(wait)
-        finish(job_dir, job, hit[0], hit[1], register=True)
+        if mode == "unknown":
+            sys.exit(f"NOT FETCHED: the provider gave no take for the request {args.resume} (HTTP 404). Look at the id on its "
+                     f"own page. Take {n} stays as it is.")
+        if opened and not real.load_fp().answer_request(job_dir, n, args.resume):
+            sys.exit(f"NOT FETCHED: the request of take {n} is not open any more. Look again.")
+        finish(job_dir, {}, n, {**rec, "prediction_id": args.resume}, register=True)
         return
     job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
     usd = price(job)
@@ -120,18 +122,21 @@ def main() -> None:
         if mode == "notake":
             print("  the provider answered nothing (fake)", flush=True)
             return
-        n = next_take(job_dir)
-        pid = "fake-" + secrets.token_hex(6)
-        asked = {"route": job.get("route"), **real.ask(f"{inp.get('duration')} s at {inp.get('resolution')}", usd), "sent": kept}
-        real.write_record(job_dir / f"take_{n}.json", asked)
-        if mode == "noanswer":
-            sys.exit(real.UNSURE.format("the requests list on the fal dashboard") + " HTTP 502 <html>Bad gateway</html>")
-        if mode == "refused":
-            (job_dir / f"take_{n}.json").unlink()
-            raise real.NotMade("submit refused: HTTP 422 a reply of the provider.")
-        rec = {**asked, "prediction_id": pid}
-        real.write_record(job_dir / f"take_{n}.json", rec)
-        print(f"  request {pid} submitted -> take_{n}.json (resume with --resume {pid})", flush=True)
+        with real.asking(job_dir):
+            n = next_take(job_dir)
+            pid = "fake-" + secrets.token_hex(6)
+            asked = {"route": job.get("route"), **real.ask(f"{inp.get('duration')} s at {inp.get('resolution')}", usd), "sent": kept}
+            real.write_record(job_dir / f"take_{n}.json", asked)
+            if mode == "noanswer":
+                sys.exit(real.UNSURE.format("the requests list on the fal dashboard") + " HTTP 502 <html>Bad gateway</html>")
+            if mode == "refused":
+                (job_dir / f"take_{n}.json").unlink()
+                raise real.NotMade("submit refused: HTTP 422 a reply of the provider.")
+            print(f"  request {pid} submitted -> take_{n}.json (resume with --resume {pid})", flush=True)
+            if mode == "unwritten":
+                sys.exit(1)
+            rec = {**asked, "prediction_id": pid}
+            real.write_record(job_dir / f"take_{n}.json", rec)
         time.sleep(wait)
         if mode == "fail":
             sys.exit(f"poll stopped: fake provider error; the job may still be running; resume with --resume {pid}")

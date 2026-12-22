@@ -142,6 +142,7 @@ export default {
       startedTake: null,
       resuming: null,
       clearing: false,
+      typedIds: {}, // what the director typed as a request's id, by "job/take"
     };
     S = mine;
     add(el, spinner());
@@ -767,7 +768,7 @@ function schedulePoll() {
   if (!mine) return;
   clearTimeout(mine.runTimer);
   const st = mine.runStatus;
-  const going = !!st && (!!st.busy || (!!st.run && st.run.state === "running"));
+  const going = !!st && (!!st.busy || (!!st.run && st.run.state === "running") || (st.unanswered || []).some((u) => u.running));
   if (going) mine.runTimer = setTimeout(loadRun, RUN_POLL_MS);
 }
 
@@ -881,9 +882,7 @@ const canStart = (job, f) => !!f && !(f.gate && !f.gate.ok) && !!job.cap;
 
 /** The unsettled paid requests. again: {usd, budget} when the press that closes one can go on to a new take at that price or less. */
 function openView(jobId, unfinished, open, again, rs) {
-  return [open.length ? h("div", { class: "rev-unfinished" }, open.map((u) => h("div", { class: "col" },
-    h("div", { class: "rev-line amber", attrs: { role: "status" } }, u.said),
-    paidRow(open.length === 1 && again && again.budget, notMadeButton(jobId, u, open.length === 1 ? again : null, rs))))) : null,
+  return [open.length ? h("div", { class: "rev-unfinished" }, open.map((u) => openRow(jobId, u, open.length === 1 ? again : null, rs))) : null,
   unfinished.length ? h("div", { class: "rev-unfinished" },
     h("div", { class: "rev-sub" }, "Paid for, and not here yet"),
     unfinished.map((u) => h("div", { class: "row wrap rev-unf-row" },
@@ -892,6 +891,32 @@ function openView(jobId, unfinished, open, again, rs) {
       h("span", { class: "faint small mono truncate", title: "request id" }, u.request_id),
       h("span", { class: "spacer" }),
       u.original ? null : fetchButton(jobId, u.request_id, rs, u.on_disk === true)))) : null];
+}
+
+/** One request without an answer: what is known of it, and the two answers the director can give after a look at the provider's page. */
+function openRow(jobId, u, again, rs) {
+  const said = h("div", { class: "rev-line amber", attrs: { role: "status" } }, u.said);
+  const look = button("Look again", { small: true, onClick: () => loadRun() });
+  if (u.running || u.unread === "held") return h("div", { class: "col" }, said, h("div", { class: "row wrap" }, look));
+  if (u.unread) return h("div", { class: "col" }, said, h("div", { class: "row wrap" }, look, notMadeButton(jobId, u, null, rs)));
+  return h("div", { class: "col" }, said, madeForm(jobId, u, rs), paidRow(again && again.budget, notMadeButton(jobId, u, again, rs)));
+}
+
+/** "It was made": the request's id from the provider's page, filled in when the run left it, and the fetch into its own take. */
+function madeForm(jobId, u, rs) {
+  const key = `${jobId}/${u.take}`;
+  const mine = S;
+  const typed = Object.hasOwn(mine.typedIds, key) ? mine.typedIds[key] : u.request_id || "";
+  const input = h("input", { class: "input mono", type: "text", value: typed, autocomplete: "off", spellcheck: false, maxlength: "120",
+    placeholder: "Request id, from the provider's page", attrs: { "aria-label": `Request id of take ${u.take}, from the provider's page` } });
+  const fetchIt = button("It was made: fetch it (no new charge)", { disabled: rs.elsewhere || mine.resuming !== null || mine.clearing, onClick: () => {
+    const id = input.value.trim();
+    if (!id) { input.focus(); toast("Paste the request's id from the provider's page first.", "info"); return; }
+    fetchResult(jobId, id, fetchIt, u.take);
+  } });
+  input.addEventListener("input", () => { mine.typedIds[key] = input.value; });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fetchIt.click(); } });
+  return h("div", { class: "row wrap" }, input, fetchIt);
 }
 
 /** The unsettled paid requests of a job that is no paid run now: its target changed, or its job.json is gone. */
@@ -908,7 +933,7 @@ function renderEarlier() {
 
 function notMadeButton(jobId, u, again, rs) {
   if (S.clearing && again && again.usd !== null) return h("span", { class: "muted" }, spinner(), " Starting...");
-  const label = !again ? "It was not made" : again.usd === null ? "It was not made: run again" : `It was not made: run again for ${money(again.usd)}`;
+  const label = u.unread ? "It was not made: set the record aside" : !again ? "It was not made" : again.usd === null ? "It was not made: run again" : `It was not made: run again for ${money(again.usd)}`;
   return button(label, { kind: again && again.usd !== null ? "primary danger rev-spend" : "", disabled: rs.elsewhere || S.clearing, onClick: () => notMade(jobId, u, again) });
 }
 
@@ -996,8 +1021,8 @@ function fetchButton(jobId, requestId, rs, onDisk = false) {
   return onDisk || !time ? btn : [h("span", { class: "muted small" }, `Time: ${time}.`), btn];
 }
 
-/** Fetches a result already paid for. One call per press; the page never repeats it. */
-async function fetchResult(jobId, requestId, btn) {
+/** Fetches a result already paid for. One call per press; the page never repeats it. take: the one without an answer that this id is of. */
+async function fetchResult(jobId, requestId, btn, take) {
   const mine = S;
   if (!mine || mine.resuming !== null) return;
   mine.resuming = requestId;
@@ -1006,7 +1031,7 @@ async function fetchResult(jobId, requestId, btn) {
   if (tk) tk.note = null;
   renderTake();
   try {
-    const r = await api.runResume(mine.project, { job: jobId, request_id: requestId });
+    const r = await api.runResume(mine.project, { job: jobId, request_id: requestId, ...(take === undefined ? {} : { take }) });
     if (S !== mine) return;
     if (r && r.run) {
       mine.sawRunning.add(r.run.id);

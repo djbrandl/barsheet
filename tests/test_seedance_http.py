@@ -68,7 +68,8 @@ class Answer:
 
 class Net:
     """`requests` as the runner uses it. uploading(): called before a file is opened for its upload; meanwhile(): once
-    the paid request is in; answer: what it gets instead of its id (an Answer, or an exception that is raised)."""
+    the paid request is in; answer: what it gets instead of its id (an Answer, or an exception that is raised); keyed:
+    every address a key went to; elsewhere: the state's address answers with a redirect there."""
 
     class RequestException(Exception):
         pass
@@ -76,11 +77,20 @@ class Net:
     def __init__(self):
         self.uploads, self.sent, self.meanwhile, self.down = [], [], lambda: None, False
         self.uploading, self.answer, self.fetched = lambda: None, None, []
+        self.keyed, self.elsewhere = [], None
 
     def Session(self):  # noqa: N802
         return self
 
-    def post(self, url, headers=None, json=None, data=None, timeout=None):
+    def key(self, url, headers, allow_redirects):
+        """As `requests` does: a redirect is followed with the header unless the call says not to."""
+        if "test" in (headers or {}).get("Authorization", ""):
+            self.keyed.append(url)
+            if self.elsewhere and allow_redirects:
+                self.keyed.append(self.elsewhere)
+
+    def post(self, url, headers=None, json=None, data=None, timeout=None, allow_redirects=True):
+        self.key(url, headers, allow_redirects)
         if "auth/token" in url:
             self.uploading()
             return Answer({"token": "t", "token_type": "Bearer"})
@@ -97,10 +107,13 @@ class Net:
         q = f"https://queue.fal.run/x/requests/r{len(self.sent)}"
         return Answer({"request_id": f"r{len(self.sent)}", "status_url": q + "/status", "response_url": q})
 
-    def get(self, url, headers=None, timeout=None, stream=False):
+    def get(self, url, headers=None, timeout=None, stream=False, allow_redirects=True):
+        self.key(url, headers, allow_redirects)
         if url == VIDEO:
             return Answer(data=b"the take")
         self.fetched.append(url)
+        if self.elsewhere:
+            return Answer({}, status=302)
         if url.endswith("/status"):
             return Answer({"status": "COMPLETED"}) if not self.down else Answer({}, status=404)
         return Answer({"video": {"url": VIDEO}})
@@ -303,19 +316,55 @@ def test_a_copy_that_cannot_be_removed_does_not_decide_how_the_run_ends(live, mo
 def test_copies_left_by_a_killed_run_go_at_the_next_start_and_a_live_runs_stay(live, monkeypatch, tmp_path):
     (tmp_path / "temp").mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
-    dead, going, new = (tmp_path / "temp" / f"barsheet_send_{x}" for x in ("dead", "going", "new"))
-    for d in (dead, going, new):
-        touch(d / "held")
+    dead, going, new, other, bare = (tmp_path / "temp" / f"barsheet_send_{x}" for x in ("dead", "going", "new", "other", "bare"))
+    for d in (dead, going, new, other, bare):
         touch(d / "image_1" / "a.png")
-    for d in (dead, going):
+        if d is not bare:
+            touch(d / "held", b"" if d is other else live.mod.COPIES_MARK)
+    for d in (dead, going, other, bare):
         os.utime(d, (time.time() - 3600,) * 2)
     lock = fp.FileLock(going / "held")
     assert lock.acquire(0)
     try:
         assert live.go() == ""
-        assert copies() == {"barsheet_send_going", "barsheet_send_new"} and (going / "image_1" / "a.png").is_file()
+        assert copies() == {f"barsheet_send_{x}" for x in ("going", "new", "other", "bare")}  # not ours to remove: no mark
+        assert (going / "image_1" / "a.png").is_file() and [f.name for f in bare.iterdir()] == ["image_1"]
     finally:
         lock.release()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is Windows's")
+@pytest.mark.parametrize("marked", [True, False])
+def test_the_sweep_goes_through_no_junction(live, monkeypatch, tmp_path, marked):
+    import _winapi
+    (tmp_path / "temp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
+    kept = touch(tmp_path / "mine" / "a.png").parent
+    if marked:
+        touch(kept / "held", live.mod.COPIES_MARK)
+    os.utime(kept, (time.time() - 3600,) * 2)
+    was = sorted(f.name for f in kept.iterdir())
+    _winapi.CreateJunction(str(kept), str(tmp_path / "temp" / "barsheet_send_link"))
+    assert live.go() == "" and copies() == {"barsheet_send_link"}
+    assert sorted(f.name for f in kept.iterdir()) == was
+
+
+def test_a_live_runs_copies_carry_the_mark_and_are_held(live, monkeypatch, tmp_path):
+    (tmp_path / "temp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
+    seen = []
+
+    def look():
+        [d] = (tmp_path / "temp").glob("barsheet_send_*")
+        seen.append(fp.FileLock(d / "held").acquire(0))
+        os.utime(d, (time.time() - 3600,) * 2)
+        with live.mod.copies_folder():  # another run starts meanwhile
+            seen.append(any(d.rglob("*.png")))
+    live.net.meanwhile = look
+    assert live.go("--go", live.confirmed()) == "" and seen == [False, True]
+    with live.mod.copies_folder() as d:
+        pass
+    assert not d.exists()
 
 
 # --------------------------------------------------------------------------- a paid request that got no answer
@@ -357,6 +406,239 @@ def test_a_request_found_on_the_providers_page_is_fetched_as_what_was_asked_for(
     [take] = job_of(live.p)["takes"]
     assert (take["request_id"], take["usd"], take["made_with"]["duration_s"]) == ("found-1", 2.36, 5)
     assert Path(take["path"]).name == "take_1.mp4" and fp.unanswered(live.jd) == []
+
+
+def ask_for(live, n: int, **asked) -> Path:
+    """take_<n>.json as a run leaves it that was killed while it asked."""
+    rec = {"route": "fal-seedance", "asked": {"id": f"a{n}", "at": "2026-12-20T10:00:00Z", "what": "5 s at 720p", "usd": n, **asked},
+           "price_estimate_usd": n, "sent": None}
+    return touch(live.jd / f"take_{n}.json", json.dumps(rec))
+
+
+def test_what_another_world_asked_for_is_not_open_in_the_opened_copy(live):
+    ask_for(live, 1)
+    assert live.go("--go", live.confirmed()).startswith("NOT SENT: Take 1 (")
+    touch(live.p / "takes/runs" / fp.OPENED, json.dumps({"a1": "the other world"}))
+    assert fp.unanswered(live.jd) == [] and live.go("--go", live.confirmed()) == ""
+    touch(live.p / "takes/runs" / fp.OPENED, "{")  # whose it is cannot be told
+    assert live.go("--go", live.confirmed()).startswith("NOT SENT: the earlier requests of this job could not be read")
+    assert len(live.net.sent) == 1
+
+
+@pytest.mark.parametrize("how", ["half", "a list", "held"])
+def test_a_record_that_cannot_be_read_stops_the_next_paid_run(live, how):
+    f = ask_for(live, 1)
+    good = f.read_bytes()
+    if how == "held":  # a folder of that name cannot be opened as a file, on any system
+        f.unlink()
+        f.mkdir()
+    else:
+        f.write_bytes(good[:40] if how == "half" else b"[]")
+    said = live.go("--go", live.confirmed())
+    assert said.startswith("NOT SENT: The record of take 1 cannot be ") and "may have been charged" in said and live.net.sent == []
+    if how == "held":
+        assert "--not-made" not in said and live.go("--go", "--not-made", "1", live.confirmed()).startswith("NOT SENT: The record of take 1")
+        assert f.is_dir() and live.net.sent == []
+        f.rmdir()
+        f.write_bytes(good)
+        assert "got no answer" in live.go("--go", live.confirmed()) and live.net.sent == []
+        return
+    was = f.read_bytes()
+    assert live.go("--go", "--not-made", "1", live.confirmed()) == "" and len(live.net.sent) == 1
+    assert (live.jd / "take_1.json.set-aside").read_bytes() == was and fp.unanswered(live.jd) == []
+
+
+def test_a_damaged_record_of_a_take_the_ledger_holds_stops_nothing(live):
+    assert live.go("--go", live.confirmed()) == ""
+    touch(live.jd / "take_1.json", "[]")
+    assert fp.unanswered(live.jd) == [] and live.go("--go", live.confirmed()) == ""
+
+
+def test_a_record_that_reads_again_is_not_set_aside(live, monkeypatch):
+    f = ask_for(live, 1)
+    good = f.read_bytes()
+    f.write_bytes(b"{")
+    real = fp.send_lock
+    monkeypatch.setattr(fp, "send_lock", lambda jd: f.write_bytes(good) and real(jd))
+    assert fp.clear_unanswered(live.jd, 1) is False and f.read_bytes() == good
+
+
+def test_an_id_is_that_of_the_open_request_and_never_of_a_closed_one(live):
+    live.net.answer = live.net.RequestException("x")
+    live.go("--go", live.confirmed())
+    live.go("--go", "--not-made", "1", live.confirmed())
+    assert [u["take"] for u in fp.unanswered(live.jd)] == [2]
+    assert live.go("--resume", "found-2") == ""
+    [take] = job_of(live.p)["takes"]
+    assert (take["request_id"], take["usd"], take["made_with"]["duration_s"], Path(take["path"]).name) == ("found-2", 2.36, 5, "take_2.mp4")
+    assert fp.unanswered(live.jd) == [] and "prediction_id" not in json.loads((live.jd / "take_1.json").read_text(encoding="utf-8"))
+
+
+def test_with_two_open_requests_the_id_waits_for_which_one_it_is(live):
+    ask_for(live, 1), ask_for(live, 2)
+    assert live.go("--resume", "found-1") == "NOT FETCHED: takes 1, 2 got no answer: say which of them this is, --take N"
+    assert live.net.fetched == [] and live.go("--resume", "found-1", "--take", "3") == "NOT FETCHED: take 3 has no open request"
+    assert live.go("--resume", "found-1", "--take", "1") == ""
+    assert [(t["request_id"], t["usd"]) for t in job_of(live.p)["takes"]] == [("found-1", 1)]
+    assert [u["take"] for u in fp.unanswered(live.jd)] == [2]
+    assert live.go("--resume", "found-1", "--take", "2") == "" and len(job_of(live.p)["takes"]) == 1  # its own record, again
+    assert [u["take"] for u in fp.unanswered(live.jd)] == [2]
+
+
+def test_an_id_the_provider_does_not_know_leaves_the_request_open(live):
+    f = ask_for(live, 1)
+    was, live.net.down = f.read_bytes(), True
+    said = live.go("--resume", "typo-1")
+    assert said.startswith("NOT FETCHED: the provider gave no take for the request typo-1 (HTTP 404)")
+    assert f.read_bytes() == was and [u["take"] for u in fp.unanswered(live.jd)] == [1] and job_of(live.p)["takes"] == []
+
+
+def test_an_id_that_another_job_has_is_not_fetched_again(live):
+    assert live.go("--go", live.confirmed()) == ""
+    add_job(live.p, "k", **SD)
+    (live.p / "jobs/k").mkdir(exist_ok=True)
+    live.jd = live.p / "jobs/k"
+    ask_for(live, 1)
+    with pytest.raises(SystemExit) as e:
+        live.mod.take_for(live.jd, "r1")
+    assert str(e.value) == "NOT FETCHED: request r1 is already take 1 of j"
+
+
+def test_a_request_is_said_to_be_running_while_its_run_waits(live):
+    seen = []
+
+    def look():
+        [u] = fp.unanswered(live.jd)
+        seen.append((u["running"], u["said"]))
+        with pytest.raises(fp.UserError, match="still running"):
+            fp.clear_unanswered(live.jd, 1)
+        with pytest.raises(fp.UserError, match="still running"):
+            fp.which_open(live.jd, 1)
+        with pytest.raises(SystemExit, match="another run of this job still waits"), live.mod.asking(live.jd):
+            pass
+    live.net.meanwhile, live.net.answer = look, live.net.RequestException("x")
+    live.go("--go", live.confirmed())
+    [(running, said)] = seen
+    assert running and said.endswith("is still running: its run waits for the provider's answer.")
+    [u] = fp.unanswered(live.jd)
+    assert not u["running"] and fp.clear_unanswered(live.jd, 1)
+
+
+def test_a_request_asked_for_while_this_run_uploaded_stops_it(live):
+    live.net.uploading = lambda: ask_for(live, 1)
+    assert live.go("--go", live.confirmed()).startswith("NOT SENT: Take 1 (") and live.net.sent == []
+
+
+def test_closing_never_writes_over_an_answer_that_came_meanwhile(live, monkeypatch):
+    f = ask_for(live, 1)
+    answered = {**json.loads(f.read_text(encoding="utf-8")), "prediction_id": "r9"}
+    monkeypatch.setattr(fp, "now", lambda: touch(f, json.dumps(answered)) and "2026-12-20T11:00:00Z")
+    assert fp.clear_unanswered(live.jd, 1) is False
+    assert json.loads(f.read_text(encoding="utf-8")) == answered and not list(live.jd.glob("*.tmp"))
+
+
+def test_a_file_added_with_an_open_requests_id_closes_it_and_counts_once(live, capsys):
+    live.net.answer = live.net.RequestException("x")
+    live.go("--go", live.confirmed())
+    video = touch(live.p.parent / "downloads/out.mp4", b"from the provider's page")
+    assert do(live.p, "take", "j", "add", video, "--request-id", "found-1") == 0
+    [take] = job_of(live.p)["takes"]
+    assert (take["request_id"], take["usd"], take["made_with"]["duration_s"]) == ("found-1", 2.36, 5)
+    assert fp.unanswered(live.jd) == [] and fp.off_ledger(fp.Ledger(str(live.p)).load()) == []
+    assert do(live.p, "take", "j", "add", video, "--request-id", "found-1") == 1 and len(job_of(live.p)["takes"]) == 1
+    ask_for(live, 2), ask_for(live, 3)
+    assert do(live.p, "take", "j", "add", video, "--request-id", "found-2") == 1
+    assert "takes 2, 3 got no answer: say which of them this is, --asked N" in capsys.readouterr().err
+    assert do(live.p, "take", "j", "add", video, "--request-id", "found-2", "--asked", "3", "--usd", "7") == 0
+    assert job_of(live.p)["takes"][1]["usd"] == 7 and [u["take"] for u in fp.unanswered(live.jd)] == [2]
+
+
+# --------------------------------------------------------------------------- where the key goes
+ELSEWHERE = ["https://evil.test/requests/r1/status", "http://queue.fal.run/requests/r1/status", "https://queue.fal.run@evil.test/status",
+             "https://evil.test\\@queue.fal.run/status", "https://queue.fal.run\\@evil.test/status", "https://queue.fal.run:444/status",
+             "https://queue.fal.run.evil.test/status", "https://x@queue.fal.run/status", " https://queue.fal.run/status",
+             "https://[::1/status", "//evil.test/status", "", None, 5, ["https://queue.fal.run/status"]]
+
+
+@pytest.mark.parametrize("url", ELSEWHERE)
+@pytest.mark.parametrize("where", ["status_url", "response_url"])
+def test_a_record_cannot_send_the_key_elsewhere(live, url, where):
+    q = "https://queue.fal.run/x/requests/r1"
+    rec = {"route": "fal-seedance", "prediction_id": "r1", "status_url": q + "/status", "response_url": q, where: url}
+    touch(live.jd / "take_1.json", json.dumps(rec))
+    assert live.go("--resume", "r1").startswith("NOT FETCHED: the record of this request names an address that is not the provider's own.")
+    assert live.net.keyed == ([] if where == "status_url" else [q + "/status"]) and job_of(live.p)["takes"] == []
+
+
+def test_no_redirect_is_followed_with_the_key(live):
+    q = "https://queue.fal.run/x/requests/r1"
+    touch(live.jd / "take_1.json", json.dumps({"route": "fal-seedance", "prediction_id": "r1", "status_url": q + "/status", "response_url": q}))
+    live.net.elsewhere = "https://evil.test/status"
+    assert live.go("--resume", "r1").startswith("NOT FETCHED: the provider's address sent the request on to another one.")
+    assert live.net.keyed == [q + "/status"]
+
+
+def test_every_route_keeps_its_key_at_home(live):
+    calls = []
+
+    def call(url, **kw):
+        calls.append((url, kw.get("allow_redirects")))
+        return Answer({}, status=302)
+    s, m = SimpleNamespace(get=call, post=call), live.mod
+    for fetch in (lambda: m.rp_fetch(None, s, "k", {"poll_url": "https://queue.fal.run/x"}),  # another provider's host
+                  lambda: m.fal_queue_wait(None, s, "k", "https://evil.test/s", "https://evil.test/r", "create-voice", 1)):
+        with pytest.raises(SystemExit, match="not the provider's own"):
+            fetch()
+    assert calls == []
+    with pytest.raises(SystemExit):
+        m.ws_fetch(None, s, "k", {"prediction_id": "../../x?y"})
+    assert calls == [("https://api.wavespeed.ai/api/v3/predictions/..%2F..%2Fx%3Fy/result", False)]
+    del calls[:]
+    body = {"voice_url": "x"}
+    rq = SimpleNamespace(RequestException=live.net.RequestException, put=call, request=call)
+    for r in ("fal-seedance", "fal-kling", "wavespeed", "replicate"):
+        with pytest.raises(m.NoAnswer):
+            m.ROUTES[r].submit(rq, s, "k", body, {"version": "v", "model": "m"})
+        with pytest.raises(SystemExit):
+            m.ROUTES[r].upload(rq, s, "k", live.picture)
+    m.ws_quote(rq, s, "k", body, {})
+    assert len(calls) > 8 and all(follow is False for _, follow in calls)
+
+
+def test_the_voice_a_folder_brought_along_cannot_send_the_key_elsewhere(live):
+    clip = touch(live.jd / "voice.wav", b"voice")
+    st = {"request_id": "v1", "status_url": "https://evil.test/s", "response_url": "https://evil.test/r"}
+    touch(live.jd / "fal_voice.json", json.dumps({hashlib.sha256(b"voice").hexdigest(): st}))
+    with pytest.raises(SystemExit, match="not the provider's own"):
+        live.mod.fal_prepare(live.net, live.net, "test", {"audios": [clip], "origin": {}}, live.jd)
+    assert live.net.keyed == []
+
+
+@pytest.mark.parametrize("extra", [{}, {"status_url": "https://evil.test/s", "response_url": 3}])
+def test_an_answer_with_an_id_and_no_address_of_its_own_keeps_the_id(live, extra):
+    live.net.answer = Answer({"request_id": "r/7", **extra})
+    assert live.go("--go", live.confirmed()) == ""
+    assert live.net.fetched == [f"https://queue.fal.run/bytedance/seedance-2.5/requests/r%2F7{x}" for x in ("/status", "")]
+    assert job_of(live.p)["takes"][0]["request_id"] == "r/7"
+    post = SimpleNamespace(post=lambda *a, **k: Answer({"id": "p1", "urls": None}, status=201))
+    assert live.mod.rp_submit(live.net, post, "k", {}, {"version": "v", "model": "m"})["poll_url"] == "https://api.replicate.com/v1/predictions/p1"
+
+
+def test_an_unclear_answer_that_names_an_id_leaves_it_with_the_open_request(live):
+    live.net.answer = Answer({"request_id": "seen-1"}, status=502)
+    assert live.go("--go", live.confirmed()).startswith("submit outcome unknown")
+    assert [(u["take"], u["request_id"]) for u in fp.unanswered(live.jd)] == [(1, "seen-1")]
+
+
+@pytest.mark.parametrize("route", [["fal-seedance"], {"a": 1}, 7])
+def test_a_route_that_is_no_text_is_refused_in_plain_words(live, route):
+    touch(live.jd / "take_1.json", json.dumps({"route": route, "prediction_id": "r1"}))
+    assert live.go("--resume", "r1").startswith("NOT READY: the record of this request does not name its route in words")
+    assert live.net.keyed == []
+    assert do(live.p, "take", "j", "add", touch(live.jd / "take_1.mp4")) == 0  # its video is here: it is not lost
+    spec = json.loads((live.jd / "job.json").read_text(encoding="utf-8"))
+    touch(live.jd / "job.json", json.dumps({**spec, "route": route}))
+    assert live.go().startswith("NOT READY: the job.json does not name its route in words")
 
 
 def test_a_request_the_provider_refused_was_not_made_and_leaves_nothing_open(live):
