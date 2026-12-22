@@ -106,6 +106,7 @@ film `f01` titled as the project, target null.
 
 The world may hold `bin_days`: how many days what was removed or edited over is kept in the backups, 0 for good; absent reads as 30, and a value
 that cannot be read empties nothing (added with no schema bump).
+The world may hold `campaign_file` (a whole path outside the platform; absent reads as none) and `sessions`, each `{id: "n001", title, path, sha1, bytes, date, by, candidates, campaign}`; absent reads as none (added with no schema bump). A candidate: `{id: "c01", is: "film|scene", title, about, said, state: "waiting|accepted|struck", made, of | film}`. A campaign change: `{id: "001", from, was: {path, sha1, bytes}, new: {path, sha1, bytes}, date, struck, written: {at, sha1}}`; `new` has no `sha1` until it is handed in. Ids are never reused (`sessions_seq`). The whole form is at the top of `sessions.py`.
 The world (top level) and each film may hold `background`: free text, at most 12000 characters; absent reads as empty (added with no schema bump).
 
 Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).

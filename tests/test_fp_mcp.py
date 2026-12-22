@@ -93,6 +93,12 @@ def refused(cfg, tool, args) -> str:
     ["ref", "alpha", "state", "r001", "locked"],
     ["lock", "alpha", "state", "K001", "locked"],
     ["revert", "alpha", "3"],
+    ["project", "alpha", "set", "--campaign-file", "notes.md"],
+    ["project", "alpha", "set", "--campaign-file="],
+    ["session", "alpha", "settle", "n001", "--accept", "c01"],
+    ["session", "alpha", "write", "n001", "--seen", "x"],
+    ["session", "alpha", "strike", "n001", "--seen", "x"],
+    ["session", "alpha", "remove", "n001"],
 ])
 def test_the_directors_acts_are_refused_before_anything_runs(world, monkeypatch, args):
     cfg, platform, alpha, *_ = world
@@ -338,6 +344,33 @@ def test_a_thing_the_director_locked_is_not_changed_by_a_turn_at_either_layer(wo
                         "Bronson", "draft"], capture_output=True, text=True,
                        env={**os.environ, "FILM_DESK_PANEL": "1"})
     assert r.returncode == 3 and "director's to do on the desk" in r.stderr
+
+
+def test_a_turn_hands_in_what_it_drafts_from_session_notes_and_settles_nothing(world, monkeypatch, tmp_path):
+    cfg, _, alpha, *_ = world
+    camp = touch(tmp_path / "outside/campaign.md", "# Campaign\n")
+    assert fp.main(["project", str(alpha), "set", "--campaign-file", str(camp)]) in (0, None)
+    assert "outside the project" in refused(cfg, "fp", ["session", "alpha", "add", "--title", "T", "--file", str(camp)])
+    touch(alpha / "pasted.txt", "They crossed the marsh.")
+    touch(alpha / "sessions/n001/candidates.md", "## Film: Salt\nAbout: The marsh.\n")
+    for args in (["add", "--title", "Night one", "--file", "pasted.txt"], ["candidates", "n001", "sessions/n001/candidates.md"],
+                 ["campaign", "n001"]):
+        text, err = call(cfg, "fp", ["session", "alpha", *args])
+        assert not err and str(camp) not in text and camp.as_posix() not in text, text
+    touch(alpha / "sessions/n001/campaign_001.md", "# Campaign\n\nThe marsh.\n")
+    text, err = call(cfg, "fp", ["session", "alpha", "propose", "n001"])
+    assert not err, text
+    text, err = call(cfg, "fp", ["session", "alpha", "list", "--json"])
+    (s,) = json.loads(text)
+    before = (alpha / "production.json").read_bytes()
+    monkeypatch.setattr(mcp, "director_act", lambda a: None)                         # fp's panel refusal (exit 3)
+    for args in (["settle", "n001", "--accept", "c01"], ["write", "n001", "--seen", s["campaign"]["mark"]],
+                 ["strike", "n001", "--seen", s["campaign"]["mark"]], ["remove", "n001"]):
+        text, err = call(cfg, "fp", ["session", "alpha", *args])
+        assert err and "director's to do on the desk" in text, text
+    text, err = call(cfg, "fp", ["project", "alpha", "set", "--campaign-file="])
+    assert err and "setting the campaign file" in text
+    assert (alpha / "production.json").read_bytes() == before and camp.read_text() == "# Campaign\n"
 
 
 def test_a_turn_saves_and_opens_no_archive(world, monkeypatch):

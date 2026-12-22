@@ -125,6 +125,8 @@ export function itemHref(project, key, model, film = null) {
       return to(here, "assets", `place:${id}`);
     case "ref":
       return to(here, "assets");
+    case "session":
+      return `${stepHref(project)}/sessions`;
     case "film": {
       // film:<fid>, film:<fid>/story, film:<fid>/script
       const [fid, part] = id.split("/");
@@ -149,7 +151,7 @@ export function itemLabel(key, model) {
     const e = (model.library || []).find((x) => `library:${x.id}` === k);
     if (e) return `${e.id} (${e.path})`;
   }
-  return k.replace(/^location:/, "place:").replace(":", " ");
+  return k.replace(/^location:/, "place:").replace(/^session:/, "session notes:").replace(":", " ");
 }
 
 /** The thread an item key is discussed in: the item's own key (the server has a `library:` kind). */

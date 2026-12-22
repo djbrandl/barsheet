@@ -1,0 +1,19 @@
+/* barsheet: session notes on the world page (sessions.js: ses-*) */
+.ses { padding: 14px 0 18px; border-top: 1px solid var(--line-soft); }
+.ses:first-child { border-top: 0; padding-top: 0; }
+.ses-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.ses-head h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.ses-sub { margin: 14px 0 6px; font-size: 13px; font-weight: 600; }
+.ses-found { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 8px 12px 10px; margin: 0 0 8px; max-width: 90ch; }
+.ses-list { list-style: none; margin: 0 0 10px; padding: 0; }
+.ses-list li { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line-soft); }
+.ses-list li.under { padding-left: 24px; }
+.ses-list li.off > div { color: var(--faint); }
+.ses-list input { margin: 3px 0 0; flex: none; }
+.ses-list li > div { min-width: 0; overflow-wrap: anywhere; }
+.ses-list label { font-weight: 600; cursor: pointer; }
+.ses-made { list-style: none; margin: 0 0 8px; padding: 0; }
+.ses-made li { padding: 2px 0; overflow-wrap: anywhere; }
+.ses-said { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 80ch; }
+.ses-acts { margin-top: 10px; }
+.ses .cmp { max-height: 60vh; overflow-y: auto; }

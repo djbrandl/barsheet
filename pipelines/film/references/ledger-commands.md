@@ -8,6 +8,7 @@ fp project <p> set [init's flags but --title optional; --length ""/--bpm "" clea
     # --stills is krea2 or nano-banana-3; --length also moves the only film's target when it equalled the old one
 fp project <p> set --background T | --background-file F               # the world's background: backstory, context; "" clears
 fp project <p> set --bin-days N   # how long what was removed or edited over is kept: 1 to 3650, 0 for good; 30 when never set. The director's
+fp project <p> set --campaign-file F   # the director's own campaign file outside the platform, a whole path; "" clears. The director's
 fp film <p> add --title T [--about T] [--length S] [--order k]   # a new film fNN (never reused)
 fp film <p> set <fid> [--title T] [--about T] [--length S|""] [--order k] | remove <fid> | list [--json]
     # add and set also take --budget USD (0.01 to 100000, "" clears; what the director means to spend: a desk turn may not
@@ -191,6 +192,12 @@ or differs. A `notice:` line says what does not come back: a sheet, plate or voi
 cost. A version whose slot has another current one by now comes back beside it. It deletes no file.
 `--seen`: the log's length when it was looked at; refused when it grew.
 
+**Session notes** (`sessions.py`; desk.md, Session notes): `fp session <p> add --title T --file F`, `list [--json]`;
+`candidates <nid> FILE` takes a draft of films and scenes in (the form: `pipelines/film/routines/films-from-notes.md`), in
+place of those that still wait; `campaign <nid>` copies the campaign file into the world and names the copy to edit;
+`propose <nid>` hands it in. The director's: `settle <nid> --accept c01,c02 --strike c03` makes films and scenes and leaves
+others out; `write|strike <nid> --seen MARK` for the change that was shown; `remove <nid>`.
+
 **Backups** (`backups.py`; `backups/<world>/` beside `projects/`): every save that takes an entry out first copies the
 ledger as it was to `removed/<when>_<change>/` (`removed.json` names the entry's files), with the files the command
 deletes (`Ledger.save(deletes=...)`); no copy, no removal. `fp archive <p>` writes `archives/<world>_<when>.zip`; it is
@@ -202,7 +209,7 @@ unfetched paid requests that stay with the world that sent them.
 **The desk's Claude panel** (`FILM_DESK_PANEL` set, any value): exit 3, "that is the director's to do on the desk:
 ...", for `review`, a take `approve|reject` or `--verdict approved|rejected`, `adopt --verdict approved|rejected`,
 `job grade final`, `job add --grade final`, `job grade draft` of a final job ("making final job <jid> a draft"), any
-`--as-is`, every `gate` write, every `revert`, `archive`, `open-archive`, `learn set --state`, `flag set --state addressed|ignored`,
+`--as-is`, every `gate` write, every `revert`, `archive`, `open-archive`, `session settle|write|strike|remove`, `project set --campaign-file`, `learn set --state`, `flag set --state addressed|ignored`,
 a `cast|location|ref|lock state` to `locked` or of a thing that is locked; takes.py: `log judge`, `log cap`, `log add` with a verdict, `check --cap-usd` or a raised `--cap-takes`. Under it `--out-of-order` words are Claude's
 ("Claude worked ahead: ...", job note `by: claude`, version `note_by: claude`).
 

@@ -1,0 +1,595 @@
+"""Tests for session notes (sessions.py): films and scenes drafted from them, and the change to the campaign file, which
+is the director's own file outside the world. Every test works on a tmp_path project and a campaign file made there."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import stat
+import sys
+import time
+
+import pytest
+
+from test_changes import last, refused, undo  # noqa: F401
+from test_film_desk import FAKE_CLAUDE, Desk, server
+from test_film_production import init, ledger, ok, proj, run, touch, unordered  # noqa: F401
+
+from film_production import fp  # noqa: E402  (test_film_production puts scripts/ on the path)
+
+sessions = fp.sessions
+NOTES = "The party crossed the salt marsh.\nThe ferryman asked for a name instead of a coin.\n"
+DRAFT = """# From the notes
+
+## Film: The Ferryman's Price
+About: A crossing that costs a name.
+He asked for a name instead of a coin.
+
+### Scene: The marsh at dusk
+Purpose: They find the ferry.
+The party crossed the salt marsh.
+
+### Scene: The price
+Purpose: One of them gives a name away.
+
+## Film: Salt
+About: The marsh and what it keeps.
+
+## In film f01: the first one
+### Scene: A name is missing
+Purpose: Somebody cannot be called.
+"""
+CAMPAIGN = "# Campaign\n\n## Places\n- The salt marsh\n\n## Open\n- Who is the ferryman?\n"
+
+
+@pytest.fixture
+def world(capsys, proj, unordered):
+    init(capsys, proj)
+    return proj
+
+
+@pytest.fixture
+def camp(capsys, world, tmp_path):
+    """A campaign file beside the world, set in it."""
+    f = tmp_path / "outside" / "campaign.md"
+    f.parent.mkdir()
+    f.write_bytes(CAMPAIGN.encode("utf-8"))
+    ok(capsys, "project", world, "set", "--campaign-file", f)
+    return f
+
+
+def add(capsys, world, text=NOTES, title="Night one") -> str:
+    (world / "pasted.txt").write_bytes(text.encode("utf-8"))
+    ok(capsys, "session", world, "add", "--title", title, "--file", world / "pasted.txt")
+    return ledger(world)["sessions"][-1]["id"]
+
+
+def draft(capsys, world, text=DRAFT, nid="n001") -> list[dict]:
+    ok(capsys, "session", world, "candidates", nid, touch(world / f"sessions/{nid}/candidates.md", text))
+    return ledger(world)["sessions"][0]["candidates"]
+
+
+def no(capsys, world, *argv) -> str:
+    """A command that is refused with one plain sentence and changes nothing."""
+    before = (world / "production.json").read_bytes()
+    code, _, err = run(capsys, *argv)
+    assert code == 1 and (world / "production.json").read_bytes() == before, err
+    return err
+
+
+def edited(capsys, world, camp, change=lambda t: t.replace("- The salt marsh\n", "- The salt marsh\n- The ferry\n")) -> dict:
+    """A change drafted and handed in; the session as the page has it."""
+    if not ledger(world).get("sessions"):
+        add(capsys, world)
+    ok(capsys, "session", world, "campaign", "n001")
+    c = ledger(world)["sessions"][0]["campaign"][-1]
+    f = world / c["new"]["path"]
+    f.write_bytes(change(f.read_bytes().decode("utf-8")).encode("utf-8"))
+    ok(capsys, "session", world, "propose", "n001")
+    return shown(world)
+
+
+def shown(world) -> dict:
+    L = fp.Ledger(str(world)).load()
+    return sessions.facts(fp, L, L.data["sessions"][0])["campaign"]
+
+
+def write(world, seen=None) -> tuple:
+    return "session", world, "write", "n001", "--seen", seen or shown(world)["mark"]
+
+
+def kept(world) -> list[dict]:
+    return fp.backups.kept(world)
+
+
+# --------------------------------------------------------------------------- the notes
+def test_notes_are_kept_as_pasted_and_an_id_is_not_given_again(capsys, world):
+    add(capsys, world, "one\r\n\r\ntwo\x07 – ü\r\n")
+    s = ledger(world)["sessions"][0]
+    assert (world / s["path"]).read_bytes() == "one\n\ntwo – ü\n".encode("utf-8")
+    assert (s["id"], s["title"], s["sha1"]) == ("n001", "Night one", hashlib.sha1((world / s["path"]).read_bytes()).hexdigest())
+    ok(capsys, "session", world, "remove", "n001")
+    assert not (world / "sessions/n001").exists() and ledger(world)["sessions"] == []
+    assert add(capsys, world) == "n002"
+    undo(capsys, world, last(world)["n"] - 1)  # the removal: the notes and their file come back
+    assert [x["id"] for x in ledger(world)["sessions"]] == ["n001", "n002"] and (world / s["path"]).is_file()
+
+
+def test_notes_that_are_empty_too_long_or_without_a_title_are_refused(capsys, world):
+    for text, title, said in (("  \n", "T", "empty"), ("x" * (sessions.NOTES_MAX + 1), "T", "too long"), ("x", " ", "title")):
+        f = touch(world / "pasted.txt", text)
+        assert said in no(capsys, world, "session", world, "add", "--title", title, "--file", f)
+    (world / "pasted.txt").write_bytes(b"\xff\xfe\x00a")
+    assert "UTF-8" in no(capsys, world, "session", world, "add", "--title", "T", "--file", world / "pasted.txt")
+    add(capsys, world, "x" * sessions.NOTES_MAX)
+    assert "no session notes n009" in no(capsys, world, "session", world, "propose", "n009")
+
+
+def test_an_older_ledger_has_no_sessions_and_an_odd_one_is_said(capsys, world):
+    assert "sessions" not in ledger(world)
+    assert "session notes: 0; campaign file not set" in ok(capsys, "session", world, "list")
+    data = ledger(world)
+    data["sessions"] = [{"id": "n001", "candidates": [3, {"id": "c01"}, {"id": "c02", "is": "film", "title": 4}],
+                         "campaign": [{"id": "001", "was": "x"}, None]}]
+    (world / "production.json").write_text(json.dumps(data), encoding="utf-8")
+    (row,) = json.loads(ok(capsys, "session", world, "list", "--json"))
+    assert (row["title"], row["candidates"], row["campaign"]) == ("n001", [], None)
+    data["sessions"] = {"n001": {}}
+    (world / "production.json").write_text(json.dumps(data), encoding="utf-8")
+    assert run(capsys, "session", world, "list")[0] == 2
+
+
+# --------------------------------------------------------------------------- films and scenes
+def test_the_form_of_a_draft():
+    found = sessions.parse(DRAFT.replace("\n", "\r\n"))
+    assert [(x["is"], x["title"], x.get("of"), x.get("film")) for x in found] == [
+        ("film", "The Ferryman's Price", None, None), ("scene", "The marsh at dusk", 0, None), ("scene", "The price", 0, None),
+        ("film", "Salt", None, None), ("scene", "A name is missing", None, "f01")]
+    assert found[0]["about"] == "A crossing that costs a name." and found[0]["said"] == "He asked for a name instead of a coin."
+    for text, said in (("", "no film and no scene"), ("### Scene: A\nPurpose: b", "Line 1: a scene stands under no film"),
+                       ("## Film: \nAbout: x", "has no name"), ("## Film: A\nwords", "The film A has no About line"),
+                       ("## Film: A\nAbout: x\n### Scene: B\nAbout: y", "The scene B has no Purpose line"),
+                       ("## Film: A\nAbout: x\n## Notes\n", "Line 3 is a heading of another form")):
+        with pytest.raises(ValueError, match=said):
+            sessions.parse(text)
+
+
+def test_accept_and_strike_in_one_save_and_one_undo_takes_it_back(capsys, world):
+    add(capsys, world)
+    before = [c["id"] for c in draft(capsys, world)]
+    assert before == ["c01", "c02", "c03", "c04", "c05"] and not (world / "sessions/n001/candidates.md").exists()
+    was = ledger(world)
+    ok(capsys, "session", world, "settle", "n001", "--accept", "c05,c02,c01", "--strike", "c03,c04")
+    now = ledger(world)
+    film = now["films"][-1]
+    assert (film["id"], film["title"], film["about"], film["background"]) == (
+        "f02", "The Ferryman's Price", "A crossing that costs a name.", "He asked for a name instead of a coin.")
+    made = {sc["name"]: sc for sc in now["scenes"]}
+    assert made["The marsh at dusk"]["film"] == "f02" and made["A name is missing"]["film"] == "f01"
+    assert made["The marsh at dusk"]["purpose"] == "They find the ferry."
+    assert made["The marsh at dusk"]["notes"][0]["text"] == "The party crossed the salt marsh."
+    assert [c["state"] for c in now["sessions"][0]["candidates"]] == ["accepted", "accepted", "struck", "struck", "accepted"]
+    ok(capsys, "status", world)
+    undo(capsys, world)
+    back = ledger(world)
+    assert back["films"] == was["films"] and [sc["id"] for sc in back["scenes"]] == [sc["id"] for sc in was["scenes"]]
+    assert back["sessions"] == was["sessions"]
+
+
+def test_a_scene_goes_with_its_film(capsys, world):
+    add(capsys, world)
+    draft(capsys, world)
+    settle = ("session", world, "settle", "n001")
+    assert "belongs to a film that is left out" in no(capsys, world, *settle, "--accept", "c02", "--strike", "c01")
+    for args in ((), ("--accept", "c01", "--strike", "c01"), ("--accept", "c99"), ("--accept", "")):
+        no(capsys, world, *settle, *args)
+    ok(capsys, *settle, "--strike", "c01")
+    assert [c["state"] for c in ledger(world)["sessions"][0]["candidates"]] == ["struck", "struck", "struck", "waiting", "waiting"]
+    assert "changed since it was shown" in no(capsys, world, *settle, "--accept", "c01")
+
+
+def test_a_scene_left_waiting_goes_into_the_film_that_was_made_and_not_into_one_that_is_gone(capsys, world):
+    add(capsys, world)
+    draft(capsys, world)
+    ok(capsys, "session", world, "settle", "n001", "--accept", "c01,c04")
+    ok(capsys, "session", world, "settle", "n001", "--accept", "c02")
+    assert ledger(world)["scenes"][-1]["film"] == "f02"
+    ok(capsys, "scene", world, "remove", ledger(world)["scenes"][-1]["id"])
+    ok(capsys, "film", world, "remove", "f02")
+    assert "no film f02" in no(capsys, world, "session", world, "settle", "n001", "--accept", "c03")
+    L = fp.Ledger(str(world)).load()
+    rows = sessions.facts(fp, L, L.data["sessions"][0])["candidates"]
+    assert [(c["id"], c["gone"]) for c in rows if c["made"]] == [("c01", True), ("c02", True), ("c04", False)]
+
+
+def test_a_new_draft_replaces_only_what_waits(capsys, world):
+    add(capsys, world)
+    draft(capsys, world)
+    ok(capsys, "session", world, "settle", "n001", "--accept", "c04", "--strike", "c05")
+    found = draft(capsys, world, "## Film: Reeds\nAbout: Tall ones.\n")
+    assert [(c["id"], c["state"]) for c in found] == [("c04", "accepted"), ("c05", "struck"), ("c06", "waiting")]
+
+
+def test_a_draft_that_cannot_be_read_changes_nothing_and_stays(capsys, world, tmp_path):
+    add(capsys, world)
+    f = world / "sessions/n001/candidates.md"
+    many = "".join(f"## Film: F{i}\nAbout: x\n" for i in range(sessions.MOST + 1))
+    for text in ("words", "## In film f09\n### Scene: A\nPurpose: b\n", many, "## Film: A\nAbout: x\n" + "y" * 4001):
+        no(capsys, world, "session", world, "candidates", "n001", touch(f, text))
+        assert f.is_file()
+    out = touch(tmp_path / "elsewhere.md", DRAFT)
+    assert "file of this world" in no(capsys, world, "session", world, "candidates", "n001", out) and out.is_file()
+    other = touch(world / "story/mine.md", DRAFT)  # read, and never taken away: it is not the draft's own place
+    ok(capsys, "session", world, "candidates", "n001", other)
+    assert other.is_file()
+
+
+# --------------------------------------------------------------------------- the campaign file's place
+def test_the_setting_takes_a_text_file_outside_the_platform_and_says_what_is_wrong(capsys, world, tmp_path):
+    good = touch(tmp_path / "c.md", CAMPAIGN)
+    for value, said in (("c.md", "whole path"), ("//nas/share/c.md", "on this PC"), ("\\\\nas\\share\\c.md", "on this PC"),
+                        (tmp_path / "nope.md", "not there"), (tmp_path, "not there"),
+                        (touch(tmp_path / "c.docx", "x"), "text file"), (touch(tmp_path / "my_api_key.txt", "x"), "reads as a key"),
+                        (touch(world / "c.md", "x"), "outside this platform"), (fp.ROOT / "README.md", "outside this platform"),
+                        (touch(tmp_path / "big.md", "x" * (sessions.CAMPAIGN_BYTES + 1)), "1 MB")):
+        assert said in no(capsys, world, "project", world, "set", "--campaign-file", value), value
+    (tmp_path / "u16.txt").write_bytes("words".encode("utf-16"))
+    assert "not UTF-8" in no(capsys, world, "project", world, "set", "--campaign-file", tmp_path / "u16.txt")
+    ok(capsys, "project", world, "set", "--campaign-file", f'"{good}"')  # as Windows copies a path
+    assert ledger(world)["campaign_file"] == good.resolve().as_posix()
+    ok(capsys, "project", world, "set", "--campaign-file", "")
+    assert ledger(world)["campaign_file"] == "" and good.read_text() == CAMPAIGN
+    add(capsys, world)
+    assert "no campaign file yet" in no(capsys, world, "session", world, "campaign", "n001")
+
+
+# --------------------------------------------------------------------------- the change, and its write
+def test_a_change_is_drafted_on_a_copy_and_written_once_on_the_press(capsys, world, camp):
+    c = edited(capsys, world, camp)
+    assert (c["state"], c["texts"][0]) == ("ready", CAMPAIGN) and camp.read_bytes() == CAMPAIGN.encode()
+    stat0 = camp.stat().st_ino
+    ok(capsys, *write(world))
+    assert camp.read_text(encoding="utf-8") == CAMPAIGN.replace("marsh\n", "marsh\n- The ferry\n", 1)
+    assert camp.stat().st_ino == stat0 and list(camp.parent.iterdir()) == [camp]  # the same file, nothing beside it
+    (row,) = kept(world)
+    (f,) = row["files"]
+    assert row["edit"] and (fp.backups.home(world) / "removed" / row["id"] / f["kept"]).read_bytes() == CAMPAIGN.encode()
+    assert shown(world)["state"] == "written"
+    assert "waiting here" in no(capsys, world, "session", world, "write", "n001", "--seen", c["mark"])
+
+
+def test_undo_puts_the_campaign_file_back_and_undo_of_that_writes_it_again(capsys, world, camp):
+    edited(capsys, world, camp)
+    ok(capsys, *write(world))
+    new, n = camp.read_bytes(), last(world)["n"]
+    undo(capsys, world, n)
+    assert camp.read_bytes() == CAMPAIGN.encode() and shown(world)["state"] == "ready"
+    undo(capsys, world)
+    assert camp.read_bytes() == new and shown(world)["state"] == "written"
+    camp.write_bytes(new + b"more\n")
+    assert "changed since" in refused(capsys, world) and camp.read_bytes() == new + b"more\n"
+    camp.unlink()
+    assert "not there" in refused(capsys, world)
+
+
+def test_undo_is_refused_when_the_file_is_another_one_the_notes_are_gone_or_the_copy_is(capsys, world, camp, tmp_path):
+    edited(capsys, world, camp)
+    ok(capsys, *write(world))
+    n, new = last(world)["n"], camp.read_bytes()
+    ok(capsys, "project", world, "set", "--campaign-file", touch(tmp_path / "other.md", "other\n"))
+    assert "another one now" in refused(capsys, world, n)
+    ok(capsys, "project", world, "set", "--campaign-file", camp)
+    ok(capsys, "session", world, "remove", "n001")
+    refused(capsys, world, n)
+    undo(capsys, world)
+    for row in kept(world):
+        fp.backups.drop(fp.backups.home(world) / "removed" / row["id"])
+    assert "not kept any more" in refused(capsys, world, n)
+    assert camp.read_bytes() == new and (tmp_path / "other.md").read_text() == "other\n"
+
+
+def refusals(capsys, world, camp, tmp_path):
+    """(name, what happens between the look and the press, what the refusal says)."""
+    new = world / "sessions/n001/campaign_001.md"
+    return {
+        "changed": (lambda: camp.write_bytes(b"theirs\n"), "changed since"),
+        "gone": (camp.unlink, "not there"),
+        "no setting": (lambda: ok(capsys, "project", world, "set", "--campaign-file", ""), "no campaign file yet"),
+        "another file": (lambda: ok(capsys, "project", world, "set", "--campaign-file",
+                                    touch(tmp_path / "o.md", CAMPAIGN)), "another campaign file"),
+        "not text": (lambda: camp.write_bytes(b"\xff\xfe\x00"), "not UTF-8"),
+        "rewritten after it was handed in": (lambda: new.write_bytes(b"other\n"), "changed after it was handed in"),
+        "draft gone": (new.unlink, "not there any more"),
+        "struck": (lambda: ok(capsys, "session", world, "strike", "n001", "--seen", shown(world)["mark"]), "waiting here"),
+        "handed in again": (lambda: (new.write_bytes(b"other\n"), ok(capsys, "session", world, "propose", "n001")),
+                            "not the one that was shown"),
+        "read only": (lambda: os.chmod(camp, stat.S_IREAD), "cannot be written now"),
+    }
+
+
+@pytest.mark.parametrize("name", ["changed", "gone", "no setting", "another file", "not text",
+                                  "rewritten after it was handed in", "draft gone", "struck", "handed in again", "read only"])
+def test_a_write_is_refused_with_nothing_written(capsys, world, camp, tmp_path, name):
+    mark = edited(capsys, world, camp)["mark"]
+    act, said = refusals(capsys, world, camp, tmp_path)[name]
+    act()
+    was, copies = camp.read_bytes() if camp.exists() else None, len(kept(world))
+    try:
+        assert said in no(capsys, world, "session", world, "write", "n001", "--seen", mark)
+        assert (camp.read_bytes() if camp.exists() else None) == was and len(kept(world)) == copies
+    finally:
+        if camp.exists():
+            os.chmod(camp, stat.S_IWRITE)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a program that holds a file open is Windows' case")
+def test_a_file_another_program_holds_is_refused_with_nothing_written(capsys, world, camp):
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype = wintypes.HANDLE
+    k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                              wintypes.DWORD, wintypes.HANDLE]
+    mark = edited(capsys, world, camp)["mark"]
+    for share, said in ((0, "cannot be read"), (1, "cannot be written now")):  # shared with nobody; to read only
+        h = k.CreateFileW(str(camp), 0x80000000, share, None, 3, 0, None)
+        assert h not in (None, wintypes.HANDLE(-1).value)
+        try:
+            assert said in no(capsys, world, "session", world, "write", "n001", "--seen", mark)
+        finally:
+            k.CloseHandle(wintypes.HANDLE(h))
+    assert camp.read_bytes() == CAMPAIGN.encode() and kept(world) == []
+    ok(capsys, "session", world, "write", "n001", "--seen", mark)
+    h = k.CreateFileW(str(camp), 0x80000000, 1, None, 3, 0, None)
+    try:
+        now, copies = camp.read_bytes(), len(kept(world))
+        assert "cannot be written now" in refused(capsys, world)  # an undo of the write
+        assert camp.read_bytes() == now and len(kept(world)) == copies
+    finally:
+        k.CloseHandle(wintypes.HANDLE(h))
+
+
+def test_no_copy_no_write_and_a_save_that_fails_puts_the_file_back(capsys, world, camp, monkeypatch):
+    mark = edited(capsys, world, camp)["mark"]
+    press = ("session", world, "write", "n001", "--seen", mark)
+    full = OSError(28, "No space left on device")
+
+    def fail(*a, **k):
+        raise full
+
+    with monkeypatch.context() as m:
+        m.setattr(fp.backups.shutil, "copy2", fail)
+        err = no(capsys, world, *press)
+        assert "nothing was changed" in err and "No space" not in err
+    real = fp.os.replace
+    with monkeypatch.context() as m:  # the file is written, then the ledger cannot be
+        m.setattr(fp.os, "replace", lambda a, b: fail() if str(b).endswith("production.json") else real(a, b))
+        err = no(capsys, world, *press)
+        assert "Nothing was changed" in err and "No space" not in err
+    assert camp.read_bytes() == CAMPAIGN.encode() and kept(world) == []
+
+
+def test_a_write_cut_short_that_cannot_be_put_back_says_so_and_keeps_the_copy(capsys, world, camp, monkeypatch):
+    mark = edited(capsys, world, camp)["mark"]
+    real = fp._put
+
+    def half(L, f, raw):
+        if f == camp.resolve():
+            f.write_bytes(raw[:5])
+            raise OSError(28, "full")
+        return real(L, f, raw)
+
+    monkeypatch.setattr(fp, "_put", half)
+    err = no(capsys, world, "session", world, "write", "n001", "--seen", mark)
+    assert "could not be written whole" in err and f"backups/{world.name}/removed" in err and "Nothing was changed" not in err
+    (row,) = kept(world)
+    assert (fp.backups.home(world) / "removed" / row["id"] / row["files"][0]["kept"]).read_bytes() == CAMPAIGN.encode()
+
+
+def test_a_file_saved_in_the_moment_of_the_press_is_not_written_over(capsys, world, camp, monkeypatch):
+    mark = edited(capsys, world, camp)["mark"]
+    real = sessions.check_write
+
+    def late(*a):
+        out = real(*a)
+        camp.write_bytes(b"saved just now\n")
+        return out
+
+    monkeypatch.setattr(sessions, "check_write", late)
+    assert "changed since" in no(capsys, world, "session", world, "write", "n001", "--seen", mark)
+    assert camp.read_bytes() == b"saved just now\n" and kept(world) == []
+
+
+def test_a_change_that_is_none_is_empty_or_was_not_copied_is_not_handed_in(capsys, world, camp):
+    add(capsys, world)
+    propose = ("session", world, "propose", "n001")
+    assert "no copy" in no(capsys, world, *propose)
+    ok(capsys, "session", world, "campaign", "n001")
+    f = world / "sessions/n001/campaign_001.md"
+    assert "no change to hand in" in no(capsys, world, *propose)
+    for raw, said in ((b" \n", "empty"), (b"\xff\xfe", "UTF-8"), (b"x" * (sessions.CAMPAIGN_BYTES + 1), "1 MB")):
+        f.write_bytes(raw)
+        assert said in no(capsys, world, *propose)
+    f.write_bytes(CAMPAIGN.encode() + b"more\n")
+    ok(capsys, *propose)
+    assert "already" in no(capsys, world, *propose)
+    n = len(ledger(world)["log"])
+    ok(capsys, "session", world, "campaign", "n001")  # the same file still: the copy is carried on
+    assert len(ledger(world)["log"]) == n
+    camp.write_bytes(b"theirs\n")
+    ok(capsys, "session", world, "campaign", "n001")  # another text: a new copy, the earlier one stays on record
+    assert [c["id"] for c in ledger(world)["sessions"][0]["campaign"]] == ["001", "002"]
+    assert (world / "sessions/n001/campaign_002.md").read_bytes() == b"theirs\n"
+
+
+@pytest.mark.parametrize("raw, new, want", [
+    (b"a\r\nb\r\n", "a\nc\n", b"a\r\nc\r\n"),
+    (b"\xef\xbb\xbfa\nb", "a\nb\nc\n", b"\xef\xbb\xbfa\nb\nc"),
+    (b"a\nb\n\n\n", "a\nx", b"a\nx\n\n\n"),
+    (b"a\r\nb\nc\r\nd\r\n", "a\nb\nnew\nc\nd\n", b"a\r\nb\nnew\r\nc\r\nd\r\n"),  # each line that stays keeps its own end
+    (b"a\n\nb\r\n\nc\n", "\nb\n\nc\nz\n", b"\nb\r\n\nc\nz\n"),
+    (b"one line", "two\nlines", b"two\nlines"),
+    (b"a\r\nb", "a", b"a"),
+])
+def test_the_file_keeps_its_line_ends_its_mark_and_its_last_blank_lines(raw, new, want):
+    assert sessions.as_it_was_kept(raw, new) == want
+
+
+def test_the_largest_file_with_mixed_line_ends_is_quick():
+    lines = [f"- entry {i % 700}" if i % 2 else "" for i in range(90_000)]
+    raw = "".join(x + ("\r\n" if i % 3 else "\n") for i, x in enumerate(lines)).encode("utf-8")
+    new = [*lines[:200], "new", *lines[200:80_000], "- changed", *lines[80_001:]]
+    began = time.monotonic()
+    out = sessions.as_it_was_kept(raw, "\n".join(new) + "\n")
+    assert time.monotonic() - began < 10
+    assert sessions.words(out) == "\n".join(new) + "\n" and out[:200] == raw[:200] and out[-200:] == raw[-200:]
+
+
+def test_a_draft_is_started_only_when_there_is_room_for_it(capsys, world, camp):
+    def why(routine):
+        L = fp.Ledger(str(world)).load()
+        return sessions.not_now(fp, L, L.data["sessions"][0], routine)
+
+    add(capsys, world)
+    assert why("films-from-notes") is None and why("campaign-from-notes") is None
+    draft(capsys, world)
+    edited(capsys, world, camp)
+    assert "drafted already" in why("films-from-notes") and "drafted already" in why("campaign-from-notes")
+    camp.write_bytes(b"theirs\n")
+    assert why("campaign-from-notes") is None and shown(world)["state"] == "blocked"  # that change is of no use any more
+    camp.unlink()
+    assert "not there" in why("campaign-from-notes")
+
+
+# --------------------------------------------------------------------------- the desk
+@pytest.fixture
+def desk(tmp_path, monkeypatch):
+    """The desk on the world alpha, with the stand-in Claude and a campaign file beside its projects folder."""
+    d = Desk(tmp_path, claude_cmd=[sys.executable, str(touch(tmp_path / "fake_claude.py", FAKE_CLAUDE))])
+    d.camp = tmp_path / "outside/campaign.md"
+    d.camp.parent.mkdir()
+    d.camp.write_bytes(CAMPAIGN.encode("utf-8"))
+    yield d
+    d.close()
+
+
+def save(d, **body) -> dict:
+    status, out, _ = d.post("/api/projects/alpha/set", body)
+    assert status == 200, out
+    return out
+
+
+def said_no(d, code=400, **body) -> str:
+    before = (d.alpha / "production.json").read_bytes()
+    status, out, _ = d.post("/api/projects/alpha/set", body)
+    assert status == code and (d.alpha / "production.json").read_bytes() == before, out
+    assert "session alpha" not in out["error"] and str(d.tmp) not in out["error"]
+    return out["error"]
+
+
+def read(d) -> dict:
+    status, out, _ = d.get("/api/projects/alpha/sessions")
+    assert status == 200, out
+    return out
+
+
+def test_the_desk_takes_notes_and_settles_what_was_drafted(desk):
+    d = desk
+    assert read(d) == {"campaign_file": "", "file_problem": None, "sessions": []}
+    out = save(d, op="session.add", title="Night one", text=NOTES)
+    assert out["change"]["item"] == "session:n001" and not list(d.alpha.glob(".desk-*"))
+    save(d, op="session.add", title="Night two", text="--file=x\n- a dash first")
+    assert [s["title"] for s in read(d)["sessions"]] == ["Night two", "Night one"]
+    s = read(d)["sessions"][1]
+    assert d.get(s["notes"]["text_url"])[1]["text"] == NOTES and s["candidates"] == [] and s["campaign"] is None
+    assert "too long" in said_no(d, op="session.add", title="T", text="x" * (sessions.NOTES_MAX + 1))
+    assert "required" in said_no(d, op="session.add", title="T", text=" \n")
+    assert "need a title" in said_no(d, op="session.add", title=" ", text="x")
+    assert fp.main(["session", str(d.alpha), "candidates", "n001", str(touch(d.alpha / "d.md", DRAFT))]) in (0, None)
+    waiting = d.get("/api/waiting")[1]
+    save(d, op="session.settle", id="n001", accept=["c02"], strike=["c04"])  # a scene takes its film along
+    rows = {c["id"]: c for c in read(d)["sessions"][1]["candidates"]}
+    assert (rows["c01"]["made"], rows["c02"]["made_film"], rows["c04"]["state"], rows["c05"]["state"]) == (
+        "f02", "f02", "struck", "waiting")
+    assert d.get("/api/waiting")[1]["worlds"][0]["items"] == waiting["worlds"][0]["items"]  # not verdicts
+    p = d.get("/api/projects/alpha/activity/preview?n=last&item=session:n001")[1]
+    assert p["refused"] is None and any("film f02" in f["field"] for f in p["fields"])
+    save(d, op="change.revert", n=p["n"], seen=p["seen"])
+    assert [f["id"] for f in d.ledger()["films"]] == ["f01"]
+    save(d, op="session.remove", id="n002")
+    assert [s["id"] for s in read(d)["sessions"]] == ["n001"]
+    assert "session notes n001" in json.dumps(d.get("/api/projects/alpha/activity?item=session:n001")[1])
+
+
+def test_the_desk_shows_the_change_beside_the_file_and_writes_it_on_the_press(desk):
+    d = desk
+    save(d, op="session.add", title="Night one", text=NOTES)
+    assert "outside this platform" in said_no(d, op="project.set", campaign_file=str(d.alpha / "notes.md"))
+    save(d, op="project.set", campaign_file=str(d.camp))
+    assert d.get("/api/projects/alpha")[1]["campaign_file"] == d.camp.resolve().as_posix()
+    c = lambda: read(d)["sessions"][0]["campaign"]
+    assert fp.main(["session", str(d.alpha), "campaign", "n001"]) in (0, None)
+    assert (c()["state"], c()["rows"]) == ("drafting", [])
+    touch(d.alpha / "sessions/n001/campaign_001.md", CAMPAIGN + "- What does he do with the names?\n")
+    assert fp.main(["session", str(d.alpha), "propose", "n001"]) in (0, None)
+    now = c()
+    assert now["state"] == "ready" and [r["is"] for r in now["rows"] if r["is"] != "same"] == ["added"]
+    assert "not the one that was shown" in said_no(d, op="session.write", id="n001", seen="0" * 40)
+    d.camp.write_bytes(b"theirs\n")
+    assert c()["state"] == "blocked" and "changed since" in c()["why"] and c()["rows"]
+    assert "changed since" in said_no(d, op="session.write", id="n001", seen=now["mark"])
+    assert d.camp.read_bytes() == b"theirs\n"
+    d.camp.write_bytes(CAMPAIGN.encode())
+    save(d, op="session.write", id="n001", seen=now["mark"])
+    assert d.camp.read_text() == CAMPAIGN + "- What does he do with the names?\n" and c()["state"] == "written"
+    p = d.get("/api/projects/alpha/activity/preview?n=last")[1]
+    assert p["refused"] is None and [r["is"] for r in p["texts"][0]["rows"] if r["is"] != "same"] == ["removed"]
+    save(d, op="change.revert", n=p["n"], seen=p["seen"])
+    assert d.camp.read_bytes() == CAMPAIGN.encode() and c()["state"] == "ready"
+    save(d, op="session.strike", id="n001", seen=c()["mark"])
+    assert c()["state"] == "struck"
+    d.camp.unlink()
+    assert "not there" in read(d)["file_problem"] and c()["state"] == "struck"
+
+
+def test_the_directors_acts_wait_while_a_turn_runs(desk):
+    d = desk
+    save(d, op="session.add", title="Night one", text=NOTES)
+    with d.app.guard:
+        d.app.runs["alpha"] = server.ClaudeRun()
+    try:
+        for body in ({"op": "session.settle", "id": "n001", "accept": ["c01"]}, {"op": "session.remove", "id": "n001"},
+                     {"op": "session.write", "id": "n001", "seen": "x"}, {"op": "session.strike", "id": "n001", "seen": "x"},
+                     {"op": "project.set", "campaign_file": ""}):
+            assert said_no(d, 409, **body) == server.TURN_RUNNING
+        save(d, op="session.add", title="Night two", text="x")  # adding notes disturbs no turn
+    finally:
+        with d.app.guard:
+            d.app.runs.pop("alpha")
+
+
+def test_a_draft_from_notes_names_them_and_is_refused_when_one_waits_or_there_is_no_file(desk):
+    d = desk
+    save(d, op="session.add", title="Night one", text=NOTES)
+    send = lambda routine, ident="n001": d.sse({"project": "alpha", "message": f"Draft the routine {routine} for {ident}."})
+    status, events = send("films-from-notes")
+    prompt = " ".join(json.dumps(e) for e in events)
+    assert status == 200 and "first draft with the routine films-from-notes for session notes n001" in prompt
+    assert "routines/films-from-notes.md" in prompt and NOTES.splitlines()[0] not in prompt
+    for routine, ident, code, error in (("films-from-notes", "f01", 404, "no such session notes"),
+                                        ("films-from-notes", "n009", 404, "no such session notes"),
+                                        ("story-from-idea", "n001", 404, "no such film or scene"),
+                                        ("campaign-from-notes", "n001", 409, "no campaign file yet")):
+        status, events = send(routine, ident)
+        assert status == code and error in events[0]["error"], events
+    assert fp.main(["session", str(d.alpha), "candidates", "n001", str(touch(d.alpha / "d.md", DRAFT))]) in (0, None)
+    status, events = send("films-from-notes")
+    assert status == 409 and events[0]["error"].endswith("ask Claude. No first draft was started.")
+
+
+def test_a_turn_may_write_its_drafts_and_neither_the_notes_nor_the_copy(desk):
+    rules = desk.app.turn_settings("alpha")["permissions"]
+    edits = [x for x in rules["allow"] if x.startswith("Edit(") and "/sessions/" in x]
+    assert sorted(x.rsplit("/", 1)[1] for x in edits) == ["campaign_*.md)", "candidates.md)"]
+    assert "session notes" in server.fp_words(["session", "alpha", "list"]) and server.fp_words(
+        ["session", "alpha", "propose", "n001"]) == "Updating the session notes"

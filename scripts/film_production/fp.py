@@ -10,6 +10,7 @@ Exit codes: 0 ok, 1 user error, 2 ledger missing or corrupt. Stdlib only; no GPU
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import fnmatch
 import hashlib
@@ -2194,13 +2195,13 @@ def campaign_file(data) -> str:
 def check_campaign_file(L: Ledger, value: str) -> Path:
     """The campaign file a value names, or a refusal: a whole path to a text file that is there, outside the platform."""
     p = Path(value)
+    if not p.is_absolute() or value.startswith(("//", "\\\\")):  # a network path is never touched: it can hang the desk
+        raise refusal("Give the campaign file's whole path on this PC, from the drive on.")
     try:
         f = p.resolve()
         there, size = f.is_file(), f.stat().st_size if f.is_file() else 0
     except (OSError, ValueError):
         there, size, f = False, 0, p
-    if not p.is_absolute():
-        raise refusal("Give the campaign file's whole path, from the drive on.")
     if not there:
         raise refusal("The campaign file is not there: no file is found at its place.")
     if {p.suffix.lower(), f.suffix.lower()} - set(sessions.CAMPAIGN_EXT) or reads_as_key(p.name) or reads_as_key(f.name):
@@ -2958,9 +2959,30 @@ def _put(L: Ledger, f: Path, raw: bytes) -> None:
     if f.is_relative_to(L.dir.resolve()):
         f.parent.mkdir(parents=True, exist_ok=True)
         return _swap(f, raw)
+    if f.read_bytes() == raw:  # a save that failed before it touched the file puts nothing back
+        return
     with open(f, "r+b") as h:
         h.write(raw)
         h.truncate()
+
+
+NOT_WRITTEN = ("The campaign file cannot be written now: it is read only, open in another program, or the disk is full. "
+               "Nothing was changed.")
+
+
+@contextlib.contextmanager
+def outside_write(L: Ledger, path: Path, was: bytes):
+    """Around a save that writes the campaign file: a failure is one plain sentence, and a true one."""
+    try:
+        yield
+    except OSError:
+        try:
+            whole = path.read_bytes() == was
+        except OSError:
+            whole = False
+        raise refusal(NOT_WRITTEN if whole else
+                      "The campaign file could not be written whole, and its text from before could not be put back. A copy "
+                      f"of that text is in the platform's folder {backups.PLACE}/{L.dir.name}/removed, the newest one there.")
 
 
 def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
@@ -6140,11 +6162,9 @@ def cmd_revert(a):
         raise refusal("The world changed since this was shown. Look again.")
     L.data, save, notices, writes = revert_plan(L, a.n)
     said = f"reverted change {a.n}: " + (f"the revert of change {save['reverts']}" if save["reverts"] else save["events"][0])
-    try:
+    outside = [p for p in (abs_path(L, w[0]).resolve() for w in writes) if not p.is_relative_to(L.dir.resolve())]
+    with outside_write(L, outside[0], outside[0].read_bytes()) if outside else contextlib.nullcontext():
         L.save(said, reverts=a.n, writes=writes)
-    except PermissionError:
-        raise refusal("A file this puts back cannot be written now: it is read only, or open in another program. Nothing "
-                      "was changed.")
     print(said)
     for x in notices:
         print(f"notice: {x}")

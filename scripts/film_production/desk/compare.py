@@ -11,6 +11,7 @@ WORDS = re.compile(r"\s+|\w+|[^\w\s]")
 NUMBER = re.compile(r"^\s*\d+[.)]\s+")  # a list's own numbering: lines are matched without it, a new number is a change
 ALIKE = 0.45  # how much two lines share before one is read as the other, changed
 NEAR = 6  # how far ahead a changed line is looked for
+MANY = 8_000  # lines in both texts past which the ones that keep coming back (blank ones) anchor nothing: far quicker
 LONG = 200_000  # characters in both texts past which lines are compared whole, never word by word
 
 
@@ -53,7 +54,7 @@ def rows(a: str, b: str) -> list[dict]:
                    {"is": "added", "a": None, "b": _side(j + 1, ys[j])})
 
     for tag, i, i2, j, j2 in SequenceMatcher(None, *([NUMBER.sub("", t) for t in lines] for lines in (xs, ys)),
-                                             autojunk=False).get_opcodes():
+                                             autojunk=len(xs) + len(ys) > MANY).get_opcodes():
         if tag == "equal":
             for k in range(i2 - i):
                 both(i + k, j + k)

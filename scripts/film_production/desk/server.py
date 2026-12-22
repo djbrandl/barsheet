@@ -97,6 +97,10 @@ POST /api/projects/<p>/set         {op, ...args, ramify?} -> {ok, lines, rev, ch
                                     versions and their files (the director's) when they are exactly the ones expected;
                                     its answer holds kept: [{v, path, reason}] when a file was not deleted
 GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations, library, learnings, flags, reports, vocab
+GET  /api/projects/<p>/sessions     {campaign_file, file_problem, sessions: [{id, title, date, notes: a file, candidates: [{id, is:
+                                    film|scene, title, about, said, state, made, made_film, gone, of, film}], campaign:
+                                    {id, state, why, at, mark, rows (desk/compare.py)}|null}]}: session notes and what was
+                                    drafted from them (sessions.py), newest first; the ops session.* of /set settle them
 GET  /api/projects/<p>/story        {story: {versions, current, text, assumed?}, script: {...}}; assumed: what the
                                     current version's draft assumed, while it waits (assumed.py; also per scene of
                                     /storyboard, of its beats)
@@ -247,7 +251,8 @@ TOOL_SERVER = "desk"
 TOOL_SERVER_PY = HERE / "fp_mcp.py"
 TURN_MCP_TOOLS = tuple(f"mcp__{TOOL_SERVER}__{t}" for t in ("fp", "learnings", "beats_check"))
 PROJECT_TEXT_GLOBS = ("story/**/*.md", "story/**/*.txt", "scenes/**/*.md", "jobs/**/prompt*.txt", "audio/**/*.md",
-                      "notes.md", "notes/**/*.md")
+                      "notes.md", "notes/**/*.md",
+                      "sessions/*/candidates.md", "sessions/*/campaign_*.md")  # never the notes or the copy (sessions.py)
 PLATFORM_TEXT_GLOBS = ("**/*.md",)  # under pipelines/film-platform only: the platform's own area
 PLATFORM_HOME = "pipelines/film-platform"
 # the folders a turn may read besides its own (restricted mode confines the file tools to the working directories,
@@ -939,7 +944,8 @@ PROJECT_TEXT = ("story", "script", "song")
 TEXT_FILES = {"story": "story/story_v{n:03d}.md", "script": "story/script_v{n:03d}.md",
               "song": "story/song_v{n:03d}.md",
               "beats": "scenes/{owner}/beats_v{n:03d}.md", "plan": "scenes/{owner}/plan_v{n:03d}.md"}
-TEXT_VERSION_GLOBS = ("story/**/*.md", "scenes/*/*.md", "jobs/*/prompt*.txt")  # where those and the prompts are
+TEXT_VERSION_GLOBS = ("story/**/*.md", "scenes/*/*.md", "jobs/*/prompt*.txt",  # where those and the prompts are
+                      "sessions/*/campaign_*.md")  # and a change to the campaign file
 REF_EXTS = tuple(e for exts in fp.REF_KINDS.values() for e in exts)
 SIZE_RE = re.compile(r"\d{1,5}[xX]\d{1,5}")
 CONTEXT_RE = re.compile(r"none|[A-Za-z0-9][A-Za-z0-9_.-]{0,119}/\d{1,5}")
@@ -984,6 +990,12 @@ def text_path(kind: str, owner: str, n: int, film: bool = False) -> str:
     if film:
         return f"story/{owner}/{kind}_v{n:03d}.md"
     return TEXT_FILES[kind].format(owner=owner, n=n)
+
+
+@lru_cache(maxsize=16)
+def compare_rows(a: str, b: str) -> list[dict]:
+    """compare.rows, kept for a page that asks again after every change: a long campaign file takes seconds."""
+    return compare.rows(a, b)
 
 
 def cap_value(s: str) -> str:
@@ -1042,7 +1054,8 @@ CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "tak
                 "locks": "lock", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
                 "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
                 "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
-                "(order)": "order", "bin_days": "days removed things are kept"}
+                "(order)": "order", "bin_days": "days removed things are kept", "campaign_file": "campaign file",
+                "sessions": "session notes", "candidates": "", "campaign": "campaign file change", "said": "notes"}
 
 
 def change_label(path: list, depth: int = 0) -> str:
@@ -1050,7 +1063,8 @@ def change_label(path: list, depth: int = 0) -> str:
     words = []
     for i, k in enumerate(path):
         named = i > 0 and (path[i - 1] in ("scenes", "shots", "jobs", "takes", "films", "lines", "audio", "locks", "library",
-                                           "learnings", "flags", "reports", "versions", "cast", "locations"))
+                                           "learnings", "flags", "reports", "versions", "cast", "locations",
+                                           "sessions", "candidates", "campaign"))
         words.append(k if named and k != "(order)" else CHANGE_WORDS.get(k, k.replace("_", " ")))
     return " ".join(w for w in words[depth:] if w) or "the whole entry"
 
@@ -1276,6 +1290,17 @@ def _changed_item(v, b, a):
     return next((k for k in reversed(keys) if not k.startswith(("timeline:", "lock:"))), "project")
 
 
+def _session_key(v, b, a):
+    return f"session:{v['id']}"
+
+
+def _added_session(v, b, a):
+    if a is None:
+        return None
+    before = {x["id"] for x in b.data.get("sessions") or []}
+    return next((f"session:{x['id']}" for x in a.data["sessions"] if x["id"] not in before), None)
+
+
 def _world(v, b, a):
     return "project"  # films and locks belong to the world: its thread, its snapshot
 
@@ -1321,7 +1346,9 @@ DIRECTOR_OPS = {
     "job.add": lambda v, d: v.get("grade") == "final",  # fp refuses a grade change through add on an existing job
     **{op: lambda v, d: v.get("budget") is not None for op in ("film.add", "film.set")},  # money, like a job's cap
     "text.remove": lambda v, d: True,  # removing versions deletes their files
-    "project.set": lambda v, d: v.get("bin_days") is not None,  # a shorter time empties what is older
+    # a shorter time empties what is older; the campaign file is the director's own
+    "project.set": lambda v, d: v.get("bin_days") is not None or v.get("campaign_file") is not None,
+    **{f"session.{op}": lambda v, d: True for op in fp.sessions.DIRECTORS},
     "text.amend": lambda v, d: text_verdict(d, v) not in (None, "pending"),  # a turn edits only a pending version
     "gate.finish": lambda v, d: True,  # every gate write is the director's (fp's panel refusal says the same)
     "change.revert": lambda v, d: True,  # it can put back a verdict, a lock or a grade
@@ -1341,7 +1368,7 @@ FIELD_OPS = {
         Arg("length", "num", "--length", above=True, clear=True),
         Arg("bpm", "num", "--bpm", hi=1000, above=True, clear=True), _text("meter", "--meter", 20),
         *(_text(k, f"--{k}", 80) for k in fp.PROJECT_ROUTE), _text("background", "--background", fp.BACKGROUND_MAX),
-        Arg("bin_days", "int", "--bin-days", lo=0, hi=fp.BIN_MOST)),
+        Arg("bin_days", "int", "--bin-days", lo=0, hi=fp.BIN_MOST), _text("campaign_file", "--campaign-file", 1000)),
         lambda v, b, a: "project"),
     "film.add": Op(("film", P, "add"), (_text("title", "--title", 200, required=True), *FILM_FIELDS), _world),
     "film.set": Op(("film", P, "set", "{fid}"), (FILM_ARG, _text("title", "--title", 200), *FILM_FIELDS), _world),
@@ -1437,6 +1464,13 @@ FIELD_OPS = {
                            Arg("kind", "choice", required=True, choices=PROJECT_TEXT),
                            Arg("v", "key", required=True, limit=20),
                            Arg("expect", "versions", required=True)), _text_item, run="text_remove"),
+    "session.add": Op((), (_text("title", "--title", 200, required=True),
+                           Arg("text", "body", required=True, limit=fp.sessions.NOTES_MAX)), _added_session, run="session_add"),
+    "session.settle": Op(("session", P, "settle", "{id}"), (JOB_ID, Arg("accept", "ids", "--accept"),
+                                                            Arg("strike", "ids", "--strike")), _session_key),
+    **{f"session.{op}": Op(("session", P, op, "{id}"), (JOB_ID, Arg("seen", "id", "--seen", required=True)), _session_key)
+       for op in ("write", "strike")},  # the change to the campaign file that was on screen
+    "session.remove": Op(("session", P, "remove", "{id}"), (JOB_ID,), _session_key),
     "line.add": Op(("line", P, "{scene}", "add"),
                    (JOB_SCENE, Arg("who", "name", "--who", required=True),
                     _text("text", "--text", fp.LINE_TEXT_MAX, required=True), *LINE_FIELDS[2:]), _added_line),
@@ -2069,7 +2103,7 @@ class App:
         bible = data["bible"]
         return {"name": name, "title": data.get("title"), "updated": data.get("updated"), "rev": self.rev(name),
                 "format": data.get("format"), "format_line": fp.format_line(data), "route": data.get("route"),
-                "background": fp.background_of(data), "bin_days": fp.bin_days(data),
+                "background": fp.background_of(data), "bin_days": fp.bin_days(data), "campaign_file": fp.campaign_file(data),
                 "spend": {"takes_usd": spent["takes"], "costs_usd": spent["costs"], "outside_usd": spent["outside"],
                           "total_usd": spent["total"], "unpriced": spent["unpriced"]},
                 # a film's next line leaves out the world's song (its waiting row names no film)
@@ -3203,6 +3237,38 @@ class App:
         said = ", ".join(f"{len(x)} {word}" for x, word in ((accept, "accepted"), (strike, "struck")) if x)
         return self.text_new(name, base, L, {**v, "text": text, "note": f"From {entry['v']}: {said}", "parent": entry["v"]})
 
+    def session_add(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        """Session notes as pasted: the text goes to fp in a temp file, which it copies to the notes' own place."""
+        tmp = base / f".desk-{uuid.uuid4().hex}.tmp"
+        try:
+            tmp.write_bytes(v["text"].encode("utf-8"))
+            return self.run_checked(name, "fp.py", ["session", str(base), "add", f"--title={v['title']}", f"--file={tmp}"])
+        except OSError:
+            log.exception("could not write the notes")
+            raise HttpError(500, GENERIC)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def sessions_view(self, name: str) -> dict:
+        """The world's session notes, newest first, with what was drafted from them. Read only: the campaign file is
+        read to say whether a drafted change may still be written."""
+        L, base = self.load(name)
+        why = None
+        if fp.campaign_file(L.data):
+            try:
+                fp.sessions.read_campaign(fp, L)
+            except fp.UserError as exc:
+                why = str(exc).splitlines()[0]
+        out = []
+        for s in reversed(L.data.get("sessions") or []):
+            f = fp.sessions.facts(fp, L, s)
+            c = f["campaign"]
+            if c:
+                texts = c.pop("texts", None)
+                c["rows"] = compare_rows(*texts) if texts else []
+            out.append({**f, "notes": self.file_obj(name, base, f.pop("path"))})
+        return {"campaign_file": fp.campaign_file(L.data), "file_problem": why, "sessions": out}
+
     def text_remove(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """Remove one version of the idea, script or song brief, every one older than the current (`older`), or every
         one there is (`all`): exactly the versions the page showed (`expect`), else fp refuses."""
@@ -3273,6 +3339,8 @@ class App:
         for c, depth in zip(found, depths or [0] * len(found)):
             if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited", "edited_by")):
                 continue  # of an edit in place the logged words say it: who and when
+            if c["path"][0] == "sessions" and c["path"][-1] in ("sha1", "bytes"):
+                continue  # so do those of a change handed in for the campaign file
             # a field is hidden by its own name, an entry by what is in it
             before, after = (hide_replies({c["path"][-1]: c.get(k)})[c["path"][-1]] for k in ("before", "after"))
             b, a = change_value(before), change_value(after)
@@ -3337,7 +3405,7 @@ class App:
         return {**out, "refused": None, "seen": len(L.data["log"]),
                 "notices": [self.scrub(x, name) for x in notices],
                 "fields": self.change_rows(name, fp.changes.diff(L.data, data)),
-                "texts": [{"path": p, "rows": compare.rows(*(x.decode("utf-8", "replace") for x in (f.read_bytes(), raw)))}
+                "texts": [{"path": p, "rows": compare_rows(*(x.decode("utf-8", "replace") for x in (f.read_bytes(), raw)))}
                           for p, f, raw in over if f.is_file()]}
 
     @staticmethod
@@ -3413,10 +3481,15 @@ class App:
                          None) if sc else None
             if entry is not None:
                 flatten(entry, "", out, ("id", "made_from"))
+        elif kind == "session":
+            s = next((x for x in data.get("sessions") or [] if x["id"] == ident), None)
+            if s is not None:
+                out.update(fp.sessions.in_short(s))
         elif key == "project":  # its own fields (project.set), its films, locks and learnings
             flatten({k: data.get(k) for k in ("title", "format", "route")}, "", out)
             out["background"] = background_value(data)
             out[CHANGE_WORDS["bin_days"]] = short_value(fp.bin_days(data))
+            out[CHANGE_WORDS["campaign_file"]] = short_value(fp.campaign_file(data))
             for f in data.get("films") or []:
                 flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd")}, f"film {f['id']}", out)
                 out[f"film {f['id']}.background"] = background_value(f)
@@ -3846,12 +3919,18 @@ class App:
             raise HttpError(404, "no such routine")
         rel = posix(f.relative_to(ROOT)) if f.resolve().is_relative_to(ROOT) else posix(f)
         if not run:
-            data = self.load(name)[0].data if name != PLATFORM else {}
-            what = next((w for w, rows in (("film", data.get("films")), ("scene", data.get("scenes")))
+            L = self.load(name)[0] if name != PLATFORM else None
+            data = L.data if L else {}
+            from_notes = m[1] in fp.sessions.ROUTINES  # these draft from session notes, the others for a film or a scene
+            what = next((w for w, rows in ((("session notes", data.get("sessions")),) if from_notes else
+                                           (("film", data.get("films")), ("scene", data.get("scenes"))))
                          if any(x.get("id") == m[2] for x in rows or [])), None)
             if what is None:
-                raise HttpError(404, "no such film or scene")
-            filled = draft_filled(data, m[1], what, m[2])
+                raise HttpError(404, "no such session notes" if from_notes else "no such film or scene")
+            why = fp.sessions.not_now(fp, L, next(x for x in data["sessions"] if x["id"] == m[2]), m[1]) if from_notes else None
+            if why:
+                raise HttpError(409, f"{why} No first draft was started.")
+            filled = draft_filled(data, m[1], what, m[2]) if not from_notes else None
             if filled:  # a second press, or a press held until the first draft was written
                 raise HttpError(409, f"There {filled} already, so no first draft was started. Ask for a change in your "
                                      "own words.")
@@ -4598,7 +4677,8 @@ class App:
         else:
             rules = (f"Desk rules: you cannot run commands or programs here. The model is changed only through the fp "
                      f"tool (args as the fp command line, e.g. status {name}) and by editing the project's text files "
-                     "(story/, md files under scenes/, prompt files under jobs/, song briefs under audio/, notes). "
+                     "(story/, md files under scenes/, prompt files under jobs/, song briefs under audio/, notes, "
+                     "and under sessions/ only candidates.md and the campaign_ copy). "
                      f"To note a learning: fp learn {name} add --text T --by claude. To file a flag: fp flag {name} add "
                      "--item KEY --text T --cause C --by claude. Verdicts, changing a job's grade, the director's words and "
                      "every render, upload, review, voice run and spend are the director's on the desk's buttons; the "
@@ -4764,6 +4844,7 @@ class App:
         keys += [f"cast:{n}" for n in data["bible"].get("cast") or {}]
         keys += [f"location:{n}" for n in data["bible"].get("locations") or {}]
         keys += [f"library:{x.get('id')}" for x in fp.library_of(data)]
+        keys += [f"session:{x['id']}" for x in data.get("sessions") or []]
         keys += [f.get("item") for f in data.get("flags") or [] if isinstance(f.get("item"), str)]
         out = {}
         for k in dict.fromkeys(keys):
@@ -4790,13 +4871,15 @@ class App:
             fid, _, k = ident.partition("/")
             return (f"Film {fid}" + {"story": " idea", "script": " script"}.get(k, ""))[:MAX_LABEL]
         words = {"scene": "Scene", "shot": "Shot", "job": "Job", "cast": "Cast", "location": "Place",
-                 "library": "Library", "ref": "Reference", "timeline": "Timeline"}
+                 "library": "Library", "ref": "Reference", "timeline": "Timeline", "session": "Session notes"}
         return f"{words.get(kind, kind)} {ident}"[:MAX_LABEL]
 
     def key_link(self, name: str, L: fp.Ledger, key: str) -> str:
         """The page hash an item opens at (the page maps these older step addresses to their new homes)."""
         kind, _, ident = key.partition(":")
         head, _, tail = ident.partition("/")
+        if kind == "session":
+            return self.hash_link(name, "sessions")
         if kind == "scene":
             return self.hash_link(name, "story", ident)
         if kind == "rung":
@@ -5136,7 +5219,8 @@ FP_THINGS = {"project": "the world's settings", "bible": "the world's notes", "c
              "location": "the places", "film": "the films", "lock": "the locks", "scene": "the scenes",
              "ref": "the reference library", "learn": "the learnings", "flag": "the flags", "report": "the reports",
              "art": "the versions", "plan": "the plan", "shots": "the shots", "shot": "the shots", "audio": "the sound",
-             "line": "the spoken lines", "job": "the jobs", "take": "the takes", "cost": "the costs"}
+             "session": "the session notes", "line": "the spoken lines", "job": "the jobs", "take": "the takes",
+             "cost": "the costs"}
 FP_READING = {**{k: f"Reading {v}" for k, v in FP_THINGS.items()},
               "status": "Reading where the work stands", "next": "Reading where the work stands",
               "ready": "Checking what each shot still needs", "affected": "Checking what is out of date",
@@ -5475,7 +5559,7 @@ def make_handler(app: App):
                      "assets": lambda: app.assets(name, film),
                      "job": lambda: app.job_view(name, (q.get("id") or [""])[0]),
                      "affected": lambda: app.affected_view(name, film),
-                     "spend": lambda: app.spend_view(name),
+                     "spend": lambda: app.spend_view(name), "sessions": lambda: app.sessions_view(name),
                      "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
                      "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
                      "activity": lambda: app.activity(name, (q.get("item") or [""])[0], (q.get("before") or [None])[0]),

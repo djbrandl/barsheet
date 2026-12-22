@@ -1,5 +1,5 @@
 // barsheet: the world page (#/p/<world>). The world's films as rows, each with its small strip, its step, its seconds,
-// its spend and what waits; New film; the spend, dollar by dollar (#/p/<world>/spend); the world's settings; its cast, places, locks and library counted by state;
+// its spend and what waits; New film; its session notes (#/p/<world>/sessions, sessions.js); the spend, dollar by dollar (#/p/<world>/spend); the world's settings; its cast, places, locks and library counted by state;
 // what is out of date or flagged on the world's own things; its learnings. Also the film forms (new film, a film's
 // settings and its removal), opened from here, from the film menu and from a film's strip.
 
@@ -11,6 +11,7 @@ import { openProjectFacts } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
+import { sessionsBody, openSessionAdd } from "../sessions.js";
 import { sec, flagRow, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -161,6 +162,7 @@ function worldFacts(L) {
       row("Aspect", f.aspect), row("Frames per second", f.fps), row("Default target length", f.target_length_s ? `${f.target_length_s} s` : null),
       row("Tempo", f.bpm ? `${f.bpm} bpm` : null), row("Metre", f.meter), row("Bar", f.bar_s ? `${f.bar_s} s` : null),
       row("Route", [r.video ? `video ${r.video}${r.platform ? ` via ${r.platform}` : ""}` : "", r.stills ? `stills ${r.stills}` : "", r.previs ? `pre-vis ${r.previs}` : ""].filter(Boolean).join(", ")),
+      row("Campaign file", d.campaign_file),
       row("Removed things", d.bin_days ? `kept ${d.bin_days} ${d.bin_days === 1 ? "day" : "days"}` : d.bin_days === 0 ? "kept for good" : "kept: the set time cannot be read")));
 }
 
@@ -260,6 +262,7 @@ function draw(L) {
   const films = [...arr(d.films)].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const top = L.el.scrollTop;
   const spend = L.spendEl = spendSec(L);
+  const notes = sec("Session notes", null, [button("Add session notes", { small: true, onClick: () => openSessionAdd(L.ctx) })], L.sessions.el);
   clear(L.el).appendChild(h("div", { class: "fl-work wd" },
     h("div", { class: "wd-head" },
       h("h1", { class: "wd-title" }, d.title || d.name),
@@ -267,6 +270,7 @@ function draw(L) {
       worldWaiting(L, films)),
     sec("Films", films.length, [button("New film", { kind: "primary small", onClick: () => openFilmAdd(L.ctx) })],
       films.length ? h("div", { class: "wd-films" }, films.map((f) => filmRow(L, f))) : h("p", { class: "muted" }, "No films in this world yet.")),
+    notes,
     spend,
     backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
     assetCounts(L),
@@ -274,7 +278,8 @@ function draw(L) {
     worldFacts(L),
     sec("Backup", null, null, L.backup.el)));
   L.el.scrollTop = top;
-  if (L.at !== "spend" && arr(L.ctx.params)[0] === "spend") spend.scrollIntoView({ block: "start" }); // #/p/<world>/spend
+  const to = { spend, sessions: notes }[arr(L.ctx.params)[0]]; // #/p/<world>/spend, #/p/<world>/sessions
+  if (to && L.at !== arr(L.ctx.params)[0]) to.scrollIntoView({ block: "start" });
   L.at = arr(L.ctx.params)[0] || "";
 }
 
@@ -298,6 +303,7 @@ export default {
   async mount(el, ctx) {
     const L = { el, ctx, project: ctx.project, data: ctx.data, extra: { model: null, takes: null, run: null, aff: null, spend: null }, at: "", openJobs: new Set(), film: { model: null, aff: null }, strips: [], busy: false, learn: null, seq: 0 };
     L.backup = backupBody(() => L.ctx);
+    L.sessions = sessionsBody(() => L.ctx);
     live = L;
     el.appendChild(h("div", { class: "muted" }, spinner(), " Reading the world..."));
     try {
@@ -312,6 +318,7 @@ export default {
     L.ctx = ctx;
     L.data = ctx.data;
     L.backup.reload(); // the change may have removed something
+    L.sessions.reload();
     try {
       await load(L);
     } catch {

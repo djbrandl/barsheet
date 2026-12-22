@@ -78,6 +78,8 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
         (("film", "remove"), ("film", world, "remove", "f02"), []),
         (("art", "remove"), ("art", world, "project", "story", "remove", "v2"), ["story/story_v002.md"]),
         (("art", "remove"), ("art", world, "project", "story", "remove", "all"), ["story/story_v001.md", "story/story_v003.md"]),
+        (None, ("session", world, "add", "--title", "Night one", "--file", touch(world / "pasted.txt", "words")), None),
+        (("session", "remove"), ("session", world, "remove", "n001"), ["sessions/n001/notes.md"]),
     ]
     assert {c for c, *_ in steps if c} == removing_commands()
     for command, argv, files in steps:
@@ -93,7 +95,7 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
         said = [e["event"] for e in ledger(world)["log"] if e.get("n") == entry["n"]]
         assert (row["n"], row["by"], row["said"]) == (entry["n"], "director", said)
         assert (folder(world, row) / "production.json").read_bytes() == was
-        if command == ("art", "remove"):  # the one command that deletes files: each is copied first
+        if command in (("art", "remove"), ("session", "remove")):  # these delete files: each is copied first
             assert [f["path"] for f in row["files"]] == files and not any((world / f).exists() for f in files)
             assert {f["path"]: (folder(world, row) / f["kept"]).read_bytes() for f in row["files"]} == words
             continue

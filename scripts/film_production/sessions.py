@@ -19,6 +19,7 @@ from pathlib import Path
 
 FOLDER = "sessions"
 DRAFT = "candidates.md"
+ROUTINES = ("films-from-notes", "campaign-from-notes")
 NOTES_MAX = 200_000  # characters
 SAID_MAX = 4000  # what the notes say of one candidate
 MOST = 40  # candidates in one draft
@@ -27,6 +28,7 @@ CAMPAIGN_EXT = (".md", ".txt")
 FORM = ("## Film: <title>, then About: <one or two sentences>; ## In film <id> for a film that is there; under either, "
         "### Scene: <name>, then Purpose: <one sentence>; other lines are what the notes say")
 
+CHANGED = "The campaign file changed since this change was drafted, so it is not written over. Draft it again."
 DIRECTORS = {"settle": "accepting and striking films and scenes from session notes", "write": "writing the campaign file",
              "strike": "striking a change to the campaign file", "remove": "removing session notes"}  # refused to a turn
 
@@ -43,7 +45,8 @@ def _dicts(x) -> list[dict]:
 
 
 def candidates(s: dict) -> list[dict]:
-    return _dicts(s.get("candidates"))
+    return [c for c in _dicts(s.get("candidates")) if c.get("is") in ("film", "scene")
+            and all(isinstance(c.get(k), str) for k in ("title", "about", "state"))]
 
 
 def waiting(s: dict) -> list[dict]:
@@ -129,12 +132,18 @@ def as_it_was_kept(raw: bytes, new: str) -> bytes:
     old = _lines(raw.decode("utf-8-sig"))
     ends = [e for _, e in old if e]
     usual = "\r\n" if ends.count("\r\n") > len(ends) / 2 else "\n"
-    tail = len(old) - len("\n".join(x for x, _ in old).rstrip("\n").split("\n"))
-    fresh = [x for x, _ in _lines(new.replace("\r\n", "\n").rstrip("\n"))] + [""] * tail
+    was = [x for x, _ in old]
+    tail = len(old) - len("\n".join(was).rstrip("\n").split("\n"))
+    fresh = new.replace("\r\n", "\n").rstrip("\n").split("\n") + [""] * tail
     out = [[x, usual] for x in fresh]
-    for a, b, n in SequenceMatcher(None, [x for x, _ in old], fresh, autojunk=False).get_matching_blocks():
-        for i in range(n):
-            out[b + i][1] = old[a + i][1] or usual
+    if len(set(ends)) > 1:  # only then does it matter which line is which; what is alike at both ends needs no search
+        most = min(len(was), len(fresh))
+        top = next((i for i in range(most) if was[i] != fresh[i]), most)
+        end = next((i for i in range(most - top) if was[-1 - i] != fresh[-1 - i]), most - top)
+        middle = SequenceMatcher(None, was[top:len(was) - end], fresh[top:len(fresh) - end]).get_matching_blocks()
+        for a, b, n in ((0, 0, top), *((top + a, top + b, n) for a, b, n in middle), (len(was) - end, len(fresh) - end, end)):
+            for i in range(n):
+                out[b + i][1] = old[a + i][1] or usual
     out[-1][1] = ""
     return (b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b"") + "".join(x + e for x, e in out).encode("utf-8")
 
@@ -160,9 +169,9 @@ def read_campaign(fp, L) -> tuple[Path, bytes]:
     return path, read_file(fp, path)
 
 
-def check_write(fp, L, s: dict) -> tuple[Path, bytes, bytes]:
-    """The change that may be written to the campaign file now: (the file, what it holds, what it would hold), or a
-    refusal. The page asks the same before it offers the press."""
+def check_write(fp, L, s: dict) -> tuple[Path, bytes, str]:
+    """The change that may be written to the campaign file now: (the file, what it holds, the new words), or a refusal.
+    The page asks the same before it offers the press."""
     c = last_campaign(s)
     if not is_open(c) or not c["new"].get("sha1"):
         raise fp.refusal("No change to the campaign file is waiting here.")
@@ -170,14 +179,14 @@ def check_write(fp, L, s: dict) -> tuple[Path, bytes, bytes]:
     if fp.posix(path) != c.get("from"):
         raise fp.refusal("This change was drafted for another campaign file than the one set now. Draft it again.")
     if _sha(raw) != c["was"].get("sha1"):
-        raise fp.refusal("The campaign file changed since this change was drafted, so it is not written over. Draft it again.")
+        raise fp.refusal(CHANGED)
     try:
         new = fp.abs_path(L, c["new"]["path"]).read_bytes()
     except OSError:
         raise fp.refusal("The drafted text is not there any more. Draft it again.")
     if _sha(new) != c["new"]["sha1"]:
         raise fp.refusal("The drafted text was changed after it was handed in. Draft it again.")
-    return path, raw, as_it_was_kept(raw, words(new))
+    return path, raw, words(new)
 
 
 def undo_write(fp, L, save: dict, change: dict) -> tuple[str, bytes] | None:
@@ -234,13 +243,26 @@ def facts(fp, L, s: dict) -> dict:
             "candidates": out, "campaign": said}
 
 
-def filled(fp, L, s: dict, routine: str) -> str | None:
-    """What a first draft with this routine would write and the session holds already, else None."""
+def in_short(s: dict) -> dict:
+    """A session as a change is told by, from the ledger alone."""
+    kinds, c = [x["is"] for x in waiting(s)], last_campaign(s)
+    return {"title": str(s.get("title") or ""),
+            "waiting": ", ".join(_count(kinds.count(k), k) for k in ("film", "scene") if k in kinds),
+            "campaign file change": "" if c is None else "written" if c.get("written") else "struck" if c.get("struck")
+            else "waiting" if c["new"].get("sha1") else "being drafted"}
+
+
+def not_now(fp, L, s: dict, routine: str) -> str | None:
+    """Why a first draft with this routine is not started from these notes, one sentence, or None when it may be."""
     if routine == "films-from-notes":
-        return "are films or scenes from these notes waiting" if waiting(s) else None
-    if routine == "campaign-from-notes":
-        c = facts(fp, L, s)["campaign"]
-        return "is a change to the campaign file waiting" if c and c["state"] == "ready" else None
+        return "Films and scenes from these notes are drafted already. To have them drafted anew, ask Claude." if waiting(s) else None
+    c = facts(fp, L, s)["campaign"]
+    if c and c["state"] == "ready":
+        return "A change to the campaign file is drafted already. To have it drafted anew, ask Claude."
+    try:
+        read_campaign(fp, L)
+    except fp.UserError as e:
+        return str(e).splitlines()[0]
     return None
 
 
@@ -330,7 +352,8 @@ def _candidates(fp, L, s, a) -> int:
                       "state": "waiting"})
     s["candidates"] = kept + fresh
     films = sum(c["is"] == "film" for c in fresh)
-    said = f"session notes {s['id']}: {films} film(s) and {len(fresh) - films} scene(s) drafted, waiting to be accepted or struck"
+    said = (f"session notes {s['id']}: {_count(films, 'film')} and {_count(len(fresh) - films, 'scene')} drafted, waiting "
+            "for the director")
     L.save(said)
     print(said)
     if f.parent == (L.dir / FOLDER / s["id"]).resolve() and f.name == DRAFT:
@@ -338,12 +361,16 @@ def _candidates(fp, L, s, a) -> int:
     return 0
 
 
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
 def _ids(fp, text: str | None) -> list[str]:
     return list(dict.fromkeys(fp.name_list(text or "")))
 
 
 def _settle(fp, L, s, a) -> int:
-    """Accept and strike candidates in one save. An accepted film is made, an accepted scene is made in its film."""
+    """Make films and scenes of candidates and leave others out, in one save. A scene takes its film along."""
     accept, strike = _ids(fp, a.accept), _ids(fp, a.strike)
     by, open_ = {c["id"]: c for c in candidates(s)}, {c["id"] for c in waiting(s)}
     if not accept and not strike:
@@ -353,8 +380,9 @@ def _settle(fp, L, s, a) -> int:
     for c in waiting(s):  # a struck film takes its scenes along
         if c.get("of") in strike and c["id"] not in strike:
             if c["id"] in accept:
-                raise fp.refusal(f"The scene {c['title']} belongs to a film that is struck. Accept the film, or strike both.")
+                raise fp.refusal(f"The scene {c['title']} belongs to a film that is left out.")
             strike.append(c["id"])
+    accept += [f for f in dict.fromkeys(by[x].get("of") for x in accept) if f in open_ and f not in accept]
     events = []
     for c in sorted((by[x] for x in accept), key=lambda c: c["is"] != "film"):  # films first: a scene goes into one
         if c["is"] == "film":
@@ -365,7 +393,7 @@ def _settle(fp, L, s, a) -> int:
         else:
             of = by.get(c.get("of"))
             if of is not None and not (of["state"] == "accepted" and of.get("made")) and of["id"] not in accept:
-                raise fp.refusal(f"The scene {c['title']} needs its film: accept {of['title']} too.")
+                raise fp.refusal(f"The film of the scene {c['title']} was left out, so there is none to put it in.")
             film = fp.find_film(L.data, of["made"] if of else c.get("film") or "")
             sc = fp.new_scene(L.data, _free_scene(fp, L), c["title"], c["about"], film["id"])
             if c.get("said"):
@@ -376,8 +404,8 @@ def _settle(fp, L, s, a) -> int:
     for x in strike:
         by[x]["state"] = "struck"
     said = f"session notes {s['id']}: " + "; ".join(x for x in (
-        f"accepted {', '.join(events)}" if events else "",
-        "struck " + ", ".join(f"\"{by[x]['title']}\"" for x in strike) if strike else "") if x)
+        f"made {', '.join(events)}" if events else "",
+        "left out " + ", ".join(f"\"{by[x]['title']}\"" for x in strike) if strike else "") if x)
     L.save(said)
     print(said)
     return 0
@@ -456,19 +484,17 @@ def _strike(fp, L, s, a) -> int:
 def _write(fp, L, s, a) -> int:
     """The one write to the campaign file: the change on screen, over the file it was drafted from."""
     c = _shown(fp, s, a)
-    path, _, new = check_write(fp, L, s)
-    locked = fp.refusal("The campaign file cannot be written now: it is read only, or open in another program. Nothing was "
-                        "changed.")
+    path, raw, text = check_write(fp, L, s)
+    new = as_it_was_kept(raw, text)
     try:
-        with open(path, "r+b"):  # before anything is touched; it writes nothing
-            pass
+        with open(path, "r+b") as h:  # before anything is touched: may it be written, and is it still what was read
+            if h.read() != raw:
+                raise fp.refusal(CHANGED)
     except OSError:
-        raise locked
+        raise fp.refusal(fp.NOT_WRITTEN)
     c["written"] = {"at": fp.now(), "sha1": _sha(new)}
-    try:
+    with fp.outside_write(L, path, raw):
         L.save(f"session notes {s['id']}: the change written to the campaign file", writes=[(c["from"], new)])
-    except OSError:
-        raise locked
     print(f"session notes {s['id']}: the change is written to the campaign file")
     return 0
 

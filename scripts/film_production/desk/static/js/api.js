@@ -110,6 +110,8 @@ export const api = {
   run: (p) => request("GET", pUrl(p, "/run")),
   /** The world's money: {total, takes, costs, unpriced, films: [{id, title, budget_usd, spend, jobs}], loose, other, runs}. */
   spend: (p) => request("GET", pUrl(p, "/spend")),
+  /** Session notes and what was drafted from them: {campaign_file, file_problem, sessions: [{id, title, date, notes, candidates, campaign}]}. */
+  sessions: (p) => request("GET", pUrl(p, "/sessions")),
   runPrepare: (p, body) => request("POST", pUrl(p, "/run/prepare"), body),
   /** What a paid take of a job would send, read offline: {job, route, uploads, upload_count, upload_bytes, sends, gate, notices}. */
   checkFacts: (p, job) => request("GET", pUrl(p, "/takes/check-facts?" + query({ job }))),

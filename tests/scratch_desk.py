@@ -9,7 +9,8 @@ steps are done; f02 with neither, so they are skipped), locks in each state, a w
 route nano-banana-3, two rejected takes sharing a symptom, a draft job with no guide video, a budget and two costs,
 a test only the take log holds, a request of j_d sent and not fetched, a cast member with no picture; project h3demo (the
 target tests' fixture) for the local render. Verdicts wait in both: in alpha a take, a board, stills, texts of its
-films and the song; in h3demo a prompt.
+films and the song; in h3demo a prompt. Alpha holds two session notes, one with drafts to settle, and its campaign file
+is campaign/campaign.md in the temp folder.
 """
 from __future__ import annotations
 
@@ -120,6 +121,20 @@ def seed_alpha(tfd, tfr, projects: Path) -> Path:
     run("art", "sh005", "board", "add", tfd.touch(alpha / "boards/sh005_v001.png", png(64, 36)))
     run("art", "s02", "beats", "add", tfd.touch(alpha / "beats_s02.md", "1. The door is still open.\n"))
     run("art", "project", "song", "add", tfd.touch(alpha / "song_v001.md", "# Song\n\nslow, brushed drums\n"))
+    # session notes: one with films, scenes and a change to the campaign file waiting, one with nothing drafted
+    from test_sessions import CAMPAIGN, DRAFT, NOTES
+    camp = tfd.touch(projects.parent / "campaign" / "campaign.md", CAMPAIGN)
+    run("project", "set", "--campaign-file", camp)
+    notes = tfd.touch(alpha / "pasted.txt", NOTES)
+    run("session", "add", "--title", "The salt marsh", "--file", notes)
+    run("session", "add", "--title", "The long road", "--file", notes)
+    notes.unlink()
+    run("session", "candidates", "n001", tfd.touch(alpha / "sessions/n001/candidates.md", DRAFT))
+    run("session", "campaign", "n001")
+    copy = alpha / "sessions/n001/campaign_001.md"
+    copy.write_text(copy.read_text(encoding="utf-8").replace("- The salt marsh\n", "- The salt marsh, crossed by ferry\n- The ferry\n"),
+                    encoding="utf-8", newline="\n")
+    run("session", "propose", "n001")
     return alpha
 
 

@@ -40,6 +40,7 @@ other command runs from the repo root and spells the path out: `projects/<p>/...
 | the brief for music the director makes by hand | `story/song_vNNN.md` | the desk, through `fp art <p> project song add` |
 | a shot's board pictures; a scene's placed sound (song, voice, effects) | `boards/<file>`, `audio/<file>` | the desk, through `fp art <shot> board add` and `fp audio add` |
 | a world as one archive; the ledger as it was before each removal, with the files the removal deletes | outside the project: `backups/<p>/archives/`, `backups/<p>/removed/` beside `projects/` | `fp archive`; `fp.py` on every removal |
+| a game session's notes; Claude's draft of films and scenes until it is handed in; the campaign file as it was, and the copy with the change | `sessions/<nid>/notes.md`; `candidates.md`; `was_NNN.md`; `campaign_NNN.md` | the desk and a turn, through `fp session` |
 | the write locks of the ledger and the take log (kept, never deleted) | `production.json.lock`, `takes/log.jsonl.lock` | `fp.py`, `takes.py` |
 
 The job folder's name IS the ledger job id: the runners find the ledger by walking up from the job folder and register
