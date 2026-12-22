@@ -24,6 +24,13 @@ export function stepHref(world, film, step, item) {
 /** The world's spend: the Spend section of its page. */
 export const spendHref = (world) => `${stepHref(world)}/spend`;
 
+/** Where "a render is going" leads: a still to Pictures (of the first film when none is open), a take to Shots. */
+export function runningHref(world, film, films, still) {
+  const at = film || (still && Array.isArray(films) && films.length ? films[0].id : null);
+  if (!at) return stepHref(world, null);
+  return still ? stepHref(world, at, "assets", "pictures") : stepHref(world, at, "shots");
+}
+
 export function filmQuery(film) {
   return film ? `?film=${encodeURIComponent(film)}` : "";
 }

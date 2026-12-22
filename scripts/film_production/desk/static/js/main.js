@@ -11,7 +11,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, setThreadLookup, paintDiscussButtons, openFile } from "./ui.js";
 import { setRamifyStarter } from "./form.js";
-import { STEPS, STEP_LABELS, stepHref, spendHref } from "./nav.js";
+import { STEPS, STEP_LABELS, stepHref, spendHref, runningHref } from "./nav.js";
 import { bindKeys } from "./keys.js";
 import { openJump } from "./jump.js";
 import board, { newProject } from "./views/board.js";
@@ -575,13 +575,6 @@ function topMenu(label, ariaLabel, items, { title = "" } = {}) {
   return menu;
 }
 
-/** Where a going render is seen: a library picture on Pictures (of the open film, else the world's first), a take on Shots. */
-function runningHref(d) {
-  const film = state.film || (state.still && Array.isArray(d.films) && d.films.length ? d.films[0].id : null);
-  if (!film) return stepHref(d.name, null);
-  return state.still ? stepHref(d.name, film, "assets", "pictures") : stepHref(d.name, film, "shots");
-}
-
 /** The world menu: every world with its step line, then All worlds and New world. */
 function worldMenu() {
   const list = (state.projects && state.projects.projects) || [];
@@ -679,7 +672,7 @@ function renderTop() {
     d && state.film ? stepNav() : null,
     h("div", { class: "top-right" },
       panel ? panel.away : null,
-      d && state.run ? h("a", { class: "top-running", href: runningHref(d) }, "a render is going") : null,
+      d && state.run ? h("a", { class: "top-running", href: runningHref(d.name, state.film, d.films, state.still) }, "a render is going") : null,
       d ? h("a", { class: "top-spend", href: spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced. ` : ""}Open the world's spend`,
         attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}` } : {}, on: { click: showSpend } }, // no address changes when it is open already
         h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,
