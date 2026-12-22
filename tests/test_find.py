@@ -190,7 +190,7 @@ DOM = """
   const body = new El('body');
   globalThis.HTMLElement = globalThis.Node = El;
   const keys = [];
-  globalThis.document = { body, activeElement: body, createElement: (t) => new El(t), createTextNode: (t) => ({ textContent: String(t) }), getElementById: () => body,
+  globalThis.document = { body, activeElement: body, createElement: (t) => new El(t), createElementNS: (_, t) => new El(t), createTextNode: (t) => ({ textContent: String(t) }), getElementById: () => body,
     querySelector: () => body, addEventListener: (_, f) => keys.push(f), removeEventListener: (_, f) => keys.splice(keys.indexOf(f), 1) };
   const escape = () => { for (const f of [...keys]) f({ key: 'Escape', stopPropagation() {}, preventDefault() {} }); };
   const settle = () => new Promise((r) => setTimeout(r, 5));

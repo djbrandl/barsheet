@@ -3988,7 +3988,7 @@ def test_the_films_headline_says_the_next_step_in_words(tmp_path):
       globalThis.Node = class { constructor(text = '') { this.text = text; this.kids = []; }
         appendChild(x) { this.kids.push(x); return x; } setAttribute() {} addEventListener() {}
         get words() { return this.text + this.kids.map((x) => x.words).join(''); } };
-      globalThis.document = { createElement: () => new Node(), createTextNode: (t) => new Node(t) };
+      globalThis.document = { createElement: () => new Node(), createElementNS: () => new Node(), createTextNode: (t) => new Node(t) };
       const { statement } = await import(FILM);
       console.log(JSON.stringify(DATA.map((d) => statement({ project: 'p', fid: 'f01', ctx: {}, routines: [], film: { d, run: {} } })[0].words)));
     """.replace("FILM", json.dumps((js / "views/film.js").as_uri())).replace("DATA", json.dumps(films))
