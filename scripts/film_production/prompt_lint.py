@@ -546,7 +546,10 @@ def job_conceit(job_dir):
     for f in dict.fromkeys((job_dir / "jobs.json", clip.parent / "jobs.json")):
         try:
             clips = json.loads(f.read_text(encoding="utf-8"))["clips"]
-            shots = next((c["shots"] for c in clips if Path(str(c.get("clip"))).name == clip.name), None)
+            mine = [c for c in clips if (f.parent / str(c.get("clip"))).resolve() == clip.resolve()]
+            named = [c for c in clips if Path(str(c.get("clip"))).name == clip.name]
+            if mine or len(named) == 1:  # by its name alone only when no other clip has it
+                shots = (mine or named)[0]["shots"]
         except FileNotFoundError:
             continue
         except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
@@ -602,7 +605,12 @@ NEXT_MOVE = re.compile(r"(?:[,;:]|\bthen|\band|\binto)\s+$", re.I)
 REFUSED_MOVE = re.compile(r"(?:(?:^\W*|[;:]\s*)(?:(?:do not|don't|never|avoid)\b|(?:prohibit(?:ed|ions?)|forbidden)\b[^:.;\n]*:?)|"
                           r"(?:^\W*|[;:,]\s*(?:and\s+)?)no\b(?![- ]one\b))"
                           r"(?:(?!\b(?:but|instead|then)\b|(?:,|\b(?:as|while|and))\s+(?:it|the camera)\b|[;:]).)*", re.I | re.S)
+# ... but a "no" that names no move ends where a move is asked for: "No cuts, push in, pan left"
+MOVE_NAMED = re.compile(r"\b(?:camera|mov(?:e|ing)|push|pull|pan|tilt|truck|track|doll|cran|arc|orbit|zoom|roll|pedestal)", re.I)
+ASKED_NEXT = re.compile(r",\s+(?:and\s+)?(?:with\s+the camera\b|(?:(?:an?|one|slow(?:ly)?|fast|quick(?:ly)?|smooth|gentle|steady|"
+                        r"subtle)\s+)*(?:push|pull|pan|tilt|truck|track|dolly|crane|arc|orbit|zoom|roll)(?:n?ing)?\b)", re.I)
 REFUSED_LIST = re.compile(r"^\W*(?:prohibit(?:ed|ions?)|forbidden|do not|never|avoid|no)\b[^:\n]*:\W*$", re.I)  # its bullets follow
+ASKED_AFTER = re.compile(r"(?:^|\n)\W*(?=the camera \w+s\b|(?:shot|phase) \d)", re.I)  # where such a list has ended
 # a part of the Camera section that says which shot it is of: a heading, "Shot 2", a time, a labelled bullet
 PART = re.compile(r"^\W*(?:shot|phase) \d|^#|\b\d{2}:\d{2}\.\d{3}\b|^(?:[-*•]|\\-) [^.:\n]{1,40}:", re.I)
 # someone else moves from here on: "... as she turns"
@@ -730,9 +738,20 @@ def _felt(p, m):
     return not (said in ("feel", "feels", "feeling") and TOUCH.match(p.words, m.end()))
 
 
+def _refused_moves(s):
+    """The spans of a sentence that forbid moves."""
+    for m in REFUSED_MOVE.finditer(s):
+        a, b = m.span()
+        first = re.match(r"\W*(?:and\s+)?no\b[^,]*", m.group(0), re.I)
+        if first and not MOVE_NAMED.search(first.group(0)):
+            asked = ASKED_NEXT.search(s, a + 1, b)
+            b = asked.start() if asked else b
+        yield a, b
+
+
 def _camera_moves(s, whole):
     """The camera moves a sentence asks for. whole: every sentence here is about the camera (the Camera section)."""
-    no, c = [m.span() for m in REFUSED_MOVE.finditer(s)], re.search(r"\bcamera\b", s, re.I)
+    no, c = list(_refused_moves(s)), re.search(r"\bcamera\b", s, re.I)
     out, end = [], len(s)
     for m in MOVE.finditer(s):
         if any(x <= m.start() < y for x, y in no) or DENIED.search(s[:m.start()]):
@@ -772,7 +791,10 @@ def _law_camera(p):
                 first = None
             refused = bool(REFUSED_LIST.match(s)) or (refused and bool(re.match(r"[-*•]", s)))
             if refused:
-                continue
+                asked = ASKED_AFTER.search(s)
+                if not asked:
+                    continue
+                refused, at, s = False, at + asked.end(), s[asked.end():]
             jobs = _camera_moves(s, whole)
             for m in jobs:
                 said = m.group(0).lower()

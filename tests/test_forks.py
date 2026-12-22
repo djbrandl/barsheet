@@ -225,12 +225,20 @@ def test_the_hand_off_sheet_is_as_strict_on_the_variant(p, capsys):
     assert both == [{"sh010": "water climbs the stairs"}] * 2
     said = [[f for f in pl.lint("## Action\nShe waits.", conceit=c)["failures"] if "conceit" in f] for c in both]
     assert said[0] and said[0] == said[1]
+    twins = [{"clip": "../s02/clip.mp4", "shots": ["sh099"]}, {"clip": "clip.mp4", "shots": ["sh010"]}]
+    (p / "jobs/j1/jobs.json").write_text(json.dumps({"clips": twins}), encoding="utf-8")  # the clip sent, not its namesake
+    assert [pl.job_conceit(p / "jobs" / x) for x in ("j1", "f02_j1")] == both
+    (p / "jobs/j1/jobs.json").write_text(json.dumps({"clips": [{**x, "clip": f"old/{i}/clip.mp4"} for i, x in enumerate(twins)]}),
+                                         encoding="utf-8")
+    assert "was not checked" in pl.job_conceit(p / "jobs/j1")  # two of that name and neither is it: no guess
     (p / "jobs/j1/jobs.json").write_text("{", encoding="utf-8")
     for gone in ("jobs/j1/jobs.json", "blockout/s01/handoff_v001.md"):  # unreadable, then not there
         for jid in ("j1", "f02_j1"):
             got = pl.job_conceit(p / "jobs" / jid)
             assert "was not checked" in got and any("was not checked" in f for f in pl.lint("x", conceit=got)["failures"])
         (p / gone).unlink()
+    (p / "jobs/j1/jobs.json").write_text(json.dumps({"clips": twins[1:]}), encoding="utf-8")
+    assert "is not there" in pl.job_conceit(p / "jobs/j1")  # the list reads, only the sheet is gone
     touch(p / "blockout/s01/handoff_v001.md", b"# a sheet that asks for nothing\n")
     assert pl.job_conceit(p / "jobs/f02_j1") == {}
 

@@ -102,6 +102,15 @@ def seedance(camera, action="### 00:00.000 One\nShe lifts the cup.\n"):
     ("No cuts, the camera pushes in, then pans left.", 1),
     ("The camera pushes in, no cuts, then pans left.", 1),
     ("Prohibited:\n- zooms\n- orbits\n\nThe camera pushes in, then pans left.", 1),
+    ("No cuts, push in, pan left, tilt up.", 2),  # a "no" that names no move forbids no move asked for after it
+    ("No handheld shake, slow push in and pan left.", 1),
+    ("No cuts, with the camera pushing in and panning left.", 1),
+    ("No cuts:\n- the camera pushes in, then pans left", 1),
+    ("Prohibited:\n- zooms\n- orbits\nThe camera pushes in, then pans left.", 1),
+    ("Prohibited:\n- zooms\n- orbits\n\n- Shot 1: the camera pushes in, then pans left.", 1),
+    ("No cuts, zooms, orbits.", 0),
+    ("No push in, pan left, tilt up.", 0),
+    ("Do not push in, pan left, tilt up.", 0),
 ])
 def test_the_seedance_camera_section_is_judged(camera, lines):
     got = broken(seedance(camera), "seedance", 5).get("camera", [])

@@ -2714,6 +2714,8 @@ def _remove_scene(L: Ledger, sc: dict):
     held += [f"{len(sc['lines'])} spoken line(s)"] if sc.get("lines") else []
     flagged = [x["id"] for x in L.data.get("flags") or [] if item_scene(x.get("item")) == sc["id"]]
     held += [f"flag(s) {', '.join(flagged)}"] if flagged else []
+    if PANEL_MARK in os.environ and sc.get("continuity"):  # a turn may not rewrite it by removing the scene (E14)
+        held.append("continuity")
     users = [f"library {x['id']}" for x in library_of(L.data) if sc["id"] in (x.get("scenes") or [])]
     if held or users:
         raise refusal(f"Scene {sc['id']} holds {', '.join(held + users)}; only an empty scene is removed (retire its "
