@@ -14,6 +14,7 @@ import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
 import { routineButton, draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
+import { continuityBlock } from "../continuity.js";
 
 const enc = encodeURIComponent;
 /** Whether the open film's script has a version to draft scenes from. */
@@ -211,6 +212,7 @@ function page(L, scene, missingShot) {
   const empty = !scene.beats.length && !scene.shots.length && !scene.rungs.beats && !scene.rungs.plan;
   return h("div", { class: "sb" },
     head(L, scene),
+    continuityBlock(L.ctx, scene, { open: L.open, film: L.film, hasText: hasScript(L) }),
     missingShot ? h("div", { class: "banner sb-missing" }, `Shot ${missingShot} is not in this scene.`) : null,
     empty
       ? h("div", { class: "sb-empty" },

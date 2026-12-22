@@ -60,7 +60,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 // What each rung asks for, in the director's words (fp's own line is written for the assistant and holds commands).
 const RUNG_TASK = {
-  idea: "talk the idea through and write it down",
+  story: "talk the idea through and write it down",
   script: "write the script from the idea",
   beats: "write the purpose card and the beats list",
   plan: "write the director's plan: shot table, floor plan, runtime",
@@ -68,7 +68,7 @@ const RUNG_TASK = {
   previs: "build the pre-vis and its animatic",
   blockout: "build the blockout guide clip",
   refs: "make the character figures, location plates and voices",
-  prompt: "cut the job clips and write each prompt",
+  prompt: "set up the scene's jobs and write each prompt",
   draft: "price the job with a dry run, then run it on your go",
   final: "every take of a job is rejected: apply the fix, then run again on your go",
   finish: "assemble and polish the approved takes",
@@ -78,9 +78,7 @@ const RUNG_TASK = {
 export function nextTask(next) {
   if (!next) return "";
   if (next.waiting_on_director || !next.step) return next.what || "";
-  // next.where reads "s01 previs" or "s01 previs (track full)": the rung is the first word of it the ladder knows.
-  const rung = (next.where || "").split(/[^a-z]+/i).find((w) => Object.hasOwn(RUNG_TASK, w));
-  return rung ? RUNG_TASK[rung] : "";
+  return Object.hasOwn(RUNG_TASK, next.rung || "") ? RUNG_TASK[next.rung] : "";
 }
 
 export const fmt = {
@@ -274,11 +272,11 @@ export function refusalWords(e) {
 }
 
 // ----------------------------------------------------------------------------- toasts
-export function toast(message, kind = "info") {
+export function toast(message, kind = "info", ms = kind === "error" ? 8000 : 4000) {
   const host = document.getElementById("toasts");
   const el = h("div", { class: `toast ${kind}`, attrs: { role: kind === "error" ? "alert" : "status" } }, message);
   host.appendChild(el);
-  setTimeout(() => el.remove(), kind === "error" ? 8000 : 4000);
+  setTimeout(() => el.remove(), ms);
 }
 
 /** Run an async write, toast its failure, return its result or null. */
