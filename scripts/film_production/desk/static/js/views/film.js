@@ -8,8 +8,9 @@
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes, nextTask } from "../ui.js";
 import { activityButton } from "../activity.js";
-import { affectedList, itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
+import { itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
 import { runRoutine } from "../routines.js";
+import { outOfDateSec } from "../outofdate.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd } from "../forms.js";
 import { stepHref } from "../nav.js";
@@ -124,7 +125,7 @@ function statement(L) {
         arr(L.routines).map((r) => button(r.title || r.name, { title: r.asks ? `Asks first: ${r.asks}` : "Runs the routine in the conversation", onClick: () => runRoutine(ctx, r.name) }))),
     ];
   }
-  const task = n.what ? `${cap(plainStep(n.what))}.` : "Every step is done.";
+  const task = n.what ? `${cap(nextTask(n))}.` : "Every step is done.";
   return [h("h1", { class: "fl-statement" }, task), second(n.where ? `Where: ${n.where}.` : "")];
 }
 
@@ -331,18 +332,11 @@ function attention(L) {
   if (!aff || !model) return h("p", { class: "small faint" }, "Out of date and flags could not be read.");
   // this film's own items; the world's (cast, places, library, locks) are on the world page
   const mine = (x) => itemFilm(x.item, L.film.d, model) === L.fid;
-  const affected = arr(aff.affected).filter(mine);
   const flags = arr(aff.flags).filter(mine);
   const open = flags.filter((f) => f.state === "open");
   const tasks = flags.filter((f) => f.state === "task");
   return [
-    sec("Out of date", affected.length,
-      affected.length ? [button("Review these with Claude", { small: true, title: "A ramifications review of every entry, in the world conversation", onClick: () => reviewAll(L, affected) })] : null,
-      affected.length ? affectedList(L.project, affected, model, null, (x) => {
-        const note = `${x.text || x.kind || "out of date"}${x.cause ? ` (cause: ${x.cause})` : ""}`.slice(0, 300);
-        const said = L.ctx.ramify ? L.ctx.ramify(x.item, itemLabel(x.item, model), { note }) : "The review could not be started from here.";
-        if (said !== "started") toast(said, "info");
-      }, { rowLabel: "Review with Claude" }) : h("p", { class: "muted" }, "Everything in this film agrees with what it was made from.")),
+    outOfDateSec(L, L.fid),
     sec("Flags", open.length + tasks.length, null,
       open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, "No open flags on this film's scenes, shots or jobs.")),
   ];

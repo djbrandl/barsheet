@@ -1,17 +1,18 @@
 // barsheet: the world page (#/p/<world>). The world's films as rows, each with its small strip, its step, its seconds,
 // its spend and what waits; New film; the spend, dollar by dollar (#/p/<world>/spend); the world's settings; its cast, places, locks and library counted by state;
-// what is out of date or flagged on the world's own things; its learnings. Also the film forms (new film, a film's
+// what is out of date in every film and in the world's own things (#/p/<world>/out-of-date); its flags; its learnings. Also the film forms (new film, a film's
 // settings and its removal), opened from here, from the film menu and from a film's strip.
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, modal, confirmDialog, spinner, errorText, discussButton, toast } from "../ui.js";
 import { activityButton } from "../activity.js";
-import { fieldForm, opAction, ramifyToggle, withDialogRamify, affectedList, itemLabel } from "../form.js";
+import { fieldForm, opAction, ramifyToggle, withDialogRamify, itemLabel } from "../form.js";
 import { openProjectFacts } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
-import { sec, flagRow, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
+import { outOfDateSec } from "../outofdate.js";
+import { sec, flagRow, learningRow, learnComposer, itemFilm, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, strips, busy, learn, seq}
@@ -232,18 +233,12 @@ function worldAttention(L) {
   const model = L.extra.model;
   if (!aff || !model) return h("p", { class: "small faint" }, "Out of date, flags and learnings could not be read.");
   const mine = (x) => itemFilm(x.item, L.data, model) === null;
-  const affected = arr(aff.affected).filter(mine);
   const flags = arr(aff.flags).filter(mine);
   const open = flags.filter((f) => f.state === "open");
   const tasks = flags.filter((f) => f.state === "task");
   const learnings = [...arr(model.learnings)].sort((a, b) => (a.state === "open" ? 0 : 1) - (b.state === "open" ? 0 : 1));
   return [
-    sec("Out of date", affected.length,
-      affected.length ? [button("Review these with Claude", { small: true, onClick: () => reviewAll(L, affected) })] : null,
-      affected.length ? affectedList(L.project, affected, model, null, (x) => {
-        const said = L.ctx.ramify ? L.ctx.ramify(x.item, itemLabel(x.item, model), { note: `${x.text || x.kind || "out of date"}`.slice(0, 300) }) : "The review could not be started from here.";
-        if (said !== "started") toast(said, "info");
-      }, { rowLabel: "Review with Claude" }) : h("p", { class: "muted" }, "The world's cast, places, library and locks agree with what they were made from.")),
+    L.staleEl = outOfDateSec(L),
     sec("Flags", open.length + tasks.length, null,
       open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, "No open flags on the world's own things.")),
     sec("Learnings", learnings.length, null,
@@ -273,8 +268,9 @@ function draw(L) {
     worldFacts(L),
     sec("Backup", null, null, L.backup.el)));
   L.el.scrollTop = top;
-  if (L.at !== "spend" && arr(L.ctx.params)[0] === "spend") spend.scrollIntoView({ block: "start" }); // #/p/<world>/spend
-  L.at = arr(L.ctx.params)[0] || "";
+  const at = arr(L.ctx.params)[0] || ""; // #/p/<world>/spend, #/p/<world>/out-of-date
+  if (L.at !== at && at) ({ spend, "out-of-date": L.staleEl }[at] || L.el).scrollIntoView({ block: "start" });
+  L.at = at;
 }
 
 async function load(L) {
