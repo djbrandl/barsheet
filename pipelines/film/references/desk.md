@@ -11,7 +11,7 @@ A local browser app over the film pipeline. An agent fills in the world's data m
 
 ## Pages
 
-A **world** is one project folder and one ledger: cast, places, look, locks, library, song, learnings, money. A **film** is one script inside it: idea, script, scenes, shots, takes, cut. The top bar holds the world menu, the film menu ("All films", "New film"), the steps, the spend (red when a film is over its budget; it opens the world's Spend section), what each tool is wired to, and the links to Waiting on you (with its count), Health and Platform. A slim strip of the film stays under it on every step.
+A **world** is one project folder and one ledger: cast, places, look, locks, library, song, learnings, money. A **film** is one script inside it: idea, script, scenes, shots, takes, cut. The top bar holds the world menu, the film menu ("All films", "New film"), the steps, the spend (red when a film is over its budget; it opens the world's Spend section), what each tool is wired to, and the links to Waiting on you (with its count), Health and Platform; while jobs are queued, also the run queue with their number. A slim strip of the film stays under it on every step.
 
 The steps are the navigation, in the order a film is usually made. The order is a recommendation, never a wall: any step opens at any time, and a draft runs on whatever exists. Each step shows its state for this film (done, current, none yet, or how many things wait on the director). The current step is the step of the film's next work, the same one with the same number in the film menu, on the world page and in the sentence above the strip; an open verdict is always the next work, so a take to judge puts the film at Pick while an earlier step is still open. When scenes stand at different steps the film is at the step of the first scene, in order, with work left, and an earlier step where another scene still has work carries no mark. The world's song sets no film's step: while it waits it is listed under the world's title and in each film's "Waiting on you".
 
@@ -27,10 +27,11 @@ The steps are the navigation, in the order a film is usually made. The order is 
 | Pick | the takes of the film's jobs: watch, the Gemini review, approve or reject | verdicts; on a rejection, what was wrong |
 | Cut | one scene's cut on a time axis with sound; the film's cut as an edit list; the film's finish gate | sounds, notes, a voice run, the finish gate |
 | Waiting on you | every open verdict of every world and film, by world: each row names the item (the link to its own page), its film, scene and step, opens its file, and says for a take whether Gemini has reviewed it | verdicts, in place, as on the item's own page |
+| Run queue | what is running on this PC, then the jobs lined up from every world, in the director's order: cost, time, the film's budget, what ComfyUI's canvas would lose | the order, a removal; a check opens the job's own |
 | Platform | the platform inbox, the capability list, the rules | a ruling on each learning |
 | Health | one row per tool (Claude Code, the paid routes, ComfyUI, the Gemini reviewer, ElevenLabs, ffmpeg, Blender): live, stand-in or not set up; whether it answers; whether its key is in place; what cannot run now and why | none; "Check again" looks again |
 
-Addresses are `#/p/<world>/f/<film>/<step>[/<item>]`; `#/p/<world>` is the world page; `#/waiting`, `#/platform` and `#/health` belong to no world. Addresses from before the reshape land on their new page.
+Addresses are `#/p/<world>/f/<film>/<step>[/<item>]`; `#/p/<world>` is the world page; `#/waiting`, `#/runs`, `#/platform` and `#/health` belong to no world. Addresses from before the reshape land on their new page.
 
 Colour means one thing each: filled amber waits on the director; a hollow amber ring is worth a look (out of date, an open flag); cyan is the machine running; red is refused, failed or over a limit. Approved work carries no colour. The ground is neutral grey because takes are judged on it.
 
@@ -125,6 +126,16 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 - A provider's own reply text never reaches the page; the desk's log holds it.
 - The runners started by hand still do not check the cap: that ruling waits (`pipelines/film/references/craft/ownership.md`).
 
+## Run queue
+
+`#/runs`, from the world menu; the top bar shows it while something is queued. A job is added from its Run section on Shots ("Add to the run queue"), or from what is out of date. One that cannot run at all is refused with the reason.
+
+- **It is an order, not a go.** Nothing in it starts by itself. Check opens the job's own check, for a paid take on Shots; its price, cap, gate and second press are the same as without the queue, and a price that ran out is asked for again.
+- **A row** says the cost on file, the time such runs took, and for a paid take the film's budget with what is queued before it. One take or render runs at a time, and none is checked while a conversation turn runs or a world is being saved: the page says which it is.
+- **A row leaves** when its run ends with a take, wherever that run was pressed. A run that ends without one leaves the row with the reason; so does a paid request that still has to be fetched.
+- **What the ComfyUI canvas holds.** ComfyUI keeps only its last job's results. When that job was sent from its canvas, the queue and the check of every local render say that the render replaces them, and since when they are there. A canvas job run after the check stops the start, and the render is prepared again. When ComfyUI answers but cannot say, that is said too.
+- It is kept in `projects/.film_desk_turns/takes/runs/queue.json`, 100 jobs at most. A file that does not read is set aside beside it at the next change.
+
 ## The conversation
 
 - Each message is one unattended Claude Code run on this PC's login, resumed by session id. Four ways to ask: Ask changes nothing; Review reports facts against the plan and rules; Revise makes a pending version or a proposed change; Do may take the free steps. A turn is told the world, the film and the step it was opened on.
@@ -151,9 +162,10 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 
 - Server: `scripts/film_production/desk/server.py`, stdlib only. Reads import `fp`, `takes`, `beats_check`; every write is a subprocess call. A read for one film takes `?film=<id>`. How a turn is launched and what it may touch is `claude_command`; the turn's tools are `scripts/film_production/desk/fp_mcp.py`. Change either only with its tests, the probe and an adversarial review.
 - Runs: `scripts/film_production/desk/runs.py`, the only code that starts a tool with `--go`. Same rule.
+- The run queue: `scripts/film_production/desk/run_queue.py` keeps the order and starts nothing; `comfy_canvas.py` beside it reads what ComfyUI holds.
 - Health: `scripts/film_production/desk/tool_health.py`. A new tool gets a row there; the paid routes' key names and addresses are copied from the runner and a test holds them together.
 - What the jump box finds: `scripts/film_production/desk/finder.py`.
-- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`, `waiting`); `forms.js` holds every form; `verdicts.js` the dialogs for a verdict, which every page that takes one opens; `keys.js` the keys and the marks a page puts on what they act on; `jump.js` the jump box; `activity.js` the Activity dialog; `backups.js` the Backup section and "Open an archive"; `runs.js` the run section; `claude.js` the conversation, `nextmessage.js` when the message held behind a turn may go. The page never decides whether a job can run or by which route: the server says. An item's buttons come in one order: Edit, Flag, Activity, Discuss.
+- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`, `waiting`, `queue`); `forms.js` holds every form; `verdicts.js` the dialogs for a verdict, which every page that takes one opens; `keys.js` the keys and the marks a page puts on what they act on; `jump.js` the jump box; `activity.js` the Activity dialog; `backups.js` the Backup section and "Open an archive"; `runs.js` the run section; `claude.js` the conversation, `nextmessage.js` when the message held behind a turn may go. The page never decides whether a job can run or by which route: the server says. An item's buttons come in one order: Edit, Flag, Activity, Discuss.
 - Run times: `scripts/film_production/desk/run_times.py` keeps them and writes the sentence. The money of a world: `fp.spend_facts` and `fp.film_budget`.
 - What is removed: `scripts/film_production/backups.py` is the one store. `Ledger.save` asks it before a save that takes an entry out; a command that deletes files names them in `save(deletes=...)` and deletes them after it.
 - A new ledger field: the command in `fp.py`, the field operation in the server, the form, then the forms audit.

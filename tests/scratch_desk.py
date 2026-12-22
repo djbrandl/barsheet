@@ -8,7 +8,8 @@ Seeded: project alpha (the desk tests' fixture) with two films (f01 with a story
 steps are done; f02 with neither, so they are skipped), locks in each state, a wanted picture with a prompt on
 route nano-banana-3, two rejected takes sharing a symptom, a draft job with no guide video, a budget and two costs,
 a test only the take log holds, a request of j_d sent and not fetched, a cast member with no picture; project h3demo (the
-target tests' fixture) for the local render. Verdicts wait in both: in alpha a take, a board, stills, texts of its
+target tests' fixture) for the local render. The
+stand-in ComfyUI says its last job was the canvas's. Verdicts wait in both: in alpha a take, a board, stills, texts of its
 films and the song; in h3demo a prompt.
 """
 from __future__ import annotations
@@ -19,6 +20,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import types
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -165,6 +167,8 @@ def main() -> int:
     os.environ["FAKE_RUNNER_MARKER"] = str(root / "runner_marker.txt")
     os.environ["FAKE_RUNNER_SECONDS"] = "4"
     comfy = Comfy()
+    comfy.history["canvas"] = {"prompt": [1, "canvas", {}, {"client_id": "a-browser", "extra_pnginfo": {"workflow": {}}}, []],
+                               "status": {"messages": [["execution_start", {"timestamp": int(time.time() * 1000)}]]}}
     vsrv = ThreadingHTTPServer(("127.0.0.1", 0), VoiceStub)
     vsrv.daemon_threads = True
     vsrv.calls, vsrv.modes = [], ["ok"]

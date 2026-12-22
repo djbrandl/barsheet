@@ -1,0 +1,231 @@
+"""The desk's run queue (desk/run_queue.py, desk/comfy_canvas.py) against stand-ins only: the fake paid runner, the h3_studio
+and ComfyUI stand-ins. No key, no provider, no GPU, no port 8000."""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from types import SimpleNamespace
+
+import pytest
+
+import test_film_desk_runs as tfr
+from test_film_desk_runs import FAKE, H3_STUB, SLOW, STUB_LT, Comfy, h3_project, touch, until
+
+import fp
+import run_queue
+import runs
+import server
+
+
+@pytest.fixture
+def q(tmp_path, monkeypatch):
+    """Worlds alpha and beta with the paid job j_a, h3 with the local job j1; an App wired to the stand-ins."""
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    alpha, beta, h3 = tfr.build(projects, "alpha"), tfr.build(projects, "beta"), h3_project(projects, "h3")
+    marker, comfy = tmp_path / "marker.txt", Comfy()
+    monkeypatch.setenv("FAKE_RUNNER_MARKER", str(marker))
+    monkeypatch.setenv("FAKE_RUNNER_SECONDS", "0.3")
+    monkeypatch.setenv("STUB_MARKER", str(tmp_path / "stub.txt"))
+    monkeypatch.setenv("LT_OUT", str(tmp_path / "output"))
+    for k in ("FAKE_RUNNER_MODE", "FILM_DESK_PANEL", "STUB_FAIL", "STUB_SLEEP", "COMFY_URL"):
+        monkeypatch.delenv(k, raising=False)
+    app = server.App(projects, 0, claude_cmd=[], runner_cmd=[sys.executable, str(FAKE)], run_options={
+        "h3_studio": str(touch(tmp_path / "stub_h3_studio.py", SLOW + H3_STUB)),
+        "longtake": str(touch(tmp_path / "stub_run_longtake.py", STUB_LT)), "comfy": comfy.url})
+    d = SimpleNamespace(app=app, projects=projects, alpha=alpha, beta=beta, h3=h3, comfy=comfy, path=app.queue.path,
+                        add=lambda w, j: app.queue_add({"project": w, "job": j}), view=lambda: run_queue.view(app),
+                        started=lambda: "--go" in marker.read_text(encoding="utf-8") if marker.exists() else False)
+    yield d
+    until(lambda: not app.paid.busy())
+    app.shutdown()
+    comfy.close()
+
+
+def refused(code: int, fn, *args) -> runs.RunError:
+    with pytest.raises(runs.RunError) as e:
+        fn(*args)
+    assert e.value.code == code, e.value.message
+    return e.value
+
+
+def order(v: dict) -> list[tuple]:
+    return [(r["world"], r["job"]) for r in v["rows"]]
+
+
+def pay(app, world="alpha", ident=None):
+    ident = ident or app.paid.prepare(world, "j_a")["quote"]["id"]
+    return app.run_start(world, {"quote": ident, "confirm_usd": 1.32, "label": "test"})["run"]
+
+
+def test_jobs_of_every_world_wait_in_the_directors_order_with_their_cost_and_time_and_nothing_starts(q):
+    q.add("alpha", "j_a")
+    q.add("h3", "j1")
+    v = q.add("beta", "j_a")
+    assert order(v) == [("alpha", "j_a"), ("h3", "j1"), ("beta", "j_a")] and v["going"] == []
+    paid, local, _ = v["rows"]
+    assert (paid["kind"], paid["usd"], paid["usd_source"], paid["state"], paid["cannot"], paid["blocked"]) == \
+        ("paid", 1.32, "job", "waits", None, None)
+    assert (local["kind"], local["usd"]) == ("local", None)
+    assert paid["time"] == local["time"] == "no run yet"
+    assert v["total"] == {"usd": 2.64, "priced": 2, "unpriced": 0} and q.app.projects()["queued"] == 3
+    ids = [r["id"] for r in v["rows"]]
+    v = q.app.queue_order({"ids": [ids[2], ids[0]]})  # a row the page did not name keeps its place after them
+    assert order(v) == [("beta", "j_a"), ("alpha", "j_a"), ("h3", "j1")]
+    v = q.app.queue_remove({"id": ids[0]})
+    assert order(v) == [("beta", "j_a"), ("h3", "j1")]
+    time.sleep(0.5)
+    assert not q.started() and q.app.paid.going() == []
+
+
+def test_what_cannot_be_queued_is_refused_with_the_reason(q):
+    q.add("alpha", "j_a")
+    assert refused(409, q.add, "alpha", "j_a").message == "job j_a is in the run queue already"
+    assert "there is no job nope" in refused(409, q.add, "alpha", "nope").message
+    (q.beta / "jobs/j_a/job.json").unlink()
+    with pytest.raises(server.HttpError) as e:
+        q.add("beta", "j_a")
+    assert e.value.code == 409 and "job.json" in e.value.message
+    assert refused(409, lambda: q.app.queue_remove({"id": "0" * 16})).message == run_queue.GONE
+    for ids in (None, "x", [1], ["a"] * (run_queue.MAX + 1)):
+        with pytest.raises(server.HttpError):
+            q.app.queue_order({"ids": ids})
+
+
+def test_the_budget_line_counts_the_takes_queued_before_it(q):
+    assert fp.main(["film", str(q.alpha), "set", "f01", "--budget", "2"]) in (0, None)
+    before = fp.film_facts(fp.Ledger(str(q.alpha)).load(), "f01")["spend"]["total"]
+    row = q.add("alpha", "j_a")["rows"][0]
+    assert row["budget"]["after"] == round(before + 1.32, 2)
+    tfr.add_no_guide_job(q.alpha, "j_d", "draft")
+    row = q.add("alpha", "j_d")["rows"][1]
+    assert row["usd"] and row["budget"]["after"] == round(before + 1.32 + row["usd"], 2)
+
+
+def test_a_row_leaves_when_its_take_arrives_wherever_the_run_was_pressed(q):
+    q.add("alpha", "j_a")
+    q.add("beta", "j_a")
+    run = pay(q.app)
+    v = q.view()
+    if v["rows"][0]["world"] == "alpha":  # it may have ended already
+        assert v["rows"][0]["state"] == "going" and v["going"][0]["run"] == run["id"]
+        assert "j_a" in v["rows"][1]["blocked"]
+        assert "is going" in refused(409, lambda: q.app.queue_remove({"id": v["rows"][0]["id"]})).message
+    until(lambda: not q.app.paid.busy())
+    v = q.view()
+    assert order(v) == [("beta", "j_a")] and v["rows"][0]["blocked"] is None
+    assert v["rows"][0]["time"].startswith("the last run like this took")
+
+
+def test_a_row_whose_run_gave_no_take_stays_with_the_reason_and_can_wait_again(q, monkeypatch):
+    q.add("h3", "j1")
+    monkeypatch.setenv("STUB_FAIL", "1")
+    quote = q.app.paid.local_prepare("h3", "j1")
+    q.app.paid.local_start("h3", quote["quote"], "j1")
+    until(lambda: not q.app.paid.busy())
+    (row,) = q.view()["rows"]
+    assert (row["state"], row["said"]) == ("ended", runs.LOCAL_END["failed"]) and q.app.projects()["queued"] == 1
+    (row,) = q.add("h3", "j1")["rows"]
+    assert (row["state"], row["said"]) == ("waits", None)
+
+
+def test_a_paid_take_that_was_sent_and_not_fetched_says_so_and_leaves_when_it_is_fetched(q, monkeypatch):
+    q.add("alpha", "j_a")
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "fail")
+    pay(q.app)
+    until(lambda: not q.app.paid.busy())
+    (row,) = q.view()["rows"]
+    assert (row["state"], row["said"], row["cannot"]) == ("ended", run_queue.TO_FETCH, runs.UNFETCHED)
+    monkeypatch.delenv("FAKE_RUNNER_MODE")
+    (u,) = q.app.paid.status("alpha")["unfinished"]
+    q.app.paid.resume("alpha", "j_a", u["request_id"])
+    until(lambda: not q.app.paid.busy())
+    assert q.view()["rows"] == []
+
+
+def test_a_queued_paid_take_whose_price_ran_out_is_not_sent(q):
+    q.add("alpha", "j_a")
+    ident = q.app.paid.prepare("alpha", "j_a")["quote"]["id"]
+    q.app.paid._quotes["alpha"]["expires"] = 0
+    assert "expired" in refused(410, pay, q.app, "alpha", ident).message
+    assert not q.started() and q.view()["rows"][0]["state"] == "waits"
+    pay(q.app)  # checked again, it goes
+
+
+def test_a_conversation_and_an_archive_are_shown_and_hold_the_checks(q):
+    q.add("alpha", "j_a")
+    q.app.runs["beta"] = SimpleNamespace(proc=None)
+    q.app.archiving.add("alpha")
+    v = q.view()
+    assert {(g["kind"], g["world"]) for g in v["going"]} == {("turn", "beta"), ("archive", "alpha")}
+    assert "conversation" in v["rows"][0]["blocked"]
+    q.app.runs.clear()
+    assert q.view()["rows"][0]["blocked"] == fp.ARCHIVING
+    q.app.archiving.clear()
+    assert q.view()["rows"][0]["blocked"] is None
+
+
+def test_a_job_or_a_world_that_is_gone_is_said_on_its_row(q):
+    q.add("alpha", "j_a")
+    q.add("beta", "j_a")
+    led = json.loads((q.alpha / "production.json").read_text(encoding="utf-8"))
+    led["scenes"][0]["jobs"] = []
+    (q.alpha / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    (q.beta / "production.json").unlink()
+    a, b = q.view()["rows"]
+    assert "there is no job j_a" in a["cannot"] and "cannot be read, or is gone" in b["cannot"]
+    assert q.app.queue_remove({"id": b["id"]})["rows"][0]["id"] == a["id"]
+
+
+def test_a_hand_edited_file_never_breaks_the_page_and_an_unreadable_one_is_kept_aside(q):
+    q.add("alpha", "j_a")
+    good = json.loads(q.path.read_text(encoding="utf-8"))["entries"][0]
+    odd = [good, good, 7, {**good, "id": "1" * 16, "world": "../x"}, {**good, "id": "2" * 16, "job": "j_z", "ended": "no"}]
+    q.path.write_text(json.dumps({"entries": odd}), encoding="utf-8")
+    v = q.view()
+    assert order(v) == [("alpha", "j_a")] and v["unread"] == 4 and not v["broken"]
+    for text in ("{", "[]", '{"entries": 3}', "\xff"):
+        q.path.write_bytes(text.encode("latin-1"))
+        assert q.view()["broken"] and q.view()["rows"] == [] and q.app.projects()["queued"] == 0
+    q.add("alpha", "j_a")
+    assert not q.view()["broken"] and q.path.with_name("queue.unreadable.json").read_bytes() == b"\xff"
+
+
+def test_a_run_no_desk_saw_end_is_said_and_the_next_desks_sweep_leaves_the_queue(q):
+    q.add("alpha", "j_a")
+    q.app.queue.started({"id": "gone", "phase": "paid", "project": "alpha", "job": "j_a"})
+    (row,) = q.view()["rows"]
+    assert (row["state"], row["said"]) == ("ended", run_queue.NOT_SEEN)
+    q.app.sweep_turns()
+    assert len(q.view()["rows"]) == 1
+
+
+def job_of_the_canvas(at=1766300000000, **extra) -> dict:
+    return {"prompt": [1, "p", {}, {"client_id": "a-browser", "extra_pnginfo": {"workflow": {}}, **extra}, []],
+            "status": {"messages": [["execution_start", {"timestamp": at}]]}}
+
+
+def test_a_render_says_what_it_would_replace_on_the_canvas_before_the_press(q):
+    prepare = lambda: q.app.paid.local_prepare("h3", "j1")  # noqa: E731
+    assert prepare()["problems"] == []  # ComfyUI ran nothing yet
+    q.comfy.history["p1"] = {"prompt": [1, "p1", {}, {"client_id": "x"}, []]}  # a render of the desk's own
+    assert prepare()["problems"] == []
+    q.comfy.history["p2"] = job_of_the_canvas(client_id="longtake")
+    assert prepare()["problems"] == []
+    quote = prepare()
+    q.comfy.history["p3"] = job_of_the_canvas()  # the director rendered on the canvas after the check
+    e = refused(409, q.app.paid.local_start, "h3", quote["quote"], "j1")
+    assert "from its canvas after this check" in e.message
+    refused(410, q.app.paid.local_start, "h3", quote["quote"], "j1")
+    (line,) = prepare()["problems"]
+    assert line.startswith("A render replaces what the ComfyUI canvas holds")
+    q.comfy.running = [["x"]]
+    assert "working on 1 job now" in prepare()["problems"][0]
+    q.comfy.running = []
+    q.comfy.history["p4"] = {"prompt": "odd"}
+    assert "could not be read" in prepare()["problems"][0]
+    q.comfy.history.popitem()
+    quote = prepare()  # told, the director presses all the same
+    assert q.app.paid.local_start("h3", quote["quote"], "j1")["run"]["state"] == "running"
+    assert q.comfy.other == []

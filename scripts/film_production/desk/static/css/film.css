@@ -85,7 +85,12 @@
 .fl-row-text b { font-weight: 600; }
 .fl-row-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 /* Waiting on you (#/waiting): the worlds' rows, and above them the answer to the last verdict */
+.rq-row { align-items: flex-start; }
+.rq-n { flex: 0 0 22px; color: var(--faint); font-variant-numeric: tabular-nums; text-align: right; }
+.rq-line { margin-top: 10px; }
 .wq > .section-title { margin-bottom: 14px; outline: none; }
+.rq > .section-title { margin-bottom: 6px; }
+.rq > p { margin: 0 0 20px; }
 .wq-said { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; padding: 10px 14px; background: var(--raised); border-radius: var(--radius-s); }
 .fl-background { margin: 0; max-width: 70ch; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 .fl-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 18px; margin: 0; }

@@ -18,7 +18,11 @@ GET  /api/health/tools              {tools: [{id, name, use, wired: live|test|no
                                     looked at now (desk/tool_health.py)
 GET  /api/find                      {worlds: [{name, title, films: [{id, title}], items (desk/finder.py), error}]}: what the
                                     jump box finds in every world
-GET  /api/projects                  {projects: [...], others: [...]}
+GET  /api/queue                     the run queue and what is going on this PC (desk/run_queue.py view)
+GET  /api/queue/canvas              {reachable, running, pending, holds, id, lines}: what a local render would replace
+                                    (desk/comfy_canvas.py)
+POST /api/queue/add                 {project, job} | queue/order {ids} | queue/remove {id} -> the queue again. None starts a run
+GET  /api/projects                  {projects: [...], others: [...], queued: rows of the run queue that wait}
 GET  /api/waiting                   {worlds: [{name, title, films: [{id, title}], items: [a project's waiting item + scene_name
                                     + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: every open verdict of every world, worlds by title; only those with one, or
                                     whose ledger cannot be read
@@ -190,9 +194,11 @@ import learnings as platform_learnings  # noqa: E402  (constants and the inbox's
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import runs as film_runs  # noqa: E402  (the only code that may start a paid run)
+import comfy_canvas  # noqa: E402  (reads ComfyUI, sends it nothing)
 import tool_health  # noqa: E402  (looks only: starts nothing, opens no key)
 import edit_list  # noqa: E402  (pure)
 import finder  # noqa: E402  (reads a loaded ledger)
+import run_queue  # noqa: E402  (keeps an order; starts nothing)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
 
 log = logging.getLogger("film-desk")
@@ -1537,6 +1543,8 @@ class App:
         # run_options: h3_studio, longtake, comfy, reviewer_tool, voice_api, voice_key_file, voices_file (server options)
         self.paid = film_runs.RunManager(self.root, runner_cmd, FP_DIR, lock_for=self.project_lock, **(run_options or {}))
         self.routines_dir = Path(routines_dir or ROUTINES_DIR)
+        self.queue = run_queue.RunQueue(self.root / TURN_MARKS)
+        self.paid.on_start, self.paid.on_end = self.queue.started, self.queue.ended
         self.set_port(port)
 
     def set_port(self, port: int) -> None:
@@ -1760,7 +1768,7 @@ class App:
                             "next": None, "waiting": None, "spend_usd": None, "takes": None, "thumb": None,
                             "error": self.unread(name, exc)})
         out.sort(key=lambda p: p.get("updated") or "", reverse=True)
-        return {"projects": out, "others": others}
+        return {"projects": out, "others": others, "queued": sum(1 for x in self.queue.read()[0] if not x["run"] or x["ended"])}
 
     def waiting(self) -> dict:
         """Every verdict waiting on the director, world by world: each world's waiting_view, so the rows are the ones
@@ -3577,6 +3585,28 @@ class App:
     def voice_start(self, name: str, body: dict) -> dict:
         return self.paid.voice_start(name, body.get("quote"), body.get("confirm_chars"))
 
+    # ---- the run queue: an order of jobs; every start stays with the runs above
+    def queue_add(self, body: dict) -> dict:
+        name, job = need_id(body, "project"), need_id(body, "job")
+        self.proj_dir(name)
+        cannot = self.paid.estimate(name, job, self.load(name)[0])["cannot"]
+        if cannot:
+            raise HttpError(409, cannot)
+        self.queue.add(name, job)
+        return run_queue.view(self)
+
+    def queue_order(self, body: dict) -> dict:
+        ids = body.get("ids")
+        if not isinstance(ids, list) or len(ids) > run_queue.MAX or not all(isinstance(x, str) for x in ids):
+            raise bad("ids must be the rows of the run queue in their new order")
+        self.queue.order(ids)
+        return run_queue.view(self)
+
+    def queue_remove(self, body: dict) -> dict:
+        self.paid.busy()
+        self.queue.remove(need_id(body, "id"), {g["run"] for g in self.paid.going() if g["run"]})
+        return run_queue.view(self)
+
     # ---- routines (10.3): named procedures in pipelines/film/routines/<name>.md
     def routine_file(self, name: str) -> Path | None:
         """The routine's file: a plain .md file directly in the routines folder (never a link out of it, never the
@@ -5142,6 +5172,10 @@ def make_handler(app: App):
                 return self._json(200, app.waiting())
             if path == "/api/find":
                 return self._json(200, app.find())
+            if path == "/api/queue":
+                return self._json(200, run_queue.view(app))
+            if path == "/api/queue/canvas":
+                return self._json(200, comfy_canvas.read(comfy_canvas.address(app.paid)))
             if path == "/api/backups":
                 return self._json(200, app.all_backups())
             if path == "/api/price":
@@ -5212,6 +5246,9 @@ def make_handler(app: App):
                 return self._json(200, {"ok": True, "stopped": isinstance(name, str) and app.stop_claude(name)})
             if path == "/api/projects":
                 return self._json(201, app.create_project(self._body()))
+            queue_posts = {"/api/queue/add": app.queue_add, "/api/queue/order": app.queue_order, "/api/queue/remove": app.queue_remove}
+            if path in queue_posts:
+                return self._json(200, queue_posts[path](self._body()))
             if path == "/api/backups/open":
                 return self._json(201, app.open_archive(self._body()))
             if path == "/api/platform/rule":  # a ruling is the director's click on this page only

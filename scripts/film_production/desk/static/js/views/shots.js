@@ -11,6 +11,7 @@ import { opAction, runOp } from "../form.js";
 import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
 import { runPanel, quoteFacts, listOr, sendsRows, promptWords, timeRow, budgetRow, budgetOver } from "../runs.js";
+import { queueLine } from "./queue.js";
 import { stepHref } from "../nav.js";
 
 const RESOLUTIONS = ["480p", "720p", "1080p"];
@@ -344,6 +345,7 @@ function buildJobPane(job, runSig) {
     run.push(h("div", { class: "rev-line amber", attrs: { role: "status" } },
       whyNot ? `This job cannot run: ${String(whyNot).replace(/\.?$/, ".")}` : "This job cannot run; the desk gave no reason."));
   }
+  if (kind) run.push(queueLine(S.ctx, job.id));
 
   add(clear(S.detail),
     h("div", { class: "rev-head" }, P.facts, P.gradeOut, P.notices, P.count),

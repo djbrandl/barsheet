@@ -59,6 +59,13 @@ export const api = {
   projects: () => request("GET", "/api/projects"),
   /** Every verdict waiting on the director: {worlds: [{name, title, films, items, error}]}. */
   waiting: () => request("GET", "/api/waiting"),
+  /** {going: [...], rows: [...], unread, broken, total}: the run queue of every world (desk/run_queue.py view). */
+  queue: () => request("GET", "/api/queue"),
+  /** What a local render would replace: {reachable, running, pending, holds, id, lines}. */
+  canvas: () => request("GET", "/api/queue/canvas"),
+  queueAdd: (project, job) => request("POST", "/api/queue/add", { project, job }),
+  queueOrder: (ids) => request("POST", "/api/queue/order", { ids }),
+  queueRemove: (id) => request("POST", "/api/queue/remove", { id }),
   /** What every world holds, for the jump box: {worlds: [{name, title, films, items, error}]}. */
   find: () => request("GET", "/api/find"),
   createProject: (body) => request("POST", "/api/projects", body),
