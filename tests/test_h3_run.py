@@ -37,20 +37,25 @@ print("video I2VA 1344x768 124f draft steps=10 seed 7: " + out)
 
 
 class Comfy:
-    """GET /queue answers {queue_running, queue_pending}; anything else is recorded and refused."""
+    """GET /queue answers {queue_running, queue_pending}, GET /history?max_items=1 the newest of `history` ({id: job});
+    anything else is recorded and refused."""
 
     def __init__(self):
         self.running, self.pending, self.other = [], [], []
+        self.history = {}
         owner = self
 
         class H(BaseHTTPRequestHandler):
             def do_GET(self):
-                if self.path != "/queue":
+                if self.path == "/history?max_items=1":
+                    body = json.dumps(dict(list(owner.history.items())[-1:])).encode()
+                elif self.path == "/queue":
+                    body = json.dumps({"queue_running": owner.running, "queue_pending": owner.pending}).encode()
+                else:
                     owner.other.append(("GET", self.path))
                     self.send_response(404)
                     self.end_headers()
                     return
-                body = json.dumps({"queue_running": owner.running, "queue_pending": owner.pending}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))

@@ -188,6 +188,7 @@ const AFFECTED_WORDS = {
   length: "lengths disagree",
   "older-than": "older than what it follows",
   missing: "missing",
+  continuity: "scenes contradict",
 };
 
 /** The mechanical list of what no longer agrees, with a count in its label. Each row names its item once. */

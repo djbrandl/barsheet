@@ -1,18 +1,21 @@
 // barsheet: the world page (#/p/<world>). The world's films as rows, each with its small strip, its step, its seconds,
 // its spend and what waits; New film; its session notes (#/p/<world>/sessions, sessions.js); the spend, dollar by dollar (#/p/<world>/spend); the world's settings; its cast, places, locks and library counted by state;
-// what is out of date or flagged on the world's own things; its learnings. Also the film forms (new film, a film's
+// what is out of date in every film and in the world's own things (#/p/<world>/out-of-date); its flags; its learnings. Also the film forms (new film, a film's
 // settings and its removal), opened from here, from the film menu and from a film's strip.
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, modal, confirmDialog, spinner, errorText, discussButton, toast } from "../ui.js";
 import { activityButton } from "../activity.js";
-import { fieldForm, opAction, ramifyToggle, withDialogRamify, affectedList, itemLabel } from "../form.js";
+import { fieldForm, opAction, ramifyToggle, withDialogRamify, itemLabel } from "../form.js";
 import { openProjectFacts } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
 import { sessionsBody, openSessionAdd } from "../sessions.js";
-import { sec, flagRow, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
+import { outOfDateSec } from "../outofdate.js";
+import { sourcesBody } from "../sources.js";
+import { variantOf, variantForm, filmMade } from "../forks.js";
+import { sec, flagRow, learningRow, learnComposer, itemFilm, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, strips, busy, learn, seq}
@@ -43,16 +46,16 @@ function filmDialog(title, build, field = null) {
 
 /** New film (film.add): its title, about, target length and order. The new film's strip opens after the save. */
 export function openFilmAdd(ctx) {
-  return filmDialog("New film", (m) => fieldForm({
+  let form = null;
+  return filmDialog("New film", (m) => (form = fieldForm({
     project: ctx.project, op: "film.add", fields: FILM_FIELDS(true), values: { title: "", about: "", length: "", budget: "", order: "" }, saveLabel: "Add the film",
     onSaved: async (res) => {
       const said = arr(res && res.change && res.change.fields).map((f) => /^film (\S+)\./.exec(f.field || "")).find(Boolean);
-      m.close();
-      toast(said ? `Film ${said[1]} added.` : "Film added.", "ok");
-      await ctx.refreshAll().catch(() => {});
-      if (said) ctx.navigate(stepHref(ctx.project, said[1]));
+      const here = form.el.isConnected;
+      if (here) m.close();
+      await filmMade(ctx, said && said[1], here, said ? `Film ${said[1]} is made.` : "The film is made.");
     },
-  }).el);
+  })).el);
 }
 
 /** A film's settings (film.set) and its removal (film.remove; the ledger refuses a film that holds scenes). */
@@ -69,8 +72,13 @@ export function openFilmSettings(ctx, fid, field = null) {
       },
     });
     const remove = opAction({
-      project: ctx.project, label: "Remove this film", kind: "small danger", body: { op: "film.remove", fid },
-      confirm: () => confirmDialog({ title: "Remove this film", text: `Remove ${f.title || fid}? The ledger refuses while the film holds a scene or a version of its idea or script.`, confirmLabel: "Remove", kind: "danger" }),
+      project: ctx.project, label: f.forked_from ? "Remove this variant" : "Remove this film", kind: "small danger", body: { op: "film.remove", fid },
+      confirm: () => confirmDialog({
+        title: f.forked_from ? "Remove this variant" : "Remove this film", confirmLabel: "Remove", kind: "danger",
+        text: f.forked_from
+          ? `Remove ${f.title || fid} with its scenes, shots, jobs and the flags on them? What it holds is kept under Backup first, no file is deleted, and the film it was made from is not touched. The ledger refuses once one of its jobs was run.`
+          : `Remove ${f.title || fid}? The ledger refuses while the film holds a scene or a version of its idea or script.`,
+      }),
       onDone: async () => {
         m.close();
         toast(`Film ${fid} removed.`, "ok");
@@ -78,7 +86,7 @@ export function openFilmSettings(ctx, fid, field = null) {
         await ctx.refreshAll().catch(() => {});
       },
     });
-    return h("div", {}, form.el, h("div", { class: "fm-danger" }, remove.el));
+    return h("div", {}, form.el, variantForm(ctx, f, () => m.close(), form), h("div", { class: "fm-danger" }, remove.el));
   }, field);
 }
 
@@ -122,6 +130,7 @@ function filmRow(L, f) {
     h("div", { class: "wd-film-head" },
       h("a", { class: "wd-film-title", href }, f.title || f.id),
       h("span", { class: "small faint mono" }, f.id),
+      f.forked_from ? h("span", { class: "small muted" }, variantOf(L.project, f)) : null,
       f.waiting ? h("span", { class: "wd-wait" }, `${f.waiting} ${f.waiting === 1 ? "waits" : "wait"} on you`) : null,
       h("span", { class: "spacer" }),
       button("Settings", { small: true, title: `Settings of ${f.title || f.id}`, onClick: () => openFilmSettings(L.ctx, f.id) }),
@@ -230,23 +239,23 @@ function assetCounts(L) {
       [["Cast", a.cast], ["Places", a.places], ["Locks", a.locks], ["Library", a.library]].map(([k, v]) => [h("dt", {}, k), h("dd", {}, countsWords(v))])));
 }
 
+/** Every real game or world the designs here belong to (#/p/<world>/sources). */
+function sourcesSec(L, films) {
+  const { count: n, el } = sourcesBody(L.extra.model, L.project, films.length ? films[0].id : null);
+  return sec("Real games and worlds", n, null, el);
+}
+
 function worldAttention(L) {
   const aff = L.extra.aff;
   const model = L.extra.model;
   if (!aff || !model) return h("p", { class: "small faint" }, "Out of date, flags and learnings could not be read.");
   const mine = (x) => itemFilm(x.item, L.data, model) === null;
-  const affected = arr(aff.affected).filter(mine);
   const flags = arr(aff.flags).filter(mine);
   const open = flags.filter((f) => f.state === "open");
   const tasks = flags.filter((f) => f.state === "task");
   const learnings = [...arr(model.learnings)].sort((a, b) => (a.state === "open" ? 0 : 1) - (b.state === "open" ? 0 : 1));
   return [
-    sec("Out of date", affected.length,
-      affected.length ? [button("Review these with Claude", { small: true, onClick: () => reviewAll(L, affected) })] : null,
-      affected.length ? affectedList(L.project, affected, model, null, (x) => {
-        const said = L.ctx.ramify ? L.ctx.ramify(x.item, itemLabel(x.item, model), { note: `${x.text || x.kind || "out of date"}`.slice(0, 300) }) : "The review could not be started from here.";
-        if (said !== "started") toast(said, "info");
-      }, { rowLabel: "Review with Claude" }) : h("p", { class: "muted" }, "The world's cast, places, library and locks agree with what they were made from.")),
+    L.staleEl = outOfDateSec(L),
     sec("Flags", open.length + tasks.length, null,
       open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, "No open flags on the world's own things.")),
     sec("Learnings", learnings.length, null,
@@ -263,6 +272,7 @@ function draw(L) {
   const top = L.el.scrollTop;
   const spend = L.spendEl = spendSec(L);
   const notes = sec("Session notes", null, [button("Add session notes", { small: true, onClick: () => openSessionAdd(L.ctx) })], L.sessions.el);
+  const sources = sourcesSec(L, films);
   clear(L.el).appendChild(h("div", { class: "fl-work wd" },
     h("div", { class: "wd-head" },
       h("h1", { class: "wd-title" }, d.title || d.name),
@@ -274,13 +284,14 @@ function draw(L) {
     spend,
     backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
     assetCounts(L),
+    sources,
     worldAttention(L),
     worldFacts(L),
     sec("Backup", null, null, L.backup.el)));
   L.el.scrollTop = top;
-  const to = { spend, sessions: notes }[arr(L.ctx.params)[0]]; // #/p/<world>/spend, #/p/<world>/sessions
-  if (to && L.at !== arr(L.ctx.params)[0]) to.scrollIntoView({ block: "start" });
-  L.at = arr(L.ctx.params)[0] || "";
+  const at = arr(L.ctx.params)[0] || ""; // #/p/<world>/spend, /sessions, /sources, /out-of-date
+  if (L.at !== at && at) ({ spend, sessions: notes, sources, "out-of-date": L.staleEl }[at] || L.el).scrollIntoView({ block: "start" });
+  L.at = at;
 }
 
 async function load(L) {

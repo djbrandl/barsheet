@@ -14,11 +14,12 @@ project folder as its folder (the projects folder for the platform turn, so a re
 a time limit and its output capped. Before anything runs, a call is refused, in one sentence, when it is the director's
 act (a verdict, removing a version, changing a job's grade, the director's words, a ruling, keeping or dropping a learning, marking a flag
 addressed or ignored, setting a gate, speaking as the director, locking an asset or a lock, changing the state of one
-that is locked), names another project (a project turn), names a path
+that is locked), writes anything but its own new versions (a redraft turn: --new-versions), names another project (a project turn), names a path
 outside the project (outside the projects folder for the platform turn), or is not one of the program's own commands.
 Nothing here starts a render, an upload, a review, a voice run or a spend, and there is no generic run tool.
 
   python fp_mcp.py --projects <dir> (--project <name> | --platform) [--inbox <learnings.jsonl>]
+                   [--new-versions '<scope> <kind> <file>' ...]
 
 The CLI speaks first: initialize, then notifications/initialized, tools/list, tools/call; ping is answered; any other
 request is an unknown method. A failure inside a call is logged to stderr (the CLI keeps it) and answered with one
@@ -77,8 +78,12 @@ TOOL_DOCS = {
            "Who changed what: [\"history\", \"<project>\", \"--item\", \"job:j1\"]. "
            "An edit in place needs the base that [\"art\", \"<project>\", SCOPE, KIND, \"show\", \"vN\"] prints with the text. "
            "Name the project by its name. Verdicts, changing a job's grade, the director's words, locking a cast member, "
-           "place, library entry or lock, and changing one that is locked are the director's on the desk and are "
-           "refused here, as are accepting or striking what session notes gave, writing the campaign file, reverting a change and saving or opening a world's archive."),
+           "place, library entry or lock, changing one that is locked, replacing the words or picture of a design "
+           "marked as from a real game or world (--real, --real-refs) or writing a lock of one are the director's on "
+           "the desk and are refused here (what such a design has none of yet may be filled in from its source "
+           "pictures), as are reverting a change, making a variant of a film, "
+           "saying why a scene's continuity changes, "
+           "making films and scenes from session notes, writing the campaign file and saving or opening a world's archive."),
     "learnings": ("The film platform's learnings inbox, scripts/film_production/learnings.py. args: the command line "
                   "after `learnings`, e.g. [\"add\", \"--text\", \"...\", \"--by\", \"claude\"] or [\"list\"]. A ruling "
                   "is the director's on the desk and is refused here."),
@@ -100,13 +105,17 @@ def quiet():
 
 class Config:
     def __init__(self, projects: Path, project: str | None, inbox: Path | None, workspace: Path = ROOT,
-                 timeout: float = TIMEOUT_S, python: str = sys.executable):
+                 timeout: float = TIMEOUT_S, python: str = sys.executable,
+                 new_versions: list[tuple[str, str, str]] | None = None):
         self.projects = Path(projects).resolve()
         self.project = project  # None: the platform turn
         self.inbox = Path(inbox).resolve() if inbox else None
         self.workspace = Path(workspace).resolve()
         self.timeout = timeout
         self.python = python
+        # a redraft: (scope, kind, file from the project folder) of each version this turn may register; the ledger tool
+        # then takes nothing else that writes. None: any other turn
+        self.new_versions = new_versions
 
     @property
     def base(self) -> Path:
@@ -216,6 +225,10 @@ def director_act(a) -> str | None:
         return "setting the campaign file"
     if a.cmd == "session" and a.op in fp.sessions.DIRECTORS:
         return fp.sessions.DIRECTORS[a.op]
+    if a.cmd == "film" and a.op == "fork":
+        return f"making a variant of film {a.fid}"
+    if a.cmd == "continuity" and any(getattr(a, k, None) is not None for k in vars(a) if k.endswith("_why")):
+        return "ruling that a change between scenes is meant"
     if a.cmd == "gate":
         state = {"pass": "passed", "fail": "failed"}.get(a.state, a.state)  # fp's panel refusal words
         return f"recording gate {a.name} as {state}"
@@ -238,6 +251,33 @@ def leaving_locked(a, pdir: Path) -> str | None:
     except (fp.UserError, fp.LedgerError, OSError):
         return None  # fp itself reads it again under the panel mark and says why
     return "unlocking what the director locked" if fp.state_of(entry) == "locked" else None
+
+
+def is_registered(pdir: Path, at: Path) -> bool:
+    """A version in the ledger names this file. False when the ledger cannot be read: fp itself says why."""
+    try:
+        L = fp.Ledger(str(pdir)).load()
+        return any((L.dir / e["path"]).resolve() == at for *_, sl in fp.slots_of(L.data)
+                   for e in sl["versions"] if e.get("path"))
+    except (fp.UserError, fp.LedgerError, OSError):
+        return False
+
+
+def new_versions_only(cfg: Config, a, pdir: Path) -> None:
+    """In a redraft: reading, and registering each of its own new files once, as the version it was made for. Raises
+    Refused."""
+    if cfg.new_versions is None or fp.is_read(a):
+        return
+    if a.cmd in ("art", "plan") and a.op == "add":
+        scope, kind = (a.scope, a.kind) if a.cmd == "art" else (a.sid, "plan")
+        at = (cfg.base / a.path).resolve()
+        if any((scope, kind) == (s, k) and at == (cfg.base / p).resolve() for s, k, p in cfg.new_versions):
+            if is_registered(pdir, at):  # again would leave two versions on one file, the first one's words gone
+                raise Refused(f"{a.path[:200]} is registered already, and this turn registers each file once. If its text "
+                              "was changed since, name that in the report.")
+            return
+    mine = "; ".join(f"art {cfg.project} {s} {k} add {p}" for s, k, p in cfg.new_versions)
+    raise Refused(f"this turn reads the ledger and registers its own new files, nothing else: {mine}.")
 
 
 def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
@@ -272,6 +312,7 @@ def fp_argv(cfg: Config, args: list[str]) -> tuple[list[str], str]:
     what = director_act(a)
     if what:
         raise Refused(DIRECTOR.format(what=what))
+    new_versions_only(cfg, a, pdir)
     if explicit(args, "--by") and getattr(a, "by", None) not in (None, "claude"):
         raise Refused(DIRECTOR.format(what="speaking as the director") if a.by == "director"
                       else f"a turn writes as claude, never as {a.by}.")
@@ -318,6 +359,8 @@ def learnings_argv(cfg: Config, args: list[str]) -> list[str]:
     allowed = LEARNINGS_PROJECT if cfg.project else LEARNINGS_PLATFORM
     if args[0] not in allowed:
         raise Refused(f"learnings takes {', '.join(allowed)} here.")
+    if cfg.new_versions is not None and args[0] != "list":
+        raise Refused("this turn files no learning: name it in the report.")
     try:
         with quiet():
             a = platform_learnings.build_parser().parse_args(args)
@@ -488,12 +531,16 @@ def main(argv=None) -> int:
     who.add_argument("--project")
     who.add_argument("--platform", action="store_true")
     ap.add_argument("--inbox")
+    ap.add_argument("--new-versions", nargs="*", metavar="'SCOPE KIND FILE'",
+                    help="a redraft turn: reads, and registers these versions only")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="fp-mcp %(levelname)s %(message)s", stream=sys.stderr)
     if a.project is not None and not fp.ID_RE.fullmatch(a.project):
         log.error("not a project name: %r", a.project)
         return 2
-    serve(Config(Path(a.projects), a.project, Path(a.inbox) if a.inbox else None), sys.stdin.buffer, sys.stdout.buffer)
+    serve(Config(Path(a.projects), a.project, Path(a.inbox) if a.inbox else None,
+                 new_versions=None if a.new_versions is None else [tuple(x.split(" ", 2)) for x in a.new_versions]),
+          sys.stdin.buffer, sys.stdout.buffer)
     return 0
 
 

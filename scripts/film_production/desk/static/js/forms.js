@@ -5,6 +5,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, promptDialog, spinner, errorText, mediaThumb } from "./ui.js";
 import { fieldForm, opAction, runOp, ramifyToggle, resultView, withDialogRamify, refusalView } from "./form.js";
+import { sourceFields } from "./sources.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -277,6 +278,7 @@ function castFields(data, name) {
       : { key: "voice_id", label: "Voice id", kind: "text", hint: "The voice service's id for this character's voice. Empty clears it." },
     { key: "voice_name", label: "Voice name", kind: "text", hint: "What the voice is called, for you." },
     { key: "about", label: "About", kind: "area", rows: 3 },
+    ...sourceFields(data, "cast", name),
   ];
 }
 
@@ -404,6 +406,7 @@ function placeFields(data, name) {
     ...(name ? [] : [{ key: "name", label: "Name", kind: "text", required: true }]),
     { key: "about", label: "About", kind: "area", rows: 3, hint: "What the place looks like. Words are enough to add it." },
     { key: "plate", label: "Plate", kind: "select", options: () => pictureOptions(data, "locations", name), hint: pictureHint(name) },
+    ...sourceFields(data, "locations", name),
   ];
 }
 
@@ -437,7 +440,7 @@ export const ROUTE_WORDS = {
 };
 const routeOptions = (data) => [["", "(none)"], ...vocab(data, "lib_routes").map((r) => [r, ROUTE_WORDS[r] || r])];
 
-function libFields(data, { made = true } = {}) {
+function libFields(data, { made = true, id = null } = {}) {
   return [
     { key: "tags", label: "Tags", kind: "list", hint: "Lowercase words, comma separated (character, location, look, prop, voice...)." },
     { key: "about", label: "About: what it shows, in words", kind: "area", rows: 3 },
@@ -450,6 +453,7 @@ function libFields(data, { made = true } = {}) {
       { key: "surface", label: "Made on", kind: "text", hint: "Where a hand-made picture was made, like Gemini app." },
       { key: "uses", label: "Generations it took", kind: "int", clearable: true, hint: "Empty clears it." },
     ] : []),
+    ...sourceFields(data, null, id),
   ];
 }
 
@@ -459,7 +463,7 @@ export function openLibraryForm(ctx, id) {
     build: (data, again, close, added) => {
       const e = libEntry(data, id);
       if (!e) return { el: h("p", { class: "red" }, `${id} is not in the library.`) };
-      const form = fieldForm({ project: ctx.project, op: "ref.set", fixed: { id }, fields: libFields(data), values: e, model: data.model, onSaved: again });
+      const form = fieldForm({ project: ctx.project, op: "ref.set", fixed: { id }, fields: libFields(data, { id }), values: e, model: data.model, onSaved: again });
       return {
         el: h("div", {},
           h("div", { class: "row wrap fm-libhead" },

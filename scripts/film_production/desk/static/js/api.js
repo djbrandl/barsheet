@@ -63,6 +63,14 @@ export const api = {
   projects: () => request("GET", "/api/projects"),
   /** Every verdict waiting on the director: {worlds: [{name, title, films, items, error}]}. */
   waiting: () => request("GET", "/api/waiting"),
+  /** {going: [...], rows: [...], unread, broken, total}: the run queue of every world (desk/run_queue.py view). */
+  queue: () => request("GET", "/api/queue"),
+  /** What a local render would replace: {reachable, running, pending, holds, id, lines}. */
+  canvas: () => request("GET", "/api/queue/canvas"),
+  queueAdd: (project, job) => request("POST", "/api/queue/add", { project, job }),
+  /** The row to just before or after another: where is {before: id} or {after: id}. */
+  queueMove: (id, where) => request("POST", "/api/queue/move", { id, ...where }),
+  queueRemove: (id) => request("POST", "/api/queue/remove", { id }),
   /** What every world holds, for the jump box: {worlds: [{name, title, films, items, error}]}. */
   find: () => request("GET", "/api/find"),
   createProject: (body) => request("POST", "/api/projects", body),
@@ -158,6 +166,8 @@ export const api = {
   job: (p, id) => request("GET", pUrl(p, "/job?" + query({ id }))),
   /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */
   affected: (p) => request("GET", pUrl(p, "/affected")),
+  /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s, idea_waits}|null}], world}: what is out of date and what follows. */
+  outOfDate: (p, film) => request("GET", pUrl(p, "/out-of-date") + filmQuery(film)),
   /** The reports registered on an item: {reports: [{id, by, model, date, path, stale, verified, file}]}. */
   reviews: (p, key) => request("GET", pUrl(p, "/reviews?" + query({ key }))),
   /** An item's changes, newest first: {changes: [{n, at, by, events, fields, elsewhere, reverts, reverted_by, stays}], older, next}. */
