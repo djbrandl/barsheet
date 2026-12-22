@@ -373,10 +373,8 @@ export function openRun(ctx, it) {
 }
 
 /** "Review with Gemini" for an item key (take, rung, shot, library, cast, location). */
-export function reviewButton(ctx, key, label, { arc = false } = {}) {
-  const b = [button("Review with Gemini", { small: true, title: "Prepare a Gemini review of this item: shows what would be sent first", onClick: () => openRun(ctx, { kind: "review", item: key, label }) })];
-  if (arc) b.push(button("Read this clip as a story", { small: true, title: "A Gemini read of this clip's story arc", onClick: () => openRun(ctx, { kind: "review", item: key, brief: "arc", label, title: "Read this clip as a story" }) }));
-  return b;
+export function reviewButton(ctx, key, label) {
+  return [button("Review with Gemini", { small: true, title: "Prepare a Gemini review of this item: shows what would be sent first", onClick: () => openRun(ctx, { kind: "review", item: key, label }) })];
 }
 
 /** A READY entry from a turn: the button that opens that item's run panel at its Prepare step (paid: the job on Shots). */

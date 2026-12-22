@@ -10,6 +10,7 @@ import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLo
 import { runOp } from "../form.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
+import { clipButton } from "../clipidea.js";
 import { routineButton, draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 
@@ -765,7 +766,7 @@ function libraryRow(e) {
         ["used by", arr(e.used_by).join(", ")], ["route", e.route ? ROUTE_WORDS[e.route] || e.route : ""], ["made on", e.surface],
         ["generations", e.uses === null || e.uses === undefined ? "" : String(e.uses)]]),
       stateControl({ op: "ref.state", fixed: { id: e.id }, state: e.state, log: e.state_log, label: e.id }),
-      file.url && (e.kind === "image" || e.kind === "video") ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `library:${e.id}`, `Library ${e.id}`, { arc: e.kind === "video" })) : null,
+      file.url && (e.kind === "image" || e.kind === "video") ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `library:${e.id}`, `Library ${e.id}`), e.kind === "video" && L.film ? clipButton(L.ctx, "Start an idea from this clip", e.id) : null) : null,
       reports.el));
 }
 

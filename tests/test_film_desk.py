@@ -3375,6 +3375,39 @@ def test_a_draft_turn_reads_the_routine_and_does_not_ask(tmp_path):
         d.close()
 
 
+def test_an_idea_from_a_clip_waits_for_geminis_read_of_it(tmp_path):
+    fake = tmp_path / "fake_claude.py"
+    fake.write_text(FAKE_CLAUDE, encoding="utf-8")
+    d = Desk(tmp_path, claude_cmd=[sys.executable, str(fake)])
+    try:
+        beta = build_beta(d.projects) or d.projects / "beta"
+        touch(beta / "refs/dog.mp4", b"video")
+        assert fp.main(["ref", str(beta), "add", "refs/dog.mp4", "--tags", "reference"]) == 0
+        rid = json.loads((beta / "production.json").read_text(encoding="utf-8"))["library"][-1]["id"]
+        send = lambda clip: d.sse({"project": "beta", "message": f"Draft the routine story-from-reference for f01 from library:{clip}."})
+        status, events = send(rid)
+        assert status == 409 and "has not read" in events[0]["error"] and "Start an idea from this clip" in events[0]["error"]
+        assert send("r999")[0] == 404
+
+        def report(n, brief, check):
+            touch(beta / f"reviews/r{n}.md", f"# Gemini review\n\n- brief: {brief}\n- read check: {check}\n\n## Brief\n\n- brief: arc\n")
+            assert fp.main(["report", str(beta), "add", "--item", f"library:{rid}", "--by", "gemini", "--file", f"reviews/r{n}.md",
+                            "--of", "refs/dog.mp4"]) == 0
+        report(1, "review", "matches ffprobe for every file")  # a review is not a story read, whatever its text holds
+        report(2, "arc", "not verified as having read the file (dog.mp4: no FILE CHECK line)")
+        assert send(rid)[0] == 409
+        report(3, "arc", "matches ffprobe for every file")
+        reps = d.get(f"/api/projects/beta/reviews?key=library:{rid}")[1]["reports"]
+        assert [(r["brief"], r["verified"]) for r in reps[-3:]] == [("review", True), ("arc", False), ("arc", True)]
+        prompt = prompt_in(send(rid)[1])
+        assert "a first draft with the routine story-from-reference for film f01: read " in prompt
+        assert f"The clip is library:{rid}; its story read is report {reps[-1]['id']}, reviews/r3.md." in prompt
+        touch(beta / "refs/dog.mp4", b"another clip")
+        assert send(rid)[0] == 409
+    finally:
+        d.close()
+
+
 def test_the_last_runs_end_sentence_is_in_the_project_and_job_context(cpdesk, monkeypatch):
     d = cpdesk
     real = d.app.paid.status

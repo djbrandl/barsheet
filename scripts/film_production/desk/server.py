@@ -106,7 +106,7 @@ GET  /api/projects/<p>/activity?item=KEY[&before=N]  {item, changes: [{n, at, by
                                     stays: why it is never reverted; older: entries logged before changes were kept
 GET  /api/projects/<p>/activity/preview?n=N  {n, refused: [sentences] | null, seen, fields: now -> put back}; the press is
                                     the field op change.revert {n, seen}
-GET  /api/projects/<p>/reviews?key= {reports: [{id, by, model, date, path, stale, verified, file}]}
+GET  /api/projects/<p>/reviews?key= {reports: [{id, by, model, date, path, stale, verified, brief, file}]}
 GET  /api/platform                  {inbox (learnings.py list), capabilities (pipelines/film-platform/capabilities.md)}
 POST /api/platform/rule             {id, ruling: accept|decline, words} -> learnings.py rule (Sec-Fetch-Site: same-origin)
 GET  /api/projects/<p>/threads      {threads: [{key, kind, id, label, turns, last_at, last_role, proposal, learning}]}
@@ -354,7 +354,7 @@ REVIEW_KINDS = ("take", "rung", "shot", "library", "cast", "location")  # the it
 ROUTINES_DIR = ROOT / "pipelines" / "film" / "routines"
 ROUTINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 ROUTINE_ASK = re.compile(r"Run the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63})\.")
-ROUTINE_DRAFT = re.compile(r"Draft the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63}) for (\S{1,120})\.")
+ROUTINE_DRAFT = re.compile(r"Draft the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63}) for (\S{1,120})(?: from library:(r\d+))?\.")
 MAX_ROUTINES = 200
 TURN_EXTRAS = {"changes": lambda v: isinstance(v, list), "changed": lambda v: isinstance(v, bool),
                "flags": lambda v: isinstance(v, list), "affected": lambda v: v is None or isinstance(v, int),
@@ -3620,7 +3620,7 @@ class App:
 
     def reviews(self, name: str, key) -> dict:
         """The reports registered on an item: who, when, whether the reviewed file changed since (stale) and whether
-        the reviewer's read check matched the file (verified, from the report's own header). answer, left and flags: the
+        the reviewer's read check matched the file (verified, from the report's own header, as is its brief). answer, left and flags: the
         facts it lists, as filed (review_flags.py); answer is null on a report kept as text only. unread: the sheets and
         plates it did not confirm opening; a flag that leans on one names it (without). The top-level flags are
         what reviews of other items filed on this one (a shot's, from its takes), each with the item reviewed (of)."""
@@ -3643,9 +3643,10 @@ class App:
                 stale = True
             text, _ = self.read_project_text(base, r.get("path"))
             m = re.search(r"^- read check: (.*)$", (text or "")[:8000], re.M)
+            brief = re.search(r"^- brief: ([a-z]+)\s*$", (text or "")[:2000], re.M)
             out.append({"id": r.get("id"), "by": r.get("by"), "model": r.get("model"), "date": r.get("date"),
                         "path": r.get("path"), "stale": bool(stale),
-                        "verified": bool(m and m.group(1).startswith("matches")),
+                        "verified": bool(m and m.group(1).startswith("matches")), "brief": brief and brief.group(1),
                         "answer": r.get("answer"), "left": r.get("left") or 0, "unread": r.get("unread") or [],
                         "flags": filed.get(r.get("id")) or [],
                         "file": self.file_obj(name, base, r.get("path"))})
@@ -3760,8 +3761,9 @@ class App:
         return {"routines": out}
 
     def routine_line(self, name: str, message: str) -> str:
-        """For a turn that is exactly 'Run the routine <name>.' or 'Draft the routine <name> for <id>.': the file it
-        reads first (404 for an unknown routine, or a draft for an id that is no film or scene of the world)."""
+        """For a turn that is exactly 'Run the routine <name>.' or 'Draft the routine <name> for <id>.' (with
+        ' from library:<rNNN>', from that clip's story read): the file it reads first (404 for an unknown routine, a draft
+        for an id that is no film or scene of the world, or a clip that is not there; 409 for one not read yet)."""
         run = ROUTINE_ASK.fullmatch(message.strip())
         m = run or ROUTINE_DRAFT.fullmatch(message.strip())
         if not m:
@@ -3776,12 +3778,23 @@ class App:
                          if any(x.get("id") == m[2] for x in rows or [])), None)
             if what is None:
                 raise HttpError(404, "no such film or scene")
+            clip = self.clip_line(name, m[3]) if m[3] else ""
             return safe_words(f"The director asked for a first draft with the routine {m[1]} for {what} {m[2]}: read "
                               f"{rel} and pipelines/film/routines/CONTEXT.md (A first draft) first; do not put the "
                               "routine's Asks first question: take the recommendation it names, act, and say in the "
-                              "report what you assumed.", 900)
+                              f"report what you assumed.{clip}", 900)
         return safe_words(f"The director chose the routine {m[1]}: read {rel} first and follow it; its Asks first "
                           "line is a question you put to the director before acting.", 600)
+
+    def clip_line(self, name: str, rid: str) -> str:
+        """The library clip a draft starts from and Gemini's newest read of it as a story, for the turn."""
+        if not any(x.get("id") == rid for x in fp.library_of(self.load(name)[0].data)):
+            raise HttpError(404, "no such clip in the library")
+        read = [r for r in self.reviews(name, f"library:{rid}")["reports"] if r["brief"] == "arc" and r["verified"] and not r["stale"]]
+        if not read:
+            raise HttpError(409, f"Gemini has not read {rid} as a story yet. Press Start an idea from this clip on its entry in "
+                                 "Assets.")
+        return f" The clip is library:{rid}; its story read is report {read[-1]['id']}, {read[-1]['path']}."
 
     # ---- the last run (10.5) and READY lines
     def last_run_line(self, name: str, item: Item) -> str:

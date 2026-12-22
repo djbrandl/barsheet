@@ -10,6 +10,7 @@ import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
 import { ramifyToggle, runOp } from "../form.js";
 import { routineButton, draftButton } from "../routines.js";
+import { clipButton } from "../clipidea.js";
 
 // kind -> [column title, the words for it in a sentence]
 const WORDS = { story: ["Idea", "the idea"], script: ["Script", "the script"], song: ["Song brief", "the song brief"] };
@@ -44,7 +45,7 @@ function emptyColumn(L, kind, words) {
     kind === "story"
       ? h("div", { class: "row wrap st-routines" },
           routineButton(L.ctx, "story-from-idea", "Run the routine: story from an idea"),
-          routineButton(L.ctx, "story-from-reference", "Run the routine: story from a reference clip"))
+          clipButton(L.ctx, "Start from a clip"))
       : null,
   ];
 }

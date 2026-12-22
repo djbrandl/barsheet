@@ -19,7 +19,7 @@ Every routine: ask its one question first, with a recommendation and the reason;
 
 ## A first draft
 
-The desk's Draft buttons on an empty step send `Draft the routine <name> for <id>.` (the open film, or the scene). It is the same routine without its question:
+The desk's Draft buttons on an empty step send `Draft the routine <name> for <id>.` (the open film, or the scene). A clip's button sends `Draft the routine story-from-reference for <film> from library:<rNNN>.`, and the turn is told where Gemini's read of the clip is. It is the same routine without its question:
 
 - Do not ask. Take the recommendation the `Asks first` line names, and say in the report which one you took.
 - Work from the current version of what came before, approved or not. The ledger records work that is ahead of an approval; it never refuses for order.
