@@ -42,6 +42,14 @@ TILE_W, TILE_H, LABEL_H, GAP, COLS = 640, 352, 34, 10, 4
 # --------------------------------------------------------------------------- #
 # recipe -> graph
 # --------------------------------------------------------------------------- #
+class NotOffered(ValueError):
+    """What this ComfyUI does not have: rows of (node class, input or None, the value asked for)."""
+
+    def __init__(self, rows: list[tuple], words: str = ""):
+        self.rows = rows
+        super().__init__(words or "; ".join(f"{cls}.{name}: {val!r} not offered" for cls, name, val in rows))
+
+
 class Specs:
     """Lazy /object_info/<class> lookups: refuse a recipe the server cannot run before it is queued."""
 
@@ -54,7 +62,7 @@ class Specs:
             self._cache[class_type] = self.c._get(f"/object_info/{class_type}").get(class_type)
         spec = self._cache[class_type]
         if spec is None:
-            raise ValueError(f"the server has no {class_type} node")
+            raise NotOffered([(class_type, None, None)], f"the server has no {class_type} node")
         return spec
 
     def options(self, class_type: str, name: str) -> list:
@@ -63,17 +71,17 @@ class Specs:
 
 
 def check(specs: Specs, recipe: dict, shift_node: str, loras: list[dict]) -> None:
-    """Raise ValueError listing everything in the recipe that the server does not offer."""
+    """Raise NotOffered listing everything in the recipe that the server does not offer."""
     m, s = recipe["model"], recipe["sampler"]
     wants = [("UNETLoader", "unet_name", m["unet"]), ("CLIPLoader", "clip_name", m["clip"]),
              ("CLIPLoader", "type", CLIP_TYPE), ("VAELoader", "vae_name", m["vae"]),
              ("KSampler", "sampler_name", s["sampler_name"]), ("KSampler", "scheduler", s["scheduler"])]
     wants += [("LoraLoaderModelOnly", "lora_name", lo["path"]) for lo in loras]
-    bad = [f"{cls}.{name}: {val!r} not offered" for cls, name, val in wants if val not in specs.options(cls, name)]
+    bad = [(cls, name, val) for cls, name, val in wants if val not in specs.options(cls, name)]
     if "shift" not in specs.node(shift_node)["input"]["required"]:
-        bad.append(f"{shift_node} has no shift input")
+        bad.append((shift_node, "shift", recipe["model"].get("shift")))
     if bad:
-        raise ValueError("; ".join(bad))
+        raise NotOffered(bad)
 
 
 def build_graph(recipe: dict, stem: str, shift_node: str, loras: list[dict]) -> tuple[dict, str]:

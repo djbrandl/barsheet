@@ -139,7 +139,65 @@ def test_a_recipe_that_lacks_things_says_what_was_filled_in(pdesk, home):  # noq
     r, notes = looks.from_recipe(recipe(size={"width": 1000, "height": 768}, loras=[
         {"path": INK, "strength": 1, "on": True, "curve": [[0, 1]], "smooth": True}, "odd", {"strength": 1}]))
     assert r["size"] == {"width": 992, "height": 768} and r["loras"] == [{"path": INK, "strength": 1, "on": True}]
-    assert len(notes) == 2 and not looks.problems(r)
+    assert len(notes) == 5 and not looks.problems(r)  # the size, the curve, the two odd rows, the setting no look has
+
+
+def test_what_a_recipe_holds_that_a_look_cannot_is_left_out_and_said(pdesk, home):  # noqa: F811
+    def put(name, **over):
+        (home / looks.RECIPES / f"krea/{name}.json").write_text(json.dumps(recipe(**over)), encoding="utf-8")
+        return f"krea/{name}"
+
+    m, s = recipe()["model"], recipe()["sampler"]
+    odd = put("odd", graph={"1": 2}, prompts={"positive": ["7", 0], "negative": "text"}, sampler={**s, "steps": "8", "denoise": 0.6, "eta": 1},
+              model={**m, "vae": ["3", 0], "shift": "3"}, loras=[
+                  {"path": INK, "strength": 0.8, "on": True, "block_weights": "x"}, {"path": INK, "strength": 0.3, "on": True},
+                  {"path": GRAIN, "strength": "much", "on": "yes", "trigger": ["a"]}, {"path": 5}])
+    out = ok(pdesk, {"op": "look.add", "recipe": odd})
+    said = " ".join(out["lines"])
+    for words in ("guide: VAE", "guide: steps", "shift is not a number", "The denoise 0.6 is left out",
+                  "ink_wash is in the recipe twice. The later one, at 0.3, is left out", "film_grain is neither on nor off", "strength of the LoRA film_grain",
+                  "trigger words of the LoRA film_grain", "row 4 names no file", "no such setting: graph, sampler eta, LoRA block_weights."):
+        assert words in said, words
+    k = look(pdesk, "LK001")
+    assert k["problems"] == [] and k["recipe"]["prompts"] == {"positive": "", "negative": "text"} and k["recipe"]["sampler"]["denoise"] == 1
+    assert [(x["path"], x["strength"], x["on"]) for x in k["recipe"]["loras"]] == [(INK, 0.8, True), (GRAIN, 1, False)]
+    wire, node = put("wire", prompts={"negative": ["12", 0]}), put("node", model={**m, "shift_node": "ExecuteAnything"})
+    assert "comes from another node" in refused(pdesk, {"op": "look.add", "recipe": wire})
+    assert "in a way the desk does not know" in refused(pdesk, {"op": "look.add", "recipe": node})
+    many = put("many", loras=[{"path": f"krea2\\x{i}.safetensors", "strength": 1, "on": True} for i in range(5000)])
+    assert "at most 30 LoRAs, and this recipe has 5000" in refused(pdesk, {"op": "look.add", "recipe": many})
+    long = put("long", prompts={"positive": "", "negative": "x" * 8001})
+    assert "The negative prompt is text of at most 8000" in refused(pdesk, {"op": "look.add", "recipe": long})
+    assert len(pdesk.ledger("beta")["looks"]) == 1
+    found = {r["name"]: r for r in pdesk.get("/api/recipes?q=")[1]["recipes"]}  # each is listed, with why it cannot be opened
+    assert all(found[x]["settings"] is None and found[x]["why"] for x in (wire, node, many)) and found[odd]["settings"]
+
+
+@pytest.mark.parametrize("over", [{"prompts": {"negative": ["1", 0]}}, {"loras": [{"path": INK, "strength": 1, "on": "no"}]},
+                                  {"loras": [{"path": INK, "strength": 1, "on": True}] * 2}, {"loras": [{"path": f"{i}", "strength": 1} for i in range(31)]},
+                                  {"model": {**recipe()["model"], "shift_node": "ExecuteAnything"}}])
+def test_a_recipe_put_in_a_look_by_hand_is_not_sent(over):
+    assert looks.problems(looks.sent(recipe(**over), "a mill", 1))
+
+
+def test_everything_that_is_sent_is_shown(pdesk, home):  # noqa: F811
+    d = pdesk
+    assert looks.facts(looks.GUIDE)["also"] == []
+    other = recipe(model={**recipe()["model"], "clip": "enc\\other_te.safetensors", "vae": "other_vae.safetensors"})
+    also = ["shift 3.0", "text encoder other_te", "VAE other_vae"]
+    rid = add_picture(d, made_with=made(recipe=other))
+    assert (row(d, rid)["made"]["settings"]["also"], row(d, rid)["made"]["negative"]) == (also, "text")
+    out = ok(d, {"op": "ref.another", "id": rid})
+    e = row(d, out["change"]["item"].split(":")[1])
+    assert (e["look_now"]["settings"]["also"], e["look_now"]["negative"], e["like_look"]) == (also, "text", True)
+    ok(d, {"op": "look.add", "of": rid})
+    assert look(d, "LK001")["settings"]["also"] == also
+
+
+def test_another_like_a_picture_with_no_record_promises_no_look(pdesk, home):  # noqa: F811
+    out = ok(pdesk, {"op": "ref.another", "id": add_picture(pdesk, "old.png")})
+    e = row(pdesk, out["change"]["item"].split(":")[1])
+    assert (e["like_look"], e["look_now"]["source"], e["prompt"]) == (False, "guide", None)
 
 
 @pytest.mark.parametrize("name", ["krea/none", "../../../secret", "flux/other", "krea/broken", "/etc/passwd", "."])
@@ -288,7 +346,37 @@ def test_the_installed_loras_are_found_with_their_trigger_words_and_strength(pde
     rows = {x["path"]: x for x in d.get("/api/loras?q=")[1]["loras"]}
     assert (rows[INK]["strength"], rows[INK]["trigger"], rows[GRAIN]["trigger"]) == (1, "inkwash style", "")
     (home / "models/loras" / INK.replace("\\", "/")).with_suffix(".txt").write_text("x" * 201, encoding="utf-8")
-    assert looks.trigger_of(home, INK) == ""  # a whole prompt, not trigger words
+    words, unclear = looks.trigger_of(home, INK)
+    assert words == "" and unclear  # a whole prompt, not trigger words
+
+
+@pytest.mark.parametrize("note, words, clear", [  # the shapes of the workspace's own notes
+    ("none", "", True), ("(none)", "", True), ("(none -- style is unconditional)", "", True), ("(infer)", "", True), ("(dial)", "", True),
+    ("none (describe the expression in the prompt)", "", True), ("[]", "", True), ("--", "", True), ("``", "", True), ("-4 to 6", "", True),
+    ("(none; prompts name `Nikki`)", "", False), ("(none) — prompt `dcau art style`", "", False), ("(see note)", "", False),
+    ("(no trigger) Krea 2 Turbo LoRA on Hugging Face. Its workflow applies it early.", "", True),
+    ("`(no trigger) Krea 2 Turbo LoRA on Hugging Face`", "", False), ("Follow the prompt template I left in the workflow.", "", False),
+    ("Shirts: always under the coat", "", False), ("`wearing {jeans/skirt}`", "", False), ("(Pantone:1.2), Swatches", "", False),
+    ("`Chiaroscuro Lighting Style (Krea 2)`", "", False), ("Skin tone slider", "", False), ("Ri-mix - Style LORA v1.0", "", False),
+    ("# Film Grain / v1", "", False), ("`Oops` (general) + `slip` / `side`", "", False), ("`a b` posts open with it", "", False),
+    ("`grainy film`, `35mm`", "grainy film, 35mm", True), ("`3D-Stylized` (+ the long block)", "3D-Stylized", True),
+    ("`vibrant_outline` (also `multichrome`, `monochrome`)", "vibrant_outline", True), ("`okuragon_(style), okuragon`", "okuragon_(style), okuragon", True),
+    ("igkr (optional)", "igkr", True), ("inkwash style,", "inkwash style", True), ("`inline-skin-lora`, `detailed skin`", "inline-skin-lora, detailed skin", True),
+    ("J4ck3rmanStyleKrea2", "J4ck3rmanStyleKrea2", True), ("M1cr0_v1, coat", "M1cr0_v1, coat", True), ("x" * 201, "", False)])
+def test_remarks_in_the_notes_are_told_from_trigger_words(note, words, clear):
+    assert looks._words_in(note) == (words, clear)
+
+
+def test_unclear_notes_put_nothing_in_the_prompt_and_are_said(pdesk, home):  # noqa: F811
+    index = home / "models/loras/LORA_INDEX.md"
+    index.write_text(index.read_text(encoding="utf-8") + "| `krea2/style/ink_wash.safetensors` | krea2 | (none; posts lead with `inky`) | 0.8 | |\n", encoding="utf-8")
+    row = pdesk.get("/api/loras?q=ink")[1]["loras"][0]
+    assert (row["trigger"], row["unclear"]) == ("", "(none; posts lead with `inky`)")
+    out = ok(pdesk, {"op": "look.add", "recipe": "krea/lighthouse"})
+    assert any("notes on the LoRA ink_wash do not say clearly" in x for x in out["lines"])
+    assert "trigger" not in look(pdesk, "LK001")["recipe"]["loras"][0]
+    index.write_text("| `krea2/style/ink_wash.safetensors` | krea2 | (long, see .txt) | 0.8 | |\n", encoding="utf-8")
+    assert looks.trigger_of(home, INK) == ("inkwash style", "")  # the row sends the reader to the file beside it
 
 
 def test_the_stack_is_edited_as_a_whole_and_keeps_what_it_does_not_show(pdesk, home):  # noqa: F811

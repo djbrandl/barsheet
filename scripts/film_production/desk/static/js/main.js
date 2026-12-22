@@ -64,7 +64,8 @@ const state = {
   params: [],
   view: null, // the mounted view module
   focus: null,
-  run: false, // a paid take is going for the open world (from the rev poll)
+  run: false, // a render is going for the open world (from the rev poll)
+  still: false, // and what it makes is a picture for the library, not a take
 };
 let panel = null;
 let routeSeq = 0;
@@ -276,7 +277,7 @@ async function route() {
     state.project = r.project;
     state.film = null;
     state.data = null;
-    state.run = false;
+    state.run = state.still = false;
     panel.setProject(space);
     refreshThreads().catch(() => {}); // the lookups answer only for the open world, so old counts never show
   }
@@ -447,10 +448,11 @@ async function poll() {
   polling = true;
   try {
     const name = state.project;
-    const { rev, run } = await api.rev(name);
+    const { rev, run, still } = await api.rev(name);
     if (name !== state.project) return;
-    if (Boolean(run) !== state.run) {
+    if (Boolean(run) !== state.run || Boolean(still) !== state.still) {
       state.run = Boolean(run);
+      state.still = Boolean(still);
       renderTop();
       // a run started or ended without a ledger write: the strip's lamps read the run again
       state.runChanged = true;
@@ -573,6 +575,13 @@ function topMenu(label, ariaLabel, items, { title = "" } = {}) {
   return menu;
 }
 
+/** Where a going render is seen: a library picture on Pictures (of the open film, else the world's first), a take on Shots. */
+function runningHref(d) {
+  const film = state.film || (state.still && Array.isArray(d.films) && d.films.length ? d.films[0].id : null);
+  if (!film) return stepHref(d.name, null);
+  return state.still ? stepHref(d.name, film, "assets", "pictures") : stepHref(d.name, film, "shots");
+}
+
 /** The world menu: every world with its step line, then All worlds and New world. */
 function worldMenu() {
   const list = (state.projects && state.projects.projects) || [];
@@ -670,7 +679,7 @@ function renderTop() {
     d && state.film ? stepNav() : null,
     h("div", { class: "top-right" },
       panel ? panel.away : null,
-      d && state.run ? h("a", { class: "top-running", href: stepHref(d.name, state.film, state.film ? "shots" : "") }, "a render is going") : null,
+      d && state.run ? h("a", { class: "top-running", href: runningHref(d) }, "a render is going") : null,
       d ? h("a", { class: "top-spend", href: spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced. ` : ""}Open the world's spend`,
         attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}` } : {}, on: { click: showSpend } }, // no address changes when it is open already
         h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,

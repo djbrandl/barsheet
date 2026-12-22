@@ -3378,7 +3378,7 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
     for meth, out in (("local_prepare", {"quote": "q1"}), ("local_start", {"ok": True, "run": {}}),
                       ("review_prepare", {"quote": "q2"}), ("review_start", {"ok": True, "run": {}}),
                       ("voice_prepare", {"quote": "q3"}), ("voice_start", {"ok": True, "run": {}}),
-                      ("still_prepare", {"quote": "q4"}), ("still_start", {"ok": True, "run": {}}),
+                      ("still_prepare", {"quote": "q4"}), ("still_start", {"ok": True, "run": {}}), ("still_stop", {"ok": True}),
                       ("voices_refresh", {"ok": True, "voices": 2, "left": 5}),
                       ("voices", {"voices": [{"id": "a", "name": "Ava"}], "left": 5, "fetched": "x"})):
         monkeypatch.setattr(d.app.paid, meth, (lambda m, o: lambda *a: calls.append((m, a)) or o)(meth, out))
@@ -3390,7 +3390,8 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
              ("voice/prepare", {"scene": "s01", "lines": ["l01"]}, 200, ("voice_prepare", ("beta", "s01", ["l01"]))),
              ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))),
              ("still/prepare", {"id": "r001"}, 200, ("still_prepare", ("beta", "r001"))),
-             ("still/start", {"quote": "q4", "confirm": "r001"}, 202, ("still_start", ("beta", "q4", "r001"))))
+             ("still/start", {"quote": "q4", "confirm": "r001"}, 202, ("still_start", ("beta", "q4", "r001"))),
+             ("still/stop", {"id": "r001"}, 202, ("still_stop", ("beta", "r001"))))
     for sub, body, code, call in cases:
         assert d.post(f"/api/projects/beta/{sub}", body)[0] == 403, sub        # not the page's own request
         assert d.post(f"/api/projects/beta/{sub[:-1]}%{ord(sub[-1]):02x}", body, headers=SAME)[0] == 404

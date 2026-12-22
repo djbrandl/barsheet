@@ -246,9 +246,10 @@ export const api = {
   builds: () => request("GET", "/api/builds"),
   /** The Krea LoRAs on this PC whose folder and name hold the words: {loras: [row], more, there}. */
   loras: (words) => request("GET", `/api/loras?q=${encodeURIComponent(words)}`),
-  /** One wanted picture on this PC (Krea 2): prepare {id}, start {quote, confirm: id}. */
+  /** One wanted picture on this PC (Krea 2): prepare {id}, start {quote, confirm: id}, stop {id}. */
   stillPrepare: (p, body) => request("POST", pUrl(p, "/still/prepare"), body),
   stillStart: (p, body) => request("POST", pUrl(p, "/still/start"), body),
+  stillStop: (p, body) => request("POST", pUrl(p, "/still/stop"), body),
   reviewPrepare: (p, body) => request("POST", pUrl(p, "/review/prepare"), body),
   reviewStart: (p, body) => request("POST", pUrl(p, "/review/start"), body),
   voicePrepare: (p, body) => request("POST", pUrl(p, "/voice/prepare"), body),

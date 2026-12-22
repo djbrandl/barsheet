@@ -34,7 +34,7 @@ GET  /api/projects/<p>/edit-list?film=  {name, text, takes, sounds, length_s, ga
                                     list (edit_list.py), from what the Cut page shows; nothing is written
 GET  /api/projects/<p>              the project: next step, waiting items, scenes with ladders and jobs, cast, log, its
                                     films (fp.film_facts), the seven steps per film, asset counts by state
-GET  /api/projects/<p>/rev          {rev, run}: rev changes whenever production.json or takes/log.jsonl changes; run is
+GET  /api/projects/<p>/rev          {rev, run, still}: rev changes whenever production.json or takes/log.jsonl changes; run is
                                     true while a paid or resume run is going for this project
 GET  /api/projects/<p>/text?path=   a md/txt/json file in the project (400 KB cap)
 GET  /api/projects/<p>/files?path=  the files of a folder in the project (recursive, 500 at most)
@@ -68,15 +68,16 @@ GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by f
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, runner_check?} | local/start {quote, confirm} (202)   the local H3 render
-POST /api/projects/<p>/still/prepare {id} | still/start {quote, confirm: id} (202)   one wanted picture on ComfyUI (Krea 2)
+POST /api/projects/<p>/still/prepare {id} | still/start {quote, confirm: id} (202) | still/stop {id} (202)   one wanted
+                                    picture on ComfyUI (Krea 2); stop ends that job only
 POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc} | review/start {quote} (202)   a Gemini review
 POST /api/projects/<p>/voice/prepare {scene, lines?} | voice/start {quote, confirm_chars} (202)   a voice run
 POST /api/voices/refresh            the voices list from the provider (the director's click); GET /api/voices
 GET  /api/recipes?q=                the ComfyUI workspace's Krea recipes whose name holds the words: {recipes: [{name,
-                                    settings}], more, there}; read only
+                                    settings, why?}], more, there}; settings null: why says what stops it; read only
 GET  /api/builds                    the Krea builds on this PC: {builds: [{path, name, gb}], there}
 GET  /api/loras?q=                  the Krea LoRAs on this PC whose folder and name hold the words: {loras: [{path, name,
-                                    folder, strength, on, trigger, about}], more, there}
+                                    folder, strength, on, trigger, unclear, about}], more, there}
 GET  /api/routines                  {routines: [{name, title, asks}]} from pipelines/film/routines/*.md
                                     (every run POST needs Sec-Fetch-Site: same-origin and is refused when encoded;
                                     each is runs.py's: checks, quotes, refusals, slots)
@@ -3493,7 +3494,7 @@ class App:
         rows = fp.looks.loras_of(recipe)
         return {**fp.looks.facts(recipe), "loras_off": [fp.looks.file_name(x["path"]) for x in rows if not x.get("on")],
                 "triggers": [x["trigger"] for x in fp.looks.loras_on(recipe) if x.get("trigger")], "shift": m.get("shift"), "clip": m.get("clip"), "vae": m.get("vae"),
-                "negative": fp.looks.as_dict(recipe.get("prompts")).get("negative") or ""}
+                "negative": fp.looks.negative_of(recipe)}
 
     @classmethod
     def look_row(cls, data: dict, k: dict) -> dict:
@@ -3515,8 +3516,9 @@ class App:
         if not x.get("wanted"):
             return {"made": fp.looks.made_view(x), "like": like}
         look = fp.looks.resolve(data, x)
-        return {"look": x.get("look"), "look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"])},
-                "like": like}
+        return {"look": x.get("look"), "look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"]),
+                                                      "negative": fp.looks.negative_of(look["recipe"])},
+                "like": like, "like_look": isinstance(fp.looks.as_dict(x.get("like")).get("recipe"), dict)}
 
     def assets(self, name: str, fid: str | None = None) -> dict:
         """The world's assets in one read: cast, places, locks, the library (wanted first), the voices, each with its
@@ -3731,6 +3733,9 @@ class App:
 
     def still_start(self, name: str, body: dict) -> dict:
         return self.paid.still_start(name, body.get("quote"), body.get("confirm"))
+
+    def still_stop(self, name: str, body: dict) -> dict:
+        return self.paid.still_stop(name, body.get("id"))
 
     def review_prepare(self, name: str, body: dict) -> dict:
         return self.paid.review_prepare(name, body.get("key"), body.get("file"), body.get("brief", "review"))
@@ -4594,7 +4599,7 @@ class App:
         if made:
             f = fp.looks.facts(made["recipe"])
             lines.append(f"made on this PC with {q(f['build'])}, look {q((made.get('look') or {}).get('title') or 'not recorded')}, "
-                         f"seed {q(made['recipe']['sampler'].get('seed'))}, prompt {q(made.get('prompt'))}")
+                         f"seed {q(fp.looks.made_view(e)['seed'])}, prompt {q(made.get('prompt'))}")
         return f"Library {ident}", lines
 
     def item_look(self, L, name, base, ident):
@@ -5367,7 +5372,7 @@ def make_handler(app: App):
             if sub == "":
                 return self._json(200, app.project(name, film))
             if sub == "rev":
-                return self._json(200, {"rev": app.rev(name), "run": app.paid.busy(name)})
+                return self._json(200, {"rev": app.rev(name), "run": app.paid.busy(name), "still": app.paid.making_still(name)})
             if sub == "run":
                 if "%" in self._raw_path:  # the run routes are matched only as typed (see _api_post)
                     raise HttpError(404, "no such endpoint")
@@ -5445,7 +5450,7 @@ def make_handler(app: App):
                     "local/start": (app.local_start, 202), "review/prepare": (app.review_prepare, 200),
                     "review/start": (app.review_start, 202), "voice/prepare": (app.voice_prepare, 200),
                     "voice/start": (app.voice_start, 202), "still/prepare": (app.still_prepare, 200),
-                    "still/start": (app.still_start, 202)}
+                    "still/start": (app.still_start, 202), "still/stop": (app.still_stop, 202)}
             if sub in paid:  # every run: this page's own request only, on top of the Origin rule
                 if "%" in self._raw_path:  # an encoded path (run/%73tart) would slip past the panel's deny patterns
                     raise HttpError(404, "no such endpoint")

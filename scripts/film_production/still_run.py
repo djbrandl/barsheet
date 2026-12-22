@@ -2,7 +2,8 @@
 
     python scripts/film_production/still_run.py <project folder> <rNNN>              # dry run: what would be made, ComfyUI's state
     python scripts/film_production/still_run.py <project folder> <rNNN> --go         # makes it
-    add --seed N (default: a new one), --comfy URL (env COMFY_URL, default http://localhost:8000)
+    add --seed N (default: a new one), --comfy URL (env COMFY_URL, default http://localhost:8000), --rev SHA1 (refuse when the
+    ledger is not the one with this mark: the desk's quote was read from it), --stop-file FILE (end the run when FILE appears)
 
 Reads the wanted library entry: its words are the prompt, its look is what looks.resolve gives. The graph and the check of
 what ComfyUI offers are render_recipes.py's, so a picture made here is made like the recipes' own renders. One entry, one
@@ -11,20 +12,25 @@ seed, the look and where it came from. No reference picture is sent: the graph t
 
 --go refuses inside a desk panel turn (FILM_DESK_PANEL set at all), when the entry cannot be made (no words, another route,
 locked, already filled, a look that is not whole, a file that is not on this PC), when ComfyUI cannot be reached, its queue
-is not empty, or it does not offer what the look names. Nothing is written under comfy_home by this script; ComfyUI keeps
+is not empty (asked again right before the job is queued), or it does not offer what the look names. While the picture is
+made, ComfyUI is asked for this one job: when ComfyUI closes, or no longer has the job, the run ends and says so; when it is
+only too busy to answer, the run waits, without a time limit of its own. A stop takes this job, and no other, out of ComfyUI.
+Nothing is written under comfy_home by this script; ComfyUI keeps
 its own copy in its output folder. A dry run writes nothing.
 
 Exit codes: 0 done; 1 bad input; 2 ledger missing or corrupt; 3 refused (nothing was started); 4 the render failed;
-5 the picture was made but the ledger did not register it.
+5 the picture was made but the ledger did not register it; 6 stopped.
 """
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import secrets
 import sys
 import time
+import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -35,7 +41,15 @@ from film_production.h3_run import (DEFAULT_COMFY, EXIT_FAILED, EXIT_INPUT, EXIT
 looks = fp.looks
 PANEL_REFUSAL = "refused: a picture cannot be made from the desk's Claude panel. The director starts it."
 SEED_MAX = 2 ** 32 - 1
-TIMEOUT_S = 3600
+EXIT_STOPPED = 6
+POLL_S = 1.0
+CLOSED_S = 10  # nothing has taken a connection for this long: ComfyUI is closed (a busy one takes it and answers late)
+LOST_POLLS = 3  # it answers and has the job neither in its queue nor in its history
+STOP_WAIT_S = 60  # how long a stopped job may take to leave: it ends at its next step
+
+
+def one_line(text) -> str:
+    return " ".join(str(text or "").split())
 
 
 def blockers(L, entry: dict, recipe: dict) -> list[str]:
@@ -55,6 +69,13 @@ def blockers(L, entry: dict, recipe: dict) -> list[str]:
     if not (fp.COMFY_HOME / "models").is_dir():
         return [*out, f"The ComfyUI workspace was not found (comfy_home in {fp.LOCAL_CONFIG} names it)."]
     return out + looks.missing_files(recipe, fp.COMFY_HOME)
+
+
+def file_mark(L) -> str | None:
+    try:
+        return fp.file_sha1(L.path)
+    except OSError:
+        return None
 
 
 def picture_path(L, rid: str, seed: int) -> Path:
@@ -79,34 +100,123 @@ def has_graph(png: Path) -> bool:
         return False
 
 
-def render(url: str, recipe: dict, stem: str, dest: Path) -> tuple[str | None, str | None]:
-    """(None, None) with the picture at dest; else (refused | failed, why)."""
+HAS_NOT = {"unet_name": "ComfyUI does not list the model build {}", "clip_name": "ComfyUI does not list the text encoder {}",
+           "vae_name": "ComfyUI does not list the VAE {}", "lora_name": "ComfyUI does not list the LoRA {}",
+           "sampler_name": "ComfyUI does not know the sampler {}", "scheduler": "ComfyUI does not know the scheduler {}"}
+
+
+def not_offered(rows: list[tuple]) -> str:
+    """What this ComfyUI lacks for the look, in the director's words; a part of ComfyUI itself is named in the run log."""
+    known = [HAS_NOT[name].format(looks.file_name(value)) for _, name, value in rows if name in HAS_NOT]
+    return ". ".join(known or ["ComfyUI lacks a part that Krea 2 pictures are made with; the run log names it"])
+
+
+def in_queue(q, pid: str) -> str | None:
+    """running or pending, when this ComfyUI queue holds the job; else None."""
+    for part, word in (("queue_running", "running"), ("queue_pending", "pending")):
+        if any(isinstance(x, list) and len(x) > 1 and x[1] == pid for x in q.get(part) or []):
+            return word
+    return None
+
+
+def cancel(c, pid: str) -> None:
+    """Take this job out of ComfyUI and leave any other alone: out of the queue while it waits, stopped while it runs."""
+    where = in_queue(c._get("/queue"), pid)
+    if where == "pending":
+        c._post("/queue", {"delete": [pid]})
+    elif where == "running":
+        c._post("/interrupt", {"prompt_id": pid})
+
+
+def follow(c, pid: str, stop: Path | None) -> tuple[dict | None, str | None, str | None]:
+    """Wait for this one job: (ComfyUI's record of it, None, None), else (None, failed | stopped, why). The workspace
+    client's own wait is not used: it takes a closed ComfyUI for a busy one, and at its time limit it stops whatever is
+    running there."""
+    refused_at = asked = None
+    sent, lost = False, 0
+    while True:
+        if stop and asked is None and stop.exists():
+            asked = time.monotonic()
+        try:
+            if asked and not sent:
+                cancel(c, pid)
+                sent = True
+            q = c._get("/queue")
+            hist = c._get(f"/history/{pid}")  # after the queue: a job that just ended is in one of the two
+            refused_at = None
+            if isinstance(hist, dict) and isinstance(hist.get(pid), dict):
+                return (None, "stopped", "The picture was stopped") if asked else (hist[pid], None, None)
+            lost = 0 if in_queue(q, pid) else lost + 1
+            if lost >= LOST_POLLS:
+                return (None, "stopped", "The picture was stopped") if asked else (
+                    None, "failed", "ComfyUI no longer has this job: it was restarted, or the job was taken out there")
+        except (OSError, http.client.HTTPException, ValueError, RuntimeError) as e:
+            if isinstance(getattr(e, "reason", e), TimeoutError):  # it holds the connection and is busy
+                refused_at = None
+            elif isinstance(e, (urllib.error.HTTPError, ValueError, RuntimeError)):  # it answers, but not about this job
+                refused_at, lost = None, lost + 1
+                if lost >= LOST_POLLS and not asked:
+                    return None, "failed", "ComfyUI does not answer about this job any more"
+            else:
+                refused_at = refused_at or time.monotonic()
+                if time.monotonic() - refused_at >= CLOSED_S:
+                    return None, "stopped" if asked else "failed", "ComfyUI was closed while it made the picture"
+        if asked and time.monotonic() - asked >= STOP_WAIT_S:
+            return None, "stopped", "The run was stopped, but ComfyUI has not let go of the job; look at its queue"
+        time.sleep(POLL_S)
+
+
+def render(url: str, recipe: dict, stem: str, dest: Path, stop: Path | None = None) -> tuple[str | None, str | None]:
+    """(None, None) with the picture at dest; else (refused | failed | stopped, why)."""
     try:
         from film_production import render_recipes as rr
     except (ImportError, OSError) as e:
-        print(f"the renderer did not load: {e}")
+        print(f"the renderer did not load: {one_line(e)}")
         return "refused", f"the renderer could not be loaded (comfy_home in {fp.LOCAL_CONFIG} names the ComfyUI workspace)"
     c = rr.Comfy(url)
-    shift_node = recipe["model"].get("shift_node") or "ModelSamplingAuraFlow"
+    shift_node = recipe["model"].get("shift_node") or looks.SHIFT_NODE
     loras = looks.loras_on(recipe)
     try:
         rr.check(rr.Specs(c), recipe, shift_node, loras)
-    except ValueError as e:
-        return "refused", f"ComfyUI does not offer what the look names: {e}"
-    except (OSError, KeyError, LookupError, TypeError) as e:
-        print(f"ComfyUI's node list did not read: {type(e).__name__} {e}")
+    except rr.NotOffered as e:
+        print(f"ComfyUI's own names: {e}")
+        return "refused", not_offered(e.rows)
+    except (OSError, ValueError, LookupError, TypeError) as e:
+        print(f"ComfyUI's node list did not read: {type(e).__name__} {one_line(e)}")
         return "refused", "ComfyUI did not say what it offers"
     try:
         nodes, save = rr.build_graph(recipe, stem, shift_node, loras)
-        entry = c.wait(c.queue(nodes), timeout=TIMEOUT_S, poll=1.0, label=stem)
+        if stop and stop.exists():
+            return "stopped", "The run was stopped before anything was sent"
+        why = not_free(url, comfy_state(url))  # again: the checks above took a while
+        if why:
+            return "refused", why
+        entry, state, why = follow(c, c.queue(nodes), stop)
+        if entry is None:
+            return state, why
+        said = entry.get("status") if isinstance(entry.get("status"), dict) else {}
+        if said.get("status_str") == "error" or not said.get("completed", True):
+            print(f"ComfyUI's own words: {one_line(json.dumps(said))[:3000]}")
+            if any(isinstance(x, list) and x[:1] == ["execution_interrupted"] for x in said.get("messages") or []):
+                return "failed", "The picture was stopped in ComfyUI"
+            return "failed", "ComfyUI did not finish the picture; the run log has its own words"
         files = c.output_files(entry, save)
         if not files:
             return "failed", "ComfyUI finished without a picture"
         c.fetch(files[0], dest)
     except Exception as e:  # noqa: BLE001 - whatever stopped it, the line below is what the director reads
-        print(f"ComfyUI's own words: {type(e).__name__} {e}")
+        print(f"ComfyUI's own words: {type(e).__name__} {one_line(e)}")
         return "failed", "ComfyUI did not finish the picture; the run log has its own words"
     return (None, None) if dest.is_file() else ("failed", "ComfyUI's picture could not be read")
+
+
+def not_free(url: str, st: dict) -> str | None:
+    """Why nothing can be queued on this ComfyUI now."""
+    if not st["reachable"]:
+        return f"ComfyUI is not reachable at {url}. Start ComfyUI"
+    if st["running"] or st["pending"]:
+        return (f"ComfyUI's queue is not empty ({st['running']} running, {st['pending']} pending); nothing was queued")
+    return None
 
 
 def run(argv=None) -> int:
@@ -116,6 +226,8 @@ def run(argv=None) -> int:
     ap.add_argument("entry", help="the wanted library entry, rNNN")
     ap.add_argument("--go", action="store_true", help="make it (the director's go); without it, a dry run")
     ap.add_argument("--seed", type=int, help="the seed (default: a new one)")
+    ap.add_argument("--rev", help="the ledger's sha1 when this was quoted; refuse when it is another one now")
+    ap.add_argument("--stop-file", type=Path, help="end the run, and its job in ComfyUI, when this file appears")
     ap.add_argument("--comfy", default=os.environ.get("COMFY_URL") or DEFAULT_COMFY)
     a = ap.parse_args(argv)
     if a.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing; before anything is read
@@ -124,7 +236,13 @@ def run(argv=None) -> int:
     seed = secrets.randbelow(SEED_MAX + 1) if a.seed is None else a.seed
     if not 0 <= seed <= SEED_MAX:
         raise fp.UserError(f"the seed is a whole number from 0 to {SEED_MAX}")
-    L = fp.Ledger(a.project).load()
+    L = fp.Ledger(a.project)
+    marks = {file_mark(L)}  # before and after the reading: what is read is what has the mark
+    L.load()
+    marks.add(file_mark(L))
+    if a.rev and marks != {a.rev}:
+        print("refused: The project changed since this was prepared: prepare the picture again.")
+        return EXIT_REFUSED
     entry = fp.find_ref(L.data, a.entry)
     rid, look = entry["id"], looks.resolve(L.data, entry)
     prompt = (entry.get("prompt") or "").strip()
@@ -132,28 +250,25 @@ def run(argv=None) -> int:
     blocked = blockers(L, entry, recipe)
     out = picture_path(L, rid, seed)
     st = comfy_state(a.comfy)
-    print(f"picture {rid} of {L.data.get('project')}: {entry.get('about') or ''}")
-    # one line the desk reads whole: words with line breaks stay words
+    print(f"picture {rid} of {one_line(L.data.get('project'))}: {one_line(entry.get('about'))}")
+    # one line the desk reads whole, in ASCII: a line break of any kind in the words stays inside it
     print("facts: " + json.dumps({"id": rid, "about": entry.get("about"), "seed": seed,
                                   "prompt": recipe["prompts"]["positive"], "negative": recipe["prompts"]["negative"],
                                   "look": {k: look[k] for k in ("id", "title", "source", "of")},
-                                  "settings": looks.facts(recipe)}, ensure_ascii=False))
+                                  "settings": looks.facts(recipe)}))
     print(state_line(a.comfy, st))
     print(f"writes: {fp.posix(out)}, which fills library {rid}; ComfyUI keeps its own copy in its output folder")
     for b in blocked:
-        print(f"  blocked: {b}")
+        print(f"  blocked: {one_line(b)}")
     if not a.go:
         print("dry run: nothing started, nothing written" + (" (--go would be refused)" if blocked else ""))
         return EXIT_OK
     if blocked:
-        print(f"refused: {blocked[0]}" + (f" (and {len(blocked) - 1} more above)" if len(blocked) > 1 else ""))
+        print(f"refused: {one_line(blocked[0])}" + (f" (and {len(blocked) - 1} more above)" if len(blocked) > 1 else ""))
         return EXIT_REFUSED
-    if not st["reachable"]:
-        print(f"refused: ComfyUI is not reachable at {a.comfy}. Start ComfyUI.")
-        return EXIT_REFUSED
-    if st["running"] or st["pending"]:
-        print(f"refused: ComfyUI's queue is not empty ({st['running']} running, {st['pending']} pending); "
-              f"nothing was queued.")
+    why = not_free(a.comfy, st)
+    if why:
+        print(f"refused: {why}.")
         return EXIT_REFUSED
 
     out.parent.mkdir(exist_ok=True)
@@ -161,10 +276,10 @@ def run(argv=None) -> int:
     sys.stdout.flush()
     t0 = time.monotonic()
     try:
-        state, why = render(a.comfy, recipe, f"{L.dir.name}_{rid}", part)
+        state, why = render(a.comfy, recipe, f"{L.dir.name}_{rid}", part, a.stop_file)
         if state:
             print(f"{state}: {why}.")
-            return EXIT_REFUSED if state == "refused" else EXIT_FAILED
+            return {"refused": EXIT_REFUSED, "stopped": EXIT_STOPPED}.get(state, EXIT_FAILED)
         try:
             graph = has_graph(part)
         except OSError:
@@ -174,6 +289,8 @@ def run(argv=None) -> int:
         os.replace(part, out)
     finally:
         part.unlink(missing_ok=True)
+        if a.stop_file:
+            a.stop_file.unlink(missing_ok=True)
     if not graph:
         print("the picture holds no graph (ComfyUI runs with its metadata switched off), so ComfyUI cannot open it as a "
               "workflow; what made it is in the project")

@@ -125,12 +125,14 @@ STILL_END = {  # still_run.py's exit meanings, one sentence each
     "done": "The picture is made and in the library, as a draft.",
     "refused": "The picture was refused; nothing was started.",
     "failed": "ComfyUI made no picture; nothing changed.",
+    "stopped": "The picture was stopped; nothing changed.",
     "unregistered": "The picture was made but the library did not take it; it is in the references folder, and Assets lists "
                     "it under Loose files.",
     "error": "still_run could not read the entry or the ledger; nothing was started.",
     "unknown": "The run ended without a final line; the run log and the library say what happened.",
 }
 LOCAL_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "unregistered"}
+STILL_EXIT = {**LOCAL_EXIT, 6: "stopped"}
 REVIEW_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "signin", 6: "quota", 7: "unregistered"}
 # The voice run (voice_run.py: ElevenLabs, paid per character): its own slot per project, never the render slot.
 VOICE_MARKER, VOICE_LOCK = "voice.json", "voice.lock"
@@ -412,6 +414,11 @@ def review_marker_path(pdir: Path) -> Path:
     return pdir / "takes" / "runs" / REVIEW_MARKER
 
 
+def stop_path(pdir: Path, m: dict) -> Path:
+    """The file whose appearance stops a still: beside its log, named as it."""
+    return pdir / "takes" / "runs" / f"{m['log'].removesuffix('.log')}.stop"
+
+
 def slot_path(pdir: Path, kind: str) -> Path:
     """The marker of a tool run's slot: local -> going.json (the render slot), review.json, voice.json."""
     return pdir / "takes" / "runs" / KINDS[kind]["marker"]
@@ -523,7 +530,7 @@ def tool_end_still(lines: list[str]) -> tuple[str, str | None]:
         if x.startswith("picture: "):
             said = next((y for y in lines[i + 1:] if y.startswith("ledger: ")), None)
             return ("done" if said and "registered (draft)" in said else "unregistered"), said or x
-        for prefix, state in (("refused:", "refused"), ("failed:", "failed"), ("error:", "error")):
+        for prefix, state in (("refused:", "refused"), ("stopped:", "stopped"), ("failed:", "failed"), ("error:", "error")):
             if x.startswith(prefix):
                 return state, x
     return "unknown", None
@@ -564,7 +571,7 @@ def tool_end_voice(lines: list[str]) -> tuple[str, str | None]:
 KINDS = {
     "local": {"marker": MARKER, "lock": FINISH_LOCK, "end": LOCAL_END, "exits": LOCAL_EXIT, "parse": tool_end_local,
               "max_s": LOCAL_MAX_S},
-    "still": {"marker": MARKER, "lock": FINISH_LOCK, "end": STILL_END, "exits": LOCAL_EXIT, "parse": tool_end_still,
+    "still": {"marker": MARKER, "lock": FINISH_LOCK, "end": STILL_END, "exits": STILL_EXIT, "parse": tool_end_still,
               "max_s": LOCAL_MAX_S},
     "review": {"marker": REVIEW_MARKER, "lock": REVIEW_LOCK, "end": REVIEW_END, "exits": REVIEW_EXIT,
                "parse": tool_end_review, "max_s": REVIEW_MAX_S},
@@ -693,6 +700,10 @@ class RunManager:
         except Exception:
             log.exception("reconciling the runs failed")
         return any(project is None or pdir.name == project for pdir, _ in self._present())
+
+    def making_still(self, project: str) -> bool:
+        """Whether what is going in this project is a picture for its library, not a take."""
+        return any(pdir.name == project and usable(m) and m.get("phase") == "still" for pdir, m in self._present())
 
     def shutdown(self) -> None:
         """Stops the reader threads. Never touches a runner process: it finishes on its own, and the next desk to look
@@ -2040,7 +2051,7 @@ class RunManager:
         problems = [x.strip()[len("blocked: "):] for x in clean if x.startswith("  blocked: ")]
         if problems:
             raise RunError(409, problems[0], problems[1:])
-        facts = json.loads(next(x for x in text.splitlines() if x.startswith("facts: "))[len("facts: "):])
+        facts = json.loads(next(x for x in text.split("\n") if x.startswith("facts: "))[len("facts: "):])
         s = facts["settings"]
         n = len(s["loras"])
         size = f"{s['size']}, {s['steps']} steps, {s['build']}" + (f", {n} LoRA{'s' if n > 1 else ''}" if n else "")
@@ -2070,8 +2081,24 @@ class RunManager:
             with self._lock_for(key):
                 m = self._tool_marker(pdir, "still", key=f"library:{q['entry']}", size=q["size"])
                 self._reserve(pdir, m)  # the render slot: one GPU
-                run = self._launch_tool(pdir, m, "still_run.py", [*q["args"], "--go"])
+                run = self._launch_tool(pdir, m, "still_run.py", [
+                    *q["args"], f"--rev={q['rev']}", f"--stop-file={stop_path(pdir, m)}", "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
+
+    def still_stop(self, project: str, entry) -> dict:
+        """Ask the picture that is being made for this entry to stop: its tool sees the file, takes its own job out of
+        ComfyUI and ends. The process itself is never killed."""
+        pdir = self._gate_tool(project, STILL_IN_PANEL)
+        m = next((m for p, m in self._present() if p.name == pdir.name and usable(m) and m.get("phase") == "still"
+                  and m.get("key") == f"library:{entry}"), None)
+        if m is None:
+            raise RunError(409, "no picture is being made for this entry")
+        try:
+            stop_path(pdir, m).touch()
+        except OSError:
+            log.exception("the stop of %s could not be written", m["log"])
+            raise RunError(500, "the stop could not be passed on; stop the job in ComfyUI")
+        return {"ok": True}
 
     def _review_prepare(self, project: str, key, file, brief) -> dict:
         pdir = self._gate_tool(project, REVIEW_IN_PANEL)

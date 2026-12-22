@@ -17,6 +17,7 @@ function buildOptions(found, own) {
 const loraName = (path) => String(path || "").replace(/\\/g, "/").split("/").pop().replace(/\.safetensors$/, "");
 /** The part of a LoRA row the form changes; the server keeps the rest. */
 const loraRow = (x) => ({ path: x.path, strength: String(x.strength ?? 1), on: !!x.on, trigger: x.trigger || "" });
+const unclearWords = (x) => (x.unclear ? h("div", { class: "small amber" }, `Its notes do not say clearly what its trigger words are, so none are put in: ${x.unclear}`) : null);
 
 /** What the stack sends: rows with their strength as a number, or the first row that has none. */
 function sendLoras(rows) {
@@ -28,6 +29,7 @@ function sendLoras(rows) {
 function loraStack(onInput) {
   let rows = [];
   let adds = []; // [path, its Add button] of what the search shows
+  const unclear = new Map(); // path -> what its notes say, for the ones added here without trigger words
   const list = h("div", { class: "lk-rows" });
   const words = h("input", { class: "input", type: "search", attrs: { "aria-label": "Search the installed LoRAs", placeholder: "search the installed LoRAs by name or folder" } });
   const found = h("div", { class: "as-recipes" });
@@ -47,7 +49,8 @@ function loraStack(onInput) {
       const trigger = h("input", { class: "input", type: "text", value: x.trigger, attrs: { "aria-label": `Trigger words of ${name}`, placeholder: "no trigger words" } });
       trigger.addEventListener("input", () => change(i, { trigger: trigger.value }));
       list.appendChild(h("div", { class: "lk-row", title: x.path }, h("label", { class: "row small lk-name" }, on, h("span", {}, name)), strength, trigger,
-        button("Remove", { small: true, kind: "small ghost", title: `Remove ${name} from the stack`, onClick: () => { rows = rows.filter((_, n) => n !== i); paint(); onInput(); words.focus(); } })));
+        button("Remove", { small: true, kind: "small ghost", title: `Remove ${name} from the stack`, onClick: () => { rows = rows.filter((_, n) => n !== i); paint(); onInput(); words.focus(); } }),
+        unclear.has(x.path) ? h("div", { class: "lk-note" }, unclearWords({ unclear: unclear.get(x.path) })) : null));
     });
   };
   const find = async () => {
@@ -69,14 +72,15 @@ function loraStack(onInput) {
     add(found, got.loras.map((x) => {
       const put = button(rows.some((r) => r.path === x.path) ? "In the stack" : "Add", { small: true, title: `Add ${x.name}`, onClick: () => {
         if (rows.some((r) => r.path === x.path)) return;
+        if (x.unclear) unclear.set(x.path, x.unclear);
         rows = [...rows, loraRow(x)];
         paint();
         onInput();
       } });
       adds.push([x.path, put]);
       return h("div", { class: "as-recipe" },
-        h("div", {}, h("div", {}, x.name), h("div", { class: "small muted" }, [x.folder, `strength ${x.strength}`, x.trigger ? `trigger words: ${x.trigger}` : "no trigger words", x.on ? "" : "starts off"].filter(Boolean).join("; ")),
-          x.about ? h("div", { class: "small faint" }, x.about) : null), put);
+        h("div", {}, h("div", {}, x.name), h("div", { class: "small muted" }, [x.folder, `strength ${x.strength}`, x.trigger ? `trigger words: ${x.trigger}` : x.unclear ? "" : "no trigger words", x.on ? "" : "starts off"].filter(Boolean).join("; ")),
+          x.about ? h("div", { class: "small faint" }, x.about) : null, unclearWords(x)), put);
     }), got.more ? h("p", { class: "small muted" }, `The first ${got.loras.length} are shown. More words narrow it down.`) : null);
   };
   words.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(find, 250); });

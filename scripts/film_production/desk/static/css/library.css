@@ -59,6 +59,8 @@
 .lk-row { display: grid; grid-template-columns: minmax(0, 1.4fr) 6rem minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 4px 0; }
 .lk-name { overflow-wrap: anywhere; min-width: 0; }
 .lk-name span { min-width: 0; }
+.as-item-head .more-list { left: auto; right: 0; } /* its button is at the page's right edge */
+.lk-note { grid-column: 1 / -1; }
 .as-recipes { display: flex; flex-direction: column; max-height: 55vh; overflow: auto; margin-top: 10px; }
 .as-recipe { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
 .as-recipe .btn { flex: none; }

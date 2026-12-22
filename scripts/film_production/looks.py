@@ -33,6 +33,9 @@ SCHEDULERS = ("beta", "simple", "normal", "sgm_uniform", "karras", "exponential"
 LORA_KEYS = ("path", "strength", "strength_clip", "on", "trigger", "sha256", "autov2")
 TRIGGER_MAX = 200  # a longer first line beside a LoRA is a whole prompt, not its trigger words
 LORAS_MAX = 30
+NEGATIVE_MAX = 8000  # characters, as a prompt's in fp.py
+NAME_MAX = 400  # characters of a file or setting name
+SHIFT_NODE = "ModelSamplingAuraFlow"  # the node that carries a look's shift
 
 
 def as_dict(x) -> dict:
@@ -40,11 +43,14 @@ def as_dict(x) -> dict:
 
 
 def look_of(recipe: dict) -> dict:
-    """A recipe as a look: the same without its positive prompt and its seed."""
+    """A recipe as a look: the same without its positive prompt and its seed. Its denoise is 1, which is what a picture
+    made from words alone takes."""
     out = {k: copy.deepcopy(recipe[k]) for k in ("$schema", "model_family", "model", "prompts", "sampler", "size", "loras")
            if k in recipe}
     out["prompts"] = {"positive": "", "negative": as_dict(out.get("prompts")).get("negative") or ""}
     out["sampler"] = {k: v for k, v in as_dict(out.get("sampler")).items() if k != "seed"}
+    if "denoise" in out["sampler"]:
+        out["sampler"]["denoise"] = 1.0
     return out
 
 
@@ -79,7 +85,10 @@ def find_recipes(home: Path, words: str, limit: int = FOUND_MAX) -> dict:
             continue
         if len(rows) == limit:
             return {"recipes": rows, "more": True, "there": True}
-        rows.append({"name": name, "settings": facts(from_recipe(r)[0])})
+        try:
+            rows.append({"name": name, "settings": facts(from_recipe(r)[0])})
+        except ValueError as e:
+            rows.append({"name": name, "settings": None, "why": str(e)})
     return {"recipes": rows, "more": False, "there": root.is_dir()}
 
 
@@ -95,34 +104,91 @@ def read_recipe(home: Path, name: str) -> dict:
     return r
 
 
+def _number(v, lo=-1e9, hi=1e9, whole=False) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi and (not whole or v == int(v))
+
+
+def _name(v) -> bool:
+    return isinstance(v, str) and bool(v.strip()) and len(v) <= NAME_MAX and v.isprintable()
+
+
 def from_recipe(recipe: dict) -> tuple[dict, list[str]]:
-    """A recipe file as a look, and what was filled in or left out. Its values stay as they are; what it does not say is
-    the guide's, a side that is no multiple of 32 goes to the nearest one."""
-    out, notes = look_of(recipe), []
-    for part, keys in (("model", ("unet", "clip", "vae")), ("sampler", ("steps", "cfg", "sampler_name", "scheduler")),
-                       ("size", ("width", "height"))):
-        has = out[part] = dict(as_dict(out.get(part)))
-        numbers = ("steps", "cfg", "width", "height")
-        filled = [k for k in keys if has.get(k) in (None, "") or (k in numbers and not isinstance(has[k], (int, float)))]
+    """A recipe as a look, and a sentence for each thing filled in or left out. A value a look can hold stays as it is; what
+    is missing or no such value is the guide's, a side that is no multiple of 32 goes to the nearest one. ValueError: a
+    recipe that cannot be a look, and why: a negative prompt or a shift the desk cannot send, more LoRAs than a look holds. Whether the result can be made with is problems()'s to say."""
+    model, sampler, size = (as_dict(recipe.get(k)) for k in ("model", "sampler", "size"))
+    out = {"$schema": SCHEMA, "model_family": GUIDE["model_family"], "model": {}, "prompts": {"positive": "", "negative": ""},
+           "sampler": {}, "size": {}, "loras": []}
+    notes, strange = [], [str(k) for k in recipe if k not in out and k not in ("notes", "created", "source", "source_url")]
+    for part, has, keys, more in (("model", model, ("unet", "clip", "vae"), ("shift", "shift_node")),
+                                  ("sampler", sampler, ("steps", "cfg", "sampler_name", "scheduler"), ("seed", "denoise")),
+                                  ("size", size, ("width", "height"), ())):
+        filled = [k for k in keys if not (_number(has.get(k)) if k in ("steps", "cfg", "width", "height") else _name(has.get(k)))]
         if part == "size" and filled:
             filled = list(keys)  # one side alone is no size
-        has.update({k: GUIDE[part][k] for k in filled})
+        out[part] = {k: GUIDE[part][k] if k in filled else has[k] for k in keys}
         if filled:
-            notes.append(f"Not in the recipe, taken from the guide: {', '.join(WORDS[k] for k in filled)}.")
+            notes.append(f"Not in the recipe, or no value a look can hold, so taken from the guide: {', '.join(WORDS[k] for k in filled)}.")
+        strange += [f"{part} {k}" for k in has if k not in keys and k not in more]
     for k, v in out["size"].items():
-        if isinstance(v, int) and v % 32:
+        if v % 32:
             out["size"][k] = max(256, round(v / 32) * 32)
             notes.append(f"The {k} {v} became {out['size'][k]}, a multiple of 32.")
-    rows = []
-    for x in out.get("loras") or [] if isinstance(out.get("loras"), list) else []:
-        if not isinstance(x, dict) or not isinstance(x.get("path"), str):
+    if model.get("shift") is not None:
+        if _number(model["shift"], 0, 100):
+            out["model"]["shift"] = model["shift"]
+        else:
+            notes.append("The shift is not a number from 0 to 100, so it is left out.")
+    if model.get("shift_node") == SHIFT_NODE:
+        out["model"]["shift_node"] = SHIFT_NODE
+    elif model.get("shift_node") is not None:
+        raise ValueError(f"The recipe sets its shift in a way the desk does not know, so it cannot be a look. It knows {SHIFT_NODE}.")
+    if sampler.get("denoise") is not None:
+        out["sampler"]["denoise"] = 1.0
+        if sampler["denoise"] != 1:
+            notes.append((f"The denoise {sampler['denoise']}" if _number(sampler["denoise"]) else "The denoise")
+                         + " is left out: a picture made from words alone always takes 1.")
+    negative = as_dict(recipe.get("prompts")).get("negative")
+    if not isinstance(negative, (str, type(None))):
+        raise ValueError("The recipe's negative prompt is not text but comes from another node, so it cannot be a look.")
+    out["prompts"]["negative"] = negative or ""
+    strange += [f"prompts {k}" for k in as_dict(recipe.get("prompts")) if k not in out["prompts"]]
+    given = recipe.get("loras")
+    if given is not None and not isinstance(given, list):
+        notes.append("The LoRAs are not a list, so they are left out.")
+        given = None
+    if len(given or []) > LORAS_MAX:
+        raise ValueError(f"A look holds at most {LORAS_MAX} LoRAs, and this recipe has {len(given)}.")
+    for n, x in enumerate(given or [], 1):
+        if not isinstance(x, dict) or not _name(x.get("path")):
+            notes.append(f"The LoRA in row {n} names no file, so it is left out.")
+            continue
+        name = file_name(x["path"])
+        if any(y["path"] == x["path"] for y in out["loras"]):
+            notes.append(f"The LoRA {name} is in the recipe twice. The later one"
+                         + (f", at {x['strength']}," if _number(x.get("strength")) else "") + " is left out.")
             continue
         if x.get("curve"):
-            notes.append(f"The strength curve of the LoRA {file_name(x['path'])} is left out; its one strength is used.")
-        rows.append({k: x[k] for k in LORA_KEYS if k in x})
-    out["loras"] = rows
-    out.setdefault("$schema", SCHEMA)
-    out["model_family"] = GUIDE["model_family"]
+            notes.append(f"The strength curve of the LoRA {name} is left out; its one strength is used.")
+        new = {"path": x["path"], "strength": x.get("strength"), "on": x.get("on") is True}
+        if not isinstance(x.get("on", False), bool):
+            notes.append(f"The LoRA {name} is neither on nor off in the recipe, so it is off.")
+        if not _number(new["strength"], -100, 100):
+            new["strength"] = 1
+            notes.append(f"The strength of the LoRA {name} is not a number from -100 to 100, so it is 1.")
+        if "strength_clip" in x and (x["strength_clip"] is None or _number(x["strength_clip"], -100, 100)):
+            new["strength_clip"] = x["strength_clip"]
+        if isinstance(x.get("trigger"), str) and len(x["trigger"]) <= TRIGGER_MAX:
+            new["trigger"] = x["trigger"]
+        elif x.get("trigger") is not None:
+            notes.append(f"The trigger words of the LoRA {name} are no short text, so they are left out.")
+        new.update({k: x[k] for k in ("sha256", "autov2") if _name(x.get(k))})
+        strange += [f"LoRA {k}" for k in x if k not in LORA_KEYS and k != "curve"]
+        out["loras"].append({k: new[k] for k in LORA_KEYS if k in new})
+    strange = list(dict.fromkeys(" ".join(x.split())[:60] for x in strange))
+    if strange:
+        notes.append("Left out, because a look has no such setting: " + ", ".join(strange[:10])
+                     + (f" and {len(strange) - 10} more" if len(strange) > 10 else "") + ".")
     return out, notes
 
 
@@ -176,12 +242,12 @@ def _table(f: Path, read) -> dict:
 
 
 def _index(text: str) -> dict:
-    """{LoRA path with forward slashes: its trigger words} of LORA_INDEX.md; "(none)", "(infer)" and the like are none."""
+    """{LoRA path with forward slashes: what its trigger column says} of LORA_INDEX.md."""
     out = {}
     for line in text.splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("|") else []
-        if len(cells) > 2 and cells[0].strip("`").endswith(".safetensors") and not re.fullmatch(r"\([^)]*\)|-*", cells[2]):
-            out[cells[0].strip("`")] = cells[2].replace("`", "")
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))] if line.startswith("|") else []
+        if len(cells) > 2 and cells[0].strip("`").endswith(".safetensors"):
+            out[cells[0].strip("`")] = cells[2]
     return out
 
 
@@ -190,23 +256,53 @@ def _profiles(text: str) -> dict:
     return {x["file"].replace("\\", "/"): x for x in rows if isinstance(x, dict) and isinstance(x.get("file"), str)}
 
 
-def trigger_of(home: Path, path: str) -> str:
-    """A LoRA's trigger words: the first line of the text file beside it, else its row in the workspace's index; a "#"
-    line there is a title. "" when neither says."""
+# How the library's notes say there are no trigger words, and what marks a note that is about the LoRA instead of being its
+# words: wildcards and weights, a title with its version, talk of prompts and settings.
+_NO_WORDS = re.compile(r"\W*(?:none|no (?:official )?trigger|no token|n/?a|infer|unconditional|slider|dial|sweep)\b.*|\W*|"
+                       r"\(?-?[\d.]+ to -?[\d.]+\)?", re.I | re.S)
+_ABOUT = re.compile(r"[{}<>|\[\]…]|:\s|\s[(/]|^\(|\(.*:\s*[\d.]+\)|^[#-]|https?:|\bv ?\d+(?:\.\d+)*\b|\bkrea(?:[ -]?2)?\b|"
+                    r"(?<![-\w])(?:lora|loras|slider|prompt|prompts|workflow|template|civitai|hugging ?face|sidecar|optional|trigger|"
+                    r"replace|remove|convert|follow)\b", re.I)
+
+
+def _words_in(note: str) -> tuple[str, bool]:
+    """(the trigger words a note gives, whether the note is clear). In the index the words stand between backticks and a
+    remark beside them in brackets; a note without backticks is its words, unless it reads like a remark."""
+    note = " ".join(note.split())
+    if _NO_WORDS.fullmatch(note):
+        return "", not re.search("`[^`]+`", note)  # "(none; prompt `pov view of`)" names words after all
+    marked = re.findall(r"`([^`]*)`", note)
+    if "".join(marked).strip():
+        outside = re.sub(r"\([^()]*\)", "", re.sub(r"`[^`]*`", "", re.sub(r"\([^()`]*(?:`[^`]*`[^()`]*)+\)", "", note)))
+        marked = re.findall(r"`([^`]*)`", re.sub(r"\([^()`]*(?:`[^`]*`[^()`]*)+\)", "", note))
+        clear = not outside.strip(" ,+")
+        note = ", ".join(x.strip(" ,") for x in marked)
+    else:
+        clear = "`" not in note
+        note = re.sub(r"\s*\(optional\)$", "", note)
+    note = note.strip(" ,")
+    return (note, True) if clear and note and len(note) <= TRIGGER_MAX and not _ABOUT.search(note) else ("", False)
+
+
+def trigger_of(home: Path, path: str) -> tuple[str, str]:
+    """(a LoRA's trigger words, the note that is unclear). The workspace's index row decides; where it has none, or sends the
+    reader to the text file beside the LoRA, that file's first line does. Notes that are not clear give no words: a remark
+    put in a prompt changes the picture, a missing word is seen on the row."""
     rel, folder = path.replace("\\", "/"), Path(home) / "models/loras"
+    row = _table(folder / "LORA_INDEX.md", _index).get(rel, "")
     try:
-        lines = (folder / rel).with_suffix(".txt").read_text(encoding="utf-8-sig", errors="replace").split("\n", 1)
-        first = " ".join(lines[0].split())
+        with (folder / rel).with_suffix(".txt").open(encoding="utf-8-sig", errors="replace") as f:
+            first = f.readline(5000).strip()
     except (OSError, ValueError):
         first = ""
-    if not first or first.startswith("#") or len(first) > TRIGGER_MAX:
-        first = _table(folder / "LORA_INDEX.md", _index).get(rel, "")
-    return first.strip(" ,") if len(first) <= TRIGGER_MAX else ""
+    note = first if not row or re.search(r"sidecar|\.txt\b|…|\+\d+ more", row) else row
+    words, clear = _words_in(note)
+    return words, "" if clear else note[:TRIGGER_MAX]
 
 
 def find_loras(home: Path, words: str = "", limit: int = FOUND_MAX) -> dict:
     """The Krea LoRAs on this PC whose folder and name hold every word, each as the row a look would take: {loras: [{path,
-    name, folder, strength, on, trigger, about}], more, there}. The strength is the workspace profile's, else 1; a style
+    name, folder, strength, on, trigger, unclear, about}], more, there}. The strength is the workspace profile's, else 1; a style
     LoRA starts on, the others off."""
     root, want = Path(home) / "models" / LORAS, words.lower().split()
     known, rows = _table(Path(home) / "user/default/lora_profiles.json", _profiles), []
@@ -219,19 +315,28 @@ def find_loras(home: Path, words: str = "", limit: int = FOUND_MAX) -> dict:
         path = _named(root.parent, f)
         p = known.get(path.replace("\\", "/")) or {}
         strength = p.get("default")
+        trigger, unclear = trigger_of(home, path)
         plain = isinstance(strength, (int, float)) and not isinstance(strength, bool) and -100 <= strength <= 100
         rows.append({"path": path, "name": f.stem, "folder": rel.rpartition("/")[0], "strength": strength if plain else 1,
-                     "on": rel.split("/")[0].lower() == STYLE, "trigger": trigger_of(home, path),
+                     "on": rel.split("/")[0].lower() == STYLE, "trigger": trigger, "unclear": unclear,
                      "about": p["summary"] if isinstance(p.get("summary"), str) else ""})
     return {"loras": rows, "more": False, "there": root.is_dir()}
 
 
-def with_triggers(recipe: dict, home: Path) -> dict:
-    """The recipe with the trigger words of each LoRA that has none on record: they were in the prompt it had."""
+def with_triggers(recipe: dict, home: Path) -> list[str]:
+    """Give each LoRA of a recipe that has none on record its trigger words, which were in the prompt the recipe had. A
+    sentence for each one whose notes are not clear about them."""
+    said = []
     for x in recipe.get("loras") or []:
-        if "trigger" not in x and trigger_of(home, x["path"]):
-            x["trigger"] = trigger_of(home, x["path"])
-    return recipe
+        if "trigger" in x:
+            continue
+        words, unclear = trigger_of(home, x["path"])
+        if words:
+            x["trigger"] = words
+        elif unclear:
+            said.append(f"The notes on the LoRA {file_name(x['path'])} do not say clearly what its trigger words are, so it has "
+                        f"none: {unclear}")
+    return said
 
 
 def made_with(entry) -> dict:
@@ -296,12 +401,21 @@ def loras_on(recipe: dict) -> list[dict]:
 
 
 def facts(recipe: dict) -> dict:
-    """A recipe's settings for a page: build, size, sampler and the LoRAs that are on."""
+    """A recipe's settings for a page: build, size, sampler and the LoRAs that are on. also: what else is sent and is not
+    as the guide has it, the shift, the text encoder and the VAE, in words."""
+    m = as_dict(recipe.get("model"))
+    also = [f"shift {m['shift']}"] if m.get("shift") is not None else []
+    also += [f"{WORDS[k]} {file_name(m[k])}" for k in ("clip", "vae") if m.get(k) and m[k] != GUIDE["model"][k]]
     s, size = as_dict(recipe.get("sampler")), as_dict(recipe.get("size"))
-    return {"build": file_name(as_dict(recipe.get("model")).get("unet")), "size": f"{size.get('width')}x{size.get('height')}",
+    return {"build": file_name(m.get("unet")), "size": f"{size.get('width')}x{size.get('height')}",
             "steps": s.get("steps"), "cfg": s.get("cfg"), "sampler": s.get("sampler_name"),
-            "scheduler": s.get("scheduler"),
+            "scheduler": s.get("scheduler"), "also": also,
             "loras": [{"name": file_name(x.get("path")), "strength": x.get("strength")} for x in loras_on(recipe)]}
+
+
+def negative_of(recipe: dict) -> str:
+    text = as_dict(recipe.get("prompts")).get("negative")
+    return text if isinstance(text, str) else ""
 
 
 def made_view(entry: dict) -> dict:
@@ -314,6 +428,7 @@ def made_view(entry: dict) -> dict:
     recipe, refs = made["recipe"], made.get("references")
     look = as_dict(made.get("look"))
     return {"by_run": True, "prompt": as_dict(recipe.get("prompts")).get("positive") or None,
+            "negative": negative_of(recipe) or None,
             "look": {k: look.get(k) for k in ("id", "title", "source", "of")} if look else None,
             "seed": as_dict(recipe.get("sampler")).get("seed"), "route": made.get("route") or entry.get("route") or None,
             "references": refs if isinstance(refs, list) else None, "settings": facts(recipe),
@@ -337,21 +452,29 @@ def problems(recipe) -> list[str]:
         ("model build", m.get("unet")), ("text encoder", m.get("clip")), ("VAE", m.get("vae")),
         ("sampler", s.get("sampler_name")), ("scheduler", s.get("scheduler"))) if not isinstance(v, str) or not v.strip()]
 
-    def number(v, lo, hi, whole=False):
-        return isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi and (not whole or v == int(v))
-
-    if not number(s.get("steps"), 1, 100, True):
+    if not _number(s.get("steps"), 1, 100, True):
         out.append("The steps are a whole number from 1 to 100.")
-    if not number(s.get("cfg"), 0, 30):
+    if not _number(s.get("cfg"), 0, 30):
         out.append("The CFG is a number from 0 to 30.")
-    if not all(number(size.get(k), 256, 4096, True) and size[k] % 32 == 0 for k in ("width", "height")):
+    if not all(_number(size.get(k), 256, 4096, True) and size[k] % 32 == 0 for k in ("width", "height")):
         out.append("The size is width by height, each a multiple of 32 from 256 to 4096.")
-    if m.get("shift") is not None and not number(m["shift"], 0, 100):
+    if m.get("shift") is not None and not _number(m["shift"], 0, 100):
         out.append("The shift is a number from 0 to 100.")
+    if m.get("shift_node") not in (None, SHIFT_NODE):
+        out.append(f"The shift is set with {SHIFT_NODE}, not with {str(m['shift_node'])[:60]}.")
+    negative = as_dict(r.get("prompts")).get("negative")
+    if not isinstance(negative, (str, type(None))) or len(negative or "") > NEGATIVE_MAX:
+        out.append(f"The negative prompt is text of at most {NEGATIVE_MAX} characters.")
     rows = r.get("loras") or []
     if not isinstance(rows, list) or not all(isinstance(x, dict) and isinstance(x.get("path"), str) and x["path"].strip()
-                                             and number(x.get("strength"), -100, 100) for x in rows):
+                                             and _number(x.get("strength"), -100, 100) for x in rows):
         out.append("Each LoRA needs its file and a strength from -100 to 100.")
     elif not all(isinstance(x.get("trigger", ""), str) for x in rows):
         out.append("A LoRA's trigger words are text.")
+    elif not all(isinstance(x.get("on", False), bool) for x in rows):
+        out.append("Each LoRA is on or off.")
+    elif len(rows) > LORAS_MAX:
+        out.append(f"A look holds at most {LORAS_MAX} LoRAs, not {len(rows)}.")
+    elif len({x["path"] for x in rows}) < len(rows):
+        out.append("A LoRA is in the look twice.")
     return out

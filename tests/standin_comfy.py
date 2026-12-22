@@ -28,9 +28,18 @@ class Comfy:
     def queue(self, graph):
         req = urllib.request.Request(self.url + "/prompt", data=json.dumps({"prompt": graph}).encode())
         with urllib.request.urlopen(req, timeout=30) as r: return json.loads(r.read())["prompt_id"]
+    def _post(self, path, payload, timeout=60):
+        req = urllib.request.Request(self.url + path, data=json.dumps(payload).encode())
+        with urllib.request.urlopen(req, timeout=timeout) as r: return json.loads(r.read() or b"{}")
     def wait(self, pid, timeout=3600, poll=3.0, label=""):
+        """As the real one: a closed server is taken for a busy one, and at the time limit whatever runs is stopped."""
+        t0 = time.time()
         while True:
-            hist = self._get(f"/history/{pid}")
+            try: hist = self._get(f"/history/{pid}")
+            except OSError: hist = {}
+            if time.time() - t0 > timeout:
+                self._post("/interrupt", {})
+                raise TimeoutError(f"{label} interrupted")
             if pid in hist:
                 if hist[pid]["status"]["status_str"] == "error":
                     raise RuntimeError(f"{label} failed: {json.dumps(hist[pid]['status'])}")
@@ -97,10 +106,12 @@ def workspace(home: Path, client: bool = True) -> Path:
 
 class StillComfy:
     """mode: ok, error (the job fails), no_graph (metadata switched off), garbage (not a picture). seconds: how long one
-    takes. `graphs` holds every graph that was queued."""
+    takes. `graphs` holds every graph that was queued, `posts` what else was asked of it. forget(): it was restarted, and
+    knows no job. on_specs: called when it is asked what it offers."""
 
     def __init__(self, mode: str = "ok", seconds: float = 0.0):
         self.mode, self.seconds = mode, seconds
+        self.posts, self.stopped, self.on_specs = [], set(), lambda: None
         self.running, self.pending, self.graphs, self.done_at = [], [], [], {}
         owner = self
 
@@ -122,6 +133,11 @@ class StillComfy:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                if self.path in ("/interrupt", "/queue"):
+                    owner.posts.append((self.path, body))
+                    for pid in [body.get("prompt_id")] if self.path == "/interrupt" else body["delete"]:
+                        owner.stopped.add(pid)
+                    return self.answer(b"")
                 if self.path != "/prompt":
                     return self.answer(b"{}", code=404)
                 owner.graphs.append(body["prompt"])
@@ -138,11 +154,12 @@ class StillComfy:
 
     def get(self, path: str):
         if path == "/queue":
-            going = [[n] for n, t in self.done_at.items() if t > time.monotonic()]
+            going = [[n, f"p{n}", {}, {}, []] for n, t in self.done_at.items() if t > time.monotonic() and f"p{n}" not in self.stopped]
             return {"queue_running": self.running + going, "queue_pending": self.pending}
         if path == "/system_stats":
             return {"system": {"comfyui_version": "stand-in"}}
         if path.startswith("/object_info/"):
+            self.on_specs()
             cls = path.rsplit("/", 1)[1]
             lists = {"UNETLoader": {"unet_name": [list(BUILDS)]}, "VAELoader": {"vae_name": [[VAE]]},
                      "CLIPLoader": {"clip_name": ["COMBO", {"options": [CLIP]}], "type": [["krea2", "flux"]]},
@@ -152,6 +169,9 @@ class StillComfy:
             return {cls: {"input": {"required": lists[cls]}}} if cls in lists else {}
         if path.startswith("/history/"):
             n = int(path.rsplit("/", 1)[1][1:])
+            if f"p{n}" in self.stopped:
+                return {f"p{n}": {"status": {"status_str": "error", "completed": False, "messages": [
+                    ["execution_interrupted", {"prompt_id": f"p{n}"}]]}, "outputs": {}}}
             if self.done_at.get(n, float("inf")) > time.monotonic():
                 return {}
             if self.mode == "error":
@@ -175,6 +195,9 @@ class StillComfy:
         out = io.BytesIO()
         Image.new("RGB", (size["width"] // 8, size["height"] // 8), (seed % 200, seed // 7 % 200, 90)).save(out, "PNG", pnginfo=meta)
         return out.getvalue()
+
+    def forget(self):
+        self.done_at.clear()
 
     def close(self):
         self.srv.shutdown()

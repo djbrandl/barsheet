@@ -40,12 +40,13 @@ const KIND = {
     title: "Make this picture on this PC",
     prepare: (p, it) => api.stillPrepare(p, { id: it.item }),
     start: (p, q) => api.stillStart(p, { quote: q.quote, confirm: q.entry }),
+    stop: (p, it) => api.stillStop(p, { id: it.item }),
     mine: (run, it) => run.key === `library:${it.item}`,
     link: (p, it, model) => [itemHref(p, `library:${it.item}`, model), "Open the picture"],
   },
 };
 
-const RUN_WORDS = { local: "local render", review: "review", voice: "voice run", still: "still render" };
+const RUN_WORDS = { local: "local render", review: "review", voice: "voice run", still: "still render", paid: "paid take" };
 const ONE_PRESS = { review: "Start the review", still: "Make the picture" }; // started by a press and a dialog; the others by typing
 
 function refusal(host, e) {
@@ -154,7 +155,7 @@ function quoteView(kind, q) {
         ["Cost", "no charge: it runs on this PC's GPU"],
         timeRow(q.time),
         ["Look", lookWords(q.look || {})],
-        ["Settings", [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler, `seed ${q.seed}`].filter(Boolean).join(", ")],
+        ["Settings", [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler, ...arr(s.also), `seed ${q.seed}`].filter(Boolean).join(", ")],
         ["LoRAs", listOr(arr(s.loras).map((x) => `${x.name} ${x.strength}`), "none")],
         ["Prompt, as sent", h("div", { class: "as-madewords" }, q.prompt || "")],
         q.negative ? ["Negative prompt", h("div", { class: "as-madewords" }, q.negative)] : null,
@@ -206,7 +207,7 @@ export function runPanel(ctx, it) {
   const project = ctx.project;
   const body = h("div", { class: "rn-body" });
   const el = h("div", { class: "rn" }, body);
-  const S = { phase: "idle", quote: null, run: null, error: null, timer: 0, tick: 0, elapsedEl: null, other: null, typed: "", model: null };
+  const S = { phase: "idle", quote: null, run: null, error: null, timer: 0, tick: 0, elapsedEl: null, other: null, typed: "", model: null, stopping: false };
 
   const alive = () => el.isConnected || S.phase === "idle"; // before it is placed, it is still alive
 
@@ -242,7 +243,9 @@ export function runPanel(ctx, it) {
       S.elapsedEl = since ? h("span", { class: "mono" }, since) : null;
       add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(),
         since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
-        h("p", { class: "small muted" }, "Closing this panel does not stop the run."));
+        h("p", { class: "small muted" }, "Closing this panel does not stop the run."),
+        K.stop ? h("div", { class: "row" }, stopButton()) : null);
+      if (S.error) refusal(body, S.error);
     } else if (S.phase === "ended" && S.run) {
       const r = S.run;
       const [href, words] = K.link(project, it, S.model);
@@ -275,6 +278,25 @@ export function runPanel(ctx, it) {
       const back = body.querySelector(`[data-rn="${keepFocus}"]`);
       if (back) back.focus();
     }
+  }
+
+  function stopButton() {
+    const b = button(S.stopping ? "Stopping..." : "Stop", { small: true, title: "Takes this job out of ComfyUI; any other job there goes on", onClick: async () => {
+      if (S.stopping) return;
+      S.stopping = true;
+      S.error = null;
+      paint();
+      try {
+        await K.stop(project, it);
+      } catch (e) {
+        S.stopping = false;
+        S.error = e;
+        if (alive()) paint();
+      }
+    } });
+    b.dataset.rn = "stop";
+    if (S.stopping) b.setAttribute("aria-disabled", "true");
+    return b;
   }
 
   function confirmRow() {
@@ -346,6 +368,7 @@ export function runPanel(ctx, it) {
       S.run = res && res.run ? res.run : null;
       S.quote = null;
       S.phase = "running";
+      S.stopping = false;
       paint();
       poll();
     } catch (e) {
@@ -377,8 +400,9 @@ export function runPanel(ctx, it) {
       S.earlier = S.phase === "idle"; // read on opening: an earlier run, not one started here
       S.run = run;
       S.phase = "ended";
+      S.error = null;
     } else if (busy && S.phase !== "running") {
-      S.other = `A ${RUN_WORDS[it.kind]} is going for this project (${busy.job || busy.key || busy.scene || "another item"}); a start now would be refused.`;
+      S.other = `A ${RUN_WORDS[busy.kind] || RUN_WORDS[it.kind]} is going for ${busy.project && busy.project !== project ? `the world ${busy.project}` : "this project"} (${busy.job || busy.key || busy.scene || "another item"}); a start now would be refused.`;
     }
     if (el.isConnected) paint();
     if (S.phase === "running" || busy) S.timer = setTimeout(poll, POLL_MS);

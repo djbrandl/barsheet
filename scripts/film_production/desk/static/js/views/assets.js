@@ -134,11 +134,47 @@ function release() {
   refresh(force).catch((e) => toast(errorText(e), "error"));
 }
 
+/** A field whose text outlives a redraw of the page, under `key`, until its row is done with. */
+function kept(key, input) {
+  const L = live;
+  input.value = L.typed.get(key) || "";
+  input.addEventListener("input", () => { if (input.value) L.typed.set(key, input.value); else L.typed.delete(key); });
+  return input;
+}
+
+const DRAW_AHEAD = "1200px";
+/** Rows drawn only as they come near the screen: `build` makes the row of `item` (its data-item). A row not drawn yet
+ * stands as an empty box of the height it had, or about `height`, so an address still finds it. */
+function onDemand(item, height, build) {
+  const L = live;
+  const box = h("div", { class: "as-undrawn", dataset: { item }, style: { minHeight: `${L.heights.get(item) || height}px` } });
+  box.draw = () => {
+    if (live !== L || !box.isConnected) return;
+    const row = build();
+    if (box.classList.contains("as-marked")) row.classList.add("as-marked");
+    box.replaceWith(row);
+    L.rowSizes.observe(row);
+  };
+  L.drawer.observe(box);
+  return box;
+}
+
+/** The two watchers behind onDemand, anew for each redraw: which boxes come near the screen, and how high drawn rows are. */
+function watchRows(L) {
+  if (L.drawer) L.drawer.disconnect();
+  if (L.rowSizes) L.rowSizes.disconnect();
+  L.drawer = new IntersectionObserver((seen) => {
+    for (const x of seen) if (x.isIntersecting) { L.drawer.unobserve(x.target); x.target.draw(); }
+  }, { root: L.el, rootMargin: DRAW_AHEAD });
+  L.rowSizes = new ResizeObserver((seen) => { for (const x of seen) if (x.target.isConnected) L.heights.set(x.target.dataset.item, x.target.offsetHeight); });
+}
+
 function render() {
   const L = live;
   const pictures = isPictures(L.ctx.item, L.data.assets);
   const top = pictures === L.pictures ? L.el.scrollTop : 0; // the other page of Assets starts at its top
   L.pictures = pictures;
+  watchRows(L);
   clear(L.el).appendChild(pictures ? picturesPage(L.data) : buildPage(L.data));
   L.el.scrollTop = top;
   markItem();
@@ -611,7 +647,7 @@ async function copyPrompt(e, btn) {
 }
 
 /** Upload a wanted file into the inbox, then run the op that puts it in its place: `bodyOf(path)`. */
-async function fillWith(file, bodyOf, said, out) {
+async function fillWith(file, bodyOf, said, out, done) {
   const L = live;
   if (!L || !file) return;
   if (L.uploading) {
@@ -642,6 +678,7 @@ async function fillWith(file, bodyOf, said, out) {
     return;
   }
   toast(said, "ok");
+  if (done) done();
   L.ctx.refreshProject().catch(() => {});
   await refresh(true);
 }
@@ -654,7 +691,7 @@ function fillWanted(e, file, surface, uses, out) {
     return;
   }
   const more = { ...(surface.value.trim() ? { surface: surface.value.trim() } : {}), ...(usesText ? { uses: Number(usesText) } : {}) };
-  fillWith(file, (path) => ({ op: "ref.fill", id: e.id, file: path, ...more }), `${e.id} is filled.`, out);
+  fillWith(file, (path) => ({ op: "ref.fill", id: e.id, file: path, ...more }), `${e.id} is filled.`, out, () => { live.typed.delete(`surface:${e.id}`); live.typed.delete(`uses:${e.id}`); });
 }
 
 /** Where a wanted file is dropped or chosen; `take(file)` gets it. */
@@ -679,8 +716,8 @@ function wantedRow(e, model) {
   const L = live;
   const attach = e.route === "krea2" ? [] : attachList(e, model); // that route sends words only
   const copyBtn = button("Copy prompt", { small: true, disabled: !e.prompt, onClick: (ev) => copyPrompt(e, ev.currentTarget) });
-  const surface = h("input", { class: "input", type: "text", placeholder: e.route === "nano-banana-3" ? "Gemini app" : "" });
-  const uses = h("input", { class: "input narrow", type: "number", min: "0", step: "1" });
+  const surface = kept(`surface:${e.id}`, h("input", { class: "input", type: "text", placeholder: e.route === "nano-banana-3" ? "Gemini app" : "" }));
+  const uses = kept(`uses:${e.id}`, h("input", { class: "input narrow", type: "number", min: "0", step: "1" }));
   const out = h("div", { class: "fm-out" });
   const drop = dropBox(e.kind, (f) => fillWanted(e, f, surface, uses, out));
   return h("div", { class: "as-item", dataset: { item: `library:${e.id}` } },
@@ -746,9 +783,9 @@ function wantedSection(d) {
   const pictures = [...arr(d.assets.cast).filter((c) => !pictureThere(c.sheet)).map((c) => pictureRow("cast", c, library)),
     ...arr(d.assets.places).filter((l) => !pictureThere(l.plate)).map((l) => pictureRow("place", l, library))];
   return h("div", { class: "section", dataset: { item: "section:wanted" } },
-    sectionHead("Wanted", pictures.length + wanted.length, button("Add a wanted asset", { small: true, onClick: () => openWantedAdd(formCtx()) })),
+    sectionHead("Wanted", wantedCount(d.assets), button("Add a wanted asset", { small: true, onClick: () => openWantedAdd(formCtx()) })),
     h("p", { class: "small muted as-lede" }, "A picture or file the shots need that does not exist yet: its prompt and how it will be made. A cast member or place with no picture yet comes first. Nano Banana 3 pictures are made by hand in Google's own app; drop the result back here."),
-    pictures.length + wanted.length ? h("div", { class: "as-list" }, pictures, wanted.map((e) => wantedRow(e, d.model))) : emptyState("Nothing is wanted."));
+    pictures.length + wanted.length ? h("div", { class: "as-list" }, pictures, wanted.map((e) => onDemand(`library:${e.id}`, 260, () => wantedRow(e, d.model)))) : emptyState("Nothing is wanted."));
 }
 
 // ----------------------------------------------------------------------------- library
@@ -783,7 +820,7 @@ function librarySection(d) {
   const lib = arr(d.assets.library).filter((e) => !e.wanted && e.kind !== "audio");
   return h("div", { class: "section", dataset: { item: "section:library" } },
     sectionHead("Library", lib.length),
-    lib.length ? h("div", { class: "as-libgrid" }, lib.map(libraryRow)) : emptyState("The library is empty. Add to library on an inbox file, on Assets, gives it an id, tags and words."));
+    lib.length ? h("div", { class: "as-libgrid" }, lib.map((e) => onDemand(`library:${e.id}`, 420, () => libraryRow(e)))) : emptyState("The library is empty. Add to library on an inbox file, on Assets, gives it an id, tags and words."));
 }
 
 // ----------------------------------------------------------------------------- inbox
@@ -1003,6 +1040,7 @@ export default {
       el, project: ctx.project, film: ctx.film || null, ctx, data: null, sig: "", chosen: new Map(), cache: new Map(), resolved: new Map(), showAll: new Set(),
       uploading: false, modals: 0, deferred: false, deferForce: false, refreshing: false, again: false, againForce: false,
       report: [], reportHost: null, seq: 0, marked: null, pictures: null,
+      typed: new Map(), heights: new Map(), drawer: null,
     };
     live = L;
     showNamed(L);
@@ -1032,6 +1070,10 @@ export default {
     if (live && live.dragGuard) {
       document.removeEventListener("dragover", live.dragGuard);
       document.removeEventListener("drop", live.dragGuard);
+    }
+    if (live && live.drawer) {
+      live.drawer.disconnect();
+      live.rowSizes.disconnect();
     }
     live = null;
   },

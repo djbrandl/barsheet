@@ -3,7 +3,7 @@
 // other lists are assets.js's, which shows this page for the addresses isPictures names.
 
 import { api } from "../api.js";
-import { h, add, clear, button, discussButton, field, emptyState, errorText, modal, spinner } from "../ui.js";
+import { h, add, clear, button, moreMenu, discussButton, field, emptyState, errorText, modal, spinner } from "../ui.js";
 import { activityButton } from "../activity.js";
 import { ROUTE_WORDS, openSameLook } from "../forms.js";
 import { runOp } from "../form.js";
@@ -34,7 +34,7 @@ const none = () => h("span", { class: "faint" }, "not recorded");
 
 /** The settings of a recipe on one line, and its LoRAs on the next. */
 function settingsView(s) {
-  return [h("div", {}, [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler].filter(Boolean).join(", ")),
+  return [h("div", {}, [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler, ...arr(s.also)].filter(Boolean).join(", ")),
     arr(s.loras).length ? h("div", {}, "LoRAs: ", s.loras.map((x) => `${x.name} ${x.strength}`).join(", ")) : h("div", { class: "faint" }, "no LoRA"),
     arr(s.loras_off).length ? h("div", { class: "faint" }, "off: ", s.loras_off.join(", ")) : null,
     arr(s.triggers).length ? h("div", {}, "trigger words: ", s.triggers.join(", ")) : null];
@@ -62,6 +62,7 @@ export function madeBlock(ctx, e, { href, model }) {
   };
   const rows = [
     ["prompt", promptView(m.prompt)],
+    m.negative ? ["negative", promptView(m.negative)] : null,
     ["look", m.look ? lookWords(m.look) : none()],
     ["settings", m.settings ? settingsView(m.settings) : none()],
     ["seed", m.seed === null || m.seed === undefined ? none() : h("span", { class: "mono" }, String(m.seed))],
@@ -78,9 +79,10 @@ export function madeBlock(ctx, e, { href, model }) {
     h("div", { class: "fm-sub" }, "What made it"),
     h("dl", { class: "kv small" }, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
     h("div", { class: "row wrap" },
-      button("Another like this", { small: true, title: "Adds a wanted picture with the same words and look; nothing is made yet", onClick: () => another() }),
+      button("Another like this", { small: true, title: m.by_run ? "Adds a wanted picture with the same words and look; nothing is made yet"
+        : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. Its look was not recorded, so the look is the one chosen now. Nothing is made yet`, onClick: () => another() }),
       button("Same look, different subject", { small: true, disabled: !m.by_run, title: m.by_run ? "Adds a wanted picture with this look and your subject" : "Its look was not recorded", onClick: () => openSameLook(ctx, e) }),
-      m.by_run ? button("Save its look", { small: true, title: "Adds a look with this picture's build, LoRAs and settings", onClick: () => saveLook(ctx, { of: e.id }, { href, model, out }) }) : h("span", { class: "small faint" }, "Its look was not recorded.")),
+      m.by_run ? moreMenu(e.id, [["Save its look", () => saveLook(ctx, { of: e.id }, { href, model, out })]]) : h("span", { class: "small faint" }, "Its look was not recorded.")),
     out);
 }
 
@@ -94,8 +96,9 @@ export function makeBlock(ctx, e, { href, looks, model }) {
   if (look) {
     add(host, h("dl", { class: "kv small" },
       h("dt", {}, "look"), h("dd", {}, look.source === "like" ? [lookWords(look), " (", h("a", { href: href("assets", `library:${look.of}`) }, "open it"), ")"] : [lookWords(look), h("span", { class: "faint" }, look.source === "guide" ? ", no look is chosen" : "")]),
-      h("dt", {}, "settings"), h("dd", {}, settingsView(look.settings))));
-    if (arr(looks).length) add(host, field("Look for this picture", lookMenu(ctx, { looks, now: e.look, blank: e.like ? `as ${e.like} was made` : "the film's or the world's", label: `Look for ${e.id}`, body: { ref: e.id }, out, model })), out);
+      h("dt", {}, "settings"), h("dd", {}, settingsView(look.settings)),
+      look.negative ? [h("dt", {}, "negative"), h("dd", {}, promptView(look.negative))] : null));
+    if (arr(looks).length) add(host, field("Look for this picture", lookMenu(ctx, { looks, now: e.look, blank: e.like_look ? `as ${e.like} was made` : "the film's or the world's", label: `Look for ${e.id}`, body: { ref: e.id }, out, model })), out);
   }
   return add(host, h("div", { class: "row wrap" }, button("Make it on this PC", {
     small: true, kind: "small primary", disabled: !e.prompt, title: e.prompt ? "Shows what would run first; nothing starts yet" : "It has no prompt yet",
@@ -122,14 +125,14 @@ function lookCard(ctx, k, { href, model }) {
       h("span", { class: "spacer" }),
       button("Edit", { small: true, kind: "small ghost", title: `Edit look ${k.id}`, onClick: () => openLookForm(ctx, k.id) }),
       activityButton(ctx, `look:${k.id}`, `look ${k.id}`),
-      discussButton(ctx, `look:${k.id}`, `look ${k.id}`)),
+      discussButton(ctx, `look:${k.id}`, `look ${k.id}`),
+      moreMenu(`look ${k.id}`, [["Copy this look", () => saveLook(ctx, { of: k.id }, { href, model, out })]])),
     h("dl", { class: "kv small" },
       h("dt", {}, "settings"), h("dd", {}, settingsView(k.settings)),
       k.settings.negative ? [h("dt", {}, "negative"), h("dd", {}, promptView(k.settings.negative))] : null,
       h("dt", {}, "from"), h("dd", {}, k.source || ""),
       h("dt", {}, "chosen for"), h("dd", {}, arr(k.used_by).length ? k.used_by.join(", ") : h("span", { class: "faint" }, "nothing yet"))),
     arr(k.problems).length ? h("ul", { class: "lib-plain small amber" }, k.problems.map((x) => h("li", {}, x))) : null,
-    h("div", { class: "row wrap" }, button("Copy this look", { small: true, title: "Adds a second look with the same settings", onClick: () => saveLook(ctx, { of: k.id }, { href, model, out }) })),
     out);
 }
 
@@ -185,8 +188,8 @@ function openRecipes(ctx, model, href) {
     if (!got.there) return void add(list, h("p", { class: "small amber" }, "The ComfyUI workspace's recipe folder was not found."));
     if (!got.recipes.length) return void add(list, h("p", { class: "small faint" }, "No Krea recipe has these words in its name."));
     add(list, got.recipes.map((r) => h("div", { class: "as-recipe" },
-      h("div", {}, h("div", {}, r.name), h("div", { class: "small muted" }, settingsView(r.settings))),
-      button("Open as a look", { small: true, onClick: () => open(r) }))),
+      h("div", {}, h("div", {}, r.name), h("div", { class: `small ${r.settings ? "muted" : "amber"}` }, r.settings ? settingsView(r.settings) : r.why)),
+      r.settings && button("Open as a look", { small: true, onClick: () => open(r) }))),
       got.more ? h("p", { class: "small muted" }, `The first ${got.recipes.length} are shown. More words narrow it down.`) : null);
   };
   words.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(find, 250); });

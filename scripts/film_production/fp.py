@@ -5530,7 +5530,7 @@ def check_look(k: dict) -> None:
 def look_cell(k: dict) -> str:
     f = looks.facts(looks.as_dict(k.get("recipe")))
     return (f"{k['id']} \"{k.get('title')}\" {f['build']}, {f['size']}, {f['steps']} steps, CFG {f['cfg']}, {f['sampler']} "
-            f"{f['scheduler']}, {len(f['loras'])} LoRA on - from {k.get('source')}")
+            f"{f['scheduler']}, {''.join(x + ', ' for x in f['also'])}{len(f['loras'])} LoRA on - from {k.get('source')}")
 
 
 def cmd_look(a):
@@ -5577,7 +5577,7 @@ def cmd_look(a):
         if a.recipe:
             try:
                 recipe, notes = looks.from_recipe(looks.read_recipe(COMFY_HOME, a.recipe))
-                looks.with_triggers(recipe, COMFY_HOME)
+                notes += looks.with_triggers(recipe, COMFY_HOME)
             except ValueError as e:
                 raise refusal(str(e))
             name = a.recipe.strip().replace("\\", "/").removesuffix(".json")
@@ -5590,7 +5590,11 @@ def cmd_look(a):
             made = looks.made_with(src)
             if not made:
                 raise refusal(f"The look of library {src['id']} was not recorded, so no look can be saved from it.")
-            recipe, title, source = looks.look_of(made["recipe"]), f"as {src['id']}", f"picture {src['id']}"
+            try:
+                recipe, notes = looks.from_recipe(made["recipe"])
+            except ValueError as e:
+                raise refusal(str(e))
+            title, source = f"as {src['id']}", f"picture {src['id']}"
         title = free_text(a.title or title, "the title", 120)
         if not title:
             raise refusal("A new look needs a name.", "--title T")

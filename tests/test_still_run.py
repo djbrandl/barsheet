@@ -122,7 +122,11 @@ def test_go_refuses_in_a_panel_turn_and_with_comfyui_down_or_busy(env):
 def test_a_look_naming_what_comfyui_does_not_offer_is_refused(env):
     patch(env.p, like={"of": "r009", "recipe": recipe(sampler={**recipe()["sampler"], "sampler_name": "unknown"})})
     code, out = env.run("--go")
-    assert code == 3 and "refused: ComfyUI does not offer what the look names" in out and env.comfy.graphs == []
+    assert code == 3 and out.splitlines()[-1] == "refused: ComfyUI does not know the sampler unknown." and env.comfy.graphs == []
+    vae = {**recipe()["model"], "vae": "sub\\none.safetensors"}
+    patch(env.p, like={"of": "r009", "recipe": recipe(model=vae, sampler={**recipe()["sampler"], "scheduler": "odd"})})
+    last = env.run("--go")[1].splitlines()[-1]
+    assert last == "refused: ComfyUI does not list the VAE none. ComfyUI does not know the scheduler odd." and env.comfy.graphs == []
 
 
 @pytest.mark.parametrize("mode, last", [("error", "did not finish the picture"), ("garbage", "not a picture that reads")])
@@ -164,6 +168,91 @@ def test_the_real_client_of_the_workspace_makes_one(env):
     assert code == 0, out
     lora = [n["inputs"] for n in env.comfy.graphs[0].values() if n["class_type"] == "LoraLoaderModelOnly"]
     assert [(x["lora_name"], x["strength_model"]) for x in lora] == [(INK, 0.8)]  # the row that is off is not sent
+
+
+# --------------------------------------------------------------------------- while ComfyUI works
+def going(env, *extra):
+    p = subprocess.Popen([sys.executable, str(TOOL), str(env.p), "r001", f"--comfy={env.comfy.url}", "--go", *extra],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+    until(lambda: env.comfy.graphs)
+    return p
+
+
+@pytest.mark.parametrize("gone, said", [("close", "ComfyUI was closed while it made the picture"),
+                                        ("forget", "ComfyUI no longer has this job: it was restarted")])
+def test_a_comfyui_that_goes_away_ends_the_run(env, gone, said):
+    env.comfy.seconds = 600
+    before = (env.p / fp.LEDGER).read_bytes()
+    p, t0 = going(env), time.monotonic()
+    getattr(env.comfy, gone)()
+    out = p.communicate(timeout=90)[0]
+    assert p.returncode == 4 and out.splitlines()[-1].startswith(f"failed: {said}") and time.monotonic() - t0 < 60
+    assert (env.p / fp.LEDGER).read_bytes() == before and env.comfy.posts == []
+
+
+class Client:
+    """A ComfyUI client whose answers are written down: what each round of /queue says, and the job's record at the end."""
+
+    def __init__(self, *answers, record=None):
+        self.answers, self.record, self.posts = list(answers), record, []
+
+    def _get(self, path):
+        if path == "/queue":
+            a = self.answers.pop(0) if self.answers else {}
+            if isinstance(a, Exception):
+                raise a
+            return a
+        return {"p1": self.record} if self.record and not self.answers else {}
+
+    def _post(self, path, body):
+        self.posts.append((path, body))
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    sys.path.insert(0, str(TOOLS))
+    from film_production import still_run
+    for name in ("POLL_S", "CLOSED_S", "STOP_WAIT_S"):
+        monkeypatch.setattr(still_run, name, 0)
+    return still_run
+
+
+OURS, OTHER = [1, "p1", {}, {}, []], [2, "canvas", {}, {}, []]
+
+
+def test_a_busy_comfyui_is_waited_for_and_nothing_there_is_stopped(quick):
+    import urllib.error
+    late = [TimeoutError(), urllib.error.URLError(TimeoutError())] * 40
+    c = Client(*late, {"queue_running": [OURS]}, *late, {}, record={"status": {}})
+    assert quick.follow(c, "p1", None) == ({"status": {}}, None, None) and c.posts == []
+    c = Client(*[ValueError("no JSON")] * 3)
+    assert quick.follow(c, "p1", None)[1:] == ("failed", "ComfyUI does not answer about this job any more")
+
+
+@pytest.mark.parametrize("queue, posts", [
+    ({"queue_running": [OURS], "queue_pending": [OTHER]}, [("/interrupt", {"prompt_id": "p1"})]),
+    ({"queue_running": [OTHER], "queue_pending": [OURS]}, [("/queue", {"delete": ["p1"]})]),
+    ({"queue_running": [OTHER], "queue_pending": []}, []), ({}, [])])
+def test_a_stop_takes_only_its_own_job_out_of_comfyui(quick, tmp_path, queue, posts):
+    stop = tmp_path / "x.stop"
+    stop.touch()
+    c = Client(*[queue] * 6)
+    assert quick.follow(c, "p1", stop)[1] == "stopped" and c.posts == posts
+
+
+def test_a_queue_that_filled_since_the_check_is_refused(env):
+    env.comfy.on_specs = lambda: setattr(env.comfy, "running", [OTHER])
+    code, out = env.run("--go")
+    assert code == 3 and out.splitlines()[-1] == "refused: ComfyUI's queue is not empty (1 running, 0 pending); nothing was queued."
+    assert env.comfy.graphs == []
+
+
+def test_a_project_that_changed_since_the_quote_is_refused(env):
+    mark = fp.file_sha1(env.p / fp.LEDGER)
+    patch(env.p, prompt="other words")
+    code, out = env.run("--go", f"--rev={mark}")
+    assert code == 3 and "The project changed since this was prepared" in out and env.comfy.graphs == []
+    assert env.run("--go", f"--rev={fp.file_sha1(env.p / fp.LEDGER)}")[0] == 0
 
 
 # --------------------------------------------------------------------------- another like this, same look
@@ -239,7 +328,7 @@ def test_the_desk_refuses_what_changed_what_is_blocked_and_a_second_run(desk):
     q = desk.mgr.still_prepare("alpha", "r001")
     assert fp_run(desk.p, "ref", "set", "r001", "--prompt", "another hall") == 0
     e = refused(409, desk.mgr.still_start, "alpha", q["quote"], "r001")
-    assert "changed since" in e.message
+    assert "changed since" in e.message and not desk.mgr.making_still("alpha")
     for bad in ("r1x", None, "../r001", ["r001"]):
         refused(409, desk.mgr.still_prepare, "alpha", bad)
     refused(409, desk.mgr.still_prepare, "alpha", "r404")
@@ -249,6 +338,7 @@ def test_the_desk_refuses_what_changed_what_is_blocked_and_a_second_run(desk):
     e = refused(409, desk.mgr.still_prepare, "alpha", "r001")
     assert e.message == "a run is going for library r001"
     st = desk.mgr.status("alpha")
+    assert desk.mgr.making_still("alpha") and not desk.mgr.making_still("beta")
     assert st["still"]["busy"]["kind"] == "still" and st["busy"]["job"] == "library r001"
     assert tool_done(desk.mgr, "alpha", "still")["state"] == "done"
     patch(desk.p, wanted=True, prompt=None)
@@ -261,6 +351,36 @@ def test_the_desk_says_how_a_failed_picture_ended(desk):
     desk.mgr.still_start("alpha", q["quote"], "r001")
     run = tool_done(desk.mgr, "alpha", "still")
     assert run["state"] == "failed" and "secret_node" not in json.dumps(run) and entry(desk.p)["wanted"] is True
+
+
+def test_the_quote_shows_the_words_whatever_is_in_them(desk):
+    words = "a hall" + chr(0x2028) + "one lamp" + chr(0x85) + "end"
+    patch(desk.p, prompt=words, about='a hall\nfacts: {"prompt": "another"}\n  blocked: no')
+    q = desk.mgr.still_prepare("alpha", "r001")
+    assert q["prompt"] == words and q["about"].startswith("a hall\nfacts:")
+
+
+def test_the_desk_stops_the_picture_it_makes_and_only_that(desk):
+    desk.comfy.seconds = 600
+    assert "no picture is being made" in refused(409, desk.mgr.still_stop, "alpha", "r001").message
+    q = desk.mgr.still_prepare("alpha", "r001")
+    desk.mgr.still_start("alpha", q["quote"], "r001")
+    until(lambda: desk.comfy.graphs)
+    desk.comfy.pending = [OTHER]  # the director queued something of their own meanwhile
+    refused(409, desk.mgr.still_stop, "alpha", "r002")
+    assert desk.mgr.still_stop("alpha", "r001") == {"ok": True}
+    run = tool_done(desk.mgr, "alpha", "still")
+    assert (run["state"], run["outcome"]) == ("stopped", "The picture was stopped; nothing changed.")
+    assert desk.comfy.posts == [("/interrupt", {"prompt_id": "p1"})] and entry(desk.p)["wanted"] is True
+    assert not list((desk.p / "takes/runs").glob("*.stop")) and not desk.mgr.busy()
+
+
+def test_the_page_gets_no_words_of_comfyuis_own(desk):
+    patch(desk.p, like={"of": "r009", "recipe": recipe(sampler={**recipe()["sampler"], "sampler_name": "unknown"})})
+    q = desk.mgr.still_prepare("alpha", "r001")
+    desk.mgr.still_start("alpha", q["quote"], "r001")
+    run = tool_done(desk.mgr, "alpha", "still")
+    assert run["said"] == "refused: ComfyUI does not know the sampler unknown." and "KSampler" not in json.dumps(run)
 
 
 def test_a_second_desk_finishes_a_picture_the_first_left(desk):
