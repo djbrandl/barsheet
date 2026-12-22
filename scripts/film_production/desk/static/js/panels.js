@@ -87,7 +87,7 @@ export function packagePanel(ctx, jid, out) {
               r.about ? h("div", { class: "small muted" }, r.about) : null)))
         : h("p", { class: "small faint" }, "This job sends no library entries."),
       h("div", { class: "fm-sub" }, `Problems (${problems.length})`),
-      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, "The compile found none."),
+      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, (arr(d.models).find((m) => m.now) || {}).problems ? "The compile found none. Models, above, counts what else stands against it." : "The compile found none."),
       promptCheck(d.prompt_check, checkOpen));
   }
 
