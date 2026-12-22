@@ -21,7 +21,7 @@ Lists the people, creatures, places and pictures a film needs against what the w
 4. Per missing cast member: `fp cast <p> add <Name> --about "<what a camera sees, from the script and the background>"`. Nothing the director did not give is invented: an unknown feature is left out and named in the report.
 5. Per missing place: `fp location <p> add <place> --about "<what it must show, from the script and the background>"`, under the same rule. It needs no plate yet.
 6. The missing sheet of a cast member and the missing plate of a place are wanted by themselves: enter no picture for them, or each is listed twice. Only a second look of someone the world holds gets its own: `fp ref <p> want --kind image --about "character sheet: <Name>, <the look>" --cast <Name>`.
-7. A person, creature, object or place that belongs to a real, named game, product or world keeps its real design: want real reference pictures of it (`--about "real reference: <what>"`) and never describe an original design in its place.
+7. A person, creature, object or place that belongs to a real, named game, product or world keeps its real design: want real reference pictures of it (`--about "real reference: <what>"`) mark its entry `--real "<name>"` (its pictures from the library with `--real-refs`), and never describe an original design in its place.
 8. Report: what was entered, what is wanted, what only the director can supply (real reference pictures, the route for each wanted picture), and `fp affected <p>`. Nothing is rendered.
 
 ## Outputs
