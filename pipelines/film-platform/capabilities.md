@@ -10,11 +10,13 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | A film's place among the seven steps; readiness by shot (what each shot needs, what exists, the earliest missing thing) | built, unproven | 2026-12-21. `fp ready`. Asks nothing new of a draft. |
 | Asset state (draft, tested, locked) and verbatim locks (lens, light, voice, behaviour) | built, unproven | 2026-12-21. Locking and unlocking are the director's. A lock missing from a final's prompt is a notice, not a gate. |
 | A cast member or place in words alone, listed as wanting its picture and counted missing until it has one | built, unproven | 2026-12-22. Clicked through on the scratch desk. |
+| A design marked as from a real game or world, with its source pictures; a conversation turn that would change its description, picture or mark is refused with the reason | built, unproven | 2026-12-22. Clicked through on the scratch desk; the refusal is tested on the turn's own tool, no real turn has met it. The pictures are not sent with a job by themselves: they are attached as references as before. |
 | A wanted picture with its prompt and route, filled by a file | built, unproven | 2026-12-21. Routes: Krea 2 on this PC, Nano Banana 3 by hand. |
 | A rejected take names what was wrong and where the work goes back to | built, unproven | 2026-12-21. The fix ladder in `pipelines/film/rules.md` decides. |
 | Work out of order; draft and final grades; a final held to the gates, or waived in the director's words | built, unproven | |
 | "What no longer agrees" after a change (`fp affected`) | built, unproven | Ran read-only on Dragon Waltz: 9 facts. |
 | A job compiled into a package for Seedance or local H3 | built, unproven | |
+| A job's prompt checked against the director's prompt laws, each broken one with its line | built, unproven | 2026-12-22. Clicked through on the scratch desk and read over four earlier prompts. A word list and simple grammar: it can miss, and it can name a line that is fine. Notices only. |
 
 ## Runs (each starts only on the director's go)
 

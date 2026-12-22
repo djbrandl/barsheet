@@ -17,7 +17,7 @@ Gives each chosen cast member a written description the prompts can reuse, and t
 
 1. `fp status <p>`; `fp cast <p> list`.
 2. Ask the one question.
-3. Per member: `fp cast <p> set <Name> --about "<face, hair, build, wardrobe, one fixed mark; what a camera sees>"`. Two ages or two looks of one person are two entries, each naming the other.
+3. Per member: `fp cast <p> set <Name> --about "<face, hair, build, wardrobe, one fixed mark; what a camera sees>"`. Two ages or two looks of one person are two entries, each naming the other. A member from a real, named game or world: say so with `--real "<name>" --real-refs <library ids of its pictures>` and ask for the pictures that are missing; one already marked keeps its description (`fp` refuses another).
 4. Write each sheet's prompt by the character-sheet stage's rules and show them. A sheet render is a GPU job: it waits for the director's go.
 5. After a render the director approves: the sheet goes in with `fp cast <p> set <Name> --sheet <file>` and into the library (`fp ref <p> add <file> --tags sheet --cast <Name>`).
 6. Report the entries written, the prompts, and `fp affected <p>`.

@@ -1957,6 +1957,7 @@ def sibling(name: str):
 
 changes = sibling("changes")
 backups = sibling("backups")
+real_designs = sibling("real_designs")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -2224,7 +2225,8 @@ def _list_entries(entries: dict, empty: str) -> None:
 
 def entry_fields(e: dict) -> str:
     """A cast or place entry's fields as words; its state is shown on its own and its state log never."""
-    return ", ".join(f"{k} {v}" for k, v in e.items() if v not in (None, "") and k not in ("state", "state_log"))
+    return ", ".join(f"{k} {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in e.items()
+                     if v not in (None, "") and k not in ("state", "state_log"))
 
 
 # what being locked holds: these fields of the entry and its removal (None: every field)
@@ -2239,6 +2241,59 @@ def check_unlocked(kind: str, name: str, entry: dict | None, fields=None) -> Non
     if fields is None or LOCK_HOLDS[kind] is None or set(fields) & set(LOCK_HOLDS[kind]):
         name = {"library": f"Library {name}", "lock": f"Lock {name}"}.get(kind, name)
         raise refusal(f"{name} is locked. Unlock it first.")
+
+
+def check_source_name(kind: str, name: str, entry: dict) -> None:
+    said = real_designs.unnamed_problem(kind, name, entry)
+    if said:
+        raise refusal(said)
+
+
+def check_source_ref(data, kind: str, name: str, rid: str) -> None:
+    said = real_designs.ref_problem(data, kind, name, rid)
+    if said:
+        raise refusal(said)
+
+
+def check_source_free(data, rid: str) -> None:
+    said = real_designs.free_problem(data, rid)
+    if said:
+        raise refusal(said)
+
+
+def check_real_kept(kind: str, name: str, was: dict | None, now_: dict | None) -> None:
+    """A conversation turn does not replace a design that belongs to a real game or world; the director may."""
+    said = real_designs.turn_problem(kind, name, was, now_) if PANEL_MARK in os.environ else None
+    if said:
+        raise refusal(said, "The director can change it by hand, in its Edit on Assets.")
+
+
+def set_real(L: Ledger, a, kind: str, name: str, entry: dict) -> list[str]:
+    """--real, --real-refs: the real game or world a design belongs to and its source pictures in the library. Clearing
+    the name clears the pictures with it. Returns the fields changed."""
+    changed = []
+    if a.real is not None:
+        said = free_text(a.real, "the real game or world", real_designs.NAME_MAX)
+        entry["real"] = said
+        if not said:
+            entry.pop("real")
+            if a.real_refs is None:
+                entry.pop("real_refs", None)
+        changed.append("real")
+    if a.real_refs is not None:
+        ids = list(dict.fromkeys(name_list(a.real_refs)))
+        if len(ids) > real_designs.REFS_MAX:
+            raise refusal(f"{len(ids)} source pictures: keep it to {real_designs.REFS_MAX}.")
+        for rid in ids:
+            if rid not in real_designs.refs(entry):  # one that is named already may be left as it is
+                check_source_ref(L.data, kind, name, rid)
+        entry["real_refs"] = ids
+        if not ids:
+            entry.pop("real_refs")
+        changed.append("real_refs")
+    if changed:
+        check_source_name(kind, name, entry)
+    return changed
 
 
 def set_state(entry: dict, what: str, value: str | None, evidence: str | None, note: str | None) -> str:
@@ -2340,7 +2395,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
     if a.op in ("set", "remove", "state") and a.name not in entries:
         raise UserError(f"no {what} {a.name} (have: {', '.join(entries) or 'none'})")
     if a.op == "state":
-        if any(getattr(a, k) is not None for k in (*path_keys, *text_keys, "about")):
+        if any(getattr(a, k) is not None for k in (*path_keys, *text_keys, "about", *real_designs.FIELDS)):
             raise refusal("A state change takes only the state, the evidence and a note.")
         was = dict(entries[a.name])
         event = set_state(entries[a.name], f"{what} {a.name}", a.value, a.evidence, a.note)
@@ -2350,7 +2405,8 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         print(event)
         return 0
     if a.op == "fill":
-        if any(getattr(a, k) is not None for k in (*path_keys, *text_keys, "about", "evidence", "note")):
+        if any(getattr(a, k) is not None for k in (*path_keys, *text_keys, "about", *real_designs.FIELDS, "evidence",
+                                                   "note")):
             raise refusal("Filling takes only the picture file.", f"fp {what} {L.cli} fill {a.name} FILE")
         return _fill_picture(L, a, entries, what, path_keys[0])
     if a.value is not None or a.evidence is not None or a.note is not None:
@@ -2360,6 +2416,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
                    None if a.op == "remove" else [k for k in path_keys if getattr(a, k) is not None])
     if a.op == "remove":
         check_unnamed(L.data, what, a.name)
+        check_real_kept(what, a.name, entries[a.name], None)
         del entries[a.name]
         L.save(f"{what} {a.name} removed")
         print(f"{what} {a.name} removed")
@@ -2382,9 +2439,12 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
             entry[key] = free_text(value, "the voice name", 120)
         else:
             entry[key] = path_or_ref(L, value) if key in path_keys else value
+    changed = bool(set_real(L, a, what, a.name, entry)) or changed
     if a.op == "set" and not changed:
         raise refusal(f"Nothing to change: give {what} {a.name} at least one new value.",
-                      "fields: " + ", ".join(f"--{k.replace('_', '-')}" for k in (*path_keys, *text_keys, "about")))
+                      "fields: " + ", ".join(f"--{k.replace('_', '-')}"
+                                             for k in (*path_keys, *text_keys, "about", *real_designs.FIELDS)))
+    check_real_kept(what, a.name, entries.get(a.name), entry)
     if what == "location":
         check_plate(L, a.name, entry, entries.get(a.name), f"fp location {L.cli} {a.op} {a.name} --about T | --plate P")
     entries[a.name] = entry
@@ -4993,9 +5053,9 @@ def check_named(data, what: str, names: list[str]) -> None:
 
 def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
     """Apply --tags, --about, --cast, --location, --scene, --route, --surface, --prompt|--prompt-file, --uses to a
-    library entry (each replaces; "" clears); returns the names of the fields changed. Cast, locations and scenes must
-    exist in the ledger."""
-    changed = []
+    library entry (each replaces; "" clears), and --real, --real-refs; returns the names of the fields changed. Cast,
+    locations and scenes must exist in the ledger."""
+    was, changed = dict(entry), []
     if a.tags is not None:
         tags = []
         for t in name_list(a.tags.lower()):
@@ -5035,10 +5095,13 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
             raise refusal(f"The number of generations '{a.uses}' is not a whole number from 0 up.")
         entry["uses"] = int(a.uses) if a.uses.strip() else None
         changed.append("uses")
+    changed += set_real(L, a, "library", entry["id"], entry)
+    check_real_kept("library", entry["id"], was, entry)
     return changed
 
 
-REF_FIELD_FLAGS = ("tags", "about", "cast", "location", "scene", "route", "surface", "prompt", "prompt_file", "uses")
+REF_FIELD_FLAGS = ("tags", "about", "cast", "location", "scene", "route", "surface", "prompt", "prompt_file", "uses",
+                   *real_designs.FIELDS)
 
 
 def ref_cell(x: dict) -> str:
@@ -5053,6 +5116,9 @@ def ref_cell(x: dict) -> str:
     for key in ("route", "surface", "uses"):
         if x.get(key) is not None:
             bits.append(f"{key} {x[key]}")
+    if real_designs.source(x):
+        bits.append(f"real, from {real_designs.source(x)}" + (f" (source pictures {', '.join(real_designs.refs(x))})"
+                                                              if real_designs.refs(x) else ""))
     if x.get("about"):
         bits.append(f"- {x['about']}")
     return " ".join(bits)
@@ -5175,6 +5241,8 @@ def cmd_ref(a):
         if users:
             raise refusal(f"Library {entry['id']} is sent by job(s) {', '.join(users)}; remove it from those jobs "
                           f"first.", f"fp job {L.cli} SID ref JID remove {entry['id']}")
+        check_source_free(L.data, entry["id"])
+        check_real_kept("library", entry["id"], entry, None)
         L.data["library"] = [x for x in lib if x is not entry]
         L.save(f"library {entry['id']} removed: {entry.get('path') or 'wanted'} (the file stays)")
         print(f"library {entry['id']} removed (the file stays): {entry.get('path') or 'wanted'}")
@@ -5183,7 +5251,7 @@ def cmd_ref(a):
     if not changed:
         raise refusal(f"Nothing to change: give library {entry['id']} at least one new value.",
                       "fields: --tags, --about, --cast, --location, --scene, --route, --surface, --prompt, "
-                      "--prompt-file, --uses")
+                      "--prompt-file, --uses, --real, --real-refs")
     L.save(f"library {entry['id']} set: {', '.join(changed)}")
     print(f"library {entry['id']} set: {ref_cell(entry)}")
     return 0
@@ -5773,6 +5841,10 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         if x.get("path"):
             rule((who, "path", x["path"]), who, check_one_entry, lib, x["path"], x)
         rule((who, "state"), "", check_filled, x, state_of(x))
+    for kind, name, x in real_designs.entries(data):
+        rule(("source", kind, name), "", check_source_name, kind, name, x)
+        for rid in real_designs.refs(x):
+            rule(("source", kind, name, rid), "", check_source_ref, data, kind, name, rid)
     for k in data.get("locks") or []:
         rule(("lock", k["id"], k.get("owner")), f"lock {k['id']}", lock_owner, data, k.get("kind"), k.get("owner"))
     scenes = {sc["id"] for sc in data["scenes"]}
@@ -6072,7 +6144,11 @@ def cmd_package(a):
         print(json.dumps(package, indent=2, ensure_ascii=False))
     for p in problems:
         print(f"problem: {p}")
-    for x in lock_notices(L, job) + same_failure_notices_job(job):
+    try:
+        checked = [] if a.write else targets.prompt_notices(targets.prompt_check(L, job, package))
+    except Exception:  # the check is a notice: its own failure never takes the package down
+        checked = ["The prompt could not be checked against the prompt laws."]
+    for x in lock_notices(L, job) + same_failure_notices_job(job) + checked:
         print(f"notice: {x}")
     if a.write:
         for p in paths:
@@ -6298,6 +6374,11 @@ def parse_sentence(message: str) -> str:
     return "The command could not be read."
 
 
+def real_flags(s) -> None:
+    s.add_argument("--real", help="the real game or world it belongs to; \"\" clears it and its source pictures")
+    s.add_argument("--real-refs", help="its source pictures: library ids, comma separated; \"\" clears")
+
+
 def build_parser() -> Parser:
     ap = Parser(prog="fp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -6342,6 +6423,7 @@ def build_parser() -> Parser:
     for flag in ("--sheet", "--voice", "--height", "--colour", "--lora", "--about", "--voice-id", "--voice-name",
                  "--evidence", "--note"):
         s.add_argument(flag)
+    real_flags(s)
 
     s = sub("location", cmd_location)
     s.add_argument("op", choices=["add", "set", "fill", "remove", "list", "state"])
@@ -6349,6 +6431,7 @@ def build_parser() -> Parser:
     s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)}; fill: the plate's file")
     s.add_argument("--plate")
     s.add_argument("--about")
+    real_flags(s)
     s.add_argument("--evidence", help="state tested: what was run (a take jid/n, or words)")
     s.add_argument("--note")
 
@@ -6413,6 +6496,7 @@ def build_parser() -> Parser:
     s.add_argument("--kind", choices=list(REF_KINDS), help="want: the kind of file wanted")
     s.add_argument("--route", help="how it is or will be made: " + " | ".join(LIB_ROUTES) + "; \"\" clears")
     s.add_argument("--uses", help="how many generations it took; \"\" clears")
+    real_flags(s)
     s.add_argument("--tag", help="list: only entries with this tag")
 
     s = sub("learn", cmd_learn)

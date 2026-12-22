@@ -137,6 +137,12 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
   locked ("The place <name> cannot be tested without its plate picture."); one that is already keeps its state. A path whose file
   is gone is no picture. `fp cast|location fill` gives the missing one and never replaces one that is there. Readiness
   counts the picture as missing for each shot that names it.
+- A cast member, place or library entry may belong to a **real, named game, product or world**: `real` (the name) and
+  `real_refs` (its source pictures, library ids), set with `--real` and `--real-refs` (`""` clears; clearing the name
+  clears the pictures). On such a design a desk turn is refused new words, another height, sheet or plate, its removal,
+  a changed mark, and taking a source picture off; it may mark a design, add a source picture and fill a missing sheet
+  or plate. The director may do all of it. Refused to everyone: source pictures with no name, one that is not a picture
+  in the library, and removing a library entry that is a design's source picture. The rules: `real_designs.py`.
 - **Readiness** (`fp ready`, `fp.readiness`) is a read: per shot in story order, its needs (cast sheet, the place's
   plate, each spoken line timed inside the shot with its speaker's voice and its sound, the guide rungs of the track,
   stills, the carried-on take of an H3 context or chain job, wanted entries of the scene or of its cast and place, the

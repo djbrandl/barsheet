@@ -11,6 +11,7 @@ import { openProjectFacts } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
+import { sourcesBody } from "../sources.js";
 import { sec, flagRow, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -227,6 +228,12 @@ function assetCounts(L) {
       [["Cast", a.cast], ["Places", a.places], ["Locks", a.locks], ["Library", a.library]].map(([k, v]) => [h("dt", {}, k), h("dd", {}, countsWords(v))])));
 }
 
+/** Every real game or world the designs here belong to (#/p/<world>/sources). */
+function sourcesSec(L, films) {
+  const { count: n, el } = sourcesBody(L.extra.model, L.project, films.length ? films[0].id : null);
+  return sec("Real games and worlds", n, null, el);
+}
+
 function worldAttention(L) {
   const aff = L.extra.aff;
   const model = L.extra.model;
@@ -259,6 +266,7 @@ function draw(L) {
   const films = [...arr(d.films)].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const top = L.el.scrollTop;
   const spend = L.spendEl = spendSec(L);
+  const sources = sourcesSec(L, films);
   clear(L.el).appendChild(h("div", { class: "fl-work wd" },
     h("div", { class: "wd-head" },
       h("h1", { class: "wd-title" }, d.title || d.name),
@@ -269,12 +277,15 @@ function draw(L) {
     spend,
     backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
     assetCounts(L),
+    sources,
     worldAttention(L),
     worldFacts(L),
     sec("Backup", null, null, L.backup.el)));
   L.el.scrollTop = top;
-  if (L.at !== "spend" && arr(L.ctx.params)[0] === "spend") spend.scrollIntoView({ block: "start" }); // #/p/<world>/spend
-  L.at = arr(L.ctx.params)[0] || "";
+  const at = arr(L.ctx.params)[0] || "";
+  const asked = { spend, sources }[at]; // #/p/<world>/spend, #/p/<world>/sources
+  if (asked && L.at !== at) asked.scrollIntoView({ block: "start" });
+  L.at = at;
 }
 
 async function load(L) {

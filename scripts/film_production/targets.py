@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import fp  # noqa: E402
+from film_production import fp, prompt_lint  # noqa: E402
 
 PACKAGE = "package.json"
 PACKAGE_SCHEMA = "film_package/v1"
@@ -602,6 +602,54 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
         args.append("--final")
     info["args"] = args
     pkg["audio"] = [public(e) for e in sound]
+
+
+# --------------------------------------------------------------------------- the prompt check
+def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
+    """The job's current prompt against the grammar of its route and the director's prompt laws (prompt_lint.py holds
+    both): {"v", "rows": [{"id", "law", "state": ok | broken | other, "why", "hits": [{"line", "words", "says"}],
+    "read", "gate"}], "broken": n}. gate: a paid take is refused while it is broken; every other row is a notice. None:
+    no prompt to read. pkg: the job's compiled package (None when it does not compile): what it sends is what the
+    runner checks the prompt with."""
+    text, v = fp.prompt_text(L, job)
+    if text is None:
+        return None
+    target, seconds, rows, pkg = job_target(job), job.get("duration_s"), [], pkg or {}
+    number = lambda x: float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+    if target == "seedance":
+        jj = pkg.get("job_json") or {}
+        inputs = (jj.get("spec") or {}).get("inputs")
+        if jj.get("by") == "hand":  # the runner sends a hand-written job.json's own lists
+            try:
+                inputs = json.loads((job_dir(L, job) / "job.json").read_text(encoding="utf-8"))["inputs"]
+            except (OSError, ValueError, KeyError, TypeError):
+                inputs = None
+        checks = [("the Seedance grammar", None, ["not checked: what the job sends could not be read"])]
+        if isinstance(inputs, dict):
+            seconds = inputs.get("duration", seconds)
+            sent = [len(x) if isinstance(x, list) else 0
+                    for x in (inputs.get(f"reference_{k}s") for k in ("image", "video", "audio"))]
+            checks = prompt_lint.lint(text, *sent, number(seconds),
+                                      conceit=prompt_lint.job_conceit(job_dir(L, job)))["checks"]
+        for i, (name, ok, said) in enumerate(checks):
+            rows.append({"id": f"grammar-{i}", "law": name[:1].upper() + name[1:], "gate": True, "read": None,
+                         "state": "other" if ok is None else "ok" if ok else "broken",
+                         "why": said[0] if ok is None else None,
+                         "hits": [] if ok is None else [
+                             {"line": x.lines[0], "words": None, "says": re.sub(r" \(line \d+\)$", "", x)} for x in said]})
+    elif (pkg.get("continuity") or {}).get("mode") == "chain":  # a chain's times are each segment's own
+        frames = (pkg["continuity"].get("spec") or {}).get("frames_per_scene")
+        seconds = frames / H3_FPS if number(frames) else None
+    music = any(r.get("role") == "music" for r in job.get("refs") or [])
+    known = target if target in TARGETS else None
+    rows = [{**r, "gate": False} for r in prompt_lint.laws(text, known, number(seconds), music)] + rows
+    return {"v": v, "rows": rows, "broken": sum(r["state"] == "broken" for r in rows)}
+
+
+def prompt_notices(check: dict | None) -> list[str]:
+    """The check as sentences: one per broken law and line."""
+    return [f"prompt {check['v']}, {r['law']}: line {h['line']}, {h['says']}"
+            for r in check["rows"] if r["state"] == "broken" for h in r["hits"]] if check else []
 
 
 # --------------------------------------------------------------------------- the API

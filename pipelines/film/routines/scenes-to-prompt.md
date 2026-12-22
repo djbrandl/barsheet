@@ -20,7 +20,7 @@ Turns one scene's plan and the cast's descriptions into one multi-shot prompt an
 3. `fp job <p> <sid> add <jid> --duration <the plan's runtime> --shots <ids> --target <t>` (a draft).
 4. Attach references with their roles: `fp job <p> <sid> ref <jid> add <rNNN> --role character|location|look`.
 5. Write the prompt by that model's contract: every shot of the plan in order with its range, each character described as the cast entry has it. Register: `fp art <p> <jid> prompt add jobs/<jid>/prompt.txt` (later versions `prompt_vN.txt`).
-6. `fp package <p> <jid> --write`. Fix every problem it lists that is a field; report the rest.
+6. `fp package <p> <jid>`: each prompt law the prompt breaks is a notice with its line; fix those lines in a new version. Then `fp package <p> <jid> --write`. Fix every problem it lists that is a field; report the rest.
 7. Report: length, shot count, anything added to the plan and why, what it does not hold (speech, sound), the package's problems. Name the button; start nothing.
 
 ## Outputs
