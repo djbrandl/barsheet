@@ -78,6 +78,7 @@ GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, revie
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, runner_check?} | local/start {quote, confirm} (202)   the local H3 render
 POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc} | review/start {quote} (202)   a Gemini review
+POST /api/projects/<p>/review/stop   ends the Gemini review that is going in this world
 POST /api/projects/<p>/review/go-on  the reviews on arrival go on after a stop (GET run: review.arrivals)
 POST /api/projects/<p>/voice/prepare {scene, lines?} | voice/start {quote, confirm_chars} (202)   a voice run
 POST /api/voices/refresh            the voices list from the provider (the director's click); GET /api/voices
@@ -382,7 +383,7 @@ TURN_RUNNING = "Claude is still working in a conversation. Wait until it ends, o
 # routes that spend, upload or start a run: refused while any Claude turn runs on this desk, so a turn cannot script its
 # own request to one. run/prepare is here too: the paid runner's dry run uploads to the provider (fal's CDN, a WaveSpeed
 # quote). The other prepare routes only read and stay open.
-NO_TURN_ROUTES = ("run/prepare", "run/start", "run/resume", "local/start", "review/start", "review/go-on", "voice/start")
+NO_TURN_ROUTES = ("run/prepare", "run/start", "run/resume", "local/start", "review/start", "review/stop", "review/go-on", "voice/start")
 # the director's acts, refused the same way: a verdict, a take's judgment, a spend cap (and, in POST set, job.grade in
 # either direction and a new job added final; the ruling and learning-answer routes check it themselves)
 NO_TURN_WRITES = ("review", "takes/verdict", "takes/judge", "takes/cap", "archive")
@@ -948,7 +949,7 @@ MAX_LIST = 100
 MAX_ACTIVITY = 40        # changes in one answer of an item's history
 MAX_VERSIONS = 1000  # versions named in one removal
 AFFECTED_TTL = 30.0      # seconds a read route reuses `fp affected` at the same rev (it hashes every registered file)
-SNAP_NOISE = {"sha1", "bytes", "date", "files", "notes", "of_sha1"}
+SNAP_NOISE = {"sha1", "sheet_sha1", "plate_sha1", "bytes", "date", "files", "notes", "of_sha1"}
 TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")
 PROJECT_TEXT = ("story", "script", "song")
 TEXT_FILES = {"story": "story/story_v{n:03d}.md", "script": "story/script_v{n:03d}.md",
@@ -1648,6 +1649,7 @@ class App:
         self.routines_dir = Path(routines_dir or ROUTINES_DIR)
         self.queue = run_queue.RunQueue(self.root / TURN_MARKS)
         self.paid.on_start, self.paid.on_end = self.queue.started, self.queue.ended
+        self.paid.arrivals.turn = lambda: bool(self.runs)  # nothing is uploaded while a turn may be changing the files
         self.set_port(port)
 
     def set_port(self, port: int) -> None:
@@ -3324,7 +3326,8 @@ class App:
         a change elsewhere, left out)."""
         rows = []
         for c, depth in zip(found, depths or [0] * len(found)):
-            if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited_by")):
+            if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited_by"))\
+                    or c["path"][-1] in ("sheet_sha1", "plate_sha1"):
                 continue  # of an edit in place the logged words say it: who, and how much
             # a field is hidden by its own name, an entry by what is in it
             before, after = (hide_replies({c["path"][-1]: c.get(k)})[c["path"][-1]] for k in ("before", "after"))
@@ -3819,6 +3822,9 @@ class App:
 
     def review_start(self, name: str, body: dict) -> dict:
         return self.paid.review_start(name, body.get("quote"))
+
+    def review_stop(self, name: str, body: dict) -> dict:
+        return self.paid.review_stop(name)
 
     def review_go_on(self, name: str, body: dict) -> dict:
         """The reviews on arrival go on after a stop (arrival_runs.py)."""
@@ -5648,7 +5654,8 @@ def make_handler(app: App):
             paid = {"run/prepare": (app.run_prepare, 200), "run/start": (app.run_start, 202),
                     "run/resume": (app.run_resume, 202), "local/prepare": (app.local_prepare, 200),
                     "local/start": (app.local_start, 202), "review/prepare": (app.review_prepare, 200),
-                    "review/start": (app.review_start, 202), "review/go-on": (app.review_go_on, 200), "voice/prepare": (app.voice_prepare, 200),
+                    "review/start": (app.review_start, 202), "review/stop": (app.review_stop, 200),
+                    "review/go-on": (app.review_go_on, 200), "voice/prepare": (app.voice_prepare, 200),
                     "voice/start": (app.voice_start, 202)}
             if sub in paid:  # every run: this page's own request only, on top of the Origin rule
                 if "%" in self._raw_path:  # an encoded path (run/%73tart) would slip past the panel's deny patterns

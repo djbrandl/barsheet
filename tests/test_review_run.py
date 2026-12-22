@@ -694,3 +694,40 @@ def test_default_brief_is_review(env, capsys, monkeypatch):
     monkeypatch.setenv("STUB_CHECK", "FILE CHECK: clip.mp4: duration 8.0 s, sound yes\n")
     assert run(env, "library:r003", "--go", capsys=capsys)[0] == 0
     assert "- brief: review" in reports(env)[0].read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- what an ended run left; a review nobody pressed
+def test_what_a_killed_review_left_is_removed_at_the_next_start_and_a_going_ones_is_not(env, capsys, monkeypatch, tmp_path):
+    A, B = "a" * 32, "b" * 32
+    temp = tmp_path / "temp"
+    left, joined = touch(temp / f"film_review_{A}/cut.mp4").parent, touch(temp / f"film_review_{A}_join/part_000.mov").parent
+    touch(temp / f"film_review_{A}.lock", "")
+    going, other = touch(temp / f"film_review_{B}/cut.mp4").parent, touch(temp / "someone_elses/cut.mp4")
+    monkeypatch.setattr(review_run.tempfile, "tempdir", str(temp))
+    held = review_run.fp.FileLock(temp / f"film_review_{B}.lock")
+    assert held.acquire(0)
+    try:
+        assert run(env, "take:j_a/1", capsys=capsys)[0] == 0 and left.exists()  # a dry run writes and removes nothing
+        assert run(env, "take:j_a/1", "--go", capsys=capsys)[0] == 0
+    finally:
+        held.release()
+    assert not left.exists() and not joined.exists() and going.exists() and other.exists()
+    assert sorted(x.name for x in temp.iterdir()) == [f"film_review_{B}", f"film_review_{B}.lock", "someone_elses"]
+
+
+def test_a_prompt_file_changed_since_it_was_registered_is_not_in_an_arrivals_request(env, capsys):
+    d = json.loads((env.p / "production.json").read_text(encoding="utf-8"))
+    job = d["scenes"][0]["jobs"][0]
+    f = env.p / job["prompt"]["versions"][-1]["path"]
+    for t in job["takes"]:
+        t["sha1"] = review_run.fp.facts(env.p / t["path"])[0]
+    job["prompt"]["versions"][-1]["sha1"] = review_run.fp.facts(f)[0]
+    (env.p / "production.json").write_text(json.dumps(d), encoding="utf-8")
+    words = f.read_text(encoding="utf-8").split("\n")[0]
+    assert words in run(env, "take:j_a/1", "--arrival", "f01", capsys=capsys)[1]
+    f.write_text(words + " and something private", encoding="utf-8")
+    out = run(env, "take:j_a/1", "--arrival", "f01", capsys=capsys)[1]
+    assert "private" not in out and "its text is left out" in out and "blocked" not in out
+    assert "private" in run(env, "take:j_a/1", capsys=capsys)[1]  # a press shows the whole request before it goes
+    code, out = run(env, "take:j_a/1", "--arrival", "f01", "--file", "jobs/j_a/take_1.mp4", capsys=capsys)
+    assert code == 1 and "--file does not go with it" in out

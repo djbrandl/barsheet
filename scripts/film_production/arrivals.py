@@ -2,16 +2,57 @@
 """Review on arrival: which takes and pictures of a film go to Gemini by themselves, read from a ledger's data.
 
 A film's switch (fp film set FID --review-arrivals on) is the director's standing go to upload what they add to that film
-from then on. It holds only when the film's history says the director turned it on, and only in the world folder it was
-turned on in: an opened archive or a copied folder starts with it off. What counts as arriving is a take, or a picture of a
+from then on. It holds only when the film's history says the director turned it on, and only in the very folder it was
+turned on in: that go is a file outside the world's folder (GOES), so an opened archive, a copied folder and a ledger put
+back from a copy start with it off. What counts as arriving is a take, or a picture of a
 scene, a shot or the library, that a save of the director's added after that: nothing Claude added, nothing that was there
-before, nothing a revert put back. Pure: no files. The desk sends them (desk/arrival_runs.py).
+before, nothing a revert put back. The desk sends them (desk/arrival_runs.py).
 """
 from __future__ import annotations
 
-FIELD = "review_arrivals"  # on the film: {"on_since", "world"}
+import json
+import os
+import re
+import secrets
+from pathlib import Path
+
+FIELD = "review_arrivals"  # on the film: {"on_since", "go"}
+GOES = ".film_desk_turns/arrivals"  # in the projects folder: <go>.json per switch that is on, {"world", "folder"}
 RUNGS = ("stills", "refs")  # a scene's pictures; its guide and animatic are not pictures
 BOARDS = ("board", "paint")
+
+
+def _place(world: Path) -> dict:
+    """The folder itself, not its name: one that was deleted and made again, or copied, has another number."""
+    world = Path(world).resolve()
+    return {"world": os.path.normcase(str(world)), "folder": os.stat(world).st_ino}
+
+
+def _go_file(world: Path, go) -> Path | None:
+    return Path(world).resolve().parent / GOES / f"{go}.json" if isinstance(go, str) and re.fullmatch(r"[0-9a-f]{32}", go) else None
+
+
+def give(world: Path) -> str:
+    """A new go for a switch that is turned on in this folder."""
+    go = secrets.token_hex(16)
+    f = _go_file(world, go)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(_place(world)) + "\n", encoding="utf-8")
+    return go
+
+
+def take_back(world: Path, go) -> None:
+    if holds(world, go):  # a copied folder's ledger names the go of the folder it came from
+        _go_file(world, go).unlink(missing_ok=True)
+
+
+def holds(world: Path, go) -> bool:
+    """Whether this go was given in this very folder and not taken back."""
+    f = _go_file(world, go)
+    try:
+        return f is not None and json.loads(f.read_text(encoding="utf-8")) == _place(world)
+    except (OSError, ValueError):
+        return False
 
 
 def _saves(data):
@@ -22,10 +63,10 @@ def _saves(data):
             yield e, changes
 
 
-def since(data, film: dict, world: str) -> int | None:
+def since(data, film: dict, world: Path) -> int | None:
     """The number of the save that turned the film's switch on, or None: it is off."""
     sw = film.get(FIELD)
-    if not isinstance(sw, dict) or sw.get("world") != world:
+    if not isinstance(sw, dict) or not holds(world, sw.get("go")):
         return None
     n = None
     for e, changes in _saves(data):
@@ -54,7 +95,7 @@ def _added(path: list, after) -> tuple[str, str] | None:
     return None if key.startswith("library:") and after.get("kind") != "image" else (key, after["path"])
 
 
-def arrived(data, film: dict, world: str) -> list[dict]:
+def arrived(data, film: dict, world: Path) -> list[dict]:
     """[{id, key, path, date}]: what arrived in the film since its switch went on, oldest first; [] when it is off."""
     n0 = since(data, film, world)
     if n0 is None:

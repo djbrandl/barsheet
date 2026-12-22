@@ -55,7 +55,7 @@ def test_the_scenes_follow_one_another_and_an_empty_span_is_named(env):
     c = lay(*film_of(env.p))
     assert c["length_s"] == 13 and c["scene_s"] == {"s01": 8, "s02": 5}
     assert [(t["job"], t["n"], t["at_s"], t["end_s"]) for t in c["takes"]] == [("j_a", 1, 0, 8), ("j_b", 1, 9, 11)]
-    assert c["gaps"] == [[8, 9, "s02"], [11, 13, "s02"]] and c["left_out"] == []
+    assert c["gaps"] == [[8, 9, "s02", "no approved take"], [11, 13, "s02", "no approved take"]] and c["left_out"] == []
     assert [(x["id"], x["at_s"], x["end_s"], x["words"]) for x in c["sounds"]] == [("a01", 1, 8, "Ana: Who is there?")]
     assert [(s["id"], s["plan"], len(s["takes"]), s["covered_s"]) for s in c["shots"]] == [
         ("s01_01", [0, 4], 1, 4), ("s01_02", [4, 8], 1, 4), ("s02_01", [9, 11], 1, 2), ("s02_02", [11, 13], 0, 0)]
@@ -87,6 +87,63 @@ def test_what_is_no_part_of_the_cut_stays_out(env):
     assert c["shots"][1]["plan"] is None and [(x["id"], x["src_s"], x["at_s"]) for x in c["sounds"]] == [("a01", 0, 1), ("a05", 2, 0)]
     assert c["left_out"] == ["s01: sound a02 is muted", "s01: sound a03 has no file on this PC",
                              "s01: sound a04 plays outside its scene", "s02: no shot of it has a time yet"]
+
+
+def test_each_black_stretch_says_why(env, capsys):
+    def odd(d):
+        d["scenes"][1]["jobs"][0]["takes"][0]["path"] = "jobs/j_b/gone.mp4"
+    L, film = film_of(env.p, odd)
+    gone = "the file of take 1 of j_b, which is approved, is not on this PC"
+    short = "take 1 of j_a is shorter than its shots and has ended"
+    c = lay(L, film, lambda f: {"duration": 5.0, "sound": False})
+    assert [(a, b, why) for a, b, _, why in c["gaps"]] == [(5, 8, short), (8, 13, gone)]
+    c = lay(L, film, lambda f: None)  # a file that is there and is no video: never a join that fails and names nothing
+    assert c["takes"] == [] and "s01: take 1 of j_a cannot be read as a video" in c["left_out"]
+    assert c["gaps"][0][3] == "take 1 of j_a, which is approved, cannot be read as a video"
+    out = run(env, "film:f01", capsys=capsys)[1]
+    assert f"- 00:08.0-00:13.0: {gone}\n" in out and f"is black: {gone}\n" in out
+    assert "no approved take" not in out and "Black at the times listed above comes from the joining" in out
+
+
+def test_hand_edited_values_do_not_end_it(env):
+    def odd(d):
+        sc = d["scenes"][0]
+        a = sc["audio"][0]
+        sc["audio"] = [{**a, "gain_db": "loud", "at_s": "1"}, {**a, "id": "a02", "made_from": "l01", "in_s": -3}, a]
+        sc["lines"][0].pop("who")
+        sc["shots"][1]["range_s"] = [4, float("inf")]
+    c = lay(*film_of(env.p, odd))
+    assert c["length_s"] == 9 and c["shots"][1]["plan"] is None
+    assert [(x["gain_db"], x["at_s"], x["src_s"], x["words"]) for x in c["sounds"]] == [
+        (0, 0, 0, "someone: Who is there?"), (-3, 1, 0, ""), (-3, 1, 0, "someone: Who is there?")]
+
+
+def many(env, n=125):
+    """A film of n shots of 4 s in one scene, each with its approved take."""
+    def change(d):
+        sc = d["scenes"][0]
+        shot, job = sc["shots"][0], sc["jobs"][0]
+        d["scenes"] = [sc]
+        sc["shots"] = [{**shot, "id": f"s01_{i:03d}", "range_s": [4 * i, 4 * i + 4], "move": "slow push in", "action": "She crosses the hall to the far door " * 4}
+                       for i in range(n)]
+        sc["jobs"] = [{**job, "id": f"job_{i:03d}", "shots": [f"s01_{i:03d}"], "refs": [], "takes": [
+            {**job["takes"][0], "path": fp.posix(touch(env.p / f"jobs/job_{i:03d}/take_1.mp4").relative_to(env.p))}]} for i in range(n)]
+    return film_of(env.p, change)
+
+
+def test_a_film_of_125_shots_is_asked_for_in_one_request_and_joined_in_parts(env, capsys):
+    many(env)
+    code, out = run(env, "film:f01", "--go", "--max-mb", "100", capsys=capsys)
+    assert code == 0, out
+    asked = prompt_of(env.calls()[0])
+    assert all(f"- s01_{i:03d}: " in asked for i in range(125)) and '"She crosses' in asked and len(asked) < 30_000
+    assert len(env.ffmpeg_calls()) > 2 and [n for n, _ in env.calls()[0]["files"]] == ["cut.mp4"]
+
+
+def test_more_shots_than_a_request_can_name_say_what_to_do(env, capsys, monkeypatch):
+    many(env, 40)
+    monkeypatch.setattr(review_run, "CMDLINE_MAX", 3000)
+    assert "blocked: the film has 40 shots, more than one request can name: review its takes one at a time" in run(env, "film:f01", capsys=capsys)[1]
 
 
 def test_the_mark_follows_the_ledger_not_the_files_lengths(env):
@@ -139,7 +196,8 @@ def test_the_dry_run_names_every_part_and_the_one_file(cut, capsys):
     assert "as cut.mp4, joined: sound a01 of s01, 00:01.0-00:08.0" in out and "\n  one file: 00:13.0, at most " in out
     assert "  not sent: 00:08.0-00:09.0 (s02) is black: no approved take" in out
     assert "- s02_02: 00:11.0-00:13.0; WS; hold" not in out  # it has no move of its own
-    assert '- s02_02: 00:11.0-00:13.0; WS; "The hall is empty"; no approved take: this file is black there' in out
+    assert '- s02_02: 00:11.0-00:13.0; WS; "The hall is empty"; black in this file' in out
+    assert "why:\n- 00:08.0-00:09.0: no approved take\n- 00:11.0-00:13.0: no approved take\n" in out
     assert "The shots are: s01_01, s01_02, s02_01. For one" in out and 'her line, the line "Ana: Who is there?"' in out
     assert "reviews/<item slug>_<stamp>.cut.json" in out and "reviews/<item slug>_<stamp>.flags.json" in out
 
@@ -212,6 +270,42 @@ def test_a_film_keeps_one_reading_of_its_cut_open(tmp_path, env, capsys):
 
 
 # --------------------------------------------------------------------------- the join itself, by the real ffmpeg
+def join(c, out):
+    runs, texts = cut_reel.commands(["ffmpeg"], c, "16:9", 20_000_000, out)
+    for name, text in texts.items():
+        (out.parent / name).write_text(text, encoding="utf-8")
+    for r in runs:
+        assert len(subprocess.list2cmdline(r)) <= cut_reel.LINE_MAX
+        subprocess.run(r, check=True, cwd=out.parent)
+    return runs
+
+
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg is not on this PC")
+def test_ffmpeg_joins_125_takes_in_parts_as_it_joins_a_few(tmp_path):
+    deep = tmp_path / ("a folder with a long name " * 4).strip()
+    deep.mkdir()
+    files = []
+    for name, tone in (("red", 440), ("blue", 0)):
+        f = deep / f"{name}.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color={name}:s=320x240:r=24:d=1", *(
+            ["-f", "lavfi", "-i", f"sine={tone}:d=1"] if tone else []), "-pix_fmt", "yuv420p", str(f)], check=True)
+        files.append(f)
+    step = 5 / 24  # five frames each: a part that is a frame off shows in every take after it
+    takes = [{"job": f"j{i}", "file": files[i % 2], "src_s": 0.0, "at_s": i * step, "end_s": (i + 1) * step, "sound": i % 2 == 0} for i in range(125)]
+    c = {"fps": 24.0, "length_s": 125 * step, "gaps": [], "takes": takes, "sounds": []}
+    out = tmp_path / "cut.mp4"
+    runs = join(c, out)
+    assert len(runs) > 5 and out.stat().st_size <= cut_reel.at_most(c["length_s"], 20_000_000)
+    r = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(out), "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                       capture_output=True, check=True).stdout
+    seen = ["red" if r[i] > r[i + 2] else "blue" for i in range(0, len(r), 3)]
+    assert seen == [("red", "blue")[i // 5 % 2] for i in range(625)]
+    pcm = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(out), "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    level = lambda i: max(abs(int.from_bytes(pcm[k:k + 2], "little", signed=True)) for k in range(  # noqa: E731
+        2 * int(8000 * (i + 0.3) * step), 2 * int(8000 * (i + 0.7) * step), 2))
+    assert all((level(i) > 1000) == (i % 2 == 0) for i in range(125))
+
+
 @pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg is not on this PC")
 def test_ffmpeg_joins_it_to_the_frame_with_its_sound(tmp_path):
     def make(name, *args):
@@ -227,7 +321,7 @@ def test_ffmpeg_joins_it_to_the_frame_with_its_sound(tmp_path):
                    {"file": blue, "src_s": 0.0, "at_s": 3.0, "end_s": 4.0, "sound": False}],
          "sounds": [{"file": wav, "src_s": 0.0, "at_s": 3.5, "end_s": 4.5, "gain_db": -6}]}
     out = tmp_path / "cut.mp4"
-    subprocess.run(cut_reel.command(["ffmpeg"], c, "16:9", 20_000_000, out), check=True)
+    join(c, out)
     assert out.stat().st_size <= cut_reel.at_most(5.0, 20_000_000)
     facts = review_run.probe(["ffprobe"], out)
     assert facts["size"] == (1280, 720) and facts["sound"] and abs(facts["duration"] - 5) < 0.1

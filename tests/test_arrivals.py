@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import time
 from pathlib import Path
 
@@ -134,7 +135,7 @@ def test_a_variant_starts_with_it_off_and_what_waits_in_the_parent_still_goes(w)
 
 
 @pytest.mark.parametrize("change", [
-    lambda f, log: f["review_arrivals"].update(world="elsewhere"),  # an opened archive, a copied folder
+    lambda f, log: f["review_arrivals"].update(go="0" * 32), lambda f, log: f["review_arrivals"].update(go="../../x"),
     lambda f, log: log[-1].update(by="claude"), lambda f, log: log[-1].pop("changes"), lambda f, log: log[-1].update(n="x"),
     lambda f, log: f.update(review_arrivals=True), lambda f, log: f.update(review_arrivals={"world": 3})])
 def test_a_switch_the_director_did_not_turn_on_here_is_off(w, change):
@@ -260,7 +261,7 @@ def test_a_desk_that_closed_on_a_review_neither_loses_nor_repeats_it(w, monkeypa
     monkeypatch.setenv("STUB_SLEEP", "2")
     w.mgr.arrivals.look()
     until(lambda: w.sent() or w.mgr.status("proj")["review"]["busy"], timeout=20)
-    w.mgr._stop.set()  # this desk ends; the tool goes on
+    w.mgr.shutdown()  # this desk ends; the tool goes on
     other = runs.RunManager(w.projects, None, TOOLS, reviewer_tool=str(w.agy))
     other.arrivals.look()
     assert other.status("proj")["review"]["arrivals"]["films"]["f01"]["going"] == key
@@ -280,7 +281,153 @@ def test_a_desk_that_closed_on_a_review_neither_loses_nor_repeats_it(w, monkeypa
         other.arrivals.look()
     [left] = other.status("proj")["review"]["arrivals"]["films"]["f01"]["left"]
     assert left["key"] == late and "not sent again" in left["said"] and len(w.sent()) == 1
+    assert other.status("proj")["review"]["arrivals"]["stopped"] == "How the last one ended is not known."  # and nothing after it goes
     other.shutdown()
+
+
+def test_two_desks_never_work_one_row_and_a_stop_seen_by_one_holds_both(w, monkeypatch):
+    w.on()
+    one, two = w.take(), w.take()
+    other = runs.RunManager(w.projects, None, TOOLS, reviewer_tool=str(w.agy))
+    monkeypatch.setenv("STUB_MODE", "quota")
+    monkeypatch.setenv("STUB_SLEEP", "1.5")
+    w.mgr.arrivals.look()
+    for _ in range(40):  # the other desk looks, and settles the run's marker, all the while
+        other.arrivals.look()
+        other.status("proj")
+        if not (w.p / "takes/runs/review.json").exists():
+            break
+        assert "Another desk" in other.status("proj")["review"]["arrivals"]["held"]
+        time.sleep(0.1)
+    monkeypatch.setenv("STUB_MODE", "ok")
+    for d in (other, w.mgr, other, w.mgr, other):
+        d.arrivals.look()
+    assert len(w.sent()) == 1 and all("quota" in d.status("proj")["review"]["arrivals"]["stopped"] for d in (other, w.mgr))
+    other.arrivals.go_on("proj")  # pressed on either desk, for whichever takes the row
+    w.look(3)
+    assert w.items() == [one, two]
+    other.shutdown()
+
+
+def test_the_director_stops_the_one_that_goes_and_the_row_waits(w, monkeypatch):
+    w.on()
+    one, two = w.take(), w.take()
+    with pytest.raises(runs.RunError, match="no review is going"):
+        w.mgr.review_stop("proj")
+    monkeypatch.setenv("STUB_SLEEP", "30")
+    w.mgr.arrivals.look()
+    until(lambda: any(runs.arrival_runs.review_run.HANDED in f.read_text(encoding="utf-8") for f in (w.p / "takes/runs").glob("review_*.log")), timeout=20)
+    began = time.monotonic()
+    assert w.mgr.review_stop("proj") == {"ok": True}
+    until(lambda: not (w.p / "takes/runs/review.json").exists(), timeout=15)
+    assert time.monotonic() - began < 15
+    monkeypatch.setenv("STUB_SLEEP", "0")
+    st = w.look(2)
+    assert st["stopped"] == "You stopped the last one." and st["films"]["f01"]["waiting"] == [two] and w.items() == []
+    assert st["films"]["f01"]["left"] == [{"key": one, "said": runs.REVIEW_END["stopped"]}]
+    w.mgr.arrivals.go_on("proj")
+    w.look(3)
+    assert w.items() == [two] and len(w.sent()) == 1  # the stand-in notes a call when it answers: the stopped one never did
+
+
+def test_nothing_goes_while_a_turn_runs_or_when_it_is_turned_off_during_the_dry_run(w, monkeypatch):
+    w.on()
+    new = w.take()
+    w.mgr.arrivals.turn = lambda: True
+    st = w.look(2)
+    assert w.sent() == [] and "Claude turn" in st["held"] and st["films"]["f01"]["waiting"] == [new]
+    w.mgr.arrivals.turn = lambda: False
+    real = w.mgr._review_prepare
+
+    def meanwhile(change):
+        def prepare(*a, **k):
+            q = real(*a, **k)
+            change()
+            return q
+        return prepare
+    monkeypatch.setattr(w.mgr, "_review_prepare", meanwhile(lambda: setattr(w.mgr.arrivals, "turn", lambda: True)))
+    w.look(1)
+    w.mgr.arrivals.turn = lambda: False
+    monkeypatch.setattr(w.mgr, "_review_prepare", meanwhile(lambda: w.do("film", "set", "f01", "--review-arrivals", "off")))
+    w.look(1)
+    assert w.sent() == [] and w.items() == []
+
+
+def test_only_what_was_registered_goes(w):
+    w.on()
+    one = w.take()
+    touch(w.p / w.data()["scenes"][0]["jobs"][0]["takes"][-1]["path"], b"other" * 50)  # overwritten while it waits
+    folder = touch(w.p / "stills/s01/v002/s01_01_a.png", b"n" * 50).parent
+    w.do("art", "s01", "stills", "add", folder)
+    touch(folder / "holiday.png", b"h" * 50)
+    st = w.look(3)["films"]["f01"]
+    assert w.sent() == [] and [x["key"] for x in st["left"]] == [one, "rung:s01/stills"] and st["waiting"] == []
+    assert all("not what was added" in x["said"] for x in st["left"])
+    # a sheet that was replaced in its place stays here, and the take goes without it
+    touch(w.p / w.data()["bible"]["cast"]["Ana"]["sheet"], b"someone else" * 9)
+    new = w.take()
+    w.look(2)
+    names = [n for n, _ in json.loads(w.sent()[0])["files"]]
+    [r] = w.data()["reports"]
+    text = (w.p / r["path"]).read_text(encoding="utf-8")
+    assert w.items() == [new] and not any("ana" in n for n in names) and "the sheet of Ana: what is in its place now" in text
+
+
+def test_an_archive_and_a_copied_folder_start_with_it_off(w, tmp_path):
+    w.on()
+    kept = tmp_path / "kept"
+    shutil.copytree(w.p, kept)
+    root = tmp_path / "elsewhere/projects"
+    shutil.copytree(w.p, root / "proj")  # another projects folder, the same name
+    assert fp.film_facts(fp.Ledger(str(root / "proj")).load(), "f01")["review_arrivals"] is None
+    assert w.look()["films"] == {"f01": NOTHING}
+    shutil.rmtree(w.p)
+    shutil.copytree(kept, w.p)  # the folder is deleted and its copy, still on, put in its place under the same name
+    w.take()
+    assert w.look(2) is None and w.sent() == [] and fp.film_facts(fp.Ledger(str(w.p)).load(), "f01")["review_arrivals"] is None
+
+
+def test_a_ledger_put_back_from_before_it_went_off_does_not_turn_it_on(w):
+    w.on()
+    was = (w.p / "production.json").read_bytes()
+    w.do("film", "set", "f01", "--review-arrivals", "off")
+    (w.p / "production.json").write_bytes(was)
+    w.take()
+    assert w.look(2) is None and w.sent() == []
+
+
+def test_turning_a_copy_on_or_off_leaves_the_one_it_was_copied_from(w):
+    w.on()
+    twin = w.p.parent / "twin"
+    shutil.copytree(w.p, twin)
+    for x in ("off", "on", "off"):
+        assert not fp.main(["film", str(twin), "set", "f01", "--review-arrivals", x])
+        assert fp.film_facts(fp.Ledger(str(w.p)).load(), "f01")["review_arrivals"]
+
+
+def test_a_waiting_picture_whose_scenes_are_edited_stays_in_the_row(w):
+    w.do("scene", "add", "s09", "--name", "Nine")
+    w.on()
+    w.do("ref", "add", touch(w.p / "refs/lamp.png", b"l" * 50), "--about", "a lamp", "--scene", "s01")
+    rid = w.data()["library"][-1]["id"]
+    w.do("ref", "set", rid, "--scene", "s09")
+    w.look(2)
+    assert w.items() == [f"library:{rid}"]
+
+
+def test_a_record_that_cannot_be_read_is_said_and_go_on_starts_a_new_one(w):
+    w.on()
+    old = w.take()
+    f = touch(w.p / "takes/runs/arrivals.json", '{"tried"')
+    st = w.look(2)
+    assert "cannot be read" in st["stopped"] and st["films"]["f01"]["waiting"] == [old] and w.sent() == []
+    w.mgr.arrivals.go_on("proj")
+    st = w.look(2)
+    assert st["stopped"] is None and "not known" in st["films"]["f01"]["left"][0]["said"] and w.sent() == []
+    assert (f.parent / "arrivals_unread_1.json").read_text() == '{"tried"'
+    new = w.take()
+    w.look(2)
+    assert w.items() == [new]
 
 
 @pytest.mark.parametrize("text", ["", "[]", '{"tried": []}', '{"tried": {"a": 1}, "going": null, "stopped": null, "failures": 0}',
@@ -294,6 +441,7 @@ def test_a_record_that_cannot_be_read_sends_nothing(w, text):
 
 
 def test_a_picture_the_review_does_not_read_is_named_not_mistaken_for_another(w):
+    w.do("art", "s01_01", "board", "add", touch(w.p / "boards/real.png", b"r" * 50))
     w.on()
     w.do("art", "s01_01", "paint", "add", touch(w.p / "boards/paint.png", b"p" * 50))  # its board stands before it
     st = w.look(2)
@@ -314,6 +462,25 @@ def test_the_desk_turns_it_on_and_goes_on_but_not_during_a_turn(desk, monkeypatc
     assert desk.post("/api/projects/alpha/set", {**on, "review_arrivals": False}, headers=same)[0] == 409
     assert desk.post("/api/projects/alpha/review/go-on", {}, headers=same)[0] == 409
     assert film()["review_arrivals"]
+
+
+def test_a_desk_that_starts_watches_for_what_arrives_and_waits_for_a_turn(tmp_path, monkeypatch, capsys):
+    import test_film_desk as t
+    apps, began = [], []
+
+    def serve(app):
+        apps.append(app)
+
+        def forever():
+            raise KeyboardInterrupt
+        return type("Httpd", (), {"serve_forever": staticmethod(forever), "server_close": staticmethod(lambda: None)})
+    monkeypatch.setattr(t.server, "make_server", serve)
+    monkeypatch.setattr(runs.arrival_runs.Arrivals, "watch", lambda self: began.append(self))
+    assert t.server.main(["--projects", str(tmp_path), "--no-open", "--port", "8899"]) == 0
+    [app] = apps
+    assert began == [app.paid.arrivals] and app.paid.arrivals.turn() is False
+    app.runs["alpha"] = object()
+    assert app.paid.arrivals.turn() is True
 
 
 def server_error(desk):  # noqa: F811

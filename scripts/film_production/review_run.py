@@ -54,6 +54,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -77,6 +78,7 @@ UNSHRUNK, CHANGED, UNREADABLE = ("a smaller copy of it could not be made", "it c
 UNREAD = "not confirmed as opened: "  # in a report's read check, before the pictures to compare with that were not
 CHECK = re.compile(r"^\W*FILE CHECK:\s*(?P<name>[^:\s]+)\s*:\s*(?P<rest>.*)$", re.I | re.M)
 REVIEWS = "reviews"
+NOT_AS_KEPT = "what is in its place now is not what was added to the world, so it does not go without a press"
 HANDED = "handed to Gemini's tool: "  # the output's line from which on the files may have left this PC
 IMAGE_EXT = fp.REF_KINDS["image"]
 VIDEO_EXT = fp.REF_KINDS["video"]
@@ -461,9 +463,10 @@ def plan_cut(L, item: Item, cap: int, ffprobe, ffmpeg) -> tuple[list[dict], list
         return [], [f"the cut runs {clock(cut['length_s'])}, and one review takes at most {clock(cut_reel.longest_s(cap))}"], []
     parts = [{"src": x["file"], "bytes": x["file"].stat().st_size, "sha1": fp.facts(x["file"])[0],
               "says": f"{part_name(x)}, {clock(x['at_s'])}-{clock(x['end_s'])}"} for x in (*cut["takes"], *cut["sounds"])]
-    left = [f"{clock(a)}-{clock(b)} ({sid}) is black: no approved take" for a, b, sid in cut["gaps"]] + cut["left_out"]
-    def join(out: Path) -> list[str]:
-        return cut_reel.command(tool_cmd(ffmpeg or "ffmpeg"), cut, (L.data.get("format") or {}).get("aspect"), cap, out)
+    left = [f"{clock(a)}-{clock(b)} ({sid}) is black: {why}" for a, b, sid, why in cut["gaps"]] + cut["left_out"]
+
+    def join(out: Path) -> tuple[list[list[str]], dict[str, str]]:
+        return cut_reel.commands(tool_cmd(ffmpeg or "ffmpeg"), cut, (L.data.get("format") or {}).get("aspect"), cap, out)
 
     made = [join(Path("cut.mp4")), *(p["sha1"] for p in parts)]
     return [{"src": L.dir / "cut.mp4", "name": "cut.mp4", "bytes": cut_reel.at_most(cut["length_s"], cap), "kind": "video",
@@ -481,25 +484,30 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     if item.kind != "take":
         return [], []
 
-    def pictures(stored) -> list[Path]:
+    def pictures(stored, sha1) -> list[Path]:
         p = fp.abs_path(L, stored) if stored else None
         if p is None or not p.exists() or (p.is_file() and media_kind(p) != "image"):
+            return []
+        if item.ctx.get("arrival") and (not sha1 or fp.facts(p)[0] != sha1):
+            changed.add(stored)
             return []
         return [x.resolve() for x in pictures_of(p)]
 
     job, lib = item.ctx["job"], {e["id"]: e for e in fp.library_of(L.data)}
     sent = [lib[r["ref"]] for r in job.get("refs") or [] if r.get("ref") in lib]
-    found, none = {}, []
+    found, none, changed = {}, [], set()
     names, places = fp.job_cast_places(L.data, job)
     for book, field, who in (("cast", "sheet", names), ("locations", "plate", places)):
         for n in who:
-            stored = ((L.data["bible"].get(book) or {}).get(n) or {}).get(field)
-            pics, what = pictures(stored), f"the {field} of {n}"
+            entry = (L.data["bible"].get(book) or {}).get(n) or {}
+            stored = entry.get(field)
+            pics, what = pictures(stored, entry.get(f"{field}_sha1")), f"the {field} of {n}"
             if not pics:
-                pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e.get("path"))]
+                pics = [p for e in sent if n in (e.get(book) or []) for p in pictures(e.get("path"), e.get("sha1"))]
                 what = f"a picture of {n} the job sends"
             if not pics:
-                none.append(f"the {field} of {n} is not a picture on this PC" if stored else f"{n} has no {field} yet")
+                none.append(f"the {field} of {n}: {NOT_AS_KEPT}" if stored in changed else
+                            f"the {field} of {n} is not a picture on this PC" if stored else f"{n} has no {field} yet")
             for p in pics:
                 found.setdefault(p, {})[(book, n, what)] = None
     first, seen = [], set()  # one picture for each person and place before a second of anyone
@@ -509,6 +517,14 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
             first.append(p)
     order = [*first, *(p for p in found if p not in first)]
     return [(p, list(found[p])) for p in order], none
+
+
+def not_registered(L, item: Item) -> str | None:
+    """For a review no press started: why the item's own file may not go. Only what is still what the director added goes."""
+    held = item.ctx.get("take") or item.ctx.get("version") or item.ctx.get("entry") or {}
+    if held.get("sha1") and fp.facts(item.root)[0] == held["sha1"]:
+        return None
+    return f"{item.label}: {NOT_AS_KEPT}"
 
 
 def shown(refs: list[tuple]) -> str:
@@ -561,6 +577,9 @@ def proxy_cmd(ffmpeg: list[str], src: Path, out: Path, kind: str) -> list[str]:
 
 
 # --------------------------------------------------------------------------- the brief
+CUT_WORDS = (160, 80, 40, 0)  # characters of a shot's action and of a line, in the request on a whole cut: as many as fit
+
+
 def num(x) -> str:
     return str(fp.num(x))
 
@@ -599,17 +618,18 @@ def described(L, names, book: str) -> list[str]:
     return out
 
 
-def scene_head(sc: dict) -> list[str]:
+def scene_head(sc: dict, most: int | None = None) -> list[str]:
     name = f" ({sc['name']})" if sc.get("name") else ""
-    return [f"Scene {sc['id']}{name}. Purpose: {q(sc.get('purpose') or 'not written')}."]
+    return [f"Scene {sc['id']}{name}. Purpose: {q(str(sc.get('purpose') or 'not written')[:most])}."]
 
 
 def files_line(sends: list[dict]) -> str:
     return "Attached: " + ", ".join(s["name"] for s in sends if not s.get("shows")) + "."
 
 
-def prompt_text(L, job: dict, take: dict | None) -> tuple[str, str]:
-    """(label, text) of the prompt the take was made with when the take remembers it, else the current one."""
+def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple[str, str]:
+    """(label, text) of the prompt the take was made with when the take remembers it, else the current one. as_kept: no text
+    when the file is no longer the one that was registered."""
     sl = job.get("prompt") or {}
     versions = sl.get("versions") or []
     want = ((take or {}).get("made_with") or {}).get("prompt", {}).get("v") if isinstance(
@@ -623,6 +643,8 @@ def prompt_text(L, job: dict, take: dict | None) -> tuple[str, str]:
         text = f.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return f"prompt {v['v']} (missing on disk: {v['path']})", ""
+    if as_kept and fp.facts(f)[0] != v.get("sha1"):
+        return f"prompt {v['v']} (its file was changed since it was registered, so its text is left out)", ""
     if len(text) > PROMPT_MAX:
         text = text[:PROMPT_MAX] + f"\n[cut at {PROMPT_MAX} characters]"
     return f"prompt {v['v']} ({v.get('verdict')})", text
@@ -644,7 +666,7 @@ def brief_take(L, item: Item, sends) -> list[str]:
     missing = [s for s in job.get("shots") or [] if s not in shots]
     if missing:
         lines.append(f"- not in the scene any more: {', '.join(missing)}")
-    label, text = prompt_text(L, job, take)
+    label, text = prompt_text(L, job, take, bool(item.ctx.get("arrival")))
     lines += ["", f"The prompt the take was made from ({label}):", "<<<", text.strip() or "(none)", ">>>", ""]
     refs = targets.ref_entries(L, job, [])
     lines.append("References sent with the job:")
@@ -807,7 +829,7 @@ def brief_arc(L, item: Item, sends) -> list[str]:
 
 
 def brief_cut(L, item: Item, sends) -> list[str]:
-    cut, film = item.ctx["cut"], item.ctx["film"]
+    cut, film, most = item.ctx["cut"], item.ctx["film"], item.ctx.get("words", CUT_WORDS[0])
     shots = {sh["id"]: sh for sh in item.ctx["sc"]["shots"]}
     lines = [f"Item: the whole cut of a film, {q(film.get('title') or film['id'])}: its approved takes joined in order, with "
              f"the sound laid under them, {clock(cut['length_s'])} long.", files_line(sends)]
@@ -815,15 +837,16 @@ def brief_cut(L, item: Item, sends) -> list[str]:
     for s in cut["shots"]:
         if s["scene"] != scene:
             scene = s["scene"]
-            lines += ["", *scene_head(fp.find_scene(L.data, scene)), "Its shots as planned, on this file's clock:"]
+            lines += ["", *scene_head(fp.find_scene(L.data, scene), max(most, 40)), "Its shots as planned, on this file's clock:"]
         sh = shots[s["id"]]
         at = f"{clock(s['plan'][0])}-{clock(s['plan'][1])}" if s["plan"] else "no time in the plan"
-        said = [str(sh[k]) for k in ("size", "move") if sh.get(k)] + ([q(str(sh["action"])[:160])] if sh.get("action") else [])
-        lines.append(f"- {s['id']}: {'; '.join([at, *said])}" + ("" if s["takes"] or not s["plan"] else
-                                                                "; no approved take: this file is black there"))
+        said = [str(sh[k])[:most] for k in ("size", "move") if sh.get(k) and most] + ([q(str(sh["action"])[:most])] if sh.get("action") and most else [])
+        lines.append(f"- {s['id']}: {'; '.join([at, *said])}" + ("" if s["takes"] or not s["plan"] else "; black in this file"))
+    if cut["gaps"]:
+        lines += ["", "Where this file is black, and why:", *(f"- {clock(a)}-{clock(b)}: {why}" for a, b, _, why in cut["gaps"])]
     if cut["sounds"]:
         lines += ["", "The sounds laid under the takes:"]
-        lines += [f"- {clock(x['at_s'])}-{clock(x['end_s'])}: {x['label']}" + (f", the line {q(x['words'])}" if x["words"] else "")
+        lines += [f"- {clock(x['at_s'])}-{clock(x['end_s'])}: {str(x['label'])[:80]}" + (f", the line {q(x['words'][:most])}" if x["words"] and most else "")
                   for x in cut["sounds"]]
     return lines + ["", "Write a timed report of facts in these sections:",
                     "1. The cut, shot by shot: what is on screen in each, with timestamps.",
@@ -833,7 +856,7 @@ def brief_cut(L, item: Item, sends) -> list[str]:
                     "4. Sound: speech (the words as heard), music and sound events, where they start and stop against the cuts, "
                     "and where there is none, with timestamps.",
                     "5. Visible defects, each with timestamps: frozen or repeated frames, warping, flicker, garbled text. Black "
-                    "where the list above says there is no approved take is not a defect."]
+                    "at the times listed above comes from the joining and is not a defect."]
 
 
 def shots_on(item: Item) -> list[str]:
@@ -997,12 +1020,15 @@ def run(argv=None) -> int:
         raise Refused(PANEL_REFUSAL)  # before anything is read or copied: no desk Claude turn ever uploads
     if a.arrival and not SAFE_NAME.fullmatch(a.arrival):
         raise fp.UserError("--arrival is a film's id")
+    if a.arrival and a.file:
+        raise fp.UserError("--arrival sends the whole item: --file does not go with it")
     if a.max_mb <= 0 or (a.timeout is not None and a.timeout <= 0):
         raise fp.UserError("--max-mb and --timeout must be > 0")
     cap = int(a.max_mb * 1e6)
 
     L = fp.Ledger(a.project).load()
     item = resolve(L, a.item)
+    item.ctx["arrival"] = a.arrival
     if a.file:
         pick_file(L, item, a.file)
     if a.brief == "arc" and (item.kind != "library" or len(item.files) != 1
@@ -1031,6 +1057,9 @@ def run(argv=None) -> int:
                 raise
             sends.remove(s)
             not_sent.append(left_out(s["src"], s["refs"], UNREADABLE))
+    other = not_registered(L, item) if a.arrival else None  # after the files' own marks, which the copies are held to
+    if other:
+        blockers.insert(0, other)
     if tool is None:
         blockers.append("the agy command-line tool is not installed on this PC (or give --reviewer-tool)")
     elif tool.lower().endswith((".cmd", ".bat")):  # cmd.exe reads the settings' quotes again: credits might stay on
@@ -1040,12 +1069,17 @@ def run(argv=None) -> int:
         blockers.append(paid)
     if any(s["proxy"] for s in sends) and not ffmpeg:
         blockers.append("a proxy is needed and ffmpeg is not on this PC's PATH (or give --ffmpeg)")
-    brief = compile_brief(L, item, sends, a.brief)
+    for item.ctx["words"] in CUT_WORDS:
+        brief = compile_brief(L, item, sends, a.brief)
+        cmd = reviewer_command(tool_cmd(tool or "agy"), brief, a.model, a.timeout)
+        long = len(subprocess.list2cmdline(cmd)) > CMDLINE_MAX
+        if not long or item.kind != "cut":
+            break
     mark = send_mark(brief, sends)
-    cmd = reviewer_command(tool_cmd(tool or "agy"), brief, a.model, a.timeout)
-    if len(subprocess.list2cmdline(cmd)) > CMDLINE_MAX:
-        blockers.append(f"the brief makes the command line longer than {CMDLINE_MAX} characters: shorten the prompt "
-                        f"or name one file with --file")
+    if long:
+        blockers.append(f"the film has {len(shots_on(item))} shots, more than one request can name: review its takes one at a time"
+                        if item.kind == "cut" else f"the brief makes the command line longer than {CMDLINE_MAX} characters: "
+                                                   f"shorten the prompt or name one file with --file")
     fp_cmd = [*tool_cmd(a.fp), "report", a.project, "add", "--item", item.key, "--by", "gemini", "--file",
               f"{REVIEWS}/<item slug>_<stamp>.md", "--of",
               f"{REVIEWS}/<item slug>_<stamp>{cut_reel.LIST_SUFFIX}" if item.kind == "cut" else fp.store_path(L, of)] + (["--model", a.model] if a.model
@@ -1088,16 +1122,59 @@ def run(argv=None) -> int:
     return go(L, a, item, sends, of, brief, cmd, cap, ffmpeg, ffprobe, not_sent)
 
 
+FOLDER, JOIN = "film_review_", "_join"  # a run's folders in this PC's temp folder; beside them <name>.lock, held while it goes
+
+
+def clear_folders() -> None:
+    """Remove what a review that was ended from outside left in the temp folder: a folder whose lock nobody holds."""
+    at = Path(tempfile.gettempdir())
+    for d in list(at.glob(FOLDER + "*")):
+        own = re.fullmatch(rf"({FOLDER}[0-9a-f]{{32}})(?:{JOIN}|\.lock)?", d.name)
+        if not own:
+            continue
+        lock = fp.FileLock(at / (own[1] + ".lock"))
+        try:
+            if lock.acquire(0):
+                lock_free = not d.is_dir() or remove_folder(d)
+                lock.release()
+                if lock_free:
+                    lock.path.unlink(missing_ok=True)
+        except OSError:  # another run took it up meanwhile, or it is not ours to remove
+            lock.release()
+
+
+def run_folder() -> tuple[Path, fp.FileLock]:
+    clear_folders()
+    tmp = Path(tempfile.gettempdir()) / f"{FOLDER}{uuid.uuid4().hex}"
+    lock = fp.FileLock(tmp.with_name(tmp.name + ".lock"))
+    if not lock.acquire(0):
+        raise OSError("the run's own folder is taken")
+    tmp.mkdir(mode=0o700)
+    return tmp, lock
+
+
 def put(s: dict, tmp: Path, ffmpeg, log: RunLog) -> str | None:
     """Put one file into the run's folder, as it is or as a smaller copy: None, or UNSHRUNK, CHANGED or UNREADABLE with
     nothing of it left there."""
     out, why = tmp / s["name"], None
     try:
         if s["proxy"]:
-            pc = s["join"](out) if s.get("parts") else proxy_cmd(tool_cmd(ffmpeg), s["src"], out, s["kind"])
-            log.add(f"proxy: {subprocess.list2cmdline(pc)}")
-            code, so, se = run_tool(pc, tmp, None, PROXY_TIMEOUT_S)
-            log.add(f"ffmpeg exit {code}\n{so}{se}")
+            runs, texts, work = [proxy_cmd(tool_cmd(ffmpeg), s["src"], out, s["kind"])], {}, tmp
+            if s.get("parts"):  # what the joining makes on its way stays out of the folder that is handed over
+                (runs, texts), work = s["join"](out), tmp.with_name(tmp.name + JOIN)
+                work.mkdir()
+            try:
+                for name, text in texts.items():
+                    (work / name).write_text(text, encoding="utf-8")
+                for pc in runs:
+                    log.add(f"proxy: {subprocess.list2cmdline(pc)}")
+                    code, so, se = run_tool(pc, work, None, PROXY_TIMEOUT_S)
+                    log.add(f"ffmpeg exit {code}\n{so}{se}")
+                    if code != 0:
+                        break
+            finally:
+                if work != tmp:
+                    remove_folder(work)
             why = UNSHRUNK if code != 0 or not out.is_file() else None
         else:
             shutil.copyfile(s["src"], out)
@@ -1118,7 +1195,7 @@ def put(s: dict, tmp: Path, ffmpeg, log: RunLog) -> str | None:
 
 def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, ffmpeg, ffprobe, not_sent) -> int:
     log = RunLog(L.dir / REVIEWS, item.key)
-    tmp = Path(tempfile.mkdtemp(prefix="film_review_"))
+    tmp, lock = run_folder()
     log.add(f"{fp.now()} review {item.key}; temp folder {fp.posix(tmp)}")
     lost = []  # the pictures to compare with that could not go: the review runs without them
 
@@ -1260,6 +1337,9 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         return EXIT_OK
     finally:
         removed = remove_folder(tmp)
+        lock.release()
+        if removed:
+            lock.path.unlink(missing_ok=True)
         log.add(f"{fp.now()} temp folder {'removed' if removed else 'NOT removed: ' + fp.posix(tmp)}")
         if not removed:
             print(f"note: the temp folder {fp.posix(tmp)} could not be removed")

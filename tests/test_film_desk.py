@@ -4427,7 +4427,19 @@ def test_the_whole_cuts_times_hold_the_same_takes_as_the_edit_list(desk, beta, m
     assert (out["report"]["id"], out["report"]["changed"], out["report"]["verified"]) == ("R001", True, True)
     row = next(s for s in out["shots"] if s["id"] == shot["id"])
     assert row["seen"] == seen and (row["starts_s"], row["runs_s"]) == (0.5, -0.5)
-    touch(f, "[" * 100000)
+    # a list of the cut as it is now says so; the same times with a digit changed by hand are not read, though they still parse
+    L = fp.Ledger(str(beta)).load()
+    now = {"mark": server.cut_reel.mark(server.cut_reel.layout(L, L.data["films"][0])),
+           "shots": [{"id": shot["id"], "plan": shot["plan"], "seen": seen}]}
+    touch(beta / "reviews/r2.md", "- read check: matches ffprobe for every file\n")
+    f = touch(beta / "reviews/r2.cut.json", json.dumps(now))
+    assert fp.main(["report", str(beta), "add", "--item", "film:f01", "--by", "gemini", "--file", "reviews/r2.md", "--of", "reviews/r2.cut.json"]) == 0
+    out = desk.get("/api/projects/beta/cut-times?film=f01")[1]
+    assert (out["report"]["id"], out["report"]["changed"]) == ("R002", False)
+    touch(f, json.dumps({**now, "shots": [{**now["shots"][0], "seen": [seen[0] + 1, seen[1]]}]}))
+    out = desk.get("/api/projects/beta/cut-times?film=f01")[1]
+    assert out["report"]["id"] == "R001"  # the newest one that is as it was filed
+    touch(beta / "reviews/r1.cut.json", "[" * 100000)
     assert desk.get("/api/projects/beta/cut-times?film=f01")[1]["report"] is None
     assert desk.get("/api/projects/beta/cut-times?film=f09")[0] == 404
 

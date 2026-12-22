@@ -213,7 +213,9 @@ export function runPanel(ctx, it) {
       S.elapsedEl = since ? h("span", { class: "mono" }, since) : null;
       add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(),
         since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
-        h("p", { class: "small muted" }, "Closing this panel does not stop the run."));
+        h("p", { class: "small muted" }, "Closing this panel does not stop the run."),
+        it.kind === "review" ? h("div", { class: "row" }, button("Stop", { small: true, title: "End this review; what Gemini's tool has by then may have been uploaded", onClick: stopReview })) : null);
+      if (S.error) refusal(body, S.error);
     } else if (S.phase === "ended" && S.run) {
       const r = S.run;
       const [href, words] = K.link(project, it, S.model);
@@ -320,6 +322,12 @@ export function runPanel(ctx, it) {
       S.phase = "ready";
       paint();
     }
+  }
+
+  async function stopReview() {
+    S.error = null;
+    try { await api.reviewStop(project); } catch (e) { S.error = e; }
+    await poll();
   }
 
   /** The run's state from GET run, every two seconds while it goes; the item's own run only. */

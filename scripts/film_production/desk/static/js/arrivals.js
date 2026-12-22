@@ -1,6 +1,6 @@
 // barsheet: review on arrival (E36). With a film's switch on, each take and picture the director adds to it goes to Gemini
 // by itself (desk/arrival_runs.py sends them). Here: the words of the switch in the film's settings, and what the film's
-// page says about it: what waits, what goes, what was sent and when, what was not read, and Go on after a stop.
+// page says about it: what waits, what goes (and Stop), what was sent and when, what was not read, and Go on after a stop.
 
 import { api } from "./api.js";
 import { h, add, clear, button, errorText, fmt } from "./ui.js";
@@ -26,7 +26,7 @@ export const ARRIVALS_FIELD = {
 /** What the desk says of one film, in sentences: st is GET run's review.arrivals (null: the desk has not looked yet). */
 export function arrivalWords(st, fid) {
   const mine = st && st.films && st.films[fid];
-  if (!mine) return { state: "The desk looks for new ones every few seconds.", left: [], sent: [], stopped: null };
+  if (!mine) return { state: "The desk looks for new ones every few seconds.", left: [], sent: [], stopped: null, going: false };
   const n = arr(mine.waiting).length;
   const waits = n ? `${n} ${n === 1 ? "waits" : "wait"}` : "";
   const state = st.stopped ? `Stopped${waits ? `; ${waits}` : ""}. ${st.stopped}`
@@ -34,7 +34,7 @@ export function arrivalWords(st, fid) {
       : st.held && !mine.going ? `Nothing is sent now${waits ? `; ${waits}` : ""}. ${st.held}.`
         : mine.going ? { key: mine.going, waits }
           : waits ? `${waits} for a review.` : "Nothing waits for a review.";
-  return { state, left: arr(mine.left), sent: arr(mine.sent), stopped: st.stopped || null };
+  return { state, left: arr(mine.left), sent: arr(mine.sent), stopped: st.stopped || null, going: !!mine.going };
 }
 
 /** What the switch sent, newest first: [{key, words}]. */
@@ -67,14 +67,15 @@ export function arrivalsLine(ctx, fid, since, model) {
     add(clear(el),
       h("div", {}, `on since ${fmt.datetime(since) || since}: each take and picture you add goes to Gemini`),
       h("div", { class: `small ${w.stopped ? "amber" : "muted"}` }, typeof w.state === "string" ? w.state : `Gemini is reading ${itemLabel(w.state.key, model) || w.state.key}${w.state.waits ? `; ${w.state.waits}` : ""}.`),
-      w.stopped ? h("div", { class: "row" }, button("Go on", { small: true, title: "Send what waits, one at a time", onClick: goOn }), h("span", { class: "small muted" }, "The stop holds for every film of this world, and so does Go on.")) : null,
+      w.going ? h("div", { class: "row" }, button("Stop", { small: true, title: "End the review that is going; what waits after it waits for Go on", onClick: () => press(api.reviewStop) })) : null,
+      w.stopped ? h("div", { class: "row" }, button("Go on", { small: true, title: "Send what waits, one at a time", onClick: () => press(api.reviewGoOn) }), h("span", { class: "small muted" }, "The stop holds for every film of this world, and so does Go on.")) : null,
       sent,
       w.left.length ? h("ul", { class: "small amber" }, w.left.map((x) => h("li", {}, `${itemLabel(x.key, model) || x.key} was not read: ${x.said}`))) : null,
       problem ? h("div", { class: "small red" }, problem) : null);
   };
-  async function goOn() {
+  async function press(what) {
     let problem = null;
-    try { await api.reviewGoOn(ctx.project); } catch (e) { problem = errorText(e); }
+    try { await what(ctx.project); } catch (e) { problem = errorText(e); }
     await look(problem);
   }
   async function look(problem = null) {

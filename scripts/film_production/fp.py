@@ -1558,7 +1558,7 @@ def film_facts(L: Ledger, fid: str) -> dict:
 
 def reviews_arrivals(L: Ledger, film: dict) -> str | None:
     """Since when what the director adds to the film goes to Gemini by itself, or None: the switch is off."""
-    return film[arrivals.FIELD].get("on_since") if arrivals.since(L.data, film, L.dir.resolve().name) is not None else None
+    return film[arrivals.FIELD].get("on_since") if arrivals.since(L.data, film, L.dir) is not None else None
 
 
 def film_budget(L: Ledger, jid: str, adding: float | None) -> dict | None:
@@ -2245,7 +2245,7 @@ def _list_entries(entries: dict, empty: str) -> None:
 def entry_fields(e: dict) -> str:
     """A cast or place entry's fields as words; its state is shown on its own and its state log never."""
     return ", ".join(f"{k} {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in e.items()
-                     if v not in (None, "") and k not in ("state", "state_log"))
+                     if v not in (None, "") and k not in ("state", "state_log", "sheet_sha1", "plate_sha1"))
 
 
 # what being locked holds: these fields of the entry and its removal (None: every field)
@@ -2400,6 +2400,18 @@ def check_plate(L: Ledger, name: str, entry: dict, was: dict | None, how: str | 
         raise refusal(f"The place {name} needs words that describe it, or its plate picture.", how)
 
 
+def mark_picture(L: Ledger, entry: dict, key: str) -> None:
+    """Keep the contents of the sheet or plate the entry names, as a library entry's are kept: a review on arrival sends
+    only what is still what was named."""
+    p = abs_path(L, entry[key]) if entry.get(key) else None
+    try:
+        entry[f"{key}_sha1"] = facts(p)[0] if p is not None and p.exists() else None
+    except OSError:
+        entry[f"{key}_sha1"] = None
+    if entry[f"{key}_sha1"] is None:
+        del entry[f"{key}_sha1"]
+
+
 def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
     """fill NAME FILE: the picture a cast member (key sheet) or place (plate) still wants. Unlike set it never replaces
     one that is there and never makes the entry, whatever changed since the caller looked."""
@@ -2416,6 +2428,7 @@ def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
         raise refusal(f"The {key} of {a.name} is a picture; {f.name} is {ref_kind(f)}.")
     was = {k: v for k, v in entry.items() if k != key}  # one that is named here is not there
     entry[key] = store_path(L, f)
+    mark_picture(L, entry, key)
     check_real_kept(L.data, what, a.name, was, entry)
     L.save(f"{what} {a.name} {key} filled: {entry[key]}")
     print(f"{what} {a.name} [{state_of(entry)}]: " + entry_fields(entry))
@@ -2475,6 +2488,8 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
             entry[key] = free_text(value, "the voice name", 120)
         else:
             entry[key] = path_or_ref(L, value) if key in path_keys else value
+        if key == path_keys[0]:
+            mark_picture(L, entry, key)
     changed = bool(set_real(L, a, what, a.name, entry)) or changed
     if a.op == "set" and not changed:
         raise refusal(f"Nothing to change: give {what} {a.name} at least one new value.",
@@ -5952,18 +5967,27 @@ def cmd_film(a):
     if a.order is not None:
         film["order"] = a.order
         changed.append(f"order {a.order}")
+    was_go = film[arrivals.FIELD].get("go") if isinstance(film.get(arrivals.FIELD), dict) else None
     if a.review_arrivals == "off":
         film.pop(arrivals.FIELD, None)
         changed.append("review on arrival off")
     elif a.review_arrivals == "on":
         if reviews_arrivals(L, film) is None:  # on already: what waits since then still counts
-            film[arrivals.FIELD] = {"on_since": now(), "world": L.dir.resolve().name}
+            film[arrivals.FIELD] = {"on_since": now(), "go": arrivals.give(L.dir)}
+            for book, key in (("cast", "sheet"), ("locations", "plate")):  # they go with a take: as they are now
+                for e in (data["bible"].get(book) or {}).values():
+                    if e.get(key) and f"{key}_sha1" not in e:
+                        mark_picture(L, e, key)
+        else:
+            was_go = None
         changed.append("review on arrival on: what the director adds from now on is uploaded to Google for Gemini's facts")
     if not changed:
         raise refusal(f"Nothing to change: give film {film['id']} at least one new value.",
                       "fields: --title, --about, --length, --budget, --order, --background, --background-file, "
                       "--review-arrivals")
     L.save(f"film {film['id']} set: {', '.join(changed)}")
+    if a.review_arrivals is not None:
+        arrivals.take_back(L.dir, was_go)
     print(f"film {film['id']} set: {', '.join(changed)}")
     return 0
 
@@ -6489,8 +6513,12 @@ def requests_elsewhere(world: Path) -> dict:
 
 def settle_opened(L: Ledger, name: str, came_from: str) -> None:
     """What an opened world may not take over from the one that was archived. Its conversations keep their text, and the
-    next turn starts a new Claude session (the old ones are not in the archive). A paid request that was sent and never
+    next turn starts a new Claude session (the old ones are not in the archive). No film uploads what is added to it. A paid request that was sent and never
     fetched stays the world's that sent it, unless this is that world again, under its own name."""
+    on = [f for f in L.data["films"] if f.pop(arrivals.FIELD, None) is not None]
+    if on:
+        with ledger_lock(L.dir):
+            L.save(f"opened from an archive: review on arrival off for {', '.join(f['id'] for f in on)}")
     for f in sorted((L.dir / "discussions").glob("*.jsonl")):
         text = f.read_bytes()
         with open(f, "ab") as fh:

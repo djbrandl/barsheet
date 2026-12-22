@@ -13,7 +13,7 @@ evidence on disk. So a relaunched desk, or a second one, sees the run, never sta
 
 Two more kinds of run sit beside it. A local H3 render (`h3_run.py`, which registers its own take) shares the render
 slot and its marker with the paid take: one render at a time on this PC. A Gemini review (`review_run.py`) has its own
-slot per project, `<project>/takes/runs/review.json`. Both are quoted by the tool's dry run, started only by the
+slot per project, `<project>/takes/runs/review.json`, and is the one run the director may end while it goes. Both are quoted by the tool's dry run, started only by the
 director's confirm, write their whole output to a run log in takes/runs/, and end in one sentence per exit meaning.
 
 Every refusal is a RunError with a line the director can read; anything unexpected is logged here and answered
@@ -123,6 +123,7 @@ REVIEW_END = {  # review_run.py's exit meanings, one sentence each
     "credits": "The reviewer tool reports that it used AI credits, which cost money past the plan. Turn off Use AI Credits "
                "in its settings (run agy, then /settings) before the next review.",
     "error": "review_run could not read the item or the ledger; nothing was sent.",
+    "stopped": "You stopped the review; no report was kept. What Gemini's tool had by then may have been uploaded.",
     "unknown": "The review ended without a final line; the run log says what happened.",
 }
 LOCAL_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "unregistered"}
@@ -320,6 +321,17 @@ def _probe(pid: int) -> tuple[str, int | None]:
 
 def proc_created(pid: int) -> int | None:
     return _probe(pid)[1]
+
+
+def end_tree(pid: int) -> None:
+    """End a tool process and what it started."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    else:
+        try:
+            os.killpg(pid, 9)
+        except OSError:
+            pass
 
 
 def proc_alive(pid, created) -> bool:
@@ -684,6 +696,7 @@ class RunManager:
         self._stop.set()
         for t in list(self._threads):
             t.join(timeout=2)
+        self.arrivals.close()
 
     def status(self, project: str) -> dict:
         pdir = self._pdir(project)
@@ -833,6 +846,15 @@ class RunManager:
         except Exception:
             log.exception("review prepare %s %s failed", project, key)
             raise RunError(500, "the review could not be prepared")
+
+    def review_stop(self, project: str) -> dict:
+        try:
+            return self._review_stop(project)
+        except RunError:
+            raise
+        except Exception:
+            log.exception("review stop %s failed", project)
+            raise RunError(500, "the review could not be stopped")
 
     def voice_prepare(self, project: str, scene, lines=None) -> dict:
         try:
@@ -2053,8 +2075,9 @@ class RunManager:
                 run = self._launch_tool(pdir, m, "h3_run.py", [str(q["dir"]), *self._local_args(), "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
-    def _review_prepare(self, project: str, key, file, brief, quotes: dict | None = None) -> dict:
-        """quotes: where the quote is kept, the director's by default; a review on arrival has its own."""
+    def _review_prepare(self, project: str, key, file, brief, quotes: dict | None = None, more: list[str] | None = None) -> dict:
+        """quotes: where the quote is kept, the director's by default; a review on arrival has its own, and more: what it
+        adds to the command."""
         quotes = self._review_quotes if quotes is None else quotes
         pdir = self._gate_tool(project, REVIEW_IN_PANEL)
         if not isinstance(key, str) or len(key) > 160 or re.search(r"[\x00-\x1f\x7f]", key):
@@ -2073,7 +2096,7 @@ class RunManager:
             if read_marker(review_marker_path(pdir)) is not None:
                 raise RunError(409, REVIEW_BUSY)
         args = [str(pdir), key, f"--brief={brief}", *([f"--file={file}"] if file else []),
-                *([f"--reviewer-tool={self.reviewer_tool}"] if self.reviewer_tool else [])]
+                *([f"--reviewer-tool={self.reviewer_tool}"] if self.reviewer_tool else []), *(more or [])]
         code, text = self._dry("review_run.py", args)
         clean = Cleaner(pdir).text(text)
         if code != 0:
@@ -2130,8 +2153,7 @@ class RunManager:
                 "total_size": total, "time": self.time_said("review", size, self.reviewer_kind()),
                 **writes_fields(pdir, told, "report")}
 
-    def _review_start(self, project: str, quote, quotes: dict | None = None, more: list[str] | None = None) -> dict:
-        """more: what a review on arrival adds to the command."""
+    def _review_start(self, project: str, quote, quotes: dict | None = None) -> dict:
         quotes = self._review_quotes if quotes is None else quotes
         pdir = self._gate_tool(project, REVIEW_IN_PANEL)
         key, gone = pdir.name, "that is not a live review quote: prepare the review again"
@@ -2143,8 +2165,28 @@ class RunManager:
             self._use_quote(quotes, key, q, gone)
             m = self._tool_marker(pdir, "review", key=q["key"], size=q["size"])
             self._reserve_slot(pdir, m, REVIEW_BUSY)
-            run = self._launch_tool(pdir, m, "review_run.py", [*q["args"], *(more or []), "--go"])
+            run = self._launch_tool(pdir, m, "review_run.py", [*q["args"], "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
+
+    def _review_stop(self, project: str) -> dict:
+        """The director's press: end the review that is going here, whichever desk started it. Its marker says it was stopped
+        before the process is ended, so the desk that settles it says so too."""
+        pdir = self._gate_tool(project, REVIEW_IN_PANEL)
+        path = review_marker_path(pdir)
+        if read_marker(path) is None:
+            raise RunError(409, "no review is going for this project")
+        lock = fp.FileLock(path.with_name(REVIEW_LOCK))  # so that no desk settles it, and clears its marker, meanwhile
+        if not lock.acquire(5):
+            raise RunError(409, "the review is ending already")
+        try:
+            m = read_marker(path)
+            if not usable(m) or m.get("pid") is None or not proc_alive(m["pid"], m.get("created")):
+                raise RunError(409, "no review is going for this project")
+            write_marker(path, {**m, "stopped": True}, exclusive=False)
+            end_tree(m["pid"])
+        finally:
+            lock.release()
+        return {"ok": True}
 
     # ------------------------------------------------------------------ the voice run
     def _voice_args(self) -> list[str]:
@@ -2433,7 +2475,7 @@ class RunManager:
                 if now and now.get("_unreadable"):
                     log.error("the %s marker of %s cannot be read; finishing later", run["kind"], run["project"])
                     return
-                self._settle_tool(run, code)
+                self._settle_tool(run, code, stopped=usable(now) and now["run_id"] == run["id"] and now.get("stopped") is True)
                 if usable(now) and now["run_id"] == run["id"]:
                     remove_marker(path)
             finally:
@@ -2448,7 +2490,7 @@ class RunManager:
             with self._guard:
                 self._watching.discard(run["id"])
 
-    def _settle_tool(self, run: dict, code: int | None) -> None:
+    def _settle_tool(self, run: dict, code: int | None, stopped: bool = False) -> None:
         k = KINDS[run["kind"]]
         try:
             text = run["_log"].read_bytes().decode("utf-8", "replace")
@@ -2459,6 +2501,8 @@ class RunManager:
         if code is not None:
             state = k["exits"].get(code, "unknown")
         report = next((x[len("report: "):] for x in reversed(clean) if x.startswith("report: ")), None)
+        if stopped and report is None:  # with a report written it had ended by itself
+            state, said, code = "stopped", None, None
         fault = usage_error(code, text)
         if fault:
             log.error("%s: the %s tool refused the desk's arguments (%s): %s", run["project"], run["kind"], run["log"],

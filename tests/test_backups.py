@@ -463,3 +463,13 @@ def test_a_desk_turn_saves_and_opens_no_archive(capsys, world, tmp_path, monkeyp
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
     assert run(capsys, "archive", world)[0] == 3
     assert run(capsys, "open-archive", tmp_path / "new", z)[0] == 3 and not (tmp_path / "new").exists()
+
+
+def test_an_opened_world_uploads_nothing_by_itself(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "film", proj, "set", "f01", "--review-arrivals", "on")
+    _, z = archive(capsys, proj)
+    shutil.rmtree(proj)
+    ok(capsys, "open-archive", proj, z)  # the same folder name, where the go was given
+    f = ledger(proj)["films"][0]
+    assert "review_arrivals" not in f and "review on arrival off for f01" in ledger(proj)["log"][-1]["event"]
