@@ -45,6 +45,19 @@ FAKE_GEMINI = textwrap.dedent('''
             out("result", conversation_id="c1", status=status, response=response, error=error, duration_seconds=2.5,
                 num_turns=1, usage={})
         ask = text.rsplit("The director's message:\\n", 1)[-1]
+        if '{"contradictions"' in text:    # the world consistency read: told what to answer by a file beside this one
+            import re
+            here = os.path.dirname(os.path.abspath(__file__))
+            told = os.path.join(here, "list.json")
+            src = re.findall(r"^\\[\\[\\w+\\]\\] (S\\d+): [^\\n]*\\n(.*?)\\n\\[\\[\\w+\\]\\] end$", text, re.S | re.M)
+            at = lambda s: {"source": s[0], "quote": s[1].splitlines()[-1]}
+            answer = open(told, encoding="utf-8").read() if os.path.exists(told) else json.dumps(
+                {"contradictions": [{"what": "The two do not agree on the door.", "a": at(src[0]), "b": at(src[-1])}]})
+            out("init", conversation_id="c1", permission_mode="strict")
+            time.sleep(3 if os.path.exists(os.path.join(here, "slow.txt")) else 0)
+            step(1, "agent_response", text_delta=answer)
+            end(response=answer)
+            sys.exit(0)
         mode = next((m for m in ("loose", "tool ran", "tool denied", "subagent", "quota", "signin", "dead", "silent", "hang", "propose",
                                  "whole") if ask.startswith(m)), "ok")
         out("init", conversation_id="c1", init=None, cwd=os.getcwd(), tools=[],

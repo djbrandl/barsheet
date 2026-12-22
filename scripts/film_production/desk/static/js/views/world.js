@@ -1,6 +1,6 @@
 // barsheet: the world page (#/p/<world>). The world's films as rows, each with its small strip, its step, its seconds,
-// its spend and what waits; New film; the spend, dollar by dollar (#/p/<world>/spend); who answers each step (#/p/<world>/models); the world's settings; its cast, places, locks and library counted by state;
-// what is out of date or flagged on the world's own things; its learnings. Also the film forms (new film, a film's
+// its spend and what waits; New film; the spend, dollar by dollar (#/p/<world>/spend); who answers each step (#/p/<world>/models); the contradictions
+// between its texts (#/p/<world>/contradictions); the world's settings; its cast, places, locks and library counted by state; what is out of date or flagged on the world's own things; its learnings. Also the film forms (new film, a film's
 // settings and its removal), opened from here, from the film menu and from a film's strip.
 
 import { api } from "../api.js";
@@ -12,6 +12,7 @@ import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
 import { whoAnswersSec } from "./models.js";
+import { consistencyBody } from "./consistency.js";
 import { sec, flagRow, learningRow, learnComposer, itemFilm, reviewAll, textRowHref } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -261,6 +262,7 @@ function draw(L) {
   const top = L.el.scrollTop;
   const spend = L.spendEl = spendSec(L);
   const models = whoAnswersSec(L);
+  const contradictions = sec("Contradictions", null, null, L.check.el);
   clear(L.el).appendChild(h("div", { class: "fl-work wd" },
     h("div", { class: "wd-head" },
       h("h1", { class: "wd-title" }, d.title || d.name),
@@ -271,13 +273,14 @@ function draw(L) {
     spend,
     backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
     assetCounts(L),
+    contradictions,
     worldAttention(L),
     models,
     worldFacts(L),
     sec("Backup", null, null, L.backup.el)));
   L.el.scrollTop = top;
-  const at = arr(L.ctx.params)[0] || ""; // #/p/<world>/spend, #/p/<world>/models
-  const there = { spend, models }[at];
+  const at = arr(L.ctx.params)[0] || ""; // #/p/<world>/spend, /models, /contradictions
+  const there = { spend, models, contradictions }[at];
   if (there && L.at !== at) there.scrollIntoView({ block: "start" });
   L.at = at;
 }
@@ -302,6 +305,7 @@ export default {
   async mount(el, ctx) {
     const L = { el, ctx, project: ctx.project, data: ctx.data, extra: { model: null, takes: null, run: null, aff: null, spend: null }, at: "", openJobs: new Set(), film: { model: null, aff: null }, strips: [], busy: false, learn: null, seq: 0 };
     L.backup = backupBody(() => L.ctx);
+    L.check = consistencyBody(() => L.ctx);
     live = L;
     el.appendChild(h("div", { class: "muted" }, spinner(), " Reading the world..."));
     try {
@@ -316,6 +320,7 @@ export default {
     L.ctx = ctx;
     L.data = ctx.data;
     L.backup.reload(); // the change may have removed something
+    L.check.reload();
     try {
       await load(L);
     } catch {
@@ -323,7 +328,10 @@ export default {
     }
   },
   unmount() {
-    if (live) for (const s of live.strips) s.stop();
+    if (live) {
+      for (const s of live.strips) s.stop();
+      live.check.stop();
+    }
     live = null;
   },
 };

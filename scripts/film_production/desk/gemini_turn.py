@@ -158,7 +158,7 @@ def note_pass(tool_cmd: list[str], version: str, at: str) -> Path:
 
 
 # --------------------------------------------------------------------------- what it is sent
-def readable(L, base: Path, stored) -> tuple[str, str | None]:
+def readable(L, base: Path, stored, limit: int = FILE_MAX) -> tuple[str, str | None]:
     """(the file's name for the page, its text): the text is None for a file that is not sent."""
     if not isinstance(stored, str) or not stored.strip():
         return "", None
@@ -172,7 +172,7 @@ def readable(L, base: Path, stored) -> tuple[str, str | None]:
                 or any(fnmatch.fnmatchcase(x, k) for x in parts for k in fp.KEY_NAMES)):
             return name, None
         with open(res, encoding="utf-8", errors="replace") as fh:
-            return name, fh.read(FILE_MAX + 1)
+            return name, fh.read(limit + 1)
     except (OSError, ValueError):
         return path.name, None
 
@@ -220,9 +220,9 @@ class Packet:
         elif name:
             self.left_out.append(name)
 
-    def text(self, ask: str, message: str) -> str:
+    def text(self, ask: str, message: str, intro: str = INTRO) -> str:
         gone = [f"Not included: {', '.join(self.left_out)}."] if self.left_out else []
-        return "\n\n".join([INTRO.format(mark=self.mark), *self.blocks, *gone, ask, "The director's message:\n" + message])
+        return "\n\n".join([intro.format(mark=self.mark), *self.blocks, *gone, ask, "The director's message:\n" + message])
 
 
 def quoted(parts: list[tuple[str, str]]) -> tuple[str, str]:

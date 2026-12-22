@@ -106,6 +106,8 @@ export const api = {
   run: (p) => request("GET", pUrl(p, "/run")),
   /** The world's money: {total, takes, costs, unpriced, films: [{id, title, budget_usd, spend, jobs}], loose, other, runs}. */
   spend: (p) => request("GET", pUrl(p, "/spend")),
+  /** The last world consistency read, and what the next one would send. */
+  consistency: (p) => request("GET", pUrl(p, "/consistency")),
   /** By name, what a Gemini turn asked now would be given. `p` null: the platform's conversation. */
   geminiSends: (p, q) => request("GET", `${p === null ? "/api/platform/gemini-sends" : pUrl(p, "/gemini-sends")}?${new URLSearchParams(q)}`),
   runPrepare: (p, body) => request("POST", pUrl(p, "/run/prepare"), body),

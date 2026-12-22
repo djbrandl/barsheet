@@ -36,6 +36,8 @@ const HINT_PLATFORM = "Ask the platform specialist about the inbox, the capabili
 const STICK_PX = 40;
 const MISSING = "Claude Code was not found on this PC.";
 const OPINION = "opinion"; // a second opinion on one reply, drawn under it
+const CHECK = "check"; // the world consistency read, pressed on the world page
+const CHECK_TEXT = "Check every script and the cast list for contradictions.";
 const BUSY_OTHER = "A turn is still running in another conversation of this project.";
 const REREAD_MS = 1500;
 const STOP_MS = 5000; // a stopped turn's stream that has not ended by then is closed from here
@@ -46,7 +48,7 @@ const MODES = [
   ["revise", "Revise", "Makes a new version for your verdict, or proposes the change for you to accept."],
   ["do", "Do", "May take the free steps."],
 ];
-const MODE_TAG = { ask: "Ask", review: "Review", revise: "Revise", do: "Do", apply: "Apply", decline: "Do not apply", ramify: "Ramifications" };
+const MODE_TAG = { ask: "Ask", review: "Review", revise: "Revise", do: "Do", apply: "Apply", decline: "Do not apply", ramify: "Ramifications", check: "Contradictions" };
 const LEARN_ACTIONS = [["keep", "Keep for this world"], ["platform", "Send to the platform"], ["drop", "Drop"]];
 const APPLY_TEXT = "Apply the proposed change.";
 
@@ -1176,7 +1178,7 @@ export function mountPanel(el, shell) {
     const opinion = mode === OPINION;
     t.notice = null;
     t.loadSeq++; // a read still out would draw over this turn: drop it
-    if (!opinion) t.proposal = false; // any director turn closes a waiting proposal
+    if (!opinion && mode !== CHECK) t.proposal = false; // any director turn closes a waiting proposal
     if (mode !== "ramify" && who === "Claude" && !opinion) t.learning = null; // a later claude turn replaces a waiting learning
     if (t.readNote) {
       t.readNote.remove();
@@ -1371,6 +1373,19 @@ export function mountPanel(el, shell) {
   function ramifySaved(item, what) {
     if (destroyed || !project || isPlat(project)) return "There is no project open.";
     return reviewIn(getT(project, item, item === GENERAL ? undefined : itemLabel(item)), what);
+  }
+
+  /** The world consistency read: Gemini, in the world's general conversation, which is not opened. `done(refused)` once it has
+   *  ended: why the desk refused it, or null. -> "started", or why it did not start. */
+  function checkWorld(done) {
+    if (destroyed || !project || isPlat(project)) return "There is no world open.";
+    if (!geminiFound()) return GEMINI_MISSING;
+    const r = runningT(project);
+    if (r) return `${r.status.who} is answering in ${threadName(r)}. Wait until it ends, or press Stop there.`;
+    const t = getT(project, GENERAL);
+    if (t.busy || goingNext(project)) return "The conversation is busy. Try again in a moment.";
+    runTurn(t, CHECK_TEXT, CHECK, {}, { model: GEMINI, choice: pickOf(project), focus: null, auto: true }).finally(() => done(t.notice));
+    return "started";
   }
 
   function noReview(p) {
@@ -1685,6 +1700,7 @@ export function mountPanel(el, shell) {
     discuss,
     ramify: startRamify,
     ramifySaved,
+    checkWorld,
     focusComposer: focusBox,
     threadsChanged,
     destroy() {
