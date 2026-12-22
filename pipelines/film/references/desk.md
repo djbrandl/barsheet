@@ -33,7 +33,7 @@ The steps are the navigation, in the order a film is usually made. The order is 
 
 Addresses are `#/p/<world>/f/<film>/<step>[/<item>]`; `#/p/<world>` is the world page; `#/waiting`, `#/runs`, `#/platform` and `#/health` belong to no world. Addresses from before the reshape land on their new page.
 
-Colour means one thing each: filled amber waits on the director; a hollow amber ring is worth a look (out of date, an open flag); cyan is the machine running; red is refused, failed or over a limit. Work in use carries no colour. The ground is neutral grey because takes are judged on it.
+Colour means one thing each: filled amber waits on the director; a hollow amber ring is worth a look (out of date, an open flag); cyan is the machine running; red is refused, failed or over a limit. Work in use carries no colour. The ground is neutral grey because takes are judged on it. Sections are told apart by depth, not colour: each stands on the ground as its own panel with a title row. An icon (`static/js/icons.js`) goes with its words and never replaces them; the same kind of action has the same icon on every page.
 
 Background (backstory and context, the director's words) is a section of the world page for the world and of a film's home, above "This film", for the film; "Edit background" opens it as one text.
 

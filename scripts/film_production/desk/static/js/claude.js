@@ -9,6 +9,7 @@
 
 import { api } from "./api.js";
 import { h, clear, button, spinner, errorText, fmt, modal, toast } from "./ui.js";
+import { icon, relabel } from "./icons.js";
 import { itemLabel, ramifyToggle } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
@@ -370,7 +371,7 @@ export function mountPanel(el, shell) {
   const quick = h("div", { class: "rev-cl-quick" }, quickBtns);
   const root = h("div", { class: "rev-cl", hidden: true },
     h("div", { class: "rev-cl-head" },
-      h("h2", { class: "rev-cl-title" }, "Claude"),
+      h("h2", { class: "rev-cl-title" }, icon("claude"), "Claude"),
       threadLabel,
       h("span", { class: "spacer" }),
       threadsBtn,
@@ -606,7 +607,7 @@ export function mountPanel(el, shell) {
     box.placeholder = `${plat ? "Ask the platform specialist" : general ? "Ask Claude about this world" : `Ask Claude about ${t.label}`}  ( / to write here)`;
     const r = runningT(t.project);
     const full = going || (!!r && !!next.of(t.project));
-    sendBtn.textContent = r || going ? "Send next" : "Send";
+    relabel(sendBtn, r || going ? "Send next" : "Send");
     sendBtn.disabled = !found || full || !!(r && r.stopping);
     sendBtn.title = !found ? MISSING : full ? "One next message is held already: edit it, or remove it." : r ? "Held until the running turn ends, then sent" : "";
     newBtn.disabled = !found || busyHere || t.busy;

@@ -6,6 +6,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, section, field, emptyState, spinner, toast, attempt, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
+import { relabel } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
@@ -404,7 +405,7 @@ function buildReview(job, take) {
       fps: S.fps,
       onTick: (t) => {
         const label = `Note at ${fmt.tc(t)}`;
-        if (R.noteBtn && R.noteBtn.textContent !== label) R.noteBtn.textContent = label;
+        if (R.noteBtn) relabel(R.noteBtn, label);
       },
     });
     playerNode = h("div", {},
@@ -455,7 +456,7 @@ function takeHeadView(job, take) {
     take.date ? h("span", { class: "muted" }, fmt.date(take.date)) : null,
     h("span", { class: "muted" }, fmt.money(take.usd)),
     f && f.name ? h("span", { class: "faint small truncate", title: f.path || "" }, `${f.name}${f.bytes ? `, ${fmt.bytes(f.bytes)}` : ""}`) : null,
-    take.request_id ? h("span", { class: "faint small mono truncate", title: "request id" }, take.request_id) : null,
+    take.request_id ? h("span", { class: "faint small mono truncate", title: `request id ${take.request_id}` }, take.request_id) : null,
     h("span", { class: "spacer" }),
     activityButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)),
     discussButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)));
@@ -666,7 +667,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
     soundOptions.forEach(([id], i) => soundBtns[i].setAttribute("aria-pressed", String(id === sound)));
     loopBtn.setAttribute("aria-pressed", String(take.loop));
     loopBtn.textContent = take.loop ? "Loop: on" : "Loop: off";
-    playBtn.textContent = take.paused ? "Play" : "Pause";
+    relabel(playBtn, take.paused ? "Play" : "Pause");
   };
 
   // ---- sync

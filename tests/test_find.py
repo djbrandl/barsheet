@@ -190,7 +190,7 @@ DOM = """
   const body = new El('body');
   globalThis.HTMLElement = globalThis.Node = El;
   const keys = [];
-  globalThis.document = { body, activeElement: body, createElement: (t) => new El(t), createTextNode: (t) => ({ textContent: String(t) }), getElementById: () => body,
+  globalThis.document = { body, activeElement: body, createElement: (t) => new El(t), createElementNS: (_, t) => new El(t), createTextNode: (t) => ({ textContent: String(t) }), getElementById: () => body,
     querySelector: () => body, addEventListener: (_, f) => keys.push(f), removeEventListener: (_, f) => keys.splice(keys.indexOf(f), 1) };
   const escape = () => { for (const f of [...keys]) f({ key: 'Escape', stopPropagation() {}, preventDefault() {} }); };
   const settle = () => new Promise((r) => setTimeout(r, 5));
@@ -277,3 +277,16 @@ def test_a_start_says_so_at_once_and_its_button_is_gone(tmp_path):
       process.exit(0);
     """)
     assert out == {"local": [True, False, True], "voice": [True, False, True]}
+
+
+@NODE
+def test_every_icon_named_is_drawn_and_a_step_has_one(tmp_path):
+    out = page_code(tmp_path, """
+      const src = readFileSync('js/icons.js', 'utf8');
+      const block = (a, b) => src.split(a)[1].split(b)[0];
+      const drawn = [...block('const PATHS = {', '\\n};').matchAll(/^  (\\w+): "M/gm)].map((m) => m[1]);
+      const named = [...block('const SECTIONS = {', '\\n};').matchAll(/: "(\\w+)"/g), ...block('const ACTIONS = [', '\\n];').matchAll(/\\/, "(\\w+)"\\]/g)].map((m) => m[1]);
+      const { STEPS } = await import('./js/nav.js');
+      out({ named: named.length, missing: [...named, 'film', ...STEPS, 'claude'].filter((x) => !drawn.includes(x)) });
+    """)
+    assert out["named"] > 50 and out["missing"] == []

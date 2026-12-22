@@ -13,6 +13,7 @@ import { api } from "../api.js";
 import { stepHref } from "../nav.js";
 import { opAction, refusalView } from "../form.js";
 import { h, add, clear, fmt, button, section, field, emptyState, spinner, toast, attempt, modal, confirmDialog, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
+import { relabel } from "../icons.js";
 import { activityButton } from "../activity.js";
 
 const DEFAULT_FPS = 24;
@@ -546,7 +547,7 @@ function paint(mine) {
   const t = Math.min(clockNow(E), D.length);
   setText(els.tc, fmt.tc(t));
   setText(els.barBeat, barBeat(D, t));
-  setText(els.noteBtn, `Note at ${fmt.tc(t)}`);
+  relabel(els.noteBtn, `Note at ${fmt.tc(t)}`);
   setText(els.now, E.nowText || NOTHING);
   setText(els.msg, E.msg || "");
   els.msg.classList.toggle("red", !!E.msgRed);
@@ -569,7 +570,7 @@ function reflect(mine) {
   const E = mine.eng;
   const D = mine.D;
   if (!els.playBtn || !D) return;
-  setText(els.playBtn, E.playing ? "Pause" : "Play");
+  relabel(els.playBtn, E.playing ? "Pause" : "Play");
   els.playBtn.disabled = !(D.length > 0);
   SPEEDS.forEach((r, i) => els.speedBtns[i].setAttribute("aria-pressed", String(r === E.rate)));
   SOURCES.forEach(([id], i) => {

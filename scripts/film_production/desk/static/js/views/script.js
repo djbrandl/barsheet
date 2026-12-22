@@ -2,6 +2,7 @@
 // going back, a new version, Discuss), then the spoken lines of each of the film's scenes, in scene order.
 
 import { h, add, clear, emptyState } from "../ui.js";
+import { titled } from "../icons.js";
 import { textPage } from "./idea.js";
 import { linesPart } from "./lines.js";
 
@@ -20,7 +21,7 @@ function spokenLines(L) {
         parts = scenes.map((s) => ({ sid: s.id, part: linesPart(L.ctx, `Spoken lines of ${s.name || s.id}`) }));
         clear(el);
         add(el, parts.length ? parts.map((p) => p.part.el)
-          : [h("h2", { class: "st-title" }, "Spoken lines"), emptyState("This film has no scenes yet: lines belong to a scene. Add scenes on the Storyboard step.")]);
+          : [h("h2", { class: "st-title" }, titled("Spoken lines")), emptyState("This film has no scenes yet: lines belong to a scene. Add scenes on the Storyboard step.")]);
       }
       for (const p of parts) p.part.load(p.sid);
     },

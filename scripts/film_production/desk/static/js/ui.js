@@ -1,6 +1,7 @@
 // barsheet: DOM helpers and the shared components. Nothing here ever turns data into HTML: text goes in as text.
 
 import { api, ApiError } from "./api.js";
+import { face, titled } from "./icons.js";
 
 /**
  * Build an element. attrs: {class, dataset: {}, on: {event: fn}, style: {}, attrs: {raw attributes}, ...properties}.
@@ -142,7 +143,7 @@ export function gradePill(grade) {
 }
 
 export function button(label, { kind = "", onClick, title, disabled, small } = {}) {
-  return h("button", { class: `btn ${kind}${small ? " small" : ""}`.trim(), type: "button", title, disabled, on: onClick ? { click: onClick } : {} }, label);
+  return h("button", { class: `btn ${kind}${small ? " small" : ""}`.trim(), type: "button", title, disabled, on: onClick ? { click: onClick } : {} }, face(label));
 }
 
 // ----------------------------------------------------------------------------- discussions
@@ -179,7 +180,7 @@ export function discussButton(ctx, key, label, { mode, text, send, kind = "small
   const b = h("button", {
     class: `btn ${kind} discuss-btn`.trim(), type: "button", dataset: { thread: key, label },
     on: { click: () => ctx.discuss(key, label, { mode, text, send }) },
-  }, "Discuss");
+  }, face("Discuss"));
   paintDiscuss(b);
   return b;
 }
@@ -207,7 +208,7 @@ export function section(title, options, ...children) {
   const { count, actions } = options || {};
   return h("div", { class: "section" },
     h("div", { class: "section-head" },
-      h("h2", { class: "section-title" }, title),
+      h("h2", { class: "section-title" }, titled(title)),
       count !== undefined && count !== null ? h("span", { class: "count" }, count) : null,
       actions ? h("div", { class: "row right" }, actions) : null),
     children);

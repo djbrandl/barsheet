@@ -7,7 +7,7 @@
 .sb-clamp3 { -webkit-line-clamp: 3; }
 
 /* ---------------------------------------------------------------- head */
-.sb-head { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sb-head { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px 16px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); }
 .sb-title { font-size: 20px; font-weight: 600; }
 .sb-purpose { max-width: 90ch; overflow-wrap: anywhere; }
 .sb-scenes { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -16,9 +16,9 @@
 .sb-scene.on { color: var(--text); background: var(--raised); border-color: var(--text); }
 .sb-problem { max-width: 90ch; }
 
-.sb-rungs { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.sb-rungs { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
 /* a stage tile: the pill carries the state, the full 1px border repeats it at low alpha */
-.sb-rung { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-s); min-width: 0; transition: border-color var(--t) var(--ease); }
+.sb-rung { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 10px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-s); min-width: 0; transition: border-color var(--t) var(--ease); }
 .sb-rung-main { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; min-width: 0; }
 button.sb-rung-main { cursor: pointer; }
 button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
@@ -28,10 +28,13 @@ button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
 .sb-toggle { display: inline-flex; gap: 4px; }
 
 /* ---------------------------------------------------------------- groups and cards */
-.sb-groups { display: flex; flex-direction: column; gap: 22px; }
-.sb-group { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.sb-group-head { font-size: 15px; font-weight: 600; padding-bottom: 5px; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.sb-groups { display: flex; flex-direction: column; gap: 20px; }
+.sb-group { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 0 16px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); }
+.sb-group .card { background: var(--raised); }
+.sb-group-head { margin: 0 -16px; padding: 10px 16px; font-size: 15px; font-weight: 600; background: var(--head); border-bottom: 1px solid var(--line); border-radius: 5px 5px 0 0; overflow-wrap: anywhere; }
 
+.sb-boards { flex-direction: row; flex-wrap: wrap; gap: 20px; }
+.sb-boards > .sb-group { flex: 0 1 calc(var(--n) * 312px + 22px); max-width: 100%; }
 .sb-cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .sb-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px; cursor: pointer; }
 .sb-card:hover { border-color: var(--grey); }
@@ -84,6 +87,7 @@ button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
 /* ---------------------------------------------------------------- shot detail */
 .sb-detail { display: flex; flex-direction: column; gap: 18px; }
 .sb-block { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sb-detail > .sb-block + .sb-block { padding-top: 16px; border-top: 1px solid var(--line); }
 .sb-h { font-size: 15px; font-weight: 600; color: var(--text); }
 .sb-pics { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
 .sb-fig { margin: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -107,7 +111,7 @@ button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
 .sb-picbtn { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 
 /* ---------------------------------------------------------------- the Idea and Script steps (st-*; columns in forms.css) */
-.st-page { display: flex; flex-direction: column; gap: 28px; min-width: 0; }
-.st-lines { display: flex; flex-direction: column; gap: 4px; padding-top: 16px; border-top: 1px solid var(--line); min-width: 0; }
+.st-page { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.st-lines { display: flex; flex-direction: column; min-width: 0; }
 .st-lines > .st-title { margin-bottom: 8px; }
 .st-lines > .section:last-child { margin-bottom: 0; }

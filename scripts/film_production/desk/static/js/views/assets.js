@@ -5,6 +5,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog, versionSelect } from "../ui.js";
+import { relabel, titled } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, ROUTE_WORDS, LOCK_WORDS } from "../forms.js";
 import { runOp } from "../form.js";
@@ -309,7 +310,8 @@ function needView(n, shot) {
 function readyWord(r) {
   const list = (lines) => (arr(lines).length ? h("ul", { class: "as-unmet" }, lines.map((x) => h("li", { class: "small" }, x))) : null);
   return h("div", {}, h("div", { class: r.ready ? "" : "faint" }, r.ready ? "can run" : "not yet"),
-    list(r.unmet), arr(r.notices).length ? h("div", { class: "small muted" }, "Missing or changed:") : null, list(r.notices));
+    list(r.unmet),
+    arr(r.notices).length ? h("details", { class: "lib-fold as-changed" }, h("summary", {}, `Missing or changed (${r.notices.length})`), list(r.notices)) : null);
 }
 
 function shotRow(shot) {
@@ -324,7 +326,7 @@ function shotRow(shot) {
       range ? h("span", { class: "small faint" }, range) : null,
       shot.job ? h("a", { class: "small", href: href("shots", shot.job) }, `job ${shot.job}`) : h("span", { class: "small faint" }, "no job")),
     h("div", { attrs: { role: "cell" } },
-      e ? h("a", { class: "red", href: needHref(e, shot) || undefined }, e.label) : h("span", { class: "faint" }, "nothing missing"),
+      e ? h("a", { href: needHref(e, shot) || undefined }, e.label) : h("span", { class: "faint" }, "nothing missing"),
       arr(shot.cautions).length ? h("div", { class: "small amber" }, `${shot.cautions.length} not locked`) : null),
     h("div", { class: "small", attrs: { role: "cell" } }, readyWord(shot.run || {})),
     h("ul", { class: "as-needs", attrs: { role: "cell" } }, ordered.map((n) => needView(n, shot))));
@@ -342,7 +344,7 @@ function readinessSection(d) {
   const scenes = films.flatMap((f) => arr(f.scenes).map((sc) => ({ ...sc, filmTitle: f.title })));
   const fc = films.length === 1 ? films[0].counts : null;
   return h("div", { class: "section", dataset: { item: "section:readiness" } },
-    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, "Readiness by shot"), fc ? h("span", { class: "count" }, countsLine(fc)) : null),
+    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, titled("Readiness by shot")), fc ? h("span", { class: "count" }, countsLine(fc)) : null),
     h("p", { class: "small muted as-lede" }, "What each shot needs, whether it exists and its state, the first missing thing first. A lock that does not exist reads none yet and is never missing. A job runs on whatever exists."),
     scenes.length
       ? scenes.map((sc) => h("div", { class: "as-ready-scene" },
@@ -377,6 +379,23 @@ function noPicture(item, what, f) {
   return h("div", { class: "thumb placeholder" }, h("span", {}, f ? `${what} file not there (${f.name}): ` : `no ${what} yet: `, h("a", { href: href("assets", `wanted:${item}`) }, "wanted")));
 }
 
+/** A job sends library entries only: the entry this card's picture has, or the one press that makes it one. */
+function inLibrary(file, fields, what) {
+  const L = live;
+  const entry = arr(L.data.assets.library).find((e) => e.path === file.path && !e.wanted);
+  if (entry) return h("span", { class: "small muted" }, `In the library as ${entry.id}: a job can send it.`);
+  const out = h("div", { class: "fm-out" });
+  const btn = button("Add to library", { small: true, title: `So a job can send ${what}`, onClick: async () => {
+    btn.disabled = true;
+    const res = await runOp(L.project, { op: "ref.add", file: file.path, ...fields }, { host: out, model: L.data.model });
+    btn.disabled = false;
+    if (!res) return;
+    toast(`${what} is in the library. Choose it under Edit the job on Shots.`);
+    await refresh(true);
+  } });
+  return [btn, out];
+}
+
 function castCard(c, sheets) {
   const L = live;
   const sheet = c.sheet;
@@ -391,7 +410,8 @@ function castCard(c, sheets) {
     stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name }),
     facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
     sourceLine(c, L.data.assets.library, L.project),
-    sheet && sheet.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`)) : null);
+    sheet && sheet.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`),
+      inLibrary(sheet, { tags: ["character"], cast: [c.name], ...(c.about ? { about: c.about } : {}) }, `${c.name}'s sheet`)) : null);
 }
 
 function placeCard(l, plates) {
@@ -408,11 +428,12 @@ function placeCard(l, plates) {
     stateControl({ op: "location.state", fixed: { name: l.name }, state: l.state, log: l.state_log, label: l.name }),
     facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
     sourceLine(l, L.data.assets.library, L.project),
-    plate && plate.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `location:${l.name}`, `${l.name}'s plate`)) : null);
+    plate && plate.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `location:${l.name}`, `${l.name}'s plate`),
+      inLibrary(plate, { tags: ["location"], locations: [l.name], ...(l.about ? { about: l.about } : {}) }, `${l.name}'s plate`)) : null);
 }
 
 function sectionHead(title, count, actions) {
-  return h("div", { class: "section-head" }, h("h2", { class: "section-title" }, title), h("span", { class: "count" }, count),
+  return h("div", { class: "section-head" }, h("h2", { class: "section-title" }, titled(title)), h("span", { class: "count" }, count),
     actions ? h("div", { class: "row right" }, actions) : null);
 }
 
@@ -586,8 +607,8 @@ async function copyPrompt(e, btn) {
   if (said) said.remove();
   try {
     await navigator.clipboard.writeText(e.prompt || "");
-    btn.textContent = "Copied";
-    setTimeout(() => { if (btn.isConnected) btn.textContent = "Copy prompt"; }, 1600);
+    relabel(btn, "Copied");
+    setTimeout(() => { if (btn.isConnected) relabel(btn, "Copy prompt"); }, 1600);
   } catch {
     row.appendChild(h("span", { class: "small amber as-copy-said", attrs: { role: "status" } }, "The browser would not copy. The prompt is selected: copy it by hand."));
     const pre = row.parentElement && row.parentElement.querySelector(".as-prompt");

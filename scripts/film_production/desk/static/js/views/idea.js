@@ -5,6 +5,7 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, spinner, discussButton, versionSelect } from "../ui.js";
+import { titled } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { versionActs } from "../verdicts.js";
 import { ramifyToggle, runOp } from "../form.js";
@@ -110,7 +111,7 @@ function paintColumn(L, kind) {
   clear(col);
   add(col,
     h("div", { class: "row wrap st-head" },
-      h("h2", { class: "st-title" }, label),
+      h("h2", { class: "st-title" }, titled(label)),
       versions.length
         ? versionSelect([...versions].reverse(), v, block.current, `${label} versions`, (picked) => { L.chosen[kind] = picked; paintColumn(L, kind); })
         : null,
