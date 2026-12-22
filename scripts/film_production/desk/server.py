@@ -97,7 +97,8 @@ POST /api/projects/<p>/set         {op, ...args, ramify?} -> {ok, lines, rev, ch
                                     still has the sha1 `base`; text.remove {v: vN|older|all, expect: [vN]} drops
                                     versions and their files (the director's) when they are exactly the ones expected;
                                     its answer holds kept: [{v, path, reason}] when a file was not deleted
-GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations, library, learnings, flags, reports, vocab
+GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations, library, learnings, flags, reports, vocab,
+                                    next (the next free ids: {scene, job, shots: {<sid>: id}})
 GET  /api/projects/<p>/story        {story: {versions, current, text}, script: {...}}
 GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_error, written: {exists, stale}, prompt,
                                     refs, takes, sends (fp.send_facts: what a start would send; null when unreadable),
@@ -378,6 +379,8 @@ TURN_RUNNING = "Claude is still working in this world. Wait until it ends, or pr
 # is what was shown, not a text Claude is writing at that moment. A turn cannot reach these routes itself: it has no
 # tool that opens a connection (TURN_TOOLS, desk/fp_mcp.py). run/prepare uploads (the paid runner's dry run). Nothing
 # else of the director's waits for a turn, and no turn in another world holds anything up.
+# Keep waits too: what a turn's file tools may not write over was worked out when it began (kept_texts).
+KEEP_WAITS = "Claude is working in this world: keep it when Claude is done."
 NO_TURN_ROUTES = ("run/prepare", "run/start", "review/start", "voice/start")
 RUN_STARTS = (*NO_TURN_ROUTES, "run/resume", "local/start")  # not while the world is being saved as an archive
 ARCHIVE_TIMEOUT = 4 * 3600  # seconds: a world can hold many gigabytes, on a slow disk
@@ -818,29 +821,30 @@ def film_words(text: str, data: dict, named: bool) -> str:
 
 
 # the keys of an answer that hold a tool's own sentences; every other key may hold words the director wrote or a form saves
-TOLD = {"error", "lines", "line", "problems", "problem", "notices", "refused", "missing", "what", "why_not", "cannot",
+TOLD = {"error", "lines", "line", "problems", "problem", "notices", "refused", "missing", "why_not", "cannot",
         "package_error", "plan_problem", "beats_problem"}
 
 
-def no_commands(x, told: bool = False):
+def no_commands(x, world: str | None = None, told: bool = False):
     """An answer as the pages show it: no tool sentence in it ends in an fp command (film_runs.without_commands)."""
     if isinstance(x, dict):
-        return {k: no_commands(v, k in TOLD) for k, v in x.items()}
+        return {k: no_commands(v, world, k in TOLD) for k, v in x.items()}
     if isinstance(x, (list, tuple)):
-        said = [(y, no_commands(y, told)) for y in x]
+        said = [(y, no_commands(y, world, told)) for y in x]
         return [now for was, now in said if now != "" or was == ""]  # a line that was only a command goes
-    return film_runs.without_commands(x) if told and isinstance(x, str) else x
+    return film_runs.without_commands(x, world) if told and isinstance(x, str) else x
 
 
 def parse_next(raw: str, data: dict) -> dict:
+    say = lambda told: film_words(film_runs.without_commands(told.strip()), data, False)  # noqa: E731
     m = NEXT_RE.fullmatch(raw.strip())
     if not m:
         return {"raw": raw, "step": None, "where": None,
-                "rung": None, "what": film_words(raw.removeprefix("NEXT: ").strip(), data, False),
+                "rung": None, "what": say(raw.removeprefix("NEXT: ")),
                 "waiting_on_director": False}
     rung = re.sub(r"\s*\([^()]*\)$", "", m["where"].strip()).rsplit(" ", 1)[-1]  # "s01 previs (track full)" -> previs
     return {"raw": raw, "step": m["step"].strip(), "rung": rung, "where": film_words(m["where"].strip(), data, True),
-            "what": film_words(m["what"].split(" -> ", 1)[0].strip(), data, False),
+            "what": say(m["what"].split(" -> ", 1)[0]),
             "waiting_on_director": m["what"].startswith("the director picks ")}
 
 
@@ -1958,7 +1962,8 @@ class App:
                 elif gone or record:
                     out.append({**row, "kind": "failed", "queue": gone["id"] if gone else None,
                                 "take": {"job": jb["id"], "n": record["n"]} if record else None,
-                                "what": f"{jb['id']}: {gone['ended']['said'] if gone else PROVIDER_REFUSED}"})
+                                "what": f"{jb['id']}: "
+                                        + (film_runs.without_commands(gone["ended"]["said"]) if gone else PROVIDER_REFUSED)})
         return out
 
     def job_brief(self, sc: dict, jb: dict, on_ladder: bool) -> dict:
@@ -2897,6 +2902,8 @@ class App:
             raise bad("v must be a version like v2")
         if body.get("act") not in ("keep", "unkeep", "use"):
             raise bad("act must be keep, unkeep or use")
+        if body["act"] == "keep":
+            self.refuse_during_turn(name, KEEP_WAITS)
         args = ["review", str(d.resolve()), scope, kind, v, body["act"]]
         note = need_text(body, "note", MAX_FREE_TEXT, required=False)
         if note:
@@ -3500,7 +3507,20 @@ class App:
                 "scenes": scenes, "cast": cast,
                 "locations": places, "library": library, "locks": data.get("locks") or [],
                 "learnings": data.get("learnings") or [], "flags": data.get("flags") or [],
-                "reports": data.get("reports") or [], "vocab": vocab}
+                "reports": data.get("reports") or [], "vocab": vocab, "next": self.next_ids(L, base)}
+
+    def next_ids(self, L: fp.Ledger, base: Path) -> dict:
+        """The next free id of a scene, a job and each scene's shots, as an add's form opens with it."""
+        world, taken, shots = L.data["scenes"], fp._taken_ids(L), {}
+        own = {sc["id"]: [x["id"] for group in self.scene_shots(base, sc)[:2] for x in group] for sc in world}
+        taken.update(x for ids in own.values() for x in ids)
+        for sc in world:  # a scene without a shot counts as the first shot of the world does, under its own id
+            like = next((ids[0] for ids in own.values() if ids), "")
+            named = next((x["id"] for x in world if like.startswith(f"{x['id']}_")), None)
+            first = f"{sc['id']}{like.removeprefix(named)}" if named else like
+            shots[sc["id"]] = fp.free_id(L, own[sc["id"]], first if re.search(r"[0-9]$", first) else f"{sc['id']}_sh1", taken)
+        return {"scene": fp.free_id(L, [x["id"] for x in world], "s01", taken),
+                "job": fp.free_id(L, [jb["id"] for sc in world for jb in sc["jobs"]], "j1", taken), "shots": shots}
 
     def library_row(self, name: str, base: Path, x: dict, used: dict) -> dict:
         f = self.file_obj(name, base, x.get("path"))
@@ -4261,11 +4281,11 @@ class App:
         except (OSError, ValueError):
             pass
 
-    def refuse_during_turn(self, name: str) -> None:
+    def refuse_during_turn(self, name: str, said: str = TURN_RUNNING) -> None:
         """409 while Claude works in this world (NO_TURN_ROUTES says why)."""
         with self.guard:
             if name in self.runs:
-                raise HttpError(409, TURN_RUNNING)
+                raise HttpError(409, said)
 
     def refuse_while_archiving(self, name: str) -> None:
         with self.guard:
@@ -5339,7 +5359,8 @@ def make_handler(app: App):
                 self.wfile.write(body)
 
         def _json(self, code: int, obj) -> None:
-            obj = no_commands(obj)
+            at = re.match(r"/api/projects/([^/?]+)", self.path)
+            obj = no_commands(obj, unquote(at[1]) if at else None)
             body = json.dumps(finite_json(obj), ensure_ascii=False, allow_nan=False).encode("utf-8", "replace")
             self._send(code, body, "application/json; charset=utf-8")
 

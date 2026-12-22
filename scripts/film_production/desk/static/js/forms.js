@@ -187,7 +187,7 @@ export function openSceneAdd(ctx, onAdded) {
     build: (data, again, close, added) => {
       const form = fieldForm({
         // the open film goes with the add (fixed) unless the director picks another one in the field
-        project: ctx.project, op: "scene.add", fixed: ctx.film ? { film: ctx.film } : {}, fields: sceneFields(data, true), values: { film: ctx.film || "" }, saveLabel: "Add the scene", model: data.model,
+        project: ctx.project, op: "scene.add", fixed: ctx.film ? { film: ctx.film } : {}, fields: sceneFields(data, true), values: { sid: data.model.next.scene, film: ctx.film || "" }, saveLabel: "Add the scene", model: data.model,
         onSaved: async (res) => {
           const sid = res.change && typeof res.change.item === "string" ? res.change.item.replace(/^scene:/, "") : null;
           added(res, sid && onAdded ? { go: () => onAdded(sid) } : {});
@@ -257,7 +257,7 @@ export function openShotAdd(ctx, scene) {
   return formDialog(ctx, `Add a shot to ${scene}`, {
     build: (data, again, close, added) => {
       const form = fieldForm({
-        project: ctx.project, op: "shot.add", fixed: { scene }, fields: shotFields(data, true), values: {}, saveLabel: "Add the shot", model: data.model,
+        project: ctx.project, op: "shot.add", fixed: { scene }, fields: shotFields(data, true), values: { id: data.model.next.shots[scene] }, saveLabel: "Add the shot", model: data.model,
         onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
       });
       return { el: form.el };
@@ -864,7 +864,7 @@ export function openJobAdd(ctx, scene, onAdded) {
         { key: "route", label: "Provider route", kind: "text" },
       ];
       const form = fieldForm({
-        project: ctx.project, op: "job.add", fields, values: { scene: sceneSel }, saveLabel: "Add the job", model: data.model,
+        project: ctx.project, op: "job.add", fields, values: { scene: sceneSel, id: data.model.next.job }, saveLabel: "Add the job", model: data.model,
         onSaved: async (res) => {
           const jid = res.change && typeof res.change.item === "string" ? res.change.item.replace(/^job:/, "") : null;
           added(res, jid && onAdded ? { go: () => onAdded(jid) } : {});
@@ -1031,10 +1031,10 @@ export function openTextForm(ctx, scope, kind, { textUrl = null, version = null,
       const out = h("div", { class: "fm-out" });
       const ramify = ramifyToggle();
       let busy = false;
-      if (!textUrl) area.value = start;
+      if (!textUrl) area.value = area.defaultValue = start;
       if (textUrl) {
         area.placeholder = "Reading the current version...";
-        api.text(textUrl).then((r) => { if (!area.value) area.value = (r && r.text) || ""; area.placeholder = ""; }, (e) => { area.placeholder = ""; add(out, h("div", { class: "small amber" }, `The current text could not be read: ${errorText(e)}`)); });
+        api.text(textUrl).then((r) => { if (!area.value) area.value = area.defaultValue = (r && r.text) || ""; area.placeholder = ""; }, (e) => { area.placeholder = ""; add(out, h("div", { class: "small amber" }, `The current text could not be read: ${errorText(e)}`)); });
       }
       const save = button("Save as a new version", {
         kind: "primary small",

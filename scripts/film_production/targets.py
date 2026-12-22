@@ -225,7 +225,7 @@ def clip_video(L, job: dict, problems: list[str]) -> dict | None:
         return g
     g["sha1"] = fp.facts(f)[0]
     if clip.get("path") and clip.get("sha1") and clip["sha1"] != g["sha1"]:
-        problems.append(f"the job clip {stored} changed since fp job add: cut a new job from the blockout")
+        problems.append(f"the job clip {stored} changed since the job was added: cut a new job from the blockout")
     return g
 
 
@@ -722,8 +722,8 @@ def write_package(L, sc: dict, job: dict) -> tuple[list[str], list[str]]:
     jj = pkg.get("job_json")
     write_jj = bool(pkg["target"] == "seedance" and jj and jj["by"] == "model" and not problems)
     if jj and jj["by"] == "model" and problems:
-        jj["note"] = ("not written: the package has problems; a job.json already in the job folder is from an earlier "
-                      "fp package --write")
+        jj["note"] = ("not written: the package has problems; a job.json already in the job folder is from an "
+                      "earlier write")
     paths = []
     write_json(jdir / PACKAGE, pkg)
     paths.append(fp.posix(jdir / PACKAGE))

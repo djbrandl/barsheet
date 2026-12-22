@@ -2792,14 +2792,19 @@ def ref_line(entry: dict | None) -> str | None:
     return f"ref: {ref}" if ref else None
 
 
-def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
-    sl = slot(kind_type, obj, kind)
-    f = need_version(L, kind, a.path)
-    if PANEL_MARK in os.environ and f.is_file():  # the words a turn wrote over a kept version are not registered
+def not_over_kept(L: Ledger, f: Path) -> None:
+    """Refuse a turn's file that is a kept version's own: the words it wrote over that version are not registered."""
+    if PANEL_MARK in os.environ and f.is_file():
         for x in kept_versions(L.data):
             if x.get("path") and abs_path(L, str(x["path"])).resolve() == f.resolve():
                 raise refusal(f"The director kept the version in {x['path']}: a turn does not write over it. Write the new "
                               "words into a new file and register that one.")
+
+
+def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
+    sl = slot(kind_type, obj, kind)
+    f = need_version(L, kind, a.path)
+    not_over_kept(L, f)
     if kind_type in (PROJECT, "film") and kind in FILM_KINDS + ("song",) and f.suffix.lower() != ".md":
         raise UserError(f"a {kind} version is one markdown file (.md): {f.name}")
     inputs = previs_inputs(L, kind, f)
@@ -4618,7 +4623,7 @@ def cmd_gate(a):
         gate["evidence"] = a.evidence
     if a.name == "finish":
         film = pick_film(L.data, a.film)
-        film["finish"] = gate
+        film["finish"] = {**{k: v for k, v in (film.get("finish") or {}).items() if k == "evidence"}, **gate}
         where = f" for film {film['id']}" if len(L.data.get("films") or []) > 1 else ""
     elif a.film is not None:
         raise refusal("Only the finish gate belongs to a film; the other gates are the world's.")
@@ -4636,6 +4641,7 @@ def cmd_adopt(a):
     sl = slot(kind_type, obj, a.kind)
     check_date(a.date)
     f = need_version(L, a.kind, a.path)
+    not_over_kept(L, f)
     inputs = previs_inputs(L, a.kind, f)
     entry = new_version(L, sl, f, note=a.note, v=norm_v(a.v) if a.v else None, date=a.date)
     if inputs:
@@ -5651,6 +5657,21 @@ def _taken_ids(L: Ledger) -> set[str]:
     """Every id a scene, shot or job of the world has, or had and left versions under."""
     return {key.split("/")[0] for key in L.data.get("removed_max") or {}} | {
         x["id"] for sc in L.data["scenes"] for x in (sc, *sc["shots"], *sc["jobs"])}
+
+
+def free_id(L: Ledger, ids: list[str], first: str, taken: set[str]) -> str:
+    """The id a form fills in for one more of `ids` (in their order): the newest numbered one's pattern counted on, by tens
+    where the numbers go by tens; `first` when none has a number. Never one that is taken or left files behind."""
+    last = next((m for x in reversed(ids) if (m := re.fullmatch(r"(.*?)([0-9]{1,6})", x))), None)
+    stem, digits = last.groups() if last else re.fullmatch(r"(.*?)([0-9]+)", first).groups()
+    used = [int(m[1]) for x in ids if (m := re.fullmatch(re.escape(stem) + r"([0-9]{1,6})", x))]
+    start = used[0] if used else int(digits)
+    step = 10 if len(digits) > 1 and start and start % 10 == 0 else 1
+    n = (max(used) // step + 1) * step if used else start
+    while (new := f"{stem}{n:0{len(digits)}d}") in taken or any(
+            (L.dir / folder / new).exists() for folder in ("jobs", "scenes", "stills", "previs", "blockout", "refs")):
+        n += step
+    return new
 
 
 def _fresh_scene_id(L: Ledger, sc: dict, taken: set[str]) -> str:

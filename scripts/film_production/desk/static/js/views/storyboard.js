@@ -523,7 +523,7 @@ function openDetail(L, scene, shot) {
 }
 
 function buildComposer(L, d) {
-  const area = h("textarea", { class: "textarea", rows: 3, attrs: { "aria-label": "Add a note" } });
+  const area = h("textarea", { class: "textarea", rows: 3, dataset: { kept: "" }, attrs: { "aria-label": "Add a note" } }); // an unsent note is kept
   d.area = area;
   area.value = NOTE_DRAFTS.get(draftKey(L, d.shotId)) || "";
   const send = button("Add note", { kind: "primary", small: true, onClick: () => submit() });

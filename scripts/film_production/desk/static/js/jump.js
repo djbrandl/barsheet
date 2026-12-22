@@ -101,7 +101,7 @@ export function openJump(here, go) {
   let on = 0;
   let closed = false;
   const input = h("input", {
-    class: "input", type: "text", placeholder: "A scene, cast member, take, version...",
+    class: "input", type: "text", placeholder: "A scene, cast member, take, version...", dataset: { asks: "" },
     attrs: { role: "combobox", "aria-label": "Find", "aria-expanded": "true", "aria-controls": "jump-list", "aria-autocomplete": "list", autocomplete: "off" },
   });
   const list = h("div", { class: "jump-list", id: "jump-list", attrs: { role: "listbox", "aria-label": "Found" } });

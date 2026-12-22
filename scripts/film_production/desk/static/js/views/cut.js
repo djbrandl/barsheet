@@ -1068,6 +1068,7 @@ function renderFinish(mine) {
         ? h("p", {}, `${done ? "Finished" : "Marked failed earlier"}${g.date ? `, ${fmt.date(g.date)}` : ""}. `,
             file ? h("a", { href: file.url, target: "_blank", rel: "noopener" }, file.name || str(g.evidence)) : str(g.evidence || ""))
         : null,
+      !done && !(g && g.state === "failed") && file ? h("p", { class: "small muted" }, "The finished file: ", h("a", { href: file.url, target: "_blank", rel: "noopener" }, file.name)) : null,
       done ? null : note,
       act.el);
   });

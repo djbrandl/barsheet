@@ -112,8 +112,11 @@ export function budgetRow(b) {
   if (!b) return null;
   if (b.usd === null) return ["Film's budget", `none set; ${fmt.money(b.spent)} spent on ${b.title || b.film} so far`];
   const words = `${fmt.money(b.after)} of ${fmt.money(b.usd)} with this take (${fmt.money(b.spent)} spent so far${b.unpriced ? `, ${b.unpriced} not priced` : ""})`;
-  return ["Film's budget", b.over ? [words, h("div", { class: "red" }, budgetOver(b))] : words];
+  return ["Film's budget", words];
 }
+/** The row of the press that spends, under the line that says the take goes over the film's budget: in sight, never folded. */
+export const paidRow = (b, ...press) => [b && b.over ? h("div", { class: "rev-line red", attrs: { role: "status" } }, budgetOver(b)) : null,
+  h("div", { class: "row wrap" }, press)];
 export const budgetOver = (b) => `This take goes ${fmt.money(b.over)} over the budget of ${b.title || b.film}.`;
 
 function quoteView(kind, q) {

@@ -347,18 +347,23 @@ REQUEST_UNSURE = ("the provider gave no clear answer: the request may still be q
 FETCH_REFUSED = "the provider did not say how the take is going: it may still be running, and it can be fetched later"
 
 
-# a command line in a tool's words: in brackets, or from where it begins to the end of the line or the bracket
-COMMAND = r"(?:fp (?:art|adopt|affected|audio|background|bible|cast|continuity|cost|film|flag|gate|init|job|learn|line|location|lock|" \
-          r"next|note|package|plan|project|ready|ref|revert|review|scene|sends|shot|shots|status|take)\b|pipelines/\S+\.py|seedance_http)"
-COMMAND_IN = re.compile(rf"\s*\((?:{COMMAND})(?:[^()]|\([^()]*\))*\)")
-COMMAND_ON = re.compile(rf"\s*(?:->|[:;,.])?\s*(?:\b(?:then|or|run|with|use|by hand:)\s+)*`?{COMMAND}[^()\n]*(?=\)|$)", re.M)
+NOTICES_MARK = "the list of what is missing"  # in a local render's mark: a new notice is seen before the start
+# a command line in a tool's words: in brackets, or from where it begins to the end of the line or the bracket. It names
+# the world after its verb (or `<p>`), which the director's own "fp take notes for music" does not
+COMMAND = r"(?:fp init\b|fp (?:art|adopt|affected|audio|background|bible|cast|continuity|cost|film|flag|gate|job|learn|line|location|lock|" \
+          r"next|note|package|plan|project|ready|ref|revert|review|scene|sends|shot|shots|status|take) " \
+          r"(?:<p>|\.\.\.|\"[^\"\n]*\"|WORLD)(?![\w.-])|pipelines/\S+\.py|seedance_http)"
 
 
-def without_commands(text: str) -> str:
-    """A tool's words as a page shows them: what is missing or refused, without the command that a terminal would take."""
-    if not re.search(COMMAND, text):
+def without_commands(text: str, world: str | None = None) -> str:
+    """A tool's words as a page shows them: what is missing or refused, without the command that a terminal would take.
+    `world`: the one the words are about (None: any name counts as one)."""
+    command = COMMAND.replace("WORLD", rf"(?:[^\s()]*[\\/])?{re.escape(world)}" if world else r"[^\s()]+")
+    if not re.search(command, text):
         return text
-    return COMMAND_ON.sub("", COMMAND_IN.sub("", text)).strip()
+    text = re.sub(rf"\s*\((?:{command})(?:[^()]|\([^()]*\))*\)", "", text)
+    return re.sub(rf"\s*(?:->|[:;,.])?\s*(?:\b(?:then|or|run|with|use|by hand:)\s+)*`?{command}[^()\n]*(?=\)|$)", "",
+                  text, flags=re.M).strip()
 
 
 class Cleaner:
@@ -2185,8 +2190,11 @@ class RunManager:
         pr = s["prompt"] or {}
         sent = {"the prompt": str(pr.get("sha1_now")), "the render's settings": self._package_settings(jdir),
                 "what ComfyUI holds": digest([canvas["id"], canvas["holds"], canvas["lines"]]),
+                NOTICES_MARK: digest(g["notices"]),
                 **{f"{x['role']} {i}, {x['path']}": str(x["sha1_now"]) for i, x in enumerate(s["files"], 1)}}
-        out |= {"mark": sent, "changed": self.not_as_shown(mark, sent)}
+        changed = self.not_as_shown(mark, sent)
+        changed = [x for x in changed if not x.startswith(NOTICES_MARK)] or changed  # said only when nothing else says it
+        out |= {"mark": sent, "changed": changed}
         q = {"id": secrets.token_urlsafe(24), "job": job, "dir": jdir, "rev": rev, "pkg": pkg_sha,
              "size": facts["size"], "canvas": canvas["id"], "unread": canvas["holds"] is None,
              "expires": time.monotonic() + LOCAL_QUOTE_S}

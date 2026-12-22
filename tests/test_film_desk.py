@@ -2905,7 +2905,7 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     ok(d, {"op": "job.add", "scene": "s01", "id": "j_new", "duration": 4, "target": "h3"})
     ok(d, {"op": "job.ref.add", "scene": "s01", "id": "j_new", "ref": "r001", "role": "location"})
     m = d.get("/api/projects/beta/model")[1]
-    assert set(m) == {"scenes", "cast", "locations", "library", "learnings", "flags", "reports", "vocab", "film",
+    assert set(m) == {"scenes", "cast", "locations", "library", "learnings", "flags", "reports", "vocab", "next", "film",
                       "films", "locks"}
     assert (m["film"], [f["id"] for f in m["films"]], m["locks"]) == (None, ["f01"], [])
     v = m["vocab"]
@@ -3483,6 +3483,9 @@ def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs_in_its
         held = path.removeprefix("/api/projects/beta/") in server.NO_TURN_ROUTES
         got = d.post(path, body, headers=SAME)[:2]
         assert got == (409, {"error": server.TURN_RUNNING}) if held else got[0] == code, path
+    keep, before = {"scope": "s01", "kind": "beats", "v": "v1"}, (d.projects / "beta/production.json").read_bytes()
+    assert d.post("/api/projects/beta/review", {**keep, "act": "keep"})[:2] == (409, {"error": server.KEEP_WAITS})
+    assert (d.projects / "beta/production.json").read_bytes() == before
     for path, body in readers:                                                 # prepare routes that only read
         assert d.post(path, body, headers=SAME)[0] == 200, path
     assert calls == ["resume", "local_start", "voices_refresh", "local_prepare", "review_prepare", "voice_prepare"]
@@ -3801,6 +3804,9 @@ def test_the_film_is_finished_with_one_press_and_undone_with_one(pdesk):
     f01 = film()
     assert f01["finish_file"]["path"] == "jobs/j_b/take_2.mp4" and f01["finish_file"]["exists"] is True
     assert d.get("/api/projects/beta/model")[1]["films"][0]["finish_file"] == f01["finish_file"]
+    for state in ("pending", "pass"):  # taken back and pressed again without a note: the file's link stays
+        ok(d, {"op": "gate.finish", "fid": "f01", "state": state})
+        assert film()["finish_file"] == f01["finish_file"], state
 
 
 def test_a_verdict_is_taken_back_by_its_change_and_a_rejection_needs_no_reason(pdesk):
@@ -4561,3 +4567,26 @@ def test_no_page_shows_a_command_as_the_way_out(pdesk):
     words = "They say fp art aloud (fp art p s01 beats add x)."  # the director's own words are never touched
     saved = ok(d, {"op": "scene.set", "sid": "s02", "purpose": words})
     assert any(f["after"] == words for f in saved["change"]["fields"]) and words in json.dumps(d.get("/api/projects/beta/model")[1])
+    spent = "fp take notes for music"
+    assert fp.main(["cost", str(beta), "add", "--what", spent, "--usd", "3"]) in (0, None)
+    assert [c["what"] for c in d.get("/api/projects/beta/spend")[1]["other"]] == [spent]
+    told = {"error": f"The film '{spent}' is not here: fp film beta list", "lines": [spent, "fp art <p> s01 beats add X"]}
+    assert server.no_commands(told, "beta") == {"error": f"The film '{spent}' is not here", "lines": [spent]}
+
+
+def test_an_add_opens_with_the_next_free_id(pdesk):
+    d, beta = pdesk, pdesk.projects / "beta"
+    ids = lambda: d.get("/api/projects/beta/model")[1]["next"]
+    led = d.ledger("beta")
+    assert (ids()["scene"], ids()["job"]) == ("s02", "j1") and [s["id"] for s in led["scenes"]] == ["s01"]
+    assert ids()["shots"]["s01"] not in json.dumps(d.get("/api/projects/beta/storyboard")[1])
+    for _ in range(3):  # each is taken as it stands, and the next one counts on
+        now = ids()
+        assert fp.main(["scene", str(beta), "add", now["scene"], "--name", "More"]) in (0, None)
+        assert fp.main(["job", str(beta), "s01", "add", now["job"], "--duration", "5"]) in (0, None)
+        assert fp.main(["shot", str(beta), "s01", "add", now["shots"]["s01"], "--range", "0", "2"]) in (0, None)
+    assert (ids()["scene"], ids()["job"]) == ("s05", "j4")
+    L = fp.Ledger(str(beta))
+    for have, first, want in ((["s1", "s2"], "s01", "s3"), (["s01_sh010", "s01_sh020"], "s01_sh1", "s01_sh030"), ([], "s02_sh010", "s02_sh010"),
+                              (["sh1", "sh2"], "sh1", "sh3"), (["j_b"], "j1", "j5"), (["a9", "b_07"], "j1", "b_08")):
+        assert fp.free_id(L, have, first, {"j1", "j2", "j3", "j4"}) == want, have

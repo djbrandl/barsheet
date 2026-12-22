@@ -9,7 +9,7 @@ import { openJobForm, openJobAdd, openTextForm, openFlagAdd } from "../forms.js"
 import { packagePanel } from "../panels.js";
 import { runOp } from "../form.js";
 import { versionMenu } from "../verdicts.js";
-import { runPanel, quoteFacts, sendsRows, missingView, timeRow, budgetRow, routeWords } from "../runs.js";
+import { runPanel, quoteFacts, sendsRows, missingView, timeRow, budgetRow, paidRow, routeWords } from "../runs.js";
 import { queueLine } from "./queue.js";
 import { stepHref } from "../nav.js";
 import { continuityLines } from "../continuity.js";
@@ -808,7 +808,7 @@ function renderTake() {
 
   const showResults = phase !== "none" && phase !== "loading" && phase !== "error" && phase !== "running";
   const [unfinished, open] = showResults ? requestsOf(st, job.id) : [[], []];
-  const again = phase === "idle" && canStart(job, tk.facts && tk.facts.data) ? { usd: tk.facts.data.usd } : null;
+  const again = phase === "idle" && canStart(job, tk.facts && tk.facts.data) ? { usd: tk.facts.data.usd, budget: tk.facts.data.budget } : null;
   const resultsSig = showResults
     ? JSON.stringify([run && [run.id, run.state, run.take, run.usd, run.exit, run.log_refused, run.resume_id, (run.lines || []).length], mine.dismissed.has(run && run.id), unfinished, open, again, mine.clearing, st && st.fetch_time, tk.note, mine.resuming, rs.elsewhere])
     : "off";
@@ -879,11 +879,11 @@ const requestsOf = (st, jobId) => ["unfinished", "unanswered"].map((k) => ((st &
 /** Whether a press can go on to a paid take of this job as it is now (f: its check-facts). */
 const canStart = (job, f) => !!f && !(f.gate && !f.gate.ok) && !!job.cap;
 
-/** The unsettled paid requests. again: {usd} when the press that closes one can go on to a new take at that price or less. */
+/** The unsettled paid requests. again: {usd, budget} when the press that closes one can go on to a new take at that price or less. */
 function openView(jobId, unfinished, open, again, rs) {
   return [open.length ? h("div", { class: "rev-unfinished" }, open.map((u) => h("div", { class: "col" },
     h("div", { class: "rev-line amber", attrs: { role: "status" } }, u.said),
-    h("div", { class: "row wrap" }, notMadeButton(jobId, u, open.length === 1 ? again : null, rs))))) : null,
+    paidRow(open.length === 1 && again && again.budget, notMadeButton(jobId, u, open.length === 1 ? again : null, rs))))) : null,
   unfinished.length ? h("div", { class: "rev-unfinished" },
     h("div", { class: "rev-sub" }, "Paid for, and not here yet"),
     unfinished.map((u) => h("div", { class: "row wrap rev-unf-row" },
@@ -1073,7 +1073,7 @@ function idleView(job, rs, elsewhereLine, open) {
       h("div", { class: "row wrap" }, button("Set cap", { kind: "primary", onClick: () => setCap(job) })));
   }
   return h("div", { class: "col" }, missingBeside(f, job), elsewhereLine,
-    h("div", { class: "row wrap" }, f.usd === null
+    paidRow(f.budget, f.usd === null
       ? askButton(f, rs)
       : button(`Start the paid take: ${money(f.usd)}`, { kind: "primary danger rev-spend", disabled: rs.elsewhere, onClick: () => doPrepare(f.usd) })),
     h("p", { class: "small muted" }, f.usd === null
@@ -1146,7 +1146,7 @@ function readyView(job) {
   return h("div", { class: "col rev-ready" },
     q.sends ? quoteFacts(sendsRows(q.sends, { plain: true })) : null,
     missingBeside(q, job),
-    h("div", { class: "row wrap" }, tk.startBtn, h("span", { class: "muted small" }, "It is charged when it is sent. This price holds for ", tk.countEl)));
+    paidRow(q.budget, tk.startBtn, h("span", { class: "muted small" }, "It is charged when it is sent. This price holds for ", tk.countEl)));
 }
 
 // ---- the clock: the quote's countdown and the running time

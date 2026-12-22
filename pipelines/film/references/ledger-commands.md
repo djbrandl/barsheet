@@ -119,7 +119,7 @@ fp line <p> <sid> set <lNN> [same flags] | remove <lNN> [--keep-audio] | list [-
 fp audio <p> <sid> set <aNN> [--label T] [--at SEC] [--in SEC] [--gain DB] [--mute on|off]
 fp audio <p> <sid> remove <aNN>                              # the entry goes, the file stays; an id is never reused
 fp cost <p> add --usd X --what "..." [--route R] [--job J]
-fp gate <p> <name> pass|fail|pending [--evidence "..."] [--film F]   # finish: the film's; --evidence is a note, optional (--film or the only film); others the world's
+fp gate <p> <name> pass|fail|pending [--evidence "..."] [--film F]   # finish: the film's; --evidence is a note, optional, kept when the finish is taken back (--film or the only film); others the world's
 fp adopt <p> <scope> <kind> <path-or-dir> [--v N] [--note "..."] [--verdict approved|rejected|pending] [--date ISO]
 fp verify <p>                     # every registered file, folder and job clip exists and matches its sha1 (wanted entries have none)
 fp status <p> [--film F] [--json]   # one screen: asset states, per film its line, per scene step + status + track,

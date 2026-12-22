@@ -1686,6 +1686,12 @@ def test_a_local_or_voice_press_names_what_is_not_as_shown(lw, vw):
     assert q["changed"] == again["changed"] == [] and again["mark"] == q["mark"]
     touch(lw.alpha / "jobs/j1/prompt.txt", "Other words.\n")
     assert lw.mgr.local_prepare("alpha", "j1", mark=q["mark"])["changed"] == ["the prompt changed"]
+    q = lw.mgr.local_prepare("alpha", "j1")
+    whole = lw.mgr._job_gate
+    lw.mgr._job_gate = lambda *a: {**whole(*a), "notices": ["the look plate changed since the last take"]}
+    now = lw.mgr.local_prepare("alpha", "j1", mark=q["mark"])  # a notice the panel did not show is shown before it starts
+    assert now["changed"] == ["the list of what is missing changed"] and now["notices"] == ["the look plate changed since the last take"]
+    assert lw.mgr.local_prepare("alpha", "j1", mark=now["mark"])["changed"] == []
     v = vw.mgr.voice_prepare("proj", "s01")
     assert v["changed"] == [] and vw.mgr.voice_prepare("proj", "s01", None, v["mark"])["changed"] == []
     led = json.loads((vw.p / "production.json").read_text(encoding="utf-8"))

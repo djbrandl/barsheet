@@ -369,7 +369,7 @@ def test_seedance_changed_clip(proj):
     add_job(proj, "j1", target="seedance", route="fal-seedance", h3=None, refs=[("r002", "character")])
     touch(proj / "jobs/j1/clip.mp4", b"other")
     _, problems = comp(proj, "j1")
-    assert has(problems, "the job clip jobs/j1/clip.mp4 changed since fp job add")
+    assert has(problems, "the job clip jobs/j1/clip.mp4 changed since the job was added")
 
 
 def test_seedance_hand_written_job_json_with_refs_is_a_problem(proj):

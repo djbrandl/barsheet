@@ -196,7 +196,7 @@ async function edit(L, kind, version) {
         ? `The file of ${version.v} could not be read, so it is not changed. Save as a new version writes ${next}.`
         : `${version.v} is not the one in use, so it is edited as a new one: Save as a new version keeps ${version.v} and writes ${next}.`;
   const area = h("textarea", { class: "textarea st-edit", rows: 22, attrs: { "aria-label": `The text of ${words}` } });
-  area.value = typeof start === "string" ? start : "";
+  area.value = area.defaultValue = typeof start === "string" ? start : "";
   const note = h("input", { class: "input", type: "text", attrs: { "aria-label": "Note (optional)" } });
   const out = h("div", { class: "fm-out" });
   const ramify = ramifyToggle();

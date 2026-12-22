@@ -296,13 +296,14 @@ function optionsOf(spec) {
   return raw.map((o) => (Array.isArray(o) ? o : [String(o), String(o)]));
 }
 
+/** `set` takes the server's value: a text box's defaultValue is what is saved (keys.js, ui.js modal). */
 function buildControl(spec, onInput) {
   const label = spec.label;
   switch (spec.kind) {
     case "area": {
       const el = h("textarea", { class: "textarea", rows: spec.rows || 3, attrs: { "aria-label": label } });
       el.addEventListener("input", onInput);
-      return { el, get: () => el.value, set: (v) => { el.value = v; }, focus: () => el.focus() };
+      return { el, get: () => el.value, set: (v) => { el.value = el.defaultValue = v; }, focus: () => el.focus() };
     }
     case "select": {
       const el = h("select", { class: "select", attrs: { "aria-label": label } });
@@ -343,13 +344,13 @@ function buildControl(spec, onInput) {
       const b = h("input", { class: "input narrow", type: "number", step: "0.01", attrs: { "aria-label": `${label}: end, seconds` } });
       a.addEventListener("input", onInput);
       b.addEventListener("input", onInput);
-      return { el: h("div", { class: "row" }, a, h("span", { class: "faint small" }, "to"), b), get: () => [a.value, b.value], set: ([x, y]) => { a.value = x; b.value = y; }, focus: () => a.focus() };
+      return { el: h("div", { class: "row" }, a, h("span", { class: "faint small" }, "to"), b), get: () => [a.value, b.value], set: ([x, y]) => { a.value = a.defaultValue = x; b.value = b.defaultValue = y; }, focus: () => a.focus() };
     }
     default: {
       const type = spec.kind === "int" || spec.kind === "num" ? "number" : "text";
       const el = h("input", { class: `input${type === "number" ? " narrow" : ""}`, type, step: spec.kind === "num" ? "any" : undefined, placeholder: spec.placeholder || "", attrs: { "aria-label": label } });
       el.addEventListener("input", onInput);
-      return { el, get: () => el.value, set: (v) => { el.value = v; }, focus: () => el.focus(), line: true };
+      return { el, get: () => el.value, set: (v) => { el.value = el.defaultValue = v; }, focus: () => el.focus(), line: true };
     }
   }
 }
@@ -449,7 +450,10 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
     busy = false;
     if (res) {
       // what was sent is now the server's value: the form is clean until the re-read says otherwise
-      for (const k of keys) server[k] = rows.get(k).ctl.get();
+      for (const k of keys) {
+        const { ctl } = rows.get(k);
+        ctl.set(server[k] = ctl.get());
+      }
       if (onSaved) await onSaved(res);
     }
     sync();

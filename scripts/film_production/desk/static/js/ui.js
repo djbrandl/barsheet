@@ -298,7 +298,9 @@ function trapTab(e, root) {
 /**
  * modal({title, body, actions: [{label, kind, onClick(close)}], foot: [nodes], wide, onClose}) -> {close, el, buttons}
  * (`buttons` are the action buttons, in order; `foot` nodes sit at the footer's start, before them).
- * Escape and a click on the backdrop close it. An action without onClick just closes.
+ * Escape and a click on the backdrop close it. An action without onClick just closes. With words typed in it that are not
+ * saved (a box's defaultValue is what is saved, as in keys.js), Escape, Close and the backdrop ask once first; a box
+ * marked data-asks or data-kept loses nothing.
  */
 export function modal({ title, body, actions = [], foot: footNodes = [], wide = false, onClose } = {}) {
   let closed = false;
@@ -312,11 +314,16 @@ export function modal({ title, body, actions = [], foot: footNodes = [], wide = 
     if (onClose) onClose();
     if (previous && previous.isConnected && previous.focus) previous.focus();
   };
+  const typed = new Set();
+  const leave = async () => {
+    const words = [...typed].some((el) => el.isConnected && el.value.trim() !== el.defaultValue.trim());
+    if (!words || await confirmDialog({ title: "Close without saving?", text: "What you typed here is not saved.", confirmLabel: "Close without saving", kind: "reject" })) close();
+  };
   const onKey = (e) => {
     if (overlays().lastElementChild !== backdrop) return; // only the top overlay answers the keyboard
     if (e.key === "Escape") {
       e.stopPropagation();
-      close();
+      leave();
     } else if (e.key === "Tab") trapTab(e, box);
   };
   const buttons = actions.map((a) => button(a.label, { kind: a.kind || "", onClick: () => (a.onClick ? a.onClick(close) : close()) }));
@@ -324,10 +331,11 @@ export function modal({ title, body, actions = [], foot: footNodes = [], wide = 
   const foot = buttons.length || extra.length ? h("div", { class: "modal-foot" }, extra, extra.length ? h("span", { class: "spacer" }) : null, buttons) : null;
   const box = h("div", { class: `modal${wide ? " wide" : ""}`, attrs: { role: "dialog", "aria-modal": "true" } },
     h("div", { class: "modal-head" }, h("span", { class: "truncate" }, title || ""), h("span", { class: "spacer" }),
-      button("Close", { kind: "ghost small", onClick: close })),
+      button("Close", { kind: "ghost small", onClick: leave })),
     h("div", { class: "modal-body" }, body),
     foot);
-  const backdrop = h("div", { class: "backdrop", on: { mousedown: (e) => { if (e.target === backdrop) close(); } } }, box);
+  const backdrop = h("div", { class: "backdrop", on: { mousedown: (e) => { if (e.target === backdrop) leave(); } } }, box);
+  box.addEventListener("input", (e) => { if (e.target.matches("textarea, input[type=text], input[type=number]") && !e.target.matches("[data-asks], [data-kept]")) typed.add(e.target); });
   overlays().appendChild(backdrop);
   openOverlays.add(close);
   document.addEventListener("keydown", onKey, true);
@@ -368,7 +376,7 @@ export function promptDialog({ title = "", text = "", label = "", required = fal
     const control = multiline
       ? h("textarea", { class: "textarea", rows: 4, placeholder })
       : h("input", { class: "input", type, placeholder });
-    control.value = initial;
+    control.value = control.defaultValue = initial;
     const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
     const submit = async (close) => {
       if (busy) return;
