@@ -3051,7 +3051,8 @@ def test_a_turn_carries_the_house_rules_and_the_film_rules_read_at_launch(tmp_pa
 def test_a_turn_gets_any_prompt_text_back_exactly_and_never_runs_through_a_batch_file(claude_desk, tmp_path):
     d = claude_desk
     nasty = 'a & b | c > d % e %PATH% "q" ^ \\" end\nnext line'
-    argv = d.app.claude_command("alpha", None, "sonnet", {}, extra=nasty)
+    argv, rules = server.settings_in_file(d.app.claude_command("alpha", None, "sonnet", {}, extra=nasty), tmp_path)  # as it starts
+    assert json.loads(rules)["permissions"]["deny"] and server.command_chars(argv) < server.COMMAND_MAX
     import subprocess
     out = subprocess.run([sys.executable, "-c", "import sys, json; print(json.dumps(sys.argv[1:]))", *argv[1:]],
                          capture_output=True, text=True, encoding="utf-8", check=True).stdout
