@@ -5095,8 +5095,16 @@ def prepare_by_hand(L: Ledger, entry: dict) -> tuple[Path, dict]:
     if not prompt:
         raise refusal(f"Library {rid} has no prompt yet. Write one first.")
     folder = L.dir / HAND_DIR / rid
+    try:
+        return folder, lay_out(L, entry, folder, prompt)
+    except OSError:
+        raise refusal(f"The folder {HAND_DIR}/{rid} could not be written: a file in it may be open in another program. "
+                      "Close it and press again.")
+
+
+def lay_out(L: Ledger, entry: dict, folder: Path, prompt: str) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
-    for x in hand_list(L, rid).get("references", []):
+    for x in hand_list(L, entry["id"]).get("references", []):
         if re.match(r"\d\d_", Path(x["copy"]).name):  # only a copy this made
             (folder / Path(x["copy"]).name).unlink(missing_ok=True)
     refs = []
@@ -5107,7 +5115,7 @@ def prepare_by_hand(L: Ledger, entry: dict) -> tuple[Path, dict]:
     (folder / "prompt.txt").write_text(prompt + "\n", encoding="utf-8")
     done = {"date": now(), "route": entry["route"], "prompt": prompt, "references": refs}
     (folder / HAND_LIST).write_text(json.dumps(done, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return folder, done
+    return done
 
 
 def hand_list(L: Ledger, rid: str) -> dict:

@@ -80,9 +80,10 @@ GET  /api/loras?q=                  the Krea LoRAs on this PC whose folder and n
                                     folder, strength, on, trigger, unclear, about}], more, there}
 GET  /api/krea-guide                what the Krea guide says goes in each of a prompt's nine fields: {fields: [{key,
                                     label, words}], there}; read only
-POST /api/projects/<p>/hand/prepare {id}: lays out what a wanted picture made by hand needs (its prompt, copies of its
-                                    references) in <p>/by_hand/<id> and opens that folder when it holds references:
-                                    {folder, opened, references}; nothing is sent anywhere; this page's own request only
+POST /api/projects/<p>/hand/prepare {id, prompt?}: lays out what a wanted picture made by hand needs (its prompt, copies
+                                    of its references) in <p>/by_hand/<id> and opens that folder when it holds references:
+                                    {folder, opened, references}; prompt: the words copied, refused (409) when they are
+                                    not the entry's any more; nothing is sent anywhere; this page's own request only
 GET  /api/routines                  {routines: [{name, title, asks}]} from pipelines/film/routines/*.md
                                     (every run POST needs Sec-Fetch-Site: same-origin and is refused when encoded;
                                     each is runs.py's: checks, quotes, refusals, slots)
@@ -3772,7 +3773,10 @@ class App:
     def hand_prepare(self, name: str, body: dict) -> dict:
         """Lay out a wanted picture's prompt and references and open their folder on this PC, for the director to make it
         in their own browser. Nothing leaves the PC."""
-        rid = need_id(body, "id")
+        rid, words = need_id(body, "id"), body.get("prompt")
+        entry = next((x for x in fp.library_of(self.load(name)[0].data) if x.get("id") == rid), None)
+        if entry and words is not None and words != (entry.get("prompt") or ""):  # what was copied is what must be on record
+            raise HttpError(409, f"The prompt of {rid} changed since the page was read. Press again to copy the new one.")
         self.write(name, "fp.py", ["ref", str(self.proj_dir(name)), "prepare", rid])
         L = self.load(name)[0]
         refs = [x["what"] for x in fp.hand_list(L, rid).get("references", [])]

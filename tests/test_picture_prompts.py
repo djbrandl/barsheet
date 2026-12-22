@@ -225,6 +225,25 @@ def test_what_cannot_be_prepared_is_refused_and_nothing_is_written(hand):
     assert d.opened == [] and not (d.projects / "beta/by_hand").exists()
 
 
+def test_words_that_changed_since_the_page_was_read_are_not_put_on_record(hand):
+    d = hand
+    post = lambda words: d.post("/api/projects/beta/hand/prepare", {"id": d.rid, "prompt": words}, headers=SAME)[:2]  # noqa: E731
+    ok(d, {"op": "ref.set", "id": d.rid, "prompt": "Mara alone"})
+    code, got = post("The Mill at dusk, Mara at its door")
+    assert code == 409 and "changed since the page was read" in got["error"]
+    assert d.opened == [] and not (d.projects / "beta/by_hand").exists()
+    assert post("Mara alone")[0] == 200
+
+
+def test_a_copy_open_in_another_program_is_said(hand, monkeypatch):
+    d, p = hand, hand.projects / "beta"
+    prepare(d, d.rid)
+    monkeypatch.setattr(fp.Path, "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(PermissionError("held")))
+    with pytest.raises(fp.UserError, match="open in another program"):
+        L = fp.Ledger(str(p)).load()
+        fp.prepare_by_hand(L, fp.find_ref(L.data, d.rid))
+
+
 def test_the_picture_dropped_back_fills_its_entry_and_keeps_what_was_laid_out(hand):
     d, p = hand, hand.projects / "beta"
     prepare(d, d.rid)

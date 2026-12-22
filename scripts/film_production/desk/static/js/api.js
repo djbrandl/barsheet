@@ -251,7 +251,7 @@ export const api = {
   /** One wanted picture on this PC (Krea 2): prepare {id}, start {quote, confirm: id}, stop {id}. */
   stillPrepare: (p, body) => request("POST", pUrl(p, "/still/prepare"), body),
   stillStart: (p, body) => request("POST", pUrl(p, "/still/start"), body),
-  /** Lay out the prompt and the references of a picture made by hand {id} and open their folder: {folder, opened, references}. */
+  /** Lay out the prompt and the references of a picture made by hand {id, prompt: the words copied} and open their folder: {folder, opened, references}. */
   handPrepare: (p, body) => request("POST", pUrl(p, "/hand/prepare"), body),
   stillStop: (p, body) => request("POST", pUrl(p, "/still/stop"), body),
   reviewPrepare: (p, body) => request("POST", pUrl(p, "/review/prepare"), body),

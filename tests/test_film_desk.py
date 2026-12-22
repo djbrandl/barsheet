@@ -846,15 +846,19 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
                           "| 90 | 0-3 s | medium / eye level / push in | hall | Zed | Zed waits | cut |\n")
     touch(p / "track.wav", b"RIFF" + bytes(40))
     touch(p / "report.md", "facts\n")
+    for rid, route in (("r001", "krea2"), ("r002", "nano-banana-3")):  # one to check, one to lay out
+        assert fp.main(["ref", str(p), "want", "--kind", "image", "--about", rid, "--route", route, "--prompt", "a hall"]) == 0
+    capsys.readouterr()
     lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "look", "scene", "ref", "learn", "flag", "report")]
     lists += [["audio", "s01", "list"], ["line", "s01", "list"]]
     reads = [["status"], ["next"], ["ready"], ["affected"], ["background"], ["history"], ["symptoms"], ["sends", "j_a"],
-             ["verify"], ["package", "j_a"], *lists]
+             ["verify"], ["package", "j_a"], ["ref", "check", "r001"], *lists]
     writes = [["project", "set", "--title", "New"], ["bible", "set", "style", "dry"], ["cast", "add", "list", "--colour", "red"],
               ["location", "add", "Yard", "--plate", "refs/hall.png"], ["film", "add", "--title", "Two"],
               ["lock", "add", "--kind", "lens", "--title", "lens", "--text", "35mm"], ["look", "add", "--title", "dusk"],
               ["scene", "add", "s02", "--name", "Two", "--film", "f02"],
               ["ref", "want", "--kind", "image", "--about", "a hall", "--route", "nano-banana-3", "--prompt", "a hall"],
+              ["ref", "set", "r001", "--fields", '{"light": "a lamp on the left"}'], ["ref", "prepare", "r002"],
               ["learn", "add", "--text", "doors open inward"], ["flag", "add", "--item", "scene:s01", "--text", "two doors"],
               ["report", "add", "--item", "take:j_a/1", "--by", "gemini", "--file", "report.md", "--of", "beats.md"],
               ["art", "s01", "beats", "add", "beats.md"], ["plan", "s01", "add", "beats.md"], ["shots", "s01", "import", "shots.md"],
@@ -2889,6 +2893,7 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     m = d.get("/api/projects/beta/model")[1]
     assert set(m) == {"scenes", "cast", "locations", "library", "learnings", "flags", "reports", "vocab", "film",
                       "films", "locks", "looks"}
+    assert [k for k, _ in m["vocab"]["krea_fields"]] == list(fp.krea_prompt.FIELDS)
     assert (m["film"], [f["id"] for f in m["films"]], m["locks"], m["looks"]) == (None, ["f01"], [], [])
     v = m["vocab"]
     assert (v["tracks"], v["motion_modes"], v["targets"], v["grades"], v["roles"], v["continuity"], v["flag_states"]) \
@@ -3336,7 +3341,8 @@ def test_a_draft_turn_reads_the_routine_and_does_not_ask(tmp_path):
     try:
         build_beta(d.projects)
         send = lambda message, **kw: d.sse({"project": "beta", "message": message, **kw})
-        for ident, what in (("s01", "scene"), ("f01", "film")):
+        ok(d, {"op": "ref.want", "kind": "image", "about": "the car", "route": "krea2"})
+        for ident, what in (("s01", "scene"), ("f01", "film"), ("r001", "the wanted picture")):
             prompt = prompt_in(send(f"Draft the routine beats-from-script for {ident}.")[1])
             assert f"a first draft with the routine beats-from-script for {what} {ident}: read " in prompt
             assert "routines/beats-from-script.md and pipelines/film/routines/CONTEXT.md (A first draft) first" in prompt

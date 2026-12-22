@@ -78,6 +78,7 @@ fp ref <p> add <file> [--tags a,b] [--about T] [--cast a,b] [--location a,b] [--
 fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [--location N] [--scene S] [--route R] [--prompt T | --prompt-file F]
     # a wanted entry rNNN, no file yet, state draft; no job sends it until filled; `ref state` to tested or locked
     #   is refused until filled: "rNNN has no file yet. Fill it first." + fp ref <p> fill rNNN FILE
+fp ref <p> prepare <rNNN>          # a picture made by hand: its prompt and numbered copies of its references in by_hand/<rNNN>/; the ledger is not changed
 fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wanted entry, of its kind; clears wanted
 fp ref <p> set <rNNN> --fields '{"camera": "...", "light": "..."}'   # a Krea 2 prompt as its nine fields, joined into `prompt` in this order:
     #   camera head hair skin clothing arms background light capture; a field not named stays; not with --prompt; prints the check

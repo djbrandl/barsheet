@@ -111,7 +111,7 @@ export function handButton(ctx, e, { refs, copy, out }) {
     b.setAttribute("aria-disabled", "true");
     const copied = await copy(b); // first, while the press still counts for the browser
     try {
-      const r = await api.handPrepare(ctx.project, { id: e.id });
+      const r = await api.handPrepare(ctx.project, { id: e.id, prompt: e.prompt });
       const n = r.references.length;
       add(clear(out), h("div", { class: "small muted", attrs: { role: "status" } },
         copied ? "The prompt is copied. " : "", n ? `${r.opened ? "The folder is open" : "The folder could not be opened"}, with ${n === 1 ? "1 reference" : `${n} references`} in the prompt's order: ` : "", n ? h("span", { class: "mono" }, r.folder) : ""));

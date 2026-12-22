@@ -4,9 +4,9 @@ A second stills route beside Krea 2 (the director's ruling, 2026-12-21). It repl
 
 ## How the route runs
 
-1. Claude writes the prompt and the list of references to attach, each with what to take and what to leave, on a wanted picture: `fp ref <p> want --kind image --route nano-banana-3 --about "..." --prompt-file F`. The Assets page shows it with a copy button.
-2. The director runs it in Google's own app, under the subscription. Nothing in barsheet calls Google for a picture.
-3. The director drops the result on the wanted picture (`fp ref <p> fill <id> <file> --surface "<where it was made>" --uses N`). The surface and the number of generations are recorded: limits differ by surface, and the subscription's quota is finite.
+1. Claude writes the prompt and the list of references to attach, each with what to take and what to leave, on a wanted picture: `fp ref <p> want --kind image --route nano-banana-3 --about "..." --prompt-file F`. Name each cast member and place it shows (`--cast`, `--location`): their sheets and plates are the references that go along. It stands under Wanted on Pictures, in Assets.
+2. The director presses "Copy prompt and open references" there: the prompt is on the clipboard and a folder opens with the references, numbered in the order the prompt names them. They run it in Google's own app, under the subscription. Nothing in barsheet calls Google for a picture.
+3. The director drops the result on the same wanted picture, which keeps the prompt and references as laid out (`fp ref <p> fill <id> <file> --surface "<where it was made>" --uses N`). The surface and the number of generations are recorded: limits differ by surface, and the subscription's quota is finite.
 4. The picture starts as `draft`. It is `tested` once a take has used it; only the director locks it.
 
 A scripted batch through the command-line extension is a different thing: it signs in with an API key and bills per picture, apart from the subscription. That is a paid service (`_shared/house-rules/process.md`) and needs the director's go for the spend. It is not built.
