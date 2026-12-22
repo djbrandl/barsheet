@@ -69,6 +69,8 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
         (None, ("shot", world, "s01", "add", "sh030", "--range", "5", "6"), None),
         (("shot", "remove"), ("shot", world, "s01", "remove", "sh030"), []),
         (("lock", "remove"), ("lock", world, "remove", "K001"), []),
+        (None, ("look", world, "add", "--title", "dusk"), None),
+        (("look", "remove"), ("look", world, "remove", "LK001"), []),
         (None, ("shot", world, "s01", "set", "sh010", "--cast", "", "--location", ""), None),  # cleared fields
         (("cast", "remove"), ("cast", world, "remove", "Ann"), ["refs/ann.png"]),
         (("location", "remove"), ("location", world, "remove", "Hall"), ["refs/hall.png"]),
