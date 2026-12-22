@@ -78,7 +78,7 @@ per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may
 local take the snapshot of `jobs/<jid>/package.json` at registration, for a paid one the prompt, files and length its run
 sent, `{"package_sha1", "prompt": {"v", "sha1"}, "refs": [{"id", "sha1", "role"}], "guide_sha1", "duration_s",
 "segments": [{"panel", "sha1", "seed"}], "compiled", "shots": [{"id", "length_s"}]}` (its shots in the order they lie in
-the file; `length_s` null where a shot had no time; a take without `shots` is laid by its job's), a paid one with `"resolution"`, `"draft"` and `"sent": "job"` (a
+the file; `length_s` null where a shot had no time; a take without `shots` is laid by its job's until they change: the save that changes them keeps them as they were in the take's `filmed`), a paid one with `"resolution"`, `"draft"` and `"sent": "job"` (a
 job.json the platform wrote) or `"hand"`, or `null` when that is not known (a note on the take says so); a take promoted with its job also holds `promoted: {"from": "draft", "date", "by",
 "waiver"}`. A version note written from the desk panel has `note_by: "claude"`. A take made before v4 has no
 `made_with` key. Ids `rNNN`, `LNNN`, `FNNN`, `RNNN` are never reused (`library_seq`, `learnings_seq`,

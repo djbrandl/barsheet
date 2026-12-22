@@ -371,6 +371,7 @@ class Ledger:
         entries = [{"date": stamp, "event": e, "n": len(log) + 1, "by": actor()} for e in events]
         was = self._as_read() if self.text is not None else None
         keep_numbers(self.data, was)
+        keep_filmed(self, was)
         changed = changes.diff(was, self.data) if entries and was is not None else []
         if changed:
             entries[0]["changes"] = copy.deepcopy(changed)  # what was there then, never the entries as they live on
@@ -1107,9 +1108,27 @@ def shots_made(L: Ledger, job: dict) -> list[dict]:
 
 
 def shots_in(t: dict | None) -> list[dict]:
-    """The shots a take's file holds, as they were kept when it was made; [] when they were not."""
-    rows = ((t or {}).get("made_with") or {}).get("shots")
+    """The shots a take's file holds, as they were kept when it was made, else before its job's shots first changed
+    (keep_filmed); [] when they were not."""
+    rows = ((t or {}).get("made_with") or {}).get("shots") or (t or {}).get("filmed")
     return [x for x in rows if isinstance(x, dict) and x.get("id")] if isinstance(rows, list) else []
+
+
+def keep_filmed(L: Ledger, was: dict | None) -> None:
+    """Called by every save: a take that does not say which shots its file holds (made before that was kept, or with no
+    package) gets them as they stood before the save that changes them. Kept once, a revert does not take them away."""
+    before = {jb["id"]: (sc, jb) for sc in (was or {}).get("scenes", []) for jb in sc["jobs"]}
+    for sc in L.data["scenes"]:
+        for jb in sc["jobs"]:
+            if jb["id"] not in before or all(shots_in(t) for t in jb["takes"]):
+                continue
+            sc0, jb0 = before[jb["id"]]
+            old = {t.get("n"): t for t in jb0["takes"]}
+            rows = filmed_now(L, sc0, jb0)
+            moved = rows != filmed_now(L, sc, jb)
+            for t in jb["takes"]:
+                if t.get("n") in old and not shots_in(t) and (kept := shots_in(old[t["n"]]) or (rows if moved else [])):
+                    t["filmed"] = copy.deepcopy(kept)
 
 
 def shows(sc: dict, t: dict | None, shot_id: str) -> bool:

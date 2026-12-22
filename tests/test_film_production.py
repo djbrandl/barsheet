@@ -3913,6 +3913,40 @@ def test_a_take_is_laid_as_it_was_made_whatever_became_of_its_shots(capsys, proj
         ("w", 0, 0), ("o", 9, 0)]
 
 
+def test_a_take_from_before_its_shots_were_kept_keeps_them_when_they_change(capsys, proj):
+    """An older take, or one with no package: what its file holds is written down by the save that changes its shots."""
+    init(capsys, proj)
+    names = ("sh010", "sh020", "sh030")
+    for k, n in enumerate(names):
+        ok(capsys, "shot", proj, "s01", "add", n, "--range", 3 * k, 3 * k + 3)
+    ok(capsys, "job", proj, "s01", "add", "w", "--shots", ",".join(names), "--duration", "9", "--target", "h3")
+    ok(capsys, "take", proj, "w", "add", touch(proj / "jobs/w/take_1.mp4", "w1"))
+    ok(capsys, "take", proj, "w", "1", "approve")
+    take = lambda: ledger(proj)["scenes"][0]["jobs"][0]["takes"][0]
+    assert take()["made_with"] is None and "filmed" not in take()
+    before = (proj / "production.json").read_bytes()
+
+    def cut():
+        sc = scene(proj)
+        return [([fp.short_id(sc, s) for s in x["shots"]], x["start_s"], x["end_s"], x["in_s"]) for x in fp.lay_shots(sc, sc["shots"])]
+
+    for change, want in (
+            ([("job", "set", "w", "--shots", "sh010,sh030")], [(["sh010"], 0, 3, 0), (["sh030"], 6, 9, 6)]),  # one to its own job
+            ([("shot", "set", "sh020", "--range", 3, 5), ("shot", "set", "sh030", "--range", 5, 8)],
+             [(["sh010", "sh020"], 0, 5, 0), (["sh030"], 5, 8, 6)]),  # two saves: the first one's shots are the kept ones
+            ([("shot", "set", "sh010", "--range", 9, 12)], [(["sh020", "sh030"], 3, 9, 3), (["sh010"], 9, 12, 0)])):
+        (proj / "production.json").write_bytes(before)
+        for verb, *rest in change:
+            ok(capsys, verb, proj, "s01", *rest)
+        assert cut() == want and [x["length_s"] for x in take()["filmed"]] == [3, 3, 3]
+        assert [x["item"] for x in affected(capsys, proj) if x["kind"] == "stale-take"] == ["take:w/1"]
+    n = ledger(proj)["log"][-1]["n"]
+    ok(capsys, "revert", proj, n)  # the shots as they were: the take plays whole again, now and after another change
+    assert cut() == [(list(names), 0, 9, 0)]
+    ok(capsys, "job", proj, "s01", "set", "w", "--shots", "sh010,sh030")
+    assert cut() == [(["sh010"], 0, 3, 0), (["sh030"], 6, 9, 6)]
+
+
 def test_a_shot_with_no_time_of_its_own_takes_the_plans(proj, capsys):
     init(capsys, proj)
     ok(capsys, "plan", proj, "s01", "add", touch(proj / "plan_quick.md", QUICK_PLAN))
