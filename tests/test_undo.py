@@ -309,11 +309,40 @@ def test_new_words_are_given_with_the_command(capsys, world, monkeypatch):
     say("three\nlines\n")
     ok(capsys, "art", world, "project", "story", "amend", "v2", "-")
     assert (world / entry["path"]).read_bytes() == b"three\r\nlines\r\n"  # the file's own line ends
-    for args, words, why in ((("project", "story", "add", "-"), " \n", "empty"), (("s01", "beats", "add", "-"), "x", "Only the idea"),
+    for args, words, why in ((("project", "story", "add", "-"), " \n", "empty"), (("s01", "refs", "add", "-"), "x", "Only the words of a text"),
                              (("project", "story", "add", "-"), "x" * 200_001, "longer than 200000")):
         say(words)
         code, _, err = run(capsys, "art", world, *args)
         assert code == 1 and why in err
+
+
+def test_a_save_never_replaces_a_new_versions_file_that_came_meanwhile(capsys, world, monkeypatch):
+    monkeypatch.setattr(fp.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"the tool's"), encoding="utf-8"))
+    before, keep = (world / "production.json").read_bytes(), fp.backups.take
+    monkeypatch.setattr(fp.backups, "take", lambda *a: (touch(world / "story/story_v002.md", "theirs"), keep(*a))[1])
+    with pytest.raises(OSError):
+        fp.main(["art", str(world), "project", "story", "add", "-"])
+    assert (world / "story/story_v002.md").read_text(encoding="utf-8") == "theirs"
+    assert (world / "production.json").read_bytes() == before
+
+
+def test_what_was_put_in_a_kept_folder_is_named_when_it_goes(capsys, world):
+    old = aged(world, "Old", days=31)
+    touch(old / "mine/list.md", "x")
+    ok(capsys, "scene", world, "set", "s01", "--name", "Two")
+    assert not old.exists()
+    assert [e["event"] for e in ledger(world)["log"]][-1] == (
+        "emptied after 30 days: Old removed (change 1), with what was put in its folder since: mine/list.md")
+
+
+def test_an_edit_that_was_cut_off_says_where_the_words_before_are(capsys, world):
+    amend(capsys, world, "v1", "two")
+    before = (world / "production.json").read_bytes()
+    amend(capsys, world, "v1", "three")
+    (world / "production.json").write_bytes(before)  # the file was written, the ledger was not
+    (row,) = [x for x in fp.affected(fp.Ledger(str(world)).load()) if x["kind"] == "changed-file"]
+    kept = row["text"].split("the words it was registered with are kept in backups/")[1]
+    assert (fp.backups.home(world).parent / kept).read_text(encoding="utf-8") == "two"
 
 
 def test_a_new_file_is_never_written_over_one_that_came_meanwhile(tmp_path):

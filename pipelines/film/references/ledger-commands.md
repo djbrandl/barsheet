@@ -62,8 +62,9 @@ fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--out-
     #   (refused with the film list when there are several) | scene: beats stills previs blockout refs (plan via
     #   fp plan) | shot: board paint | job: prompt. review, note and adopt take the same scopes and --film
     # ahead of the recommended path it registers with a note (ledger.md, The order ruling)
-    # <path> may be `-` for a story, script or song: the words come on standard input and fp names and writes the
-    #   version's file. A desk turn gives them as the fp tool's `text`; its file tools cannot write in story/
+    # <path> may be `-` for a text (story, script, song, beats, plan, prompt; `fp plan ... add -` too): the words come
+    #   on standard input and fp names and writes the version's file. A desk turn gives them as the fp tool's `text`; its
+    #   file tools write notes only
 fp art <p> <scope> <kind> retire <vN> --note "..."         # history without a verdict
 fp art <p> <scope> <kind> show <vN> [--rest MARK]            # a text version: "base SHA1" of its file, then its words
     # in a desk turn a text over 20000 characters comes in parts: each names the --rest for the next, the last has the base

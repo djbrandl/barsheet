@@ -56,6 +56,25 @@ def test_a_very_long_line_is_compared_by_its_sentences_and_in_no_time():
             assert [r["is"] for r in rows] == ["changed"] and [t for t, m in rows[0]["b"]["text"] if m] == marked
 
 
+def test_two_texts_with_nothing_in_common_take_no_time_and_every_line_is_there():
+    a, b = ("\n\n".join(f"{x}{i} walks to the door and waits for the rain to end" for i in range(1990)) for x in "pq")
+    again = "\n".join(f"line {i % 7}" for i in range(9000))
+    for one, other in ((a, b), (again, again[::-1]), (again, "\n".join(f"line {i % 5}" for i in range(9000)))):
+        began = time.monotonic()
+        rows = compare.rows(one, other)
+        assert time.monotonic() - began < 4
+        assert side(rows, "a") == one.split("\n") and side(rows, "b") == other.split("\n")
+
+
+def test_past_the_time_limit_changed_lines_are_whole_and_like_ones_still_stand_together(monkeypatch):
+    a, b = "One.\nThe door opens slowly.\nTwo.\n1. Three.\n", "One.\nThe door opens.\nTwo.\n2. Three.\n"
+    assert [r["is"] for r in compare.rows(a, b)] == ["same", "changed", "same", "changed"]
+    monkeypatch.setattr(compare, "ENOUGH", 0)
+    rows = compare.rows(a, b)
+    assert [r["is"] for r in rows] == ["same", "removed", "added", "same", "changed"]
+    assert rows[-1]["b"]["text"] == [["2. Three.", True]]
+
+
 def test_every_text_kind_compares_and_a_missing_file_is_said(pdesk):
     d = pdesk
     beta = d.projects / "beta"

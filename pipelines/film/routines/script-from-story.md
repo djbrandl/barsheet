@@ -18,7 +18,7 @@ Turns a film's current story into a registered script, one section per scene.
 1. `fp status <p> --film <fid>`; `fp background <p> --film <fid>`. No story version: stop and say so.
 2. Read the current story. Ask the one question as one table: scene, the outline lines it holds, place, cast, length.
 3. Write the script in the form `story.md` gives. Every outline line lands in a scene, none dropped, none reordered. A scene, an action or a spoken line the story does not hold is marked `[added]`. An open question of the story stays open: write around it and name it in the report, never settle it.
-4. `fp art <p> film:<fid> script add - --note "from story vN"`,with the whole text as the call's `text` (fp names and writes the file). The story need not be approved: the script's note says which story version it came from.
+4. `fp art <p> film:<fid> script add - --note "from story vN"`, with the whole text as the call's `text` (fp names and writes the file). The story need not be approved: the script's note says which story version it came from.
 5. Report: the scenes and their lengths against the film's length, the lines marked `[added]`, the open questions written around. Stop for the verdict.
 
 ## Outputs

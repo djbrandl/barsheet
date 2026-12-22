@@ -166,7 +166,7 @@ Read, Glob, Grep, Edit and Write, in dontAsk mode with nobody to answer a prompt
 own --settings is denied. Its file tools are confined by folder: the working folder is the project's (the platform's:
 pipelines/film-platform) and the only other folders are the documentation folders (DOC_DIRS, each an --add-dir), never
 the workspace root, pipelines/film/tools, scripts, user, custom_nodes or .claude. Its settings allow reading those
-folders and edits only to the project's text artifacts (the platform turn: md files of pipelines/film-platform) and
+folders and edits only to the project's notes (the platform turn: md files of pipelines/film-platform) and
 deny, with precedence, as a second layer, the ledger, take log, runs, reviews, discussions, packages, scripts, tools,
 code and JSON, and key-like names. Its only other tools are desk/fp_mcp.py's fp, learnings and
 beats_check (each one program with a checked argument list, never a verdict, final, ruling or run). The child, its tool
@@ -263,9 +263,8 @@ TURN_MODE = "dontAsk"  # anything not allowed by the turn's settings is denied; 
 TOOL_SERVER = "desk"
 TOOL_SERVER_PY = HERE / "fp_mcp.py"
 TURN_MCP_TOOLS = tuple(f"mcp__{TOOL_SERVER}__{t}" for t in ("fp", "learnings", "beats_check"))
-# never story/: the idea, the script and the song brief are written by fp alone, from the words of a turn's call
-PROJECT_TEXT_GLOBS = ("scenes/**/*.md", "jobs/**/prompt*.txt", "audio/**/*.md",
-                      "notes.md", "notes/**/*.md")
+# notes only: every text version is written by fp alone, from the words of a turn's call (TEXT_RULE)
+PROJECT_TEXT_GLOBS = fp.TURN_FILES
 PLATFORM_TEXT_GLOBS = ("**/*.md",)  # under pipelines/film-platform only: the platform's own area
 PLATFORM_HOME = "pipelines/film-platform"
 # the folders a turn may read besides its own (restricted mode confines the file tools to the working directories,
@@ -307,12 +306,21 @@ HOUSE_RULES = ("The house rules and the film pipeline's routing and rules follow
                "they apply unchanged. Keep answers short: the panel is narrow.")
 PROMPT_DOCS = ("_shared/house-rules/process.md", "_shared/house-rules/creative-limits.md", "pipelines/film/CONTEXT.md",
                "pipelines/film/rules.md")
+# how a turn changes a text; the tool's own text (fp_mcp.TOOL_DOCS) and pipelines/film/routines/CONTEXT.md say the same
+TEXT_RULE = (
+    "The words of an idea, a script, a song brief, a beats list, a plan or a prompt are given whole as text with the fp "
+    "tool call, with - in place of the file: art, the project, SCOPE, KIND, add, -. fp names and writes the file; you "
+    "cannot write one, and your file tools change only the project's notes (notes.md, md files under notes/). A change is a new "
+    "version, unless the director asks for an edit in place of the current idea, script or song brief while it waits on a "
+    "verdict: read it with art and show (a long one comes in parts, its base with the last), then art with amend, vN, -, "
+    "--base and the whole new words as text. It is refused when the director edited the version meanwhile: show it again and "
+    "start from their words. Editing an approved or rejected version and removing versions are the director's on the desk.")
 PANEL_PROMPT = (
     "You are answering inside the desk app, a local browser panel beside the director's project view. The "
     "director is typing to you. Project: {name} (projects/{name}/). They are looking at: {looking}. "
     "This panel has no command line: you cannot run programs, scripts or shell commands. Your tools are fp (the "
     "ledger tool, args as its command line), learnings and beats_check, plus reading files and editing the project's "
-    "text files (scene texts, prompts, notes; the words of an idea, a script or a song brief go through the fp tool's text). Your working folder is the project's folder; you can read it and the documentation folders only "
+    "notes. Your working folder is the project's folder; you can read it and the documentation folders only "
     "(pipelines/film/<stage>/, references/, routines/, pipelines/film-platform/, _shared/models/, "
     "_shared/house-rules/), and a workspace path named here is under {ws}/ (_shared/models/ is under {models}/). When state matters, start from the fp tool with args status {name}. Verdicts, changing a job's grade, "
     "rulings and every render, upload, review, voice run and spend are the director's on the desk: hand a run over "
@@ -332,7 +340,7 @@ MODE_LINES = {  # every character is one the panel prompt keeps (see safe_words)
                "nothing: answer with a line that is exactly PROPOSED CHANGE followed by the exact change as a short "
                "list, and stop. Never start a render or a paid job."),
     "apply": ("Mode apply: the director accepts the proposed change above. Make exactly that change through the fp "
-              "tool or a project text file, nothing more, and report what was written."),
+              "tool, nothing more, and report what was written."),
     "ramify": ("Mode ramify: the director changed this item; the change and the mechanical list from fp affected are in "
                "the message. Read the story, the script and this scene's beats and plan. Decide whether the change "
                "introduces a problem in the structure, the intent, the story, the timeline, or in work already made "
@@ -362,7 +370,7 @@ REVIEW_VISUAL = ("This item is a picture or a video. Reviews of pictures and vid
                  "against the plan. If there is none, or its file changed since it was written, say so and end with a "
                  "line that is exactly READY review {key}")
 DO_STYLE = ("Reply style for this turn: (1) a first line in bold that says back, in one sentence, what will be done; "
-            "(2) act, through the fp tool and the project's text files only; (3) report what was made or changed and "
+            "(2) act, through the fp tool and the project's notes only; (3) report what was made or changed and "
             "where it is, any cost, what is now out of date, and what you added on your own and why; state a weak spot "
             "as a fact (a problem the checks found, a rule not met), never as an opinion of quality; (4) at most one question, only when a "
             "choice is the director's, with the recommended answer and its reason. Act on a loose request when one "
@@ -962,7 +970,6 @@ AFFECTED_TTL = 30.0      # seconds a read route reuses `fp affected` at the same
 SNAP_NOISE = {"sha1", "bytes", "date", "files", "notes", "of_sha1"}
 TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")
 PROJECT_TEXT = ("story", "script", "song")
-TEXT_FILES = {"beats": "scenes/{owner}/beats_v{n:03d}.md", "plan": "scenes/{owner}/plan_v{n:03d}.md"}
 TEXT_VERSION_GLOBS = ("story/**/*.md", "scenes/*/*.md", "jobs/*/prompt*.txt")  # where those and the prompts are
 REF_EXTS = tuple(e for exts in fp.REF_KINDS.values() for e in exts)
 SIZE_RE = re.compile(r"\d{1,5}[xX]\d{1,5}")
@@ -1001,13 +1008,9 @@ def file_stamp(f: Path) -> str:
 
 
 def text_path(kind: str, owner: str, n: int, film: bool = False) -> str:
-    """Where version n of a text kind is written (pipelines/film/references/folder-layout.md); a job's prompt is
-    prompt.txt for v1, then prompt_vN.txt; a story or script typed with its film scope goes in story/<film id>/."""
-    if kind == "prompt":
-        return f"jobs/{owner}/prompt.txt" if n == 1 else f"jobs/{owner}/prompt_v{n}.txt"
-    if film or kind in PROJECT_TEXT:
-        return fp.words_path(kind, n, owner if film else None)
-    return TEXT_FILES[kind].format(owner=owner, n=n)
+    """Where version n of a text kind is written (fp.words_path); a story or script typed with its film scope goes in
+    story/<film id>/."""
+    return fp.words_path(kind, n, owner if film or kind not in PROJECT_TEXT else None)
 
 
 def command_chars(argv: list[str]) -> int:
@@ -3083,15 +3086,15 @@ class App:
         if body.get("kind") not in fp.AUDIO_KINDS:
             raise bad("kind must be " + ", ".join(fp.AUDIO_KINDS))
         path = self.media_arg(base, body.get("file"), "file", AUDIO_EXT)
-        args = ["audio", str(base), sid, "add", f"--kind={body['kind']}"]
+        args = [f"--kind={body['kind']}"]
         label = need_text(body, "label", fp.AUDIO_LABEL_MAX, required=False)
         if label:
             args.append(f"--label={label}")
         if body.get("at") is not None:
             args.append(f"--at={as_number(body['at'], 'at', *fp.AUDIO_AT):.3f}")
         moves: list = []
-        args.append(self.claim(base, path, moves, "audio"))
-        return self.write_claiming(name, args, moves)
+        file = self.claim(base, path, moves, "audio")  # before the options: Python 3.11's argparse takes it nowhere else
+        return self.write_claiming(name, ["audio", str(base), sid, "add", file, *args], moves)
 
     def audio_set(self, name: str, body: dict) -> dict:
         base = self.proj_dir(name).resolve()
@@ -3940,18 +3943,18 @@ class App:
                             lambda routine: self.routine_file(routine) is not None)
 
     def redraft_line(self, name: str, model: str, focus: dict, extra):
-        """fn(what the turn is told, the versions it may write) -> its whole command line. extra: turn_words' answer."""
+        """fn(what the turn is told, the versions it may register) -> its whole command line. extra: turn_words' answer."""
         return lambda told, only: self.claude_command(name, "x" * 36, model, focus, extra(told), only)  # x: a session
 
-    def redraft_take(self, L: fp.Ledger, film: dict, steps: list[dict], line) -> tuple[str, list[tuple[str, str, str]]]:
-        """(what the turn is told, the versions it may write) for as many of the steps, in order, as its real command
+    def redraft_take(self, L: fp.Ledger, film: dict, steps: list[dict], line) -> tuple[str, list[tuple[str, str]]]:
+        """(what the turn is told, the versions it may register) for as many of the steps, in order, as its real command
         line carries; ("", []) when it carries none."""
-        made = redraft.targets(L, steps, text_path)
+        made = [s for s in steps if s["can"]]
         folder = posix(self.routines_dir.relative_to(ROOT)) if self.routines_dir.is_relative_to(ROOT) else posix(self.routines_dir)
 
         def first(n: int):
             return (safe_words(redraft.words(film, made[:n], folder), COMMAND_MAX),
-                    [redraft.version_of(s, path) for s, path in made[:n]])
+                    [redraft.version_of(s) for s in made[:n]])
         n = bisect.bisect_left(range(1, len(made) + 1), True, key=lambda k: command_chars(line(*first(k))) > COMMAND_MAX)
         return first(n) if n else ("", [])
 
@@ -3974,9 +3977,9 @@ class App:
         world = [] if only else [x for x in found if not any(self.in_film(L, x, f) for f in fp.films_in_order(L.data))]
         return {"films": films, "world": world}
 
-    def redraft_turn(self, name: str, message: str, line) -> tuple[str, list[tuple[str, str, str]] | None]:
-        """For a turn that is exactly redraft.message: (what it is told, the only versions it may write and register:
-        (scope, kind, new file) of each text). Any other: ("", None). line: redraft_line's answer."""
+    def redraft_turn(self, name: str, message: str, line) -> tuple[str, list[tuple[str, str]] | None]:
+        """For a turn that is exactly redraft.message: (what it is told, the only versions it may register: (scope, kind)
+        of each text). Any other: ("", None). line: redraft_line's answer."""
         m = REDRAFT_ASK.fullmatch(message.strip())
         if not m:
             return "", None
@@ -4222,11 +4225,11 @@ class App:
                  for x in DOC_DIRS)
         return [d for d in found if d.is_dir() and d.resolve() != home]
 
-    def turn_settings(self, name: str, only: list[tuple[str, str, str]] | None = None) -> dict:
+    def turn_settings(self, name: str, only: list[tuple[str, str]] | None = None) -> dict:
         """The turn's only settings (restricted mode ignores the user's, the project's and the local ones). The folder
         confinement is restricted mode's (cwd plus --add-dir); these rules allow reading those folders only, the desk's
-        three tools, and edits to the turn's own text artifacts; the deny rules are a second layer, with precedence.
-        only: the versions (scope, kind, file) whose files this turn may write, in place of every text of the project."""
+        three tools, and edits to the project's notes; the deny rules are a second layer, with precedence.
+        only (a redraft, see claude_command): it edits no file at all."""
         home = self.turn_cwd(name)
         allow = [*TURN_MCP_TOOLS, *(f"Read({rule_path(d, '**')})" for d in (home, *self.turn_dirs(name)))]
         ws = self.workspace
@@ -4236,8 +4239,7 @@ class App:
         if name == PLATFORM:
             allow += [f"Edit({rule_path(home, g)})" for g in PLATFORM_TEXT_GLOBS]
         else:
-            allow += ([f"Edit({rule_path(home, g)})" for g in PROJECT_TEXT_GLOBS] if only is None else
-                      [f"Edit({rule_path(home, path)})" for _, _, path in only])
+            allow += [f"Edit({rule_path(home, g)})" for g in PROJECT_TEXT_GLOBS] if only is None else []
             if not home.is_relative_to(ws):  # a projects folder outside the workspace: its own copies of the rules
                 deny += [f"Edit({rule_path(home, g)})" for g in CODE_EDIT_DENY]
                 deny += [f"Read({rule_path(home, g)})" for g in KEY_NAME_GLOBS]
@@ -4246,21 +4248,22 @@ class App:
         return {"permissions": {"defaultMode": TURN_MODE, "allow": allow, "deny": deny}}
 
     def kept_from_turns(self, name: str) -> list[str]:
-        """The files of every version of the ideas, scripts and song brief that lie where a turn writes texts (an older
-        world registered them there). Those in story/, where every new one goes, no rule lets a turn write. A turn changes
-        one only through fp (art ... amend), which refuses when the director edited it meanwhile and keeps what it
-        replaces."""
+        """The files of every text version: an older world may have registered one among its notes, where a turn writes.
+        Where new ones go no rule lets a turn write. A turn changes one only through fp (art ... amend), which refuses when
+        the director edited it meanwhile and keeps what it replaces."""
         try:
             L, base = self.load(name)
         except HttpError:
             return []  # no ledger to read: nothing is registered
-        slots = [fp.slot("film", f, k) for f in L.data["films"] for k in fp.FILM_KINDS] + [fp.slot(fp.PROJECT, L.data, "song")]
+        slots = [sl for key, sl in fp.slots_of(L.data) if key.rpartition("/")[2] in fp.TEXT_KINDS]
+        notes = [base.resolve() / "notes.md", base.resolve() / "notes"]
         found = (resolve_inside(base.resolve(), str(x.get("path") or "")) for sl in slots for x in sl["versions"])
-        return sorted({f.relative_to(base.resolve()).as_posix() for f in found if f is not None and f.is_file()})
+        found = (f for f in found if f is not None and any(f.is_relative_to(n) for n in notes))
+        return sorted({f.relative_to(base.resolve()).as_posix() for f in found if f.is_file()})
 
-    def turn_mcp(self, name: str, only: list[tuple[str, str, str]] | None = None) -> dict:
+    def turn_mcp(self, name: str, only: list[tuple[str, str]] | None = None) -> dict:
         """The turn's one tool server: desk/fp_mcp.py for this project (or the platform), on this desk's inbox.
-        only: beside reading, its ledger tool registers these versions and nothing else."""
+        only: beside reading, its ledger tool registers one new version of each of these and nothing else."""
         who = ["--platform"] if name == PLATFORM else ["--project", name]
         return {"mcpServers": {TOOL_SERVER: {
             "type": "stdio", "command": sys.executable,
@@ -4282,10 +4285,10 @@ class App:
         return "".join(out)
 
     def claude_command(self, name: str, session: str | None, model: str, focus: dict, extra: str = "",
-                       only: list[tuple[str, str, str]] | None = None) -> list[str]:
+                       only: list[tuple[str, str]] | None = None) -> list[str]:
         """The turn's command line: restricted mode (no code-running tool, no WebFetch, no settings but its own), the
         file tools only, dontAsk with nobody to answer, the desk's tool server only, its own allow and deny rules.
-        only: the only versions this turn may write and register, (scope, kind, file) each."""
+        only: a redraft: the only texts this turn may register a version of, (scope, kind) each."""
         looking = label_text(focus.get("label")) or label_text(focus.get("view")) or "the project"
         models = posix(fp.COMFY_HOME if not (self.workspace / "_shared/models").is_dir() else self.workspace)
         prompt = (PLATFORM_PROMPT.format(looking=looking, ws=posix(self.workspace)) if name == PLATFORM
@@ -4307,7 +4310,7 @@ class App:
         return cmd
 
     def start_claude(self, name: str, message: str, session: str | None, model: str, focus: dict, extra: str = "",
-                     prepare=None, streamed: bool = False, only: list[tuple[str, str, str]] | None = None) -> ClaudeRun:
+                     prepare=None, streamed: bool = False, only: list[tuple[str, str]] | None = None) -> ClaudeRun:
         """Start one turn. `prepare`, when given, runs once the project's slot is held and before the child starts;
         it returns the session to resume, extra and only (or raises to refuse the turn, freeing the slot). `streamed`: a request
         handler owns the run from the start and frees the slot itself (after writing the turn's claude line), so a
@@ -4815,20 +4818,11 @@ class App:
                      "director's on the desk's buttons.")
         else:
             rules = (f"Desk rules: you cannot run commands or programs here. The model is changed only through the fp "
-                     f"tool (args as the fp command line, e.g. status {name}) and by editing the project's text files "
-                     "(story/, md files under scenes/, prompt files under jobs/, song briefs under audio/, notes). "
+                     f"tool (args as the fp command line, e.g. status {name}). {TEXT_RULE} "
                      f"To note a learning: fp learn {name} add --text T --by claude. To file a flag: fp flag {name} add "
                      "--item KEY --text T --cause C --by claude. Verdicts, changing a job's grade, the director's words and "
                      "every render, upload, review, voice run and spend are the director's on the desk's buttons; the "
-                     "tools refuse them. A text version is changed by writing a new version, unless the director asks "
-                     "for an edit in place, which is fp art with amend on the current version while it waits on a "
-                     "verdict: first show it (fp art with show; its first line is the base), then write the whole new "
-                     "text to a file beside it and amend with that file and --base; the tool takes the file away once "
-                     "its words are in the version, and refuses when the director edited the version meanwhile: show "
-                     "it again and start from their words. Never write over a registered version's own file. The next "
-                     "version's number is the one status gives as next, else one more than the highest; a removed "
-                     "number is not given again. Editing an approved or rejected version and removing versions are "
-                     "the director's on the desk.")
+                     "tools refuse them.")
         if mode != "ramify":
             rules += (" To propose a learning, end the reply with a line that is exactly PROPOSED LEARNING and one "
                       "sentence on the next line.")

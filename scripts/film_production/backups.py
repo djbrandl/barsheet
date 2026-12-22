@@ -194,6 +194,16 @@ def due(world: Path, days: int, since: str | None = None) -> list[dict]:
     return [r for r in reversed(kept(world)) if (when := goes(r["id"], days, since)) and when < now]
 
 
+def _put_in(folder: Path, row: dict) -> list[str]:
+    """The files in a kept folder that keep() did not put there: they go with it, so they are named."""
+    ours = [FACTS, LEDGER, *(f["kept"] for f in row["files"] if f.get("kept"))]
+    try:
+        found = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+    except OSError:
+        return []
+    return [x for x in found if not any(x == o or x.startswith(o + "/") for o in ours)]
+
+
 def take(world: Path, days: int, since: str | None = None) -> list[tuple[dict, Path, Path]]:
     """Set aside what is due, so it is listed no more: [(its row, where it was, where it is)], for the caller to drop or
     to give back. What cannot be moved now is left for the next time."""
@@ -204,7 +214,7 @@ def take(world: Path, days: int, since: str | None = None) -> list[tuple[dict, P
             os.rename(d, gone)
         except OSError:
             continue
-        out.append((r, d, gone))
+        out.append(({**r, "put_in": _put_in(gone, r)}, d, gone))
     return out
 
 

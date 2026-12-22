@@ -35,19 +35,16 @@ class _Unit:
 
 
 def _units(lines: list[str]) -> list[_Unit]:
+    """The text's units. A line carries on the one before it only when it plainly does: it is set in under a list item, or
+    it goes on with a wrapped sentence. In doubt two lines are two units, so no strike takes words beside a marked line."""
     out: list[_Unit] = []
-    asked = 0  # under the heading Open questions: its level
     for i, line in enumerate(lines):
         last = out[-1] if out else None
         if not line.strip():
             continue
-        head = HEADING.match(line)
-        if head and (not asked or len(head[1]) <= asked):
-            asked = len(head[1]) if QUESTIONS.match(line) else 0
-        joins = last is not None and last.end == i and not last.level and not head and not ITEM.match(line)
-        if joins and (line.lstrip()[:1].islower() or (last.indent is not None and _indent(line) > last.indent)
-                      or (not NAMED.match(line) and (_wrapped(lines, i) or (
-                          asked and last.indent is None and not ASKS.search(lines[i - 1]))))):
+        joins = last is not None and last.end == i and not last.level and not HEADING.match(line) and not ITEM.match(line)
+        if joins and ((last.indent is not None and _indent(line) > last.indent)
+                      or (not NAMED.match(line) and _wrapped(lines, i))):
             last.end = i + 1
         else:
             out.append(_Unit(i, line))
@@ -105,15 +102,23 @@ def _questions(units: list[_Unit], lines: list[str]) -> tuple[set[int], set[int]
             if rest:
                 found.add(k)
                 inline.add(k)
-            for j in range(k + 1, len(units)):
+            for j in range(k + 1, len(units)) if not NONE.match(rest) else ():  # "none": what follows is something else
                 x = units[j]
                 if (x.level or LABEL.match(lines[x.start]) or named(x)
                         or (u.indent is not None and x.indent is not None and x.indent <= u.indent)):
                     break
                 mine.append(j)
-        # with a list its items are the questions, not the words around it; without one every paragraph is
+        # with a list its items are the questions, not the words around it; without one every line is, but one that leads
+        # up to a question in its paragraph
         listed = any(units[j].indent is not None for j in mine)
-        found.update(j for j in mine if not listed or units[j].indent is not None or asks(units[j]))
+
+        def leads(j: int) -> bool:
+            while j + 1 in mine and units[j].end == units[j + 1].start:
+                j += 1
+                if asks(units[j]):
+                    return True
+            return False
+        found.update(j for j in mine if asks(units[j]) or units[j].indent is not None or not (listed or leads(j)))
     return found, inline
 
 

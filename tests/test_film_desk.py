@@ -94,14 +94,9 @@ FAKE_CLAUDE = textwrap.dedent('''
     if msg.startswith("Redraft what is out of date") and os.environ.get("FAKE_FP"):  # does what the turn is told, in order
         import re, subprocess
         told = " ".join(sys.argv)
-        for text, ident, path in re.findall(r"\\d+[.] the (script|beats|plan|prompt)(?: of (\\S+))? with \\S+ into (\\S+)[.;] ", told):
-            film = re.search(r"Redraft for the film (\\S+)[.]", told)[1]
-            new = os.path.join(os.getcwd(), path)
-            os.makedirs(os.path.dirname(new), exist_ok=True)
-            with open(new, "w") as fh:
-                fh.write(f"# {text} of {ident or film}, again\\n")
-            subprocess.run([sys.executable, os.environ["FAKE_FP"], "art", os.getcwd(), ident or f"film:{film}", text, "add", new],
-                           capture_output=True)
+        for scope, kind in re.findall(r"\\d+[.] the [^;]*? with \\S+ as (\\S+) (script|beats|plan|prompt)[.;] ", told):
+            subprocess.run([sys.executable, os.environ["FAKE_FP"], "art", os.getcwd(), scope, kind, "add", "-"],
+                           input=f"# {kind} of {scope}, again\\n".encode(), capture_output=True)
             out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "r1"}]}})
             time.sleep(float(os.environ.get("FAKE_STEP_S", "0")))
     if msg.startswith("edit") and os.environ.get("FAKE_EDIT"):
@@ -2026,9 +2021,8 @@ def test_a_turn_runs_restricted_with_file_tools_its_own_tool_server_and_its_own_
     proj = server.rule_path(desk.alpha, "")
     assert proj.startswith("//") and ":" not in proj
     assert {"mcp__desk__fp", "mcp__desk__learnings", "mcp__desk__beats_check"} <= set(perms["allow"])
-    assert f"Edit({proj}scenes/**/*.md)" in perms["allow"] and f"Edit({proj}jobs/**/prompt*.txt)" in perms["allow"]
     edits = [r for r in perms["allow"] if r.startswith("Edit(")]
-    assert not any("story" in r for r in edits)  # an idea, a script, a song brief: whichever version, and whenever it came
+    assert edits == [f"Edit({proj}notes.md)", f"Edit({proj}notes/**/*.md)"]  # no text version, whichever, whenever it came
     assert edits and all(r.startswith(f"Edit({proj}") for r in edits)                  # only its own project
     for rule in ("production.json", "takes/**", "reviews/**", "discussions/**", "jobs/**/package.json", "**/*.lock"):
         assert f"Edit({proj}{rule})" in perms["deny"]
@@ -3066,7 +3060,7 @@ def test_a_turn_runs_for_a_projects_folder_outside_the_workspace_with_a_space_in
         assert Path(info["cwd"]).resolve() == d.alpha.resolve()
         argv = info["argv"]
         rules = json.loads(argv[argv.index("--settings") + 1])["permissions"]
-        assert server.rule_path(d.alpha.resolve(), "scenes/**/*.md") in " ".join(rules["allow"])
+        assert server.rule_path(d.alpha.resolve(), "notes/**/*.md") in " ".join(rules["allow"])
         assert "My Films" in server.rule_path(d.alpha.resolve(), "x")
         mcp = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]["desk"]["args"]
         assert mcp[mcp.index("--projects") + 1] == str(d.projects) and mcp[mcp.index("--project") + 1] == "alpha"
@@ -4529,13 +4523,39 @@ def test_an_edit_and_a_removed_version_are_put_back_from_the_page(pdesk):
     assert d.get("/api/projects/beta/activity/preview?n=first")[0] == 400
 
 
-def test_no_version_of_an_idea_a_script_or_a_song_is_open_to_a_turn_wherever_it_lies(pdesk):
+def test_every_place_that_tells_a_turn_how_to_write_a_text_says_the_same(pdesk, monkeypatch):
+    d = pdesk
+    monkeypatch.setattr(server.App, "prompt_docs", lambda self: "")
+    for mode in ("do", "revise", "ask"):
+        cmd = d.app.claude_command("beta", None, "", {}, d.app.rules_line("beta", mode))
+        told = cmd[cmd.index("--append-system-prompt") + 1]
+        assert server.TEXT_RULE in told and server.safe_words(server.TEXT_RULE, 9999) == server.TEXT_RULE
+        for old in ("story/", "under scenes/", "under jobs/", "under audio/", "text files", "text file,", "a file beside", "takes the file"):
+            assert old not in told, old
+    for kind, scope in (("idea", "film:<fid>"), ("song brief", "project with song"), ("beats", "<sid>"), ("prompt", "<jid>")):
+        assert kind in server.TEXT_RULE and scope in fp_mcp_docs()["fp"]
+    routines = REPO / "pipelines/film/routines"
+    for f in routines.glob("*.md"):
+        text = f.read_text(encoding="utf-8")
+        assert not re.search(r"(?:story|script|song|beats|prompt|plan <p> <sid>) add (?!-)\S", text), f.name
+        assert not re.search(r"beats_check\.py [^`]*<the file>", text), f.name
+
+
+def fp_mcp_docs():
+    spec = importlib.util.spec_from_file_location("fp_mcp_docs", REPO / "scripts/film_production/desk/fp_mcp.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m.TOOL_DOCS
+
+
+def test_no_text_version_is_open_to_a_turn_wherever_it_lies(pdesk):
     d = pdesk
     beta = d.projects / "beta"
     for n in (1, 2):
         assert fp.main(["art", str(beta), "project", "story", "add", str(touch(beta / f"notes/idea{n}.md", f"{n}\n"))]) in (0, None)
+    assert fp.main(["art", str(beta), "s01", "beats", "add", str(touch(beta / "notes/idea3.md", "3\n"))]) in (0, None)
     perms = d.app.turn_settings("beta")["permissions"]
-    for n in (1, 2):  # an older world may hold them where a turn writes notes
+    for n in (1, 2, 3):  # an older world may hold them where a turn writes notes
         assert f"Edit({server.rule_path(beta, f'notes/idea{n}.md')})" in perms["deny"]
 
 
@@ -4651,20 +4671,6 @@ def test_a_save_is_refused_when_the_file_was_written_over_and_the_page_sees_it(p
     again = d.get("/api/projects/beta/story")[1]["story"]
     assert again["text"] == "A turn's words.\n"
     ok(d, {**body, "base": again["versions"][0]["seen"]})
-
-
-def test_a_turn_cannot_write_over_an_idea_script_or_brief_itself(pdesk):
-    d = pdesk
-    for kind in ("story", "song"):
-        ok(d, {"op": "text.new", "scope": "project", "kind": kind, "text": "Once.\n"})
-    ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Twice.\n"})
-    current = [v["path"] for k in ("story", "song") for v in [d.get("/api/projects/beta/story")[1][k]["versions"][-1]]]
-    deny = d.app.turn_settings("beta")["permissions"]["deny"]
-    home = d.projects / "beta"
-    for path in current:
-        assert f"Edit({server.rule_path(home, path)})" in deny
-    rules = d.app.rules_line("beta", "do")
-    assert "its first line is the base" in rules and "Never write over a registered version's own file" in rules
 
 
 def test_a_first_draft_is_refused_on_a_step_that_is_no_longer_empty(tmp_path):

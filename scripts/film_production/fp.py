@@ -479,10 +479,25 @@ def bin_days(data) -> int | None:
     return x if type(x) is int and 0 <= x <= BIN_MOST else None
 
 
+def kept_words(L: "Ledger", entry: dict) -> str | None:
+    """Where a copy of the words a version was registered with is kept, for one whose file holds others: an edit in place
+    that was cut off between the file and the ledger leaves it so, with no change to undo."""
+    for r in backups.kept(L.dir):
+        for f in r["files"]:
+            if r["edit"] and f.get("kept") and f.get("path") == entry.get("path"):
+                copy_ = backups.home(L.dir) / "removed" / r["id"] / f["kept"]
+                if copy_.is_file() and file_sha1(copy_) == entry.get("sha1"):
+                    return f"{backups.PLACE}/{L.dir.resolve().name}/removed/{r['id']}/{f['kept']}"
+    return None
+
+
 def _kept_names(rows: list[dict]) -> str:
     """What copies were kept of (rows of backups.kept), as the log line names them."""
     said = [plain_event(r["said"][0]) + (f" and {len(r['said']) - 1} more" if len(r["said"]) > 1 else "")
-            + f" (change {r['n']})" if r["n"] else f"a copy that cannot be read ({r['id']})" for r in rows]
+            + f" (change {r['n']})" + (f", with what was put in its folder since: {', '.join(r['put_in'][:3])}"
+                                       + (f" and {len(r['put_in']) - 3} more" if len(r["put_in"]) > 3 else "")
+                                       if r.get("put_in") else "")
+            if r["n"] else f"a copy that cannot be read ({r['id']})" for r in rows]
     return "; ".join(said[:BIN_NAMED]) + (f"; and {len(said) - BIN_NAMED} more" if len(said) > BIN_NAMED else "")
 
 
@@ -885,6 +900,11 @@ def get_version(sl: dict, v: str) -> dict:
     raise UserError(f"no version {v} (have: {', '.join(x['v'] for x in sl['versions']) or 'none'})")
 
 
+def words_hint(name: str) -> str:
+    """What a hint names in place of a text version's file: in a desk turn the words go with the call (called_words)."""
+    return WORDS_FROM_CALL if PANEL_MARK in os.environ else f"<{name}>"
+
+
 def next_vnum(sl: dict) -> int:
     """The next version's number: the highest ever used + 1, so a removed version's number is never given again."""
     return max([vnum(x.get("v", "")) for x in sl["versions"]] + [sl.get("removed_max", 0)]) + 1
@@ -1094,7 +1114,7 @@ def scene_step(sc: dict) -> str:
     return step(next((r for r in ladder(sc) if not rung_met(sc, r)), "finish"))
 
 
-VERSION_HINT = {"beats": "<beats.md>", "stills": "stills/{sid}/vNNN", "previs": "previs/{sid}/vNNN",
+VERSION_HINT = {"stills": "stills/{sid}/vNNN", "previs": "previs/{sid}/vNNN",
                 "blockout": "blockout/{sid}/guide_vNNN.mp4", "refs": "<refs folder>"}
 
 
@@ -1104,7 +1124,9 @@ def meet_cmd(L: Ledger, sc: dict, rung: str) -> str:
     if c and c.get("verdict") == "pending":
         return f'fp review {L.cli} {sc["id"]} {rung} {c["v"]} approve --note "..."'
     if rung == "plan":
-        return f"fp plan {L.cli} {sc['id']} add <plan.md>"
+        return f"fp plan {L.cli} {sc['id']} add {words_hint('plan.md')}"
+    if rung == "beats":
+        return f"fp art {L.cli} {sc['id']} beats add {words_hint('beats.md')}"
     return f"fp art {L.cli} {sc['id']} {rung} add {VERSION_HINT[rung].format(sid=sc['id'])}"
 
 
@@ -1285,10 +1307,10 @@ def _film_next(L: Ledger, film: dict) -> tuple[str, str] | None:
         for kind, what in (("story", "the story in prose"), ("script", "the script, scene by scene")):
             if not slot("film", film, kind)["versions"]:
                 return (kind, f"{scope} {kind}: write {what} (markdown), then "
-                              f"fp art {p} {scope} {kind} add <{kind}.md>")
+                              f"fp art {p} {scope} {kind} add {words_hint(kind + '.md')}")
     if not scenes:
         return ("beats", f'(no scenes) beats: fp scene {p} add s01 --name "..."{flag} then '
-                         f"/cinematic-director stage 1 and fp art {p} s01 beats add <beats.md>")
+                         f"/cinematic-director stage 1 and fp art {p} s01 beats add {words_hint('beats.md')}")
     for sc in scenes:
         said = _scene_next(L, sc)
         if said:
@@ -1311,10 +1333,10 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
 
     if not rung_met(sc, "beats"):
         return say("beats", f": /cinematic-director stage 1 (purpose card + beats), beats_check.py --beats-only, "
-                            f"then fp art {p} {sid} beats add <beats.md>")
+                            f"then fp art {p} {sid} beats add {words_hint('beats.md')}")
     if not rung_met(sc, "plan"):
         return say("plan", f": /cinematic-director stage 2 (shot table, floor plan, runtime, Track), "
-                           f"beats_check.py, then fp plan {p} {sid} add <plan.md>")
+                           f"beats_check.py, then fp plan {p} {sid} add {words_hint('plan.md')}")
     if "stills" in ladder(sc) and not rung_met(sc, "stills"):
         return say("stills", f": shot stills and the location look rendered with Krea 2 from the plan "
                               f"(render_recipes.py --out stills/{sid}/vNNN), one note at a time with the director, "
@@ -1338,7 +1360,7 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
         if not jobs and track(sc) == "direct":
             return say("prompt", f" (track direct): fp job {p} {sid} add <jid> --shots ... --duration S "
                                  f"--target seedance|h3 --grade final, then the target's prompt skill and "
-                                 f"fp art {p} <jid> prompt add <prompt.txt>{tail}")
+                                 f"fp art {p} <jid> prompt add {words_hint('prompt.txt')}{tail}")
         if not jobs:
             cur = current(slot("scene", sc, "blockout"))["v"]
             stale = [f"{jb['id']} (blockout {jb['clip'].get('blockout')} {blockout_verdict(sc, jb)})"
@@ -1351,7 +1373,7 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
                                      if stale else "") + tail)
         missing = [jb["id"] for jb in jobs if not approved_current(slot("job", jb, "prompt"))]
         return say("prompt", f": /seedance-prompt-writing from the hand-off sheet, prompt_lint.py, then "
-                              f"fp art {p} {missing[0]} prompt add <prompt.txt>")
+                              f"fp art {p} {missing[0]} prompt add {words_hint('prompt.txt')}")
     if not rung_met(sc, "draft"):
         jid = next(jb["id"] for jb in jobs if not any(take_counts(t) for t in jb["takes"]))
         return say("draft", f": dry-run {jid} for the price line, run it on the user's go-word; the runner "
@@ -2829,12 +2851,12 @@ def _remove_scene(L: Ledger, sc: dict):
     return 0
 
 
-def plan_track(f: Path) -> str | None:
+def plan_track(f: Path, raw: bytes | None = None) -> str | None:
     """The `Track:` line of a plan file (quick | full | direct), read with beats_check's own pattern; None when absent,
-    a warning when unreadable as a track."""
-    if not f.is_file():
+    a warning when unreadable as a track. raw: what the file will hold, when the save itself writes it."""
+    if raw is None and not f.is_file():
         return None
-    m = sibling("beats_check").TRACK_LINE.search(f.read_text(encoding="utf-8-sig", errors="replace"))
+    m = sibling("beats_check").TRACK_LINE.search((raw or f.read_bytes()).decode("utf-8-sig", errors="replace"))
     if m and m.group(1).lower() in TRACKS:
         return m.group(1).lower()
     if m:
@@ -2909,14 +2931,14 @@ def ref_line(entry: dict | None) -> str | None:
 def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str, sc: dict):
     sl, raw = slot(kind_type, obj, kind), None
     if a.path == WORDS_FROM_CALL:
-        if kind not in KINDS[PROJECT]:
-            raise refusal("Only the idea, the script and the song brief are given with the call; any other version is a file.")
+        if kind not in TEXT_KINDS:
+            raise refusal(f"Only the words of a text are given with the call ({', '.join(TEXT_KINDS)}); any other version is a file.")
         raw, n = called_words().encode("utf-8"), next_vnum(sl)
-        while (f := L.dir.resolve() / words_path(kind, n, obj["id"] if kind_type == "film" else None)).exists():
+        while (f := L.dir.resolve() / words_path(kind, n, obj["id"] if kind_type != PROJECT else None)).exists():
             n += 1  # a file that is there is never written over, registered or not
     else:
         f = need_version(L, kind, a.path)
-        check_turn_file(L, kind_type, kind, f)
+        check_turn_file(L, kind, f)
     if kind_type in (PROJECT, "film") and kind in FILM_KINDS + ("song",) and f.suffix.lower() != ".md":
         raise UserError(f"a {kind} version is one markdown file (.md): {f.name}")
     inputs = previs_inputs(L, kind, f)
@@ -2934,7 +2956,7 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str, sc: dict):
         entry["inputs"] = inputs
     events = [f"{oid(obj)} {kind} {entry['v']} registered: {entry['path']}" + (f" ({note})" if note else "")
               + (f"; {ref_line(entry)}" if inputs else "")]
-    tr = plan_track(f) if kind == "plan" else None
+    tr = plan_track(f, raw) if kind == "plan" else None
     if tr:  # the latest plan sets the scene's track; approving a plan version restores that version's track
         entry["track"] = tr
         if obj.get("track") != tr:
@@ -3160,14 +3182,23 @@ WORDS_FROM_CALL = "-"  # in place of a file: the words come with the command (st
 WORDS_MAX = 200_000
 
 
-def words_path(kind: str, n: int, film: str | None = None) -> str:
-    """Where version n of an idea, script or song brief is written (pipelines/film/references/folder-layout.md)."""
-    return f"story/{film + '/' if film else ''}{kind}_v{n:03d}.md"
+TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")  # the versions that are words
+TURN_FILES = ("notes.md", "notes/**/*.md")  # all a desk turn's own file tools write in a world; never a version (check_turn_file)
+
+
+def words_path(kind: str, n: int, owner: str | None = None) -> str:
+    """Where version n of a text is written (pipelines/film/references/folder-layout.md). owner: the film of an idea or a
+    script (None: the world's own), the scene of beats or a plan, the job of a prompt."""
+    if kind == "prompt":
+        return f"jobs/{owner}/prompt.txt" if n == 1 else f"jobs/{owner}/prompt_v{n}.txt"
+    if kind in ("beats", "plan"):
+        return f"scenes/{owner}/{kind}_v{n:03d}.md"
+    return f"story/{owner + '/' if owner else ''}{kind}_v{n:03d}.md"
 
 
 def called_words() -> str:
-    """The words given with the command itself: how a desk turn gives an idea, a script or a song brief, so it writes no
-    file of its own and none is taken away after it."""
+    """The words given with the command itself: how a desk turn gives every text version, so it writes no file that the
+    director may be saving to."""
     if sys.stdin is None or sys.stdin.isatty():
         raise refusal("The words are missing: give them with the command.", "fp art ... - < FILE")
     words = _utf8(sys.stdin.buffer.read(), "the text")
@@ -3178,13 +3209,12 @@ def called_words() -> str:
     return words
 
 
-def check_turn_file(L: Ledger, kind_type: str, kind: str, f: Path) -> None:
-    """A desk turn registers no file it can write to as an idea, a script or a song brief: a turn's file edits are kept
-    out of the story folder (server.PROJECT_TEXT_GLOBS), so no turn writes over a version."""
-    if (PANEL_MARK in os.environ and kind in KINDS[PROJECT] and kind_type in (PROJECT, "film")
-            and not f.is_relative_to((L.dir / "story").resolve())):
-        raise refusal(f"A turn gives the words of a new {TEXT_WORDS[kind].lower()} with the call itself, not as a file "
-                      "outside the story folder.", f"fp art {L.cli} SCOPE {kind} add {WORDS_FROM_CALL}   (the words in `text`)")
+def check_turn_file(L: Ledger, kind: str, f: Path) -> None:
+    """A desk turn registers no file that a turn can write to (TURN_FILES) as a text version, so none writes over one."""
+    if PANEL_MARK in os.environ and kind in TEXT_KINDS and (
+            f == (L.dir / "notes.md").resolve() or f.is_relative_to((L.dir / "notes").resolve())):
+        raise refusal("A turn gives the words of a new version with the call itself, not as one of its notes.",
+                      f"fp art {L.cli} SCOPE {kind} add {WORDS_FROM_CALL}   (the words in `text`)")
 
 
 def _amend(L: Ledger, a, kind_type: str, obj: dict, kind: str):
@@ -4351,7 +4381,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
     at = None  # index in the log of the approval the job's files are held to
     if cur is None:
         problems.append(f"job {jid} has no prompt version: write the prompt, register it (fp art {L.cli} {jid} prompt "
-                        f"add <prompt.txt>) and approve it on the desk")
+                        f"add {words_hint('prompt.txt')}) and approve it on the desk")
     else:
         sha, size, exists = _sha_now(abs_path(L, cur["path"]))
         approved = cur.get("verdict") == "approved"
@@ -4751,7 +4781,7 @@ def cmd_adopt(a):
     sl = slot(kind_type, obj, a.kind)
     check_date(a.date)
     f = need_version(L, a.kind, a.path)
-    check_turn_file(L, kind_type, a.kind, f)
+    check_turn_file(L, a.kind, f)
     inputs = previs_inputs(L, a.kind, f)
     entry = new_version(L, sl, f, note=a.note, v=norm_v(a.v) if a.v else None, date=a.date)
     if inputs:
@@ -5022,8 +5052,10 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
             users.setdefault(f"job:{jb['id']}", []).append(f"take {jb['id']}/{t['n']}")
     for item, where, x, state in file_problems(L):
         used = [] if item.startswith("take:") else sorted(set(users.get(item, [])))
+        was = kept_words(L, x) if state != "MISSING" else None
         add(item, "changed-file", f"{where}: {x['path']} " + ("is missing" if state == "MISSING" else
                                                               "differs from the registered file")
+            + (f"; the words it was registered with are kept in {was}" if was else "")
             + (f"; used by {', '.join(used)}" if used else ""), "missing" if state == "MISSING" else "sha1")
     for sc in scenes_in_order(data):  # lengths
         sid, length = sc["id"], scene_length(sc)

@@ -18,7 +18,7 @@ Turns the director's rough idea, as told in the conversation, into a registered 
 1. `fp status <p>`; `fp film <p> list` (which film: the one the director has open or names).
 2. Say back the idea in one line; ask the one question if the length is not set.
 3. Write the story file in the order `story.md` gives. A line the director did not say is marked `[added]`; undecided points go under Open questions, never filled in.
-4. `fp art <p> film:<fid> story add - --note "<what the conversation gave>"`,with the whole text as the call's `text` (fp names and writes the file).
+4. `fp art <p> film:<fid> story add - --note "<what the conversation gave>"`, with the whole text as the call's `text` (fp names and writes the file).
 5. Report: the logline, the turn, how many outline lines are `[added]`, the open questions. Stop for the verdict.
 
 ## Outputs

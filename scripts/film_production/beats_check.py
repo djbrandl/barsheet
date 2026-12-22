@@ -419,6 +419,8 @@ def compare_approved(plan: Plan, approved: Plan) -> list[str]:
 
 def _read(path: str) -> str | None:
     try:
+        if path == "-":
+            return sys.stdin.buffer.read().decode("utf-8-sig")
         return Path(path).read_text(encoding="utf-8-sig")
     except OSError as e:
         print(f"cannot read {path}: {e.strerror}", file=sys.stderr)
@@ -427,7 +429,7 @@ def _read(path: str) -> str | None:
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="beats_check.py", add_help=True)
-    ap.add_argument("plan", help="plan_vNNN.md (or beats_vNNN.md with --beats-only)")
+    ap.add_argument("plan", help="plan_vNNN.md (or beats_vNNN.md with --beats-only); - for standard input")
     ap.add_argument("--beats-only", action="store_true", help="stage 1: check header, Structure and Beats only")
     ap.add_argument("--approved", metavar="beats_vNNN.md", help="the approved beats file; the plan's beats must match it")
     ns = ap.parse_args(argv)  # a usage error exits 2

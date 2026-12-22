@@ -108,43 +108,21 @@ def message(film: dict) -> str:
     return f"Redraft what is out of date in {film['id']}."
 
 
-def slot_of(L: fp.Ledger, s: dict) -> dict:
-    """The versions of a step's text."""
-    if s["kind"] == "script":
-        return fp.slot("film", fp.find_film(L.data, s["id"]), "script")
-    if s["kind"] == "prompt":
-        return fp.slot("job", next(j for sc in L.data["scenes"] for j in sc["jobs"] if j["id"] == s["id"]), "prompt")
-    return fp.slot("scene", next(sc for sc in L.data["scenes"] if sc["id"] == s["id"]), s["kind"])
+def version_of(s: dict) -> tuple[str, str]:
+    """(scope, kind) of the one version a step registers, as `fp art` names it."""
+    return f"film:{s['id']}" if s["kind"] == "script" else s["id"], s["kind"]
 
 
-def new_path(L: fp.Ledger, s: dict, text_path) -> str:
-    """Where a step's next version is written, from the world's folder: a file that is not there yet, whatever an
-    earlier turn left behind. text_path: the desk's own (kind, owner, number, film) -> path."""
-    n = fp.next_vnum(slot_of(L, s))
-    while (L.dir / (path := text_path(s["kind"], s["id"], n, s["kind"] == "script"))).exists():
-        n += 1
-    return path
-
-
-def targets(L: fp.Ledger, steps: list[dict], text_path) -> list[tuple[dict, str]]:
-    """[(step, the path of its new version)] of the steps a turn can take, in order."""
-    return [(s, new_path(L, s, text_path)) for s in steps if s["can"]]
-
-
-def version_of(s: dict, path: str) -> tuple[str, str, str]:
-    """(scope, kind, path): the one version a step registers, as `fp art` names it."""
-    return f"film:{s['id']}" if s["kind"] == "script" else s["id"], s["kind"], path
-
-
-def words(film: dict, taken: list[tuple[dict, str]], folder: str) -> str:
+def words(film: dict, taken: list[dict], folder: str) -> str:
     """What the turn is told. Only ids of the ledger stand in it, never its text."""
-    todo = "; ".join(f"{n}. {s['label']} with {s['routine']} into {path}" for n, (s, path) in enumerate(taken, 1))
+    todo = "; ".join(f"{n}. {s['label']} with {s['routine']} as {' '.join(version_of(s))}" for n, s in enumerate(taken, 1))
     return (f"The director pressed Redraft for the film {film['id']}. Redraft these texts, one at a time, in this order: "
             f"{todo}. The routines are the files of those names in {folder}: read each before its first use and follow its "
             "Process for the text that exists, from the current version of what comes before it (the one you have just "
             "written, when it is in this list). Do not put a routine's Asks first question: keep what is on file (length, "
-            "track, model, references) and say in the report what you kept. Write each into the new file named "
-            "with it, the only files this turn can write (a script too: here its words go into its file, not with the call), and register it once, when its text is done; it stays pending, and the next one follows "
+            "track, model, references) and say in the report what you kept. Register each once, when its text is "
+            "done: art, the project, the scope and kind named with it, add, -, and its whole words as the call's text. This turn "
+            "writes no file. Each stays pending, and the next one follows "
             "without waiting for a verdict. Beside reading, the fp tool takes those registrations and nothing else in this "
             "turn: leave out a routine's other steps (a cast entry, a job's fields, its package), notes, flags and "
             "learnings, and name in the report what they would have been. When one cannot be written, say why and "
