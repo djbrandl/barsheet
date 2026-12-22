@@ -2860,12 +2860,16 @@ def test_the_story_and_job_reads(pdesk):
     status, job, _ = d.get("/api/projects/beta/job?id=j_new")
     assert status == 200 and set(job) == {"job", "scene", "package", "problems", "package_error", "written", "prompt",
                                           "refs", "takes", "sends", "film", "locks", "lock_notices", "same_failure", "run",
-                                          "prompt_check"}
+                                          "prompt_check", "models"}
     assert (job["film"], job["locks"], job["lock_notices"], job["same_failure"]) == ("f01", [], [], [])
     assert job["scene"] == "s01" and job["job"]["id"] == "j_new" and "takes" not in job["job"]
     assert isinstance(job["package"], dict) and job["package"]
     assert isinstance(job["problems"], list) and job["package_error"] is None and job["prompt"] is None
     assert job["prompt_check"] == {}  # no prompt to read
+    assert [(m["target"], m["now"]) for m in job["models"]] == [("seedance", False), ("h3", True)]
+    ok(d, {"op": "job.set", "scene": "s01", "id": "j_new", **job["models"][0]["set"]})  # the page's press
+    assert [m["now"] for m in d.get("/api/projects/beta/job?id=j_new")[1]["models"]] == [True, False]
+    ok(d, {"op": "job.set", "scene": "s01", "id": "j_new", "target": "h3"})
     assert job["written"] == {"exists": False, "stale": False}
     assert job["refs"] == [{"id": "r001", "role": "location", "at_s": None, "kind": "image", "path": "refs/plate.png",
                             "url": "/media/beta/refs/plate.png", "about": "the car"}]

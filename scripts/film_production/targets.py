@@ -5,6 +5,9 @@
     write_package(L, sc, job) -> (paths, problems)  writes jobs/<jid>/package.json; for seedance, the runner's
                                                      job.json when the job is model-driven; for a chained h3 job,
                                                      the long-take runner's spec (longtake_spec.generated.json)
+    fits(L, sc, job) -> [one dict per model]         pure: the same job compiled for every model of TARGETS
+
+A model is a row of TARGETS (its facts and its capability table), an adapter in ADAPTERS, and its key in fp.TARGETS.
 
 A problem is a sentence the director can act on. Every H3 limit below names the file it comes from. Stages:
 pipelines/film/06-seedance/stage.md (paid), pipelines/film/07-h3-local/CONTEXT.md (local). Stdlib only.
@@ -65,14 +68,50 @@ SEEDANCE_RATE_720P_NO_VIDEO = 0.4730  # seedance_price(): 720p with no video inp
 SEEDANCE_RESOLUTION = "720p"  # the runner's non-draft check: resolution == 720p
 SEEDANCE_ASPECT = "16:9"
 
+# the capability table: the same questions of every model, answered from the constants above
+CAPABILITIES = ("Length", "A longer take", "Pictures", "First and last picture", "Guide video", "Sound sent with it",
+                "Picture size", "Cost")
+
+
+def capability(says: dict, source: str) -> list[dict]:
+    """A model's column of the table, in order: {question: answer, or (answer, the file it is from)}. A question with no
+    answer reads as not known, never as a guess."""
+    out = []
+    for what in CAPABILITIES:
+        x = says.get(what, "not known")
+        out.append({"what": what, "says": x if isinstance(x, str) else x[0], "from": source if isinstance(x, str) else x[1]})
+    return out
+
+
 TARGETS = {
     "seedance": {"label": "Seedance 2.5 (fal, paid)", "kind": "paid", "stage": "pipelines/film/06-seedance/CONTEXT.md",
                  "needs_guide": False, "runner": "pipelines/film/tools/seedance_http.py",
-                 "roles": ["character", "location", "look", "prop", "guide", "voice", "music", "sound"]},
+                 "roles": ["character", "location", "look", "prop", "guide", "voice", "music", "sound"],
+                 "can": capability({
+                     "Length": f"{SEEDANCE_DURATIONS[0]} to {SEEDANCE_DURATIONS[-1]} s, in whole seconds",
+                     "A longer take": "no: one job is one take",
+                     "Pictures": f"1 to {SEEDANCE_MAX['image']}, as references; {SEEDANCE_MAX_FILES} files in all",
+                     "First and last picture": "no",
+                     "Guide video": f"none, or up to {SEEDANCE_MAX['video']}",
+                     "Sound sent with it": f"none, or up to {SEEDANCE_MAX['audio']} files: voice, music or sound",
+                     "Picture size": f"{SEEDANCE_RESOLUTION}, {SEEDANCE_ASPECT}",
+                     "Cost": f"${SEEDANCE_RATE_720P_NO_VIDEO:.4f} a second; with a guide video "
+                             f"${SEEDANCE_RATE_720P_WITH_VIDEO:.4f} a second of guide and take together",
+                 }, "pipelines/film/tools/seedance_http.py")},
     "h3": {"label": "MiniMax H3 (local ComfyUI)", "kind": "local", "stage": "pipelines/film/07-h3-local/CONTEXT.md",
            "needs_guide": False, "runner": "scripts/film_production/h3_run.py",
            "roles": ["character", "location", "look", "prop", "first", "last", "anchor", "music", "sound"],
-           "max_single_s": H3_MAX_SINGLE_S},
+           "max_single_s": H3_MAX_SINGLE_S,
+           "can": capability({
+               "Length": f"up to {H3_MAX_SINGLE_S} s",
+               "A longer take": (f"a chain of {LT_MIN} to {LT_MAX} segments, each from its own panel", LT_RUNNER),
+               "Pictures": "in mode ref2v, 1 or more as references; the runner states no most",
+               "First and last picture": "a first, a first and a last, or pictures held at set times; not in mode ref2v",
+               "Guide video": "no",
+               "Sound sent with it": "none, or one soundtrack, not in mode ref2v; no voice",
+               "Picture size": f"{H3_SIZE[0]}x{H3_SIZE[1]} unless the job sets one, in steps of {H3_SNAP}",
+               "Cost": "no charge: this PC's own graphics card",
+           }, H3_STUDIO)},
 }
 
 
@@ -604,6 +643,26 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     pkg["audio"] = [public(e) for e in sound]
 
 
+# --------------------------------------------------------------------------- the adapters
+def seedance_leaves(job: dict) -> list[str]:
+    h3, out = job.get("h3") or {}, []
+    if h3.get("continuity") == "chain" and h3.get("segments"):
+        out.append(f"the chain: its {len(h3['segments'])} segments with their panels")
+    if h3.get("width") and h3.get("height"):
+        out.append(f"the size {h3['width']}x{h3['height']}: it makes {SEEDANCE_RESOLUTION}, {SEEDANCE_ASPECT}")
+    return out
+
+
+def h3_leaves(job: dict) -> list[str]:
+    guide = (job.get("clip") or {}).get("path") or (job.get("inputs") or {}).get("video")
+    return [f"the guide video {guide}"] if guide else []
+
+
+# target -> (compile: the job into this model's package, with what the model refuses as problems;
+#            leaves: what the job holds that this model is not sent, where the compile counts it as no problem)
+ADAPTERS = {"seedance": (compile_seedance, seedance_leaves), "h3": (compile_h3, h3_leaves)}
+
+
 # --------------------------------------------------------------------------- the prompt check
 def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
     """The job's current prompt against the grammar of its route and the director's prompt laws (prompt_lint.py holds
@@ -665,16 +724,76 @@ def compile(L, sc: dict, job: dict) -> tuple[dict, list[str]]:  # noqa: A001 (th
            "guide": None, "audio": [], "h3": None, "continuity": None, "compiled": fp.now(), "problems": problems}
     if target not in TARGETS:
         problems.append(f"this job has no target{'' if target is None else f' it can run on ({target})'}: "
-                        f"fp job {L.cli} {sc['id']} set {job['id']} --target seedance|h3")
+                        f"fp job {L.cli} {sc['id']} set {job['id']} --target {'|'.join(TARGETS)}")
         return pkg, problems
     pkg["prompt"] = prompt_part(L, sc, job, problems)
     refs = ref_entries(L, job, problems)
-    if target == "seedance":
-        compile_seedance(L, sc, job, pkg, refs, problems)
-    else:
-        compile_h3(L, sc, job, pkg, refs, problems)
+    ADAPTERS[target][0](L, sc, job, pkg, refs, problems)
     pkg["refs"] = [public(e) for e in refs]
     return pkg, problems
+
+
+def aim(sc: dict, job: dict, target: str) -> tuple[dict, dict]:
+    """The job as `fp job set --target` would leave it, and the fields that set takes. A job's first H3 settings need a
+    mode: the one its references ask for."""
+    change = {"target": target}
+    aimed = {**job, "target": target, "route": fp.aimed_route(job, target)}
+    if target == "h3" and not job.get("h3"):
+        roles = {r.get("role") for r in job.get("refs") or []}
+        change["h3_mode"] = ("fl2v" if "last" in roles else "i2v" if "first" in roles
+                             else "ref2v" if roles & set(PICTURE_ROLES) else "t2v")
+        aimed["h3"] = fp.h3_block(sc, change["h3_mode"])
+    return aimed, change
+
+
+def plain(L, sentence: str) -> str:
+    """A problem in the director's words: without the fp command that fixes it (the job's form has the fields) and the
+    file a limit is from (the capability table names it)."""
+    names = r" ?\([\w/-]+\.(?:py|md)\)|, [\w/-]+\.py(?=\))|(?<=\()[\w/-]+\.md; "
+    s = re.sub(names, "", sentence.replace(f" {L.cli} ", " @ ")).replace(H3_STUDIO, "H3")
+    cmd = r"fp (?:job|art|ref|package) @[^()]*"
+    return re.sub(rf"(?:[:;,]| or)?\s*{cmd}.*$", "", re.sub(rf"\s*\({cmd}\)", "", s), flags=re.S).strip()
+
+
+def fits(L, sc: dict, job: dict) -> list[dict]:
+    """The one job against every model of TARGETS, nothing written: {target, label, kind, now: the job is aimed at it,
+    set: the fields that aim it there (None when now), cannot: what this model's compile refuses, leaves: what it is
+    not sent, usd: a paid take's price at the rates above (None: no price from here), prompt: {v, broken, refused:
+    broken rules a paid take is refused for} or None, asks_again: a final's prompt approval is asked for again, can: the
+    model's capabilities}. What every model refuses alike is the job's own problem and is not repeated here."""
+    cur, out, slot = job_target(job), [], job.get("prompt") or {}
+    prompt = fp.current(slot) if isinstance(slot.get("versions"), list) else None
+    asks = bool(prompt) and fp.job_grade(job) == "final" and fp.approved_at(L.data.get("log") or [], job["id"], prompt) is not None
+    for t, row in TARGETS.items():
+        aimed, change = (job, None) if t == cur else aim(sc, job, t)
+        pkg, problems = compile(L, sc, aimed)
+        check = prompt_check(L, aimed, pkg)
+        spec, d = (pkg.get("job_json") or {}).get("spec") or {}, job.get("duration_s")
+        out.append({"target": t, "label": row["label"], "kind": row["kind"], "now": t == cur, "set": change,
+                    "cannot": problems, "leaves": ADAPTERS[t][1](job),
+                    "usd": spec["price"]["usd"] if spec.get("price") and d in SEEDANCE_DURATIONS else None,
+                    "prompt": check and {"v": check["v"], "broken": check["broken"],
+                                         "refused": sum(r["gate"] and r["state"] == "broken" for r in check["rows"])},
+                    "asks_again": bool(change) and asks, "can": row["can"]})
+    alike = set.intersection(*(set(m["cannot"]) for m in out))
+    for m in out:
+        m["cannot"] = [plain(L, p) for p in m["cannot"] if p not in alike]
+    return out
+
+
+def fits_lines(models: list[dict]) -> list[str]:
+    """fits as text (fp package --models)."""
+    out = []
+    for m in models:
+        cost = ("no charge" if m["kind"] == "local" else "no price from here" if m["usd"] is None
+                else f"about ${m['usd']:.2f} a take")
+        out.append(f"{m['target']}: {m['label']}, {cost}" + (" (the job is aimed at it)" if m["now"] else ""))
+        out += [f"  cannot: {p}" for p in m["cannot"]] + [f"  not sent: {x}" for x in m["leaves"]]
+        if m["prompt"] and m["prompt"]["broken"]:
+            out.append(f"  prompt {m['prompt']['v']}: {m['prompt']['broken']} rules broken for this model"
+                       + (f", {m['prompt']['refused']} of them refuse a paid take" if m["prompt"]["refused"] else ""))
+        out += [f"  {c['what'].lower()}: {c['says']}" for c in m["can"]]
+    return out
 
 
 def write_json(path: Path, obj: dict) -> None:

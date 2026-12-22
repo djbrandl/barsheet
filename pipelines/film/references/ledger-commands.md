@@ -83,7 +83,8 @@ fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [
 fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wanted entry, of its kind; clears wanted
 fp ref <p> set <rNNN> [add's flags; "" clears] | state <rNNN> draft|tested|locked [--evidence E] [--note T]
 fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a job sends it or it is locked
-fp package <p> <jid> [--write]    # targets.py compiles the job for its target; --write writes jobs/<jid>/package.json
+fp package <p> <jid> [--write | --models]    # targets.py compiles the job for its target; --write writes jobs/<jid>/package.json
+    # --models: read-only, the job against every model: what each refuses, is not sent, costs, and what it can take
     # without --write, each prompt law the current prompt breaks follows as a notice: line, with its line number
 fp learn <p> add --text T [--source S] [--by director|claude] [--platform]   # --platform also files it as PNNNN
 fp learn <p> set <LNNN> [--state kept|dropped] [--note T] | list

@@ -4,7 +4,8 @@
 
 import { api } from "./api.js";
 import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
-import { opAction } from "./form.js";
+import { opAction, runOp } from "./form.js";
+import { modelCards } from "./models.js";
 import { promptCheck } from "./promptcheck.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -14,10 +15,11 @@ const refreshAll = (ctx) => (ctx.refreshAll ? ctx.refreshAll() : ctx.refreshProj
 
 // ----------------------------------------------------------------------------- the package
 /**
- * The package panel of a job: target, grade, prompt version and text, references with roles, length, problems,
- * whether the written package is out of date, Write package. -> {el, reload()}.
+ * The package panel of a job: target, grade, the job against each model, prompt version and text, references with
+ * roles, length, problems, whether the written package is out of date, Write package. out: where the answer to aiming
+ * the job at another model goes; it outlives this panel, which another target rebuilds. -> {el, reload()}.
  */
-export function packagePanel(ctx, jid) {
+export function packagePanel(ctx, jid, out) {
   // the facts are repainted; the Write package action stays put, so its result and the keyboard focus survive a reread
   const body = h("div", {}, h("div", { class: "muted small" }, spinner(), " Compiling the package..."));
   const write = opAction({
@@ -28,10 +30,23 @@ export function packagePanel(ctx, jid) {
   const host = h("div", { class: "pk" }, body, write.el);
   const promptOpen = { v: false };
   const checkOpen = {};
+  const modelOpen = {};
+  let aiming = false;
   let seq = 0;
   let lastSig = "";
 
   const facts = (rows) => h("dl", { class: "kv" }, rows.filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+
+  const aim = async (scene, m) => {
+    if (aiming) return;
+    aiming = true;
+    const res = await runOp(ctx.project, { op: "job.set", scene, id: jid, ...m.set }, { host: out });
+    aiming = false;
+    out.scrollIntoView({ block: "nearest" });
+    if (!res) return;
+    await refreshAll(ctx).catch(() => {});
+    await reload();
+  };
 
   function paint(d) {
     const sig = JSON.stringify(d);
@@ -54,7 +69,7 @@ export function packagePanel(ctx, jid) {
     add(body,
       d.package_error ? h("div", { class: "hint red" }, d.package_error) : null,
       facts([
-        ["Target", job.target || "not set"],
+        ["Target", (arr(d.models).find((m) => m.now) || {}).label || job.target || "not set"],
         // the model treats a job with no stored grade as final (it was made before drafts existed)
         ["Grade", h("span", {}, gradePill(job.grade),
           job.waiver ? h("span", { class: "small muted" }, ` made final as it stands, ${fmt.date(job.waiver.date)}`) : null)],
@@ -62,6 +77,7 @@ export function packagePanel(ctx, jid) {
         ["H3", job.h3 ? [job.h3.mode, job.h3.width && job.h3.height ? `${job.h3.width}x${job.h3.height}` : "", job.h3.final ? "final" : "", job.h3.continuity ? `continuity ${job.h3.continuity}` : ""].filter(Boolean).join(" · ") : null],
         ["Written package", writtenText],
       ]),
+      modelCards(d.models, modelOpen, (m) => aim(d.scene, m)),
       promptBox,
       h("div", { class: "fm-sub" }, `References (${arr(d.refs).length})`),
       arr(d.refs).length

@@ -3491,6 +3491,19 @@ def default_route(target: str) -> str:
     return "h3-local" if target == "h3" else "fal-seedance"
 
 
+def aimed_route(job: dict, target: str) -> str | None:
+    """The route of a job aimed at another target: it follows the target when it was the old target's or there is none."""
+    route = job.get("route")
+    old = job.get("target") or route_target(route)
+    return default_route(target) if not route or (old and old != target and route_target(route) == old) else route
+
+
+def h3_block(sc: dict, mode: str) -> dict:
+    """A job's first H3 settings: the mode given, the scene's motion, everything else the runner's default."""
+    return {"mode": mode, "width": None, "height": None, "final": False, "continuity": motion(sc)["mode"],
+            "context_from": None, "segments": None, "frames_per_segment": None, "steps": None}
+
+
 def cmd_job(a):
     L = Ledger(a.project).load()
     sc = find_scene(L.data, a.sid)
@@ -3621,16 +3634,14 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
         job["duration_s"] = num(a.duration)
         changed.append(f"duration {num(a.duration)} s")
     if a.target is not None:
-        old = job.get("target")
+        new = aimed_route(job, a.target)
         job["target"] = a.target
         changed.append(f"target {a.target}")
         # the route follows the target when it was the old target's; an h3 block stays (kept for a switch back,
         # ignored by the seedance compile, which reads no h3 settings)
-        if a.route is None and old and old != a.target and route_target(job.get("route")) == old:
-            new = default_route(a.target)
-            if job.get("route") != new:
-                changed.append(f"route {new} (was {job.get('route')}: the {a.target} default)")
-                job["route"] = new
+        if a.route is None and job.get("route") != new:
+            changed.append(f"route {new} (was {job.get('route') or 'not set'}: the {a.target} default)")
+            job["route"] = new
     if a.route is not None:
         if not a.route.strip():
             raise refusal("The route is empty.")
@@ -3653,9 +3664,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
         if h3 is None:
             if a.h3_mode is None:
                 raise refusal(f"The job's first H3 setting needs its mode: {', '.join(H3_MODES)}.", "--h3-mode " + "|".join(H3_MODES))
-            h3 = {"mode": a.h3_mode, "width": None, "height": None, "final": False,
-                  "continuity": motion(sc)["mode"], "context_from": None, "segments": None,
-                  "frames_per_segment": None, "steps": None}
+            h3 = h3_block(sc, a.h3_mode)
         if a.h3_mode is not None:
             h3["mode"] = a.h3_mode
         if a.h3_size is not None:
@@ -4030,6 +4039,14 @@ def _sha_now(f: Path) -> tuple[str | None, int | None, bool]:
     return None, None, False
 
 
+def approved_at(log: list[dict], jid: str, cur: dict) -> int | None:
+    """Where in the log the director approved this prompt version: what a later change is held against. None when it is
+    not approved, or the log does not say when."""
+    marks = (f"{jid} prompt {cur['v']} approved", f"adopt {jid} prompt {cur['v']} (approved)")
+    return next((i for i in range(len(log) - 1, -1, -1) if str(log[i].get("event", "")).startswith(marks)),
+                None) if cur.get("verdict") == "approved" else None
+
+
 def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
     """What a start of this job would send and whether it is what the director approved, as facts; read-only.
     The shape: ledger-commands.md (`fp sends`). problems: plain sentences, each one a
@@ -4048,13 +4065,10 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
     else:
         sha, size, exists = _sha_now(abs_path(L, cur["path"]))
         approved = cur.get("verdict") == "approved"
-        marks = (f"{jid} prompt {cur['v']} approved", f"adopt {jid} prompt {cur['v']} (approved)")
-        at = next((i for i in range(len(log) - 1, -1, -1) if str(log[i].get("event", "")).startswith(marks)), None)
-        if not approved:
-            at = None
-        elif at is not None:
+        at = approved_at(log, jid, cur)
+        if at is not None:
             approval = {"date": log[at].get("date"), "basis": f"the approval of prompt {cur['v']} (log)"}
-        else:
+        elif approved:
             approval = {"date": cur.get("date"), "basis": f"prompt {cur['v']} is approved but no approval is in "
                                                           f"the log; later changes cannot be dated"}
         prompt = {"path": cur["path"], "v": cur["v"], "verdict": cur.get("verdict"), "approved": approved,
@@ -6135,13 +6149,16 @@ def load_targets():
 
 def cmd_package(a):
     """Compile a job's package for its target (scripts/film_production/targets.py); --write puts the files in the job
-    folder. The ledger is only read."""
+    folder; --models says instead what each model would make of the job. The ledger is only read."""
     L = Ledger(a.project).load()
     kind_type, job, sc = resolve_scope(L.data, a.jid)
     if kind_type != "job":
         raise UserError(f"{a.jid} is a {kind_type}, not a job")
     try:
         targets = load_targets()
+        if a.models:
+            print("\n".join(targets.fits_lines(targets.fits(L, sc, job))))
+            return 0
         if a.write:
             paths, problems = targets.write_package(L, sc, job)
             package = None
@@ -6520,8 +6537,9 @@ def build_parser() -> Parser:
     s.add_argument("--state", choices=["kept", "dropped"])
     s.add_argument("--note")
 
-    s = sub("package", cmd_package, "jid")
+    s = sub("package", cmd_package, "jid").add_mutually_exclusive_group()
     s.add_argument("--write", action="store_true")
+    s.add_argument("--models", action="store_true")
 
     s = sub("sends", cmd_sends, "jid")
     s.add_argument("--json", action="store_true")

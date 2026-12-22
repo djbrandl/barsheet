@@ -583,3 +583,136 @@ def test_write_package_never_writes_outside_the_jobs_folder(proj, tmp_path, bad)
         targets.write_package(L, sc, job)
     assert sorted(str(x) for x in tmp_path.rglob("package.json")) == before
     assert not Path("C:/outside").exists() and not Path("/outside").exists()
+
+
+# --------------------------------------------------------------------------- one job, every model
+def model_jobs(p: Path) -> list[str]:
+    """Jobs of each kind: sent as they are, past a limit, missing something, or odd."""
+    add_job(p, "sd", target="seedance", route="fal-seedance", h3=None, duration=22, refs=[("r002", "character"), ("r009", "voice")])
+    add_job(p, "short", target="seedance", route="fal-seedance", h3=None, refs=[("r002", "character")], clip=False)
+    add_job(p, "h", target="h3", route="h3-local", refs=[("r001", "first")])
+    add_job(p, "ends", target="seedance", route="fal-seedance", h3=None, refs=[("r001", "first"), ("r003", "last"), ("r005", "guide")])
+    add_job(p, "old", target=None, route="fal-seedance", h3=None, grade=None, refs=[("r002", "look")])
+    add_job(p, "bare", target=None, route=None, h3=None, duration=None, prompt=False, clip=False, refs=[("r099", "panel")])
+    add_job(p, "loud", target="h3", route="h3-local", h3="ref2v", duration=15.5, refs=[("r004", "music"), ("r008", "sound"), ("r010", "panel")])
+    add_job(p, "ctx", target="h3", route="h3-local", h3={"mode": "i2v", "continuity": "context", "context_from": "nope/3"})
+    add_chain(p, "ch")
+    return [j["id"] for j in load(p)["scenes"][0]["jobs"]]
+
+
+def held(p: Path, jid: str) -> dict:
+    L = fp.Ledger(str(p)).load()
+    sc = fp.find_scene(L.data, "s01")
+    return {m["target"]: m for m in targets.fits(L, sc, next(j for j in sc["jobs"] if j["id"] == jid))}
+
+
+def test_the_table_asks_every_model_the_same_and_each_answer_names_its_file():
+    assert tuple(targets.TARGETS) == fp.TARGETS and set(targets.ADAPTERS) == set(targets.TARGETS)
+    for t in targets.TARGETS.values():
+        assert [c["what"] for c in t["can"]] == list(targets.CAPABILITIES)
+        assert all(c["says"] != "not known" and c["from"].endswith(".py") for c in t["can"])
+    assert targets.capability({}, "x")[0]["says"] == "not known"  # a gap is said, never guessed
+    says = {t: {c["what"]: c["says"] for c in row["can"]} for t, row in targets.TARGETS.items()}
+    assert says["seedance"]["Length"].startswith("4 to 30 s") and says["h3"]["Length"] == "up to 15 s"
+    assert "$0.4730" in says["seedance"]["Cost"] and "no charge" in says["h3"]["Cost"]
+
+
+@pytest.mark.parametrize("seconds, sd, h3", [(3, True, False), (4, False, False), (15, False, False), (16, False, True),
+                                             (30, False, True), (31, True, True), (5.5, True, False)])
+def test_the_lengths_of_the_table_are_the_ones_refused(tmp_path, seconds, sd, h3):
+    p = build(tmp_path)
+    add_job(p, "j", target="seedance", route="fal-seedance", h3=None, duration=seconds, refs=[("r002", "character")])
+    got = held(p, "j")
+    assert (any("seconds" in x for x in got["seedance"]["cannot"]), any("duration" in x for x in got["h3"]["cannot"])) == (sd, h3)
+    assert (got["seedance"]["usd"] is None) == sd
+
+
+def test_holding_a_job_against_the_models_writes_and_changes_nothing(tmp_path):
+    p = build(tmp_path)
+    ids = model_jobs(p)
+    files = lambda: {f: f.read_bytes() for f in p.rglob("*") if f.is_file()}
+    was = files()
+    L = fp.Ledger(str(p)).load()
+    sc, before = fp.find_scene(L.data, "s01"), json.dumps(L.data)
+    for j in sc["jobs"]:
+        assert [m["target"] for m in targets.fits(L, sc, j)] == list(fp.TARGETS)
+    assert json.dumps(L.data) == before and files() == was and len(ids) == 9
+
+
+def test_what_a_model_is_said_to_refuse_is_what_it_refuses_once_the_job_is_aimed_at_it(tmp_path):
+    ids = model_jobs(build(tmp_path / "x"))
+    for i, jid in enumerate(ids):
+        for t in fp.TARGETS:
+            p = build(tmp_path / f"{i}{t}")
+            model_jobs(p)
+            m = held(p, jid)[t]
+            if m["now"]:
+                assert m["set"] is None
+                continue
+            flags = [x for k, v in m["set"].items() for x in (f"--{k.replace('_', '-')}", v)]
+            assert fp.main(["job", str(p), "s01", "set", jid, *flags]) in (0, None)
+            after = held(p, jid)[t]
+            assert after["now"] and {k: after[k] for k in ("cannot", "leaves", "usd", "prompt")} == \
+                {k: m[k] for k in ("cannot", "leaves", "usd", "prompt")}, (jid, t)
+
+
+def test_a_first_aim_at_h3_takes_the_mode_its_references_ask_for(tmp_path):
+    p = build(tmp_path)
+    model_jobs(p)
+    assert {j: (held(p, j)["h3"]["set"] or {}).get("h3_mode") for j in ("sd", "ends", "bare", "h")} == \
+        {"sd": "ref2v", "ends": "fl2v", "bare": "t2v", "h": None}
+
+
+@pytest.mark.parametrize("job, target, route", [
+    ({"target": "seedance", "route": "fal-seedance"}, "h3", "h3-local"), ({"target": "h3", "route": None}, "seedance", "fal-seedance"),
+    ({"target": None, "route": "fal-seedance"}, "h3", "h3-local"), ({"target": "h3", "route": "my-own"}, "seedance", "my-own"),
+])
+def test_the_route_follows_the_aim_unless_it_is_the_directors_own(job, target, route):
+    assert fp.aimed_route(job, target) == route
+
+
+def test_the_limits_and_what_is_left_behind_are_sentences_without_commands_or_files(tmp_path):
+    p = build(tmp_path / "a (1) folder")  # a path with a bracket in it
+    for jid in model_jobs(p):
+        for m in held(p, jid).values():
+            for x in m["cannot"]:
+                assert x and not any(w in x for w in ("fp job", "fp ref", "fp art", ".py", ".md", str(p.name), " @ ")), x
+    got = held(p, "sd")["h3"]
+    assert any("voice" in x for x in got["cannot"]) and any("22 s is over one H3 job (15 s)" in x for x in got["cannot"])
+    assert got["leaves"] == ["the guide video jobs/sd/clip.mp4"]
+    assert "3 segments" in held(p, "ch")["seedance"]["leaves"][0]
+    assert not any("library" in x for m in held(p, "bare").values() for x in m["cannot"] if "r099" in x)  # every model's
+
+
+def test_the_prompt_is_read_by_each_models_own_rules(tmp_path):
+    p = build(tmp_path)
+    model_jobs(p)
+    got = held(p, "h")
+    assert got["seedance"]["prompt"]["refused"] > 0 and got["h3"]["prompt"]["refused"] == 0
+    assert held(p, "bare")["h3"]["prompt"] is None
+
+
+@pytest.mark.parametrize("grade, approve, asks", [("final", True, True), ("final", False, False), ("draft", True, False)])
+def test_a_final_aimed_elsewhere_asks_for_its_approval_again_and_says_so_before(tmp_path, grade, approve, asks):
+    p = build(tmp_path)
+    add_job(p, "j", target="seedance", route="fal-seedance", h3=None, grade=grade, refs=[("r002", "character")])
+    if approve:
+        assert fp.main(["review", str(p), "j", "prompt", "v1", "approve"]) in (0, None)
+    m = held(p, "j")["h3"]
+    assert m["asks_again"] is asks and held(p, "j")["seedance"]["asks_again"] is False
+    fp.main(["job", str(p), "s01", "set", "j", "--target", "h3", "--h3-mode", "ref2v"])
+    L = fp.Ledger(str(p)).load()
+    sc = fp.find_scene(L.data, "s01")
+    again = any("approve the prompt again" in x for x in fp.send_facts(L, sc, sc["jobs"][0])["problems"])
+    assert again is approve  # a draft may run all the same, so there it is not said
+
+
+def test_fp_package_says_what_each_model_makes_of_a_job(tmp_path, capsys):
+    p = build(tmp_path)
+    model_jobs(p)
+    capsys.readouterr()
+    assert fp.main(["package", str(p), "sd", "--models"]) in (0, None)
+    out = capsys.readouterr().out
+    assert "seedance: Seedance 2.5 (fal, paid), about $" in out and "(the job is aimed at it)" in out
+    assert "  cannot: duration 22 s is over one H3 job (15 s)" in out and "h3: MiniMax H3 (local ComfyUI), no charge\n" in out
+    assert not (p / "jobs/sd/package.json").exists()

@@ -23,7 +23,7 @@ The steps are the navigation, in the order a film is usually made. The order is 
 | Script | the film's script, by version, and the spoken lines scene by scene | new versions, an edit in place, removals, verdicts, lines |
 | Storyboard | one scene: rungs, structure, shots, notes, history | scene and shot forms, boards, notes |
 | Assets | first, readiness by shot: what each shot needs, what exists, its state, the earliest missing thing. Then cast, places, look and locks, voices and sound, guides (pre-vis and blockout, each its own job), wanted pictures, the library, the inbox | uploads, tags, descriptions, voices; state (draft, tested, locked); a lock's exact words; a cast member or place in words, its picture later; a wanted picture and the file that fills it |
-| Shots | a job: its prompt, references, lock notices, package, the prompt check, what a run would send, what a take costs and how long such takes took, spend against the cap and the film's budget, the run section | job form, references and roles, grade, caps, a run |
+| Shots | a job: its prompt, references, lock notices, package, the job against each model, the prompt check, what a run would send, what a take costs and how long such takes took, spend against the cap and the film's budget, the run section | job form, references and roles, grade, caps, a run |
 | Pick | the takes of the film's jobs: watch, the Gemini review, approve or reject | verdicts; on a rejection, what was wrong |
 | Cut | one scene's cut on a time axis with sound; the film's cut as an edit list; the film's finish gate | sounds, notes, a voice run, the finish gate |
 | Waiting on you | every open verdict of every world and film, by world: each row names the item (the link to its own page), its film, scene and step, opens its file, and says for a take whether Gemini has reviewed it | verdicts, in place, as on the item's own page |
@@ -90,6 +90,16 @@ Where a step holds nothing and the step before has something, a button asks for 
 - **From a real game or world.** Edit on a cast member, a place or a library entry takes the name of the real game, product or world it belongs to, and its source pictures from the library. Its card then says "real, from <name>" with those pictures, or "no source picture yet"; a wanted picture that names it lists them to attach; the world page lists every source with its designs (`#/p/<world>/sources`). A conversation turn is told the source and refused, with the reason, new words, another height, sheet or plate, a removal, or taking the mark or a source picture off. The director changes any of it by hand. A picture stays in the library while it is a design's source picture.
 - **Wanted.** A picture that does not exist yet is entered with its prompt and its route (Krea 2 on this PC, or Nano Banana 3 by hand in Google's app). The page offers the prompt to copy and takes the finished file. No code calls Google. A wanted entry stays a draft and is never sent with a job until it is filled.
 - **Readiness** asks nothing new of a draft. It lists what a shot's final would need and reads a lock that does not exist as "none yet".
+
+## Shots: one job, any model
+
+A job's Package holds the job against every model the platform knows (Seedance 2.5, paid; H3, on this PC), side by side, before anything is checked, priced or sent: what that model refuses in this job, what the job holds that it would not be sent (a guide video, a chain, a size), how many of its prompt rules the current prompt breaks, and about what a take costs. "What it takes" opens its capabilities, the same questions for each model.
+
+- **"Aim the job at it"** sets the job's Target, the field of the job's form. The route follows it, and a first aim at H3 sets its mode from the job's references: a last picture fl2v, a first one i2v, others ref2v, none t2v. Nothing is sent, and Revert on the job's Activity puts it back. Takes keep the model they were made with.
+- **A final** with an approved prompt asks for the approval again once it is aimed elsewhere; the card says so first.
+- A model that refuses something can still be aimed at: the refusals are then the job's Problems, and its package or run is refused as before.
+- What both refuse alike is the job's own and stands under Problems only. The price is the rate on file, with a guide video counted as long as the take; the check prices the real one.
+- One home: `scripts/film_production/targets.py`. A model is a row of `TARGETS` with its capabilities, an adapter in `ADAPTERS`, and its name in `fp.TARGETS`; no page names one. A turn reads the same with `fp package <p> <jid> --models`.
 
 ## Shots: the prompt check
 

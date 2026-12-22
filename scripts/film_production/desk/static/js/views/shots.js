@@ -331,10 +331,10 @@ function buildJobPane(job, runSig) {
   resetPane();
   S.jobKey = job.id;
   delete S.detail.dataset.sig;
-  // the grade's answer outlives a rebuild of the same job's pane (a new grade can change whether it runs)
+  // the answer to a new grade or target outlives a rebuild of the same job's pane (it can change whether and how it runs)
   if (!S.gradeOut || S.gradeOut.job !== job.id) S.gradeOut = { job: job.id, el: h("div", { class: "fm-out" }) };
   const P = { runSig, facts: h("div", {}), gradeOut: S.gradeOut.el, notices: h("div", {}), locks: h("div", {}), count: h("div", {}) };
-  P.pkg = packagePanel(S.ctx, job.id);
+  P.pkg = packagePanel(S.ctx, job.id, S.gradeOut.el);
   P.pkgRev = S.ctx.data ? S.ctx.data.rev : null;
   S.pane = P;
 

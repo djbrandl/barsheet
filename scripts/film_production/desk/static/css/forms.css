@@ -44,6 +44,11 @@
 .pk-refs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .pk-ref { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .pk-problems { margin: 0; padding-left: 20px; }
+.md-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; align-items: start; }
+.md-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); overflow-wrap: anywhere; }
+.md-card summary { cursor: pointer; }
+.md-aim { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.md-can { margin: 6px 0 0; }
 .pc-group { display: flex; flex-direction: column; gap: 6px; }
 .pc-group + .pc-group { margin-top: 8px; }
 .pc-group summary { cursor: pointer; }

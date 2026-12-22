@@ -100,7 +100,8 @@ GET  /api/projects/<p>/story        {story: {versions, current, text}, script: {
 GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_error, written: {exists, stale}, prompt,
                                     refs, takes, sends (fp.send_facts: what a start would send; null when unreadable),
                                     prompt_check (targets.prompt_check: {v, rows, broken}; {} with no prompt, null when
-                                    it could not be run)}
+                                    it could not be run), models (targets.fits: what each model would make of it;
+                                    null when it could not be compared)}
 GET  /api/projects/<p>/affected     {film, affected (fp affected [--film]), flags (the world's), by_item: {key: {affected, flags}}}
 GET  /api/projects/<p>/activity?item=KEY[&before=N]  {item, changes: [{n, at, by, phone, events, fields: [{field, before,
                                     after}], elsewhere, reverted_by, stays}], older, next}: fp.history, newest first;
@@ -3589,6 +3590,13 @@ class App:
         except Exception:
             log.exception("could not check the prompt of job %s", jid)
             check = None
+        try:  # the same job against every model (None when it could not be compared; logged)
+            models = fp.load_targets().fits(L, sc, jb)
+            for m in models:
+                m.update({k: [self.scrub(x, name) for x in m[k]] for k in ("cannot", "leaves")})
+        except Exception:
+            log.exception("could not hold job %s against each model", jid)
+            models = None
         cur = fp.current(fp.slot("job", jb, "prompt"))
         lib = {x.get("id"): x for x in fp.library_of(L.data)}
         refs = []
@@ -3605,7 +3613,7 @@ class App:
                 "problems": problems, "package_error": package_error,
                 "written": {"exists": (base / "jobs" / jid / targets_package_name()).is_file(), "stale": stale},
                 "prompt": {"v": cur.get("v"), "text": self.read_project_text(base, cur.get("path"))[0]} if cur else None,
-                "prompt_check": check, "refs": refs, "takes": takes_out, "sends": sends, "film": sc.get("film"),
+                "prompt_check": check, "models": models, "refs": refs, "takes": takes_out, "sends": sends, "film": sc.get("film"),
                 "run": self.paid.run_view(base.resolve(), L, jb),
                 "locks": fp.locks_for_job(L, jb), "lock_notices": fp.lock_notices(L, jb),
                 "same_failure": fp.same_failure_notices_job(jb)}
