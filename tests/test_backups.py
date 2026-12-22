@@ -424,11 +424,14 @@ def test_an_opened_world_starts_new_sessions_and_leaves_a_sent_request_to_the_wo
     touch(world / "jobs/j1/take_1.json", sent("req-unfetched"))
     touch(world / "jobs/j1/take_2.json", sent("req-arrived"))
     touch(world / "jobs/j1/take_2.mp4", "video")
+    asked = {"at": "2026-12-20T10:00:00Z", "what": "5 s", "usd": 1}
+    touch(world / "jobs/j1/take_3.json", json.dumps({"asked": {"id": "no-answer", **asked}}))
+    touch(world / "jobs/j1/take_4.json", json.dumps({"asked": {"id": "not-made", **asked, "cleared": "2026-12-20T11:00:00Z"}}))
     _, z = archive(capsys, world)
     ok(capsys, "open-archive", tmp_path / "copy", z)
     text = (tmp_path / "copy/discussions/project.jsonl").read_text(encoding="utf-8").splitlines()
     assert text[1] == line and json.loads(text[2])["type"] == "opened"
-    assert fp.requests_elsewhere(tmp_path / "copy") == {"req-unfetched": "proj"}
+    assert fp.requests_elsewhere(tmp_path / "copy") == {"req-unfetched": "proj", "no-answer": "proj"}
     assert fp.requests_elsewhere(world) == {} and "opened" not in (world / "discussions/project.jsonl").read_text()
     shutil.rmtree(world)
     ok(capsys, "open-archive", world, z)  # the lost world again, under its own name: the request is its own
@@ -436,7 +439,7 @@ def test_an_opened_world_starts_new_sessions_and_leaves_a_sent_request_to_the_wo
     ok(capsys, "archive", tmp_path / "copy")
     z2 = next((backups.home(tmp_path / "copy") / "archives").glob("*.zip"))
     ok(capsys, "open-archive", tmp_path / "third", z2)  # a copy of the copy still says who sent it
-    assert fp.requests_elsewhere(tmp_path / "third") == {"req-unfetched": "proj"}
+    assert fp.requests_elsewhere(tmp_path / "third") == {"req-unfetched": "proj", "no-answer": "proj"}
 
 
 def test_an_archive_is_read_once_for_as_long_as_it_is_the_same(capsys, world, monkeypatch):

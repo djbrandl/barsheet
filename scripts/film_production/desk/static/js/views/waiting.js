@@ -1,6 +1,6 @@
 // barsheet: Waiting on you (#/waiting), outside any world: what needs the director and nothing else, world by world. A
 // take to pick opens its file, says whether Gemini has reviewed it, and takes Approve or Reject through the same dialogs
-// as Pick (verdicts.js). A run that failed says why and is cleared here; a take that is paid for and not here is fetched on
+// as Pick (verdicts.js). A run that failed says why and is cleared here, and so is a request that got no answer and was not made; a take that is paid for and not here is fetched on
 // Shots. After a press the row goes and the answer stays on top.
 
 import { api } from "../api.js";
@@ -17,7 +17,7 @@ let live = null; // {el, ctx, worlds, sig, seq, busy, symptoms, said, list, head
 export function pageOf(world, w) {
   if (w.scene && !w.film) return stepHref(world.name);
   const at = (step, ...items) => stepHref(world.name, w.film, step, items[0]) + items.slice(1).map((x) => `/${encodeURIComponent(x)}`).join("");
-  if (w.kind === "failed" || w.kind === "unfetched") return at("shots", w.job);
+  if (["failed", "unfetched", "unanswered"].includes(w.kind)) return at("shots", w.job);
   if (w.take) return at("pick", w.take.job, w.take.n);
   if (!w.scene) return textRowHref(world.name, w, arr(world.films)[0] && world.films[0].id);
   if (w.review.kind === "prompt") return at("shots", w.review.scope);
@@ -35,7 +35,7 @@ function partsOf(world, w) {
 /** "The Hall, Later · One · Step 3/7 · storyboard". */
 const placeOf = (world, w) => [...partsOf(world, w), fmt.step(w.step)].filter(Boolean).join(" · ");
 
-const rowKey = (world, w) => JSON.stringify([world.name, w.kind, w.job, w.take && w.take.n]);
+const rowKey = (world, w) => JSON.stringify([world.name, w.kind, w.job, w.asked || (w.take && w.take.n)]);
 
 const DONE = { approve: " is approved.", reject: " is rejected.", clear: " is cleared." };
 
@@ -60,7 +60,7 @@ async function rule(L, world, w, verdict) {
     L.worlds = L.worlds.map((x) => (x.name === world.name ? { ...x, items: x.items.filter((i) => i !== w && rowKey(x, i) !== rowKey(world, w)) } : x))
       .filter((x) => x.items.length || x.error);
     add(clear(L.said), h("div", { class: "wq-said" },
-      h("div", {}, h("a", { href: pageOf(world, w) }, h("b", {}, `${title}${where}`)), DONE[verdict],
+      h("div", {}, h("a", { href: pageOf(world, w) }, h("b", {}, `${title}${where}`)), w.kind === "unanswered" ? " was not made: the job can run again." : DONE[verdict],
         verdict === "clear" ? null : [" ", undoVerdict(world.name, res, async () => { if (live !== L) return; clear(L.said); await look(L); L.ctx.refreshProjects().catch(() => {}); })]),
       verdict === "clear" ? null : [verdictNotices(res), routeView(world.name, w.film, res)]));
     draw(L);
@@ -98,11 +98,13 @@ function row(L, world, w) {
     h("div", { class: "fl-row-text" },
       keyed(h("a", { href: pageOf(world, w), title: "Open it on its own page" }, h("b", {}, name)), "open"),
       h("span", { class: "small muted" }, placeOf(world, w)),
+      w.kind === "unanswered" ? h("span", { class: "small" }, w.what.slice(w.job.length + 2)) : null,
       keyed(reportWords(world, w), "report")),
     h("div", { class: "fl-row-acts" },
       keyed(lookButton(w.file, world.name), "look"),
       w.kind === "take" ? [act("approve", "Approve", "approve"), act("reject", "Reject", "")] : null,
       w.kind === "failed" ? act("clear", "Clear", "") : null,
+      w.kind === "unanswered" ? act("clear", "It was not made", "") : null,
       w.kind === "unfetched" ? h("a", { class: "btn small", href: pageOf(world, w) }, "Fetch it on Shots") : null)), key, `${name}, ${placeOf(world, w)}`);
 }
 

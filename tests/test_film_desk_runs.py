@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import math
 import re
 import sys
@@ -375,7 +376,7 @@ def test_happy_path(desk):
     assert (run["state"], run["exit"], run["take"], run["usd"], run["logged"], run["resume_id"]) == \
         ("done", 0, 1, 1.32, True, None)
     assert set(run) == {"id", "project", "job", "phase", "state", "started", "ended", "exit", "take", "usd", "lines",
-                        "resume_id", "logged", "log_refused"}
+                        "resume_id", "unanswered", "logged", "log_refused"}
     assert run["log_refused"] is None
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", run["started"]) and run["ended"] >= run["started"]
     assert not (desk.alpha / "takes/runs/going.json").exists()
@@ -526,6 +527,69 @@ def test_a_job_written_again_just_after_the_press_is_not_sent(desk, monkeypatch,
     assert run["state"] == "failed" and any("NOT SENT: " + ("this take costs $4.54 and $1.32 was" if change == "price" else
                                                              "the job changed after its price was") in x for x in run["lines"])
     assert not list(jd.glob("take_*")) and job_takes(desk.alpha) == [] and not desk.mgr.status("alpha")["unfinished"]
+
+
+def go(desk, monkeypatch, mode: str) -> dict:
+    """One press of Start with the stand-in in `mode`; how the run ended."""
+    monkeypatch.setenv("FAKE_RUNNER_MODE", mode)
+    q = ready(desk.mgr)
+    desk.mgr.start("alpha", q["id"], q["usd"], "test", None)
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "ok")
+    return wait_done(desk.mgr)
+
+
+def test_a_request_without_an_answer_is_named_first_and_one_press_clears_it(desk, monkeypatch):
+    run = go(desk, monkeypatch, "noanswer")
+    assert (run["state"], run["resume_id"], run["unanswered"]) == ("failed", None, True)
+    assert runs.REQUEST_UNSURE in run["lines"] and runs.REQUEST_REFUSED not in run["lines"]
+    assert "Bad gateway" not in json.dumps(run) and "nothing billed" not in run["lines"]
+    [open_] = desk.mgr.status("alpha")["unanswered"]
+    assert (open_["job"], open_["take"]) == ("j_a", 1) and "$1.32" in open_["said"]
+    assert "This may have been charged: look at fal's own page." in open_["said"]
+    said = f"{open_['said']} {runs.NOT_MADE}"
+    assert refused(409, desk.mgr.prepare, "alpha", "j_a").message == said
+    assert desk.mgr.estimate("alpha", "j_a", desk.mgr._ledger(desk.alpha))["cannot"] == said
+    assert refused(409, desk.mgr.not_made, "alpha", "j_a", 2).message == runs.NOT_OPEN
+    monkeypatch.setenv(runs.PANEL, "1")
+    assert refused(403, desk.mgr.not_made, "alpha", "j_a", 1).message == runs.IN_PANEL
+    monkeypatch.delenv(runs.PANEL)
+    assert desk.mgr.not_made("alpha", "j_a", 1) == {"ok": True}
+    assert desk.mgr.status("alpha")["unanswered"] == [] and refused(409, desk.mgr.not_made, "alpha", "j_a", 1)
+    run = go(desk, monkeypatch, "ok")
+    assert (run["state"], run["unanswered"]) == ("done", False)
+    assert [Path(t["path"]).name for t in job_takes(desk.alpha)] == ["take_2.mp4"]
+
+
+def test_a_request_the_provider_refused_leaves_nothing_open(desk, monkeypatch):
+    run = go(desk, monkeypatch, "refused")
+    assert (run["state"], run["unanswered"]) == ("failed", False) and runs.REQUEST_REFUSED in run["lines"]
+    assert desk.mgr.status("alpha")["unanswered"] == [] and ready(desk.mgr)["take"] == 1
+
+
+def test_a_run_that_was_killed_while_it_asked_leaves_its_request_open(desk):
+    asked = {"asked": {"id": "a1", "at": "2026-12-20T10:00:00Z", "what": "5 s at 480p", "usd": 1.32}}
+    touch(desk.alpha / "jobs/j_a/take_1.json", json.dumps({"route": "fal-seedance", **asked}))
+    live = marker(desk.alpha, pid=os.getpid(), created=runs.proc_created(os.getpid()))
+    assert desk.mgr._unanswered(desk.alpha) == []  # it is being asked for now
+    live.unlink()
+    marker(desk.alpha)  # the same run, dead
+    st = desk.mgr.status("alpha")
+    assert st["run"]["unanswered"] is True and [u["take"] for u in st["unanswered"]] == [1]
+    touch(desk.alpha / "takes/runs" / fp.OPENED, json.dumps({"a1": "elsewhere"}))  # another world asked for it
+    assert desk.mgr.status("alpha")["unanswered"] == []
+
+
+@pytest.mark.parametrize("left", ["no job.json", "no prompt", "another route", "no route"])
+def test_a_take_is_fetched_whatever_the_job_is_now(desk, monkeypatch, left):
+    rid, jd = fail_a_take(desk, monkeypatch), desk.alpha / "jobs/j_a"
+    if left in ("no job.json", "no prompt"):
+        (jd / {"no job.json": "job.json", "no prompt": "prompt.txt"}[left]).unlink()
+    else:
+        job_json(jd, route="replicate" if left == "another route" else "nowhere")
+    desk.mgr.resume("alpha", "j_a", rid)
+    assert wait_done(desk.mgr)["state"] == "done"
+    [take] = job_takes(desk.alpha)
+    assert (take["request_id"], take["target"], log_entries(desk.alpha)[0]["label"]) == (rid, "seedance", "action")
 
 
 def test_a_take_registered_from_disk_is_logged_with_its_kept_values(desk, monkeypatch):
@@ -954,6 +1018,15 @@ def test_the_cleaner():
                    "    boom()\nValueError: secret detail\nC:\\x\\projects\\alpha\\jobs\\j_a\\take_1.mp4\n"
                    + "y" * 900)
     assert lines == ["before", runs.TOOL_FAILED, "jobs\\j_a\\take_1.mp4", "y" * 500]
+
+
+@pytest.mark.parametrize("line, said", [
+    ("submit outcome unknown: the request may be queued and billed. Do NOT resubmit; check x first. HTTP 502 <html>secret", "REQUEST_UNSURE"),
+    ("submit refused: HTTP 422 secret.", "REQUEST_REFUSED"), ("upload failed for a.png: HTTP 500 secret (nothing billed)", "UPLOAD_REFUSED"),
+    ("poll stopped: status HTTP 404 secret; the job may still be running; resume with --resume r1", "FETCH_REFUSED")])
+def test_a_providers_reply_is_told_as_what_is_known(line, said):
+    lines = runs.Cleaner(Path("C:/x")).text(line + "\nsecret, second line")
+    assert lines[0] == getattr(runs, said) and "secret" not in " ".join(lines)
 
 
 # =========================================================================== the local H3 render and the Gemini review
@@ -1503,7 +1576,7 @@ def test_a_providers_reply_never_reaches_the_page(desk, tmp_path, caplog):
     out = c.text(f'  uploading 2 files\nupload of x.mp4 failed: HTTP 422 {{"a": "{BODY_MARK}",\n'
                  f'  "b": "{BODY_MARK}"}} (nothing billed)\n  ledger: failed record kept\n')
     assert out == ["  uploading 2 files", runs.UPLOAD_REFUSED, "nothing billed", "  ledger: failed record kept"]
-    assert runs.Cleaner(desk.alpha).text(f"poll stopped: HTTP 500 {BODY_MARK}") == [runs.REQUEST_REFUSED]
+    assert runs.Cleaner(desk.alpha).text(f"poll stopped: HTTP 500 {BODY_MARK}") == [runs.FETCH_REFUSED]
     # the voice tool's own sentence carries a status, never a body: it stays as it is
     voice = "failed: l01: ElevenLabs refused the request (HTTP 500); 0 of 2 line(s) made before it stay; log x"
     assert runs.Cleaner(desk.alpha).text(voice) == [voice]

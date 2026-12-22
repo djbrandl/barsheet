@@ -120,6 +120,7 @@ export const api = {
   /** body: {quote, confirm_usd, label, changed?} */
   runStart: (p, body) => request("POST", pUrl(p, "/run/start"), body),
   /** body: {job, request_id}; fetches a result already paid for. */
+  runNotMade: (p, body) => request("POST", pUrl(p, "/run/not-made"), body),
   runResume: (p, body) => request("POST", pUrl(p, "/run/resume"), body),
   /** params: {seconds, res, guide, runs, route} */
   price: (params) => request("GET", "/api/price?" + query(params)),

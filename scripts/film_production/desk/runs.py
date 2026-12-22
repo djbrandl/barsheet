@@ -79,6 +79,8 @@ FAKE = ROOT / "tests" / "fake_seedance_runner.py"
 TOOL_FAILED = "the tool failed; see the desk's log"
 START_FAILED = "the run could not be started"
 UNFETCHED = "this job has a request whose result was never fetched: fetch it first (no new charge)"
+NOT_MADE = "If it was not made, say so on the job: it runs again then."
+NOT_OPEN = "that request is not open any more"
 ON_DISK = "this job has a take on disk that the ledger does not hold: register it first (no new charge)"
 NO_TAKE = "desk: the runner finished but no take arrived"
 IN_PANEL = "a paid take cannot be started from the Claude panel: the director starts it on the desk"
@@ -339,6 +341,10 @@ PROVIDER_REPLY = re.compile(r"HTTP \d{3}[ :]+[^\s);,]|returned no voice_id: |nod
 AFTER_REPLY_OK = re.compile(r"^\s*(ledger: |desk: |refused: |resum(e|ing) |done in )")
 UPLOAD_REFUSED = "the provider refused the upload; the desk's log has its reply"
 REQUEST_REFUSED = "the provider refused the request; the desk's log has its reply"
+# the runner's own words before the reply say when that is not what is known
+REQUEST_UNSURE = ("the provider gave no clear answer: the request may still be queued and charged. Look at its own page before "
+                  "running this again; the desk's log has its reply")
+FETCH_REFUSED = "the provider did not say how the take is going: it may still be running, and it can be fetched later"
 
 
 # a command line in a tool's words: in brackets, or from where it begins to the end of the line or the bracket
@@ -390,7 +396,8 @@ class Cleaner:
             log.warning("a provider's reply, kept off the page: %s", line)
             self.in_reply = True
             head = PROVIDER_REPLY.split(line, 1)[0].lower()
-            return [UPLOAD_REFUSED if "upload" in head else REQUEST_REFUSED, *billed]
+            return [UPLOAD_REFUSED if "upload" in head else REQUEST_UNSURE if "outcome unknown" in head else
+                    FETCH_REFUSED if head.startswith("poll stopped") else REQUEST_REFUSED, *billed]
         if self.in_reply:
             if not AFTER_REPLY_OK.match(line):
                 if line.strip():
@@ -700,12 +707,12 @@ class RunManager:
         except Exception:
             log.exception("reconciling the runs failed")
         try:
-            unfinished = self._unfinished(pdir)
+            unfinished, open_ = self._unfinished(pdir), self._unanswered(pdir)
         except RunError:
-            unfinished = []
+            unfinished = open_ = []
         except Exception:
             log.exception("unfinished requests of %s could not be read", pdir.name)
-            unfinished = []
+            unfinished = open_ = []
         present = self._present()
         busy = None
         if present:
@@ -726,7 +733,7 @@ class RunManager:
             review = self._snapshot(self._review_runs.get(pdir.name))
             voice = self._snapshot(self._tool_runs["voice"].get(pdir.name))
         fetch = {"fetch_time": self.time_said("fetch", FETCHED)} if unfinished else {}
-        return {"runner": self.runner, "run": run, "busy": busy, "unfinished": unfinished, **fetch,
+        return {"runner": self.runner, "run": run, "busy": busy, "unfinished": unfinished, "unanswered": open_, **fetch,
                 "local": {"run": local, "busy": slot}, "review": {"run": review, "busy": review_busy},
                 "voice": {"run": voice, "busy": voice_busy}}
 
@@ -815,6 +822,15 @@ class RunManager:
         except Exception:
             log.exception("resume %s %s failed", project, job)
             raise RunError(500, START_FAILED)
+
+    def not_made(self, project: str, job: str, take: int) -> dict:
+        try:
+            return self._not_made(project, job, take)
+        except RunError:
+            raise
+        except Exception:
+            log.exception("closing the request of %s %s take %s failed", project, job, take)
+            raise RunError(500, "that could not be saved")
 
     def local_prepare(self, project: str, job, runner_check=False, mark=None) -> dict:
         try:
@@ -1028,8 +1044,8 @@ class RunManager:
             return {"kind": kind, "route": None, "why_not": "the desk could not read how this job runs"}
         return {"kind": kind, "route": route, "why_not": None}
 
-    def _job(self, pdir: Path, job, L: fp.Ledger | None = None) -> dict:
-        """The job's facts, or RunError(409) with the reason. Never trusts a client path. L: the ledger as read."""
+    def _job_folder(self, pdir: Path, job, L: fp.Ledger | None = None) -> dict:
+        """A job of the ledger and its folder, whatever is in it, or RunError(409). Never trusts a client path."""
         if not isinstance(job, str) or not NAME_RE.fullmatch(job):
             raise RunError(409, "that is not a job of this project")
         L = L or self._ledger(pdir)
@@ -1048,6 +1064,14 @@ class RunManager:
             raise RunError(409, no_folder(jb))
         if jdir.parent != jobs_dir.resolve() or not jdir.is_dir():
             raise RunError(409, no_folder(jb))
+        ledger_ns = [t.get("n") for t in jb.get("takes", []) if isinstance(t.get("n"), int)]
+        return {"pdir": pdir, "L": L, "scene": sc, "jb": jb, "dir": jdir, "ledger_max": max(ledger_ns, default=0),
+                "ledger_ns": sorted(set(ledger_ns))}
+
+    def _job(self, pdir: Path, job, L: fp.Ledger | None = None) -> dict:
+        """The job's facts, or RunError(409) with the reason. L: the ledger as read."""
+        at = self._job_folder(pdir, job, L)
+        jdir = at["dir"]
         jf = jdir / "job.json"
         try:
             spec = json.loads(jf.read_text(encoding="utf-8"))
@@ -1079,14 +1103,11 @@ class RunManager:
             for i, rel in enumerate(items if isinstance(items, list) else []):
                 if isinstance(rel, str) and rel.strip():
                     files[f"{kind} {i + 1}"] = (jdir / rel).resolve()
-        ledger_ns = [t.get("n") for t in jb.get("takes", []) if isinstance(t.get("n"), int)]
         names = [f.name for f in jdir.iterdir()]
         file_ns = [int(m.group(1)) for x in names if (m := TAKE_FILE.fullmatch(x))]
         runner_ns = [int(m.group(1)) for x in names if (m := RUNNER_TAKE.fullmatch(x))]  # the runner's next_take
-        return {"pdir": pdir, "L": L, "scene": sc, "jb": jb, "dir": jdir, "spec": spec, "route": route,
-                "seconds": secs, "res": res, "guide": guide, "prompt": prompt, "files": files,
-                "ledger_max": max(ledger_ns, default=0), "file_max": max(file_ns, default=0),
-                "runner_max": max(runner_ns, default=0), "ledger_ns": sorted(set(ledger_ns))}
+        return {**at, "spec": spec, "route": route, "seconds": secs, "res": res, "guide": guide, "prompt": prompt,
+                "files": files, "file_max": max(file_ns, default=0), "runner_max": max(runner_ns, default=0)}
 
     # ------------------------------------------------------------------ the job's send facts
     @staticmethod
@@ -1296,7 +1317,40 @@ class RunManager:
                                 **({"original": away[pid]} if pid in away and not on_disk else {})})
         return out
 
+    def _unanswered(self, pdir: Path, L: fp.Ledger | None = None, include_live: bool = False) -> list[dict]:
+        """The paid requests of a world that got no answer (fp.unanswered): [{job, take, said}]. The one a live run is
+        asking for now is left out, and one another world sent."""
+        L = L or self._ledger(pdir)
+        try:
+            away = fp.requests_elsewhere(pdir)
+        except (OSError, ValueError):
+            log.exception("%s of %s could not be read", fp.OPENED, pdir.name)
+            raise RunError(409, "which paid requests belong to another world could not be read")
+        m = None if include_live else read_marker(marker_path(pdir))
+        live = (m.get("job"), m.get("file_n")) if usable(m) else None
+        return [{"job": jb["id"], "take": u["take"], "said": u["said"]} for sc in fp.scenes_in_order(L.data)
+                for jb in sc.get("jobs", []) if isinstance(jb.get("id"), str) and NAME_RE.fullmatch(jb["id"])
+                for u in fp.unanswered(pdir / "jobs" / jb["id"]) if live != (jb["id"], u["take"]) and u["id"] not in away]
+
+    def _not_made(self, project: str, job, take) -> dict:
+        """The director looked at the provider's page: this request was not made. It is closed, and the job runs again."""
+        if in_panel():
+            raise RunError(403, IN_PANEL)
+        pdir = self._pdir(project)
+        with self._op:
+            self._reconcile()
+            with self._lock_for(pdir.name):
+                j = self._job_folder(pdir, job)
+                if not any((u["job"], u["take"]) == (job, take) for u in self._unanswered(pdir, j["L"])) \
+                        or not fp.clear_unanswered(j["dir"], take):
+                    raise RunError(409, NOT_OPEN)
+        return {"ok": True}
+
     def _no_unfinished(self, j: dict) -> None:
+        """Refuses a new take of the job while an earlier request of it is not settled."""
+        for u in self._unanswered(j["pdir"], j["L"]):
+            if u["job"] == j["jb"]["id"]:
+                raise RunError(409, f"{u['said']} {NOT_MADE}")
         hits = [u for u in self._unfinished(j["pdir"], j["L"]) if u["job"] == j["jb"]["id"] and not u.get("original")]
         if hits:
             raise RunError(409, ON_DISK if any(u["on_disk"] for u in hits) else UNFETCHED)
@@ -1520,14 +1574,15 @@ class RunManager:
             self._reconcile()
             self._refuse_if_busy()
             with self._lock_for(key):
-                j = self._job(pdir, job)
+                j = self._job_folder(pdir, job)  # the job itself may not run any more: the request is on its own record
                 hit = next((u for u in self._unfinished(pdir, j["L"])
                             if u["job"] == j["jb"]["id"] and u["request_id"] == request_id), None)
                 if hit is None:
                     raise RunError(409, "that is not an unfinished request of this job")
                 if hit.get("original"):
                     raise RunError(409, f"this request was sent from the world {hit['original']}: fetch it there")
-                m = self._new_marker(j, "resume", hit["take"], hit["take"], None, None, None)
+                m = self._new_marker({**j, **self._sent_as(j["dir"], hit["take"])}, "resume", hit["take"], hit["take"],
+                                     None, None, None)
                 if not hit["on_disk"]:
                     run = self._launch(pdir, m, [f"--resume={request_id}"])
                     return {"ok": True, "run": self._locked_snapshot(run)}
@@ -1540,6 +1595,20 @@ class RunManager:
         return {"ok": True, "run": self._locked_snapshot(run)}
 
     # ------------------------------------------------------------------ the process
+    def _sent_as(self, jdir: Path, n: int) -> dict:
+        """{route, seconds, res, guide} of a request that is fetched, from its record; what it does not hold is only for
+        a take log entry, which a fetch takes from the values its run kept."""
+        rec = self._rec(jdir, n)[0]
+        inp = rec["inputs"] if isinstance(rec.get("inputs"), dict) else {}
+        try:
+            secs = finite_num(float(inp.get("duration")))  # fal is sent it as a string
+        except (TypeError, ValueError):
+            secs = None
+        res = inp.get("resolution")
+        return {"route": rec["route"] if isinstance(rec.get("route"), str) else None,
+                "seconds": secs if secs and secs > 0 else 1, "guide": 0,
+                "res": res if isinstance(res, str) and NAME_RE.fullmatch(res) else "720p"}
+
     def _new_marker(self, j: dict, phase: str, file_n: int, take: int, usd, label, changed) -> dict:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
         run_id = secrets.token_hex(8)
@@ -1940,13 +2009,15 @@ class RunManager:
         m, pdir = run["_m"], run["_pdir"]
         jdir = pdir / "jobs" / m["job"]
         arrived = take is not None and (jdir / f"take_{m['file_n']}.mp4").is_file()
-        resume_id = None
+        resume_id, unanswered = None, False
         if not arrived:
             _, pid = self._rec(jdir, m["file_n"])
             try:
                 if pid and any(u["request_id"] == pid and not u["on_disk"]
                                for u in self._unfinished(pdir, include_live=True)):
                     resume_id = pid
+                unanswered = any((u["job"], u["take"]) == (m["job"], m["file_n"])
+                                 for u in self._unanswered(pdir, include_live=True))
             except Exception:
                 log.exception("unfinished requests of %s", pdir.name)
         self._add(run, None, notes)
@@ -1959,6 +2030,7 @@ class RunManager:
             run["logged"] = logged
             run["log_refused"] = log_refused
             run["resume_id"] = resume_id
+            run["unanswered"] = unanswered
         self._keep_time(run)
         self._tell(self.on_end, run)
 

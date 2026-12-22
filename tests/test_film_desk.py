@@ -1835,7 +1835,7 @@ def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
     assert desk.get("/api/health")[1]["runner"] == "none"
     status, body, _ = desk.post("/api/projects/alpha/run/prepare", {"job": "j_a", "mark": {}}, headers=SAME)
     assert status == 503 and body == {"error": "no runner is set up on this desk"}
-    assert desk.get("/api/projects/alpha/run")[1] == {"runner": "none", "run": None, "busy": None, "unfinished": [],
+    assert desk.get("/api/projects/alpha/run")[1] == {"runner": "none", "run": None, "busy": None, "unfinished": [], "unanswered": [],
                                                        "local": {"run": None, "busy": None},
                                                        "review": {"run": None, "busy": None},
                                                        "voice": {"run": None, "busy": None}}
@@ -1844,7 +1844,7 @@ def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
 
 def test_run_status_shape_and_rev_run(run_desk):
     status, body, _ = run_desk.get("/api/projects/alpha/run")
-    assert status == 200 and body == {"runner": "test", "run": None, "busy": None, "unfinished": [],
+    assert status == 200 and body == {"runner": "test", "run": None, "busy": None, "unfinished": [], "unanswered": [],
                                     "local": {"run": None, "busy": None}, "review": {"run": None, "busy": None},
                                     "voice": {"run": None, "busy": None}}
     assert run_desk.get("/api/projects/alpha/rev")[1]["run"] is False
@@ -1987,6 +1987,25 @@ def test_the_pages_one_press_sends_the_price_and_nothing_else(run_desk):
     status, out, _ = run_desk.post("/api/projects/alpha/run/start", {"quote": quote["id"], "confirm_usd": quote["usd"]}, headers=SAME)
     assert (status, out["run"]["state"]) == (202, "running")
     assert wait_run_done(run_desk)["state"] == "done"
+
+
+def test_a_request_without_an_answer_waits_on_the_director_until_one_press(run_desk, monkeypatch):
+    monkeypatch.setenv("FAKE_RUNNER_MODE", "noanswer")
+    set_cap(run_desk, 10)
+    quote = run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)[1]["quote"]
+    run_desk.post("/api/projects/alpha/run/start", {"quote": quote["id"], "confirm_usd": quote["usd"]}, headers=SAME)
+    assert wait_run_done(run_desk)["state"] == "failed"
+    of = lambda: [w for w in run_desk.get("/api/projects/alpha")[1]["waiting"] if w["job"] == "j_a" and w["kind"] != "take"]
+    [row] = of()  # one row, not one for the failed run too
+    assert (row["kind"], row["asked"]) == ("unanswered", 3) and "This may have been charged" in row["what"]
+    assert "may have been charged" in run_desk.get("/api/queue")[1]["rows"][0]["said"]
+    path, body = "/api/projects/alpha/run/not-made", {"job": "j_a", "take": 3}
+    assert run_desk.post(path, body)[0] == 403  # the desk's own page only
+    assert run_desk.post(path, {"job": "j_a", "take": "3"}, headers=SAME)[0] == 400
+    assert run_desk.post(path, body, headers=SAME)[:2] == (200, {"ok": True})
+    assert of() == [] and run_desk.get("/api/queue")[1]["rows"] == []
+    assert run_desk.post(path, body, headers=SAME)[0] == 409
+    assert run_desk.post("/api/projects/alpha/run/prepare", shown(run_desk), headers=SAME)[0] == 200
 
 
 def test_a_start_the_cap_refuses_now_answers_with_the_tools_lines(run_desk):

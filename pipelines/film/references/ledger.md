@@ -181,10 +181,15 @@ each kind means is in `ledger-commands.md`. Neither blocks anything.
 The runners (`pipelines/film/tools/seedance_http.py` fal, `seedance_comfy.py` Replicate) call `fp.record_take` after
 a `--go` or `--resume`; the take gets its grade, target and `made_with`:
 - `seedance_http.py` writes what it sends into `take_N.json` (`sent`), beside the request id. Whoever registers the take
-  (the runner, the desk, `fp take add`), whenever, reads that; the job may have changed since. Without that record (a
+  (the runner, the desk, `fp take add`), whenever, reads that and the request id; the job may have changed since. While the
+  ledger does not read, the record keeps the bare facts and they are told at registration. Without that record (a
   run of `seedance_comfy.py`, a video added by hand) a paid take's `made_with` is `null`;
+- `take_N.json` is written before the request goes out (`asked`: what, price, time) and gets the id after. A refusal removes
+  it. With no id it is open: it may have been charged, it counts as spent, and `--go` waits for `--not-made N`;
+- `--resume <id>` reads the route from that record, not from the job. An id no record holds is taken for the one open request;
 - `--go --confirmed '{"usd", "mark"}'` (the desk always passes it; the mark is `fp.run_mark`, the one the page was shown)
-  sends what is marked at that price or nothing. What is checked, priced and uploaded is a private copy taken at the start;
+  sends what is marked at that price or nothing. What is checked, priced and uploaded is a private copy taken at the start, in the
+  dry run too. WaveSpeed's own quote is printed and not held to the confirmed price: that is the price computed here;
 - the project is the folder above the job folder that holds `production.json`; the job id is the job folder's name;
 - a downloaded take is registered as `take_N.mp4`, waiting to be picked, `usd` = the run's price estimate, `request_id` = the
   provider's request id (fal) or the ComfyUI prompt id (the node holds the Replicate prediction), a `claude` note with

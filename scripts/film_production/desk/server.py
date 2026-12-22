@@ -25,7 +25,7 @@ POST /api/queue/add                 {project, job} | queue/move {id, before | af
 GET  /api/projects                  {projects: [...], others: [...], queued: rows of the run queue that wait}
 GET  /api/waiting                   {worlds: [{name, title, films: [{id, title}], items: [a project's waiting item + scene_name
                                     + gemini: a take's newest Gemini report {id, date, stale}|null], error}]}: takes to pick, runs that failed, takes paid for and
-                                    not fetched, of every world, by title; only those with one, or whose ledger cannot be read
+                                    not fetched, requests that got no answer, of every world, by title; only those with one, or whose ledger cannot be read
 POST /api/projects                  {name, title, aspect?, fps?, length?}            -> fp init
 GET  /api/backups                   {folder, archives: [{file, world, title, saved, files, bytes, left_out, error, time}]}: every one;
                                     time: what opening one took before
@@ -82,6 +82,7 @@ GET  /api/routines                  {routines: [{name, title, asks}]} from pipel
 POST /api/projects/<p>/run/prepare  {job, mark}                                      cap check + the runner's dry run, a quote
 POST /api/projects/<p>/run/start    {quote, confirm_usd, label?, changed?} (202)     the one place a paid job begins
 POST /api/projects/<p>/run/resume   {job, request_id}  (202)                         fetch an unfinished request, no new charge
+POST /api/projects/<p>/run/not-made {job, take}                                      a request that got no answer was not made: closed
                                     (the three POSTs also need `Sec-Fetch-Site: same-origin`; a refusal is
                                     {error, lines?} with the manager's own status)
                                     (every read that lists scenes takes ?film=<fid>: only that film's scenes; without
@@ -1927,15 +1928,16 @@ class App:
 
     def waiting_view(self, L: fp.Ledger, name: str, base: Path, film: dict | None = None) -> list[dict]:
         """What needs the director and nothing else: takes to pick, runs that failed, and takes paid for that are not
-        here. Scene after scene: {kind: take | failed | unfetched, scene, film, step, what, job, take: {job, n} | None,
-        file, queue: the queue row of a failed run | None}. A failed run leaves when the director clears it or the job
-        runs again."""
+        here or may have been charged. Scene after scene: {kind: take | failed | unfetched | unanswered, scene, film, step,
+        what, job, take: {job, n} | None, file, queue: the queue row of a failed run | None, asked: the take number of a
+        request that got no answer}. A failed run leaves when the director clears it or the job runs again."""
         out = []
         failed = {x["job"]: x for x in self.queue.failed(name)}
         try:
             unfetched = {u["job"]: u for u in self.paid._unfinished(base.resolve(), L)}
+            asked = {u["job"]: u for u in self.paid._unanswered(base.resolve(), L)}
         except film_runs.RunError:  # logged there; the run panels say it
-            unfetched = {}
+            unfetched = asked = {}
         for sc in self.scenes_of(L, film):
             at = {"scene": sc["id"], "film": sc.get("film")}
             for rung, what, _cmd in fp.open_items(L, sc):
@@ -1948,7 +1950,10 @@ class App:
                 row = {**at, "step": fp.step("draft"), "job": jb["id"], "take": None, "file": None, "queue": None}
                 gone, last = failed.get(jb["id"]), jb["takes"][-1] if jb["takes"] else {}
                 record = last if last.get("verdict") == "pending" and fp.no_video(last) else None
-                if jb["id"] in unfetched:
+                if jb["id"] in asked:
+                    u = asked[jb["id"]]
+                    out.append({**row, "kind": "unanswered", "asked": u["take"], "what": f"{jb['id']}: {u['said']}"})
+                elif jb["id"] in unfetched:
                     out.append({**row, "kind": "unfetched", "what": f"{jb['id']}: a take is paid for and not here yet"})
                 elif gone or record:
                     out.append({**row, "kind": "failed", "queue": gone["id"] if gone else None,
@@ -3710,6 +3715,12 @@ class App:
 
     def run_resume(self, name: str, body: dict) -> dict:
         return self.paid.resume(name, need_id(body, "job"), need_text(body, "request_id", 120))
+
+    def run_not_made(self, name: str, body: dict) -> dict:
+        job = need_id(body, "job")
+        out = self.paid.not_made(name, job, need_take(body))
+        self.queue.clear_failed(name, job)
+        return out
 
     # the local render, the Gemini review and the voice run: every check and refusal is runs.py's
     def local_prepare(self, name: str, body: dict) -> dict:
@@ -5552,7 +5563,8 @@ def make_handler(app: App):
             if sub == "upload":
                 return self._upload(name, (q.get("name") or [""])[0])
             paid = {"run/prepare": (app.run_prepare, 200), "run/start": (app.run_start, 202),
-                    "run/resume": (app.run_resume, 202), "local/prepare": (app.local_prepare, 200),
+                    "run/resume": (app.run_resume, 202), "run/not-made": (app.run_not_made, 200),
+                    "local/prepare": (app.local_prepare, 200),
                     "local/start": (app.local_start, 202), "review/prepare": (app.review_prepare, 200),
                     "review/start": (app.review_start, 202), "voice/prepare": (app.voice_prepare, 200),
                     "voice/start": (app.voice_start, 202)}

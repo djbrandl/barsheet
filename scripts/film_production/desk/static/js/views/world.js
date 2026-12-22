@@ -165,7 +165,7 @@ export const showSpend = () => { if (live && live.spendEl) live.spendEl.scrollIn
 const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const RUN_KINDS = { paid: ["paid take"], check: ["price check"], local: ["local render"], review: ["Gemini review"], voice: ["voice run"], fetch: ["fetched result"], turn: ["conversation turn"] };
 const runWords = (runs) => Object.entries(RUN_KINDS).filter(([k]) => runs && runs[k]).map(([k, w]) => `${count(runs[k].n, ...w)}, ${runs[k].took}`).join("; ");
-const OUTSIDE = { sent: "sent, not fetched yet", here: "arrived, not in the ledger yet", log: "in the take log only" };
+const OUTSIDE = { sent: "sent, not fetched yet", asked: "no answer: it may have been charged", here: "arrived, not in the ledger yet", log: "in the take log only" };
 /** Takes paid for that the ledger does not hold, each on its own line. */
 const outsideRows = (rows) => arr(rows).map((r) => h("span", { class: "small" },
   `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${r.job} take ${r.take}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));

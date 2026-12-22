@@ -87,7 +87,7 @@ function rangeShort(a, b, bar) {
 }
 
 // ----------------------------------------------------------------------------- the film as stretches
-/** The waiting rows (takes to pick, failed and unfetched runs) by their job. */
+/** The waiting rows (takes to pick, failed and unfetched runs, requests without an answer) by their job. */
 function waitingFor(d) {
   const byJob = new Map();
   for (const w of arr(d.waiting)) byJob.set(w.job, [...(byJob.get(w.job) || []), w]);
@@ -96,6 +96,7 @@ function waitingFor(d) {
 
 /** The lamp of what waits on a job: a take to pick comes before a run that failed. */
 const waitLamp = (waits) => (waits.some((w) => w.kind === "take") ? ["you", "your pick"]
+  : waits.some((w) => w.kind === "unanswered") ? ["you", "no answer: it may have been charged"]
   : waits.some((w) => w.kind === "unfetched") ? ["you", "paid for, not here yet"] : ["stop", "the last run failed"]);
 
 /** What runs now: [{kind, job?, key?, scene?}] from the run status, the machine's lamp. */

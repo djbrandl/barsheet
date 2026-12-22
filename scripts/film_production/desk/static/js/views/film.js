@@ -37,6 +37,7 @@ const textRow = (w) => !w.scene && !w.take && Object.hasOwn(TEXT_ROWS, w.rung ||
 export const textRowHref = (p, w, fid) => stepHref(p, w.film || fid, TEXT_ROWS[w.rung][1]);
 /** The name of a waiting item, or of a take or version the jump box found: "Take 2 of j_a", "Plan v1", "Board v1 of sh010". */
 export function waitTitle(w) {
+  if (w.kind === "unanswered") return `Take ${w.asked} of ${w.job}`;
   if (w.take && w.kind !== "failed") return `Take ${w.take.n} of ${w.take.job}`;
   if (!w.review) return w.what;
   if (textRow(w)) return `${TEXT_ROWS[w.rung][0]} ${w.review.v}`;
@@ -137,10 +138,11 @@ const SCENE_RUNGS = ["beats", "plan", "stills", "previs", "blockout", "refs"];
 
 /** Take a failed run off the list: its row in the run queue, and the record a refused paid take left (rejected: it made no video). */
 export const clearFailed = (project, w) => attempt(async () => {
+  if (w.kind === "unanswered") return !!(await api.runNotMade(project, { job: w.job, take: w.asked }));
   if (w.queue) await api.queueRemove(w.queue);
   if (w.take) await api.takeVerdict(project, { job: w.take.job, take: w.take.n, verdict: "reject", note: "The run failed and made no video." });
   return true;
-}, `The failed run of ${w.job} is cleared.`);
+}, w.kind === "unanswered" ? `Take ${w.asked} of ${w.job} was not made: the job can run again.` : `The failed run of ${w.job} is cleared.`);
 
 /** Look at a waiting item's file; missing: said so. */
 export function lookButton(file, project) {
@@ -149,7 +151,7 @@ export function lookButton(file, project) {
   return button(file.kind === "text" ? "Read" : file.kind === "folder" ? "Open files" : "Look", { small: true, onClick: () => openFile(file, project) });
 }
 
-/** What a waiting item offers: a take is watched and picked on Pick, a failed run cleared here, a paid one fetched on Shots. */
+/** What a waiting item offers: a take is watched and picked on Pick, a failed run or a request that was not made cleared here, a paid one fetched on Shots. */
 function waitActions(L, w) {
   if (w.kind === "take") {
     return [lookButton(w.file, L.project), discussButton(L.ctx, `take:${w.take.job}/${w.take.n}`, `take ${w.take.n} of ${w.take.job}`),
@@ -157,12 +159,12 @@ function waitActions(L, w) {
   }
   return [
     ruleThere(h("a", { class: "btn small", href: shotsHref(L.project, w.job) }, w.kind === "unfetched" ? "Fetch it on Shots" : "Open it on Shots")),
-    w.kind === "failed" ? button("Clear", { small: true, onClick: async () => { if (await clearFailed(L.project, w)) await L.ctx.refreshAll().catch((e) => toast(errorText(e), "error")); } }) : null,
+    w.kind === "failed" || w.kind === "unanswered" ? button(w.kind === "failed" ? "Clear" : "It was not made", { small: true, onClick: async () => { if (await clearFailed(L.project, w)) await L.ctx.refreshAll().catch((e) => toast(errorText(e), "error")); } }) : null,
   ];
 }
 
 /** The element that holds a waiting item's actions, as the keys act on it. */
-const waitItem = (L, el, w) => ruleItem(el, JSON.stringify([w.kind, w.job, w.take && w.take.n]), `${waitTitle(w)}, ${placeWords(L, w)}`);
+const waitItem = (L, el, w) => ruleItem(el, JSON.stringify([w.kind, w.job, w.asked || (w.take && w.take.n)]), `${waitTitle(w)}, ${placeWords(L, w)}`);
 
 // ----------------------------------------------------------------------------- the whole film
 export function sec(title, count, actions, ...body) {

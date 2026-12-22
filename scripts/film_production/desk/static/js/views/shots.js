@@ -141,6 +141,7 @@ export default {
       dismissed: new Set(),
       startedTake: null,
       resuming: null,
+      clearing: false,
     };
     S = mine;
     add(el, spinner());
@@ -349,6 +350,7 @@ function buildJobPane(job, runSig) {
     run.push(h("div", { class: "rev-line amber", attrs: { role: "status" } },
       whyNot ? `This job cannot run: ${String(whyNot).replace(/\.?$/, ".")}` : "This job cannot run; the desk gave no reason."));
   }
+  if (kind !== "paid") run.unshift(P.earlier = h("div", {})); // paid requests from before the job was changed to this
   if (kind) run.push(queueLine(S.ctx, job.id));
 
   add(clear(S.detail),
@@ -784,6 +786,7 @@ async function finishRun() {
 function renderTake() {
   const mine = S;
   const tk = mine && mine.tk;
+  if (mine && !tk && mine.pane && mine.pane.earlier) renderEarlier();
   if (!tk || !mine.pane) return;
   const job = currentJob();
   if (!job || job.id !== tk.jobId) return;
@@ -804,11 +807,12 @@ function renderTake() {
   }
 
   const showResults = phase !== "none" && phase !== "loading" && phase !== "error" && phase !== "running";
-  const unfinished = showResults && st ? (st.unfinished || []).filter((u) => u.job === job.id) : [];
+  const [unfinished, open] = showResults ? requestsOf(st, job.id) : [[], []];
+  const again = phase === "idle" && canStart(job, tk.facts && tk.facts.data) ? { usd: tk.facts.data.usd } : null;
   const resultsSig = showResults
-    ? JSON.stringify([run && [run.id, run.state, run.take, run.usd, run.exit, run.log_refused, run.resume_id, (run.lines || []).length], mine.dismissed.has(run && run.id), unfinished, st && st.fetch_time, tk.note, mine.resuming, rs.elsewhere])
+    ? JSON.stringify([run && [run.id, run.state, run.take, run.usd, run.exit, run.log_refused, run.resume_id, (run.lines || []).length], mine.dismissed.has(run && run.id), unfinished, open, again, mine.clearing, st && st.fetch_time, tk.note, mine.resuming, rs.elsewhere])
     : "off";
-  patch(tk.results, resultsSig, () => (showResults ? resultsView(run, unfinished, rs) : null));
+  patch(tk.results, resultsSig, () => (showResults ? resultsView(run, unfinished, open, again, rs) : null));
 
   // the server's check-facts refusal (no route it runs, no job.json...) is the answer to
   // "can this job run": its sentence stands alone, with nothing to press
@@ -817,8 +821,8 @@ function renderTake() {
 
   const factsSig = tk.facts && (tk.facts.loading ? "l" : tk.facts.error ? "e" : JSON.stringify(tk.facts.data));
   patch(tk.factsBox, phase === "idle" ? `idle:${factsSig || "-"}` : "off", () => (phase === "idle" ? sendFactsView(job) : null));
-  const belowSig = JSON.stringify([phase, tk.quote && tk.quote.id, tk.refused, rs.elsewhere, rs.other, factsSig, job.prompt && job.prompt.v, job.cap && job.cap.usd]);
-  patch(tk.below, belowSig, () => belowView(phase, job, rs));
+  const belowSig = JSON.stringify([phase, tk.quote && tk.quote.id, tk.refused, rs.elsewhere, rs.other, factsSig, job.prompt && job.prompt.v, job.cap && job.cap.usd, open.length]);
+  patch(tk.below, belowSig, () => belowView(phase, job, rs, open.length > 0));
   const facts = phase === "ready" ? tk.quote : phase === "idle" && tk.facts && tk.facts.data;
   patch(tk.detailBox, JSON.stringify([phase, tk.quote && tk.quote.id, factsSig, rs.elsewhere]), () => (facts && facts.sends ? detailRows(facts, job, rs) : null));
 
@@ -869,7 +873,68 @@ function fillRunning(run) {
   }
 }
 
-function resultsView(run, unfinished, rs) {
+/** The paid requests of a job that are not settled: [those to fetch, those that got no answer]. */
+const requestsOf = (st, jobId) => ["unfinished", "unanswered"].map((k) => ((st && st[k]) || []).filter((u) => u.job === jobId));
+
+/** Whether a press can go on to a paid take of this job as it is now (f: its check-facts). */
+const canStart = (job, f) => !!f && !(f.gate && !f.gate.ok) && !!job.cap;
+
+/** The unsettled paid requests. again: {usd} when the press that closes one can go on to a new take at that price or less. */
+function openView(jobId, unfinished, open, again, rs) {
+  return [open.length ? h("div", { class: "rev-unfinished" }, open.map((u) => h("div", { class: "col" },
+    h("div", { class: "rev-line amber", attrs: { role: "status" } }, u.said),
+    h("div", { class: "row wrap" }, notMadeButton(jobId, u, open.length === 1 ? again : null, rs))))) : null,
+  unfinished.length ? h("div", { class: "rev-unfinished" },
+    h("div", { class: "rev-sub" }, "Paid for, and not here yet"),
+    unfinished.map((u) => h("div", { class: "row wrap rev-unf-row" },
+      h("span", {}, u.take !== null && u.take !== undefined ? `Take ${u.take}` : "A take"),
+      h("span", { class: "faint small" }, u.original ? `sent from the world ${u.original}: fetch it there` : u.on_disk ? "the file is here" : "sent, not fetched"),
+      h("span", { class: "faint small mono truncate", title: "request id" }, u.request_id),
+      h("span", { class: "spacer" }),
+      u.original ? null : fetchButton(jobId, u.request_id, rs, u.on_disk === true)))) : null];
+}
+
+/** The unsettled paid requests of a job that is no paid run now: its target changed, or its job.json is gone. */
+function renderEarlier() {
+  const job = currentJob();
+  const st = S.runStatus;
+  if (!job) return;
+  const rs = runState(job.id);
+  const [unfinished, open] = rs.running ? [[], []] : requestsOf(st, job.id);
+  const fetching = rs.running && !!st.run && st.run.job === job.id && st.run.phase === "resume";
+  patch(S.pane.earlier, JSON.stringify([fetching, rs.elsewhere, unfinished, open, S.clearing, S.resuming, st && st.fetch_time]), () => (fetching
+    ? h("p", { class: "muted" }, spinner(), " Fetching the result (no new charge).") : h("div", { class: "col" }, openView(job.id, unfinished, open, null, rs))));
+}
+
+function notMadeButton(jobId, u, again, rs) {
+  const label = !again ? "It was not made" : again.usd === null ? "It was not made: run again" : `It was not made: run again for ${money(again.usd)}`;
+  return button(label, { kind: again && again.usd !== null ? "primary danger rev-spend" : "", disabled: rs.elsewhere || S.clearing, onClick: () => notMade(jobId, u, again) });
+}
+
+/** The director looked at the provider's page: the request was not made. It is closed, and the take goes on as from Start. */
+async function notMade(jobId, u, again) {
+  const mine = S;
+  if (!mine || mine.clearing) return;
+  mine.clearing = true;
+  renderTake();
+  let done = false;
+  try {
+    await api.runNotMade(mine.project, { job: jobId, take: u.take });
+    done = true;
+    if (mine.runStatus) mine.runStatus = { ...mine.runStatus, unanswered: (mine.runStatus.unanswered || []).filter((x) => x.job !== jobId || x.take !== u.take) };
+  } catch (e) {
+    if (S === mine && mine.tk && mine.tk.jobId === jobId) mine.tk.note = { line: errorText(e) };
+    else toast(errorText(e), "error");
+  }
+  mine.clearing = false;
+  if (S !== mine) return;
+  renderTake();
+  mine.ctx.refreshProjects().catch(() => {}); // the count in the top bar
+  if (done && again && mine.tk && mine.tk.jobId === jobId) await doPrepare(again.usd);
+  loadRun();
+}
+
+function resultsView(run, unfinished, open, again, rs) {
   const tk = S.tk;
   const parts = [];
   if (tk.note) {
@@ -908,16 +973,7 @@ function resultsView(run, unfinished, rs) {
   }
   const failedId = shown && shown.state === "failed" ? shown.resume_id : null;
   const rest = unfinished.filter((u) => u.request_id !== failedId);
-  if (rest.length) {
-    parts.push(h("div", { class: "rev-unfinished" },
-      h("div", { class: "rev-sub" }, "Paid for, and not here yet"),
-      rest.map((u) => h("div", { class: "row wrap rev-unf-row" },
-        h("span", {}, u.take !== null && u.take !== undefined ? `Take ${u.take}` : "A take"),
-        h("span", { class: "faint small" }, u.original ? `sent from the world ${u.original}: fetch it there` : u.on_disk ? "the file is here" : "sent, not fetched"),
-        h("span", { class: "faint small mono truncate", title: "request id" }, u.request_id),
-        h("span", { class: "spacer" }),
-        u.original ? null : fetchButton(tk.jobId, u.request_id, rs, u.on_disk === true)))));
-  }
+  parts.push(...openView(tk.jobId, rest, open, again, rs).filter(Boolean));
   return parts.length ? h("div", { class: "col" }, parts) : null;
 }
 
@@ -967,7 +1023,7 @@ async function fetchResult(jobId, requestId, btn) {
   loadRun();
 }
 
-function belowView(phase, job, rs) {
+function belowView(phase, job, rs, open) {
   const tk = S.tk;
   const elsewhereLine = rs.elsewhere && rs.other
     ? h("div", { class: "rev-line amber" }, `A run is going for ${rs.other.job}.${rs.other.project && rs.other.project !== S.project ? ` (project ${rs.other.project})` : ""}`)
@@ -995,7 +1051,7 @@ function belowView(phase, job, rs) {
         button("Prepare again", { disabled: rs.elsewhere, onClick: () => doPrepare() })));
   }
   if (phase === "ready") return readyView(job);
-  if (phase === "idle") return idleView(job, rs, elsewhereLine);
+  if (phase === "idle") return idleView(job, rs, elsewhereLine, open);
   return null;
 }
 
@@ -1003,13 +1059,14 @@ function belowView(phase, job, rs) {
 /**
  * Before the director presses anything: what is missing or changed, read offline (check-facts), and the one button that
  * starts the take at the price it carries. With no price on file it asks for one first. A run that cannot be made shows
- * the sentence in place of the button.
+ * the sentence in place of the button. open: an earlier request got no answer, and the press that goes on is beside it.
  */
-function idleView(job, rs, elsewhereLine) {
+function idleView(job, rs, elsewhereLine, open) {
   const tk = S.tk;
   const f = tk.facts && tk.facts.data;
   if (!f) return null; // the facts above are still being read, or could not be
   if (f.gate && !f.gate.ok) return h("div", { class: "col" }, h("div", { class: "rev-line red", attrs: { role: "alert" } }, f.gate.line), elsewhereLine);
+  if (open && job.cap) return h("div", { class: "col" }, missingBeside(f, job), elsewhereLine);
   if (!job.cap) {
     return h("div", { class: "col" }, missingBeside(f, job), elsewhereLine,
       h("p", { class: "small muted" }, "A paid take starts only under a cap of yours, and this job has none yet."),
@@ -1145,8 +1202,10 @@ async function doPrepare(upTo = null) {
   }
   if (S !== mine || S.tk !== tk) return; // the director has moved on: the answer is dropped, not kept
   tk.preparing = false;
-  if (failed !== null) tk.note = { line: failed };
-  else if (result && result.stage === "changed") { // not what this page shows any more: read again, and shown
+  if (failed !== null) {
+    tk.note = { line: failed };
+    loadRun(); // what stands in the way can be a request this page does not show yet
+  } else if (result && result.stage === "changed") { // not what this page shows any more: read again, and shown
     tk.note = { line: `Nothing was uploaded or started, because this is not what was shown: ${result.lines.join("; ")}. Below is what it sends now.` };
     tk.facts = null;
   } else if (result && result.ok === false) tk.refused = { stage: String(result.stage || ""), lines: Array.isArray(result.lines) ? result.lines : [], sends: result.sends || null };

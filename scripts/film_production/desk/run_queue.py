@@ -31,6 +31,7 @@ ID_RE = re.compile(r"[0-9a-f]{16}")
 QUEUED = ("paid", "local")  # the runs that share the one render slot
 NOT_SEEN = "The run ended and no desk saw how. The job's takes say what came of it."
 NO_TAKE = "The run ended without its take. The job's Run section on Shots has its lines."
+NO_ANSWER = "The request got no answer: it may have been charged. The job's Run section on Shots says where to look."
 TO_FETCH = "The take did not arrive. Its request was sent: fetch it on Shots, no new charge."
 
 
@@ -147,7 +148,8 @@ class RunQueue:
 
     @staticmethod
     def _failed(rows: list[dict], run: dict):
-        said = {"said": run.get("outcome") or (TO_FETCH if run.get("resume_id") else NO_TAKE), "at": film_runs.utc()}
+        said = {"said": run.get("outcome") or (TO_FETCH if run.get("resume_id") else
+                                            NO_ANSWER if run.get("unanswered") else NO_TAKE), "at": film_runs.utc()}
         if any((x["world"], x["job"]) == (run["project"], run["job"]) for x in rows):
             return [{**x, "ended": said} if x["run"] == run["id"] else x for x in rows], None
         row = {"id": secrets.token_hex(8), "world": run["project"], "job": run["job"], "at": run["started"], "run": run["id"],
@@ -157,6 +159,10 @@ class RunQueue:
     def failed(self, world: str) -> list[dict]:
         """The runs of a world that gave no take, until the director clears the row or the job runs again."""
         return [x for x in self.read()[0] if x["world"] == world and x["ended"]]
+
+    def clear_failed(self, world: str, job: str) -> None:
+        """The row of a job's failed run goes: the director answered it elsewhere."""
+        self._mark(lambda x: None if x["ended"] and (x["world"], x["job"]) == (world, job) else x)
 
     def _mark(self, fn) -> None:
         if self.path.exists():  # most runs are of no row

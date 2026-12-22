@@ -26,7 +26,7 @@ The steps are the navigation, in the order a film is usually made. The order is 
 | Shots | a job: its prompt, references, lock notices, package, the prompt check, what a run would send, what a take costs and how long such takes took, spend against the cap and the film's budget, the run section | job form, references and roles, draft or final, caps, a run, going back to a prompt, keeping one |
 | Pick | the takes of the film's jobs: watch, the Gemini review, approve or reject | verdicts; on a rejection, what was wrong |
 | Cut | one scene's cut on a time axis with sound, and a line where several jobs have an approved take of one shot; the film's cut as an edit list; the film's finish | sounds, notes, a voice run, "This film is finished" (one press, and Undo) |
-| Waiting on you | the takes to pick and the runs that failed or are paid for and not fetched, of every world and film: each row names the item (the link to its own page), its film, scene and step, opens a take's file and says whether Gemini has reviewed it | approve or reject a take, clear a failed run |
+| Waiting on you | the takes to pick and the runs that failed or are paid for and not fetched, of every world and film: each row names the item (the link to its own page), its film, scene and step, opens a take's file and says whether Gemini has reviewed it | approve or reject a take, clear a failed run or a request that was not made |
 | Run queue | what is running on this PC, then the jobs lined up from every world, in the director's order: cost, time, the film's budget, what ComfyUI's canvas would lose | the order, a removal; a check opens the job's own |
 | Platform | the platform inbox, the capability list, the rules | a ruling on each learning |
 | Health | one row per tool (Claude Code, the paid routes, ComfyUI, the Gemini reviewer, ElevenLabs, ffmpeg, Blender): live, stand-in or not set up; whether it answers; whether its key is in place; what cannot run now and why | none; "Check again" looks again |
@@ -51,10 +51,11 @@ The newest version of a text or picture is the one in use, unless the director w
 
 ## Waiting on you
 
-The top bar's "Waiting on you" counts what needs the director in every world and opens it on one page (`#/waiting`): takes to pick, runs that failed, and takes paid for that are not here yet. Nothing else is in it.
+The top bar's "Waiting on you" counts what needs the director in every world and opens it on one page (`#/waiting`): takes to pick, runs that failed, takes paid for that are not here yet, and paid requests that got no answer. Nothing else is in it.
 
 - **Approve** is one press. **Reject** opens a small form: a note and what went wrong, both optional; the page then shows where the work goes back to. Undo stands beside either answer, here and on Pick. The row leaves and the counts follow.
 - **A failed run** says why and leaves on "Clear", or when the job runs again. A failed review or voice run is told where it was started. **A paid take that is not here** is fetched on Shots, at no new charge.
+- **A paid request that got no answer** (the connection broke, the provider's gateway failed, the run was killed while it asked) may have been charged. The row says what was asked for, at what price and when, and that the provider's own page has the answer. "It was not made" closes it.
 - **It never picks for the director.** Nothing is prefilled or ordered by merit, and there is no press for several at once.
 
 ## Out of date, and the redraft
@@ -168,15 +169,16 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 
 - **A press sends what the page showed.** When the prompt, a file, a line, a voice or a setting is not the one shown any more, nothing is uploaded or started; the page names what changed and shows it as it is now.
 - **The list beside the button** stops nothing. What the prompt check finds on a paid take stands first; then what is missing (no stills, no guide clip), then what changed since the last take. The press goes on past all of it. When the check finds something that was not in the list yet, nothing starts and the list shows it.
-- **A paid take sends what was shown, at the price that was shown, or nothing.** The tool that sends it checks both again on its own copy of the files: when the job was written again in between, the run ends as failed with "NOT SENT" and what changed, and nothing is uploaded or billed. The take remembers the prompt, files and length that were sent, also when it is fetched after the job changed.
+- **A paid take sends what was shown, at the price that was shown, or nothing.** The tool that sends it checks both again on its own copy of the files: when the job was written again in between, the run ends as failed with "NOT SENT" and what changed, and nothing is uploaded or billed. The take remembers the prompt, files and length that were sent, its size and whether it was a draft, also when it is fetched after the job changed. The free check before it uploads from such a copy too.
+- **Before a paid request goes out it is written down.** When no answer comes, the job shows it first and the next press reads "It was not made: run again", with the price: it closes that request and goes on as Start does. Until then nothing new of that job is sent. A request that was made after all is fetched by its id from a terminal (`seedance_http.py <job folder> --resume <id>`).
 - **What stops a run** is one that cannot be made: no prompt or an empty one, a file that is gone, what the provider or the model does not take.
 - **Draft and final** say what a take is meant for. Nothing that is sent, checked or charged depends on it.
 - That label is the director's in both directions. It changes no take.
 - No cap, or a cap the take would pass: refused.
 - **Time** is what past runs took, never an estimate. Every run that ends with a result while the desk watches adds one line to its world's `takes/runs/times.jsonl`. A panel reads the lines of every world on this PC: runs of the same kind and size first, else the others with their size named, else "no run yet". A failed run and a run that ended while the desk was closed are not timed; a stand-in's times never speak for a real tool. Fetching a result, fetching the voices, saving and opening an archive are timed the same way. A conversation turn too: the line under the mode chips says what the last turns in that mode took, and that a turn uses the Claude plan. What belongs to no world is kept in `projects/.film_desk_turns/`.
 - **A film's budget** is what the director means to spend on it: its takes, those the ledger does not hold yet included, plus the costs that name its jobs. The panel says so beside the button when a take goes over it. It warns; only a job's cap refuses. A conversation turn cannot set or clear it.
-- A run outlives the desk; a desk started while one is going shows it as running. A request sent and never fetched blocks a new take of that job until it is fetched: no new charge.
-- A provider's own reply text never reaches the page; the desk's log holds it.
+- A run outlives the desk; a desk started while one is going shows it as running. A request sent and never fetched blocks a new take of that job until it is fetched: no new charge. It is fetched as its own record says, whatever the job is by then.
+- A provider's own reply text never reaches the page; the desk's log holds it. The page says what is known: the request was refused, or it may still be queued and charged.
 - The runners started by hand still do not check the cap: that ruling waits (`pipelines/film/references/craft/ownership.md`).
 
 ## Run queue
