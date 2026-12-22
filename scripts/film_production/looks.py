@@ -25,6 +25,9 @@ RECIPES = "user/default/workflows/recipes"  # under comfy_home; read only
 FOUND_MAX = 60  # rows a search gives back
 WORDS = {"unet": "model build", "clip": "text encoder", "vae": "VAE", "steps": "steps", "cfg": "CFG", "sampler_name": "sampler",
          "scheduler": "scheduler", "width": "width", "height": "height"}
+# ComfyUI's own names, offered in a look's form; a look may hold another one, and the run asks ComfyUI before it starts
+SAMPLERS = ("euler", "euler_ancestral", "er_sde", "res_multistep", "dpmpp_2m", "dpmpp_sde", "heun", "ddim", "uni_pc")
+SCHEDULERS = ("beta", "simple", "normal", "sgm_uniform", "karras", "exponential", "ddim_uniform", "kl_optimal")
 LORA_KEYS = ("path", "strength", "strength_clip", "on", "sha256", "autov2")  # what a LoRA row keeps of a recipe's
 
 
@@ -139,13 +142,35 @@ def made_with(entry) -> dict:
     return made if isinstance(made.get("recipe"), dict) else {}
 
 
+def film_of(data: dict, entry: dict) -> dict | None:
+    """The film a picture is for: the one all its scenes are in, or the world's only film."""
+    films = {f["id"]: f for f in data.get("films") or []}
+    named = entry.get("scenes") or []
+    ids = {sc.get("film") for sc in data["scenes"] if sc["id"] in named} if named else set(films)
+    return films.get(next(iter(ids))) if len(ids) == 1 else None
+
+
 def resolve(data: dict, entry: dict) -> dict:
-    """The look a wanted picture is made with and where it comes from: {recipe, id, title, source, of}. source: like (the
-    picture `of` it was asked to copy) or guide."""
+    """The look a wanted picture is made with and where it comes from: {recipe, id, title, source, of}. The first of:
+    the picture's own (picture), the picture `of` it was asked to copy (like), its film's (film, `of` the film's id), the
+    world's (world), the Krea guide's settings (guide). A name that no look has is passed over."""
+    held = {k["id"]: k for k in data.get("looks") or []}
+
+    def chosen(holder, source, of=None):
+        k = held.get(as_dict(holder).get("look")) if isinstance(as_dict(holder).get("look"), str) else None
+        return k and {"recipe": as_dict(k.get("recipe")), "id": k["id"], "title": k.get("title"), "source": source, "of": of}
+
+    own = chosen(entry, "picture")
+    if own:
+        return own
     like = as_dict(entry.get("like"))
     if isinstance(like.get("recipe"), dict):
         return {"recipe": like["recipe"], **{k: as_dict(like.get("look")).get(k) for k in ("id", "title")},
                 "source": "like", "of": like.get("of")}
+    film = film_of(data, entry)
+    named = (film and chosen(film, "film", film["id"])) or chosen(data, "world")
+    if named:
+        return named
     return {"recipe": GUIDE, "id": None, "title": GUIDE_TITLE, "source": "guide", "of": None}
 
 

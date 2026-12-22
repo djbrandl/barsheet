@@ -4882,6 +4882,7 @@ def record_still(proj: Path, rid: str, file: Path, made: dict) -> str:
             check_unlocked("library", rid, entry)
             stored = library_file(L, L.data["library"], entry, Path(file))
             entry.pop("wanted")
+            entry.pop("look", None)  # chosen for the making; made_with says which it was
             entry["made_with"] = made
             L.save(f"library {rid} filled by a local render: {stored}, seed {made['recipe']['sampler']['seed']}")
             return f"ledger: library {rid} registered (draft): {stored}"
@@ -4980,6 +4981,7 @@ def cmd_ref(a):
             raise refusal(f"Library {entry['id']} wants a {entry.get('kind')} file; {f.name} is {ref_kind(f)}.")
         stored = library_file(L, lib, entry, f)
         entry.pop("wanted", None)
+        entry.pop("look", None)
         changed = ref_fields(L, a, entry)
         L.save(f"library {entry['id']} filled: {entry['kind']} {stored}" + (f"; {', '.join(changed)}" if changed else ""))
         print(f"library {entry['id']} filled: {ref_cell(entry)}")
@@ -5188,6 +5190,53 @@ def find_look(data, lid: str) -> dict:
     return hit
 
 
+def look_uses(data, lid: str) -> list[str]:
+    """Where a look is chosen: the world, a film, a picture still wanted."""
+    return ((["the world"] if data.get("look") == lid else [])
+            + [f"film {f['id']}" for f in films_in_order(data) if f.get("look") == lid]
+            + [f"library {x['id']}" for x in library_of(data) if x.get("look") == lid])
+
+
+def look_changes(a, k: dict) -> list[str]:
+    """Apply the setting flags of `fp look` to a look's recipe; the names of what changed. "" clears the shift."""
+    recipe = k["recipe"] = looks.look_of(looks.as_dict(k.get("recipe")))
+    for part in ("model", "size"):
+        recipe[part] = dict(looks.as_dict(recipe.get(part)))
+    changed = []
+
+    def put(part, key, value, word):
+        if recipe[part].get(key) != value:
+            recipe[part][key] = value
+            changed.append(word)
+
+    for flag, part, key, word in (("clip", "model", "clip", "text encoder"), ("vae", "model", "vae", "VAE"),
+                                  ("sampler", "sampler", "sampler_name", "sampler"),
+                                  ("scheduler", "sampler", "scheduler", "scheduler")):
+        if getattr(a, flag) is not None:
+            put(part, key, getattr(a, flag).strip(), word)
+    for flag, part in (("steps", "sampler"), ("cfg", "sampler"), ("shift", "model")):
+        text = getattr(a, flag)
+        if text is None:
+            continue
+        try:
+            value = num(float(text)) if text.strip() or flag != "shift" else None
+        except ValueError:
+            raise refusal(f"The {flag if flag != 'cfg' else 'CFG'} '{text}' is not a number.")
+        put(part, flag, value, flag)
+    if a.size is not None:
+        m = re.fullmatch(r"(\d{1,5})x(\d{1,5})", a.size.strip())
+        if not m:
+            raise refusal("The size is width by height, like 1344x768.")
+        put("size", "width", int(m[1]), "size")
+        put("size", "height", int(m[2]), "size")
+    if a.negative is not None:
+        put("prompts", "negative", free_text(a.negative, "the negative prompt", PROMPT_MAX), "negative prompt")
+    return list(dict.fromkeys(changed))
+
+
+LOOK_SETTINGS = ("clip", "vae", "shift", "steps", "cfg", "sampler", "scheduler", "size", "negative")
+
+
 def check_look(k: dict) -> None:
     """A look is a recipe that can be rendered as it stands; whether its files are on this PC is asked by the run."""
     wrong = looks.problems(k.get("recipe"))
@@ -5203,7 +5252,8 @@ def look_cell(k: dict) -> str:
 
 def cmd_look(a):
     """Looks: saved recipes (model build, LoRA stack, sampler, size, negative prompt) in the format of ComfyUI's recipe
-    loader. A look starts from the Krea guide's settings, a recipe of the ComfyUI workspace or a picture made here."""
+    loader. A look starts from the Krea guide's settings, a recipe of the ComfyUI workspace, a picture made here or another look.
+    One is the world's default; a film or a wanted picture may choose its own."""
     L = Ledger(a.project).load()
     data = L.data
     held = data.setdefault("looks", [])
@@ -5213,10 +5263,19 @@ def cmd_look(a):
         if a.json:
             print(json.dumps(held, indent=2, ensure_ascii=False))
             return 0
-        print("\n".join(look_cell(k) for k in held) or "no looks")
+        for k in held:
+            print(look_cell(k) + (f"; used by {', '.join(look_uses(data, k['id']))}" if look_uses(data, k["id"]) else ""))
+        if not held:
+            print("no looks")
         return 0
     if a.json:
         raise refusal("The JSON form is for the list only.")
+    if a.op != "use" and (a.film is not None or a.picture is not None):
+        raise refusal("A film or a picture goes with choosing a look.", f"fp look {L.cli} use LK001 [--film F | --for rNNN]")
+    if a.op != "add" and (a.recipe or a.of):
+        raise refusal("A recipe or a picture to start from goes with a new look.", f"fp look {L.cli} add ...")
+    if a.op in ("use", "remove") and any(getattr(a, x) is not None for x in ("title", *LOOK_SETTINGS)):
+        raise refusal("A look's settings are changed on the look itself.", f"fp look {L.cli} set LK001 ...")
     if a.op == "add":
         if a.target:
             raise UserError(f"unexpected argument '{a.target}': add numbers the look itself")
@@ -5231,6 +5290,9 @@ def cmd_look(a):
                 raise refusal(str(e))
             name = a.recipe.strip().replace("\\", "/").removesuffix(".json")
             title, source = name.rsplit("/", 1)[-1], f"recipe {name}"
+        elif a.of and a.of.startswith(LOOK_ID):
+            src = find_look(data, a.of)
+            recipe, title, source = copy.deepcopy(src["recipe"]), f"{src.get('title')}, a copy"[:120], f"look {src['id']}"
         elif a.of:
             src = find_ref(data, a.of)
             made = looks.made_with(src)
@@ -5242,6 +5304,7 @@ def cmd_look(a):
             raise refusal("A new look needs a name.", "--title T")
         lid, n = next_id(held, LOOK_ID, data, "looks_seq")
         k = {"id": lid, "title": title, "recipe": recipe, "source": source, "by": actor(), "date": now()}
+        look_changes(a, k)
         check_look(k)
         held.append(k)
         data["looks_seq"] = n
@@ -5252,7 +5315,46 @@ def cmd_look(a):
         return 0
     if not a.target:
         raise refusal("Name the look.", f"fp look {L.cli} {a.op} LK001")
+    if a.op == "use":
+        if a.film and a.picture:
+            raise refusal("Choose the look for a film or for a picture, not both.")
+        k = None if a.target == "none" else find_look(data, a.target)
+        holder, who = data, "the world"
+        if a.film:
+            holder = find_film(data, a.film)
+            who = f"film {holder['id']}"
+        elif a.picture:
+            holder = find_ref(data, a.picture)
+            who = f"library {holder['id']}"
+            if not holder.get("wanted") or holder.get("kind") != "image":
+                raise refusal(f"Library {holder['id']} is not a picture still to be made, so no look can be chosen for it.")
+        if (k and k["id"]) == holder.get("look"):
+            raise refusal("Nothing to change: that look is the one chosen now.")
+        if k:
+            holder["look"] = k["id"]
+        else:
+            holder.pop("look")
+        event = f"look of {who}: " + (f"{k['id']} {k.get('title')}" if k else "none of its own")
+        L.save(event)
+        print(event)
+        return 0
     k = find_look(data, a.target)
+    if a.op == "set":
+        changed = look_changes(a, k)
+        if a.title is not None and free_text(a.title, "the title", 120) != k.get("title"):
+            k["title"] = free_text(a.title, "the title", 120)
+            changed.append("title")
+            if not k["title"]:
+                raise refusal("The look's name is empty.")
+        if not changed:
+            raise refusal(f"Nothing to change: give look {k['id']} at least one new value.")
+        check_look(k)
+        L.save(f"look {k['id']} set: {', '.join(changed)}")
+        print(f"look {k['id']} set: {', '.join(changed)}")
+        return 0
+    uses = look_uses(data, k["id"])
+    if uses:
+        raise refusal(f"Look {k['id']} is chosen for {', '.join(uses)}. Choose another there first.")
     data["looks"] = [x for x in held if x is not k]
     L.save(f"look {k['id']} removed: {k.get('title')}")
     print(f"look {k['id']} removed; pictures made with it keep their own copy")
@@ -5660,6 +5762,10 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         if x.get("path"):
             rule((who, "path", x["path"]), who, check_one_entry, lib, x["path"], x)
         rule((who, "state"), "", check_filled, x, state_of(x))
+    for who, holder in (("the world", data), *((f"film {f['id']}", f) for f in data.get("films") or []),
+                        *((f"library {x['id']}", x) for x in lib)):
+        if holder.get("look"):
+            rule(("look", who, str(holder["look"])), who, find_look, data, holder["look"])
     for k in data.get("locks") or []:
         rule(("lock", k["id"], k.get("owner")), f"lock {k['id']}", lock_owner, data, k.get("kind"), k.get("owner"))
     for k in data.get("looks") or []:
@@ -6271,11 +6377,22 @@ def build_parser() -> Parser:
     s.add_argument("--json", action="store_true")
 
     s = sub("look", cmd_look)
-    s.add_argument("op", choices=["add", "remove", "list"])
-    s.add_argument("target", nargs="?", help="remove: the look id LKNNN")
+    s.add_argument("op", choices=["add", "set", "use", "remove", "list"])
+    s.add_argument("target", nargs="?", help="set, use, remove: the look id LKNNN; use none: no look of its own")
+    s.add_argument("--film", help="use: for this film, not the world")
+    s.add_argument("--for", dest="picture", help="use: for this wanted picture, rNNN")
     s.add_argument("--title")
+    s.add_argument("--clip", help="the text encoder's file")
+    s.add_argument("--vae", help="the VAE's file")
+    s.add_argument("--shift", help="the sampling shift; \"\" for none")
+    s.add_argument("--steps")
+    s.add_argument("--cfg")
+    s.add_argument("--sampler")
+    s.add_argument("--scheduler")
+    s.add_argument("--size", help="WxH, each a multiple of 32")
+    s.add_argument("--negative", help="the negative prompt")
     s.add_argument("--recipe", help="add: a recipe by its name in the ComfyUI workspace's recipe folder")
-    s.add_argument("--of", help="add: the look a library picture was made with, rNNN")
+    s.add_argument("--of", help="add: the look a library picture was made with, rNNN, or a copy of a look, LKNNN")
     s.add_argument("--json", action="store_true")
 
     s = sub("ready", cmd_ready)

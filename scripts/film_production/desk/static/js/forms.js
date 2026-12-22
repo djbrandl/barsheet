@@ -65,7 +65,7 @@ function voicesBlock(again) {
  * Open a dialog that loads the model, builds its forms with `build(data, again)` -> {el, refresh?(data)} and re-reads
  * after every save (`again()`), telling the shell. Returns nothing; the dialog returns focus to what opened it.
  */
-function formDialog(ctx, title, { inbox = false, build }) {
+export function formDialog(ctx, title, { inbox = false, build }) {
   const project = ctx.project;
   const body = h("div", { class: "fm-dialog" }, h("div", { class: "muted" }, spinner(), " Reading the model..."));
   let closed = false;
@@ -111,7 +111,7 @@ function showAdded(body, project, model, res, close, { then, after } = {}) {
   done.focus();
 }
 
-const vocab = (data, key) => arr(data.model.vocab && data.model.vocab[key]);
+export const vocab = (data, key) => arr(data.model.vocab && data.model.vocab[key]);
 const castNames = (data) => arr(data.model.cast).map((c) => c.name);
 const placeNames = (data) => arr(data.model.locations).map((l) => l.name);
 const sceneOf = (data, sid) => arr(data.model.scenes).find((s) => s.sid === sid) || null;
@@ -128,7 +128,7 @@ function pictureOptions(data, key, name) {
 }
 
 /** A remove button: after the op the dialog shows its lines and what no longer agrees (`shown(res)`). */
-function removeAction(ctx, label, body, what, shown) {
+export function removeAction(ctx, label, body, what, shown) {
   return opAction({
     project: ctx.project, label, kind: "small danger", body,
     confirm: () => confirmDialog({ title: label, text: what, confirmLabel: "Remove", kind: "danger" }),

@@ -697,7 +697,7 @@ function wantedRow(e, model) {
       ["tags", arr(e.tags).join(", ")],
     ]),
     e.prompt ? h("pre", { class: "as-prompt" }, e.prompt) : h("p", { class: "small faint" }, "No prompt written yet. Edit adds one."),
-    makeBlock(formCtx(), e, { href }),
+    makeBlock(formCtx(), e, { href, model, looks: L.data.assets.looks }),
     h("div", { class: "row wrap" }, copyBtn,
       attach.length
         ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)]))
@@ -958,7 +958,7 @@ function inboxSection(refs) {
 // ----------------------------------------------------------------------------- page
 function picturesPage(d) {
   return h("div", { class: "as-page" }, assetPages(href, wantedCount(d.assets), "pictures"), wantedSection(d),
-    looksSection(formCtx(), arr(d.assets.looks), { href, model: d.model }), librarySection(d));
+    looksSection(formCtx(), arr(d.assets.looks), d.assets.look_use || {}, { href, model: d.model }), librarySection(d));
 }
 
 function buildPage(d) {

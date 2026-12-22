@@ -3,11 +3,12 @@
 // other lists are assets.js's, which shows this page for the addresses isPictures names.
 
 import { api } from "../api.js";
-import { h, add, clear, button, confirmDialog, discussButton, emptyState, errorText, modal, spinner } from "../ui.js";
+import { h, add, clear, button, discussButton, field, emptyState, errorText, modal, spinner } from "../ui.js";
 import { activityButton } from "../activity.js";
 import { ROUTE_WORDS, openSameLook } from "../forms.js";
 import { runOp } from "../form.js";
-import { openRun } from "../runs.js";
+import { openRun, lookWords } from "../runs.js";
+import { openLookForm, lookMenu } from "../looks.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const PAGE = /^(pictures|section:(wanted|looks|library)|(wanted|look):.+)$/;
@@ -30,12 +31,6 @@ export function assetPages(href, wanted, here) {
 }
 
 const none = () => h("span", { class: "faint" }, "not recorded");
-
-/** A look in words: its name, and where it comes from. */
-function lookWords(look) {
-  if (look.source === "like") return look.title ? `${look.title}, as ${look.of} was made` : `as ${look.of} was made`;
-  return look.id ? `${look.id} ${look.title}` : look.title;
-}
 
 /** The settings of a recipe on one line, and its LoRAs on the next. */
 function settingsView(s) {
@@ -83,20 +78,22 @@ export function madeBlock(ctx, e, { href, model }) {
     h("div", { class: "row wrap" },
       button("Another like this", { small: true, title: "Adds a wanted picture with the same words and look; nothing is made yet", onClick: () => another() }),
       button("Same look, different subject", { small: true, disabled: !m.by_run, title: m.by_run ? "Adds a wanted picture with this look and your subject" : "Its look was not recorded", onClick: () => openSameLook(ctx, e) }),
-      m.by_run ? null : h("span", { class: "small faint" }, "Its look was not recorded.")),
+      m.by_run ? button("Save its look", { small: true, title: "Adds a look with this picture's build, LoRAs and settings", onClick: () => saveLook(ctx, { of: e.id }, { href, model, out }) }) : h("span", { class: "small faint" }, "Its look was not recorded.")),
     out);
 }
 
 /** A wanted picture's look and the press that makes it on this PC; other routes keep their own way. */
-export function makeBlock(ctx, e, { href }) {
+export function makeBlock(ctx, e, { href, looks, model }) {
   if (e.kind !== "image") return null;
   const look = e.look_now;
   if (e.route !== "krea2") return e.route ? null : h("p", { class: "small faint" }, "Set its route to Krea 2 to make it on this PC.");
   const host = h("div", { class: "as-made" });
+  const out = h("div", { class: "fm-out" });
   if (look) {
     add(host, h("dl", { class: "kv small" },
       h("dt", {}, "look"), h("dd", {}, look.source === "like" ? [lookWords(look), " (", h("a", { href: href("assets", `library:${look.of}`) }, "open it"), ")"] : [lookWords(look), h("span", { class: "faint" }, look.source === "guide" ? ", no look is chosen" : "")]),
       h("dt", {}, "settings"), h("dd", {}, settingsView(look.settings))));
+    if (arr(looks).length) add(host, field("Look for this picture", lookMenu(ctx, { looks, now: e.look, blank: e.like ? `as ${e.like} was made` : "the film's or the world's", label: `Look for ${e.id}`, body: { ref: e.id }, out, model })), out);
   }
   return add(host, h("div", { class: "row wrap" }, button("Make it on this PC", {
     small: true, kind: "small primary", disabled: !e.prompt, title: e.prompt ? "Shows what would run first; nothing starts yet" : "It has no prompt yet",
@@ -105,42 +102,49 @@ export function makeBlock(ctx, e, { href }) {
 }
 
 // ----------------------------------------------------------------------------- looks
-/** Run one op from the page and show what it said; true when it was saved. */
-async function press(ctx, body, host, model) {
-  const res = await runOp(ctx.project, body, { host, model });
-  if (res) await ctx.refreshAll().catch(() => {});
-  return !!res;
+/** Add a look (look.add with `from`) and go to it; a refusal goes to `out`. */
+async function saveLook(ctx, from, { href, model, out }) {
+  const res = await runOp(ctx.project, { op: "look.add", ...from }, { host: out, model });
+  if (!res) return;
+  await ctx.refreshAll().catch(() => {});
+  const id = (/^look (LK\d+) added/.exec(arr(res.lines)[0]) || [])[1];
+  if (id) ctx.navigate(href("assets", `look:${id}`));
 }
 
-function lookCard(ctx, k, { model }) {
+function lookCard(ctx, k, { href, model }) {
   const out = h("div", { class: "fm-out" });
-  const remove = async () => {
-    const yes = await confirmDialog({ title: `Remove ${k.title}`, text: `Remove the look ${k.id}? Pictures made with it keep their own copy of its settings.`, confirmLabel: "Remove", kind: "danger" });
-    if (yes === true) await press(ctx, { op: "look.remove", id: k.id }, out, model);
-  };
   return h("div", { class: "as-item", dataset: { item: `look:${k.id}` } },
     h("div", { class: "row wrap as-item-head" },
       h("span", { class: "mono" }, k.id),
       h("span", { class: "card-title" }, k.title || ""),
       h("span", { class: "spacer" }),
+      button("Edit", { small: true, kind: "small ghost", title: `Edit look ${k.id}`, onClick: () => openLookForm(ctx, k.id) }),
       activityButton(ctx, `look:${k.id}`, `look ${k.id}`),
       discussButton(ctx, `look:${k.id}`, `look ${k.id}`)),
     h("dl", { class: "kv small" },
       h("dt", {}, "settings"), h("dd", {}, settingsView(k.settings)),
-      k.negative ? [h("dt", {}, "negative"), h("dd", {}, promptView(k.negative))] : null,
-      h("dt", {}, "from"), h("dd", {}, k.source || "")),
+      k.settings.negative ? [h("dt", {}, "negative"), h("dd", {}, promptView(k.settings.negative))] : null,
+      h("dt", {}, "from"), h("dd", {}, k.source || ""),
+      h("dt", {}, "chosen for"), h("dd", {}, arr(k.used_by).length ? k.used_by.join(", ") : h("span", { class: "faint" }, "nothing yet"))),
     arr(k.problems).length ? h("ul", { class: "lib-plain small amber" }, k.problems.map((x) => h("li", {}, x))) : null,
-    h("div", { class: "row wrap" }, button("Remove", { small: true, kind: "small ghost", onClick: () => remove() })),
+    h("div", { class: "row wrap" }, button("Copy this look", { small: true, title: "Adds a second look with the same settings", onClick: () => saveLook(ctx, { of: k.id }, { href, model, out }) })),
     out);
 }
 
 /** The world's looks, and the ways to start one. */
-export function looksSection(ctx, looks, { href, model }) {
+export function looksSection(ctx, looks, use, { href, model }) {
+  const out = h("div", { class: "fm-out" });
+  const menu = (label, now, blank, body) => field(label, lookMenu(ctx, { looks, now, blank, label, body, out, model }));
   return h("div", { class: "section", dataset: { item: "section:looks" } },
     h("div", { class: "section-head" }, h("h2", { class: "section-title" }, "Looks"), h("span", { class: "count" }, looks.length),
-      h("div", { class: "row right" }, button("Open a recipe as a look", { small: true, onClick: () => openRecipes(ctx, model, href) }))),
-    h("p", { class: "small muted as-lede" }, "A look is a saved recipe for pictures made on this PC: the Krea build, the LoRAs with their strengths, the sampler settings, the size. It has no prompt and no seed; those belong to each picture."),
-    looks.length ? h("div", { class: "as-list" }, looks.map((k) => lookCard(ctx, k, { model }))) : emptyState("No looks yet. Open one of the recipes kept in ComfyUI to start one."));
+      h("div", { class: "row right" }, button("New look", { small: true, title: "Starts from the Krea guide's settings", onClick: () => saveLook(ctx, { title: "New look" }, { href, model, out }) }),
+        button("Open a recipe as a look", { small: true, onClick: () => openRecipes(ctx, model, href) }))),
+    h("p", { class: "small muted as-lede" }, "A look is a saved recipe for pictures made on this PC: the Krea build, the LoRAs with their strengths, the sampler settings, the size. It has no prompt and no seed; those belong to each picture. A film may have its own in place of the world's, and a wanted picture its own in place of both."),
+    looks.length || use.world ? h("div", { class: "as-lookuse" },
+      menu("The world's pictures", use.world, "the Krea guide's settings", {}),
+      arr(use.films).map((f) => menu(`Pictures of ${f.title || f.id}`, f.look, "the world's", { film: f.id }))) : null,
+    out,
+    looks.length ? h("div", { class: "as-list" }, looks.map((k) => lookCard(ctx, k, { href, model }))) : emptyState("No looks yet. Open one of the recipes kept in ComfyUI, or start a new one from the guide's settings."));
 }
 
 /** Find a recipe of the ComfyUI workspace by name and save it as a look. The recipe itself is only read. */

@@ -1177,6 +1177,10 @@ FILM_FIELDS = (_text("about", "--about"), _text("background", "--background", fp
                Arg("budget", "num", "--budget", hi=1e5, above=True, clear=True),
                Arg("order", "int", "--order", lo=-100000, hi=100000))
 LOCK_FIELDS = (Arg("owner", "name", "--owner"), _text("title", "--title", 200))
+LOOK_FIELDS = (Arg("size", "size", "--size"), Arg("steps", "int", "--steps", lo=1, hi=100),
+               Arg("cfg", "num", "--cfg", hi=30), _text("sampler", "--sampler", 80), _text("scheduler", "--scheduler", 80),
+               Arg("shift", "num", "--shift", hi=100, clear=True), _text("clip", "--clip", 300), _text("vae", "--vae", 300),
+               _text("negative", "--negative", fp.PROMPT_MAX))
 FILM_ARG = Arg("fid", "id", required=True)
 JOB_FIELDS = (Arg("shots", "ids", "--shots"), Arg("duration", "num", "--duration", hi=3600, above=True),
               Arg("target", "choice", "--target", choices=fp.TARGETS), _text("route", "--route", 120))
@@ -1192,7 +1196,7 @@ SEG_FIELDS = (Arg("panel", "id", "--panel"), Arg("seed", "int", "--seed", hi=2 *
 P = "{P}"
 ASSET_VOCAB = {"asset_states": list(fp.ASSET_STATES), "lock_kinds": list(fp.LOCK_KINDS),
                "lib_routes": list(fp.LIB_ROUTES), "stills_routes": list(fp.STILLS_ROUTES),
-               "ref_kinds": list(fp.REF_KINDS), "steps": list(fp.STEP_NAMES), "symptoms": list(fp.SYMPTOMS)}
+               "samplers": list(fp.looks.SAMPLERS), "schedulers": list(fp.looks.SCHEDULERS), "ref_kinds": list(fp.REF_KINDS), "steps": list(fp.STEP_NAMES), "symptoms": list(fp.SYMPTOMS)}
 
 
 def _scene_key(v, b, a):
@@ -1352,6 +1356,10 @@ FIELD_OPS = {
     "lock.remove": Op(("lock", P, "remove", "{id}"), (JOB_ID,), _world),
     "look.add": Op(("look", P, "add"), (_text("title", "--title", 200), _text("recipe", "--recipe", 400), Arg("of", "id", "--of")),
                    _world),
+    "look.set": Op(("look", P, "set", "{id}"), (JOB_ID, _text("title", "--title", 200), *LOOK_FIELDS), _world),
+    # the look the world's pictures are made with, or a film's or a wanted picture's own; id none: no own look
+    "look.use": Op(("look", P, "use", "{id}"), (JOB_ID, Arg("film", "id", "--film"), Arg("ref", "id", "--for")),
+                   lambda v, b, a: f"library:{v['ref']}" if v.get("ref") else "project"),
     "look.remove": Op(("look", P, "remove", "{id}"), (JOB_ID,), _world),
     "job.add": _job_op("add", "{id}", args=(*JOB_FIELDS, Arg("grade", "choice", "--grade", choices=fp.GRADES))),
     "job.set": _job_op("set", "{id}", args=(*JOB_FIELDS, *H3_FIELDS)),
@@ -3196,7 +3204,7 @@ class App:
             film = next((f for f in data.get("films") or [] if f.get("id") == fid), None)
             if film is not None and (not sep or k in fp.FILM_KINDS):
                 if not sep:
-                    flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s", "budget_usd")}, "", out)
+                    flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s", "budget_usd", "look")}, "", out)
                     flatten({x: (film.get("finish") or {}).get(x) for x in ("state", "evidence")}, "finish", out)
                     out["background"] = background_value(film)
                 for x in ([k] if sep else fp.FILM_KINDS):
@@ -3247,12 +3255,13 @@ class App:
             flatten({k: data.get(k) for k in ("title", "format", "route")}, "", out)
             out["background"] = background_value(data)
             for f in data.get("films") or []:
-                flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd")}, f"film {f['id']}", out)
+                flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd", "look")}, f"film {f['id']}", out)
                 out[f"film {f['id']}.background"] = background_value(f)
             for k in data.get("locks") or []:
                 flatten({x: k.get(x) for x in ("kind", "owner", "title", "text", "state")}, f"lock {k.get('id')}", out)
+            out["look"] = short_value(data.get("look"))
             for k in data.get("looks") or []:
-                flatten({"title": k.get("title"), **fp.looks.facts(fp.looks.as_dict(k.get("recipe")))}, f"look {k.get('id')}", out)
+                flatten({"title": k.get("title"), **self.look_facts(k)}, f"look {k.get('id')}", out)
             for x in data.get("learnings") or []:
                 lid = x.get("id")
                 out[f"learning {lid}"] = short_value(x.get("text"))
@@ -3368,6 +3377,7 @@ class App:
                  **ASSET_VOCAB}
         return {"film": film["id"] if film else None, "films": self.films_view(L, name, base), "scenes": scenes, "cast": cast,
                 "locations": places, "library": library, "locks": data.get("locks") or [],
+                "looks": [self.look_row(data, k) for k in data.get("looks") or []],
                 "learnings": data.get("learnings") or [], "flags": data.get("flags") or [],
                 "reports": data.get("reports") or [], "vocab": vocab}
 
@@ -3382,13 +3392,21 @@ class App:
                 "state_log": x.get("state_log") or [], **self.picture_facts(data, x)}
 
     @staticmethod
-    def look_row(k: dict) -> dict:
+    def look_facts(k: dict) -> dict:
+        """A look's settings as its page and its history name them."""
+        recipe = fp.looks.as_dict(k.get("recipe"))
+        m = fp.looks.as_dict(recipe.get("model"))
+        return {**fp.looks.facts(recipe), "shift": m.get("shift"), "clip": m.get("clip"), "vae": m.get("vae"),
+                "negative": fp.looks.as_dict(recipe.get("prompts")).get("negative") or ""}
+
+    @classmethod
+    def look_row(cls, data: dict, k: dict) -> dict:
         """A look for its page: its recipe, its settings in short, and what stops a picture from being made with it."""
         recipe = fp.looks.as_dict(k.get("recipe"))
         home = fp.comfy_home()
         gone = fp.looks.missing_files(recipe, home) if (home / "models").is_dir() else []
         return {**{x: k.get(x) for x in ("id", "title", "source", "by", "date")}, "recipe": recipe,
-                "settings": fp.looks.facts(recipe), "negative": fp.looks.as_dict(recipe.get("prompts")).get("negative") or "",
+                "settings": cls.look_facts(k), "used_by": fp.look_uses(data, k["id"]),
                 "problems": [*fp.looks.problems(recipe), *gone]}
 
     @staticmethod
@@ -3401,7 +3419,7 @@ class App:
         if not x.get("wanted"):
             return {"made": fp.looks.made_view(x), "like": like}
         look = fp.looks.resolve(data, x)
-        return {"look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"])},
+        return {"look": x.get("look"), "look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"])},
                 "like": like}
 
     def assets(self, name: str, fid: str | None = None) -> dict:
@@ -3454,7 +3472,9 @@ class App:
                            "rungs": rungs})
         return {"film": film["id"] if film else None, "counts": fp.asset_counts(data), "cast": cast,
                 "places": places, "locks": locks, "library": library, "voices": voices,
-                "looks": [self.look_row(k) for k in data.get("looks") or []],
+                "looks": [self.look_row(data, k) for k in data.get("looks") or []],
+                "look_use": {"world": data.get("look"), "films": [
+                    {"id": f["id"], "title": f.get("title"), "look": f.get("look")} for f in fp.films_in_order(data)]},
                 "readiness": fp.readiness(L, film=film["id"] if film else None), "guides": guides,
                 "vocab": ASSET_VOCAB}
 

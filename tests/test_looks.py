@@ -14,7 +14,7 @@ sys.path.insert(0, str(REPO / "tests"))
 
 from film_production import fp, looks  # noqa: E402
 from standin_comfy import BUILD, INK, recipe, workspace  # noqa: E402
-from test_film_desk import ok, pdesk, refused, touch  # noqa: E402,F401  (pdesk is a fixture)
+from test_film_desk import fields, ok, pdesk, refused, touch  # noqa: E402,F401  (pdesk is a fixture)
 
 
 def patch(d, rid, **fields) -> None:
@@ -160,3 +160,87 @@ def test_a_hand_edited_look_shows_its_problems_and_can_be_removed(pdesk, home, o
     path.write_text(json.dumps({**pdesk.ledger("beta"), "looks": [odd]}), encoding="utf-8")
     assert look(pdesk, "LK001")["problems"]
     ok(pdesk, {"op": "look.remove", "id": "LK001"})
+
+
+# --------------------------------------------------------------------------- E27: a look is saved, named, chosen
+def now(d, rid="r001") -> dict:
+    return row(d, rid)["look_now"]
+
+
+def test_a_look_is_edited_copied_and_named(pdesk, home):  # noqa: F811
+    d = pdesk
+    ok(d, {"op": "look.add", "title": "New look"})
+    assert look(d, "LK001")["source"] == "the Krea guide's settings" and look(d, "LK001")["settings"]["size"] == "1344x768"
+    out = ok(d, {"op": "look.set", "id": "LK001", "title": "Dusk", "size": "1024x576", "steps": 12, "cfg": 1.5,
+                 "sampler": "er_sde", "scheduler": "simple", "shift": 1.15, "negative": "text, logo"})
+    assert fields(out)["look LK001.size"] == ("1344x768", "1024x576") and fields(out)["look LK001.negative"][1] == "text, logo"
+    s = look(d, "LK001")["settings"]
+    assert (s["size"], s["steps"], s["cfg"], s["sampler"], s["scheduler"], s["shift"]) == ("1024x576", 12, 1.5, "er_sde", "simple", 1.15)
+    ok(d, {"op": "look.set", "id": "LK001", "shift": ""})
+    assert look(d, "LK001")["settings"]["shift"] is None
+    ok(d, {"op": "look.add", "of": "LK001"})
+    ok(d, {"op": "look.set", "id": "LK002", "steps": 20})
+    assert look(d, "LK002")["source"] == "look LK001" and look(d, "LK001")["settings"]["steps"] == 12
+
+
+@pytest.mark.parametrize("bad", [{"size": "1000x768"}, {"size": "wide"}, {"size": "0x32"}, {"steps": 0}, {"steps": 101},
+                                 {"cfg": -1}, {"cfg": 31}, {"title": " "}, {"sampler": " "}, {}, {"steps": 8}])
+def test_a_look_that_cannot_be_made_with_is_refused_and_stays(pdesk, home, bad):  # noqa: F811
+    ok(pdesk, {"op": "look.add", "title": "L"})
+    before = pdesk.ledger("beta")["looks"]
+    refused(pdesk, {"op": "look.set", "id": "LK001", **bad})
+    assert pdesk.ledger("beta")["looks"] == before
+
+
+def test_the_picture_comes_before_its_film_and_the_film_before_the_world(pdesk, home):  # noqa: F811
+    d = pdesk
+    for name in ("world", "film", "picture"):
+        ok(d, {"op": "look.add", "title": name})
+    ok(d, {"op": "ref.want", "kind": "image", "about": "the hall", "route": "krea2", "prompt": "a hall"})
+    fid = d.get("/api/projects/beta")[1]["films"][0]["id"]
+    assert (now(d)["source"], now(d)["id"]) == ("guide", None)
+    ok(d, {"op": "look.use", "id": "LK001"})
+    assert (now(d)["source"], now(d)["title"]) == ("world", "world")
+    ok(d, {"op": "look.use", "id": "LK002", "film": fid})
+    assert (now(d)["source"], now(d)["of"], now(d)["id"]) == ("film", fid, "LK002")
+    out = ok(d, {"op": "look.use", "id": "LK003", "ref": "r001"})
+    assert out["change"]["item"] == "library:r001" and (now(d)["source"], now(d)["id"]) == ("picture", "LK003")
+    assert [k["used_by"] for k in d.get("/api/projects/beta/assets")[1]["looks"]] == [["the world"], [f"film {fid}"], ["library r001"]]
+    # a second film: a picture that names no scene is of neither, one that names a scene is of its film
+    ok(d, {"op": "film.add", "title": "Second"})
+    ok(d, {"op": "look.use", "id": "none", "ref": "r001"})
+    assert now(d)["source"] == "world"
+    ok(d, {"op": "ref.set", "id": "r001", "scenes": ["s01"]})
+    assert now(d)["source"] == "film"
+
+
+def test_a_chosen_look_is_not_removed_and_choosing_says_what_is_wrong(pdesk, home):  # noqa: F811
+    d = pdesk
+    ok(d, {"op": "look.add", "title": "L"})
+    ok(d, {"op": "look.use", "id": "LK001"})
+    assert "the world" in refused(d, {"op": "look.remove", "id": "LK001"})
+    for body in ({"id": "LK001"}, {"id": "LK009"}, {"id": "LK001", "film": "f99"}, {"id": "LK001", "ref": "r999"},
+                 {"id": "none", "film": d.get("/api/projects/beta")[1]["films"][0]["id"]}):
+        refused(d, {"op": "look.use", **body})
+    ok(d, {"op": "look.use", "id": "none"})
+    ok(d, {"op": "look.remove", "id": "LK001"})
+
+
+def test_a_look_named_by_hand_that_is_gone_is_passed_over_and_reported(pdesk, home):  # noqa: F811
+    d, path = pdesk, pdesk.projects / "beta" / fp.LEDGER
+    ok(d, {"op": "ref.want", "kind": "image", "about": "the hall", "route": "krea2", "prompt": "a hall"})
+    for odd in ("LK777", 5, ["LK001"], {"a": 1}):
+        path.write_text(json.dumps({**d.ledger("beta"), "look": odd}), encoding="utf-8")
+        assert now(d)["source"] == "guide"
+        L = fp.Ledger(str(path.parent)).load()
+        assert ("look", "the world", str(odd)) in fp.ledger_problems(L, L.data)
+    ok(d, {"op": "look.use", "id": "none"})
+
+
+def test_a_picture_made_here_gives_its_look(pdesk, home):  # noqa: F811
+    d = pdesk
+    add_picture(d, made_with=made(recipe=recipe(size={"width": 512, "height": 512})))
+    ok(d, {"op": "look.add", "of": "r001"})
+    k = look(d, "LK001")
+    assert k["source"] == "picture r001" and k["settings"]["size"] == "512x512"
+    assert "seed" not in k["recipe"]["sampler"] and k["recipe"]["prompts"]["positive"] == ""

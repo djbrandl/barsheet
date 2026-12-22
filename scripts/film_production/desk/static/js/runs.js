@@ -115,6 +115,13 @@ export function budgetRow(b) {
 }
 export const budgetOver = (b) => `This take goes ${fmt.money(b.over)} over the budget of ${b.title || b.film}.`;
 
+/** A look in words: its id and name, and where it comes from. */
+export function lookWords(look) {
+  const name = [look.id, look.title].filter(Boolean).join(" ");
+  const from = { picture: "chosen for this picture", like: `as ${look.of} was made`, film: `the look of film ${look.of}`, world: "the world's default" }[look.source];
+  return [name, from].filter(Boolean).join(", ");
+}
+
 function quoteView(kind, q) {
   const facts = quoteFacts;
   const writes = typeof q.writes === "string" ? q.writes : many(q.writes).join("; ");
@@ -146,7 +153,7 @@ function quoteView(kind, q) {
         ["On", `this PC's ComfyUI${q.comfy ? `: ${q.comfy}` : ""}`],
         ["Cost", "no charge: it runs on this PC's GPU"],
         timeRow(q.time),
-        ["Look", q.look && q.look.source === "like" ? `${q.look.title ? `${q.look.title}, ` : ""}as ${q.look.of} was made` : (q.look || {}).title || ""],
+        ["Look", lookWords(q.look || {})],
         ["Settings", [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler, `seed ${q.seed}`].filter(Boolean).join(", ")],
         ["LoRAs", listOr(arr(s.loras).map((x) => `${x.name} ${x.strength}`), "none")],
         ["Prompt, as sent", h("div", { class: "as-madewords" }, q.prompt || "")],
