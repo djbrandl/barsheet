@@ -157,6 +157,8 @@ export const api = {
   job: (p, id) => request("GET", pUrl(p, "/job?" + query({ id }))),
   /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */
   affected: (p) => request("GET", pUrl(p, "/affected")),
+  /** {films: [{id, title, steps, held, settle, press: {message, n, of}|null}], world}: what is out of date and what follows. */
+  outOfDate: (p, film) => request("GET", pUrl(p, "/out-of-date") + filmQuery(film)),
   /** The reports registered on an item: {reports: [{id, by, model, date, path, stale, verified, file}]}. */
   reviews: (p, key) => request("GET", pUrl(p, "/reviews?" + query({ key }))),
   /** An item's changes, newest first: {changes: [{n, at, by, events, fields, elsewhere, reverted_by, stays}], older, next}. */

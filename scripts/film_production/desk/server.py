@@ -96,6 +96,9 @@ GET  /api/projects/<p>/story        {story: {versions, current, text}, script: {
 GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_error, written: {exists, stale}, prompt,
                                     refs, takes, sends (fp.send_facts: what a start would send; null when unreadable)}
 GET  /api/projects/<p>/affected     {film, affected (fp affected [--film]), flags (the world's), by_item: {key: {affected, flags}}}
+GET  /api/projects/<p>/out-of-date?film=  {films: [{id, title, entries (fp affected's), steps, held, settle (desk/redraft.py), press: {message, n, of}
+                                    | null}], world: fp affected's entries of no film}: press.message as a do turn in the
+                                    world's conversation redrafts the first n of the of steps that can be
 GET  /api/projects/<p>/activity?item=KEY[&before=N]  {item, changes: [{n, at, by, events, fields: [{field, before,
                                     after}], elsewhere, reverted_by, stays}], older, next}: fp.history, newest first;
                                     stays: why it is never reverted; older: entries logged before changes were kept
@@ -198,6 +201,7 @@ import comfy_canvas  # noqa: E402  (reads ComfyUI, sends it nothing)
 import tool_health  # noqa: E402  (looks only: starts nothing, opens no key)
 import edit_list  # noqa: E402  (pure)
 import finder  # noqa: E402  (reads a loaded ledger)
+import redraft  # noqa: E402  (reads a loaded ledger)
 import run_queue  # noqa: E402  (keeps an order; starts nothing)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
 
@@ -350,6 +354,10 @@ REVIEW_KINDS = ("take", "rung", "shot", "library", "cast", "location")  # the it
 ROUTINES_DIR = ROOT / "pipelines" / "film" / "routines"
 ROUTINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 ROUTINE_ASK = re.compile(r"Run the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63})\.")
+REDRAFT_ASK = re.compile(r"Redraft what is out of date in (\S{1,120})\.")  # redraft.message
+COMMAND_MAX = 32767  # characters of one Windows command line
+REDRAFT_REST = 5000  # of those, kept for what else a turn's prompt says and for redraft.words' fixed part
+REDRAFTS_A_LIMIT = 6  # a turn that redrafts many texts gets the time limit once for every so many
 MAX_ROUTINES = 200
 TURN_EXTRAS = {"changes": lambda v: isinstance(v, list), "changed": lambda v: isinstance(v, bool),
                "flags": lambda v: isinstance(v, list), "affected": lambda v: v is None or isinstance(v, int),
@@ -432,6 +440,7 @@ class Turn:
     def __init__(self, item: Item, mode: str):
         self.item, self.mode = item, mode
         self.began = time.monotonic()
+        self.limits = 1  # how many times the turn's time limit it may run
         self.parts: list[str] = []
         self.size = 0
         self.session: str | None = None
@@ -3607,6 +3616,47 @@ class App:
         self.queue.remove(need_id(body, "id"), {g["run"] for g in self.paid.going() if g["run"]})
         return run_queue.view(self)
 
+    # ---- what is out of date, and the turn that redrafts it
+    @staticmethod
+    def in_film(L: fp.Ledger, x: dict, film: dict) -> bool:
+        return isinstance(x["item"], str) and fp.item_in_film(L.data, x["item"], x["text"] or "", film)
+
+    def redraft_plan(self, L: fp.Ledger, film: dict, found: list[dict]) -> dict:
+        return redraft.plan(L, film, [x for x in found if self.in_film(L, x, film)],
+                            lambda routine: self.routine_file(routine) is not None)
+
+    def redraft_room(self, name: str) -> int:
+        """The characters of a turn's command line that the texts of one press may take."""
+        return COMMAND_MAX - REDRAFT_REST - len(subprocess.list2cmdline(
+            self.claude_command(name, "x" * 36, "claude-sonnet", {"label": "x" * 120})))
+
+    def out_of_date(self, name: str, fid: str | None = None) -> dict:
+        L, _ = self.load(name)
+        only, found, films = self.film_of(L, name, fid), self.affected_list(name), []
+        for f in [only] if only else fp.films_in_order(L.data):
+            p = self.redraft_plan(L, f, found)
+            n = len(redraft.batch(L, p["steps"], self.redraft_room(name))) if p["steps"] else 0
+            mine = [x for x in found if self.in_film(L, x, f)]
+            films.append({"id": f["id"], "title": f.get("title"), "entries": mine, **p, "press": {
+                "message": redraft.message(f), "n": n, "of": sum(1 for s in p["steps"] if s["can"])} if n else None})
+        world = [] if only else [x for x in found if not any(self.in_film(L, x, f) for f in fp.films_in_order(L.data))]
+        return {"films": films, "world": world}
+
+    def redraft_turn(self, name: str, message: str) -> tuple[str, list[Path], int]:
+        """For a turn that is exactly redraft.message: (what it is told, the files it may not edit, how many texts)."""
+        m = REDRAFT_ASK.fullmatch(message.strip())
+        if not m:
+            return "", [], 0
+        L, _ = self.load(name)
+        film = self.film_of(L, name, m[1])
+        taken = redraft.batch(L, self.redraft_plan(L, film, self.affected_list(name, fresh=True))["steps"],
+                              self.redraft_room(name))
+        if not taken:
+            raise HttpError(409, "Nothing in this film is out of date that a routine can redraft.")
+        folder = posix(self.routines_dir.relative_to(ROOT)) if self.routines_dir.is_relative_to(ROOT) else posix(self.routines_dir)
+        return (safe_words(redraft.words(film, [s for s, _ in taken], folder), COMMAND_MAX),
+                [f for _, keep in taken for f in keep], len(taken))
+
     # ---- routines (10.3): named procedures in pipelines/film/routines/<name>.md
     def routine_file(self, name: str) -> Path | None:
         """The routine's file: a plain .md file directly in the routines folder (never a link out of it, never the
@@ -3823,7 +3873,7 @@ class App:
                  for x in DOC_DIRS)
         return [d for d in found if d.is_dir() and d.resolve() != home]
 
-    def turn_settings(self, name: str) -> dict:
+    def turn_settings(self, name: str, keep: list[Path] = ()) -> dict:
         """The turn's only settings (restricted mode ignores the user's, the project's and the local ones). The folder
         confinement is restricted mode's (cwd plus --add-dir); these rules allow reading those folders only, the desk's
         three tools, and edits to the turn's own text artifacts; the deny rules are a second layer, with precedence."""
@@ -3841,6 +3891,7 @@ class App:
                 deny += [f"Edit({rule_path(home, g)})" for g in CODE_EDIT_DENY]
                 deny += [f"Read({rule_path(home, g)})" for g in KEY_NAME_GLOBS]
             deny += [f"Edit({rule_path(home, g)})" for g in PROJECT_EDIT_DENY]
+        deny += [f"Edit({rule_path(f.parent, f.name)})" for f in keep]
         return {"permissions": {"defaultMode": TURN_MODE, "allow": allow, "deny": deny}}
 
     def turn_mcp(self, name: str) -> dict:
@@ -3864,9 +3915,11 @@ class App:
             out.append(f"\n\n=== {rel} ===\n{text}\n=== end of {rel} ===")
         return "".join(out)
 
-    def claude_command(self, name: str, session: str | None, model: str, focus: dict, extra: str = "") -> list[str]:
+    def claude_command(self, name: str, session: str | None, model: str, focus: dict, extra: str = "",
+                       keep: list[Path] = ()) -> list[str]:
         """The turn's command line: restricted mode (no code-running tool, no WebFetch, no settings but its own), the
-        file tools only, dontAsk with nobody to answer, the desk's tool server only, its own allow and deny rules."""
+        file tools only, dontAsk with nobody to answer, the desk's tool server only, its own allow and deny rules.
+        keep: files this turn may not edit."""
         looking = label_text(focus.get("label")) or label_text(focus.get("view")) or "the project"
         models = posix(fp.COMFY_HOME if not (self.workspace / "_shared/models").is_dir() else self.workspace)
         prompt = (PLATFORM_PROMPT.format(looking=looking, ws=posix(self.workspace)) if name == PLATFORM
@@ -3876,7 +3929,7 @@ class App:
                "--restricted", "--tools", ",".join(TURN_TOOLS),
                "--permission-mode", TURN_MODE, "--permission-prompts", "none",
                "--strict-mcp-config", "--mcp-config", json.dumps(self.turn_mcp(name)),
-               "--settings", json.dumps(self.turn_settings(name))]
+               "--settings", json.dumps(self.turn_settings(name, keep))]
         dirs = self.turn_dirs(name)
         if dirs:  # restricted mode confines the file tools to the working folder and these
             cmd += ["--add-dir", *map(str, dirs)]
@@ -3888,7 +3941,7 @@ class App:
         return cmd
 
     def start_claude(self, name: str, message: str, session: str | None, model: str, focus: dict, extra: str = "",
-                     prepare=None, streamed: bool = False) -> ClaudeRun:
+                     prepare=None, streamed: bool = False, keep: list[Path] = ()) -> ClaudeRun:
         """Start one turn. `prepare`, when given, runs once the project's slot is held and before the child starts;
         it returns the session to resume (or raises to refuse the turn, freeing the slot). `streamed`: a request
         handler owns the run from the start and frees the slot itself (after writing the turn's claude line), so a
@@ -3915,7 +3968,7 @@ class App:
                 raise HttpError(409, fp.ARCHIVING)
             if prepare is not None:
                 session = prepare()
-            run.proc = subprocess.Popen(self.claude_command(name, session, model, focus, extra),
+            run.proc = subprocess.Popen(self.claude_command(name, session, model, focus, extra, keep),
                                         cwd=str(self.turn_cwd(name)), env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         start_new_session=os.name != "nt")
@@ -4819,9 +4872,11 @@ class App:
         the client's). `send`, when given, is what Claude is sent instead of the stored line (a ramify turn's data)."""
         turn = Turn(item, mode)
         review = self.review_line(name, item) if mode == "review" and name != PLATFORM else ""
+        redo, keep, texts = self.redraft_turn(name, message) if mode == "do" and name != PLATFORM else ("", [], 0)
+        turn.limits = max(1, math.ceil(texts / REDRAFTS_A_LIMIT))
         before = " ".join(x for x in (
             self.last_run_line(name, item) if name != PLATFORM and item.kind in ("project", "job") else "",
-            self.routine_line(message) if mode == "do" else "") if x)
+            self.routine_line(message) if mode == "do" else "", redo) if x)
         background = self.background_line(name, item, focus) if name != PLATFORM else ""
         extra = thread_prompt(item, mode, self.rules_line(name, mode), review, before, background)
 
@@ -4838,7 +4893,7 @@ class App:
             return st.session
 
         try:
-            run = self.start_claude(name, send or message, None, model, focus, extra, prepare, streamed=True)
+            run = self.start_claude(name, send or message, None, model, focus, extra, prepare, streamed=True, keep=keep)
         except BaseException:
             if turn.opened:
                 self.record_turn(name, turn, "error")
@@ -5227,6 +5282,7 @@ def make_handler(app: App):
                      "assets": lambda: app.assets(name, film),
                      "job": lambda: app.job_view(name, (q.get("id") or [""])[0]),
                      "affected": lambda: app.affected_view(name, film),
+                     "out-of-date": lambda: app.out_of_date(name, film),
                      "spend": lambda: app.spend_view(name),
                      "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
                      "reviews": lambda: app.reviews(name, (q.get("key") or [""])[0]),
@@ -5361,7 +5417,7 @@ def make_handler(app: App):
             run, turn = app.begin_turn(name, item, mode, message, model, focus, send)
             timer = None
             try:  # from here on, whatever happens, the child dies and the project's slot is freed
-                timer = threading.Timer(app.claude_timeout, self._timeout, args=(run,))
+                timer = threading.Timer(app.claude_timeout * turn.limits, self._timeout, args=(run,))
                 timer.daemon = True
                 timer.start()
                 self.send_response(200)

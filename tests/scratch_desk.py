@@ -8,7 +8,7 @@ Seeded: project alpha (the desk tests' fixture) with two films (f01 with a story
 steps are done; f02 with neither, so they are skipped), locks in each state, a wanted picture with a prompt on
 route nano-banana-3, two rejected takes sharing a symptom, a draft job with no guide video, a budget and two costs,
 a test only the take log holds, a request of j_d sent and not fetched, a cast member with no picture; project h3demo (the
-target tests' fixture) for the local render. The
+target tests' fixture) for the local render; project doors, whose new idea leaves every text after it out of date. The
 stand-in ComfyUI says its last job was the canvas's. Verdicts wait in both: in alpha a take, a board, stills, texts of its
 films and the song; in h3demo a prompt.
 """
@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import sys
+import shutil
 import tempfile
 import threading
 import time
@@ -132,6 +133,7 @@ def main() -> int:
     for k in CLEARED:
         os.environ.pop(k, None)
     tfd, tfr, tt = load_tests()
+    import test_redraft as tr
     from test_h3_run import STUB as H3_STUB, STUB_LT, Comfy
     from test_review_run import AGY, FFMPEG, FFPROBE
     from test_voice_run import KEY as VOICE_KEY, Stub as VoiceStub
@@ -150,8 +152,18 @@ def main() -> int:
     tt.add_job(h3demo, "j1", refs=[("r001", "first")])
     tt.wp(h3demo, "j1")
 
+    doors = tr.film(projects / "doors")  # approved throughout, then a new idea and a hand-edited plan
+    tr.new(doors, "film:f01", "story", "story/story_v002.md")
+    tfd.touch(doors / "scenes/s02/plan_v001.md", "edited by hand\n")
+
     # the stand-ins: nothing renders, nothing is sent, nothing is spent
     tools = root / "tools"
+    routines = root / "routines"  # the repository's, and a stand-in for each redraft routine it has not
+    shutil.copytree(REPO / "pipelines/film/routines", routines)
+    for name in tr.redraft.ROUTINES.values():
+        if not (routines / f"{name}.md").is_file():
+            tfd.touch(routines / f"{name}.md", f"# {name}\n\nA stand-in for the page check.\n")
+    os.environ["FAKE_FP"] = str(tr.FP_PY)  # the stand-in Claude redrafts with it
     fake_claude = tfd.touch(tools / "fake_claude.py", tfd.FAKE_CLAUDE)
     stub = tfd.touch(tools / "stub_h3_studio.py", SLOW + H3_STUB)
     lt = tfd.touch(tools / "stub_run_longtake.py", STUB_LT)
@@ -178,7 +190,7 @@ def main() -> int:
                    "voice_api": f"http://127.0.0.1:{vsrv.server_address[1]}", "voice_key_file": str(key),
                    "voices_file": str(root / "voices.json")}
     server = tfd.server
-    app = server.App(projects, a.port, claude_cmd=[sys.executable, str(fake_claude)], media_root=root,
+    app = server.App(projects, a.port, claude_cmd=[sys.executable, str(fake_claude)], media_root=root, routines_dir=routines,
                      runner_cmd=[sys.executable, str(tfd.FAKE_RUNNER)], platform_dir=plat, run_options=run_options)
     assert app.paid.runner == "test", app.paid.runner
     httpd = server.make_server(app)

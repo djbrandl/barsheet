@@ -91,6 +91,19 @@ FAKE_CLAUDE = textwrap.dedent('''
                   "READY voice scene:s01\\nREADY voice scene:s09\\nREADY spend job:j_b\\nREADY paid job:j_b\\n"))
     if "LEARN" in msg:
         out(delta("\\nPROPOSED LEARNING\\nDoors in this film open\\ninward.\\n"))
+    if msg.startswith("Redraft what is out of date") and os.environ.get("FAKE_FP"):  # does what the turn is told, in order
+        import re, subprocess
+        told = " ".join(sys.argv)
+        for i, (text, ident) in enumerate(re.findall(r"\\d+[.] the (script|beats|plan|prompt)(?: of (\\S+))? with", told)):
+            film = re.search(r"Redraft for the film (\\S+)[.]", told)[1]
+            new = os.path.join(os.getcwd(), "redrafted", f"{i}_{text}.md")
+            os.makedirs(os.path.dirname(new), exist_ok=True)
+            with open(new, "w") as fh:
+                fh.write(f"# {text} of {ident or film}, again\\n")
+            subprocess.run([sys.executable, os.environ["FAKE_FP"], "art", os.getcwd(), ident or f"film:{film}", text, "add", new],
+                           capture_output=True)
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "r1"}]}})
+            time.sleep(float(os.environ.get("FAKE_STEP_S", "0")))
     if msg.startswith("edit") and os.environ.get("FAKE_EDIT"):
         import subprocess
         out({"type": "assistant", "message": {"content": [

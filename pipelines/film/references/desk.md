@@ -17,8 +17,8 @@ The steps are the navigation, in the order a film is usually made. The order is 
 
 | Page | Shows | The director's writes |
 |---|---|---|
-| World | the films with their step, length and spend; the Spend section; the world's out-of-date list, flags, learnings and settings; its archives and what was kept before each removal | new film, film title, about, length, budget, order, removal; world settings; an archive |
-| Film (the strip) | one strip across the window in the film's own bars: scenes in order, each current job a stretch on its shots' range, each showing the furthest picture made for it. Above it one sentence: what waits on the director, what is running, or the next step; and planned length against the film's target. Below: this film's waiting items, or the selected stretch | verdicts; every Edit and Add below |
+| World | the films with their step, length and spend; the Spend section; what is out of date in every film and in the world's own things; its flags, learnings and settings; its archives and what was kept before each removal | new film, film title, about, length, budget, order, removal; world settings; an archive |
+| Film (the strip) | one strip across the window in the film's own bars: scenes in order, each current job a stretch on its shots' range, each showing the furthest picture made for it. Above it one sentence: what waits on the director, what is running, or the next step; and planned length against the film's target. Below: this film's waiting items and what is out of date, or the selected stretch | verdicts; one press to redraft what is out of date; every Edit and Add below |
 | Idea | the film's idea, by version, and the world's song brief | new versions, verdicts |
 | Script | the film's script, by version, and the spoken lines scene by scene | new versions, verdicts, lines |
 | Storyboard | one scene: rungs, structure, shots, notes, history | scene and shot forms, boards, notes |
@@ -46,6 +46,15 @@ The top bar's "Waiting on you" counts the open verdicts of every world and opens
 - **It never rules for the director.** Nothing is prefilled, nothing is ordered by merit, and there is no press for several at once. While a conversation turn runs, a verdict is refused here as everywhere.
 - **What is not in it:** a learning waiting for a ruling (Platform), a proposed change (its conversation), a flag (its film).
 - A world whose ledger cannot be read is named as not listed; the others are shown. The page and the count read the worlds again every 15 seconds.
+
+## Out of date, and the redraft
+
+A section of a film's home and of the world page (`#/p/<world>/out-of-date`: every film, then what belongs to none). What is out of date is what `fp affected` says; the section adds what follows from it, in three groups.
+
+- **Texts, in the order they are redrafted:** script, beats, plan, prompt. Each says what it is older than, with that version, or which text above it leaves it behind. "Redraft these N" sends one Do turn in the world's conversation: Claude writes each as its next version by its routine, and all of them wait on the director. The file of a current or an approved version cannot be edited by that turn. A long film takes more than one press; the button says how many of how many. A turn with many texts gets a longer time limit.
+- **A text whose routine is not in `pipelines/film/routines/`** is listed without the press, and what comes after it waits for it: `script-from-story`, `beats-from-script`, `plan-from-beats`, `scenes-to-prompt`.
+- **Held for your press:** takes, guides, stills, spoken lines, reviews, packages. Each says why and where it is made again; a take can be put in the run queue. None is started from here.
+- **Yours to settle:** lengths that disagree, a missing file, a registered file edited by hand.
 
 ## Finding things, and the keys
 
@@ -164,6 +173,7 @@ Four kinds, each started only by the director on the desk: a paid Seedance take,
 - Runs: `scripts/film_production/desk/runs.py`, the only code that starts a tool with `--go`. Same rule.
 - The run queue: `scripts/film_production/desk/run_queue.py` keeps the order and starts nothing; `comfy_canvas.py` beside it reads what ComfyUI holds.
 - Health: `scripts/film_production/desk/tool_health.py`. A new tool gets a row there; the paid routes' key names and addresses are copied from the runner and a test holds them together.
+- What is out of date and what a redraft is told: `scripts/film_production/desk/redraft.py`; the page's section is `outofdate.js`.
 - What the jump box finds: `scripts/film_production/desk/finder.py`.
 - Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`, `waiting`, `queue`); `forms.js` holds every form; `verdicts.js` the dialogs for a verdict, which every page that takes one opens; `keys.js` the keys and the marks a page puts on what they act on; `jump.js` the jump box; `activity.js` the Activity dialog; `backups.js` the Backup section and "Open an archive"; `runs.js` the run section; `claude.js` the conversation, `nextmessage.js` when the message held behind a turn may go. The page never decides whether a job can run or by which route: the server says. An item's buttons come in one order: Edit, Flag, Activity, Discuss.
 - Run times: `scripts/film_production/desk/run_times.py` keeps them and writes the sentence. The money of a world: `fp.spend_facts` and `fp.film_budget`.

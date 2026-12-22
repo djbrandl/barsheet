@@ -91,7 +91,7 @@ function parseHash() {
   if (parts[0] === "health") return { project: null, film: null, tab: "health", params: [] };
   if (parts[0] !== "p" || !parts[1]) return { project: null, film: null, tab: "board", params: [] };
   const project = parts[1];
-  if (parts.length === 2 || (parts.length === 3 && parts[2] === "spend")) return { project, film: null, tab: "world", params: parts.slice(2) };
+  if (parts.length === 2 || (parts.length === 3 && ["spend", "out-of-date"].includes(parts[2]))) return { project, film: null, tab: "world", params: parts.slice(2) };
   if (parts[2] !== "f") return { project, legacy: { tab: parts[2], params: parts.slice(3) } };
   if (!parts[3]) return { project, legacy: { tab: "enter", params: [] } };
   const step = parts[4] || "";

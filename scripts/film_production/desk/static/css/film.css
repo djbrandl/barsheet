@@ -88,6 +88,11 @@
 .rq-row { align-items: flex-start; }
 .rq-n { flex: 0 0 22px; color: var(--faint); font-variant-numeric: tabular-nums; text-align: right; }
 .rq-line { margin-top: 10px; }
+.od-part { margin: 6px 0 16px; }
+.od-part > h3, .od-film { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.od-film { margin-top: 14px; font-size: 15px; }
+.od-steps { margin: 0 0 10px; padding-left: 22px; }
+.od-steps li { padding: 4px 0; }
 .wq > .section-title { margin-bottom: 14px; outline: none; }
 .rq > .section-title { margin-bottom: 6px; }
 .rq > p { margin: 0 0 20px; }
