@@ -124,6 +124,20 @@ export function pill(state, text) {
   return h("span", { class: `pill ${state || "none"}` }, text ?? state ?? "");
 }
 
+/**
+ * The versions of one thing as a dropdown beside its name, in the order given: "v3 · waiting on you · current".
+ * `chosen` is the version shown, `current` the one the ledger holds as current; onPick(v) on a change.
+ */
+export function versionSelect(versions, chosen, current, label, onPick) {
+  // only the current version can be ruled on: an older one left without a verdict was never reviewed
+  const verdict = (x) => (x.verdict === "pending" ? (x.v === current ? "waiting on you" : "not reviewed") : x.verdict || "no verdict");
+  const words = (x) => [x.v, verdict(x), x.v === current ? "current" : ""].filter(Boolean).join(" · ");
+  const sel = h("select", { class: "select ver-select", attrs: { "aria-label": label } }, versions.map((x) => h("option", { value: x.v }, words(x))));
+  sel.value = chosen;
+  sel.addEventListener("change", () => onPick(sel.value));
+  return sel;
+}
+
 /** A job's grade. No stored grade reads as the model reads it: final, made before drafts existed. */
 export function gradePill(grade) {
   const el = pill(!grade || grade === "final" ? "approved" : "none", grade || "final");

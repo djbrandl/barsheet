@@ -4,7 +4,7 @@
 // with a form control; tested asks for the evidence, locking and unlocking are the director's own acts.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog } from "../ui.js";
+import { h, add, clear, fmt, pill, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog, versionSelect } from "../ui.js";
 import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, ROUTE_WORDS, LOCK_WORDS } from "../forms.js";
 import { runOp } from "../form.js";
 import { reportsBlock } from "../panels.js";
@@ -455,7 +455,7 @@ function lookVersions(sc) {
   const block = sc.refs || { current: null, versions: [] };
   const versions = block.versions || [];
   const host = h("div", { class: "lib-look", dataset: { item: `rung:${sc.id}/refs` } });
-  const draw = (focusV) => {
+  const draw = (refocus) => {
     clear(host);
     const head = h("div", { class: "row wrap" }, h("span", { class: "lib-look-title" }, sc.name || sc.id), h("span", { class: "mono small faint" }, sc.id));
     if (!versions.length) return add(host, head, h("div", { class: "small faint" }, "No look references yet."));
@@ -463,19 +463,15 @@ function lookVersions(sc) {
     const version = versions.find((x) => x.v === vChosen);
     const ordered = [...versions.filter((x) => x.v === block.current), ...versions.filter((x) => x.v !== block.current).reverse()];
     const filesHost = h("div", { class: "lib-files" });
+    head.appendChild(versionSelect(ordered, vChosen, block.current, `${sc.id} look reference versions`, (picked) => { L.chosen.set(sc.id, picked); draw(true); }));
     add(host,
       head,
-      h("div", { class: "lib-chips", attrs: { role: "group", "aria-label": `${sc.id} look reference versions` } }, ordered.map((x) =>
-        h("button", {
-          class: `lib-vchip${x.v === vChosen ? " on" : ""}`, type: "button", dataset: { v: x.v }, attrs: { "aria-pressed": x.v === vChosen ? "true" : "false" },
-          on: { click: () => { L.chosen.set(sc.id, x.v); draw(x.v); } },
-        }, x.v, pill(x.verdict || "none", x.verdict === "pending" ? "waiting on you" : x.verdict || "no verdict"), x.v === block.current ? h("span", { class: "faint small" }, "current") : null))),
       version.note ? h("div", { class: "small muted lib-note" }, version.note) : null,
       filesHost);
     fillFiles(filesHost, version);
-    if (focusV) {
-      const chip = [...host.querySelectorAll(".lib-vchip")].find((b) => b.dataset.v === focusV);
-      if (chip) chip.focus();
+    if (refocus) {
+      const sel = host.querySelector(".ver-select");
+      if (sel) sel.focus({ preventScroll: true });
     }
     return null;
   };

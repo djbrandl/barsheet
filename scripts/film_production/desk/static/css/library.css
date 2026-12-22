@@ -27,10 +27,6 @@
 
 .lib-look { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .lib-look-title { font-size: 14px; font-weight: 600; color: var(--text); }
-.lib-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.lib-vchip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg); cursor: pointer; }
-.lib-vchip:hover { background: var(--raised); border-color: var(--grey); }
-.lib-vchip.on { background: var(--raised); border-color: var(--text); }
 .lib-note { max-width: 90ch; overflow-wrap: anywhere; }
 .lib-files { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .lib-files > .grid { align-self: stretch; }

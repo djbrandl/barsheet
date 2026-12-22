@@ -1,9 +1,9 @@
 // barsheet: the Idea step (#/p/<world>/f/<film>/idea). The film's idea (its `story` slot) beside the world's song
-// brief: their versions, the chosen version's text as text, "Edit as a new version" (text.new), the verdict buttons
+// brief: their versions as a dropdown beside the name, the chosen version's text as text, "Edit as a new version" (text.new), the verdict buttons
 // on a version waiting on the director, and Discuss. The columns are shared with the Script step (textPage).
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, modal, spinner, discussButton } from "../ui.js";
+import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, spinner, discussButton, versionSelect } from "../ui.js";
 import { askVerdict } from "./film.js";
 import { ramifyToggle, runOp } from "../form.js";
 import { routineButton } from "../routines.js";
@@ -14,9 +14,6 @@ const AUDIO_NAME = /\.(wav|mp3|flac|ogg|m4a)$/i;
 const arr = (x) => (Array.isArray(x) ? x : []);
 
 let live = null; // {el, ctx, project, film, kinds, data, sig, chosen: {kind: v}, texts: Map path -> text, cols: {}, busy, seq, extra}
-
-const verdictState = (v) => (v === "pending" ? "pending" : v === "approved" || v === "rejected" ? v : "none");
-const verdictWords = (v) => (v === "pending" ? "waiting on you" : v || "no verdict");
 
 async function refresh(L) {
   const mine = ++L.seq;
@@ -64,13 +61,15 @@ function paintColumn(L, kind) {
   const v = chosenOf(L, kind);
   const version = versions.find((x) => x.v === v) || null;
   const active = document.activeElement;
-  const focusV = active && col.contains(active) ? active.dataset.v : null;
+  const hadFocus = !!(active && col.contains(active) && active.classList.contains("ver-select"));
   const textBox = h("div", { class: "st-text" });
   clear(col);
   add(col,
     h("div", { class: "row wrap st-head" },
       h("h2", { class: "st-title" }, label),
-      h("span", { class: "small muted" }, `${versions.length} ${versions.length === 1 ? "version" : "versions"}`),
+      versions.length
+        ? versionSelect([...versions].reverse(), v, block.current, `${label} versions`, (picked) => { L.chosen[kind] = picked; paintColumn(L, kind); })
+        : null,
       h("span", { class: "spacer" }),
       discussButton(L.ctx, threadOf(L, kind), words),
       button("Edit as a new version", { small: true, onClick: () => editNew(L, kind, version) })),
@@ -80,12 +79,7 @@ function paintColumn(L, kind) {
           button("Drop in the finished track", { small: true, onClick: () => dropTrack(L) }))
       : null,
     versions.length
-      ? h("div", { class: "lib-chips", attrs: { role: "group", "aria-label": `${label} versions` } },
-          [...versions].reverse().map((x) =>
-            h("button", {
-              class: `lib-vchip${x.v === v ? " on" : ""}`, type: "button", dataset: { v: x.v }, attrs: { "aria-pressed": x.v === v ? "true" : "false" },
-              on: { click: () => { L.chosen[kind] = x.v; paintColumn(L, kind); } },
-            }, x.v, pill(verdictState(x.verdict), verdictWords(x.verdict)), x.v === block.current ? h("span", { class: "faint small" }, "current") : null)))
+      ? null
       : [emptyState(`No ${words.replace(/^the /, "")} yet. Edit as a new version writes the first one.`),
           kind === "story" ? h("div", { class: "row wrap st-routines" },
             routineButton(L.ctx, "story-from-idea", "Run the routine: story from an idea"),
@@ -95,7 +89,7 @@ function paintColumn(L, kind) {
       : null,
     version
       ? h("div", { class: "row wrap st-meta" },
-          h("span", { class: "small muted" }, [version.v, version.date ? fmt.date(version.date) : "", version.v === block.current ? "" : "not the current version"].filter(Boolean).join(" · ")),
+          h("span", { class: "small muted" }, [version.date ? fmt.date(version.date) : "", version.v === block.current ? "" : "not the current version"].filter(Boolean).join(" · ")),
           version.path ? h("span", { class: "mono faint small truncate", title: version.path }, version.path) : null,
           h("span", { class: "spacer" }),
           version.v === block.current && version.verdict === "pending"
@@ -116,8 +110,8 @@ function paintColumn(L, kind) {
         : document.createTextNode(text));
     });
   }
-  if (focusV) {
-    const again = [...col.querySelectorAll(".lib-vchip")].find((b) => b.dataset.v === focusV);
+  if (hadFocus) {
+    const again = col.querySelector(".ver-select");
     if (again) again.focus({ preventScroll: true });
   }
 }
