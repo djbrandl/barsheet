@@ -51,15 +51,20 @@ export function madeBlock(ctx, e, { href, model }) {
   const m = e.made;
   if (!m) return null;
   const out = h("div", { class: "fm-out" });
+  const here = (m.by_run || m.route === "krea2") && !!m.prompt; // this PC can make the next one
   let busy = false;
   const another = async () => {
     if (busy) return;
     busy = true;
-    const res = await runOp(ctx.project, { op: "ref.another", id: e.id }, { host: out, model });
+    const res = await runOp(ctx.project, { op: "ref.another", id: e.id }, { host: out, model, view: () => null });
     busy = false;
     if (!res) return;
     await ctx.refreshAll().catch(() => {});
-    if (res.change && res.change.item) ctx.navigate(href("assets", res.change.item));
+    const item = res.change && res.change.item;
+    const show = () => { if (item) ctx.navigate(href("assets", item)); };
+    if (!item || !here) return show();
+    const from = location.hash; // the press makes it too; closed, the page goes to it, unless they went elsewhere
+    openRun(ctx, { kind: "still", item: item.replace("library:", ""), press: true, label: e.about || "", closed: () => { if (location.hash === from) show(); } });
   };
   const rows = [
     ["prompt", promptView(m.prompt)],
@@ -81,10 +86,10 @@ export function madeBlock(ctx, e, { href, model }) {
     h("div", { class: "fm-sub" }, "What made it"),
     h("dl", { class: "kv small" }, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
     h("div", { class: "row wrap" },
-      button("Another like this", { small: true, title: m.by_run ? "Adds a wanted picture with the same words and look; nothing is made yet"
-        : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. Its look was not recorded, so the look is the one chosen now. Nothing is made yet`, onClick: () => another() }),
-      button("Same look, different subject", { small: true, disabled: !m.by_run, title: m.by_run ? "Adds a wanted picture with this look and your subject" : "Its look was not recorded", onClick: () => openSameLook(ctx, e) }),
-      m.by_run ? moreMenu(e.id, [["Save its look", () => saveLook(ctx, { of: e.id }, { href, model, out })]]) : h("span", { class: "small faint" }, "Its look was not recorded.")),
+      button("Another like this", { small: true, title: m.by_run ? "Makes one more with the same words and look and a new seed: at once when nothing would be lost and pictures like it took under a minute; else it shows what would run first"
+        : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. It has no look on record, so the look is the one chosen now${here ? "" : ". Nothing is made yet"}`, onClick: () => another() }),
+      m.by_run ? button("Same look, different subject", { small: true, title: "Adds a wanted picture with this look and your subject", onClick: () => openSameLook(ctx, e, (item) => ctx.navigate(href("assets", item))) }) : null,
+      m.by_run ? moreMenu(e.id, [["Save its look", () => saveLook(ctx, { of: e.id }, { href, model, out })]]) : h("span", { class: "small faint" }, m.by_hand ? "Made by hand, so it has no look." : "Its look was not recorded.")),
     out);
 }
 

@@ -108,7 +108,8 @@ POST /api/projects/<p>/set         {op, ...args, ramify?} -> {ok, lines, rev, ch
                                     text.amend rewrites the current idea, script or song version's own file, when it
                                     still has the sha1 `base`; text.remove {v: vN|older|all, expect: [vN]} drops
                                     versions and their files (the director's) when they are exactly the ones expected;
-                                    its answer holds kept: [{v, path, reason}] when a file was not deleted
+                                    its answer holds kept: [{v, path, reason}] when a file was not deleted; ref.set with
+                                    `fields` answers with check too: what the Krea guide misses in the prompt now
 GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations, library, learnings, flags, reports, vocab
 GET  /api/projects/<p>/story        {story: {versions, current, text}, script: {...}}
 GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_error, written: {exists, stale}, prompt,
@@ -3169,8 +3170,9 @@ class App:
             self.changes.setdefault(name, deque(maxlen=MAX_CHANGES)).append({**change, "op": op_name, "at": stamp()})
         kept = [{"v": m[1], "path": self.scrub(m[3], name), "reason": m[2]}
                 for m in map(fp.KEPT_LINE.fullmatch, out.splitlines()) if m] if op_name == "text.remove" else []
+        check = {"check": fp.krea_check(after_l.data, fp.find_ref(after_l.data, v["id"]))} if op_name == "ref.set" and v.get("fields") else {}
         return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "change": change,
-                "affected": affected, **({"kept": kept} if kept else {})}
+                "affected": affected, **check, **({"kept": kept} if kept else {})}
 
     def find_change(self, name: str, change_id) -> dict | None:
         """A change of the project still kept in memory (the last MAX_CHANGES), or None."""

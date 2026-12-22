@@ -100,24 +100,62 @@ def fields_of(entry: dict) -> tuple[dict, bool]:
     return split(prompt), False
 
 
-def prefill(entry: dict, cast: dict, places: dict, locks: list) -> dict:
-    """The nine fields for an entry with no prompt, from what the world has written: what the picture shows, its cast and
-    places in their own words, and the light locked for a place. Nothing is made up; what is not written stays empty."""
+def _place_words(about: str) -> tuple[list[str], list[str]]:
+    """A place's own words as (background, light): its first part names the place; a later one goes to the light when that is
+    the first thing it speaks of. The parts are its sentences, or the phrases of a single one."""
+    parts, glue = [x for x in _SENTENCE.split(" ".join(about.split())) if x], None
+    if len(parts) == 1:
+        parts, glue = [x.strip() for x in parts[0].split(",") if x.strip()], ", "
+    back, light = parts[:1], []
+    for part in parts[1:]:
+        lit, seen = _CUES["light"].search(part), _CUES["background"].search(part)
+        (light if lit and (not seen or lit.start() < seen.start()) else back).append(part)
+    return ([glue.join(back)] if glue and back else back), ([glue.join(light)] if glue and light else light)
+
+
+def prefill(entry: dict, cast: dict, places: dict, locks: list, scenes: list = ()) -> dict:
+    """The nine fields for an entry with no prompt, from what the world has written and nothing else: what the picture shows;
+    its cast and places in their own words, those it is tagged with and those its description names (with no place, the one
+    its scenes are all in); what its scenes say of the time of day, the props and what each cast member wears and carries,
+    where they agree; the light locked for the place and the world's lens. What is not written stays empty. scenes: the
+    continuity.view of each, with its `places`."""
+    def text(x):
+        return x.strip() if isinstance(x, str) else ""
+
     def about(x):
-        return x["about"].strip() if isinstance(x, dict) and isinstance(x.get("about"), str) else ""
+        return text(x.get("about")) if isinstance(x, dict) else ""
+
+    def meant(key, known):
+        tagged = [x for x in entry.get(key) or [] if isinstance(x, str)]
+        return tagged + [n for n in known if n not in tagged and re.search(rf"(?<!\w){re.escape(n)}(?!\w)", about(entry), re.I)]
+
+    def agreed(values):
+        values = [x for x in values if x]
+        return values[0][0].upper() + values[0][1:] if len({" ".join(x.casefold().split()).strip(" .") for x in values}) == 1 else ""
 
     out = {k: [] for k in FIELDS}
-    if about(entry):
-        out["camera"].append(about(entry))
-    for name in entry.get("cast") or []:
-        for k, text in split(about(cast.get(name))).items():
-            if text:
-                out[k].append(f"{name}: {text}" if k == "camera" else text)
-    for name in entry.get("locations") or []:
-        if about(places.get(name)):
-            out["background"].append(about(places[name]))
-        out["light"] += [k["text"].strip() for k in locks if isinstance(k, dict) and k.get("kind") == "light"
-                         and k.get("owner") == name and isinstance(k.get("text"), str) and k["text"].strip()]
+    for k, words in split(about(entry)).items():
+        out[k] += [words] if words else []
+    who, where = meant("cast", cast), meant("locations", places)
+    if not where and len(there := set().union(*(v["places"] for v in scenes))) == 1:
+        where = list(there)
+    for name in who:
+        own = {f: agreed(v["cast"].get(name, {}).get(f) for v in scenes) for f in ("wardrobe", "props", "injuries")}
+        words = split(about(cast.get(name)))
+        words["clothing"] = own["wardrobe"] or words["clothing"]  # what they wear in this scene stands for what they mostly wear
+        for k, x in words.items():
+            more = {"arms": own["props"] and f"With {own['props'][0].lower()}{own['props'][1:]}", "skin": own["injuries"]}.get(k)
+            out[k] += [f"{name}: {y}" if k == "camera" or len(who) > 1 else y for y in (x, more) if y]
+    for name in where:
+        back, light = _place_words(about(places.get(name)))
+        out["background"] += back
+        out["light"] += light + [text(k.get("text")) for k in locks if isinstance(k, dict) and k.get("kind") == "light"
+                                 and k.get("owner") == name and text(k.get("text"))]
+    if props := agreed(v["scene_props"] for v in scenes):
+        out["background"].append(props)
+    if time := agreed(v["time"] for v in scenes):
+        out["light"].insert(0, f"It is {time[0].lower()}{time[1:]}")
+    out["capture"] += [text(k.get("text")) for k in locks if isinstance(k, dict) and k.get("kind") == "lens" and text(k.get("text"))]
     return {k: " ".join(x if x[-1] in ".!?" or x is v[-1] else x + "." for x in v) for k, v in out.items()}
 
 
@@ -189,4 +227,9 @@ def guide(home: Path) -> dict:
         lines = _guide[str(f)][1]
     except (OSError, ValueError):
         return {}
-    return {k: " ".join(lines[str(n)].replace("*", "").replace("`", "") for n in SLOTS[k]) for k in FIELDS} if lines else {}
+    if not lines:
+        return {}
+    out = {k: " ".join(lines[str(n)].replace("*", "").replace("`", "") for n in SLOTS[k]) for k in FIELDS}
+    if m := re.match(r"(hair[^,;]*)[,;] *(?:and )?then (.+)", out["skin"], re.I):  # one slot of the guide, two fields here
+        out["hair"], out["skin"] = m[1].rstrip(".") + ".", m[2][0].upper() + m[2][1:]
+    return out

@@ -46,7 +46,7 @@ const KIND = {
   },
 };
 
-const RUN_WORDS = { local: "local render", review: "review", voice: "voice run", still: "still render", paid: "paid take" };
+const RUN_WORDS = { local: "local render", review: "review", voice: "voice run", still: "picture", paid: "paid take" };
 const ONE_PRESS = { review: "Start the review", still: "Make the picture" }; // started by a press; the others by typing
 
 function refusal(host, e) {
@@ -126,8 +126,8 @@ export function lookWords(look) {
 /** What the check of a Krea prompt against the guide found: each field that fails by name, then what is worth a look. */
 export function checkRows(rows) {
   const all = arr(rows);
-  if (!all.length) return h("span", { class: "muted" }, "the prompt passes its check");
-  return h("div", {}, all.map((x) => h("div", { class: x.note ? "muted" : "amber" }, `${x.label}: ${x.says}`)));
+  if (!all.length) return h("span", { class: "muted" }, "nothing in the prompt goes against it");
+  return h("div", {}, all.map((x) => h("div", { class: x.note ? "muted" : "amber" }, `${x.label}: ${x.says.slice(0, 1).toLowerCase()}${x.says.slice(1)}`)));
 }
 
 function quoteView(kind, q) {
@@ -157,20 +157,18 @@ function quoteView(kind, q) {
     const s = q.settings || {};
     return [
       facts([
-        ["What will run", `one picture for library ${q.entry}${q.about ? `, ${q.about}` : ""}`],
-        ["On", `this PC's ComfyUI${q.comfy ? `: ${q.comfy}` : ""}`],
-        ["Cost", "no charge: it runs on this PC's GPU"],
+        ["Picture", q.about || q.entry],
+        ["Cost", "none: it is made on this PC"],
         timeRow(q.time),
         ["Look", lookWords(q.look || {})],
         ["Settings", [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler, ...arr(s.also), `seed ${q.seed}`].filter(Boolean).join(", ")],
-        ["LoRAs", listOr(arr(s.loras).map((x) => `${x.name} ${x.strength}`), "none")],
+        arr(s.loras).length ? ["LoRAs", listOr(s.loras.map((x) => `${x.name} ${x.strength}`), "")] : null,
         ["Prompt, as sent", h("div", { class: "as-madewords" }, q.prompt || "")],
         ["Krea guide", checkRows(q.check)],
         q.negative ? ["Negative prompt", h("div", { class: "as-madewords" }, q.negative)] : null,
-        ["References", "none: this route sends words only"],
-        ...tail,
+        ["References", "none: only the words are sent"],
+        many(q.problems).length ? tail[1] : null,
       ]),
-      toolLines(detail),
     ];
   }
   if (kind === "review") {
@@ -252,8 +250,9 @@ export function runPanel(ctx, it) {
       const since = elapsedText();
       S.elapsedEl = since ? h("span", { class: "mono" }, since) : null;
       add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(),
-        since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
-        h("p", { class: "small muted" }, "Closing this panel does not stop the run."),
+        it.kind === "still" ? [" The picture is being made", since ? [": ", S.elapsedEl] : "."]
+          : since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
+        h("p", { class: "small muted" }, it.kind === "still" ? "It goes on when you close this." : "Closing this panel does not stop the run."),
         K.stop ? h("div", { class: "row" }, stopButton()) : null);
       if (S.error) refusal(body, S.error);
     } else if (S.phase === "ended" && S.run) {
@@ -271,7 +270,7 @@ export function runPanel(ctx, it) {
       const prep = button(S.phase === "idle" ? "Prepare" : "Prepare again", { kind: "primary small", onClick: () => prepare() });
       prep.dataset.rn = "prepare";
       add(body,
-        S.phase === "idle" ? h("p", { class: "small muted" }, "Prepare shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press Start and confirm.") : null,
+        S.phase === "idle" ? h("p", { class: "small muted" }, `Prepare shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press ${it.kind === "still" ? "Make the picture" : "Start and confirm"}.`) : null,
         h("div", { class: "row" }, prep));
       if (S.error) refusal(body, S.error);
     }
@@ -279,7 +278,7 @@ export function runPanel(ctx, it) {
     if ((S.phase === "ready" || S.phase === "starting") && S.quote) {
       const q = S.quote;
       add(body, quoteView(it.kind, q));
-      if (q.expires_s) add(body, h("p", { class: "small faint" }, `This quote holds for ${Math.round(q.expires_s / 60)} minutes.`));
+      if (q.expires_s && it.kind !== "still") add(body, h("p", { class: "small faint" }, `This quote holds for ${Math.round(q.expires_s / 60)} minutes.`));
       add(body, confirmRow());
       if (S.error) refusal(body, S.error);
     }
@@ -409,7 +408,7 @@ export function runPanel(ctx, it) {
       S.phase = "ended";
       S.error = null;
     } else if (busy && S.phase !== "running") {
-      S.other = `A ${RUN_WORDS[busy.kind] || RUN_WORDS[it.kind]} is going for ${busy.project && busy.project !== project ? `the world ${busy.project}` : "this project"} (${busy.job || busy.key || busy.scene || "another item"}); a start now would be refused.`;
+      S.other = `${(busy.kind || it.kind) === "still" ? "A picture is being made" : `A ${RUN_WORDS[busy.kind] || RUN_WORDS[it.kind]} is going`} for ${busy.project && busy.project !== project ? `the world ${busy.project}` : "this project"} (${String(busy.job || busy.key || busy.scene || "another item").replace(":", " ")}); a start now would be refused.`;
     }
     if (el.isConnected) paint();
     if (S.phase === "running" || busy) S.timer = setTimeout(poll, POLL_MS);
@@ -426,6 +425,7 @@ export function runPanel(ctx, it) {
 }
 
 /** A dialog holding one run panel. `title` defaults to the kind's own words. */
+/** The run panel in a dialog; `it.closed()` when it closes. */
 export function openRun(ctx, it) {
   const K = KIND[it.kind];
   const panel = runPanel(ctx, it);
@@ -433,7 +433,7 @@ export function openRun(ctx, it) {
     title: `${it.title || K.title}${it.label ? `: ${it.label}` : ""}`,
     body: panel.el,
     wide: true,
-    onClose: () => panel.stop(),
+    onClose: () => { panel.stop(); if (it.closed) it.closed(); },
   });
   const first = panel.el.querySelector("[data-rn=prepare]");
   if (first) first.focus();

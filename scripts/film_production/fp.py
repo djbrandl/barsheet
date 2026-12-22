@@ -5247,8 +5247,9 @@ def krea_fields(data, entry: dict) -> tuple[dict, bool]:
     no prompt what the world has written about what it shows."""
     if krea_prompt.words_of(entry).strip():
         return krea_prompt.fields_of(entry)
-    bible = data["bible"]
-    return krea_prompt.prefill(entry, bible.get("cast") or {}, bible.get("locations") or {}, data.get("locks") or []), False
+    bible, named = data["bible"], entry.get("scenes") if isinstance(entry.get("scenes"), list) else []
+    return krea_prompt.prefill(entry, bible.get("cast") or {}, bible.get("locations") or {}, data.get("locks") or [],
+                               [{**continuity.view(sc), "places": continuity.places(sc)} for sc in data["scenes"] if sc["id"] in named]), False
 
 
 HAND_ROUTES = ("nano-banana-3", "by-hand")  # made by the director outside barsheet, which sends nothing

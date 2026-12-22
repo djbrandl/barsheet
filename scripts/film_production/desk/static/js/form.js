@@ -214,15 +214,16 @@ export function affectedList(project, affected, model, title, onRamify, { rowLab
 
 /**
  * Run one op: the ramify wish goes with it, the result is shown in `host`. Resolves the answer, or null on a
- * refusal (its sentence shown in `host`, or beside the field `place(message)` returns).
+ * refusal (its sentence shown in `host`, or beside the field `place(message)` returns). `view(project, res, model)`: what a
+ * save shows, in place of the tool's lines and what no longer agrees; null for nothing.
  */
-export async function runOp(project, body, { host, ramify, model, place } = {}) {
+export async function runOp(project, body, { host, ramify, model, place, view = resultView } = {}) {
   const send = { ...body };
   if (ramify && ramify.checked()) send.ramify = true;
   if (host) clear(host);
   try {
     const res = await api.set(project, send);
-    if (host) add(host, resultView(project, res, model));
+    if (host) add(host, view(project, res, model));
     if (res && res.change && res.change.ramify) {
       // the box was ticked: Claude reviews the change in the changed item's discussion
       const said = ramifyStarter ? ramifyStarter(res.change) : "The review could not be started from here.";
@@ -374,9 +375,10 @@ function buildControl(spec, onInput) {
  *           own: control(onInput) -> {el, get, set, focus} and send(value) -> {value} or {error}}]
  * values: the server's values by key. `fixed`: the op's identifying args (sid, scene, id, name...).
  * Resolves nothing; returns {el, refresh(values), dirty(), focus()}.
- * A field marked `required` is always sent (an add); the rest only when changed.
+ * A field marked `required` is always sent (an add); the rest only when changed. Fields marked `fold` stand together in one
+ * closed part under the others. `view`: what a save shows (runOp).
  */
-export function fieldForm({ project, op, fixed = {}, fields, values = {}, title, saveLabel = "Save", model, onSaved, extra }) {
+export function fieldForm({ project, op, fixed = {}, fields, values = {}, title, saveLabel = "Save", model, onSaved, extra, view }) {
   let server = {};
   const rows = new Map(); // key -> {spec, ctl, problem}
   const result = h("div", { class: "fm-out" });
@@ -393,6 +395,9 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
   };
 
   const body = h("div", { class: "fm-fields" });
+  const folded = fields.filter((f) => f.fold);
+  const inner = h("div", { class: "fm-fields" });
+  const fold = folded.length ? h("details", { class: "fm-fold" }, h("summary", { class: "small" }, `More: ${folded.map((f) => (f.short || f.label).toLowerCase()).join(", ")}`), inner) : null;
   for (const spec of fields) {
     const ctl = buildControl(spec, () => sync());
     const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
@@ -416,13 +421,17 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
         sync();
       });
     }
-    body.appendChild(h("div", { class: `fm-row${spec.kind === "area" || spec.kind === "checks" || spec.kind === "own" ? " wide" : ""}` },
+    (spec.fold ? inner : body).appendChild(h("div", { class: `fm-row${spec.kind === "area" || spec.kind === "checks" || spec.kind === "own" ? " wide" : ""}` },
       field(spec.label + (spec.required ? " (needed)" : ""), ctl.el, spec.hint), problem));
   }
 
   /** The row whose field a refusal names: "<key> must ...", or its fp flag "--<key>". */
   const place = (message) => {
-    const m = String(message);
+    const spot = named(String(message));
+    if (spot && fold && inner.contains(spot)) fold.open = true;
+    return spot;
+  };
+  const named = (m) => {
     for (const { spec, problem } of rows.values()) {
       const flag = `--${spec.key.replace(/_/g, "-")}`;
       if (m.startsWith(`${spec.key} `) || m.includes(`${flag} `) || m.includes(`${flag}=`) || m.endsWith(flag)) return problem;
@@ -458,7 +467,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
     }
     busy = true;
     sync();
-    const res = await runOp(project, send, { host: result, ramify, model, place });
+    const res = await runOp(project, send, { host: result, ramify, model, place, view });
     busy = false;
     if (res) {
       // what was sent is now the server's value: the form is clean until the re-read says otherwise
@@ -490,6 +499,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
   const el = h("div", { class: "fm" },
     title ? h("h3", { class: "fm-title" }, title) : null,
     body,
+    fold,
     extra || null,
     h("div", { class: "row wrap fm-foot" }, saveBtn, ramify.el, status),
     result);

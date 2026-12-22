@@ -136,7 +136,7 @@ def test_a_going_render_leads_to_where_it_is_seen(page):
 
 
 @pytest.mark.parametrize("busy, said", [
-    ({"kind": "still", "key": "library:r002", "project": "beta"}, "A still render is going for this project (library:r002)"),
+    ({"kind": "still", "key": "library:r002", "project": "beta"}, "A picture is being made for this project (library r002)"),
     ({"kind": "paid", "job": "j_a", "project": "alpha"}, "A paid take is going for the world alpha (j_a)"),
     ({"kind": "local", "job": "j1", "project": "beta"}, "A local render is going for this project (j1)")])
 def test_the_busy_line_names_the_kind_of_run_that_is_going(page, busy, said):
@@ -183,7 +183,7 @@ QUOTE = {"quote": "q1", "entry": "r001", "expires_s": 600, "problems": [], "one_
 
 
 @pytest.mark.parametrize("quote, how, calls, said", [
-    ({}, "stays", ["prepare", "start"], "The still render is going"),                                # nothing to warn of: one press
+    ({}, "stays", ["prepare", "start"], "The picture is being made"),                                # nothing to warn of: one press
     ({"one_press": False}, "stays", ["prepare"], "Time the last run like this took 9 s"),            # else the quote and its own press
     ({"one_press": False, "problems": ["A render replaces what the ComfyUI canvas holds"]}, "stays", ["prepare"], "Problems A render replaces what the ComfyUI canvas holds"),
     ({}, "closed", ["prepare"], None),                                                               # closed while it prepared: nothing starts
@@ -217,7 +217,7 @@ def test_a_second_press_while_the_picture_is_made_shows_that_run_and_starts_none
       await settle(60);
       out(text(p.el));
     """)
-    assert "The still render is going" in got and "Stop" in got
+    assert "The picture is being made" in got and "Stop" in got
 
 
 def test_the_run_queue_names_a_picture_that_is_being_made(page):
@@ -247,3 +247,109 @@ def test_a_run_that_made_no_picture_offers_none_to_open(page, state, opens):
       out(text(p.el));
     """, {"state": state})
     assert "It ended." in got and ("Open the picture" in got) is opens
+
+
+FORMS = """
+  const field = (words) => document.body.querySelectorAll('.fm-row').find((x) => text(x).startsWith(words));
+  const ctx = { project: 'beta', refreshAll: async () => {}, navigate: (to) => went.push(to) };
+  const went = [], sent = [];
+  document.body.appendChild(Object.assign(document.createElement("div"), { id: "overlays" }));
+"""
+
+
+def test_a_saved_prompt_says_saved_and_what_the_guide_misses_and_nothing_else(pdesk, page):  # noqa: F811
+    d = pdesk
+    wanted(d, 1)
+    data = answers(d)
+    data["said"] = ok(d, {"op": "ref.set", "id": "r001", "fields": {"camera": "Eye level wide shot of a mill", "light": "a lamp above"}})
+    data["said"]["affected"] = [{"item": "job:j_a", "text": "job j_a has takes", "kind": "stale-take"}, {"item": "library:r001", "text": "library r001 is older", "kind": "older-than"}]
+    data["guide"] = {"there": True, "fields": [{"key": "hair", "words": "Hair."}]}
+    got = page(FORMS + """
+      const { openKreaPrompt } = await import('./js/forms.js');
+      serve([['/set', (body) => { sent.push(body); return DATA.said; }], ['/krea-guide', DATA.guide], ['/voices', {}], ['/model', DATA.model], ['/assets', DATA.assets]]);
+      const e = DATA.assets.library.find((x) => x.id === 'r001');
+      openKreaPrompt(ctx, { ...e, look_now: { settings: { triggers: ['misty style'] } } });
+      await settle();
+      const before = text(document.body);
+      const boxes = document.body.querySelectorAll('textarea');
+      boxes[7].value = 'a lamp above'; boxes[7].fire('input');
+      find(document.body, 'Save the prompt').click();
+      await settle();
+      out({ before, said: text(document.body.querySelector('.fm-result')), sent });
+    """, data)
+    assert "puts its own words in front when the picture is made: misty style." in got["before"] and "ramifications" not in got["before"]
+    assert got["said"].startswith("Saved.") and "Light: it says nothing about the shadows." in got["said"]
+    assert "library r001 is older" in got["said"]  # its own row, and no other's
+    assert not any(x in got["said"] for x in ("j_a", "wanted)", "fails", "prompting.md")) and got["sent"][0]["op"] == "ref.set"
+
+
+@pytest.mark.parametrize("made, prepared, went", [
+    ({"by_run": True, "prompt": "a mill"}, 1, []),                    # the press adds it and makes it
+    ({"by_run": False, "route": "krea2", "prompt": "a mill"}, 1, []),
+    ({"by_run": False, "route": "krea2", "prompt": None}, 0, ["#/library:r002"]),  # nothing to make it with yet
+    ({"by_run": False, "by_hand": True, "route": "by-hand", "prompt": "a mill"}, 0, ["#/library:r002"]),
+])
+def test_another_like_this_is_one_press(page, made, prepared, went):
+    got = page(FORMS + """
+      const { madeBlock } = await import('./js/views/pictures.js');
+      let prepared = 0;
+      const calls = [];
+      serve([['/set', { ok: true, lines: ['library r002 wanted'], change: { item: 'library:r002', fields: [] }, affected: [{ item: 'job:j_a', text: 'x' }] }],
+        ['/still/prepare', (b) => { prepared += 1; calls.push(b.id); return DATA.quote; }], ['/still/start', () => { calls.push('start'); return { ok: true, run: { key: 'library:r002', state: 'running' } }; }],
+        ['/model', {}], ['/run', { still: { run: null, busy: null } }]]);
+      const el = madeBlock(ctx, { id: 'r001', about: 'a mill', made: DATA.made }, { href: (_, x) => `#/${x}`, model: {} });
+      document.body.appendChild(el);
+      find(el, 'Another like this').click();
+      await settle(80);
+      const during = [...went];
+      const shut = find(document.body, 'Close');
+      if (shut) shut.click();
+      out({ prepared, calls, during, went, block: text(el) });
+    """, {"made": made, "quote": {**QUOTE, "entry": "r002"}})
+    assert (got["prepared"], got["during"]) == (prepared, went)
+    assert got["calls"] == (["r002", "start"] if prepared else []) and got["went"] == ["#/library:r002"]  # closed: it goes to the new one
+    assert "job" not in got["block"]
+    assert ("Same look, different subject" in got["block"]) is made["by_run"]
+    assert ("Made by hand, so it has no look." in got["block"]) is bool(made.get("by_hand"))
+
+
+def test_same_look_asks_for_the_subject_first_and_goes_to_the_new_picture(pdesk, page):  # noqa: F811
+    d = pdesk
+    wanted(d, 1)
+    got = page(FORMS + """
+      const { openSameLook } = await import('./js/forms.js');
+      serve([['/set', (b) => { sent.push(b); return { ok: true, lines: [], change: { item: 'library:r002', fields: [] }, affected: [] }; }], ['/voices', {}], ['/model', DATA.model], ['/assets', DATA.assets]]);
+      openSameLook(ctx, { id: 'r001', tags: ['hall'] }, (item) => went.push(item));
+      await settle();
+      const rows = document.body.querySelectorAll('.fm-row').map((x) => ({ words: text(x), folded: !!x.closest('details') }));
+      const at = document.activeElement;
+      const fold = text(document.body.querySelector('.fm-fold summary'));
+      at.value = 'the cellar'; at.fire('input');
+      find(document.body, 'Add the wanted picture').click();
+      await settle();
+      out({ rows, fold, label: at.getAttribute('aria-label'), sent, went, left: document.body.querySelectorAll('.modal').length });
+    """, answers(d))
+    assert got["label"] == "What the new picture shows" and got["rows"][0]["words"].startswith("What the new picture shows")
+    assert [x["folded"] for x in got["rows"]][:2] == [False, False] and all(x["folded"] for x in got["rows"][2:])
+    assert got["fold"].startswith("More: tags, cast, places, scenes")
+    assert got["sent"] == [{"op": "ref.samelook", "id": "r001", "about": "the cellar"}]
+    assert got["went"] == ["library:r002"] and got["left"] == 0
+
+
+def test_what_is_for_a_picture_made_elsewhere_is_folded_and_stays_open_once_opened(pdesk, page):  # noqa: F811
+    d = pdesk
+    wanted(d, 1)
+    wanted(d, 1, route="by-hand")
+    got = page(PAGE + """
+      const draw = () => { for (const b of el.querySelectorAll('.as-undrawn')) b.draw(); };
+      await page.mount(el, ctx('pictures'));
+      draw();
+      const fold = () => row('r001').querySelector('.as-elsewhere');
+      const seen = { inside: ['Copy prompt', 'Made on', 'Generations it took', 'Drop the image here'].every((x) => text(fold()).includes(x)), shut: !fold().open, hand: !!row('r002').querySelector('.as-elsewhere') };
+      fold().open = true; fold().fire('toggle');
+      DATA.assets.library[0].about = 'changed';
+      await page.update(ctx('pictures'));
+      draw();
+      out({ ...seen, still: fold().open, changed: text(row('r001')).includes('changed') });
+    """, answers(d))
+    assert got == {"inside": True, "shut": True, "hand": False, "still": True, "changed": True}

@@ -664,7 +664,7 @@ async function copyPrompt(e, btn) {
     return true;
   } catch {
     row.appendChild(h("span", { class: "small amber as-copy-said", attrs: { role: "status" } }, "The browser would not copy. The prompt is selected: copy it by hand."));
-    const pre = row.parentElement && row.parentElement.querySelector(".as-prompt");
+    const pre = row.closest(".as-item") && row.closest(".as-item").querySelector(".as-prompt");
     if (pre) {
       const range = document.createRange();
       range.selectNodeContents(pre);
@@ -752,6 +752,8 @@ function wantedRow(e, model) {
   const copyBtn = byHand(e) ? handButton(formCtx(), e, { refs: attach.length, copy: (b) => copyPrompt(e, b), out: hand })
     : button("Copy prompt", { small: true, disabled: !e.prompt, onClick: (ev) => copyPrompt(e, ev.currentTarget) });
   const drop = dropBox(e.kind, (f) => fillWanted(e, f, surface, uses, out));
+  const made = h("div", { class: "as-fill" }, field("Made on", surface), field("Generations it took", uses), drop);
+  const here = e.kind === "image" && e.route === "krea2";
   return h("div", { class: "as-item", dataset: { item: `library:${e.id}` } },
     h("div", { class: "row wrap as-item-head" },
       h("span", { class: "mono" }, e.id),
@@ -769,13 +771,22 @@ function wantedRow(e, model) {
     e.prompt ? h("pre", { class: "as-prompt" }, e.prompt) : h("p", { class: "small faint" }, `No prompt written yet.${e.write ? "" : " Edit adds one."}`),
     promptBlock(formCtx(), e),
     makeBlock(formCtx(), e, { href, model, looks: L.data.assets.looks }),
-    h("div", { class: "row wrap" }, copyBtn,
+    here ? elsewhere(e, copyBtn, made) : h("div", { class: "as-made" }, h("div", { class: "row wrap" }, copyBtn,
       attach.length
         ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)]))
         : e.route === "nano-banana-3" ? h("span", { class: "small faint" }, "Nothing to attach: it names no cast member or place with a picture.") : null),
-    hand,
-    h("div", { class: "as-fill" }, field("Made on", surface), field("Generations it took", uses), drop),
+      hand, made),
     out);
+}
+
+/** A picture this PC can make: what is only for one made somewhere else, closed until it is opened. */
+function elsewhere(e, copy, made) {
+  const L = live;
+  const box = h("details", { class: "as-elsewhere", open: L.typed.has(`open:${e.id}`) || L.typed.has(`surface:${e.id}`) || L.typed.has(`uses:${e.id}`) },
+    h("summary", { class: "small" }, "Made elsewhere"),
+    h("div", { class: "as-made" }, h("div", { class: "row wrap" }, copy), made));
+  box.addEventListener("toggle", () => { if (box.open) L.typed.set(`open:${e.id}`, "1"); else L.typed.delete(`open:${e.id}`); });
+  return box;
 }
 
 /** The picture a cast member (kind cast) or place has none of: its words, and the drop that fills its sheet or plate. */

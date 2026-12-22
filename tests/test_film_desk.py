@@ -2658,7 +2658,8 @@ def put(d, body, proj="beta"):
 def ok(d, body, proj="beta") -> dict:
     status, out = put(d, body, proj)
     assert status == 200, (body, out)
-    assert set(out) == {"ok", "lines", "rev", "change", "affected"} and out["ok"] is True
+    more = {"check"} if body["op"] == "ref.set" and body.get("fields") else set()
+    assert set(out) == {"ok", "lines", "rev", "change", "affected", *more} and out["ok"] is True
     assert set(out["change"]) == {"id", "item", "fields", "ramify"} and out["rev"] == d.app.rev(proj)
     return out
 

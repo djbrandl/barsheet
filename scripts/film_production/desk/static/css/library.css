@@ -107,6 +107,8 @@
 .as-words::after { content: "\201D"; color: var(--faint); }
 .as-prompt { margin: 0; padding: 10px 12px; background: var(--raised); border-radius: var(--radius-s); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 90ch; }
 .as-fill { display: grid; grid-template-columns: minmax(8rem, 14rem) 9rem minmax(0, 1fr); gap: 10px; align-items: end; }
+.as-elsewhere > summary { cursor: pointer; color: var(--muted); }
+.as-elsewhere > .as-made { margin-top: 8px; }
 .as-drop { margin: 0; padding: 10px; }
 .as-voice { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .as-voice audio { height: 30px; max-width: 260px; }

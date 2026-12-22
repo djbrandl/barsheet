@@ -4,8 +4,9 @@
 
 import { api } from "./api.js";
 import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, promptDialog, spinner, errorText, mediaThumb, field } from "./ui.js";
-import { fieldForm, opAction, runOp, ramifyToggle, resultView, withDialogRamify, refusalView } from "./form.js";
+import { fieldForm, opAction, runOp, ramifyToggle, affectedList, resultView, withDialogRamify, refusalView } from "./form.js";
 import { sourceFields } from "./sources.js";
+import { checkRows } from "./runs.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -64,9 +65,9 @@ function voicesBlock(again) {
 
 /**
  * Open a dialog that loads the model, builds its forms with `build(data, again)` -> {el, refresh?(data)} and re-reads
- * after every save (`again()`), telling the shell. Returns nothing; the dialog returns focus to what opened it.
+ * after every save (`again()`), telling the shell. `ramify` false: no "Review ramifications" in it. Returns nothing; the dialog returns focus to what opened it.
  */
-export function formDialog(ctx, title, { inbox = false, build }) {
+export function formDialog(ctx, title, { inbox = false, ramify: asks = true, build }) {
   const project = ctx.project;
   const body = h("div", { class: "fm-dialog" }, h("div", { class: "muted" }, spinner(), " Reading the model..."));
   let closed = false;
@@ -74,7 +75,7 @@ export function formDialog(ctx, title, { inbox = false, build }) {
   // a view that holds its redraws while a dialog is up passes `dialogOpened` / `dialogClosed` on the ctx
   if (ctx.dialogOpened) ctx.dialogOpened();
   // one "Review ramifications" for the whole dialog, in its footer: every save in the dialog reads it
-  const ramify = ramifyToggle();
+  const ramify = asks ? ramifyToggle() : { el: null, checked: () => false };
   const m = modal({ title, body, wide: true, foot: [ramify.el], onClose: () => { closed = true; if (ctx.dialogClosed) ctx.dialogClosed(); } });
   const again = async () => {
     try {
@@ -482,7 +483,9 @@ export function openLibraryForm(ctx, id) {
  * not on record yet (split from one text, or taken from what the world has written) count as a change until saved.
  */
 export function openKreaPrompt(ctx, e) {
+  const triggers = arr(e.look_now && e.look_now.settings && e.look_now.settings.triggers);
   return formDialog(ctx, `The prompt of ${e.id}, ${e.about || "a picture"}`, {
+    ramify: false, // it touches this one picture, which is not made yet
     build: (data, again) => {
       const guide = h("p", { class: "small muted" }, spinner(), " Reading the Krea guide...");
       const boxes = new Map();
@@ -509,10 +512,16 @@ export function openKreaPrompt(ctx, e) {
         project: ctx.project, op: "ref.set", fixed: { id: e.id }, model: data.model, saveLabel: "Save the prompt",
         fields: [{ key: "fields", label: "Nine fields, sent as one prompt in this order", kind: "own", control, send }],
         values: { fields: { words: Object.fromEntries(vocab(data, "krea_fields").map(([k]) => [k, e.write.fields[k] || ""])), kept: !!e.write.kept } },
+        view: (project, res, model) => {
+          const own = arr(res.affected).filter((x) => x && x.item === `library:${e.id}`);
+          return h("div", { class: "fm-result", attrs: { role: "status" } }, h("div", { class: "fm-sub" }, "Saved."),
+            Array.isArray(res.check) && res.change && arr(res.change.fields).some((f) => f.field === "prompt" && !f.after) ? null : checkRows(res.check),
+            own.length ? affectedList(project, own, model, "What no longer agrees") : null);
+        },
         onSaved: async () => { base = Object.fromEntries([...boxes].map(([k, b]) => [k, b.value])); kept = true; await again(); },
       });
       api.kreaGuide().then((g) => {
-        guide.textContent = g.there ? "Under each field: what the Krea guide says goes in it. The trigger words of the look go first by themselves."
+        guide.textContent = g.there ? "Under each field: what the Krea guide says goes in it."
           : "The Krea guide was not found in the ComfyUI folder, or its list changed. The check still runs.";
         guide.className = `small ${g.there ? "muted" : "amber"}`;
         for (const x of arr(g.fields)) if (hints.has(x.key)) hints.get(x.key).textContent = x.words;
@@ -520,6 +529,7 @@ export function openKreaPrompt(ctx, e) {
       return {
         el: h("div", {},
           h("p", { class: "small muted" }, e.write.kept ? "The fields as they were saved." : e.prompt ? "The prompt was written as one text. It is split here; nothing is changed until you save." : "Filled from what is written about the picture, its cast and its places. Nothing is saved yet."),
+          triggers.length ? h("p", { class: "small muted" }, `The look puts its own words in front when the picture is made: ${triggers.join(", ")}.`) : null,
           guide, form.el),
       };
     },
@@ -563,14 +573,22 @@ export function openWantedAdd(ctx, preset = {}) {
 }
 
 /** A wanted picture with the look of picture `e` and the subject written here (ref.samelook). */
-export function openSameLook(ctx, e) {
+export function openSameLook(ctx, e, done) {
   return formDialog(ctx, `The look of ${e.id}, a different subject`, {
-    build: (data, again, close, added) => {
+    ramify: false, // a new entry, which nothing uses yet
+    build: (data, again, close) => {
+      const fields = libFields(data, { made: false }).filter((f) => f.key !== "route");
+      const first = (f) => (f.key === "about" ? { ...f, required: true, label: "What the new picture shows" } : f);
+      const open = ["about", "prompt"];
       const form = fieldForm({
         project: ctx.project, op: "ref.samelook", fixed: { id: e.id }, saveLabel: "Add the wanted picture", model: data.model,
-        fields: libFields(data, { made: false }).filter((f) => f.key !== "route").map((f) => (f.key === "about" ? { ...f, required: true } : f)),
+        fields: [...open.map((k) => first(fields.find((f) => f.key === k))), ...fields.filter((f) => !open.includes(f.key)).map((f) => ({ ...f, fold: true }))],
         values: { tags: arr(e.tags), scenes: [] },
-        onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
+        onSaved: async (res) => {
+          close();
+          await refreshAll(ctx).catch(() => {});
+          if (done && res.change) done(res.change.item);
+        },
       });
       return { el: h("div", {}, h("p", { class: "small muted" }, "The model build, the LoRAs and the settings go along as this picture was made with. Nothing is made yet."), form.el) };
     },

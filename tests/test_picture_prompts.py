@@ -3,6 +3,7 @@ picture the director makes by hand. The workspace folder is a stand-in; no folde
 from __future__ import annotations
 
 import json
+import os
 import shutil
 
 import pytest
@@ -70,6 +71,68 @@ def test_an_empty_prompt_is_prefilled_from_what_the_world_says(pdesk):  # noqa: 
     assert f["camera"].startswith("the kitchen. Mara: The housekeeper") and "Grey hair" in f["hair"] and "brown dress" in f["clothing"]
     assert (f["background"], f["light"], f["capture"]) == ("A stone mill with a wheel on the left", "low sun from the right", "")
     assert (e["prompt"], e["write"]["kept"], e["write"]["check"]) == (None, False, None)  # shown, not saved
+
+
+def test_the_prefill_takes_what_the_picture_names_and_what_its_scene_says(pdesk):  # noqa: F811
+    d = pdesk
+    ok(d, {"op": "cast.set", "name": "Mara", "about": "The housekeeper, 60yo. Grey hair in a plait. She wears a brown dress."})
+    ok(d, {"op": "location.set", "name": "Mill", "about": "A stone mill. A wheel on the left. Low sun falls through the door."})
+    ok(d, {"op": "lock.add", "kind": "lens", "title": "lens", "text": "Shot on a 40mm lens with fine grain"})
+    rid = want(d, about="Mara at the mill")  # tagged with neither
+    f = row(d, rid)["write"]["fields"]
+    assert f["camera"] == "Mara at the mill. Mara: The housekeeper, 60yo." and f["hair"] == "Grey hair in a plait."
+    assert (f["background"], f["light"]) == ("A stone mill. A wheel on the left.", "Low sun falls through the door.")
+    assert f["capture"] == "Shot on a 40mm lens with fine grain" and f["arms"] == ""
+    sid = d.app.load("beta")[0].data["scenes"][0]["id"]
+    ok(d, {"op": "continuity.set", "sid": sid, "time": "dusk", "scene_props": "a broken millstone"})
+    ok(d, {"op": "continuity.set", "sid": sid, "cast": "Mara", "wardrobe": "a grey oilskin coat", "props": "a storm lantern", "injuries": "a cut on the cheek"})
+    ok(d, {"op": "ref.set", "id": rid, "scenes": [sid]})
+    f = row(d, rid)["write"]["fields"]
+    assert (f["clothing"], f["arms"], f["skin"]) == ("A grey oilskin coat", "With a storm lantern", "A cut on the cheek")
+    assert f["light"].startswith("It is dusk. Low sun") and f["background"].endswith("on the left. A broken millstone")
+    assert next(x for x in d.ledger("beta")["library"] if x["id"] == rid).get("prompt") is None
+
+
+SCENE = {"time": "", "scene_props": "", "cast": {}, "places": set()}
+
+
+@pytest.mark.parametrize("entry, scenes, want_", [
+    ({"about": "Millicent waves"}, [], {"camera": "Millicent waves", "background": ""}),                       # a name inside a word
+    ({"about": "a door"}, [{**SCENE, "places": {"Mill"}}], {"background": "A mill"}),                          # the one place of its scenes
+    ({"about": "a door"}, [{**SCENE, "places": {"Mill", "Hall"}}], {"background": ""}),                       # two: not chosen for them
+    ({"about": "a door"}, [{**SCENE, "time": "dusk"}, {**SCENE, "time": "night"}], {"light": ""}),            # they do not agree
+    ({"about": "a door"}, [{**SCENE, "time": "Dusk."}, {**SCENE, "time": "dusk"}, SCENE], {"light": "It is dusk."}),
+    ({"about": "Hall"}, [], {"background": "A long hall, tall windows", "light": "low sun from the right"}),  # one sentence, by phrase
+    ({"about": "Mara and Zed", "cast": ["Mara", 5]}, [], {"hair": "Mara: Grey hair. Zed: Red hair."}),
+])
+def test_the_prefill_makes_nothing_up(entry, scenes, want_):
+    cast = {"Mara": {"about": "A woman. Grey hair."}, "Zed": {"about": "A man. Red hair."}}
+    places = {"Mill": {"about": "A mill"}, "Hall": {"about": "A long hall, low sun from the right, tall windows"}}
+    got = kp.prefill(entry, cast, places, [], scenes)
+    assert {k: got[k] for k in want_} == want_
+
+
+def test_a_save_of_the_prompt_answers_with_its_check(pdesk):  # noqa: F811
+    d, rid = pdesk, want(pdesk)
+    assert ok(d, {"op": "ref.set", "id": rid, "fields": WORDS})["check"] == []
+    got = ok(d, {"op": "ref.set", "id": rid, "fields": {"light": "a lamp above"}})["check"]
+    assert [(x["field"], x["says"]) for x in got] == [("light", "It says nothing about the shadows.")]
+    assert "check" not in ok(d, {"op": "ref.set", "id": rid, "tags": ["hall"]})
+
+
+def test_hair_and_skin_share_one_slot_of_the_guide_and_each_shows_its_part(tmp_path):
+    f = tmp_path / kp.GUIDE
+    f.parent.mkdir(parents=True)
+    slots = ["Camera.", "Head.", "Hair, then skin and what is on it (jewellery, scars).", "Body build.", "Clothing.", "Arms.", "Back.", "Light.", "End."]
+    write = lambda: f.write_text("## Order of a new prompt\n\n" + "\n".join(f"{n}. {x}" for n, x in enumerate(slots, 1)), encoding="utf-8")  # noqa: E731
+    write()
+    got = kp.guide(tmp_path)
+    assert (got["hair"], got["skin"]) == ("Hair.", "Skin and what is on it (jewellery, scars). Body build.")
+    slots[2] = "Hair and skin."  # said another way: both show the whole line
+    write()
+    os.utime(f, (1, 1))
+    got = kp.guide(tmp_path)
+    assert (got["hair"], got["skin"]) == ("Hair and skin.", "Hair and skin. Body build.")
 
 
 @pytest.mark.parametrize("given, said", [
@@ -158,7 +221,7 @@ def test_the_guides_own_words_stand_under_each_field(pdesk, home):  # noqa: F811
     got = pdesk.get("/api/krea-guide")[1]
     words = {x["key"]: x["words"] for x in got["fields"]}
     assert got["there"] and tuple(words) == kp.FIELDS and words["head"] == "Head, gaze and expression."
-    assert words["skin"] == "Hair, then skin and what is on it. Body build." and "Not of the list" not in str(words)
+    assert words["hair"] == "Hair." and words["skin"] == "Skin and what is on it. Body build." and "Not of the list" not in str(words)
     f = home / kp.GUIDE
     f.write_text("# Prompting Krea 2\n\n## Order of a new prompt\n\n1. One.\n", encoding="utf-8")  # its list changed
     assert pdesk.get("/api/krea-guide")[1]["there"] is False
