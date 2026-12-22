@@ -104,7 +104,7 @@ export async function openClipIdea(ctx, id = null) {
       S.id = (S.videos.find((e) => !had.has(e.id)) || {}).id || S.id;
       pick.value = S.id || "";
       add(clear(sent), h("div", { class: "small muted" }, arr(res && res.lines)[0] || "Added to the library."));
-      ctx.refreshProject().catch(() => {});
+      ctx.refreshAll().catch(() => {});
     } catch (e) {
       add(clear(sent), h("div", { class: "hint red", attrs: { role: "alert" } }, errorText(e)));
     }

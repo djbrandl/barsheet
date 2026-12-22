@@ -828,6 +828,26 @@ def brief_arc(L, item: Item, sends) -> list[str]:
             "6. Total length in seconds."]
 
 
+def describable(item: Item) -> bool:
+    return item.kind in ("cast", "location", "library") and len(item.files) == 1 and media_kind(item.files[0]) == "image"
+
+
+def brief_describe(L, item: Item, sends) -> list[str]:
+    """--brief describe: what a cast member's sheet, a place's plate or a library picture shows, as words for its card. The
+    words it has now are left out: the answer is what the picture shows, not what was written."""
+    what, ask = {
+        "cast": ("a character sheet", "Describe the one character it shows, whatever the number of views: age as it looks, face, "
+                 "hair, skin, build, clothing, what is worn or carried, each with its colours. Leave out the pose, the "
+                 "expression, the background and the layout of the sheet."),
+        "location": ("a picture of a place", "Describe the place: its layout, what stands where, materials and colours, the light, "
+                     "where it comes from, and the time of day it shows. Leave out any people."),
+        "library": ("a reference picture", "Describe what it shows: people, objects, setting, materials and colours, light, and "
+                    "how it is framed."),
+    }[item.kind]
+    return [f"Item: {what}.", files_line(sends), "", ask,
+            "Give no name of a person, a character, a brand, a game or a film, no story and no guess at what is not seen."]
+
+
 def brief_cut(L, item: Item, sends) -> list[str]:
     cut, film, most = item.ctx["cut"], item.ctx["film"], item.ctx.get("words", CUT_WORDS[0])
     shots = {sh["id"]: sh for sh in item.ctx["sc"]["shots"]}
@@ -876,11 +896,11 @@ def fields_of(item: Item, brief: str) -> tuple[list[str], bool] | None:
     return ids, item.kind in ("take", "guide", "animatic") and media_kind(item.files[0]) != "image"
 
 
-BRIEFS = ("review", "arc")
+BRIEFS = ("review", "arc", "describe")
 
 
 def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> str:
-    build = brief_arc if brief == "arc" else {
+    build = {"arc": brief_arc, "describe": brief_describe}.get(brief) or {
         "take": brief_take, "guide": brief_guide, "animatic": brief_guide, "stills": brief_pictures,
         "refs": brief_pictures, "board": brief_pictures, "library": brief_library, "cast": brief_bible,
         "location": brief_bible, "cut": brief_cut}[item.kind]
@@ -888,7 +908,7 @@ def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> st
     fields = fields_of(item, brief)
     body = [*head, *build(L, item, sends), "", RULES, "", check_request(sends),
             *(["", *review_flags.request_times(fields[0]), ""] if item.kind == "cut" else []),
-            *(review_flags.request(*fields) if fields else []), "",
+            *(review_flags.request(*fields) if fields else review_flags.request_words() if brief == "describe" else []), "",
             file_line([s["name"] for s in sends if not s.get("shows")], [s["name"] for s in sends if s.get("shows")])]
     return "\n".join(body) + "\n"
 
@@ -1005,7 +1025,8 @@ def run(argv=None) -> int:
     ap.add_argument("--go", action="store_true", help="send it (without it, a dry run that sends nothing)")
     ap.add_argument("--file", help="one file of the item")
     ap.add_argument("--brief", choices=BRIEFS, default="review",
-                    help="review (default) or arc: a library video read as the start of a story")
+                    help="review (default); arc: a library video read as the start of a story; describe: a sheet, a plate or a "
+                         "library picture put into words")
     ap.add_argument("--reviewer-tool", default=os.environ.get("FILM_REVIEW_TOOL"), help="the agy executable")
     ap.add_argument("--model")
     ap.add_argument("--max-mb", type=float, default=DEFAULT_MAX_MB)
@@ -1034,6 +1055,9 @@ def run(argv=None) -> int:
     if a.brief == "arc" and (item.kind != "library" or len(item.files) != 1
                              or media_kind(item.files[0]) != "video"):
         raise fp.UserError(f"--brief arc reads one video from the library (library:<rNNN>); {item.key} is not one")
+    if a.brief == "describe" and not describable(item):
+        raise fp.UserError(f"--brief describe reads one picture: a cast member's sheet, a place's plate or a library picture; "
+                           f"{item.key} is not one")
     ffprobe, ffmpeg = a.ffprobe or shutil.which("ffprobe"), a.ffmpeg or shutil.which("ffmpeg")
     ffprobe = tool_cmd(ffprobe) if ffprobe else None
     if item.kind == "cut":

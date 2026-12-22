@@ -335,3 +335,15 @@ def test_what_is_kept_as_text_asks_for_no_fields(env, capsys):  # noqa: F811
                        ("cast:Ana", False), ("location:Hall", False)):
         code, out = run(env, key, capsys=capsys)
         assert code == 0 and ("FLAG | none" in out, "--flags" in out) == (asked, asked), key
+
+
+def test_a_description_is_read_off_its_own_line():
+    check = "FILE CHECK: ana.png: 1280x720 pixels\n"
+    for text, words in (
+            (check + "DESCRIPTION | A tall woman, red hair,\ngreen wool coat to the knee.\n\nMore: nothing.", "A tall woman, red hair, green wool coat to the knee."),
+            (check + "**DESCRIPTION** | A stone hall.\n1. The file shows a hall.", "A stone hall."),
+            (check + "- Description: A stone hall.\nFLAG | none", "A stone hall."),
+            (check + "DESCRIPTION | <the description>\nDESCRIPTION | A stone hall.", "A stone hall."),
+            (check + "The description | is not in the form", ""), (check + "DESCRIPTION |", ""), ("", "")):
+        assert rf.words(text) == words, text
+    assert "\x07" not in rf.words("DESCRIPTION | a\x07 bell") and rf.request_words()[1] == "DESCRIPTION | <the description>"

@@ -16,6 +16,16 @@ function fact(label, x) {
     x && x.note ? h("div", { class: "small faint" }, x.note) : null);
 }
 
+/** What is known of a plan's quota: the tool gives no figure, so the last refusal and what went through since. */
+export function planWords(p) {
+  if (!p) return "";
+  const n = p.since || 0;
+  const r = p.refused;
+  const through = `${n || "no"} ${n === 1 ? "review" : "reviews"}`;
+  if (!r) return `What is left of the plan: Gemini's tool gives no figure. No review on record here has met a used-up quota (${through} went through).`;
+  return `What is left of the plan: Gemini's tool gives no figure. It last said the quota was used up on ${fmt.datetime(r.at) || r.at}, at a review${r.item ? ` of ${r.item}` : ""} in ${r.world}; ${through} went through since.`;
+}
+
 function toolRows(t) {
   const blocked = Array.isArray(t.blocked) ? t.blocked : [];
   return h("tbody", {},
@@ -24,6 +34,7 @@ function toolRows(t) {
       h("td", { attrs: { "data-label": COLUMNS[1] } }, WIRED[t.wired] || "not known"),
       fact(COLUMNS[2], t.reach),
       fact(COLUMNS[3], t.key)),
+    t.plan ? h("tr", { class: "hp-plan" }, h("td", { attrs: { colspan: "4" }, class: "small" }, planWords(t.plan))) : null,
     blocked.map((b) => h("tr", { class: "hp-blocked" }, h("td", { attrs: { colspan: "4" } }, h("b", {}, `Cannot run now: ${b.work}. `), b.why.join(" ")))));
 }
 

@@ -46,6 +46,8 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | A review's facts as flags on the shots, each with its time, its kind and what was seen; what does not fit stays text | built, unproven | 2026-12-22. On the stand-in only: how often the real tool keeps to the form is not known. |
 | Takes of a shot side by side on one clock, Gemini's facts and the director's verdict under each | built, unproven | 2026-12-22. Tried on test patterns in the browser, not on real takes. |
 | A reference clip's arc as the start of a story: Gemini reads the clip, Claude writes a new version of the idea from that read, in one go from the Idea step or the clip's entry | built, unproven | 2026-12-22. Run with the stand-in reviewer and a stand-in turn only. |
+| A sheet, a plate or a library picture put into words by Gemini, shown beside the present description, saved on one press | built, unproven | 2026-12-22. On the stand-in only: how the real tool keeps to the form and the length is not known. |
+| Gemini's plan on Health: that the tool gives no figure of what is left, the last used-up refusal, and how many reviews went through since | built, unproven | 2026-12-22. Read off the desk's own run logs; no real refusal has been met on the desk yet. |
 | Claude reviewing pictures or video itself | not offered | The director's ruling: Gemini reviews pictures and video. |
 
 ## The desk

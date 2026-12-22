@@ -77,7 +77,7 @@ GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by f
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, runner_check?} | local/start {quote, confirm} (202)   the local H3 render
-POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc} | review/start {quote} (202)   a Gemini review
+POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc|describe} | review/start {quote} (202)   a Gemini review
 POST /api/projects/<p>/review/stop   ends the Gemini review that is going in this world
 POST /api/projects/<p>/review/go-on  the reviews on arrival go on after a stop (GET run: review.arrivals)
 POST /api/projects/<p>/voice/prepare {scene, lines?} | voice/start {quote, confirm_chars} (202)   a voice run
@@ -3732,7 +3732,9 @@ class App:
         the reviewer's read check matched the file (verified, from the report's own header, as is its brief). answer, left and flags: the
         facts it lists, as filed (review_flags.py); answer is null on a report kept as text only. unread: the sheets and
         plates it did not confirm opening; a flag that leans on one names it (without). The top-level flags are
-        what reviews of other items filed on this one (a shot's, from its takes), each with the item reviewed (of)."""
+        what reviews of other items filed on this one (a shot's, from its takes), each with the item reviewed (of).
+        words: the description a report made with the brief "describe" gives. A report on a cast member, a place or a library
+        entry is stale too when its picture is another file by now."""
         L, base = self.load(name)
         if not isinstance(key, str) or not key or len(key) > MAX_KEY:
             raise bad("key must be an item key")
@@ -3742,19 +3744,25 @@ class App:
                 filed.setdefault(f["report"], []).append({k: f.get(k) for k in ("id", "item", "state", "text", "note", "kind",
                                                                                 "t", "t_end", "report")}
                                                       | ({"without": f["without"]} if f.get("without") else {}))
+        kind, _, ident = key.partition(":")
+        book, field = {"cast": ("cast", "sheet"), "location": ("locations", "plate")}.get(kind, (None, "path"))
+        entry = (((L.data.get("bible") or {}).get(book) or {}).get(ident) if book else
+                 next((x for x in fp.library_of(L.data) if x.get("id") == ident), None) if kind == "library" else None) or {}
         for r in L.data.get("reports") or []:
             if r.get("item") != key:
                 continue
             try:
                 of = fp.abs_path(L, r.get("of") or "")
-                stale = not r.get("of") or not (of.is_file() or of.is_dir()) or fp.facts(of)[0] != r.get("of_sha1")
+                stale = (kind in ("cast", "location", "library") and entry.get(field) != r.get("of")) or not r.get("of") or not (of.is_file() or of.is_dir()) or fp.facts(of)[0] != r.get("of_sha1")
             except (OSError, ValueError, fp.UserError):
                 stale = True
             text, _ = self.read_project_text(base, r.get("path"))
             m = re.search(r"^- read check: (.*)$", (text or "")[:8000], re.M)
             brief = re.search(r"^- brief: ([a-z]+)\s*$", (text or "")[:2000], re.M)
             by_itself = re.search(r"^- sent by: the review on arrival\b", (text or "")[:2000], re.M)
+            said = (text or "").replace("\r\n", "\n").partition("\n## Gemini's report\n")[2] if brief and brief.group(1) == "describe" else ""
             out.append({"id": r.get("id"), "by": r.get("by"), "model": r.get("model"), "date": r.get("date"),
+                        "words": fp.review_flags.words(said),
                         "path": r.get("path"), "stale": bool(stale),
                         "verified": bool(m and m.group(1).startswith("matches")), "brief": brief and brief.group(1), "arrival": bool(by_itself),
                         "answer": r.get("answer"), "left": r.get("left") or 0, "unread": r.get("unread") or [],

@@ -104,7 +104,7 @@ per scene `"film": "f01"` (a scene is in exactly one film; one with `film` null 
 no film"; one naming a film the world does not hold, or a film without a title or its `story` and `script` slots,
 makes the ledger corrupt, exit 2); per cast member, place and library entry the optional `state` (absent reads as `draft`) and
 `state_log: [{"state", "by": "claude|director", "date", "evidence", "note"}]`; a library entry may be `"wanted": true`
-with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
+with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; `sheet_sha1` and `plate_sha1` beside them are the contents when the picture was set, which a review on arrival holds the file to; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
 (`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means the format's. `finish` is the film's gate (`gates` keeps the
 world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `fp init` writes one
 film `f01` titled as the project, target null.

@@ -19,6 +19,7 @@ MAX_FLAGS, TEXT_MAX = 60, 600
 END_TOL_S = 0.5
 LINE = re.compile(r"^[\s>*•`|-]*(?:\d+[.)]\s*)?[*`]*FLAG[*`]*\s*[|:]\s*(.*)$", re.I)
 SHOT = re.compile(r"^[\s>*•`|-]*(?:\d+[.)]\s*)?[*`]*SHOT[*`]*\s*\|([^|]+)\|([^|]+)\|?\s*$", re.I)  # a whole cut's: when it is seen
+DESCRIBED = re.compile(r"^[\s>*•`|-]*[*`]*DESCRIPTION[*`]*\s*[|:][*`]*\s*(.*)$", re.I)
 TIME = r"(?:(\d{1,3}):([0-5]?\d(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*s)"
 SPAN = re.compile(TIME + r"(?:\s*(?:-|–|—|to)\s*" + TIME + ")?", re.I)
 # what is quoted (a sign, a line of speech) and a name of several capitalised words ("Best Western") hold no judgement
@@ -51,6 +52,27 @@ def request_times(shots: list[str]) -> list[str]:
             "screen from cut to cut as you see it in the file, not as the plan has it, exactly in this form:",
             "SHOT | <shot id> | <mm:ss.s-mm:ss.s>",
             f"The shots are: {', '.join(shots)}. For one you do not find, write: SHOT | <shot id> | not seen"]
+
+
+def request_words() -> list[str]:
+    """The lines of a brief that ask for a description to put on a card, as one line."""
+    return ["Right after the FILE CHECK lines, write the description as one line of at most 500 characters, exactly in this form:",
+            "DESCRIPTION | <the description>"]
+
+
+def words(answer: str) -> str:
+    """The description an answer gives, on one line ("" when it gives none)."""
+    out = None
+    for raw in "".join(" " if unicodedata.category(c) == "Cc" and c != "\n" else c for c in answer).split("\n"):
+        text = raw.strip()
+        if out is None:
+            m = DESCRIBED.match(text)
+            out = [m.group(1)] if m and "<the description>" not in text else None
+        elif not text or MARKED.match(text) or LINE.match(text):  # wrapped onto the next lines, it ends at a gap or at what comes next
+            break
+        else:
+            out.append(text)
+    return " ".join(" ".join(out or []).split()).strip("*`| ")
 
 
 def times(answer: str, shots: list[str], end: float | None, verified: bool) -> dict:

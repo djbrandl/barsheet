@@ -39,6 +39,8 @@ const KIND = {
   },
 };
 
+/** What the reviewer is asked for: facts, a clip read as a story, or a picture put into words. */
+const reads = (q) => ({ arc: "story read", describe: "description" })[q.brief_kind] || "review";
 const RUN_WORDS = { local: "local render", review: "review", voice: "voice run" };
 
 function refusal(host, e) {
@@ -135,7 +137,7 @@ function quoteView(kind, q) {
     const files = arr(q.files);
     return [
       facts([
-        ["What will run", q.cut ? "Gemini watches the whole cut with its sound" : `a Gemini ${q.brief_kind || q.brief || "review"} of ${q.key || ""}`],
+        ["What will run", q.cut ? "Gemini watches the whole cut with its sound" : `a Gemini ${reads(q)} of ${q.key || ""}`],
         ["On", q.cut ? "Gemini (Google): the cut is uploaded as one file" : files.length ? "Gemini (Google): the files below are uploaded" : "Gemini (Google)"],
         ["Cost", `no charge: it uses the plan's allowance. ${files.length ? `${String(q.total_size).replace(/^at/, "At")} uploaded to Google, ${q.cut || files.length === 1 ? "1 file" : `${files.length} files`}` : "Nothing is uploaded: this review sends no files"}`],
         timeRow(q.time),
@@ -303,7 +305,7 @@ export function runPanel(ctx, it) {
     if (it.kind !== "review" && S.typed.trim() !== want) return;
     if (it.kind === "review") {
       const files = arr(S.quote.files);
-      const yes = await confirmDialog({ title: "Start the review", text: S.quote.cut ? `Send the whole cut, ${S.quote.cut.length} long (${S.quote.total_size}), to Gemini? Time: ${S.quote.time}.` : `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a review of ${S.quote.key}${files.some((f) => f.shows) ? `, with ${files.filter((f) => f.shows).map((f) => f.shows).join(", ")}` : ""}? Time: ${S.quote.time}.`, confirmLabel: "Send for review" });
+      const yes = await confirmDialog({ title: "Start the review", text: S.quote.cut ? `Send the whole cut, ${S.quote.cut.length} long (${S.quote.total_size}), to Gemini? Time: ${S.quote.time}.` : `Send ${files.length} ${files.length === 1 ? "file" : "files"} (${S.quote.total_size}) to Gemini for a ${reads(S.quote)} of ${S.quote.key}${files.some((f) => f.shows) ? `, with ${files.filter((f) => f.shows).map((f) => f.shows).join(", ")}` : ""}? Time: ${S.quote.time}.`, confirmLabel: "Send for review" });
       if (yes !== true) return;
     }
     S.phase = "starting";

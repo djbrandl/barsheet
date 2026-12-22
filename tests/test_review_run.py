@@ -31,7 +31,9 @@ mode = os.environ.get("STUB_MODE", "ok")
 check = os.environ.get("STUB_CHECK") or "".join(
     f"FILE CHECK: {n}: " + ("duration 8.1 s, sound yes\n" if n.endswith((".mp4", ".mov")) else "1280x720 pixels\n")
     for n, _ in sorted(rec["files"], key=lambda f: not f[0].endswith(".mp4")))
-body = check + "REPORT BODY: at 00:01.0 a woman in a green coat walks in."
+asked = "DESCRIPTION | " in args[args.index("-p") + 1] if "-p" in args else False
+body = check + ("DESCRIPTION | A woman of about thirty, red hair to the shoulder, green wool coat, brown boots.\n\n" if asked else "") + (
+    "REPORT BODY: at 00:01.0 a woman in a green coat walks in.")
 if mode == "ok":
     print(json.dumps({"conversation_id": "c1", "status": "SUCCESS", "response": body, "error": None,
                       "duration_seconds": 3, "num_turns": 1, "usage": {}}))
@@ -694,6 +696,29 @@ def test_default_brief_is_review(env, capsys, monkeypatch):
     monkeypatch.setenv("STUB_CHECK", "FILE CHECK: clip.mp4: duration 8.0 s, sound yes\n")
     assert run(env, "library:r003", "--go", capsys=capsys)[0] == 0
     assert "- brief: review" in reports(env)[0].read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- --brief describe
+@pytest.mark.parametrize("key, own", [("cast:Ana", "Ana"), ("location:Hall", "tall windows"), ("library:r001", "red hair")])
+def test_a_picture_is_described_without_the_words_it_has_now(env, capsys, key, own):
+    code, out = run(env, key, "--brief", "describe", capsys=capsys)
+    assert code == 0 and "blocked" not in out, out
+    brief = out.split("brief (describe):")[1].split("would send:")[0]
+    assert "DESCRIPTION | <the description>" in brief and "FLAG |" not in brief and "--flags" not in out
+    assert own not in brief.replace("ana_sheet.png", "").replace("ana.png", "") and not QUALITY.search(brief)
+    assert "no name of a person" in brief and env.calls() == []
+
+
+def test_a_description_is_registered_as_one(env, capsys, monkeypatch):
+    assert run(env, "location:Hall", "--brief", "describe", "--go", capsys=capsys)[0] == 0
+    assert "- brief: describe" in reports(env)[0].read_text(encoding="utf-8").split("## Brief")[0]
+    assert env.fp_calls()[0][env.fp_calls()[0].index("--item") + 1] == "location:Hall" and len(env.calls()[0]["files"]) == 1
+
+
+@pytest.mark.parametrize("key", ["take:j_a/1", "library:r003", "rung:s01/blockout", "shot:s01_01"])
+def test_only_a_picture_of_the_cast_the_places_or_the_library_is_described(env, capsys, key):
+    code, out = run(env, key, "--brief", "describe", "--go", capsys=capsys)
+    assert code == 1 and "--brief describe reads one picture" in out and env.calls() == []
 
 
 # --------------------------------------------------------------------------- what an ended run left; a review nobody pressed

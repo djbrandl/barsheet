@@ -20,6 +20,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tests"))
 from test_film_desk import FAKE_CLAUDE, FAKE_RUNNER, Desk, server, touch  # noqa: E402
+from test_find import NODE, page_code  # noqa: E402
 from test_h3_run import Comfy  # noqa: E402
 
 health = server.tool_health
@@ -333,3 +334,40 @@ def test_the_health_read_refuses_another_site(make):
     d = make()
     assert d.get("/api/health/tools", headers={"Host": "evil.example"})[0] == 403
     assert d.get("/api/health/tools", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
+
+
+def test_the_plan_meter_names_the_last_refusal_and_what_went_through_since(tmp_path):
+    assert health.plan_meter(tmp_path) == {"refused": None, "since": 0}  # no world, no review yet
+    runs, item = tmp_path / "alpha/takes/runs", "item: take:j/3: take 3 of job j (scene s01)\n"
+    quota = item + "failed: the plan's quota is used up for now; try again later; log x.log\n"
+    touch(runs / "review_20261220T090000_aaaa.log", quota)
+    touch(tmp_path / "beta/takes/runs/review_20261221T090000_bbbb.log", quota.replace("j/3: take 3", "k/1: take 1"))
+    touch(runs / "review_20261221T100000_cccc.log", item + "report: reviews/a.md\nreport R001 registered on take:j/3\n")
+    touch(runs / "review_20261221T110000_dddd.log", item + "failed: the agy tool gave no report (exit 1)\n")
+    touch(runs / "review_20261221T120000_eeee.log", item + "handed to Gemini's tool: 1 file, 0.1 MB\n")  # one that goes
+    touch(runs / "review_notes.log", quota)
+    got = health.plan_meter(tmp_path)
+    assert got["since"] == 1 and got["refused"].pop("at").startswith("20")
+    assert got["refused"] == {"world": "beta", "item": "take 1 of job j (scene s01)"}
+
+
+def test_the_reviewers_row_says_when_paid_credits_hold_it(make, tmp_path, monkeypatch):
+    answers(monkeypatch)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    f = touch(tmp_path / "home/.gemini/config/config.json", '{"userSettings": {"useAiCredits": true}}')
+    stub = touch(tmp_path / "stub.py", "")
+    d = make(run_options={"reviewer_tool": str(stub)})
+    [why] = whys(table(d)["gemini"])["a review with Gemini"]
+    assert "config/config.json" in why and str(tmp_path) not in why
+    touch(f, '{"userSettings": {"useAiCredits": false}}')
+    assert whys(table(d)["gemini"]) == {} and table(d)["gemini"]["plan"] == {"refused": None, "since": 0}
+
+
+@NODE
+def test_the_page_says_the_plan_has_no_figure(tmp_path):
+    code = "const { planWords } = await import('./js/views/health.js'); out(DATA.map(planWords));"
+    none, one, no = page_code(tmp_path, code, [{"refused": None, "since": 2}, {
+        "refused": {"at": "2026-12-21T09:00:00Z", "world": "beta", "item": "take 1 of job k"}, "since": 1}, None])
+    assert "gives no figure" in none and "2 reviews went through" in none and no == ""
+    assert "used up on" in one and "at a review of take 1 of job k in beta; 1 review went through since." in one

@@ -6,6 +6,10 @@
 .fm + .fm, .fm-block { border-top: 1px solid var(--line-soft); padding-top: 12px; margin-top: 4px; }
 .fm-title { font-size: 15px; font-weight: 600; margin: 0; }
 /* fields on a two-column grid, labels above; one column in a narrow dialog */
+.ds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.ds-pic { max-width: 100%; max-height: 320px; border-radius: 6px; }
+.ds-now { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .ds { grid-template-columns: minmax(0, 1fr); } }
 .fm-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
 @media (max-width: 700px) { .fm-fields { grid-template-columns: minmax(0, 1fr); } }
 .fm-row { min-width: 0; }
@@ -101,7 +105,7 @@
 .hp tbody th { width: 34%; font-weight: 600; }
 .hp tbody th .small { font-weight: 400; }
 .hp .hp-no { font-weight: 600; }
-.hp .hp-blocked td { padding-top: 0; color: var(--muted); }
+.hp .hp-blocked td, .hp .hp-plan td { padding-top: 0; color: var(--muted); }
 .hp .hp-blocked b { color: var(--text); font-weight: 600; }
 @media (max-width: 700px) {
   .hp thead { display: none; }

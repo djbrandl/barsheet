@@ -175,3 +175,16 @@ out(DATA.map((x) => [(storyRead(x) || {}).id || null, readTrouble(x)]));"""
     assert got[0] == got[5] == [None, ""] and got[1] == ["R1", ""] and got[2][0] == "R1"
     assert got[3][0] is None and "does not show that it opened the clip" in got[3][1]
     assert got[4][0] is None and "The clip changed since" in got[4][1]
+
+
+@NODE
+def test_only_a_description_of_the_picture_as_it_is_now_is_offered(tmp_path):
+    ok = {"by": "gemini", "brief": "describe", "verified": True, "stale": False, "id": "R1", "words": "A stone hall."}
+    given = [None, [ok], [ok, {**ok, "id": "R2", "verified": False}], [{**ok, "stale": True}], [{**ok, "words": ""}], [{**ok, "brief": "review"}]]
+    code = """const { described, standing } = await import('./js/describe.js');
+out([...DATA.map((x) => { const d = described(x); return [d.read && d.read.id, d.why]; }), standing('Ana', { real: 'Doom' }), standing('Ana', {})]);"""
+    got = page_code(tmp_path, code, given)
+    assert got[0] == got[5] == [None, ""] and got[1] == ["R1", ""]
+    assert got[2][0] == "R1" and "does not show that it opened" in got[2][1]
+    assert got[3][0] is None and "changed since" in got[3][1] and got[4][0] is None and "without a description" in got[4][1]
+    assert "from Doom" in got[6] and got[7] == ""

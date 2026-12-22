@@ -591,7 +591,8 @@ def test_cast_and_location_add_run_fp_and_check_the_paths(desk):
                                                              "height": "3'4\"", "colour": "green"})
     assert status == 200 and body["line"].startswith("cast Norm")
     entry = desk.ledger()["bible"]["cast"]["Norm"]
-    assert entry == {"sheet": "refs/new one.png", "height": "3'4\"", "colour": "green"}   # put to use: out of the inbox
+    assert entry == {"sheet": "refs/new one.png", "sheet_sha1": fp.file_sha1(desk.alpha / "refs/new one.png"),
+                     "height": "3'4\"", "colour": "green"}   # put to use: out of the inbox
     assert (desk.alpha / "refs" / "new one.png").is_file() and not (desk.alpha / "refs" / "_inbox" / "new one.png").exists()
     assert desk.get("/api/projects/alpha/refs")[1]["inbox"] == []
     # an inbox file never replaces a reference of the same name, and stays in the inbox when it is refused
@@ -2929,6 +2930,31 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     assert ana["name"] == "Ana" and ana["colour"] == "red" and ana["sheet_file"]["url"] == "/media/beta/refs/plate.png"
 
 
+def test_a_description_comes_back_as_words_and_saves_through_the_ordinary_form(pdesk):
+    d, beta = pdesk, pdesk.projects / "beta"
+    url = "/api/projects/beta/reviews?key=cast:Ana"
+    touch(beta / "refs/plate.png", b"a sheet")
+    ok(d, {"op": "cast.set", "name": "Ana", "sheet": "refs/plate.png", "colour": "red", "about": "someone"})
+
+    def report(n, check, brief="describe", item="cast:Ana"):
+        text = (f"# Gemini review\n\n- brief: {brief}\n- read check: {check}\n\n## Brief\n\nDESCRIPTION | <the description>\n\n"
+                f"## Gemini's report\n\nFILE CHECK: plate.png: 8x8\nDESCRIPTION | A woman in a red coat, {n}.\n")
+        touch(beta / f"reviews/d{n}.md", text.replace("\n", "\r\n").encode())
+        assert fp.main(["report", str(beta), "add", "--item", item, "--by", "gemini", "--file", f"reviews/d{n}.md",
+                        "--of", "refs/plate.png"]) == 0
+    report(1, "matches ffprobe for every file")
+    report(2, "matches ffprobe for every file", "review")  # a review gives no words, whatever its text holds
+    was = d.get("/api/projects/beta/model")[1]["cast"][0]
+    reps = d.get(url)[1]["reports"]
+    assert [(r["brief"], r["words"], r["stale"]) for r in reps] == [("describe", "A woman in a red coat, 1.", False), ("review", "", False)]
+    ok(d, {"op": "cast.set", "name": "Ana", "about": reps[0]["words"]})
+    now = d.get("/api/projects/beta/model")[1]["cast"][0]
+    assert now["about"] == "A woman in a red coat, 1." and {k: v for k, v in now.items() if k != "about"} == {k: v for k, v in was.items() if k != "about"}
+    touch(beta / "refs/other.png", (beta / "refs/plate.png").read_bytes() + b"x")
+    ok(d, {"op": "cast.set", "name": "Ana", "sheet": "refs/other.png"})  # the old sheet is still on disk, unchanged
+    assert [r["stale"] for r in d.get(url)[1]["reports"]] == [True, True]
+
+
 def test_affected_flags_counts_and_the_jobs_problems(pdesk):
     d = pdesk
     ok(d, {"op": "job.add", "scene": "s01", "id": "j_new", "duration": 9, "shots": ["s01_sh010"], "target": "h3"})
@@ -2983,7 +3009,10 @@ def test_a_reviews_facts_are_on_the_report_and_on_the_shot(pdesk):
     assert of_take["flags"] == []
     assert d.get("/api/projects/beta/reviews?key=" + quote("shot:s01_sh010", safe=""))[1] == {
         "reports": [], "flags": [{**fact, "of": "take:j_b/2"}]}
-    assert d.get("/api/projects/beta/affected")[1]["by_item"]["shot:s01_sh010"]["flags"] == 1
+    count = lambda: d.get("/api/projects/beta/affected")[1]["by_item"].get("shot:s01_sh010", {"flags": 0})["flags"]  # noqa: E731
+    assert count() == 0
+    ok(d, {"op": "flag.set", "id": "F001", "state": "task"})
+    assert count() == 1
     flag = {"item": "shot:x", "state": "open"}
     assert server.App.by_item([], [flag, {**flag, "report": "R001"}, {**flag, "report": "R001", "state": "task"}]) == {
         "shot:x": {"affected": 0, "flags": 2}}  # what a review lists waits on nobody until it is made a task

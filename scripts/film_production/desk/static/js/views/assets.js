@@ -11,6 +11,7 @@ import { runOp } from "../form.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
 import { clipButton } from "../clipidea.js";
+import { describeButton } from "../describe.js";
 import { routineButton, draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 import { sourceLine } from "../sources.js";
@@ -410,7 +411,7 @@ function castCard(c, sheets) {
     stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name }),
     facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
     sourceLine(c, L.data.assets.library, L.project),
-    sheet && sheet.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`)) : null);
+    sheet && sheet.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`), sheet.kind === "image" ? describeButton(L.ctx, "cast", c.name) : null) : null);
 }
 
 function placeCard(l, plates) {
@@ -427,7 +428,7 @@ function placeCard(l, plates) {
     stateControl({ op: "location.state", fixed: { name: l.name }, state: l.state, log: l.state_log, label: l.name }),
     facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
     sourceLine(l, L.data.assets.library, L.project),
-    plate && plate.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `location:${l.name}`, `${l.name}'s plate`)) : null);
+    plate && plate.exists ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `location:${l.name}`, `${l.name}'s plate`), plate.kind === "image" ? describeButton(L.ctx, "location", l.name) : null) : null);
 }
 
 function sectionHead(title, count, actions) {
@@ -780,7 +781,7 @@ function libraryRow(e) {
         ["generations", e.uses === null || e.uses === undefined ? "" : String(e.uses)]]),
       sourceLine(e, L.data.assets.library, L.project),
       stateControl({ op: "ref.state", fixed: { id: e.id }, state: e.state, log: e.state_log, label: e.id }),
-      file.url && (e.kind === "image" || e.kind === "video") ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `library:${e.id}`, `Library ${e.id}`), e.kind === "video" && L.film ? clipButton(L.ctx, "Start an idea from this clip", e.id) : null) : null,
+      file.url && (e.kind === "image" || e.kind === "video") ? h("div", { class: "row wrap" }, reviewButton(L.ctx, `library:${e.id}`, `Library ${e.id}`), e.kind === "image" ? describeButton(L.ctx, "library", e.id) : null, e.kind === "video" && L.film ? clipButton(L.ctx, "Start an idea from this clip", e.id) : null) : null,
       reports.el));
 }
 

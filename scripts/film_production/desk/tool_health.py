@@ -4,7 +4,7 @@ there, and what cannot run now.
 Nothing here starts a tool, opens a key file or sends a request that could cost anything. A key is
 looked for by name only. A service on the internet gets one bare connection, opened and closed: no key, no request. ComfyUI is asked for
 its queue (GET /queue, h3_run's own read). Claude Code, the Gemini reviewer, ffmpeg and Blender are looked for on this PC
-and never run, so a sign-in is not something this can tell. What each tool is wired to is RunManager's own answer, the
+and never run, so a sign-in is not something this can tell. What is known of Gemini's quota is read off past runs' logs. What each tool is wired to is RunManager's own answer, the
 one the top bar shows.
 """
 from __future__ import annotations
@@ -13,6 +13,7 @@ import importlib
 import importlib.util
 import logging
 import os
+import re
 import shutil
 import socket
 import sys
@@ -22,12 +23,14 @@ import urllib.parse
 from pathlib import Path
 
 import comfy_canvas
+import runs
 
 HERE = Path(__file__).resolve().parent
 FP_DIR = HERE.parent
 ROOT = FP_DIR.parents[1]
 if str(FP_DIR) not in sys.path:
     sys.path.insert(0, str(FP_DIR))
+import gemini_tool  # noqa: E402
 
 log = logging.getLogger("film-desk.health")
 
@@ -192,14 +195,38 @@ def comfyui(app) -> dict:
                answer(ok, f"{url}, {st['running']} running, {st['pending']} waiting" if ok else url), blocked=blocked)
 
 
+REVIEW_LOG = re.compile(r"review_(\d{8}T\d{6})_\w+\.log")
+
+
+def plan_meter(root: Path) -> dict:
+    """What the desk can say of the plan's quota. Gemini's tool reports no figure of what is left, so: the last review that
+    met a used-up quota, {at, world, item}, or None, and how many gave their report since. Read off the desk's own run logs."""
+    logs = sorted(((m[1], f) for f in Path(root).glob("*/takes/runs/review_*.log") if (m := REVIEW_LOG.fullmatch(f.name))),
+                  key=lambda x: x[0], reverse=True)
+    since = 0
+    for _, f in logs:
+        try:
+            lines = [x.strip() for x in f.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
+            at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(f.stat().st_mtime))
+        except OSError:
+            continue
+        end = runs.tool_end_review(lines)[0]
+        if end == "quota":
+            item = next((x.partition(": ")[2].partition(": ")[2] for x in lines if x.startswith("item: ")), "")
+            return {"refused": {"at": at, "world": f.parents[2].name, "item": item}, "since": since}
+        since += end in ("done", "unregistered")
+    return {"refused": None, "since": since}
+
+
 def gemini(app) -> dict:
     wired = app.paid.reviewer_kind()
     ok = wired != "none"
-    return row("gemini", "Gemini reviewer", "Reviews of pictures and video", wired,
+    paid = gemini_tool.credits_refusal()
+    return {"plan": plan_meter(app.root)} | row("gemini", "Gemini reviewer", "Reviews of pictures and video", wired,
                here(ok, "Google is not asked; whether it is signed in shows only when a review runs"
                     if wired == "live" else ""),
                said("none", "none needed", "it uses the plan's login"),
-               stops("a review with Gemini", None if ok else "The agy program was not found on this PC."))
+               stops("a review with Gemini", None if ok else "The agy program was not found on this PC.", paid and f"{paid}."))
 
 
 def elevenlabs(app) -> dict:
