@@ -11,7 +11,7 @@ line are the author's. Read it next to `framework.md`; every rule there is a pat
 
 - **Length:** 4,198 words, 28,631 characters, 446 lines. Printed for the record only, there is no cap.
 - **Job:** 21 s, 720p, 16:9, `generate_audio` true, task `reference`, 4 images + 1 video, no audio reference.
-- **Lint:** `python scripts/film_production/prompt_lint.py <this prompt> --images 4 --videos 1 --audios 0 --duration 21` passes.
+- **Lint:** `python scripts/film_production/prompt_lint.py <this prompt> --images 4 --videos 1 --audios 0 --duration 21` does not pass: its Action section lacks the sentence that limits Action to visual content, identity, audio and performance, and none of its phase headings opens with a timestamp. Every other gate check passes.
 - **Sections:** Subject 481 words, Action 1,680, Camera 439, Style 328, Constraints 1,270.
 
 | Label | Role | May define | Must not define |
