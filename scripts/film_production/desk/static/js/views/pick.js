@@ -1,4 +1,4 @@
-// barsheet desk: Pick (#/p/<world>/f/<film>/pick[/<job>[/<take n>]]). The takes of the film's jobs: watch the take beside
+// barsheet desk: Pick (#/p/<world>/f/<film>/pick[/<job>[/<take n>]], or /pick/compare:<job>: compare.js). The takes of the film's jobs: watch the take beside
 // its guide, the Gemini review, the director's call (WIN, FAIL, notes) and the verdict. A rejection names its symptoms
 // and then shows where each one sends the work, with a link to that place. The director's call is written only from a
 // button. update() patches the lists around the player and never rebuilds the two <video> elements while the take is
@@ -12,6 +12,7 @@ import { reviewButton } from "../runs.js";
 import { stepHref } from "../nav.js";
 import { approveTake, rejectTake, verdictNotices, routeView } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
+import { compareView, compareHref, takesOfShots } from "./compare.js";
 import { verdictClass, verdictWords, patch, parseItem, jobHref, jobsList, listedJobs, noticesView, countLine } from "./shots.js";
 
 const SPEEDS = [0.25, 0.5, 1];
@@ -63,6 +64,8 @@ export default {
       openHist: new Set(),
       jobKey: null,
       pane: null,
+      compare: null, // {key, view}: the takes side by side, while they are what is shown
+      compared: new Map(), // job id -> the takes last chosen there
       reviewKey: null,
       rev: null,
       player: null,
@@ -109,12 +112,13 @@ export default {
     if (!S.data) return;
     if (moved) render(); // from what is held; the refetch brings it up to date
     await refetch();
-    if (S && S.rev) S.rev.reports.reload(); // a review that came in
+    if (S && S.rev) S.rev.reports.reload(); // a review that came in; the comparison reads its own
   },
 
   /** The next or previous take, in the order of the list, on into the next job. */
   step(dir) {
     if (!S || !S.data) return null;
+    if (S.compare) return S.compare.view.step(dir);
     const takes = listedJobs(S.data.jobs, S.openHist).flatMap((job) => job.takes.map((t) => ({ job, n: t.n })));
     if (!takes.length) return "No takes in this film yet.";
     const sel = resolveSelection();
@@ -172,7 +176,9 @@ function resolveSelection() {
     const log = tests.find((t) => t.job === name && (n === undefined || Number(t.take) === Number(n)));
     if (log) return { kind: "test", log };
   }
-  const want = parseItem(S.ctx);
+  const compare = raw.startsWith("compare:") ? jobs.find((j) => j.id === raw.slice(8)) : null;
+  if (compare && takesOfShots(jobs, compare).length > 1) return { kind: "compare", job: compare };
+  const want = compare ? { job: compare.id } : parseItem(S.ctx); // fewer than two takes with a video: the job itself
   const withTakes = jobs.filter((j) => j.takes.length);
   let job = want.job ? jobs.find((j) => j.id === want.job) : null;
   if (!job) job = withTakes.find((j) => j.on_ladder) || withTakes[0] || null;
@@ -194,6 +200,8 @@ function announceFocus() {
     focus = sel.take
       ? { view: "pick", job: sel.job.id, take: sel.take.n, label: `take ${sel.take.n} of ${sel.job.id}` }
       : { view: "pick", job: sel.job.id, label: `${sel.job.id}, no takes yet` };
+  } else if (sel.kind === "compare") {
+    focus = { view: "pick", job: sel.job.id, label: `the takes of ${sel.job.id}, side by side` };
   } else if (sel.kind === "test") {
     focus = { view: "pick", job: sel.log.job, take: sel.log.take, label: `test take ${sel.log.take} of ${sel.log.job}` };
   }
@@ -214,7 +222,7 @@ function render() {
 function renderList() {
   const { jobs, tests } = S.data;
   const sel = S.sel;
-  const selKey = sel.kind === "job" ? `job:${sel.job.id}` : sel.kind === "test" ? `test:${sel.log.job}:${sel.log.take}` : "";
+  const selKey = sel.job ? `job:${sel.job.id}` : sel.kind === "test" ? `test:${sel.log.job}:${sel.log.take}` : "";
   if (sel.kind === "job" && !sel.job.on_ladder && sel.job.grade !== "draft") S.openHist.add(sel.job.scene);
   const withTakes = jobs.filter((j) => j.takes.length || (sel.kind === "job" && sel.job.id === j.id));
   const sig = JSON.stringify([selKey, withTakes.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.history, j.spend && j.spend.usd, j.same_failure, j.takes.map((t) => [t.n, t.verdict])]), tests.map((t) => [t.job, t.take, t.passed])]);
@@ -277,18 +285,37 @@ function renderDetail() {
     patch(S.detail, `test:${JSON.stringify(sel.log)}`, () => testView(sel.log));
     return;
   }
+  if (sel.kind === "compare") return renderCompare(sel.job);
   const { job, take } = sel;
   if (S.jobKey !== job.id) buildJobPane(job);
   const P = S.pane;
   patch(P.head, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.grade, job.prompt && [job.prompt.v, job.prompt.verdict]]), () => jobHeadView(job));
   patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices]), () => noticesView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countLine(job, S.data.caps));
-  patch(P.strip, JSON.stringify([job.takes.map((t) => [t.n, t.verdict]), take && take.n]), () => stripView(job, take));
+  const several = takesOfShots(S.data.jobs, job).length > 1;
+  patch(P.strip, JSON.stringify([job.takes.map((t) => [t.n, t.verdict]), take && take.n, several]), () => stripView(job, take, several));
   renderReview(job, take);
+}
+
+function renderCompare(job) {
+  if (S.compare && S.compare.key === job.id) return S.compare.view.update(S.data.jobs, job);
+  resetPane();
+  delete S.detail.dataset.sig;
+  const said = h("div", { attrs: { role: "status" } });
+  const view = compareView({
+    ctx: S.ctx, jobs: S.data.jobs, job, fps: S.fps,
+    chosen: S.compared.get(job.id),
+    onChoose: (ids) => S.compared.set(job.id, ids),
+    rule: (verdict, j, take) => (verdict === "approve" ? approve : reject)(j, take),
+  });
+  S.compare = { key: job.id, view, said };
+  S.player = view.player;
+  return add(clear(S.detail), said, view.el);
 }
 
 function resetPane() {
   destroyPlayer();
+  S.compare = null;
   S.jobKey = null;
   S.pane = null;
   S.reviewKey = null;
@@ -332,7 +359,7 @@ function testView(log) {
       section("Recorded call", {}, recordedView(log))));
 }
 
-function stripView(job, take) {
+function stripView(job, take, several) {
   if (!job.takes.length) return emptyState("No takes on this job yet.");
   return h("div", { class: "rev-strip" }, job.takes.map((t) => {
     const active = take && t.n === take.n;
@@ -343,7 +370,7 @@ function stripView(job, take) {
       attrs: { "aria-pressed": active ? "true" : "false" },
       on: { click: () => S.ctx.navigate(takeHash(job, t.n)) },
     }, h("span", { class: `dot ${verdictClass(t.verdict)}` }), `take ${t.n}`);
-  }));
+  }), several ? h("a", { class: "btn small rev-compare", href: compareHref(S.ctx, job) }, "Compare takes") : null);
 }
 
 // ----------------------------------------------------------------------------- the review
@@ -563,8 +590,9 @@ async function addNote(job, take) {
 
 /** The verdict's answer, kept above the review until the take changes: its own line, then each notice fp printed. */
 function showVerdict(res) {
-  if (!S || !S.rev || !res) return;
-  add(clear(S.rev.said), res.line ? h("div", { class: "rev-line" }, res.line) : null, verdictNotices(res));
+  const said = S && (S.compare || S.rev || {}).said;
+  if (!said || !res) return;
+  add(clear(said), res.line ? h("div", { class: "rev-line" }, res.line) : null, verdictNotices(res));
 }
 
 async function decide(ask) {

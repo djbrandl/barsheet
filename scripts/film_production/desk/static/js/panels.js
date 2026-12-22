@@ -96,9 +96,9 @@ export function packagePanel(ctx, jid) {
 /**
  * The reports registered on an item: by, model, date, file changed since, not verified; the text read as text. The newest
  * one that lists facts shows them (seek: their times go to that place in the player), then the open ones that reviews of
- * other items filed here (a shot's, from its takes).
+ * other items filed here (a shot's, from its takes). none: what is said when there is no report.
  */
-export function reportsBlock(ctx, key, { title = "Reports", seek = null } = {}) {
+export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = "" } = {}) {
   const host = h("div", { class: "pk-reports" });
   let seq = 0;
   let lastSig = "";
@@ -127,7 +127,10 @@ export function reportsBlock(ctx, key, { title = "Reports", seek = null } = {}) 
           return m ? h("a", { class: "small", href: `${stepHref(ctx.project, ctx.film, "pick", m[1])}/${m[2]}` }, `take ${m[2]} of ${m[1]}`) : h("span", { class: "small muted" }, String(f.of || "").replace(/^rung:/, ""));
         } }));
     }
-    if (!reports.length) return;
+    if (!reports.length) {
+      if (none) add(host, h("p", { class: "small muted" }, none));
+      return;
+    }
     add(host,
       h("div", { class: "fm-sub" }, `${title} (${reports.length})`),
       h("ul", { class: "pk-replist" }, reports.map((r) =>

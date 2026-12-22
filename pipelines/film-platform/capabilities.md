@@ -40,6 +40,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | The desk's Review with Gemini (brief compiled from the plan, report kept on the item) | built, unproven | The command line it uses matched the real tool once, by hand. |
 | A take's review against its references: the sheets, the plates and the shot list go with it, listed before the press | built, unproven | 2026-12-22. On the stand-in only; the real tool has not yet been given pictures beside a video. |
 | A review's facts as flags on the shots, each with its time, its kind and what was seen; what does not fit stays text | built, unproven | 2026-12-22. On the stand-in only: how often the real tool keeps to the form is not known. |
+| Takes of a shot side by side on one clock, Gemini's facts and the director's verdict under each | built, unproven | 2026-12-22. Tried on test patterns in the browser, not on real takes. |
 | A reference clip's arc as the start of a story | built, unproven | |
 | Claude reviewing pictures or video itself | not offered | The director's ruling: Gemini reviews pictures and video. |
 

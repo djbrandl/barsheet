@@ -76,6 +76,14 @@
 .rev-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); cursor: pointer; }
 .rev-chip:hover { background: var(--hover); border-color: var(--grey); }
 .rev-chip.active { border-color: var(--text); background: var(--hover); }
+.rev-chip[aria-disabled="true"] { cursor: default; }
+.rev-compare { align-self: center; }
+
+/* ---------------------------------------------------------------- takes side by side */
+.cmp-grid { display: grid; gap: 20px 16px; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); align-items: start; margin-top: 16px; }
+/* a take's four parts share the row's lines, so a name on two lines moves every picture down alike */
+.cmp-col { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; grid-row: span 4; row-gap: 10px; border-radius: var(--radius-s); }
+.cmp-head { gap: 8px; }
 
 /* ---------------------------------------------------------------- takes: review */
 .rev-takehead { margin-bottom: 12px; }
@@ -111,6 +119,7 @@
   .rev-layout { grid-template-columns: minmax(0, 1fr); }
   .rev-list { position: static; max-height: none; }
   .rev-videos.two { grid-template-columns: minmax(0, 1fr); }
+  .cmp-grid { grid-template-columns: repeat(min(var(--cols, 2), 2), minmax(0, 1fr)); }
 }
 
 /* ---------------------------------------------------------------- claude panel */

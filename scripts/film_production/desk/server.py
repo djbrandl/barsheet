@@ -2532,6 +2532,8 @@ class App:
                 jobs.append({
                     **self.job_brief(sc, jb, jb["id"] in ladder_ids), "scene": sc["id"], "scene_name": sc.get("name"),
                     "film": sc.get("film"), "grade": fp.job_grade(jb),
+                    "shot_at": {sh["id"]: sh["range_s"][0] for sh in sc["shots"]
+                                if sh["id"] in (jb.get("shots") or []) and sh.get("range_s")},
                     "price_route": price_route(jb.get("route")), "target": jb.get("target"),
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
