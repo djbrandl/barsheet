@@ -105,6 +105,7 @@ def test_the_paid_routes_are_the_runners_own():
     for r in health.PAID:
         route = http.ROUTES[r["route"]]
         assert (r["env"], r["key"]) == (route.key_env, route.key_file)
+        assert r["key"].parent == server.LIVE_RUNNER.parent and r["key"].match("*token*.txt")  # git ignores it there
         assert hosts[r["id"]].split("/")[2] == r["host"]
 
 

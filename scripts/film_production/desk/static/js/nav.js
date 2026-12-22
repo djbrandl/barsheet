@@ -31,6 +31,8 @@ export function runningHref(world, film, films, still) {
   return still ? stepHref(world, at, "assets", "pictures") : stepHref(world, at, "shots");
 }
 
+export const QUEUE_HREF = "#/runs";
+
 export function filmQuery(film) {
   return film ? `?film=${encodeURIComponent(film)}` : "";
 }

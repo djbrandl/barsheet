@@ -1028,7 +1028,11 @@ def test_the_quote_ends_with_a_ledger_or_package_change_or_after_ten_minutes(lw,
 def test_each_end_of_a_local_render_is_one_sentence(lw, monkeypatch):
     lw.comfy.pending = [["y"]]
     q = lw.mgr.local_prepare("alpha", "j1")  # the dry run reports the queue; the go refuses on it
-    lw.mgr.local_start("alpha", q["quote"], "j1")
+    refused(409, lw.mgr.local_start, "alpha", q["quote"], "j1")  # and the desk before it
+    q = lw.mgr.local_prepare("alpha", "j1")
+    with monkeypatch.context() as m:  # the job came between the desk's look and the runner's own
+        m.setattr(runs.comfy_canvas, "read", lambda url: {"running": 0, "pending": 0, "holds": False, "id": None, "lines": []})
+        lw.mgr.local_start("alpha", q["quote"], "j1")
     run = tool_done(lw.mgr, "alpha", "local")
     assert (run["state"], run["exit"], run["outcome"]) == ("refused", 3, runs.LOCAL_END["refused"])
     assert run["said"].startswith("refused: ComfyUI's queue is not empty")
