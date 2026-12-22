@@ -3,8 +3,9 @@
 // and the route holds that shot.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, mediaThumb, openFile, spinner, discussButton } from "../ui.js";
+import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, moreMenu, mediaThumb, openFile, spinner, discussButton } from "../ui.js";
 import { activityButton } from "../activity.js";
+import { compareItem } from "../compare.js";
 import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey, ruleThere, pageDialog } from "../keys.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, openFlagAdd } from "../forms.js";
@@ -293,6 +294,9 @@ function rungTile(L, scene, key, label) {
       write,
       activity,
       discuss,
+      writable ? moreMenu(`the ${label.toLowerCase()} of ${scene.id}`, [
+        compareItem(L.ctx, { scope: scene.id, kind: key, what: `the ${label.toLowerCase()} of ${scene.id}`, count: v.count }),
+      ]) : null,
       file && file.exists && ["stills", "previs", "blockout"].includes(key)
         ? reviewButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`).map((b) => keyed(b, `review:rung:${key}`))
         : null));

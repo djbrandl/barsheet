@@ -54,6 +54,7 @@
 .st-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .st-head { gap: 8px; align-items: center; }
 .st-title { font-size: 16px; margin: 0; }
+.st-acts { margin-left: auto; gap: 8px; }
 .st-meta { gap: 8px; align-items: center; }
 .st-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; background: var(--panel);
   border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 14px 16px; }

@@ -3,8 +3,9 @@
 // starting a run. The takes are watched and judged on Pick.
 
 import { api, ApiError } from "../api.js";
-import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, confirmDialog, promptDialog, errorText, refusalWords, openFile, discussButton } from "../ui.js";
+import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, confirmDialog, promptDialog, errorText, refusalWords, openFile, moreMenu, discussButton } from "../ui.js";
 import { activityButton } from "../activity.js";
+import { compareItem } from "../compare.js";
 import { openJobForm, openJobAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { packagePanel } from "../panels.js";
 import { opAction, runOp } from "../form.js";
@@ -515,7 +516,10 @@ function factsView(job) {
               verdictClass(prompt.verdict) === "pending"
                 ? ruleItem(h("span", { class: "row wrap" }, promptButton(job, prompt.v, "approve"), promptButton(job, prompt.v, "reject")), `${job.id}:${prompt.v}`, `Prompt ${prompt.v} of ${job.id}`)
                 : null,
-              newPromptButton(job, "Write a new version"))
+              newPromptButton(job, "Write a new version"),
+              moreMenu(`the prompt of ${job.id}`, [
+                compareItem(S.ctx, { scope: job.id, kind: "prompt", what: `the prompt of ${job.id}`, count: prompt.count }),
+              ]))
           : h("span", { class: "row wrap" }, "none yet", newPromptButton(job, "Write the prompt"))),
       h("dt", {}, "Guide"),
       h("dd", {}, job.guide

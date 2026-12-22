@@ -6,6 +6,7 @@
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, moreMenu, spinner, discussButton, versionSelect } from "../ui.js";
 import { activityButton } from "../activity.js";
+import { compareItem } from "../compare.js";
 import { ruleVersion } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
 import { ramifyToggle, runOp } from "../form.js";
@@ -117,16 +118,17 @@ function paintColumn(L, kind) {
       versions.length
         ? versionSelect([...versions].reverse(), v, block.current, `${label} versions`, (picked) => { L.chosen[kind] = picked; paintColumn(L, kind); })
         : null,
-      h("span", { class: "spacer" }),
-      button(versions.length ? "Edit" : "Write the first version", { small: true, onClick: () => edit(L, kind, version) }),
-      activityButton(L.ctx, threadOf(L, kind), words),
-      discussButton(L.ctx, threadOf(L, kind), words),
-      moreMenu(words, version ? [
-        version.v !== block.current
-          ? ["Remove this version", () => removeVersions(L, kind, version.v, [version.v])]
-          : olderOf(block).length ? [`Remove older versions (${olderOf(block).length})`, () => removeVersions(L, kind, "older", olderOf(block).map((x) => x.v))] : null,
-        version.v === block.current ? [`Wipe ${words}`, () => wipe(L, kind, versions.map((x) => x.v))] : null,
-      ] : [])),
+      h("span", { class: "row st-acts" },
+        button(versions.length ? "Edit" : "Write the first version", { small: true, onClick: () => edit(L, kind, version) }),
+        activityButton(L.ctx, threadOf(L, kind), words),
+        discussButton(L.ctx, threadOf(L, kind), words),
+        moreMenu(words, version ? [
+          compareItem(L.ctx, { scope: scopeOf(L, kind), kind, what: words, count: versions.length, v }),
+          version.v !== block.current
+            ? ["Remove this version", () => removeVersions(L, kind, version.v, [version.v])]
+            : olderOf(block).length ? [`Remove older versions (${olderOf(block).length})`, () => removeVersions(L, kind, "older", olderOf(block).map((x) => x.v))] : null,
+          version.v === block.current ? [`Wipe ${words}`, () => wipe(L, kind, versions.map((x) => x.v))] : null,
+        ] : []))),
     kind === "song"
       ? h("div", { class: "row wrap" },
           h("span", { class: "small faint" }, "The world's brief for the music you make by hand: style, lyrics or instrumental, length, where the hits fall. Every film of the world shares it."),

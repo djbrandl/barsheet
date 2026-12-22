@@ -150,6 +150,8 @@ export const api = {
   symptoms: () => request("GET", "/api/symptoms"),
   /** {film, scope, story: {versions, current, text}, script: {...}, song: {...}} */
   story: (p, film) => request("GET", pUrl(p, "/story" + filmQuery(film))),
+  /** Two versions of a text side by side: {versions, current, a, b, rows}. */
+  compare: (p, { scope, kind, a, b }) => request("GET", pUrl(p, "/compare?" + query({ scope, kind, a, b }))),
   /** One job: {job, scene, package, problems, package_error, written, prompt, refs, takes}. */
   job: (p, id) => request("GET", pUrl(p, "/job?" + query({ id }))),
   /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */

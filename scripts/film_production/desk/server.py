@@ -95,6 +95,9 @@ POST /api/projects/<p>/set         {op, ...args, ramify?} -> {ok, lines, rev, ch
                                     its answer holds kept: [{v, path, reason}] when a file was not deleted
 GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations, library, learnings, flags, reports, vocab
 GET  /api/projects/<p>/story        {story: {versions, current, text}, script: {...}}
+GET  /api/projects/<p>/compare?scope=&kind=&a=&b=  two versions of an idea, script, song brief, beats list, plan or
+                                    prompt: {scope, kind, current, versions, a, b: {v, error}, rows (desk/compare.py)};
+                                    with no b the current one, with no a the one before it
 GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_error, written: {exists, stale}, prompt,
                                     refs, takes, sends (fp.send_facts: what a start would send; null when unreadable)}
 GET  /api/projects/<p>/affected     {film, affected (fp affected [--film]), flags (the world's), by_item: {key: {affected, flags}}}
@@ -198,6 +201,7 @@ if str(HERE) not in sys.path:
 import runs as film_runs  # noqa: E402  (the only code that may start a paid run)
 import tool_health  # noqa: E402  (looks only: starts nothing, opens no key)
 import edit_list  # noqa: E402  (pure)
+import compare  # noqa: E402  (pure)
 import finder  # noqa: E402  (reads a loaded ledger)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
 
@@ -2348,7 +2352,8 @@ class App:
 
         def ver(kind):
             cur = fp.current(fp.slot("scene", sc, kind))
-            return {**self.version_view(name, base, cur), "pending": cur.get("verdict") == "pending"} if cur else None
+            return {**self.version_view(name, base, cur), "pending": cur.get("verdict") == "pending",
+                    "count": len(fp.slot("scene", sc, kind)["versions"])} if cur else None
 
         stills_dir = self.version_folder(base, fp.current(fp.slot("scene", sc, "stills")))
         previs_dir = self.version_folder(base, fp.current(fp.slot("scene", sc, "previs")))
@@ -2591,6 +2596,7 @@ class App:
                     "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
                     "guide": self.file_obj(name, base, clip),
                     "prompt": ({"v": cur["v"], "verdict": cur.get("verdict"), "seen": fp.words_mark(base, cur),
+                                "count": len(fp.slot("job", jb, "prompt")["versions"]),
                                 "file": self.file_obj(name, base, cur.get("path"))} if cur else None),
                     "cap": {"usd": float(cap["usd"]), "date": cap.get("date")} if cap else None,
                     "spend": {"usd": round(usd, 2), "unpriced": sum(1 for t in jb["takes"] if t.get("usd") is None)},
@@ -3544,6 +3550,31 @@ class App:
             if sl.get("removed_max"):  # removed numbers are not given again: the next one is not the highest + 1
                 out[kind]["next"] = fp.next_vnum(sl)
         return out
+
+    def compare_view(self, name: str, scope, kind, a, b) -> dict:
+        """Two versions of a text side by side. Read only."""
+        L, base = self.load(name)
+        if kind not in TEXT_KINDS or not isinstance(scope, str) or len(scope) > 200:
+            raise bad(f"kind must be one of {', '.join(TEXT_KINDS)}, with its scope")
+        _, _, sl = self.text_slot(name, L, kind, scope)
+        vs = sorted(sl["versions"], key=lambda x: fp.vnum(x.get("v", "")))
+        if len(vs) < 2:
+            raise HttpError(409, "There is only one version, so there is nothing to compare it with." if vs else
+                            "There is no version yet.")
+        names = [x["v"] for x in vs]
+        b = b or sl.get("current") or names[-1]
+        for v in filter(None, (a, b)):
+            if v not in names:
+                raise HttpError(404, "One of these versions is not there any more.")
+        if not a or a == b:
+            i = names.index(b)
+            a = names[i - 1] if i else names[1]
+        sides = {v: self.read_project_text(base, next(x for x in vs if x["v"] == v).get("path")) for v in (a, b)}
+        found = [text for text, _ in sides.values()]
+        return {"scope": scope, "kind": kind, "current": sl.get("current"),
+                "versions": [{k: x.get(k) for k in ("v", "verdict", "date", "note", "edited")} for x in vs],
+                **{side: {"v": v, "error": sides[v][1]} for side, v in (("a", a), ("b", b))},
+                "rows": compare.rows(*found) if None not in found else []}
 
     def job_view(self, name: str, jid) -> dict:
         L, base = self.load(name)
@@ -5340,6 +5371,8 @@ def make_handler(app: App):
                     raise HttpError(404, "no such endpoint")
                 app.proj_dir(name)
                 return self._json(200, app.paid.status(name))
+            if sub == "compare":
+                return self._json(200, app.compare_view(name, *((q.get(k) or [None])[0] for k in ("scope", "kind", "a", "b"))))
             if sub == "text":
                 return self._json(200, app.text(name, (q.get("path") or [""])[0]))
             if sub == "files":
