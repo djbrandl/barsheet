@@ -7544,7 +7544,7 @@ def build_parser() -> Parser:
     s = sub("picture", lambda a: pictures.command(sys.modules[__name__], a))
     s.add_argument("op", choices=pictures.OPS)
     s.add_argument("target", help="want: cast:NAME | location:NAME; make: the wanted entry rNNN; new: cast:NAME | library:rNNN; "
-                                  "keep, reject, restore: the library entry rNNN")
+                                  "keep, remove, restore: the library entry rNNN")
     s.add_argument("value", nargs="?", help="keep, remove, restore: the picture made to choose from, cNN")
     s.add_argument("--change", help="new: what is different in the new picture")
     s.add_argument("--seen", help="new: the picture it starts from, as it was shown; refused when it is another one now")
