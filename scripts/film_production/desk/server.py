@@ -973,11 +973,13 @@ def parse_next(raw: str, data: dict) -> dict:
     say = lambda told: film_words(film_runs.without_commands(told.strip()), data, False)  # noqa: E731
     m = NEXT_RE.fullmatch(raw.strip())
     if not m:
-        return {"raw": raw, "step": None, "where": None,
+        return {"raw": raw, "step": None, "where": None, "scene": None,
                 "rung": None, "what": say(raw.removeprefix("NEXT: ")),
                 "waiting_on_director": False}
     rung = re.sub(r"\s*\([^()]*\)$", "", m["where"].strip()).rsplit(" ", 1)[-1]  # "s01 previs (track full)" -> previs
-    return {"raw": raw, "step": m["step"].strip(), "rung": rung, "where": film_words(m["where"].strip(), data, True),
+    sid = m["where"].split()[0]
+    return {"raw": raw, "step": m["step"].strip(), "rung": rung,
+            "scene": sid if any(sc.get("id") == sid for sc in data.get("scenes") or []) else None, "where": film_words(m["where"].strip(), data, True),
             "what": say(m["what"].split(" -> ", 1)[0]),
             "waiting_on_director": m["what"].startswith("the director picks ")}
 
@@ -1632,7 +1634,8 @@ FIELD_OPS = {
     "look.use": Op(("look", P, "use", "{id}"), (JOB_ID, Arg("film", "id", "--film"), Arg("ref", "id", "--for")),
                    lambda v, b, a: f"library:{v['ref']}" if v.get("ref") else "project"),
     "look.remove": Op(("look", P, "remove", "{id}"), (JOB_ID,), _world),
-    "job.add": _job_op("add", "{id}", args=(*JOB_FIELDS, Arg("grade", "choice", "--grade", choices=fp.GRADES))),
+    "job.add": _job_op("add", "{id}", args=(*JOB_FIELDS, Arg("grade", "choice", "--grade", choices=fp.GRADES),
+                                               Arg("pictures", "rows", "--pictures", limit=20000))),  # those the form showed
     "job.set": _job_op("set", "{id}", args=(*JOB_FIELDS, *H3_FIELDS)),
     "job.ref.add": _job_op("ref", "{id}", "add", "{ref}", args=(
         Arg("ref", "id", required=True), Arg("role", "choice", "--role", required=True, choices=fp.REF_ROLES),
@@ -1693,7 +1696,8 @@ FIELD_OPS = {
                     _text("text", "--text", fp.LINE_TEXT_MAX, required=True), *LINE_FIELDS[2:]), _added_line),
     "line.set": Op(("line", P, "{scene}", "set", "{id}"), (JOB_SCENE, JOB_ID, *LINE_FIELDS), _line_key),
     "line.remove": Op(("line", P, "{scene}", "remove", "{id}"),
-                      (JOB_SCENE, JOB_ID, Arg("keep_audio", "switch", "--keep-audio")), _line_key),
+                      (JOB_SCENE, JOB_ID, Arg("keep_audio", "switch", "--keep-audio"),
+                       Arg("with_audio", "switch", "--with-audio")), _line_key),
     "package.write": Op(("package", P, "{job}", "--write"), (Arg("job", "id", required=True),), _job_key),
     "learn.add": Op(("learn", P, "add", "--by=director"),
                     (_text("text", "--text", fp.LEARNING_MAX, required=True), _text("source", "--source"),
@@ -2382,6 +2386,7 @@ class App:
                 "spend": {"takes_usd": spent["takes"], "costs_usd": spent["costs"], "outside_usd": spent["outside"],
                           "total_usd": spent["total"], "unpriced": spent["unpriced"]},
                 "next": parse_next(fp.next_step(L, film), L.data),
+                "next_new": {**parse_next(fp.next_step(L, film, picks=False), L.data), "raw": None},  # beside the takes to pick
                 "gates": [{"name": k, "state": g.get("state"), "date": g.get("date"), "evidence": g.get("evidence")}
                           for k, g in data["gates"].items() if isinstance(g, dict)],
                 "film": film["id"] if film else None, "films": self.films_view(L, name, base, every),
@@ -3390,8 +3395,11 @@ class App:
 
     def audio_remove(self, name: str, body: dict) -> dict:
         base = self.proj_dir(name).resolve()
-        args = ["audio", str(base), need_id(body, "scene"), "remove", need_id(body, "id")]
-        return {"ok": True, "line": self.write(name, "fp.py", args)}
+        sid, ident = need_id(body, "scene"), need_id(body, "id")
+        line = self.write(name, "fp.py", ["audio", str(base), sid, "remove", ident])
+        n = next((e.get("n") for e in reversed(self.load(name)[0].data["log"])
+                  if str(e.get("event")).startswith(f"audio {ident} removed from {sid}")), None)
+        return {"ok": True, "line": line, "n": n}  # n: the change an Undo puts back
 
     # ---- field saves (POST set): one op, one fp command, the item read before and after
     @staticmethod
@@ -3912,6 +3920,12 @@ class App:
                 "by_item": self.by_item(found, flags)}
 
     # ---- reads for the forms
+    @staticmethod
+    def by_hand(reg, L, jb: dict) -> bool:
+        """Whether the job's job.json was written by hand: its route is then the job's own, and the form shows it."""
+        written = reg.read_job_json(L, jb)
+        return written is not None and reg.by_hand(written)
+
     def model(self, name: str, fid: str | None = None) -> dict:
         """Everything a form needs, straight from the ledger, and the vocabularies from fp's and targets' constants."""
         L, base = self.load(name)
@@ -3924,6 +3938,7 @@ class App:
                         [s.get("panel") for s in (jb.get("h3") or {}).get("segments") or []]:
                     if jb["id"] not in used.setdefault(rid, []):
                         used[rid].append(jb["id"])
+        reg = fp.load_targets()
         scenes = []
         for sc in self.scenes_of(L, film):
             jobs = []
@@ -3931,7 +3946,7 @@ class App:
                 jobs.append({"id": jb["id"], "target": jb.get("target"), "grade": fp.job_grade(jb),
                              "duration": jb.get("duration_s"), "shots": jb.get("shots") or [],
                              "route": jb.get("route"), "refs": jb.get("refs") or [], "h3": jb.get("h3"),
-                             "inputs": jb.get("inputs") or {}, "takes": len(jb["takes"])})
+                             "inputs": jb.get("inputs") or {}, "takes": len(jb["takes"]), "by_hand": self.by_hand(reg, L, jb)})
             shots = [{"id": sh["id"], **{k: sh.get(k) for k in ("range_s", "beats", "beat", "size", "lens", "height",
                                                                 "angle", "move", "intent", "location", "action",
                                                                 "cut_out")},
@@ -3939,6 +3954,7 @@ class App:
             scenes.append({"sid": sc["id"], "film": sc.get("film"), "name": sc.get("name"), "purpose": sc.get("purpose"),
                            "order": sc.get("order"),
                            "track": fp.track(sc), "motion": fp.motion(sc), "shots": shots, "jobs": jobs,
+                           "pictures": {t: fp.picture_limit(sc, t, reg) for t in fp.TARGETS},  # how many a new job can send
                            "lines": [{**ln, "voice": fp.line_voice(data, ln)} for ln in sc.get("lines") or []],
                            "audio": [{"id": x.get("id"), "kind": x.get("kind"), "label": x.get("label"),
                                       "at_s": x.get("at_s") or 0, "in_s": x.get("in_s") or 0,
@@ -3953,13 +3969,9 @@ class App:
         places = [{"name": where, **(e or {}), **fp.real_designs.view(e), "plate_file": self.file_obj(name, base, (e or {}).get("plate"))}
                   for where, e in (bible.get("locations") or {}).items()]
         library = [self.library_row(name, base, L, x, used) for x in fp.library_of(data)]
-        try:
-            reg = fp.load_targets()
-            labels = {k: t.get("label") for k, t in reg.TARGETS.items()}
-            roles = {k: list(t.get("roles") or []) for k, t in reg.TARGETS.items()}
-            h3_modes = list(reg.H3_MODES)
-        except fp.UserError:
-            labels, roles, h3_modes = {}, {}, list(fp.H3_MODES)
+        labels = {k: t.get("label") for k, t in reg.TARGETS.items()}
+        roles = {k: list(t.get("roles") or []) for k, t in reg.TARGETS.items()}
+        h3_modes = list(reg.H3_MODES)
         vocab = {"tracks": list(fp.TRACKS), "motion_modes": list(fp.MOTIONS), "targets": list(fp.TARGETS),
                  "target_labels": labels, "target_roles": roles, "grades": list(fp.GRADES), "roles": list(fp.REF_ROLES),
                  "h3_modes": h3_modes, "continuity": list(fp.MOTIONS), "flag_states": list(fp.FLAG_STATES),
@@ -4289,7 +4301,7 @@ class App:
             raise bad("id must be a platform learning id like P0001")
         if ruling not in ("accept", "decline"):
             raise bad("ruling must be accept or decline")
-        words = need_text(body, "words", platform_learnings.WORDS_MAX)
+        words = need_text(body, "words", platform_learnings.WORDS_MAX, required=False) or ""
         if any(unicodedata.category(c) in ("Cc", "Cf") and c not in "\n\t\r" for c in words):
             raise bad(BAD_TEXT)
         out, _ = self.run_checked(None, "learnings.py", ["rule", ident, ruling, f"--words={words}"])

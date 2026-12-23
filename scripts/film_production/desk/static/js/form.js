@@ -373,7 +373,7 @@ function buildControl(spec, onInput) {
  *           own: control(onInput) -> {el, get, set, focus} and send(value) -> {value} or {error}}]
  * values: the server's values by key. `fixed`: the op's identifying args (sid, scene, id, name...).
  * Resolves nothing; returns {el, refresh(values), dirty(), focus()}.
- * A field marked `required` is always sent (an add); the rest only when changed. Fields marked `fold` stand together in one
+ * A field marked `required` (needed) or `always` is always sent (an add); the rest only when changed. Fields marked `fold` stand together in one
  * closed part under the others. onSaved(res, sent): `sent` holds the control values that were saved; what was typed since
  * stays in the form as an unsaved change, and res.unsaved says so: a form that closes on its save stays open then. An add
  * takes no typing while it is saved.
@@ -386,9 +386,10 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
   const ramify = ramifyToggle();
   let busy = false;
 
-  const dirtyKeys = () => [...rows.values()].filter((r) => r.spec.required || !same(r.ctl.get(), server[r.spec.key])).map((r) => r.spec.key);
+  const sure = (spec) => spec.required || spec.always;
+  const dirtyKeys = () => [...rows.values()].filter((r) => sure(r.spec) || !same(r.ctl.get(), server[r.spec.key])).map((r) => r.spec.key);
   const sync = () => {
-    const n = dirtyKeys().filter((k) => !rows.get(k).spec.required).length;
+    const n = dirtyKeys().filter((k) => !sure(rows.get(k).spec)).length;
     status.textContent = n ? `${n} unsaved ${n === 1 ? "change" : "changes"}` : "";
     // aria-disabled, not disabled: a disabled button drops the keyboard focus to the page while the save runs
     saveBtn.setAttribute("aria-disabled", busy ? "true" : "false");
@@ -519,7 +520,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
   return {
     el,
     refresh,
-    dirty: () => dirtyKeys().some((k) => !rows.get(k).spec.required),
+    dirty: () => dirtyKeys().some((k) => !sure(rows.get(k).spec)),
     focus: () => {
       const first = rows.values().next().value;
       if (first) first.ctl.focus();

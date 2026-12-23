@@ -22,7 +22,7 @@ A project's files, unless the learning names one as its evidence; every stage fo
    - `app`: change what the desk or a tool does; say what the director would see.
    - `trial`: one result is a hypothesis. Say what run would settle it and what it costs.
    - `decline`: say why.
-3. Stop. The director rules on the desk (Accept or Decline, in their words). I never record a ruling.
+3. Stop. The director rules on the desk (Accept or Decline, one press). I never record a ruling.
 4. After an Accept: make that change and nothing more, in its one home; update `capabilities.md` if what the platform can do changed; `learnings.py close <id> --changed <paths> --note "..."`.
 
 **A question:** answer from the capability list and the homes it points to; say plainly what is unproven or not built.

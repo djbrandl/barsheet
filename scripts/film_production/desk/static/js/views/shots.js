@@ -4,7 +4,7 @@
 
 import { api, ApiError } from "../api.js";
 import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, promptDialog, errorText, refusalWords, openFile, discussButton } from "../ui.js";
-import { face } from "../icons.js";
+import { face, titled } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { openJobForm, openJobAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { packagePanel } from "../panels.js";
@@ -107,9 +107,12 @@ export function jobsList(jobs, { selKey, openHist, hrefOf, rowExtra, onNav }) {
   }));
 }
 
+/** What the job itself has against a run: the same failure twice, each locked lock its prompt lacks, each real design with no source picture. */
+const against = (job) => [...(job.same_failure || []), ...(job.lock_notices || []), ...(job.real_notices || [])];
+
 /** The job's notices: the same failure twice, each locked lock its prompt lacks, and each real design with no source picture. Never a gate. */
 export function noticesView(job) {
-  const lines = [...(job.same_failure || []), ...(job.lock_notices || []), ...(job.real_notices || [])];
+  const lines = against(job);
   return lines.length ? h("div", { class: "banner amber rev-notices", attrs: { role: "status" } }, lines.map((l) => h("div", {}, l))) : null;
 }
 
@@ -125,6 +128,7 @@ export default {
       seq: 0,
       sel: null,
       openHist: new Set(),
+      openFolds: new Set(), // Locks, Package
       jobKey: null,
       pane: null,
       focusKey: null,
@@ -312,8 +316,9 @@ function renderDetail() {
     P.jobFacts = jobKey;
   }
   patch(P.facts, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.replaces, job.shots, job.run, job.duration_s, job.prompt, job.continuity, job.carries_on, job.grade, job.guide && [job.guide.name, job.guide.exists], job.takes.length]), () => factsView(job));
-  patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices, job.real_notices]), () => noticesView(job));
+  if (P.notices) patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices, job.real_notices]), () => noticesView(job));
   patch(P.locks, JSON.stringify(job.locks || []), () => locksView(job));
+  P.lockCount.textContent = foldCount((job.lock_notices || []).length, (job.locks || []).length ? "none missing from the prompt" : "none");
   const capKey = JSON.stringify(job.cap || null); // the cap is the take log's: a new one does not move the ledger
   if (P.capKey !== undefined && capKey !== P.capKey) P.pkg.reload();
   P.capKey = capKey;
@@ -330,6 +335,15 @@ function resetPane() {
   S.pane = null;
 }
 
+const foldCount = (n, none) => (n ? `${n} ${n === 1 ? "problem" : "problems"}` : none);
+
+/** A section under the run, folded; which are open holds from job to job on this page. */
+function foldedSection(title, count, body) {
+  const open = S.openFolds;
+  return h("details", { class: "section fold", open: open.has(title), on: { toggle: (e) => { if (e.target === e.currentTarget) open[e.currentTarget.open ? "add" : "delete"](title); } } },
+    h("summary", { class: "section-head" }, h("h2", { class: "section-title" }, titled(title)), count), body);
+}
+
 /** The job pane. The server's run.kind picks the run it carries: the local render, the paid take, or its reason why not. */
 function buildJobPane(job, runSig) {
   const run0 = runOf(job);
@@ -340,29 +354,30 @@ function buildJobPane(job, runSig) {
   delete S.detail.dataset.sig;
   // the answer to a new grade or target outlives a rebuild of the same job's pane (either can change whether and how it runs)
   if (!S.gradeOut || S.gradeOut.job !== job.id) S.gradeOut = { job: job.id, el: h("div", { class: "fm-out" }) };
-  const P = { runSig, facts: h("div", {}), gradeOut: S.gradeOut.el, notices: h("div", {}), locks: h("div", {}), count: h("div", {}) };
-  P.pkg = packagePanel(S.ctx, job.id, S.gradeOut.el);
+  const P = { runSig, facts: h("div", {}), gradeOut: S.gradeOut.el, lockCount: h("span", { class: "count" }), pkgCount: h("span", { class: "count" }, ""), locks: h("div", {}), count: h("div", {}) };
+  P.pkg = packagePanel(S.ctx, job.id, S.gradeOut.el, (n) => { P.pkgCount.textContent = foldCount(n, "no problem found"); });
   P.pkgRev = S.ctx.data ? S.ctx.data.rev : null;
   S.pane = P;
 
   const run = [];
   if (kind === "local") {
-    P.local = runPanel(S.ctx, { kind: "local", item: job.id, label: `job ${job.id}` });
+    P.local = runPanel(S.ctx, { kind: "local", item: job.id, label: `job ${job.id}`, against: () => against((S && S.data.jobs.find((j) => j.id === job.id)) || job) });
     run.push(h("div", { class: "rev-new" }, h("h3", { class: "rev-new-title" }, "Local render"), P.local.el));
   } else if (kind === "paid") {
     run.push(...paidSection(job, P));
   } else {
-    run.push(h("div", { class: "rev-line amber", attrs: { role: "status" } },
+    P.notices = h("div", {}); // no Start to stand beside
+    run.push(P.notices, h("div", { class: "rev-line amber", attrs: { role: "status" } },
       whyNot ? `This job cannot run: ${String(whyNot).replace(/\.?$/, ".")}` : "This job cannot run; the desk gave no reason."));
   }
   if (kind !== "paid") run.unshift(P.earlier = h("div", {})); // paid requests from before the job was changed to this
   if (kind) run.push(queueLine(S.ctx, job.id));
 
   add(clear(S.detail),
-    h("div", { class: "rev-head" }, P.facts, P.gradeOut, P.notices, P.count),
-    section("Locks", {}, P.locks),
-    section("Package", {}, P.pkg.el),
-    section("Run", {}, run));
+    h("div", { class: "rev-head" }, P.facts, P.gradeOut, P.count),
+    section("Run", {}, run),
+    foldedSection("Locks", P.lockCount, P.locks),
+    foldedSection("Package", P.pkgCount, P.pkg.el));
   if (P.price) P.price();
 }
 
@@ -424,8 +439,8 @@ function paidSection(job, P) {
   }
   res.addEventListener("change", schedulePrice);
 
-  const checkBtn = button("Does it fit under the cap?", {
-    small: true,
+  const checkBtn = button("Check", {
+    small: true, title: "Does it fit under the cap? Nothing is sent or started.",
     onClick: async () => {
       const v = readInputs();
       if (v.error) return toast(v.error, "error");
@@ -1071,14 +1086,14 @@ function belowView(phase, job, rs, open) {
       return h("div", { class: "col rev-refused" },
         h("div", { class: "rev-line red", attrs: { role: "alert" } }, (r.lines && r.lines[0]) || "This take cannot run as it is."),
         elsewhereLine,
-        h("div", { class: "row wrap" }, button("Read the facts again", { small: true, onClick: () => { tk.refused = null; tk.facts = null; renderTake(); } })));
+        h("div", { class: "row wrap" }, button("Check again", { small: true, onClick: () => { tk.refused = null; tk.facts = null; renderTake(); } })));
     }
     return h("div", { class: "col rev-refused" },
       h("div", { class: "rev-line red" }, STAGE_WORDS[r.stage] || "This take was refused."),
       lineBox(r.lines, { redAll: true }),
       elsewhereLine,
       h("div", { class: "row wrap" }, r.stage === "cap" ? button("Set cap", { kind: "primary", onClick: () => setCap(job) }) : null,
-        button("Prepare again", { disabled: rs.elsewhere, onClick: () => doPrepare() })));
+        button("Check again", { disabled: rs.elsewhere, onClick: () => doPrepare() })));
   }
   if (phase === "ready") return readyView(job);
   if (phase === "idle") return idleView(job, rs, elsewhereLine, open);
@@ -1140,7 +1155,7 @@ function sendFactsView(job) {
   if (tk.facts.loading) return add(box, h("p", { class: "muted small" }, spinner(), " Reading what this take would send."));
   if (tk.facts.error) {
     add(box, h("div", { class: "rev-line amber", attrs: { role: "status" } }, `This job cannot run: ${errorText(tk.facts.error).replace(/\.?$/, ".")}`),
-      h("div", { class: "row wrap" }, button("Read again", { small: true, onClick: () => { tk.facts = null; renderTake(); } })));
+      h("div", { class: "row wrap" }, button("Check again", { small: true, onClick: () => { tk.facts = null; renderTake(); } })));
     return box;
   }
   return tk.facts.data.sends ? add(box, quoteFacts(sendsRows(tk.facts.data.sends, { plain: true }))) : null;
@@ -1149,7 +1164,7 @@ function sendFactsView(job) {
 /** What is missing or changed, each thing once, and the press that saves an edited prompt file as a version. */
 function missingBeside(f, job) {
   const p = f.sends && f.sends.prompt;
-  return [missingView([...(f.notices || []), ...(f.lock_notices || []).map(String)]),
+  return [missingView([...new Set([...(f.notices || []), ...(f.lock_notices || []), ...against(job)].map(String))]),
     p && p.matches_registered === false ? h("div", { class: "row wrap" }, newPromptButton(job, "Save the file as a new prompt version")) : null];
 }
 
@@ -1253,7 +1268,7 @@ async function doPrepare(upTo = null) {
     if (upTo !== null && tk.quote.usd <= upTo && !fresh.length) return startTake();
     if (upTo !== null && tk.quote.usd <= upTo) tk.note = { line: "Nothing was started: the check found something that was not in the list yet. It is there now." };
     else if (upTo !== null) tk.note = { line: `Nothing was started: the exact price is ${money(tk.quote.usd)}, not ${money(upTo)}.` };
-  } else tk.note = { line: "The desk gave an answer this page could not read. Prepare again." };
+  } else tk.note = { line: "The desk gave an answer this page could not read. Check again." };
   renderTake();
 }
 

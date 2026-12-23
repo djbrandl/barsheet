@@ -6,12 +6,13 @@
 // and settings are on the world page.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes, nextTask } from "../ui.js";
+import { h, add, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes, nextTask } from "../ui.js";
 import { face, titled } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
 import { factTime, factKind, factCaution, withoutWords } from "../facts.js";
 import { arrivalsLine } from "../arrivals.js";
+import { draftButton } from "../routines.js";
 import { outOfDateSec } from "../outofdate.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd } from "../forms.js";
@@ -81,6 +82,34 @@ function placeWords(L, w) {
 }
 
 // ----------------------------------------------------------------------------- the statement and the length
+/** The page of a next step (`n`, the server's): the scene on the Storyboard, else the step. */
+const nextHref = (L, n) => stepHref(L.project, L.fid, String(n.step).split(" ").pop(), n.scene && ["beats", "plan", "stills"].includes(n.rung) ? n.scene : null);
+
+/** The Draft button the page of that step gives, under the same conditions; null when it has none. */
+function nextDraft(L, n) {
+  const d = L.film.d;
+  const f = arr(d.films).find((x) => x.id === L.fid) || {};
+  const none = (by) => !Object.values(by || {}).some(Boolean);
+  const from = f.has_script ? "script" : f.has_story ? "idea" : "";
+  const it = {
+    story: () => (f.about || f.background || d.background) && ["story-from-idea", L.fid, "Draft the idea from the background"],
+    script: () => f.has_story && ["script-from-story", L.fid, "Draft the script from the idea"],
+    beats: () => (n.scene ? from && ["beats-from-script", n.scene, `Draft the beats from the ${from}`] : f.has_script && ["script-to-scenes", L.fid, "Draft the scenes from the script"]),
+    plan: () => n.scene && ["plan-from-beats", n.scene, "Draft the plan"],
+    refs: () => from && none((d.assets || {}).cast) && none((d.assets || {}).places) && ["assets-from-script", L.fid, `Draft the list from the ${from}`],
+    prompt: () => n.scene && ["scenes-to-prompt", n.scene, "Draft a prompt from the storyboard"],
+  }[n.rung];
+  const draft = it && it();
+  return draft ? draftButton(L.ctx, ...draft, false) : null;
+}
+
+/** What comes next, under a headline that says something else (takes wait, a run goes): the link to its step and its Draft. */
+function nextLine(L) {
+  const n = L.film.d.next_new || L.film.d.next || {};
+  if (!n.step || !nextTask(n) || /pick$/.test(n.step)) return null;
+  return h("div", { class: "fl-start" }, h("a", { class: "fl-next", href: nextHref(L, n) }, `Next: ${nextTask(n)}`), nextDraft(L, n));
+}
+
 function statement(L) {
   const d = L.film.d;
   const waiting = arr(d.waiting);
@@ -89,7 +118,8 @@ function statement(L) {
   const runs = runsOf(L.film.run);
   const second = (extra) => h("p", { class: "fl-second" }, [n.step ? `${fmt.step(n.step)}.` : "", extra].filter(Boolean).join(" "));
   if (takes.length) {
-    return [h("h1", { class: "fl-statement" }, h("em", {}, `${cap(countWord(takes.length))} ${takes.length === 1 ? "take" : "takes"}`), ` ${takes.length === 1 ? "waits" : "wait"} for your pick.`), second(`${takes.length === 1 ? "Waiting" : "First"}: ${takes[0].what}.`)];
+    const first = takes[0].take || {};
+    return [h("h1", { class: "fl-statement" }, h("a", { href: pickHref(L.project, first.job, first.n) }, h("em", {}, `${cap(countWord(takes.length))} ${takes.length === 1 ? "take" : "takes"}`), ` ${takes.length === 1 ? "waits" : "wait"} for your pick.`)), nextLine(L), second(`${takes.length === 1 ? "Waiting" : "First"}: ${takes[0].what}.`)];
   }
   if (runs.length) {
     const r = runs[0];
@@ -104,25 +134,28 @@ function statement(L) {
         : r.kind === "still"
         ? ["A picture is being made on this PC: ", h("span", { class: "run" }, r.job || "one that is wanted"), "."]
         : ["A take of ", h("span", { class: "run" }, r.job ? name(r.job) : "a job"), ` is rendering${r.kind === "local" ? " on this PC" : ""}.`];
-    return [h("h1", { class: "fl-statement" }, sentence), second("")];
+    return [h("h1", { class: "fl-statement" }, sentence), second(""), nextLine(L)];
   }
   if (waiting.length) {
-    return [h("h1", { class: "fl-statement" }, h("em", {}, `${cap(countWord(waiting.length))} ${waiting.length === 1 ? "run" : "runs"}`), ` ${waiting.length === 1 ? "needs" : "need"} you.`), second(`${waiting[0].what}.`)];
+    return [h("h1", { class: "fl-statement" }, h("a", { href: shotsHref(L.project, waiting[0].job) }, h("em", {}, `${cap(countWord(waiting.length))} ${waiting.length === 1 ? "run" : "runs"}`), ` ${waiting.length === 1 ? "needs" : "need"} you.`)), second(`${waiting[0].what}.`), nextLine(L)];
   }
   if (!d.scenes.length) {
     const ctx = L.ctx;
     const text = ["idea", "script"].find((k) => String(n.step || "").endsWith(` ${k}`)); // the text that comes next
     return [
-      h("h1", { class: "fl-statement" }, text === "idea" ? "Start with the idea." : `${cap(nextTask(n))}.`),
+      h("h1", { class: "fl-statement" }, headline(L, n, text === "idea" ? "Start with the idea." : `${cap(nextTask(n))}.`)),
       second(""),
-      h("div", { class: "fl-start" },
+      h("div", { class: "fl-start" }, nextDraft(L, n),
         text ? h("a", { class: "btn primary", href: stepHref(L.project, L.fid, text) }, face(`Write the ${text}`)) : null,
         button("Add a scene", { onClick: () => openSceneAdd(ctx, (sid) => ctx.navigate(filmHref(L.project, `scene:${sid}`))) })),
     ];
   }
   const task = n.what ? `${cap(nextTask(n))}.` : "Every step is done.";
-  return [h("h1", { class: "fl-statement" }, task), second(n.where ? `Where: ${n.where}.` : "")];
+  const draft = nextDraft(L, n);
+  return [h("h1", { class: "fl-statement" }, headline(L, n, task)), second(n.where ? `Where: ${n.where}.` : ""), draft ? h("div", { class: "fl-start" }, draft) : null];
 }
+
+const headline = (L, n, words) => (n.step ? h("a", { href: nextHref(L, n) }, words) : words);
 
 function lengthFigure(L) {
   const lay = L.lay;
@@ -180,6 +213,13 @@ export function sec(title, count, actions, ...body) {
     body);
 }
 
+/** A section that is folded until it is opened, its one fact beside its name. L.folds: those open on this page, by title. */
+export function foldSec(L, title, fact, actions, ...body) {
+  return h("details", { class: "section fl-sec fl-fold", open: L.folds.has(title), on: { toggle: (e) => { if (e.target === e.currentTarget) L.folds[e.currentTarget.open ? "add" : "delete"](title); } } },
+    h("summary", { class: "section-head" }, h("h2", { class: "section-title" }, titled(title)), h("span", { class: "count" }, fact)),
+    actions ? h("div", { class: "row wrap fl-fold-acts" }, actions) : null, body);
+}
+
 function waitingSection(L) {
   const waiting = arr(L.film.d.waiting);
   return sec("Waiting on you", waiting.length, null,
@@ -214,6 +254,7 @@ export function flagsSection(L, flags, none) {
       h("summary", {}, `${facts.length} ${facts.length === 1 ? "fact" : "facts"} from Gemini's reviews, to read: nothing waits on ${facts.length === 1 ? "it" : "them"}`), facts.map((f) => flagRow(L, f, false))) : null);
 }
 
+/** One flag: Done and Discuss, the rest under More. */
 export function flagRow(L, f, asTask) {
   const states = arr(L.film.model && L.film.model.vocab && L.film.model.vocab.flag_states);
   const key = f.item || "project";
@@ -229,15 +270,16 @@ export function flagRow(L, f, asTask) {
       f.cause ? h("span", { class: "small faint" }, f.cause) : null,
       f.note ? h("span", { class: "small muted" }, `note: ${f.note}`) : null),
     h("div", { class: "fl-row-acts" },
-      asTask
-        ? button("Start", { kind: "primary small", onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "do", text: f.text || "" }) })
-        : button("Address", { small: true, onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "revise", text: f.text || "" }) }),
-      !asTask && states.includes("task") ? button("Make it a task", { small: true, onClick: () => setState(L, "flag.set", f.id, "task") }) : null,
-      states.includes("ignored") ? button("Ignore", { kind: "small ghost", onClick: async () => {
-        const note = await promptDialog({ title: `Ignore ${f.id}`, label: "Note (optional)", multiline: true, confirmLabel: "Ignore" });
-        if (note !== null) setState(L, "flag.set", f.id, "ignored", note);
-      } }) : null,
-      states.includes("addressed") ? button("Done", { kind: "small ghost", onClick: () => setState(L, "flag.set", f.id, "addressed") }) : null));
+      states.includes("addressed") ? button("Done", { small: true, onClick: () => setState(L, "flag.set", f.id, "addressed") }) : null,
+      button("Discuss", { small: true, onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "revise", text: f.text || "" }) }),
+      moreMenu(f.id, [
+        asTask ? ["Start", () => L.ctx.discuss(threadOf(key), label, { mode: "do", text: f.text || "" })]
+          : states.includes("task") ? ["Make it a task", () => setState(L, "flag.set", f.id, "task")] : null,
+        states.includes("ignored") ? ["Ignore", async () => {
+          const note = await promptDialog({ title: `Ignore ${f.id}`, label: "Note (optional)", multiline: true, confirmLabel: "Ignore" });
+          if (note !== null) setState(L, "flag.set", f.id, "ignored", note);
+        }] : null,
+      ])));
 }
 
 export function learningRow(L, x) {

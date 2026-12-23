@@ -346,9 +346,8 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
     if fp.ref_kind(fp.abs_path(L, path)) != "image":
         raise fp.refusal(f"The sheet of {called} is not a picture.")
     src = src or next((x for x in L.data["library"] if x.get("path") == path and not x.get("wanted")), None)
-    if src is None:  # as "Add to library" on the card does
-        src = fp.library_add(L, fp.need_file(L, path))
-        src.update({"tags": [ROLES["cast"]], "cast": [whose], "about": str((people[whose] or {}).get("about") or "")[:fp.ABOUT_MAX]})
+    if src is None:  # a sheet from before sheets got their entry by themselves
+        src, _ = fp.owned_entry(L, "cast", whose)
     one = (people[whose] or {}) if whose else {}
     said = change if change[-1] in ".!?" else change + "."
     prompt = f"{said} {KEEP_REST}"

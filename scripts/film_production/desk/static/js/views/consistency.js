@@ -30,6 +30,7 @@ function placeRow(p) {
 /** The section's body, kept while the page redraws around it. -> {el, reload, stop} */
 export function consistencyBody(ctx) {
   const el = h("div", {});
+  const fact = h("span", {}); // how many, for the section's fold
   const project = ctx().project;
   const problem = h("p", { class: "small red", attrs: { role: "alert" } });
   let timer = 0;
@@ -78,6 +79,7 @@ export function consistencyBody(ctx) {
       problem.textContent = said === "started" ? "" : said;
       if (said === "started") draw({ ...d, running: true });
     } });
+    fact.textContent = d.last ? many(d.last.rows.length, "row") : "not read yet";
     clear(el);
     add(el,
       h("p", { class: "small muted wd-note" }, `Gemini reads every script, the cast list, the places, the locks and the backgrounds in one pass, words only. Time: ${d.time}. ${ALLOWANCE}`),
@@ -111,5 +113,5 @@ export function consistencyBody(ctx) {
   }
 
   reload();
-  return { el, reload, stop: () => { gone = true; clearTimeout(timer); } };
+  return { el, fact, reload, stop: () => { gone = true; clearTimeout(timer); } };
 }

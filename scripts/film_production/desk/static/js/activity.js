@@ -86,7 +86,7 @@ export async function openUndo(ctx, { n = "last", item, label }) {
 
 /** The news of a save or a run with its Undo. `n`: the change's number, from the answer to the save: one press undoes it,
  * and a refusal says why. Without it, `item` (its thread key) and `label`: what goes back is shown first. */
-export function toastUndo(ctx, words, { n, item, label } = {}) {
+export function toastUndo(ctx, words, { n, item, label, after } = {}) {
   if (!n) return void toast(item ? [words, " ", button("Undo", { small: true, onClick: () => openUndo(ctx, { item, label }) })] : words, "ok", item ? 15000 : undefined);
   const undo = button("Undo", { small: true, onClick: async () => {
     undo.disabled = true;
@@ -101,6 +101,7 @@ export function toastUndo(ctx, words, { n, item, label } = {}) {
       const el = undo.closest(".toast");
       if (el) el.remove();
     }
+    if (after) after(); // a form that is still open reads itself again
     if (ctx.refreshAll) ctx.refreshAll().catch(() => {});
   } });
   toast([words, " ", undo], "ok", 15000);

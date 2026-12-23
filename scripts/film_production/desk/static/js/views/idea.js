@@ -4,9 +4,9 @@
 // first draft from the step before on an empty column, keeping a version or going back to it, Activity and Discuss. The columns are shared with the Script step (textPage).
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, emptyState, errorText, toast, modal, moreMenu, spinner, discussButton, versionSelect } from "../ui.js";
+import { h, add, clear, fmt, button, emptyState, errorText, refusalWords, toast, modal, moreMenu, spinner, discussButton, versionSelect } from "../ui.js";
 import { titled } from "../icons.js";
-import { activityButton, undoItem } from "../activity.js";
+import { activityButton, toastUndo, undoItem } from "../activity.js";
 import { compareItem } from "../compare.js";
 import { assumedCard } from "../assumed.js";
 import { versionActs } from "../verdicts.js";
@@ -249,32 +249,11 @@ async function edit(L, kind, version) {
   note.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); save(false); } });
 }
 
-/** What a removal's dialog says is kept, and where. */
-const keptFirst = (L, n) => ` First a copy is kept of ${n === 1 ? "the file" : "the files"} and of the ledger as it is now, in the platform's folder under backups/${L.project}/removed; the world page lists it under Backup. If the copy cannot be made, nothing is removed. Undo puts it back while the copy is kept.`;
+/** Remove versions and their files. `which` is a version or "older"; `names` what it covers. */
+const removeVersions = (L, kind, which, names) => remove(L, kind, which, names, `Removed ${names.join(", ")} of ${WORDS[kind][1]}.`);
 
-/** Confirm, then remove versions and their files. `which` is a version or "older"; `names` what it covers. */
-function removeVersions(L, kind, which, names) {
-  const words = WORDS[kind][1];
-  confirmRemove(L, kind, which, names, {
-    title: `Remove from ${words}`,
-    text: `This removes ${names.join(", ")} of ${words} and deletes ${names.length > 1 ? "their files" : "its file"}.${keptFirst(L, names.length)}`,
-    act: "Remove",
-    done: `Removed ${names.join(", ")} of ${words}.`,
-  });
-}
-
-/** Confirm, then remove every version of a column, the current one included: the column is empty again. */
-function wipe(L, kind, names) {
-  const count = names.length;
-  const words = WORDS[kind][1];
-  const name = words.replace(/^the /, "");
-  confirmRemove(L, kind, "all", names, {
-    title: `Wipe ${words}`,
-    text: `${count === 1 ? `This removes the only version of the ${name} and deletes its file.` : `This removes all ${count} versions of the ${name} and deletes their files.`}${keptFirst(L, count)} Scenes, beats and plans already made from it stay as they are.`,
-    act: `Wipe ${words}`,
-    done: `Wiped ${words}.`,
-  });
-}
+/** Remove every version of a column, the current one included: the column is empty again. */
+const wipe = (L, kind, names) => remove(L, kind, "all", names, `Wiped ${WORDS[kind][1]}. Scenes, beats and plans made from it stay as they are.`);
 
 /** What the message adds for the files that were not deleted: " Its file was not deleted: still used elsewhere." */
 function keptWords(kept, count) {
@@ -286,27 +265,24 @@ function keptWords(kept, count) {
   }).join("");
 }
 
-/** The confirm dialog; `names` are the versions it lists, and only exactly those are removed. */
-function confirmRemove(L, kind, which, names, { title, text, act, done }) {
-  const project = L.project;
-  const out = h("div", { class: "fm-out" });
-  let busy = false;
-  const remove = async (close) => {
-    if (busy) return;
-    busy = true;
-    const res = await runOp(project, { op: "text.remove", scope: scopeOf(L, kind), kind, v: which, expect: names }, { host: out });
-    busy = false;
-    if (!res) return;
-    close();
-    toast(`${done} The copy is listed on the world page, under Backup.${keptWords(arr(res.kept), names.length)}`, "ok");
-    L.chosen[kind] = null; // show the one in use
-    if (live === L) await after(L);
-  };
-  modal({
-    title,
-    body: [h("p", {}, text), out],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: act, kind: "reject", onClick: (close) => remove(close) }],
-  });
+/**
+ * One press removes exactly the versions `names`. The server keeps a copy of the files and the ledger first (Backup on the
+ * world page) and removes nothing when it cannot; Undo in the notice puts it back.
+ */
+async function remove(L, kind, which, names, done) {
+  if (L.removing) return;
+  L.removing = true;
+  let res = null;
+  try {
+    res = await api.set(L.project, { op: "text.remove", scope: scopeOf(L, kind), kind, v: which, expect: names });
+  } catch (e) {
+    toast(refusalWords(e), "error");
+  }
+  L.removing = false;
+  if (!res) return;
+  toastUndo(L.ctx, `${done} The copy is listed on the world page, under Backup.${keptWords(arr(res.kept), names.length)}`, { n: res.change && res.change.n });
+  L.chosen[kind] = null; // show the one in use
+  if (live === L) await after(L);
 }
 
 /**

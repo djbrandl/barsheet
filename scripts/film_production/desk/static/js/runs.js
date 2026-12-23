@@ -1,6 +1,6 @@
 // barsheet desk: one run panel for three of the tool runs the director starts from the page: a local H3 render (a job), a
 // voice run (a scene's lines) and a still (a wanted picture on this PC); a Gemini review has its own (reviewpanel.js).
-// Prepare shows exactly what would run, its cost (characters) and what past runs took. All are prepared when the panel
+// Check shows exactly what would run, its cost (characters) and what past runs took. All are prepared when the panel
 // opens, so Start is the one press, with what is missing or changed beside it; the press that asks for a still starts it
 // too when nothing stands against it. Then the running state from GET run, the end sentence, the tool's last line and a
 // link to the result. A refusal is shown as the server's sentence.
@@ -143,7 +143,7 @@ function quoteView(kind, q) {
   const writes = typeof q.writes === "string" ? q.writes : many(q.writes).join("; ");
   const tail = [
     ["What it writes", writes || h("span", { class: "faint" }, "nothing listed")],
-    ["Problems", many(q.problems).length ? h("div", { class: "amber" }, listOr(many(q.problems).map(String), "")) : h("span", { class: "muted" }, "none found")],
+    kind === "local" ? null : ["Problems", many(q.problems).length ? h("div", { class: "amber" }, listOr(many(q.problems).map(String), "")) : h("span", { class: "muted" }, "none found")],
     ...sendsRows(q.sends),
   ];
   // the tool's whole sentence about what it writes stays with its own lines, folded
@@ -200,7 +200,8 @@ function quoteView(kind, q) {
 /**
  * runPanel(ctx, {kind: local|voice|still, item: job id | scene id | library id, lines?, label?}) ->
  * {el, stop()}. Nothing runs until the director presses Start. `press` (a still): the panel was opened by the press that
- * makes it, so it starts when the server says one press is enough (one_press in desk/runs.py). `done(run)`: called in place
+ * makes it, so it starts when the server says one press is enough (one_press in desk/runs.py). `against()` (a local take): what
+ * the job itself has against a run, listed beside Start with the rest. `done(run)`: called in place
  * of the last lines when the run that goes here made all it was asked for.
  */
 export function runPanel(ctx, it) {
@@ -263,14 +264,14 @@ export function runPanel(ctx, it) {
         toolLines(own));
     }
     if ((S.phase === "idle" || S.phase === "ended" || S.phase === "refused") && !filled() && !S.opening) {
-      const prep = button(S.phase === "idle" ? "Prepare" : "Prepare again", { kind: "primary small", onClick: () => prepare() });
+      const prep = button(S.phase === "idle" ? "Check" : "Check again", { kind: "primary small", onClick: () => prepare() });
       prep.dataset.rn = "prepare";
       add(body,
-        S.phase === "idle" ? h("p", { class: "small muted" }, "Prepare shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press the button that starts it.") : null,
+        S.phase === "idle" ? h("p", { class: "small muted" }, "Check shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press the button that starts it.") : null,
         h("div", { class: "row" }, prep));
       if (S.error) refusal(body, S.error);
     }
-    if (S.phase === "preparing" || S.opening) add(body, h("div", { class: "muted small" }, spinner(), " Preparing..."));
+    if (S.phase === "preparing" || S.opening) add(body, h("div", { class: "muted small" }, spinner(), " Checking..."));
     if ((S.phase === "ready" || S.phase === "starting") && S.quote) {
       const q = S.quote;
       add(body, quoteView(it.kind, q));
@@ -310,7 +311,7 @@ export function runPanel(ctx, it) {
     const moved = arr(S.quote.changed);
     return h("div", { class: "rn-confirm" },
       moved.length ? h("div", { class: "rn-line amber", attrs: { role: "alert" } }, `Nothing was started, because this is not what was shown: ${moved.join("; ")}. Above is what it is now.`) : null,
-      missingView(S.quote.notices),
+      missingView([...new Set([...(it.kind === "local" ? many(S.quote.problems) : []), ...arr(S.quote.notices), ...(it.against ? it.against() : [])].map(String))]),
       h("div", { class: "row wrap" }, go));
   }
 
@@ -356,7 +357,7 @@ export function runPanel(ctx, it) {
       poll();
     } catch (e) {
       S.error = e;
-      S.phase = "refused"; // its check is spent: "Prepare again" is the way on
+      S.phase = "refused"; // its check is spent: "Check again" is the way on
       paint();
     }
   }
@@ -392,7 +393,7 @@ export function runPanel(ctx, it) {
     if (S.phase === "running" || busy) S.timer = setTimeout(poll, POLL_MS);
   }
 
-  S.opening = !!it.press; // no "Prepare" to press meanwhile
+  S.opening = !!it.press; // no "Check" to press meanwhile
   paint();
   // what this item's last run did, and whether a run of this kind is going now; read once on opening
   Promise.resolve().then(async () => {

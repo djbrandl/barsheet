@@ -3,7 +3,7 @@
     python scripts/film_production/learnings.py [--file F] add --text T [--project P] [--source S] [--by director|claude]
     python scripts/film_production/learnings.py [--file F] list [--state S] [--json]
     python scripts/film_production/learnings.py [--file F] propose <id> --outcome covered|rule|app|trial|decline --text T
-    python scripts/film_production/learnings.py [--file F] rule <id> accept|decline --words "<the director's words>"
+    python scripts/film_production/learnings.py [--file F] rule <id> accept|decline [--words "<the director's words>"]
     python scripts/film_production/learnings.py [--file F] close <id> --changed p1,p2 --note T
 
 The file is pipelines/film-platform/learnings.jsonl (FILM_PLATFORM_LEARNINGS or --file override it), written only
@@ -167,7 +167,7 @@ def rule(ident, verdict, said, path=None) -> dict:
         raise UserError(PANEL_REFUSAL)
     if verdict not in ("accept", "decline"):
         raise UserError("rule takes accept or decline")
-    said = words(said, "--words (the director's words)", WORDS_MAX)
+    said = words(said, "--words (the director's words)", WORDS_MAX, required=False)
     p = inbox(path)
     with _Locked(p):
         rec = _get(current(p), ident)
@@ -201,7 +201,7 @@ def line(rec: dict) -> str:
     if rec.get("proposal"):
         bits.append(f"| proposal {rec['proposal'].get('outcome')}: {rec['proposal'].get('text')}")
     if rec.get("ruling"):
-        bits.append(f"| ruling {rec['ruling'].get('date')}: \"{rec['ruling'].get('words')}\"")
+        bits.append(f"| ruling {rec['ruling'].get('date')}" + (f": \"{rec['ruling']['words']}\"" if rec["ruling"].get("words") else ""))
     if rec.get("changed"):
         bits.append(f"| changed {', '.join(rec['changed'])}")
     return " ".join(bits)
@@ -235,7 +235,7 @@ def build_parser() -> Parser:
     s = sp.add_parser("rule")
     s.add_argument("id")
     s.add_argument("verdict", choices=["accept", "decline"])
-    s.add_argument("--words", required=True)
+    s.add_argument("--words", default="")
     s = sp.add_parser("close")
     s.add_argument("id")
     s.add_argument("--changed", required=True)

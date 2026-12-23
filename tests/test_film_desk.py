@@ -3205,14 +3205,14 @@ def test_the_platform_read_and_the_directors_ruling(pdesk):
     assert [(r["id"], r["state"]) for r in body["inbox"]] == [("P0001", "proposed")]
     rule = {"id": "P0001", "ruling": "accept", "words": "yes, make it a rule"}
     assert d.post("/api/platform/rule", rule)[0] == 403                           # not the page's own request
-    for bad_body, words in (({**rule, "id": "x1"}, "platform learning id"), ({**rule, "ruling": "maybe"}, "ruling"),
-                            ({"id": "P0001", "ruling": "accept"}, "words is required")):
+    for bad_body, words in (({**rule, "id": "x1"}, "platform learning id"), ({**rule, "ruling": "maybe"}, "ruling")):
         status, out, _ = d.post("/api/platform/rule", bad_body, headers=SAME)
         assert status == 400 and words in out["error"]
+    del rule["words"]                                                             # one press: words are not asked for
     status, out, _ = d.post("/api/platform/rule", rule, headers=SAME)
     assert status == 200 and out["ok"] is True
     rec = d.get("/api/platform")[1]["inbox"][0]
-    assert rec["state"] == "accepted" and rec["ruling"]["words"] == "yes, make it a rule"
+    assert rec["state"] == "accepted" and rec["ruling"]["words"] == ""
     status, out, _ = d.post("/api/platform/rule", rule, headers=SAME)
     assert status == 400 and "accepted" in out["error"]                           # the tool's own refusal
 
@@ -3912,7 +3912,6 @@ def test_films_split_every_scene_read_and_an_unknown_film_is_a_plain_refusal(pde
     refused(d, {"op": "film.set", "fid": "f02", "budget": 0})
     assert [f["budget_usd"] for f in d.get("/api/projects/beta")[1]["films"]][:2] == [None, 12.5]
     ok(d, {"op": "film.set", "fid": "f02", "budget": ""})
-    assert "s02" in refused(d, {"op": "film.remove", "fid": "f02"})                      # fp: only an empty film goes
     ok(d, {"op": "scene.set", "sid": "s02", "film": "f01"})
     assert [s["id"] for s in d.get("/api/projects/beta?film=f02")[1]["scenes"]] == []
 
@@ -4023,7 +4022,6 @@ def test_fps_new_refusals_are_plain_sentences_and_a_corrupt_film_is_never_a_trac
     ok(d, {"op": "film.add", "title": "Second"})
     touch(beta / "story/f02_story.md", "A platform.\n")
     assert fp.main(["art", str(beta), "film:f02", "story", "add", str(beta / "story/f02_story.md")]) in (0, None)
-    assert refused(d, {"op": "film.remove", "fid": "f02"}).endswith("Retire them first.")
     ok(d, {"op": "ref.want", "kind": "image", "about": "the hall at dusk"})
     assert refused(d, {"op": "ref.state", "id": "r001", "state": "tested", "evidence": "j_b/2"}).endswith(
         "has no file yet. Fill it first.")

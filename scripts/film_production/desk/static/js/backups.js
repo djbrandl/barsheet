@@ -19,6 +19,7 @@ const files = (n) => `${n} ${n === 1 ? "file" : "files"}`;
 export function backupBody(ctx) {
   const project = ctx().project;
   const el = h("div", {}, h("div", { class: "muted small" }, spinner(), " Reading the backups..."));
+  const fact = h("span", {}); // how much, for the section's fold
   let all = false;
   let seq = 0;
   let now = null; // what an archive would hold: the server walks the whole folder for it, so it is asked once, and again after a save
@@ -42,6 +43,7 @@ export function backupBody(ctx) {
   function paint(d) {
     const busy = saving.has(project) || d.saving;
     const removed = arr(d.removed);
+    fact.textContent = d.bytes ? fmt.bytes(d.bytes) : "nothing kept";
     add(clear(el),
       h("p", { class: "small muted wd-note" }, `One file with this world's folder in it${now ? `: ${files(now.files)}, ${fmt.bytes(now.bytes)} when this page was opened` : ""}. It is kept in the platform's folder, under ${d.folder}, which holds ${d.bytes ? fmt.bytes(d.bytes) : "nothing"} now. For a second disk, copy it from there. An archive holds everything in the world, its session notes too: keep it as private as they are.`),
       h("div", { class: "row wrap" },
@@ -76,7 +78,7 @@ export function backupBody(ctx) {
   }
 
   reload();
-  return { el, reload };
+  return { el, fact, reload };
 }
 
 /** What stayed out of an archive or a kept folder, each with why. */
