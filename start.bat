@@ -5,6 +5,8 @@ rem Close this window to stop it. Extra arguments are passed through (e.g. --no-
 setlocal
 set ROOT=%~dp0.
 cd /d "%ROOT%"
+rem The chat runs the Claude program on this PC, and that program decides which model "Opus" or "Sonnet" is: keep it current.
+where claude >nul 2>nul && start "" /b cmd /c "claude update >nul 2>nul"
 where py >nul 2>nul && (set PY=py -3) || (set PY=python)
 %PY% "%ROOT%\scripts\film_production\desk\server.py" --port 8770 %*
 if errorlevel 1 (

@@ -2,8 +2,8 @@
 // One thread is shown at a time: the general conversation ("project") or one item's discussion ("<kind>:<id>").
 // The server keeps every thread in the project and the session to resume; the page reads a thread's turns when it is
 // opened and after each turn, and keeps none of it in storage. A turn that is still running for
-// another thread or project keeps writing into its own transcript. Claude's text is turned into DOM nodes by a small
-// safe renderer: nothing from the stream or the stored turns is ever parsed as HTML.
+// another thread or project keeps writing into its own transcript. Claude's text is turned into DOM nodes by
+// markdown.js: nothing from the stream or the stored turns is ever parsed as HTML.
 // While a turn runs, one line says what Claude is doing, for how long, with Stop; a message written meanwhile is held
 // as the next one (nextmessage.js).
 
@@ -16,6 +16,7 @@ import { openRoutines, routineMessage } from "./routines.js";
 import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
 import { GEMINI, READS, MODELS, ALLOWANCE, UNPROVEN, stepOf, answering, goesTo, switched, whoOf, modelName } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
+import { renderRich } from "./markdown.js";
 
 const FOLLOW_KEY = "film-desk.follow";
 const MODEL_KEY = "film-desk.model."; // + the world: the model the director picked there
@@ -62,121 +63,6 @@ function store(op, key, value) {
     // private mode or no storage: the choice just does not persist
   }
   return null;
-}
-
-// ----------------------------------------------------------------------------- the safe renderer
-const INLINE = /(`[^`\n]+`|\*\*[^*\n]+?\*\*)/;
-const CODE_SPAN = /^`[^`\n]+`$/;
-const BOLD_SPAN = /^\*\*[^*\n]+?\*\*$/;
-
-/** Inline `code` and **bold** to nodes; everything else stays literal text. */
-function inline(text, allowBold = true) {
-  const out = [];
-  for (const part of text.split(INLINE)) {
-    if (!part) continue;
-    if (CODE_SPAN.test(part)) {
-      out.push(h("code", { class: "rev-cl-code" }, part.slice(1, -1)));
-    } else if (allowBold && BOLD_SPAN.test(part)) {
-      out.push(h("strong", {}, inline(part.slice(2, -2), false)));
-    } else {
-      out.push(part);
-    }
-  }
-  return out;
-}
-
-/** Split `text` into blocks: {type: "p", text} | {type: "list", ordered, start, items} | {type: "code", text}. */
-function parseBlocks(text) {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  const blocks = [];
-  let para = [];
-  let list = null;
-  const flushPara = () => {
-    if (para.length) blocks.push({ type: "p", text: para.join("\n") });
-    para = [];
-  };
-  const flushList = () => {
-    if (list) blocks.push(list);
-    list = null;
-  };
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/^\s*```/.test(line)) {
-      flushPara();
-      flushList();
-      // the rest of the opening line is a language label, kept as code when it is anything else
-      const info = line.trim().slice(3);
-      const code = /^[\w+#.-]*$/.test(info) ? [] : [info];
-      i++;
-      // only a line that is exactly three backticks closes the block
-      while (i < lines.length && lines[i].trim() !== "```") code.push(lines[i++]);
-      blocks.push({ type: "code", text: code.join("\n") });
-      continue;
-    }
-    const heading = /^\s{0,3}(#{1,6})\s+(.*)$/.exec(line);
-    if (heading) {
-      flushPara();
-      flushList();
-      blocks.push({ type: "h", level: heading[1].length, text: heading[2].replace(/\s+#+\s*$/, "") });
-      continue;
-    }
-    const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
-    const numbered = bullet ? null : /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
-    if (bullet || numbered) {
-      flushPara();
-      const ordered = !!numbered;
-      if (list && list.ordered !== ordered) flushList();
-      if (!list) list = { type: "list", ordered, start: ordered ? Number(numbered[1]) : 1, items: [] };
-      list.items.push(bullet ? bullet[1] : numbered[2]);
-      continue;
-    }
-    if (!line.trim()) {
-      flushPara();
-      flushList();
-      continue;
-    }
-    flushList();
-    para.push(line);
-  }
-  flushPara();
-  flushList();
-  return blocks;
-}
-
-function blockNode(block) {
-  if (block.type === "code") return h("pre", { class: "rev-cl-pre" }, h("code", {}, block.text));
-  if (block.type === "h") return h(block.level === 1 ? "h3" : block.level === 2 ? "h4" : "h5", { class: "rev-cl-h" }, inline(block.text));
-  if (block.type === "list") {
-    const items = block.items.map((item) => h("li", {}, inline(item)));
-    return block.ordered
-      ? h("ol", { class: "rev-cl-list", attrs: block.start > 1 ? { start: String(block.start) } : {} }, items)
-      : h("ul", { class: "rev-cl-list" }, items);
-  }
-  return h("p", { class: "rev-cl-p" }, inline(block.text));
-}
-
-/**
- * Show `text` in `container` as paragraphs, bullet and numbered lists and fenced code blocks.
- * `state` ({blocks: []}) is kept by the caller between calls: a block that has not changed keeps its node, so only the
- * block still growing is rebuilt on each delta and a selection in earlier text survives.
- */
-function renderRich(container, text, state) {
-  const blocks = parseBlocks(text);
-  blocks.forEach((block, i) => {
-    const key = JSON.stringify(block);
-    const old = state.blocks[i];
-    if (old && old.key === key) return;
-    const node = blockNode(block);
-    if (old) old.node.replaceWith(node);
-    else container.appendChild(node);
-    state.blocks[i] = { key, node };
-  });
-  while (state.blocks.length > blocks.length) state.blocks.pop().node.remove();
-}
-
-/** Markdown-ish `text` (headings, paragraphs, lists, code) into `container` as DOM nodes; never parsed as HTML. */
-export function richText(container, text) {
-  renderRich(container, String(text || ""), { blocks: [] });
 }
 
 // ----------------------------------------------------------------------------- turns as nodes

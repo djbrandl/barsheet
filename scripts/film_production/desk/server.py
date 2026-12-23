@@ -64,7 +64,8 @@ GET  /api/projects/<p>/timeline?scene=  one scene's cut: shots, structure, guide
                                     audio, timed notes
 POST /api/projects/<p>/note         {scope, text, kind?, v?, t?}                     -> fp note (scene, shot, job, or a version)
 POST /api/projects/<p>/board        {shot, file}                                     -> fp art ... board add
-POST /api/projects/<p>/audio        {scene, file, kind, label?, at?}                 -> fp audio add
+POST /api/projects/<p>/audio        {scene, file, kind, label?, at?, in?}            -> fp audio add
+POST /api/projects/<p>/song         {film, file ("" takes it off)}                   -> fp film set --song
 POST /api/projects/<p>/audio/set    {scene, id, label?, at?, in?, gain?, mute?}      -> fp audio set
 POST /api/projects/<p>/audio/remove {scene, id}                                      -> fp audio remove
 POST /api/projects/<p>/takes/verdict {job, take, verdict, note?, t?, symptoms?}      -> fp take (+ symptoms, route, notices)
@@ -570,6 +571,7 @@ class Turn:
         self.began = time.monotonic()
         self.limits = 1  # how many times the turn's time limit it may run
         self.parts: list[str] = []
+        self.broke = False  # a tool ran since the last words
         self.size = 0
         self.session: str | None = None
         self.tools: list[str] = []
@@ -584,12 +586,16 @@ class Turn:
         kind = ev.get("type")
         if kind == "text" and self.size < MAX_STORED:
             piece = ev.get("delta") or ""
+            if self.broke and piece:  # what is said after a tool is a paragraph of its own, as the page shows it live
+                piece = "\n\n" + piece
+            self.broke = self.broke and not piece
             self.parts.append(piece[:MAX_STORED - self.size])
             self.size += len(piece)
         elif kind == "session":
             self.session = ev.get("id")
             self.model = ev.get("model") or self.model
         elif kind in ("tool", "denied"):
+            self.broke = bool(self.parts)
             names = self.tools if kind == "tool" else self.denied
             if len(names) < MAX_TOOL_NAMES:
                 names.append(str(ev.get("name") or "tool")[:200])
@@ -2892,8 +2898,8 @@ class App:
                 animatic = {"v": cur.get("v"), "file": self.file_obj(name, base, str(max(found, key=lambda p: p.name.lower())))}
         audio = [{"id": x.get("id"), "kind": x.get("kind"), "label": x.get("label"), "at_s": x.get("at_s") or 0,
                   "in_s": x.get("in_s") or 0, "gain_db": x.get("gain_db") or 0, "mute": bool(x.get("mute")),
-                  "made_from": self.made_from_view(L.data, sc, x),
-                  "file": self.file_obj(name, base, x.get("path"))} for x in sc.get("audio") or []]
+                  "made_from": self.made_from_view(L.data, sc, x), "film_song": bool(x.get("film_song")),
+                  "file": self.file_obj(name, base, x.get("path"))} for x in fp.scene_sounds(L, sc)]
         audio.sort(key=lambda x: AUDIO_ORDER.get(x["kind"], len(AUDIO_ORDER)))
         notes = sorted(({"t": n["t"], "text": n.get("text"), "by": n.get("by"), "date": n.get("date")}
                         for n in sc.get("notes") or []
@@ -3359,6 +3365,24 @@ class App:
         path = self.claim(base, path, moves, "boards")
         return self.write_claiming(name, ["art", str(base), shot, "board", "add", path], moves)
 
+    def film_song(self, name: str, body: dict) -> dict:
+        """{film, file}: the film's finished song, from the inbox or the world's own files; file "" takes it off."""
+        base = self.proj_dir(name).resolve()
+        args = ["film", str(base), "set", need_id(body, "film")]
+        if body.get("file") == "":
+            out = {"ok": True, "line": self.write(name, "fp.py", [*args, "--song="])}
+        else:
+            path = self.media_arg(base, body.get("file"), "file", AUDIO_EXT)
+            same = base / "audio" / Path(path).name  # taken off and added again: the very file is there already
+            if Path(path).parent == base / "refs" / "_inbox" and same.is_file() and fp.file_sha1(same) == fp.file_sha1(Path(path)):
+                Path(path).unlink()
+                path = str(same)
+            moves: list = []
+            out = self.write_claiming(name, [*args, "--song=" + self.claim(base, path, moves, "audio")], moves)
+        n = next((e.get("n") for e in reversed(self.load(name)[0].data["log"])
+                  if str(e.get("event")).startswith(f"film {body['film']} set: song")), None)
+        return {**out, "n": n}  # n: the change an Undo puts back
+
     def audio_add(self, name: str, body: dict) -> dict:
         base = self.proj_dir(name).resolve()
         sid = need_id(body, "scene")
@@ -3371,6 +3395,8 @@ class App:
             args.append(f"--label={label}")
         if body.get("at") is not None:
             args.append(f"--at={as_number(body['at'], 'at', *fp.AUDIO_AT):.3f}")
+        if body.get("in") is not None:
+            args.append(f"--in={as_number(body['in'], 'in', *fp.AUDIO_IN):.3f}")
         moves: list = []
         file = self.claim(base, path, moves, "audio")  # before the options: Python 3.11's argparse takes it nowhere else
         return self.write_claiming(name, ["audio", str(base), sid, "add", file, *args], moves)
@@ -4111,7 +4137,9 @@ class App:
             film = self.film_of(L, name, fid) or fp.pick_film(L.data, None)
         except fp.UserError as exc:
             raise self.film_refusal(exc, name)
-        out = {"film": film["id"], "scope": fp.FILM_SCOPE + film["id"]}
+        song = film.get("song")
+        out = {"film": film["id"], "scope": fp.FILM_SCOPE + film["id"], "film_song": song and {
+            "label": song.get("label"), "seconds": song.get("seconds"), "file": self.file_obj(name, base, song.get("path"))}}
         for kind in PROJECT_TEXT:
             sl = fp.slot("film", film, kind) if kind in fp.FILM_KINDS else fp.slot(fp.PROJECT, L.data, kind)
             cur, said = fp.chosen(sl)
@@ -6580,7 +6608,7 @@ def make_handler(app: App):
                 fn, code = paid[sub]
                 return self._json(code, fn(name, self._body()))
             routes = {"review": app.review, "cast": app.cast_add, "location": app.location_add,
-                      "note": app.note_add, "board": app.board_add, "audio": app.audio_add,
+                      "note": app.note_add, "board": app.board_add, "audio": app.audio_add, "song": app.film_song,
                       "audio/set": app.audio_set, "audio/remove": app.audio_remove,
                       "takes/verdict": app.take_verdict, "takes/note": app.take_note, "takes/judge": app.take_judge,
                       "takes/cap": app.take_cap, "check": app.check, "thread/reset": app.thread_reset,

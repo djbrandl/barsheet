@@ -80,7 +80,7 @@ const SECTIONS = {
   "Waiting on you": "waiting", "Out of date": "stale", Flags: "flag", Background: "background", Scenes: "storyboard", Films: "film",
   Spend: "money", Assets: "assets", "Real games and worlds": "world", Backup: "backup", Learnings: "idea",
   "This film": "settings", "World settings": "settings", Lines: "lines", Sounds: "sound", "References, in order": "library",
-  Idea: "idea", Script: "script", "Song brief": "sound", "Spoken lines": "lines", Jobs: "shots", Shots: "storyboard",
+  Idea: "idea", Script: "script", Song: "sound", "Song brief": "note", "Spoken lines": "lines", Jobs: "shots", Shots: "storyboard",
   "Readiness by shot": "ready", Cast: "person", Places: "place", "Voices and sound": "sound", Guides: "film",
   "What the draft assumed": "claude", Wanted: "inbox", Library: "library", Looks: "look", Inbox: "inbox", "Loose files": "inbox",
   Locks: "lock", Package: "package", Run: "start", Takes: "film", "The take": "read", "What was logged": "list", "Recorded call": "list",

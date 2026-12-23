@@ -117,12 +117,6 @@
 .fl-read-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
 .fl-read-head b { color: var(--text); font-weight: 600; }
 .fl-read-text { overflow-wrap: anywhere; max-height: 420px; overflow-y: auto; line-height: 1.55; }
-.fl-read-text > :first-child { margin-top: 0; }
-.fl-read-text p { margin: 0 0 10px; }
-.fl-read-text .md-h { margin: 14px 0 6px; font-size: 14px; font-weight: 600; color: var(--text); }
-.fl-read-text .md-list { margin: 0 0 10px; padding-left: 20px; }
-.fl-read-text .md-list li { margin: 2px 0; }
-.fl-read-text code { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; padding: 0 3px; background: var(--hover); }
 .fl-parts { margin-top: 20px; }
 .fl-links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
 .fl-links a { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }

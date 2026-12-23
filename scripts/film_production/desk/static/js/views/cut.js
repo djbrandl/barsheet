@@ -173,7 +173,7 @@ function normalize(raw) {
     said: texts(d.said),
     audio: objs(d.audio).map((a) => ({
       id: str(a.id), kind: str(a.kind), label: str(a.label), at: num(a.at_s), in: Math.max(0, num(a.in_s)),
-      gainDb: num(a.gain_db), mute: a.mute === true, file: a.file && typeof a.file === "object" ? a.file : null,
+      gainDb: num(a.gain_db), mute: a.mute === true, ofFilm: a.film_song === true, file: a.file && typeof a.file === "object" ? a.file : null,
       fromLine: a.made_from && typeof a.made_from === "object" ? str(a.made_from.line) : "",
       fromCurrent: a.made_from && typeof a.made_from === "object" ? a.made_from.current !== false : true,
     })).filter((a) => a.id),
@@ -1329,12 +1329,13 @@ function audioRow(mine, a, rec, track, z) {
     class: `tl-block tl-audio${mine.selected === a.id ? " selected" : ""}${a.mute ? " muted" : ""}${rec.dur > 0 ? "" : " unknown"}`,
     style: { left: `${rec.at * z}px`, width: `${widthPx}px` },
     dataset: { key: `audio:${a.id}` },
-    attrs: { tabindex: "0", role: "button", "aria-label": `${a.label || a.id}, ${a.kind}, starts at ${fmt.tc(Math.max(0, rec.at))}${rec.at < 0 ? " before the scene" : ""}. Drag sideways to move it.` },
+    attrs: { tabindex: "0", role: "button", "aria-label": `${a.label || a.id}, ${a.kind}, starts at ${fmt.tc(Math.max(0, rec.at))}${rec.at < 0 ? " before the scene" : ""}. ${a.ofFilm ? "The film's song." : "Drag sideways to move it."}` },
     title: `${a.label || a.id}: starts at ${rec.at < 0 ? "-" : ""}${fmt.tc(Math.abs(rec.at))}`,
   },
     rec.wave && span > 0 ? waveCanvas(rec, widthPx) : null,
     state ? h("span", { class: "tl-audio-state red" }, state) : a.mute ? h("span", { class: "tl-audio-state" }, "muted in the cut") : null);
-  block.addEventListener("pointerdown", (e) => dragDown(mine, e, a.id, block));
+  if (a.ofFilm) block.addEventListener("click", () => select(mine, a.id)); // it keeps step with the film: not dragged
+  else block.addEventListener("pointerdown", (e) => dragDown(mine, e, a.id, block));
   block.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -1356,7 +1357,7 @@ function audioRow(mine, a, rec, track, z) {
   muteBtn.dataset.key = `mute:${a.id}`;
   const label = h("div", { class: "tl-audio-label" },
     h("span", { class: "truncate", title: a.label }, a.label || a.id),
-    h("span", { class: "row tl-audio-sub" }, h("span", { class: "faint small" }, a.kind || "sound"), muteBtn));
+    h("span", { class: "row tl-audio-sub" }, h("span", { class: "faint small" }, a.ofFilm ? "the film's song" : a.kind || "sound"), muteBtn));
   return laneRow(label, track(block), "tl-audio-row");
 }
 
@@ -1470,6 +1471,27 @@ function select(mine, id) {
   renderInspector(mine);
 }
 
+/** The film's song, picked on the timeline: it is changed on Idea, or laid by hand on this scene. */
+function filmSongInspector(mine, a, box) {
+  const project = mine.project;
+  const scene = mine.D.scene.id;
+  mine.insp = null;
+  const own = button("Place it by hand in this scene", { small: true, onClick: async () => {
+    own.disabled = true;
+    const ok = await attempt(() => api.audioAdd(project, { scene, file: a.file.path, kind: "song", label: a.label, at: a.at, in: a.in }));
+    own.disabled = false;
+    if (!ok) return;
+    toast("The song is this scene's own now: move it, trim it or set its level. The other scenes keep the film's.", "ok");
+    if (T === mine) mine.selected = null;
+    await afterWrite(mine, project);
+  } });
+  add(clear(box), h("div", { class: "card tl-insp" },
+    h("div", { class: "row wrap" }, h("span", { class: "tl-insp-title truncate" }, a.label), h("span", { class: "faint small" }, "the film's song"),
+      h("span", { class: "spacer" }), button("Close", { kind: "ghost small", onClick: () => select(mine, a.id) })),
+    h("p", { class: "small muted" }, `It runs under every scene in step: this scene starts ${fmt.tc(a.in)} into it.`),
+    h("div", { class: "row wrap" }, a.file && a.file.exists ? own : null, h("a", { class: "btn small", href: stepHref(project, mine.film, "idea") }, "Change the song on Idea"))));
+}
+
 function renderInspector(mine) {
   const box = mine.els.insp;
   const a = mine.selected && mine.D ? mine.D.audio.find((x) => x.id === mine.selected) : null;
@@ -1478,6 +1500,7 @@ function renderInspector(mine) {
     clear(box);
     return;
   }
+  if (a.ofFilm) return filmSongInspector(mine, a, box);
   const values = { label: a.label, at: round(a.at, 3), in: round(a.in, 3), gain: round(a.gainDb, 2), mute: a.mute };
   const from = `${a.fromLine}:${a.fromCurrent}`;
   if (mine.insp && mine.insp.id === a.id && mine.insp.from === from) {

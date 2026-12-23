@@ -107,6 +107,8 @@ export const api = {
   /** body: {shot, file}; file = a project-relative image path. */
   boardAdd: (p, body) => request("POST", pUrl(p, "/board"), body),
   /** body: {scene, file, kind, label?, at?} */
+  /** body: {film, file}: the film's finished song; file "" takes it off. */
+  filmSong: (p, body) => request("POST", pUrl(p, "/song"), body),
   audioAdd: (p, body) => request("POST", pUrl(p, "/audio"), body),
   /** body: {scene, id, label?, at?, in?, gain?, mute?} */
   audioSet: (p, body) => request("POST", pUrl(p, "/audio/set"), body),

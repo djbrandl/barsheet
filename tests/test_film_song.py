@@ -1,0 +1,110 @@
+"""A film's finished song: it needs no scene, plays under every scene in step, and the texts the desk shows are formatted."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from test_find import NODE, page_code  # noqa: E402
+from test_film_desk import desk, server  # noqa: E402,F401
+from test_one_press import last, plain, run  # noqa: E402
+from test_targets import fp, load, touch  # noqa: E402
+
+
+@pytest.fixture
+def bare(tmp_path):
+    p = tmp_path / "w"
+    run(p, "init", "--title", "W")
+    return p
+
+
+def scene_with_shot(p, sid, seconds):
+    run(p, "scene", "add", sid, "--name", sid, "--film", "f01")
+    run(p, "job", sid, "add", f"j_{sid}", "--duration", str(seconds))
+
+
+def under(p, sid):
+    L = fp.Ledger(str(p)).load()
+    return fp.scene_sounds(L, next(s for s in L.data["scenes"] if s["id"] == sid))
+
+
+def test_a_song_goes_on_a_film_with_no_scene_and_undo_takes_it_off(bare, capsys):
+    p, was = bare, load(bare)
+    run(p, "film", "set", "f01", "--song", str(touch(p / "audio/waltz.wav", b"RIFF")))
+    song = load(p)["films"][0]["song"]
+    assert (song["path"], song["label"]) == ("audio/waltz.wav", "waltz") and song["sha1"]
+    run(p, "status")
+    assert 'finished song "waltz"' in capsys.readouterr().out
+    run(p, "revert", last(p))
+    assert plain(load(p)) == plain(was) and (p / "audio/waltz.wav").is_file()
+    run(p, "film", "set", "f01", "--song", str(touch(p / "audio/words.txt", b"no")), code=1)
+
+
+def test_it_runs_in_step_under_every_scene_that_has_no_song_of_its_own(bare):
+    p = bare
+    run(p, "film", "set", "f01", "--song", str(touch(p / "audio/waltz.wav", b"RIFF")))
+    for sid, s in (("s01", 12), ("s02", 8), ("s03", 5)):
+        scene_with_shot(p, sid, s)
+    assert [(x["id"], x["in_s"]) for sid in ("s01", "s02", "s03") for x in under(p, sid)] == [("song", 0), ("song", 12), ("song", 20)]
+    run(p, "audio", "s02", "add", str(touch(p / "audio/own.wav", b"RIFF2")), "--kind", "song")
+    assert [x["id"] for x in under(p, "s02")] == ["a01"] and under(p, "s03")[0]["in_s"] == 20
+    led = load(p)
+    led["films"][0]["song"]["seconds"] = 15  # it has ended before the third scene
+    (p / "production.json").write_text(json.dumps(led), encoding="utf-8")
+    assert under(p, "s03") == [] and [x["id"] for x in under(p, "s01")] == ["song"]
+
+
+def test_a_turn_reads_no_song_from_outside_the_world_and_removes_no_film_that_has_one(bare, monkeypatch, capsys):
+    p = bare
+    run(p, "film", "add", "--title", "Second")
+    run(p, "film", "set", "f02", "--song", str(touch(p / "audio/waltz.wav", b"RIFF")))
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    run(p, "film", "remove", "f02", code=3)
+    from film_production.desk import fp_mcp
+    assert "song" in fp_mcp.FP_PATH_DESTS
+
+
+def test_the_desk_takes_a_dropped_song_and_the_same_file_again(desk):
+    d = desk
+    up = lambda: d.post("/api/projects/alpha/upload?name=waltz.wav", raw=b"RIFFsong", ctype="audio/wav")
+    films = d.get("/api/projects/alpha")[1]["films"]
+    fid = films[0]["id"]
+    for _ in range(2):  # put on, taken off, and the very same file dropped again
+        status, sent = up()[:2]
+        assert status == 201
+        status, out = d.post("/api/projects/alpha/song", {"film": fid, "file": sent["file"]["path"]})[:2]
+        assert status == 200 and out["n"]
+        got = d.get(f"/api/projects/alpha/story?film={fid}")[1]["film_song"]
+        assert got["label"] == "waltz" and got["file"]["exists"] and got["file"]["path"].endswith("audio/waltz.wav")
+        assert d.post("/api/projects/alpha/song", {"film": fid, "file": ""})[0] == 200
+        assert d.get(f"/api/projects/alpha/story?film={fid}")[1]["film_song"] is None
+    assert d.post("/api/projects/alpha/song", {"film": fid, "file": "../../x.wav"})[0] in (400, 404)
+
+
+def test_what_is_said_after_a_tool_is_a_paragraph_of_its_own():
+    t = server.Turn(None, "do")
+    for ev in ({"type": "tool", "name": "Read"}, {"type": "text", "delta": "First"}, {"type": "text", "delta": " words."}, {"type": "tool", "name": "fp"},
+               {"type": "tool", "name": "fp"}, {"type": "text", "delta": "Then"}, {"type": "text", "delta": " more."}):
+        t.see(ev)
+    assert t.text == "First words.\n\nThen more."
+
+
+@NODE
+def test_the_marks_of_a_text_are_read_and_the_rest_stays_as_typed(tmp_path):
+    text = """# Title\n\nPlace: the shop\nCast: A, B\n\n| Scene | Length |\n|---|--:|\n| s01 `a|b` | 12 s |\n| s02 |\n\n- one\n  - under it\n- two\n\n1. first\n\n---\na | b is no table\n```\n# code\n```"""
+    got = page_code(tmp_path, "const { parseBlocks } = await import('./js/markdown.js'); out(parseBlocks(DATA));", text)
+    assert [b["type"] for b in got] == ["h", "p", "table", "list", "list", "rule", "p", "code"]
+    assert got[1]["text"] == "Place: the shop\nCast: A, B"
+    assert got[2] == {"type": "table", "head": ["Scene", "Length"], "align": ["", "right"], "rows": [["s01 `a|b`", "12 s"], ["s02", ""]]}
+    assert [x["depth"] for x in got[3]["items"]] == [0, 1, 0] and got[7]["text"] == "# code"
+
+
+@NODE
+def test_a_text_that_is_still_being_written_never_breaks_the_page(tmp_path):
+    text = "**bold** and *it* 2 * 3 * 4\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nx"
+    got = page_code(tmp_path, "const { parseBlocks } = await import('./js/markdown.js'); out([...DATA].map((_, i) => parseBlocks(DATA.slice(0, i)).length));", text)
+    assert got[-1] == 3

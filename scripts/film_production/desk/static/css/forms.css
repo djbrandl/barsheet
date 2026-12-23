@@ -86,8 +86,15 @@
 .st-title { display: flex; align-items: center; gap: 8px; font-size: 16px; margin: 0; }
 .st-acts { margin-left: auto; gap: 8px; }
 .st-meta { gap: 8px; align-items: center; }
-.st-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; background: var(--bg);
+.st-text { overflow-wrap: anywhere; line-height: 1.55; background: var(--bg);
   border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 14px 16px; }
+.st-text.md > * { max-width: 78ch; }
+.st-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.st-song { display: flex; flex-direction: column; gap: 10px; }
+.st-song audio { width: 100%; }
+.st-song-name { font-weight: 600; overflow-wrap: anywhere; }
+.st-song .tl-drop { margin: 0; flex-wrap: wrap; }
+.st-col.over { border-color: var(--focus); }
 .st-edit { width: 100%; font-family: var(--mono); font-size: 13px; line-height: 1.5; }
 
 /* ---- the Platform screen ---- */
@@ -96,7 +103,6 @@
 .pf-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .pf-proposal { background: var(--raised); border-radius: var(--radius-s); padding: 6px 10px; }
 .pf-caps { line-height: 1.55; }
-.pf-caps .rev-cl-h { margin: 14px 0 6px; }
 
 /* ---- Film's learning composer ---- */
 .ov-learnform { margin-top: 10px; }

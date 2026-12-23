@@ -1,5 +1,6 @@
 // barsheet: DOM helpers and the shared components. Nothing here ever turns data into HTML: text goes in as text.
 
+import { richText } from "./markdown.js";
 import { api, ApiError } from "./api.js";
 import { face, titled } from "./icons.js";
 
@@ -456,7 +457,10 @@ export function reader({ title, textUrl }) {
   modal({ title, body, wide: true });
   api.text(textUrl).then(
     (d) => {
-      clear(body).appendChild(document.createTextNode(d.text));
+      if (/\.(md|markdown)$/i.test(d.path || "")) {
+        body.classList.replace("reader", "md-page");
+        richText(body, d.text);
+      } else clear(body).appendChild(document.createTextNode(d.text));
       if (d.truncated) body.appendChild(h("p", { class: "muted" }, "\n(The file is longer; this is its first part.)"));
     },
     (e) => clear(body).appendChild(h("p", { class: "red" }, errorText(e))));
@@ -586,49 +590,4 @@ export function openFile(file, project, siblings, { discuss } = {}) {
       (e) => clear(body).appendChild(h("p", { class: "red" }, errorText(e))));
   }
   return toast("This kind of file cannot be shown here.", "error");
-}
-
-/**
- * The small markdown the desk's texts use, as DOM nodes (never innerHTML): headings (#), list items ("- ", "* ",
- * "1. "), paragraphs, and inline `code` and **bold**. Anything else stays plain text.
- */
-export function markdownNodes(text) {
-  const inline = (line) => {
-    const out = [];
-    const re = /`([^`]+)`|\*\*([^*]+)\*\*/g;
-    let at = 0;
-    let m;
-    while ((m = re.exec(line))) {
-      if (m.index > at) out.push(line.slice(at, m.index));
-      out.push(m[1] !== undefined ? h("code", {}, m[1]) : h("strong", {}, m[2]));
-      at = re.lastIndex;
-    }
-    if (at < line.length) out.push(line.slice(at));
-    return out;
-  };
-  const nodes = [];
-  let list = null;
-  let para = [];
-  const flushPara = () => { if (para.length) nodes.push(h("p", {}, inline(para.join(" ")))); para = []; };
-  const flushList = () => { if (list) nodes.push(list.el); list = null; };
-  for (const raw of String(text || "").split(/\r?\n/)) {
-    const line = raw.trimEnd();
-    const head = /^(#{1,6})\s+(.*)$/.exec(line);
-    const item = /^\s*(?:[-*]|(\d+)[.)])\s+(.*)$/.exec(line);
-    if (!line.trim()) { flushPara(); flushList(); continue; }
-    if (head) {
-      flushPara(); flushList();
-      nodes.push(h(head[1].length <= 2 ? "h3" : "h4", { class: "md-h" }, inline(head[2])));
-    } else if (item) {
-      flushPara();
-      const ordered = item[1] !== undefined;
-      if (!list || list.ordered !== ordered) { flushList(); list = { ordered, el: h(ordered ? "ol" : "ul", { class: "md-list" }) }; }
-      list.el.appendChild(h("li", {}, inline(item[2])));
-    } else {
-      flushList();
-      para.push(line.trim());
-    }
-  }
-  flushPara(); flushList();
-  return nodes;
 }

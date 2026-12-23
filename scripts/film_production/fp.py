@@ -18,6 +18,7 @@ import importlib.util
 import json
 import math
 import os
+import shutil
 import re
 import sys
 import unicodedata
@@ -1462,6 +1463,8 @@ def film_line(L: Ledger, film: dict) -> str:
             f"script {vline(slot('film', film, 'script'))} | finish {(film.get('finish') or {}).get('state') or '-'}"
             f" | spend {money(f['spend']['total'])}"
             + (f" of {money(f['budget_usd'])} budget" if f["budget_usd"] is not None else "")
+            + (f" | finished song \"{song['label']}\"" + (f", {num(song['seconds'])} s" if song.get("seconds") else "")
+               if (song := film.get("song")) else "")
             + f" | waiting {f['waiting']}]")
 
 
@@ -1789,7 +1792,7 @@ def take_route(data, job: dict, take: dict) -> list[dict]:
                 f"{sc['id']}'s plan or beats, then the pre-vis"
         elif key in ("acting", "artefact"):
             items, where = [f"job:{job['id']}"], f"{prompt}: {s['first'][0].lower()}{s['first'][1:]}"
-        elif key == "sound" and sc.get("audio"):
+        elif key == "sound" and scene_sounds(L, sc):
             items, where = [f"timeline:{sc['id']}"], f"the sound laid under {sc['id']}"
         out.append({"key": key, "label": s["label"], "step": s["step"], "first": s["first"],
                     "where": where or s["first"], "points_at": items})
@@ -3527,6 +3530,38 @@ def audio_label(text: str) -> str:
     if len(label) > AUDIO_LABEL_MAX:
         raise UserError(f"label is too long: keep it under {AUDIO_LABEL_MAX} characters")
     return label
+
+
+def film_song(L: Ledger, film: dict, path: str) -> dict:
+    """A film's finished song as the film holds it: one file, under every scene in step (scene_sounds)."""
+    f = need_file(L, path)
+    if f.suffix.lower() not in AUDIO_EXT:
+        raise UserError(f"{f.name} is not a sound file ({', '.join(AUDIO_EXT)})")
+    from film_production import review_run  # it imports this module
+    tool = os.environ.get("FILM_FFPROBE") or shutil.which("ffprobe")
+    seconds = (review_run.probe(review_run.tool_cmd(tool), f) or {}).get("duration") if tool else None
+    sha, size, _ = facts(f)
+    return {"path": store_path(L, f), "label": audio_label(f.stem[:AUDIO_LABEL_MAX]), "sha1": sha, "bytes": size,
+            "seconds": num(round(seconds, 3)) if seconds else None, "date": now()}
+
+
+def scene_sounds(L: Ledger, sc: dict) -> list[dict]:
+    """The sounds under a scene: those laid on it and, unless it has a song of its own, the film's song from where the
+    scenes before it have brought it. That one is `film_song`: it is in the ledger once, on the film."""
+    laid = sc.get("audio") or []
+    film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
+    song = (film or {}).get("song")
+    if not song or any(x.get("kind") == "song" for x in laid):
+        return laid
+    before = 0.0
+    for x in film_scenes(L.data, film):
+        if x["id"] == sc["id"]:
+            break
+        before += scene_planned_s(L, x) or 0
+    if song.get("seconds") and before >= song["seconds"]:
+        return laid  # it has ended before this scene
+    return [{"id": "song", "kind": "song", "path": song["path"], "sha1": song["sha1"], "label": song["label"], "at_s": 0,
+             "in_s": num(round(before, 3)), "gain_db": 0, "mute": False, "film_song": True}, *laid]
 
 
 def cmd_audio(a):
@@ -6875,6 +6910,8 @@ def cmd_film(a):
         film = new_film(data, title, free_text(a.about or "", "the description", ABOUT_MAX), a.order,
                         length(a.length) if a.length is not None else None)
         fid = film["id"]
+        if a.song is not None:
+            raise refusal("Add the film first, then its song.", f"fp film {L.cli} set FID --song FILE")
         if background:
             film["background"] = background
         if a.budget is not None and budget(a.budget) is not None:
@@ -6887,6 +6924,8 @@ def cmd_film(a):
     film = find_film(data, a.fid)
     if a.op == "fork":
         return _fork_film(L, a, film)
+    if a.song is not None and a.op != "set":
+        raise refusal("A film's song is set on the film.", f"fp film {L.cli} set {film['id']} --song FILE")
     if a.op == "remove":
         if any(x is not None for x in (a.title, a.about, a.length, a.budget, a.order, background)):
             raise refusal("Removing a film takes no field.", f"fp film {L.cli} remove {film['id']}")
@@ -6910,6 +6949,14 @@ def cmd_film(a):
     if a.budget is not None:
         film["budget_usd"] = budget(a.budget)
         changed.append(f"budget {money(film['budget_usd']) if film['budget_usd'] is not None else '-'}")
+    if a.song is not None:
+        if a.song.strip():
+            film["song"] = film_song(L, film, a.song)
+            changed.append(f"song \"{film['song']['label']}\"")
+        elif film.pop("song", None):
+            changed.append("song - (the file stays)")
+        else:
+            raise refusal(f"Film {film['id']} has no song.")
     if a.order is not None:
         film["order"] = a.order
         changed.append(f"order {a.order}")
@@ -6929,7 +6976,7 @@ def cmd_film(a):
         changed.append("review on arrival on: what the director adds from now on is uploaded to Google for Gemini's facts")
     if not changed:
         raise refusal(f"Nothing to change: give film {film['id']} at least one new value.",
-                      "fields: --title, --about, --length, --budget, --order, --background, --background-file, "
+                      "fields: --title, --about, --length, --budget, --song, --order, --background, --background-file, "
                       "--review-arrivals")
     L.save(f"film {film['id']} set: {', '.join(changed)}")
     if a.review_arrivals is not None:
@@ -7985,6 +8032,8 @@ def build_parser() -> Parser:
     s.add_argument("--about")
     s.add_argument("--length", help="the film's target length in seconds; \"\" clears")
     s.add_argument("--budget", help="the film's budget in dollars (the director's; it warns, a job's cap refuses); \"\" clears")
+    s.add_argument("--song", help="set: the film's finished song, a sound file; it plays under every scene that has no song "
+                                  "of its own; \"\" takes it off")
     s.add_argument("--order", type=int)
     s.add_argument("--review-arrivals", choices=["on", "off"], help="set: each take and picture the director adds from now "
                    "on is uploaded to Google for Gemini's facts (the director's alone)")
@@ -8412,7 +8461,7 @@ def stored_film_held(a) -> bool:
         film = find_film(data, a.fid)
         on_it = [x for k in ("flags", "reports") for x in data.get(k) or []
                  if (item_path(data, x.get("item")) or [None, None])[:2] == ["films", film["id"]]]
-        return (bool(film_scenes(data, film) or on_it or film.get("background") or film.get("budget"))
+        return (bool(film_scenes(data, film) or on_it or film.get("background") or film.get("budget_usd") or film.get("song"))
                 or any(slot("film", film, k)["versions"] for k in FILM_KINDS))
     except (UserError, LedgerError, OSError):
         return False

@@ -4,8 +4,9 @@
 // first draft from the step before on an empty column, keeping a version or going back to it, Activity and Discuss. The columns are shared with the Script step (textPage).
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, emptyState, errorText, refusalWords, toast, modal, moreMenu, spinner, discussButton, versionSelect } from "../ui.js";
+import { h, add, clear, fmt, button, emptyState, errorText, refusalWords, toast, attempt, modal, moreMenu, spinner, discussButton, versionSelect } from "../ui.js";
 import { titled } from "../icons.js";
+import { richText } from "../markdown.js";
 import { activityButton, toastUndo, undoItem } from "../activity.js";
 import { compareItem } from "../compare.js";
 import { assumedCard } from "../assumed.js";
@@ -62,6 +63,11 @@ async function refresh(L) {
   L.sig = sig;
   L.texts = new Map();
   for (const kind of L.kinds) paintColumn(L, kind);
+  const song = JSON.stringify(d.film_song || null);
+  if (L.songBox && song !== L.songSig) { // else it stays as it is: it may be playing
+    L.songSig = song;
+    paintSong(L);
+  }
 }
 
 /** The address can name a version (story:v2): shown when the director goes there; the dropdown moves on from it. */
@@ -131,8 +137,7 @@ function paintColumn(L, kind) {
     kind === "story" ? clipLine(L.ctx, versions) : null,
     kind === "song"
       ? h("div", { class: "row wrap" },
-          h("span", { class: "small faint" }, "The world's brief for the music you make by hand: style, lyrics or instrumental, length, where the hits fall. Every film of the world shares it."),
-          button("Drop in the finished track", { small: true, onClick: () => dropTrack(L) }))
+          h("span", { class: "small faint" }, "The world's brief for the music you make by hand: style, lyrics or instrumental, length, where the hits fall. Every film of the world shares it."))
       : null,
     versions.length ? null : emptyColumn(L, kind, words),
     kind === "script" && versions.length && L.ctx.data && Array.isArray(L.ctx.data.scenes) && !L.ctx.data.scenes.length
@@ -156,9 +161,8 @@ function paintColumn(L, kind) {
     textBox.appendChild(h("div", { class: "muted small" }, spinner(), " Reading..."));
     textOf(L, kind, version).then((text) => {
       if (!textBox.isConnected) return;
-      clear(textBox).appendChild(text === null || text === undefined
-        ? h("p", { class: "small red" }, "The file could not be read.")
-        : document.createTextNode(text));
+      if (typeof text === "string") richText(textBox, text);
+      else clear(textBox).appendChild(h("p", { class: "small red" }, "The file could not be read."));
     });
   }
   if (hadFocus) {
@@ -285,87 +289,85 @@ async function remove(L, kind, which, names, done) {
   if (live === L) await after(L);
 }
 
-/**
- * "Drop in the finished track": a sound file from the inbox (or uploaded now) placed on a scene's timeline as kind
- * song, through the existing audio add.
- */
-async function dropTrack(L) {
-  const project = L.project;
-  let scenes = [];
-  let inbox = [];
+/** The sound files that wait in the world's inbox, to be used without sending them again. */
+async function soundsWaiting(L) {
+  const refs = await api.refs(L.project, L.film);
+  return arr(refs && refs.inbox).filter((f) => f && f.exists && f.kind === "audio" && f.path);
+}
+
+/** The film's song from a file on this PC: sent to the world, then set on the film. Nothing else has to be there yet. */
+async function takeSong(L, files) {
+  const f = files[0];
+  if (!f || L.songBusy) return;
+  if (!AUDIO_NAME.test(f.name)) return void toast("That is not a sound file. A song is a wav, mp3, flac, ogg or m4a.", "error");
+  L.songBusy = "Sending 0%";
+  paintSong(L);
   try {
-    const [model, refs] = await Promise.all([api.model(project, L.film), api.refs(project, L.film)]);
-    scenes = arr(model && model.scenes);
-    inbox = arr(refs && refs.inbox).filter((f) => f && f.exists && f.kind === "audio" && f.path);
+    let sent = null;
+    for (let n = 1; !sent; n++) { // a file of that name waits in the inbox: this one goes beside it under the next
+      const name = n === 1 ? f.name : f.name.replace(/(\.[^.]+)$/, `_${n}$1`);
+      try {
+        sent = await api.upload(L.project, n === 1 ? f : new File([f], name, { type: f.type }), (x) => {
+          L.songBusy = `Sending ${Math.round(x * 100)}%`;
+          if (L.songState) L.songState.textContent = L.songBusy;
+        });
+      } catch (e) {
+        if (e.status !== 409 || n > 20) throw e;
+      }
+    }
+    await setSong(L, sent.file.path);
   } catch (e) {
-    toast(errorText(e), "error");
+    toast(refusalWords(e), "error");
+  }
+  L.songBusy = "";
+  if (live === L) paintSong(L);
+}
+
+async function setSong(L, file) {
+  const res = await api.filmSong(L.project, { film: L.data.film, file });
+  toastUndo(L.ctx, file ? "The song is on the film. It plays under every scene on Cut." : "The song is off the film. Its file stays.", { n: res.n });
+  if (live === L) await after(L);
+}
+
+/** The finished song of the film: heard, replaced or taken off; with none, the place to drop it. */
+function paintSong(L) {
+  const box = L.songBox;
+  const song = L.data && L.data.film_song;
+  const busy = L.songBusy;
+  const picker = h("input", { type: "file", accept: ".wav,.mp3,.flac,.ogg,.m4a", class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
+    on: { change: () => { const files = [...picker.files]; picker.value = ""; takeSong(L, files); } } });
+  const choose = (label) => button(label, { small: true, onClick: () => picker.click() });
+  clear(box);
+  L.songState = null;
+  if (busy) {
+    L.songState = h("span", { class: "muted", attrs: { role: "status" } }, busy);
+    add(box, h("div", { class: "tl-drop" }, spinner(), L.songState));
     return;
   }
-  if (live !== L) return;
-  if (!scenes.length) return toast("This film has no scene to place a track on yet.", "info");
-  const sceneSel = h("select", { class: "select", attrs: { "aria-label": "Scene" } }, scenes.map((s) => h("option", { value: s.sid }, s.name ? `${s.sid} ${s.name}` : s.sid)));
-  const fileSel = h("select", { class: "select", attrs: { "aria-label": "Sound file" } });
-  const fill = (keep) => {
-    clear(fileSel).appendChild(h("option", { value: "" }, inbox.length ? "Choose a file from the inbox..." : "No sound in the inbox yet"));
-    for (const f of inbox) fileSel.appendChild(h("option", { value: f.path }, f.name));
-    if (keep) fileSel.value = keep;
-  };
-  fill();
-  const picker = h("input", { type: "file", accept: ".wav,.mp3,.flac,.ogg,.m4a", class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" } });
-  const upState = h("span", { class: "small muted" });
-  const label = h("input", { class: "input", type: "text", maxLength: 120, attrs: { "aria-label": "Label (empty: the file's name)" } });
-  const at = h("input", { class: "input narrow", type: "number", step: "0.01", value: "0", attrs: { "aria-label": "Starts at, seconds" } });
-  const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
-  let busy = false;
-  picker.addEventListener("change", async () => {
-    const f = picker.files && picker.files[0];
-    picker.value = "";
-    if (!f) return;
-    if (!AUDIO_NAME.test(f.name)) return void (problem.textContent = "Only sound files (wav, mp3, flac, ogg, m4a).");
-    try {
-      const r = await api.upload(project, f, (x) => { upState.textContent = `sending ${Math.round(x * 100)}%`; });
-      upState.textContent = "in the inbox";
-      if (r && r.file && r.file.path) {
-        inbox = [...inbox.filter((x) => x.path !== r.file.path), { ...r.file }];
-        fill(r.file.path);
-      }
-    } catch (e) {
-      upState.textContent = errorText(e);
-    }
-  });
-  const save = async (close) => {
-    if (busy) return;
-    problem.textContent = "";
-    if (!fileSel.value) return void (problem.textContent = "Choose the track.");
-    const sec = at.value.trim() === "" ? 0 : Number(at.value);
-    if (!Number.isFinite(sec)) return void (problem.textContent = "Starts at is a number of seconds.");
-    const body = { scene: sceneSel.value, file: fileSel.value, kind: "song", at: sec };
-    if (label.value.trim()) body.label = label.value.trim();
-    busy = true;
-    try {
-      await api.audioAdd(project, body);
-    } catch (e) {
-      problem.textContent = errorText(e);
-      busy = false;
-      return;
-    }
-    close();
-    toast(`The track is on the timeline of ${body.scene}.`, "ok");
-    if (live === L) await after(L);
-  };
-  modal({
-    title: "Drop in the finished track",
-    body: [
-      h("p", { class: "small muted" }, "The file moves from the inbox to the scene's sound and is placed as the song."),
-      h("div", { class: "field" }, h("label", {}, "Scene"), sceneSel),
-      h("div", { class: "field" }, h("label", {}, "Track"), h("div", { class: "row wrap" }, fileSel, button("Upload a file", { small: true, onClick: () => picker.click() }), upState, picker)),
-      h("div", { class: "field" }, h("label", {}, "Label (empty: the file's name)"), label),
-      h("div", { class: "field" }, h("label", {}, "Starts at (seconds on the scene's clock)"), at),
-      problem,
-    ],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Place the track", kind: "primary", onClick: (close) => save(close) }],
-  });
+  if (song) {
+    const f = song.file;
+    add(box,
+      h("div", { class: "row wrap" }, h("span", { class: "st-song-name" }, song.label),
+        song.seconds ? h("span", { class: "small muted" }, `${Math.floor(song.seconds / 60)}:${String(Math.floor(song.seconds % 60)).padStart(2, "0")}`) : null),
+      f && f.exists && f.url ? h("audio", { src: f.url, controls: true, preload: "metadata" }) : h("p", { class: "small red" }, "Its file is not on this PC."),
+      h("p", { class: "small muted" }, "This film's song. It plays under every scene on Cut, in step from one to the next."),
+      h("div", { class: "row wrap" }, choose("Replace the song"),
+        button("Remove the song", { small: true, onClick: () => attempt(() => setSong(L, "")) }), picker));
+    return;
+  }
+  const waiting = h("div", { class: "col" });
+  add(box, h("div", { class: "tl-drop" }, h("span", { class: "muted" }, "Drop the finished song here"), choose("Choose a file"), picker), waiting);
+  soundsWaiting(L).then((found) => {
+    if (live !== L || !waiting.isConnected || !found.length) return;
+    add(waiting, h("div", { class: "small muted" }, "Sound already in this world's inbox"),
+      found.map((f) => h("div", { class: "row wrap" }, h("span", { class: "truncate" }, f.name),
+        button("Use this one", { small: true, onClick: () => attempt(() => setSong(L, f.path)) }))));
+  }, () => {}); // the drop still works
 }
+
+const carriesFiles = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
+/** A file dropped beside the song's column would make the browser open it and leave the desk. */
+const dropGuard = (e) => { if (carriesFiles(e)) e.preventDefault(); };
 
 /**
  * A text step: one column per kind (story, script, song), and `extra(L)` -> {el, load()} under them (Script's spoken
@@ -378,8 +380,19 @@ export function textPage(kinds, focus, extra = null) {
       live = L;
       arrive(L);
       for (const kind of kinds) L.cols[kind] = h("section", { class: "st-col", attrs: { "aria-label": WORDS[kind][0] } });
+      let song = null;
+      if (kinds.includes("song")) { // the film's song stands over the world's brief; a drop anywhere in its column takes it
+        L.songBox = h("div", { class: "st-song" });
+        song = h("section", { class: "st-col", attrs: { "aria-label": "Song" }, on: {
+          dragover: (e) => { if (carriesFiles(e)) { e.preventDefault(); song.classList.add("over"); } },
+          dragleave: (e) => { if (!song.contains(e.relatedTarget)) song.classList.remove("over"); },
+          drop: (e) => { if (carriesFiles(e)) { e.preventDefault(); song.classList.remove("over"); takeSong(L, [...e.dataTransfer.files]); } },
+        } }, h("div", { class: "row wrap st-head" }, h("h2", { class: "st-title" }, titled("Song"))), L.songBox);
+        document.addEventListener("dragover", dropGuard);
+        document.addEventListener("drop", dropGuard);
+      }
       L.extra = extra ? extra(L) : null;
-      el.appendChild(h("div", { class: "st-page" }, h("div", { class: "st" }, kinds.map((k) => L.cols[k])), L.extra ? L.extra.el : null));
+      el.appendChild(h("div", { class: "st-page" }, h("div", { class: "st" }, kinds.map((k) => (k === "song" ? h("div", { class: "st-stack" }, song, L.cols[k]) : L.cols[k]))), L.extra ? L.extra.el : null));
       add(L.cols[kinds[0]], h("div", { class: "muted" }, spinner(), " Reading..."));
       ctx.setFocus({ view: kinds[0] === "story" ? "idea" : "script", label: focus });
       try {
@@ -402,6 +415,8 @@ export function textPage(kinds, focus, extra = null) {
       if (live === L && L.extra) L.extra.load();
     },
     unmount() {
+      document.removeEventListener("dragover", dropGuard);
+      document.removeEventListener("drop", dropGuard);
       live = null;
     },
   };

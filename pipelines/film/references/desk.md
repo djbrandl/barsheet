@@ -19,7 +19,7 @@ The steps are the navigation, in the order a film is usually made. The order is 
 |---|---|---|
 | World | the films with their step, length and spend; session notes; the Spend section; who answers each step; the contradictions Gemini named between its texts; the real games and worlds its designs belong to; what is out of date in every film and in the world's own things; its flags, learnings and settings; its archives and what was kept before each removal. Films, Out of date, Flags and Background are open; the rest is folded, each fold with its one fact, and opens at its address | new film, a variant of a film, film title, about, length, budget, order, removal; session notes, what is made from them, the write to the campaign file; world settings; the model per step; a check for contradictions, a flag from one; an archive |
 | Film (the strip) | one strip across the window in the film's own bars: scenes in order, each current job a stretch on its shots' range, each showing the furthest picture made for it. Above it one sentence: what waits on the director, what is running, or the next step, each a link to its place, with the Draft button of the next step beside it (also while takes wait); and planned length against the film's target. Below: this film's takes to pick, runs that failed and what is out of date, or the selected stretch | clearing a failed run; one press to redraft what is out of date; every Edit and Add below |
-| Idea | the film's idea, by version, and the world's song brief | new versions, an edit in place, going back to a version, keeping one, removals |
+| Idea | the film's idea, by version, the film's finished song and the world's song brief | drop, replace or take off the song, new versions, an edit in place, going back to a version, keeping one, removals |
 | Script | the film's script, by version, and the spoken lines scene by scene | new versions, an edit in place, going back to a version, keeping one, removals, lines |
 | Storyboard | one scene: rungs with their version menus, structure, continuity, shots, notes, history | scene and shot forms, continuity, boards, notes, going back to a version, keeping one |
 | Assets | first, readiness by shot: what each shot needs, what exists, its state, the earliest missing thing. Then cast, places, look and locks, voices and sound, guides (pre-vis and blockout, each its own job), the inbox. Its second page, **Pictures** (`.../assets/pictures`): what is wanted, the looks and the library, each picture with what made it | uploads, tags, descriptions, voices; state (draft, tested, locked); a lock's exact words; a cast member or place in words, its picture later; a wanted picture and the file that fills it; a picture made on this PC; another like one that is there, or its look on another subject; looks opened from a ComfyUI recipe, edited, copied and chosen |
@@ -86,6 +86,12 @@ A section of a film's home and of the world page (`#/p/<world>/out-of-date`: eve
 - **When no key counts:** the cursor is in a field, Ctrl, Alt or the Windows key is held, a dialog with nothing to rule on is open (J still opens over a shot's dialog, which has its own address), or the cursor is in the conversation. If the page took away the field being typed in, the keys wait for a click or Tab.
 - N and P stay put on Pick and Shots while the page holds something typed, words or a number, that is not saved; on every page the box says that going loses it.
 - The keys act on takes only. A learning on Platform is ruled by click.
+
+## The film's song
+
+A finished song belongs to the film, from the first day: drop it on **Song** on Idea, or choose the file. No scene has to be there. It plays under every scene on Cut, each scene starting where the ones before it have brought the song, and goes into the edit list and the watched cut the same way. "Place it by hand in this scene" on Cut gives a scene its own copy to move, trim and level; a scene with a song of its own does not get the film's. Removing it leaves the file; Undo is in the notice.
+
+A text written in markdown (the idea, the script, the song brief, a reply, a .md file) is shown formatted; Edit shows it as typed.
 
 ## Idea, script and song brief: editing and removing versions
 

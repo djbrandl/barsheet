@@ -22,7 +22,7 @@ fp film <p> fork <fid> [--title T]                        # the director's: the 
     #   its jobs was run, a report is about it, or it holds a scene that was not copied with it
     # add and set also take --budget USD (0.01 to 100000, "" clears; what the director means to spend: a desk turn may not
     #   set it, and going over it refuses nothing)
-    # set also takes --review-arrivals on|off: from then on each take and picture the director adds to the film is uploaded
+    # set also takes --song FILE (the film's finished song; "" takes it off), and --review-arrivals on|off: from then on each take and picture the director adds to the film is uploaded
     #   to Google for Gemini's facts, by the running desk; off by default, and the director's alone (desk.md, Runs)
     # add and set also take --background T | --background-file F (the film's background, at most 12000 characters; "" clears)
 fp background <p> [--film F] [--json]                            # read: the world's background, or with --film that film's

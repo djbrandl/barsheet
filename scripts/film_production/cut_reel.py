@@ -92,7 +92,7 @@ def layout(L, film: dict, probe=None) -> dict:
         out["held"].append([sid, [[x["job"]["id"], x["take"]["n"], x["take"].get("path"), x["take"].get("sha1"), x["start_s"], x["end_s"], x["in_s"]]
                                   for x in pieces],
                             [[x.get(k) for k in ("id", "path", "sha1", "at_s", "in_s", "gain_db", "mute")]
-                             for x in sc.get("audio") or []]])
+                             for x in fp.scene_sounds(L, sc)]])
         on = {x["job"]["id"] for x in pieces}
         for jb in sc["jobs"]:
             for t in cut_.all_picked(jb):
@@ -148,7 +148,7 @@ def layout(L, film: dict, probe=None) -> dict:
             out["shots"].append({"id": sh["id"], "scene": sid, "plan": [round(off + x, 3) for x in s] if s else None,
                                  "takes": [dict(x) for x in dict.fromkeys((("job", t["job"]), ("n", t["n"])) for t, _ in on_)],
                                  "covered_s": round(sum(n for _, n in on_), 3)})
-        for x in sc.get("audio") or [] if probe and length else []:
+        for x in fp.scene_sounds(L, sc) if probe and length else []:
             name = f"{sid}: sound {x.get('id')}"
             f = _file(L, x.get("path"), "audio")
             facts = probe(f) if f else None

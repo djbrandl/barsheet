@@ -6,7 +6,8 @@
 // and settings are on the world page.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, markdownNodes, nextTask } from "../ui.js";
+import { h, add, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, nextTask } from "../ui.js";
+import { richText } from "../markdown.js";
 import { face, titled } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
@@ -448,7 +449,7 @@ function readPane(L, st) {
   const text = h("div", { class: "fl-read-text", tabIndex: 0, attrs: { role: "region", "aria-label": cap(src.title) } }, spinner());
   add(host, h("div", { class: "fl-read-head" }, h("b", {}, cap(src.title)), h("a", { class: "small", href: src.link }, "Open its full view")), text);
   const mine = ++L.readSeq;
-  api.text(src.url).then((r) => { if (live === L && mine === L.readSeq) add(clear(text), markdownNodes((r && r.text) || "")); },
+  api.text(src.url).then((r) => { if (live === L && mine === L.readSeq) richText(text, r && r.text); },
     (e) => { if (live === L && mine === L.readSeq) clear(text).appendChild(h("span", { class: "red" }, errorText(e))); });
   return host;
 }
