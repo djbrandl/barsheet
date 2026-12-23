@@ -117,7 +117,7 @@ def test_every_read_route_is_found_in_the_desks_code():
 
 def test_a_world_that_exists_is_read_and_not_written(tmp_path):
     w = answers_worlds.old(tmp_path, 4)
-    answers_worlds.touch(w / "my_token.txt", "a key")
+    answers_worlds.touch(w / "my_token.txt", "r8_MADEUP" + "aB3d" * 8)  # a key is told by what it holds
     was = answers.fingerprint(w)
     answers.record(tmp_path / "record", w, parts=[])
     got = answers.recorded(tmp_path / "record")[1]
