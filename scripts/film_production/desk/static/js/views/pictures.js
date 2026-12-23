@@ -84,6 +84,7 @@ export function madeBlock(ctx, e, { href, model }) {
       ["seed", m.seed === null || m.seed === undefined ? none() : h("span", { class: "mono" }, String(m.seed))]]),
     ["route", m.route ? ROUTE_WORDS[m.route] || m.route : none()],
     ["references", m.references ? (m.references.length ? `${m.references.join(", ")}${m.by_hand ? " (as laid out for it)" : ""}` : m.by_hand ? "none laid out" : "none sent") : none()],
+    m.style ? ["style", m.style] : null,
     m.by_run ? ["ComfyUI", m.graph && e.file && e.file.url
       ? [h("a", { href: e.file.url, download: e.file.name }, "The file"), " holds its graph: drop it on ComfyUI's canvas to open it."]
       : "the file holds no graph, so ComfyUI cannot open it as a workflow"] : null,
@@ -126,7 +127,7 @@ export function handButton(ctx, e, { refs, copy, out }) {
     b.setAttribute("aria-disabled", "true");
     const copied = await copy(b); // first, while the press still counts for the browser
     try {
-      const r = await api.handPrepare(ctx.project, { id: e.id, prompt: e.prompt });
+      const r = await api.handPrepare(ctx.project, { id: e.id, prompt: e.sent || "" });
       const n = r.references.length;
       add(clear(out), h("div", { class: "small muted", attrs: { role: "status" } },
         copied ? "The prompt is copied. " : "", n ? `${r.opened ? "The folder is open" : "The folder could not be opened"}, with ${n === 1 ? "1 reference" : `${n} references`} in the prompt's order: ` : "", n ? h("span", { class: "mono" }, r.folder) : ""));

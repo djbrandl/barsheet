@@ -155,12 +155,51 @@ def words_alone(fp, data, entry) -> str | None:
     return None
 
 
+# ----------------------------------------------------------------------------- the style (styles.py)
+def style_of(fp, data, entry) -> tuple[dict | None, str, str | None]:
+    """styles.chosen for a picture. One that is a change of another picture keeps the style it starts from, unless it has a
+    style of its own."""
+    if parent(entry) and not entry.get("style"):
+        return None, "picture", None
+    return fp.styles.chosen(data, fp.looks.film_of(data, entry), entry)
+
+
+def sent_words(fp, L, entry) -> str:
+    """An entry's prompt as it goes out: with the style in use, and its example pictures named when they go along."""
+    style = style_of(fp, L.data, entry)[0]
+    along = sum(what.startswith(fp.STYLE_ONLY) for what, _ in fp.hand_references(L, entry)) if (
+        fp.styles.refs(style) and entry.get("route") in fp.HAND_ROUTES) else 0
+    return fp.styles.applied(fp.krea_prompt.words_of(entry).strip(), style, along)
+
+
+def style_mark(fp, data, entry) -> dict:
+    """{style: {id, title, plain}} for what made a picture, plain: its prompt before the style; {} with none."""
+    style = style_of(fp, data, entry)[0]
+    return {"style": {"id": style["id"], "title": style.get("title"), "plain": fp.krea_prompt.words_of(entry).strip()}} if style else {}
+
+
+def plain_of(made: dict) -> str:
+    """The prompt a picture was made with, before a style was added."""
+    style = made.get("style") if isinstance(made.get("style"), dict) else {}
+    text = style.get("plain") or made.get("prompt")
+    return text if isinstance(text, str) else ""
+
+
+def same_style(fp, data, src: dict, entry: dict) -> None:
+    """Another like `src` has the style that one was made with: its own choice, where the one in use is another by now."""
+    made = src["made_with"] if isinstance(src.get("made_with"), dict) else {}
+    was = (made.get("style") or {}).get("id") if isinstance(made.get("style"), dict) else None
+    now_ = (style_of(fp, data, entry)[0] or {}).get("id")
+    if was != now_:
+        entry["style"] = was if was in fp.styles.held(data) else fp.styles.OFF
+
+
 # ----------------------------------------------------------------------------- what a picture is made from, and its mark
 def plan(fp, L, entry, like: str | None = None) -> tuple[dict, str, dict | None, dict | None]:
     """(the look, the prompt, edit, start) of an entry's picture; like: one of its candidates to start from, whose own words,
     look and settings it takes."""
     looks = fp.looks
-    look, prompt = look_for(fp, L, entry), fp.krea_prompt.words_of(entry).strip()
+    look, prompt = {**look_for(fp, L, entry), **style_mark(fp, L.data, entry)}, sent_words(fp, L, entry)
     edit = {"of": parent(entry).get("of"), "path": parent(entry)["path"]} if edits(fp, entry) else None
     if not like:
         return look, prompt, edit, None
@@ -175,7 +214,8 @@ def plan(fp, L, entry, like: str | None = None) -> tuple[dict, str, dict | None,
     start = {"of": like, "path": c["path"], "denoise": REPAINT, "steps": steps}
     recipe["sampler"] = {**recipe["sampler"], "steps": min(100, round(steps / REPAINT)), "denoise": REPAINT}
     edit = looks.as_dict(made.get("edit")) or None
-    return {**{k: looks.as_dict(made.get("look")).get(k) for k in ("id", "title", "source", "of")}, "recipe": recipe}, \
+    return {**{k: looks.as_dict(made.get("look")).get(k) for k in ("id", "title", "source", "of")}, "recipe": recipe,
+            **({"style": made["style"]} if made.get("style") else {})}, \
         str(made.get("prompt") or prompt), edit, start
 
 
@@ -309,6 +349,7 @@ def keep(fp, L, entry, cid) -> str:
     fp.library_file(L, L.data["library"], entry, f)
     entry.pop("wanted", None)
     entry.pop("look", None)
+    entry.pop("style", None)
     c.pop("removed", None)
     if isinstance(c.get("made_with"), dict):
         entry["made_with"] = c["made_with"]
@@ -412,11 +453,17 @@ def view(fp, L, entry, file_of) -> dict:
             out.update(write=None, look_now={**{k: look[k] for k in ("id", "title", "source", "of")},
                                              "settings": fp.looks.facts(look["recipe"]), "negative": ""})
         out["mark"] = mark(fp, plan(fp, L, ready(fp, data, entry)))
+        goes = {**entry, "route": fp.HAND_ROUTES[0]} if out["by_hand_only"] and entry.get("route") not in fp.HAND_ROUTES else entry
         what = fills(entry)
         one = (data["bible"].get(BOOKS[what[0]][0]) or {}).get(what[1]) if what else None
         out["taken"] = bool(what) and fp.picture_there(L, (one or {}).get(BOOKS[what[0]][1]))
         if not fp.krea_prompt.words_of(entry).strip():
-            out["own_words"] = fp.krea_prompt.join(words(fp, data, entry)) or None
+            own = fp.krea_prompt.join(words(fp, data, entry))
+            out["own_words"] = sent_words(fp, L, {**goes, "prompt": own}) if own else None
+        else:
+            out["sent"] = sent_words(fp, L, goes)
+        style, source, of = style_of(fp, data, entry)
+        out["style"] = {"own": entry.get("style"), "now": style and {"id": style["id"], "title": style.get("title"), "words": bool(style.get("words")), "refs": fp.styles.refs(style)}, "source": source, "of": of}
     return out
 
 
@@ -429,12 +476,12 @@ def make_view(fp, L, kind: str, name: str, one: dict) -> dict | None:
     if at:
         hand = at.get("route") in fp.HAND_ROUTES
         alone = None if hand else words_alone(fp, L.data, at)
-        return {"entry": at["id"], "prompt": fp.krea_prompt.words_of(at), "by_hand": hand or bool(alone),
+        return {"entry": at["id"], "prompt": sent_words(fp, L, {**at, "route": fp.HAND_ROUTES[0]} if alone else at), "by_hand": hand or bool(alone),
                 "move": bool(alone), "mark": mark(fp, plan(fp, L, ready(fp, L.data, at)))}  # move: its route is not that yet
     if not said_of(fp, L.data, kind, name):
         return {"entry": None, "prompt": None, "by_hand": bool(fp.real_designs.source(one))}
     new = entry_for(fp, L.data, kind, name)
-    return {"entry": None, "prompt": new["prompt"], "by_hand": new["route"] in fp.HAND_ROUTES, "mark": mark(fp, plan(fp, L, new))}
+    return {"entry": None, "prompt": new.get("prompt") and sent_words(fp, L, new), "by_hand": new["route"] in fp.HAND_ROUTES, "mark": mark(fp, plan(fp, L, new))}
 
 
 # ----------------------------------------------------------------------------- the command

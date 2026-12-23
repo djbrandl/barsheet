@@ -122,6 +122,11 @@ fp picture <p> keep|remove|restore <rNNN> <cNN>   # the director's choice betwee
     # `still_run.py <p> <rNNN> --n 4 [--like cNN]` shows what making several, or more like one, would send
 fp picture <p> new cast:NAME | library:<rNNN> --change T [--route krea2|nano-banana-3|by-hand] [--seen PATH]   # a wanted picture that is a change of one that is there; a sheet that is not in the library yet is added to it; the parent is not touched
 fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a job sends it or it is locked
+fp style <p> list [--film F] [--json] | add --title T [--note T] [--words T | --file F] [--refs rNNN,...]
+    | set <STNNN> [the same fields] | use <STNNN|none|same> [--film F | --for rNNN] | remove <STNNN>
+    # the art style of the pictures and films in words, with example pictures. The first one is in use at once for the world; a film or a
+    # wanted picture may have its own, or none (same: no choice of its own). The words are added to a picture's prompt when it is
+    # sent or laid out, never stored in it; a video prompt carries them itself. How they are written: craft/style-words.md
 fp look <p> list [builds|loras|recipes [--words W]] [--json] | add [--title T] [--recipe <name> | --of <rNNN|LKNNN>] [settings]
     | set <LKNNN> [--title T] [settings] | use <LKNNN|none> [--film F | --for rNNN] | remove <LKNNN>
     # a saved Krea recipe: from the guide's settings, a recipe of the ComfyUI workspace by its name, a picture made here, a look.

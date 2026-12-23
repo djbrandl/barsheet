@@ -19,13 +19,14 @@ export function asks(q, label) {
   if (q.cut) return "Gemini watches the whole cut with its sound and says when each shot is on screen";
   if (q.brief_kind === "arc") return "Gemini reads the clip as a story: what happens in order, the turn, the shots, the ending";
   if (q.brief_kind === "describe") return `Gemini puts ${label} into words`;
+  if (q.brief_kind === "style") return `Gemini puts the art style of ${label} into words, and leaves out what it shows`;
   return `Gemini looks at ${label} and lists facts, no judgment`;
 }
 
 /** What is kept of the answer, and where the director finds it. */
 export function comesBack(q) {
   if (q.cut) return "A report on the Cut page, with each shot's time as Gemini saw it";
-  if (q.brief_kind === "describe") return "Words to read here first; nothing is saved until you use them";
+  if (["describe", "style"].includes(q.brief_kind)) return "Words to read here first; nothing is saved until you use them";
   if (q.brief_kind === "arc") return "A report on the clip, which the idea is written from";
   return /^(?:take|rung|shot):/.test(String(q.key)) ? "A report with the item, and each fact it lists on its shot" : "A report with the item";
 }

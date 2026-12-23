@@ -54,9 +54,9 @@ def request_times(shots: list[str]) -> list[str]:
             f"The shots are: {', '.join(shots)}. For one you do not find, write: SHOT | <shot id> | not seen"]
 
 
-def request_words() -> list[str]:
+def request_words(most: int = 500) -> list[str]:
     """The lines of a brief that ask for a description to put on a card, as one line."""
-    return ["Right after the FILE CHECK lines, write the description as one line of at most 500 characters, exactly in this form:",
+    return [f"Right after the FILE CHECK lines, write the description as one line of at most {most} characters, exactly in this form:",
             "DESCRIPTION | <the description>"]
 
 

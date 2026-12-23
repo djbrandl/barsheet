@@ -65,6 +65,9 @@
 .as-choice { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .as-choice-thumb img { object-fit: contain; }
 .as-parent { align-items: flex-start; }
+.as-newstyle { display: grid; gap: 12px; }
+.as-newstyle > * { margin: 0; }
+.as-style { max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 6px; }
 .as-parent .thumb { width: 110px; flex: none; }
 .as-made .field { max-width: 26rem; margin-bottom: 10px; }
 .lk-stack { display: flex; flex-direction: column; gap: 8px; }

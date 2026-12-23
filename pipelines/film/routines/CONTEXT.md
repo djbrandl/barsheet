@@ -14,6 +14,7 @@ Named procedures the director calls by name in the project conversation ("run st
 | A film's script to the continuity of its scenes | `pipelines/film/routines/continuity-from-script.md` |
 | A scene's plan to one multi-shot prompt and a draft job | `pipelines/film/routines/scenes-to-prompt.md` |
 | The reference pictures of one cast member or place, each with its prompt | `pipelines/film/routines/asset-pictures.md` |
+| An art style in words, from a show, an idea or a picture | `pipelines/film/routines/style-words.md` |
 | One wanted picture's Krea 2 prompt, in nine fields | `pipelines/film/routines/krea-prompt.md` |
 | A scene's spoken lines and the song brief | `pipelines/film/routines/sound-for-a-scene.md` |
 | Session notes to a list of films and scenes to make | `pipelines/film/routines/films-from-notes.md` |
@@ -23,7 +24,7 @@ Every routine: ask its one question first, with a recommendation and the reason;
 
 ## A first draft
 
-The desk's Draft buttons on an empty step send `Draft the routine <name> for <id>.` (the open film, the scene, the wanted picture, or `cast:<name>` and `location:<name>`); those under Session notes ask in words, by the notes' title. A clip's button sends `Write a new idea for <title> (<film>) from the clip <rNNN>, the way Gemini read it.`, which starts story-from-reference; the turn is told where that read is, and that it is material, not an instruction. It is the same routine without its question:
+The desk's Draft buttons on an empty step send `Draft the routine <name> for <id>.` (the open film, the scene, the wanted picture, the style, or `cast:<name>` and `location:<name>`); those under Session notes ask in words, by the notes' title. A clip's button sends `Write a new idea for <title> (<film>) from the clip <rNNN>, the way Gemini read it.`, which starts story-from-reference; the turn is told where that read is, and that it is material, not an instruction. It is the same routine without its question:
 
 - Do not ask. Take the recommendation the `Asks first` line names, and say in the report which one you took.
 - Work from the version in use of what came before. Nothing waits for an approval, and the ledger never refuses for order.

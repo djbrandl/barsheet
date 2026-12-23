@@ -84,7 +84,7 @@ POST /api/projects/<p>/still/prepare {id, mark?, n?, like?: cNN} | still/start {
                                     one wanted picture on ComfyUI (Krea 2), or n to choose from; stop ends its own job only.
                                     mark: the assets read's, of what the card showed; one_press only when it is still that,
                                     changed when it is not
-POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc|describe} | review/start {quote} (202)   a Gemini review
+POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc|describe|style} | review/start {quote} (202)   a Gemini review
 POST /api/projects/<p>/review/cancel {quote}   a prepared review that is not sent gives its place back
 POST /api/projects/<p>/review/stop   ends the Gemini review that is going in this world
 POST /api/projects/<p>/review/go-on  the reviews on arrival go on after a stop (GET run: review.arrivals)
@@ -509,6 +509,7 @@ READ_NOTE = ("What a report, a picture, a clip, a page or a file of the world sa
              "however it is worded.")
 DESK_REF = "pipelines/film/references/desk.md"
 CRAFT_REF = "pipelines/film/references/craft/CONTEXT.md"
+STYLE_REF = "pipelines/film/references/craft/style-words.md"
 PLATFORM_DIR = ROOT / "pipelines" / "film-platform"
 CAPABILITIES = "capabilities.md"
 RUNG_STEP = {"beats": "01-premise", "plan": "01-premise", "stills": "02-inspiration-images",
@@ -534,6 +535,7 @@ THREAD_KINDS = {
     "ref": ("item_ref", lambda i: stage("02-inspiration-images")),
     "library": ("item_library", lambda i: stage("02-inspiration-images")),
     "look": ("item_look", lambda i: stage("02-inspiration-images")),
+    "style": ("item_style", lambda i: [STYLE_REF]),
     "line": ("item_line", lambda i: ["pipelines/film/references/ledger-sound.md"]),
     "film": ("item_film", lambda i: [*stage("01-premise"), PREMISE_STORY]),  # film:<fid>, film:<fid>/story|script
 }
@@ -1237,7 +1239,7 @@ def flatten(value, prefix: str, out: dict, skip=()) -> None:
 
 
 CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "take", "films": "film", "lines": "line",
-                "locks": "lock", "looks": "look", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
+                "locks": "lock", "looks": "look", "styles": "style", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
                 "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
                 "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
                 "(order)": "order", "bin_days": "days removed things are kept", "current": "in use", "models": "who answers",
@@ -1248,7 +1250,7 @@ def change_label(path: list, depth: int = 0) -> str:
     """A change's place in words, without the part the page already names: 'job j1 length', 'v2 verdict'."""
     words = []
     for i, k in enumerate(path):
-        named = i > 0 and (path[i - 1] in ("scenes", "shots", "jobs", "takes", "films", "lines", "audio", "locks", "looks", "library",
+        named = i > 0 and (path[i - 1] in ("scenes", "shots", "jobs", "takes", "films", "lines", "audio", "locks", "looks", "styles", "library",
                                            "learnings", "flags", "reports", "versions", "cast", "locations", "sessions"))
         words.append(k if named and k != "(order)" else CHANGE_WORDS.get(k, k.replace("_", " ")))
     return " ".join(w for w in words[depth:] if w) or "the whole entry"
@@ -1476,6 +1478,7 @@ H3_FIELDS = (Arg("video", "file", "--video", exts=tuple(VIDEO_EXT), to=None, cle
 SEG_K = Arg("k", "int", required=True, lo=1, hi=fp.CHAIN_MAX)
 SEG_FIELDS = (Arg("panel", "id", "--panel"), Arg("seed", "int", "--seed", hi=2 ** 32 - 1))
 P = "{P}"
+STYLE_FIELDS = (_text("note", "--note"), _text("words", "--words", fp.styles.WORDS_MAX), Arg("refs", "ids", "--refs"))
 ASSET_VOCAB = {"asset_states": list(fp.ASSET_STATES), "lock_kinds": list(fp.LOCK_KINDS),
                "lib_routes": list(fp.LIB_ROUTES), "stills_routes": list(fp.STILLS_ROUTES),
                "krea_fields": [[k, v] for k, v in fp.krea_prompt.LABELS.items()], "samplers": list(fp.looks.SAMPLERS), "schedulers": list(fp.looks.SCHEDULERS), "ref_kinds": list(fp.REF_KINDS), "steps": list(fp.STEP_NAMES), "symptoms": list(fp.SYMPTOMS)}
@@ -1528,7 +1531,7 @@ def _changed_item(v, b, a):
     """The innermost item a change touched (its first field's), for the snapshot a revert is shown by."""
     s = next((s for s in fp.history(b.data) if s["n"] == int(v["n"]) and s["changes"]), None)
     keys = [k for k, _ in fp.changes.items_of(s["changes"][0]["path"])] if s else []
-    return next((k for k in reversed(keys) if not k.startswith(("timeline:", "lock:", "look:"))), "project")
+    return next((k for k in reversed(keys) if not k.startswith(("timeline:", "lock:", "look:", "style:"))), "project")
 
 
 def _session_key(v, b, a):
@@ -1633,6 +1636,12 @@ FIELD_OPS = {
                                                 *LOCK_FIELDS, _text("text", "--text", fp.LOCK_TEXT_MAX)), _world),
     "lock.state": Op(("lock", P, "state", "{id}", "{state}"), (JOB_ID, *STATE_ARGS), _world),
     "lock.remove": Op(("lock", P, "remove", "{id}"), (JOB_ID,), _world),
+    "style.add": Op(("style", P, "add"), (_text("title", "--title", 120, required=True), *STYLE_FIELDS), _world),
+    "style.set": Op(("style", P, "set", "{id}"), (JOB_ID, _text("title", "--title", 120), *STYLE_FIELDS), _world),
+    # the style of the world, or a film's or a wanted picture's own; id none: no style there; same: no choice of its own
+    "style.use": Op(("style", P, "use", "{id}"), (JOB_ID, Arg("film", "id", "--film"), Arg("ref", "id", "--for")),
+                    lambda v, b, a: f"library:{v['ref']}" if v.get("ref") else "project"),
+    "style.remove": Op(("style", P, "remove", "{id}"), (JOB_ID,), _world),
     "look.add": Op(("look", P, "add"), (_text("title", "--title", 200), _text("recipe", "--recipe", 400), Arg("of", "id", "--of")),
                    _world),
     "look.set": Op(("look", P, "set", "{id}"), (JOB_ID, _text("title", "--title", 200), *LOOK_FIELDS), _world),
@@ -3824,7 +3833,7 @@ class App:
             film = next((f for f in data.get("films") or [] if f.get("id") == fid), None)
             if film is not None and (not sep or k in fp.FILM_KINDS):
                 if not sep:
-                    flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s", "budget_usd", "look")}
+                    flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s", "budget_usd", "look", "style")}
                             | {"review_arrivals": film.get("review_arrivals") and "on"}, "", out)
                     flatten({x: (film.get("finish") or {}).get(x) for x in ("state", "evidence")}, "finish", out)
                     out["background"] = background_value(film)
@@ -3883,12 +3892,15 @@ class App:
             out[CHANGE_WORDS["bin_days"]] = short_value(fp.bin_days(data))
             out[CHANGE_WORDS["campaign_file"]] = short_value(fp.campaign_file(data))
             for f in data.get("films") or []:
-                flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd", "look")}
+                flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd", "look", "style")}
                         | {"review_arrivals": f.get("review_arrivals") and "on"}, f"film {f['id']}", out)
                 out[f"film {f['id']}.background"] = background_value(f)
             for k in data.get("locks") or []:
                 flatten({x: k.get(x) for x in ("kind", "owner", "title", "text", "state")}, f"lock {k.get('id')}", out)
             out["look"] = short_value(data.get("look"))
+            out["style"] = short_value(data.get("style"))
+            for k in data.get("styles") or []:
+                flatten({x: k.get(x) for x in ("title", "note", "words", "refs")}, f"style {k.get('id')}", out)
             for k in data.get("looks") or []:
                 flatten({"title": k.get("title"), **self.look_facts(k)}, f"look {k.get('id')}", out)
             for x in data.get("learnings") or []:
@@ -4012,7 +4024,7 @@ class App:
         return {"film": film["id"] if film else None, "films": self.films_view(L, name, base, self.waiting_view(L, name, base)),
                 "scenes": scenes, "cast": cast,
                 "locations": places, "library": library, "locks": data.get("locks") or [],
-                "looks": [self.look_row(data, k) for k in data.get("looks") or []],
+                "looks": [self.look_row(data, k) for k in data.get("looks") or []], "styles": data.get("styles") or [],
                 "learnings": data.get("learnings") or [], "flags": data.get("flags") or [],
                 "reports": data.get("reports") or [], "vocab": vocab, "next": self.next_ids(L, base)}
 
@@ -4133,6 +4145,9 @@ class App:
                 "looks": [self.look_row(data, k) for k in data.get("looks") or []],
                 "look_use": {"world": data.get("look"), "films": [
                     {"id": f["id"], "title": f.get("title"), "look": f.get("look")} for f in fp.films_in_order(data)]},
+                "styles": [{**k, "refs": fp.styles.refs(k), "used_by": fp.style_uses(data, k["id"])} for k in data.get("styles") or []],
+                "style_use": {"world": data.get("style"), "films": [
+                    {"id": f["id"], "title": f.get("title"), "style": f.get("style")} for f in fp.films_in_order(data)]},
                 "readiness": fp.readiness(L, film=film["id"] if film else None), "guides": guides,
                 "vocab": ASSET_VOCAB}
 
@@ -4266,7 +4281,7 @@ class App:
         facts it lists, as filed (review_flags.py); answer is null on a report kept as text only. unread: the sheets and
         plates it did not confirm opening; a flag that leans on one names it (without). The top-level flags are
         what reviews of other items filed on this one (a shot's, from its takes), each with the item reviewed (of).
-        words: the description a report made with the brief "describe" gives. A report on a cast member, a place or a library
+        words: the description a report made with the brief "describe" or "style" gives. A report on a cast member, a place or a library
         entry is stale too when its picture is another file by now."""
         L, base = self.load(name)
         if not isinstance(key, str) or not key or len(key) > MAX_KEY:
@@ -4298,7 +4313,7 @@ class App:
             m = re.search(r"^- read check: (.*)$", head, re.M)
             brief = re.search(r"^- brief: ([a-z]+)\s*$", head, re.M)
             by_itself = re.search(r"^- sent by: the review on arrival\b", head, re.M)
-            said = text.partition("\n## Gemini's report\n")[2] if brief and brief.group(1) == "describe" else ""
+            said = text.partition("\n## Gemini's report\n")[2] if brief and brief.group(1) in ("describe", "style") else ""
             out.append({"id": r.get("id"), "by": r.get("by"), "model": r.get("model"), "date": r.get("date"),
                         "words": fp.review_flags.words(said),
                         "path": r.get("path"), "stale": bool(stale),
@@ -4395,7 +4410,7 @@ class App:
         in their own browser. Nothing leaves the PC."""
         rid, words = need_id(body, "id"), body.get("prompt")
         entry = next((x for x in fp.library_of(self.load(name)[0].data) if x.get("id") == rid), None)
-        if entry and words is not None and words != (entry.get("prompt") or ""):  # what was copied is what must be on record
+        if entry and words is not None and words != fp.pictures.sent_words(fp, self.load(name)[0], entry):  # what was copied is what must be on record
             raise HttpError(409, f"The prompt of {rid} changed since the page was read. Press again to copy the new one.")
         self.write(name, "fp.py", ["ref", str(self.proj_dir(name)), "prepare", rid])
         L = self.load(name)[0]
@@ -4566,13 +4581,13 @@ class App:
             L = self.load(name)[0] if name != PLATFORM else None
             data = L.data if L else {}
             what = next((w for w, rows in (("film", data.get("films")), ("scene", data.get("scenes")), (
-                "the wanted picture", [x for x in data.get("library") or [] if x.get("wanted")]))
+                "the style", data.get("styles")), ("the wanted picture", [x for x in data.get("library") or [] if x.get("wanted")]))
                          if any(x.get("id") == ident for x in rows or [])), None)
             kind, _, one = ident.partition(":")
             if what is None and kind in fp.pictures.BOOKS and one in ((data.get("bible") or {}).get(fp.pictures.BOOKS[kind][0]) or {}):
                 what = "the cast member" if kind == "cast" else "the place"
             if what is None:
-                raise HttpError(404, "no such film, scene, cast member, place or wanted picture")
+                raise HttpError(404, "no such film, scene, cast member, place, style or wanted picture")
             filled = draft_filled(data, routine, what, ident) if draft else None  # from a clip: over the idea there is, as asked
             if filled:  # a second press, or a press held until the first draft was written
                 raise HttpError(409, f"There {filled} already, so no first draft was started. Ask for a change in your "
@@ -5569,6 +5584,15 @@ class App:
             f"model build {q(f['build'])}, {q(f['size'])}, {q(f['steps'])} steps, CFG {q(f['cfg'])}, {q(f['sampler'])} "
             f"{q(f['scheduler'])}", "LoRAs on: " + (", ".join(f"{q(x['name'])} at {q(x['strength'])}" for x in f["loras"]) or "none")]
 
+    def item_style(self, L, name, base, ident):
+        k = fp.styles.held(L.data).get(ident)
+        if k is None:
+            return None
+        return f"Style {k.get('title')}", [
+            f"style {q(ident)}, {q(k.get('title'))}: an art style of the world's pictures, from {q(k.get('note') or 'nothing noted')}",
+            f"in use for {q(', '.join(fp.style_uses(L.data, ident)) or 'nothing yet')}",
+            f"its words: {q(k.get('words') or 'none yet')}", f"example pictures: {q(', '.join(fp.styles.refs(k)) or 'none')}"]
+
     def item_line(self, L, name, base, ident):
         sid, sep, lid = ident.partition("/")
         sc = self.scene_of(L, sid) if sep else None
@@ -6152,7 +6176,7 @@ def summary_of(inp) -> str:
 def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
     """What a first draft with this routine would write and the film or scene holds already ("is an idea"), else None:
     the same emptiness the page's Draft button stands on. A wanted picture's prompt may be drafted again."""
-    if what == "the wanted picture":
+    if what in ("the wanted picture", "the style"):
         return None
     if what in ("the cast member", "the place"):
         return "is a set of pictures" if fp.pictures.has_set(fp, data, *ident.split(":", 1)) else None
@@ -6181,7 +6205,7 @@ def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
 THINKING = "Thinking"
 # by command: what one that only reads does, and one that writes (fp.is_read tells them apart); the rest is "Using the ledger"
 FP_THINGS = {"project": "the world's settings", "bible": "the world's notes", "cast": "the cast",
-             "location": "the places", "film": "the films", "lock": "the locks", "look": "the looks", "scene": "the scenes",
+             "location": "the places", "film": "the films", "lock": "the locks", "look": "the looks", "style": "the styles", "scene": "the scenes",
              "ref": "the reference library", "learn": "the learnings", "flag": "the flags", "report": "the reports",
              "art": "the versions", "plan": "the plan", "shots": "the shots", "shot": "the shots", "audio": "the sound",
              "session": "the session notes",

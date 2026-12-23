@@ -131,7 +131,7 @@ def test_a_look_that_fails_keeps_what_was_typed_and_a_save_offers_undo(tmp_path)
   const closed = page();
   out([typed, shown, closed, long, calls, told]);""")
     assert typed[0] == shown[0] == "My own words." and "The desk could not read that." in typed[1] and "The desk could not read that." not in shown[1]
-    assert "They replace the description it has now. Undo puts that one back." in shown[1]
+    assert "They replace the words it has now. Undo puts those back." in shown[1]
     assert "Too long to save: take out 12 characters." in long[0] and long[1] is True
     assert saves == [["/set", {"op": "cast.set", "name": "Ana", "about": "My own words."}]] and closed == ""
     assert told == ["Ana: the description is saved. Undo"]

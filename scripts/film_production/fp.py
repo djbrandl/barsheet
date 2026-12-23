@@ -527,10 +527,10 @@ def check_shape(data, path: Path) -> None:
         if not isinstance(data[key], typ):
             bad(f"'{key}' is not a {typ.__name__}")
     for key, typ in (("artifacts", dict), ("library", list), ("learnings", list), ("flags", list), ("reports", list),
-                     ("films", list), ("locks", list), ("sessions", list), ("looks", list)):  # v4 and v5; absent on older schemas
+                     ("films", list), ("locks", list), ("sessions", list), ("looks", list), ("styles", list)):  # v4 and v5; absent on older schemas
         if key in data and not isinstance(data[key], typ):
             bad(f"'{key}' is not a {typ.__name__}")
-    for key in ("library", "learnings", "flags", "reports", "films", "locks", "sessions", "looks"):
+    for key in ("library", "learnings", "flags", "reports", "films", "locks", "sessions", "looks", "styles"):
         if not all(isinstance(x, dict) and isinstance(x.get("id"), str) for x in data.get(key) or []):
             bad(f"'{key}' entries need an id")
     film_ids = {f["id"] for f in data.get("films") or []}
@@ -1728,10 +1728,20 @@ def locks_for_job(L: Ledger, job: dict) -> list[dict]:
     return out
 
 
+def film_of_job(data, job: dict) -> dict | None:
+    """The film a job's scene is in; in a world with one film, that one."""
+    films, fid = data.get("films") or [], (job_scene(data, job) or {}).get("film")
+    return next((f for f in films if f["id"] == fid), films[0] if len(films) == 1 else None)
+
+
 def lock_notices(L: Ledger, job: dict) -> list[str]:
-    """A locked lock whose words are not in the job's prompt: a notice."""
-    _, v = prompt_text(L, job)
-    return [f"Lock {x['id']} ({x['kind']}" + (f" of {x['owner']}" if x["owner"] else "") + f") is locked and its words "
+    """A locked lock, or the film's style, whose words are not in the job's prompt: a notice."""
+    text, v = prompt_text(L, job)
+    style = styles.chosen(L.data, film_of_job(L.data, job))[0]
+    words = " ".join(((style or {}).get("words") or "").split())
+    said = [f"The style {style['title']} is in use and its words are not in job {job['id']}'s prompt {v}."] \
+        if words and text is not None and words not in " ".join(text.split()) else []
+    return said + [f"Lock {x['id']} ({x['kind']}" + (f" of {x['owner']}" if x["owner"] else "") + f") is locked and its words "
             f"are not in job {job['id']}'s prompt {v}." for x in locks_for_job(L, job)
             if x["state"] == "locked" and x["present"] is False]
 
@@ -2006,6 +2016,7 @@ sessions = sibling("sessions")
 review_flags = sibling("review_flags")
 arrivals = sibling("arrivals")
 looks = sibling("looks")
+styles = sibling("styles")
 bare_media = sibling("bare_media")
 krea_prompt = sibling("krea_prompt")
 real_designs = sibling("real_designs")
@@ -5775,6 +5786,7 @@ def krea_fields(data, entry: dict) -> tuple[dict, bool]:
 HAND_ROUTES = ("nano-banana-3", "by-hand")  # made by the director outside barsheet, which sends nothing
 HAND_DIR = "by_hand"  # <project>/by_hand/<rNNN>/: the prompt and copies of the references, to work from
 HAND_LIST = "prepared.json"
+STYLE_ONLY = "style only"  # what an example picture of the style in use is called among the references
 
 
 def may_go_along(L: Ledger, f: Path) -> bool:
@@ -5814,6 +5826,8 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
                 put(f"source picture {rid}", (lib.get(rid) or {}).get("path"), at)
     for rid in real_designs.refs(entry):
         put(f"source picture {rid}", (lib.get(rid) or {}).get("path"), len(words) + 1)
+    for rid in styles.refs(pictures.style_of(sys.modules[__name__], L.data, entry)[0]):  # last: the prompt says so
+        put(f"{STYLE_ONLY} {rid}", (lib.get(rid) or {}).get("path"), len(words) + 2)
     return [(what, f) for what, f, at in sorted(out, key=lambda x: x[2])]
 
 
@@ -5828,6 +5842,7 @@ def prepare_by_hand(L: Ledger, entry: dict) -> tuple[Path, dict]:
     prompt = krea_prompt.words_of(entry).strip()
     if not prompt:
         raise refusal(f"Library {rid} has no prompt yet. Write one first.")
+    prompt = pictures.sent_words(sys.modules[__name__], L, entry)
     folder = L.dir / HAND_DIR / rid
     try:
         return folder, lay_out(L, entry, folder, prompt)
@@ -5851,7 +5866,7 @@ def lay_out(L: Ledger, entry: dict, folder: Path, prompt: str) -> dict:
         copy_name = f"{n:02d}_{re.sub(r'[^A-Za-z0-9-]+', '_', what.replace(chr(39) + 's', '')).strip('_')}{f.suffix.lower()}"
         refs.append({"what": what, "path": store_path(L, f), "copy": copy_name})
         files.append(f)
-    done = {"date": now(), "route": entry["route"], "prompt": prompt, "references": refs}
+    done = {"date": now(), "route": entry["route"], "prompt": prompt, "references": refs, **pictures.style_mark(sys.modules[__name__], L.data, entry)}
     write = lambda x: files_.swap_in(folder / HAND_LIST, files_.as_json(x))  # noqa: E731
     write({**done, "unfinished": True})
     for f, x in zip(files, refs):
@@ -6005,11 +6020,12 @@ def want_after(L: Ledger, a, src: dict) -> dict:
     if a.op == "another":
         hand = looks.as_dict(src.get("made_with"))  # what was laid out for one made by hand
         entry.update({"about": src.get("about") or f"another like {src['id']}",
-                      "prompt": made.get("prompt") or (hand.get("by") == "hand" and hand.get("prompt")) or src.get("prompt"),
+                      "prompt": pictures.plain_of(made) or (hand.get("by") == "hand" and pictures.plain_of(hand)) or src.get("prompt"),
                       **{k: list(src.get(k) or []) for k in ("cast", "locations", "scenes")},
                       **{k: copy.deepcopy(src[k]) for k in (*real_designs.FIELDS, "parent") if src.get(k)}})
         if entry["prompt"] and krea_prompt.fields_of({**src, "prompt": entry["prompt"]})[1]:
             entry["prompt_fields"] = dict(src["prompt_fields"])
+        pictures.same_style(sys.modules[__name__], L.data, src, entry)
     else:
         if not made or made.get("edit"):
             raise refusal(f"Library {src['id']} was made from another picture, so it has no look of its own." if made else
@@ -6024,9 +6040,10 @@ def want_after(L: Ledger, a, src: dict) -> dict:
     return entry
 
 
-def changed_since(entry: dict, prompt: str) -> dict:
-    """{"changed": True} for made_with when the entry's prompt is no longer the one its picture was made from."""
-    return {} if krea_prompt.words_of(entry).strip() == prompt.strip() else {"changed": True}
+def changed_since(entry: dict, made: dict) -> dict:
+    """{"changed": True} for made_with when the entry's prompt is no longer the one its picture was made from (with a style:
+    the one before the style was added)."""
+    return {} if krea_prompt.words_of(entry).strip() == pictures.plain_of(made).strip() else {"changed": True}
 
 
 def record_still(proj: Path, rid: str, file: Path, made: dict) -> str:
@@ -6042,7 +6059,8 @@ def record_still(proj: Path, rid: str, file: Path, made: dict) -> str:
             stored = library_file(L, L.data["library"], entry, Path(file))
             entry.pop("wanted")
             entry.pop("look", None)  # chosen for the making; made_with says which it was
-            entry["made_with"] = {**made, **changed_since(entry, made["prompt"])}
+            entry.pop("style", None)
+            entry["made_with"] = {**made, **changed_since(entry, made)}
             also = pictures.fill(sys.modules[__name__], L, entry)
             L.save(f"library {rid} filled by a local render: {stored}, seed {made['recipe']['sampler']['seed']}{also}")
             return f"ledger: library {rid} registered (draft): {stored}{also}" + (
@@ -6138,10 +6156,12 @@ def cmd_ref(a):
         stored = library_file(L, lib, entry, f)
         entry.pop("wanted", None)
         entry.pop("look", None)
+        entry.pop("style", None)
         used = hand_list(L, entry["id"]) if entry.get("route") in HAND_ROUTES else {}
         if used:  # the desk knows what it laid out, not what was sent
             entry["made_with"] = {"by": "hand", "date": now(), "route": used.get("route"), "prompt": used["prompt"],
-                                  "references": [x["path"] for x in used["references"]], "prepared": used.get("date"), **changed_since(entry, used["prompt"])}
+                                  "references": [x["path"] for x in used["references"]], "prepared": used.get("date"),
+                                  **{k: used[k] for k in ("style",) if used.get(k)}, **changed_since(entry, used)}
         changed = ref_fields(L, a, entry)
         also = pictures.fill(sys.modules[__name__], L, entry)
         L.save(f"library {entry['id']} filled: {entry['kind']} {stored}" + (f"; {', '.join(changed)}" if changed else "") + also)
@@ -6168,6 +6188,9 @@ def cmd_ref(a):
             raise refusal(f"Library {entry['id']} is sent by job(s) {', '.join(users)}; remove it from those jobs "
                           f"first.", f"fp job {L.cli} SID ref JID remove {entry['id']}")
         check_source_free(L.data, entry["id"])
+        if shown := [k["id"] for k in L.data.get("styles") or [] if entry["id"] in styles.refs(k)]:
+            raise refusal(f"Library {entry['id']} is an example picture of the style {', '.join(shown)}. Take it off there first.",
+                          f"fp style {L.cli} set {shown[0]} --refs \"\"")
         check_real_kept(L.data, "library", entry["id"], entry, None)
         L.data["library"] = [x for x in lib if x is not entry]
         L.save(f"library {entry['id']} removed: {entry.get('path') or 'wanted'} (the file stays)")
@@ -6390,6 +6413,128 @@ def look_uses(data, lid: str) -> list[str]:
     return ((["the world"] if data.get("look") == lid else [])
             + [f"film {f['id']}" for f in films_in_order(data) if f.get("look") == lid]
             + [f"library {x['id']}" for x in library_of(data) if x.get("look") == lid])
+
+
+def find_style(data, sid: str) -> dict:
+    hit = styles.held(data).get(sid)
+    if hit is None:
+        raise UserError(f"no style {sid} (have: {', '.join(styles.held(data)) or 'none'})")
+    return hit
+
+
+def style_uses(data, sid: str) -> list[str]:
+    """Where a style is chosen: the world, a film, a picture still wanted."""
+    return ((["the world"] if data.get("style") == sid else [])
+            + [f"film {f['id']}" for f in films_in_order(data) if f.get("style") == sid]
+            + [f"library {x['id']}" for x in library_of(data) if x.get("style") == sid])
+
+
+def style_cell(data, k: dict) -> str:
+    where = style_uses(data, k["id"])
+    return (f"{k['id']} \"{k.get('title')}\"" + (f", from: {k['note']}" if k.get("note") else "")
+            + (f", example pictures {', '.join(styles.refs(k))}" if styles.refs(k) else "")
+            + (f"; in use for {', '.join(where)}" if where else "; not in use") + f"\n  {k.get('words') or '(no words yet)'}")
+
+
+def cmd_style(a):
+    """Styles: the art style of the world's pictures and films in words, with example pictures. The first one is in use at
+    once, for the whole world; a film or a wanted picture may have its own, or none. The words are added to a picture's
+    prompt when it is sent; a video prompt carries them itself."""
+    L = Ledger(a.project).load()
+    data = L.data
+    have = data.setdefault("styles", [])
+    given = {k: getattr(a, k) for k in ("title", "note", "words", "file", "refs") if getattr(a, k) is not None}
+    if a.op != "use" and a.picture is not None:
+        raise refusal("A picture goes with choosing a style.", f"fp style {L.cli} use ST001 --for rNNN")
+    if a.op == "list":
+        if a.target or given:
+            raise refusal("The list takes only a film, for the style in use there.", f"fp style {L.cli} list [--film F]")
+        if a.film:
+            k = styles.chosen(data, find_film(data, a.film))[0]
+            print(style_cell(data, k) if k else "no style is in use")
+            return 0
+        print(json.dumps(have, indent=2, ensure_ascii=False) if a.json else "\n".join(style_cell(data, k) for k in have) or "no styles")
+        return 0
+    if a.json:
+        raise refusal("The JSON form is for the list only.")
+    if a.op != "use" and a.film:
+        raise refusal("A film goes with choosing a style.", f"fp style {L.cli} use ST001 --film F")
+    if a.op in ("use", "remove") and given:
+        raise refusal("What a style says is changed on the style itself.", f"fp style {L.cli} set ST001 ...")
+    if a.op in ("add", "set"):
+        words = text_or_file(L, a.words, a.file, "the style's words", styles.WORDS_MAX)
+        shown = None if a.refs is None else list(dict.fromkeys(x.strip() for x in a.refs.split(",") if x.strip()))
+        for rid in shown or []:
+            x = find_ref(data, rid)
+            if x.get("kind") != "image" or x.get("wanted"):
+                raise refusal(f"Library {rid} is not a picture that is there, so it cannot be an example of a style.")
+        new = {"title": None if a.title is None else free_text(a.title, "the title", 120),
+               "note": None if a.note is None else free_text(a.note, "the note", ABOUT_MAX), "words": words, "refs": shown}
+    if a.op == "add":
+        if a.target:
+            raise UserError(f"unexpected argument '{a.target}': add numbers the style itself")
+        if not new["title"]:
+            raise refusal("A new style needs a name.", "--title T")
+        sid, n = next_id(have, styles.STYLE_ID, data, "styles_seq")
+        k = {"id": sid, "title": new["title"], "note": new["note"] or "", "words": new["words"] or "", "refs": new["refs"] or [],
+             "by": actor(), "date": now()}
+        have.append(k)
+        data["styles_seq"] = n
+        first = not data.get("style")
+        if first:
+            data["style"] = sid
+        said = f"style {sid} added: {k['title']}" + (", in use for the world" if first else "")
+        L.save(said)
+        print(said)
+        return 0
+    if not a.target:
+        raise refusal("Name the style.", f"fp style {L.cli} {a.op} ST001")
+    if a.op == "use":
+        if a.film and a.picture:
+            raise refusal("Choose the style for a film or for a picture, not both.")
+        own = bool(a.film or a.picture)
+        if a.target == "same" and not own:
+            raise refusal("The world has nothing above it to take a style from.", f"fp style {L.cli} use none")
+        sid = a.target if a.target in ("same", styles.OFF) else find_style(data, a.target)["id"]
+        holder, who = data, "the world"
+        if a.film:
+            holder = find_film(data, a.film)
+            who = f"film {holder['id']}"
+        elif a.picture:
+            holder = find_ref(data, a.picture)
+            who = f"library {holder['id']}"
+            if not holder.get("wanted") or holder.get("kind") != "image":
+                raise refusal(f"Library {holder['id']} is not a picture still to be made, so no style can be chosen for it.")
+        to = None if sid == "same" or (sid == styles.OFF and not own) else sid
+        if to == holder.get("style"):
+            raise refusal("Nothing to change: that is what is chosen now.")
+        if to:
+            holder["style"] = to
+        else:
+            holder.pop("style")
+        event = f"style of {who}: " + ("none" if sid == styles.OFF else "the one of its film or the world" if sid == "same" else
+                                       f"{sid} {find_style(data, sid).get('title')}")
+        L.save(event)
+        print(event)
+        return 0
+    k = find_style(data, a.target)
+    if a.op == "set":
+        if new["title"] == "":
+            raise refusal("The style's name is empty.")
+        changed = [x for x, v in new.items() if v is not None and v != (k.get(x) or type(v)())]
+        if not changed:
+            raise refusal(f"Nothing to change: give style {k['id']} at least one new value.", "fields: --title, --note, --words, --file, --refs")
+        k.update({x: new[x] for x in changed})
+        L.save(f"style {k['id']} set: {', '.join(changed)}")
+        print(f"style {k['id']} set: {', '.join(changed)}")
+        return 0
+    for holder in (data, *(data.get("films") or []), *library_of(data)):  # nothing keeps a style that is gone
+        if holder.get("style") == k["id"]:
+            holder.pop("style")
+    data["styles"] = [x for x in have if x is not k]
+    L.save(f"style {k['id']} removed: {k.get('title')}")
+    print(f"style {k['id']} removed; pictures already made stay as they are")
+    return 0
 
 
 def look_changes(a, k: dict) -> list[str]:
@@ -7330,6 +7475,8 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
                         *((f"library {x['id']}", x) for x in lib)):
         if holder.get("look"):
             rule(("look", who, str(holder["look"])), who, find_look, data, holder["look"])
+        if holder.get("style") and holder["style"] != styles.OFF:
+            rule(("style", who, str(holder["style"])), who, find_style, data, holder["style"])
     for kind, name, x in real_designs.entries(data):
         rule(("source", kind, name), "", check_source_name, kind, name, x)
         for rid in real_designs.refs(x):
@@ -7340,6 +7487,9 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         rule(("campaign_file",), "", check_campaign_file, L, campaign_file(data))
     for k in data.get("looks") or []:
         rule(("look", k["id"]), f"look {k['id']}", check_look, k)
+    for k in data.get("styles") or []:
+        for rid in styles.refs(k):
+            rule(("style", k["id"], rid), f"style {k['id']}", find_ref, data, rid)
     scenes = {sc["id"] for sc in data["scenes"]}
     for x in [*(data.get("flags") or []), *(data.get("reports") or [])]:
         sid = item_scene(x.get("item"))
@@ -8078,6 +8228,19 @@ def build_parser() -> Parser:
     s.add_argument("--note")
     s.add_argument("--json", action="store_true")
 
+    s = sub("style", cmd_style)
+    s.add_argument("op", choices=["add", "set", "use", "remove", "list"])
+    s.add_argument("target", nargs="?", help="set, use, remove: the style id STNNN; use none: no style there; use same (a film, a "
+                                               "picture): no choice of its own")
+    s.add_argument("--title")
+    s.add_argument("--note", help="where it comes from: a show, a picture, an idea")
+    s.add_argument("--words", help="the style in words: what an eye sees, not a name")
+    s.add_argument("--file", help="the words, from a text file")
+    s.add_argument("--refs", help="its example pictures: library ids, comma separated; \"\" clears")
+    s.add_argument("--film", help="use: for this film; list: the one in use there")
+    s.add_argument("--for", dest="picture", help="use: for this wanted picture, rNNN")
+    s.add_argument("--json", action="store_true")
+
     s = sub("look", cmd_look)
     s.add_argument("op", choices=["add", "set", "use", "remove", "list"])
     s.add_argument("target", nargs="?", help="set, use, remove: the look id LKNNN; use none: no look of its own; "
@@ -8188,7 +8351,7 @@ def build_parser() -> Parser:
     s.add_argument("--file", help="add: the report file")
     s.add_argument("--of", help="add: the reviewed file")
     s.add_argument("--model")
-    s.add_argument("--brief", choices=("arc", "describe"), help="add: what Gemini was asked for, when it was not facts")
+    s.add_argument("--brief", choices=("arc", "describe", "style"), help="add: what Gemini was asked for, when it was not facts")
     s.add_argument("--flags", help="add: the facts the review lists (review_run.py's flags file), filed as flags")
     s.add_argument("--json", action="store_true")
 
@@ -8353,7 +8516,7 @@ def build_parser() -> Parser:
 
 READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
          "archive")  # commands that only read the ledger (archive writes outside the project folder)
-LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock", "look",
+LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock", "look", "style",
             "session", "continuity")  # `list`
 # is a read
 

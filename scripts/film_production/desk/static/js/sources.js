@@ -16,7 +16,7 @@ export function sourceFields(data, names, id) {
     return [...lib.filter(its), ...lib.filter((e) => !its(e))].map((e) => [e.id, `${e.id} ${e.about || (e.path || "").split("/").pop()}`.slice(0, 80)]);
   };
   return [
-    { key: "real", label: "Real game or world it belongs to", kind: "text", says: ["real game or world"], hint: "Its name, for a design that is not invented here. Claude then never changes its description or its picture. Empty clears the mark and its source pictures." },
+    { key: "real", label: "Real game or world it belongs to", kind: "text", says: ["real game or world"], hint: "Its name, for a design that is not invented here. Claude then never changes its description or its picture. For the art style of a show, use Style on Assets instead. Empty clears the mark and its source pictures." },
     { key: "real_refs", label: "Source pictures", kind: "checks", options: pictures, empty: "No pictures in the library yet.", says: ["source picture"], hint: "Pictures of the real design, from the library. Add a new one under Inbox on Assets first." },
   ];
 }

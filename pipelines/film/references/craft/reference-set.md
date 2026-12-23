@@ -44,6 +44,7 @@ What stays out: their job, their past, their character ("stubborn"), what they d
 4. The pose and the expression of this one picture, as what the body does: brow, eyes, mouth, hands. A feeling only with its limit ("amused, not mocking").
 5. "Seamless plain white studio background, a soft shadow on the floor. Soft, even light from the front." The lens: 85 mm for a face, 50 mm for a whole figure.
 6. The surface: "Skin with visible pores and fine lines, real cloth with weight and wear. A real photograph, not a render."
+   With an art style in use the desk takes these words out and adds the style (`style-words.md`); write them all the same.
 7. The frame: 3:4 for one person, 16:9 for a place; 2K. "No captions, no labels, no panels, no second figure." (Never "no text" when the thing itself has print on it.)
 
 A place takes the assembly order of `look-plates.md`, with its own light, and "no people". Its plate is made first; every other angle opens with "The attached picture is this same place, seen from another side. Keep its walls, wood, cloth, lamps and the colour of its light; do not keep its framing." and names each thing that stands in both in the same words.

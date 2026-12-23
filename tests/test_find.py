@@ -182,7 +182,7 @@ out(DATA.map((x) => [(storyRead(x) || {}).id || null, readTrouble(x)]));"""
 def test_the_words_for_a_picture_say_before_the_press_what_becomes_of_the_present_ones(tmp_path):
     code = "const { fits } = await import('./js/describe.js'); out(DATA.map(([a, b]) => fits(a, b)));"
     new, over, long, one, two, blank = page_code(tmp_path, code, [["A hall.", ""], ["A hall.", "old"], ["x" * 700, "old"], ["x" * 601, ""], ["x  " * 300, ""], ["  ", ""]])
-    assert not new["hold"] and "become its description" in new["words"] and not over["hold"] and "Undo puts that one back" in over["words"]
+    assert not new["hold"] and "so they are the first" in new["words"] and not over["hold"] and "Undo puts those back" in over["words"]
     assert long == {"words": "Too long to save: take out 100 characters.", "hold": True} and one["words"].endswith("take out 1 character.")
     assert not two["hold"] and blank["hold"]  # counted as fp keeps it: one space for several
 

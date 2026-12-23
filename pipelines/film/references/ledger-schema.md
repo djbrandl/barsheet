@@ -67,7 +67,7 @@ v4 adds, at project level (v5 moves `story` and `script` into the film; `song` s
 "reports": [{"id": "R001", "item": "take:j1/1", "by": "gemini|claude", "model": "... or null", "path": "reviews/...md",
              "sha1": "...", "of": "<the reviewed file>", "of_sha1": "...", "date": "...",
              "answer": "flags|none|text", "left": 0,  # only where facts were asked for as fields; left: lines that did not fit
-             "brief": "arc|describe",  # only on a story read or a description: those are not the facts a review gives
+             "brief": "arc|describe|style",  # only on a story read or a description: those are not the facts a review gives
              "unread": ["the sheet of Ana"]}]  # what the reviewer did not confirm opening, only where there is any
 ```
 per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may be `direct`; per job:
@@ -97,6 +97,8 @@ v5 adds, at world level:
            "artifacts": {"story": {"current": "v1", "versions": [...]}, "script": {...}},
            "finish": {"state": "passed|failed|pending", "date": "...", "evidence": "..."} or null, "created": "..."}],
 "films_seq": 1,
+"styles": [{"id": "ST001", "title": "...", "note": "where it comes from", "words": "...", "refs": ["r005"], "by": "...", "date": "..."}],  # art styles;
+             # "style": "ST001" on the world, a film or a wanted picture says which is in use ("none" on the last two: no style)
 "locks": [{"id": "K001", "kind": "lens|light|voice|behaviour|other", "owner": "Fury" or null, "title": "...",
            "text": "<the exact words>", "state": "draft|tested|locked", "state_log": [...],
            "history": [{"text": "<an earlier text>", "by": "claude|director", "date": "..."}],

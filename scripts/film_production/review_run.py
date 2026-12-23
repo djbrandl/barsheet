@@ -1059,6 +1059,17 @@ def brief_describe(L, item: Item, sends) -> list[str]:
             "Give no name of a person, a character, a brand, a game or a film, no story and no guess at what is not seen."]
 
 
+def brief_style(L, item: Item, sends) -> list[str]:
+    """--brief style: the art style of a library picture, as words another picture can be made with. What it shows is left out."""
+    return ["Item: a picture whose art style another picture is to be made in.", files_line(sends), "",
+            "Describe only its art style, so that somebody who never saw it could make a picture of something else in the same style: "
+            "the medium and technique (photograph, oil paint, ink, 3D with painted textures); the line and the edges; the brush "
+            "strokes or surface; how faces and bodies are built and how far proportions leave the real; how light and shadow are "
+            "drawn; the colours, with which ones lead; contrast; the amount of detail in figures against backgrounds.",
+            "Leave out everything it shows: no person, clothes, object, place, action, pose, framing or story.",
+            "Give no name of an artist, a studio, a brand, a game, a show or a film. Say what is seen, not whether it is good."]
+
+
 def brief_cut(L, item: Item, sends) -> list[str]:
     cut, film, most = item.ctx["cut"], item.ctx["film"], item.ctx.get("words", CUT_WORDS[0])
     shots = {sh["id"]: sh for sh in item.ctx["sc"]["shots"]}
@@ -1106,11 +1117,11 @@ def fields_of(L, item: Item, brief: str) -> tuple[list[str], bool] | None:
     return ids, item.kind in ("take", "guide", "animatic") and media_kind(item.files[0]) != "image"
 
 
-BRIEFS = ("review", "arc", "describe")
+BRIEFS = ("review", "arc", "describe", "style")
 
 
 def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> str:
-    build = {"arc": brief_arc, "describe": brief_describe}.get(brief) or {
+    build = {"arc": brief_arc, "describe": brief_describe, "style": brief_style}.get(brief) or {
         "take": brief_take, "guide": brief_guide, "animatic": brief_guide, "stills": brief_pictures,
         "refs": brief_pictures, "board": brief_pictures, "library": brief_library, "cast": brief_bible,
         "location": brief_bible, "cut": brief_cut}[item.kind]
@@ -1118,7 +1129,7 @@ def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> st
     fields = fields_of(L, item, brief)
     body = [*head, *build(L, item, sends), "", RULES, "", check_request(sends),
             *(["", *review_flags.request_times(fields[0]), ""] if item.kind == "cut" else []),
-            *(review_flags.request(*fields) if fields else review_flags.request_words() if brief == "describe" else []), "",
+            *(review_flags.request(*fields) if fields else review_flags.request_words() if brief == "describe" else review_flags.request_words(700) if brief == "style" else []), "",
             file_line([s["name"] for s in sends if not s.get("shows")], [s["name"] for s in sends if s.get("shows")])]
     return "\n".join(body) + "\n"
 
@@ -1237,6 +1248,8 @@ def run(argv=None) -> int:
     if a.brief == "arc" and (item.kind != "library" or len(item.files) != 1
                              or media_kind(item.files[0]) != "video"):
         raise fp.UserError(f"--brief arc reads one video from the library (library:<rNNN>); {item.key} is not one")
+    if a.brief == "style" and not (item.kind == "library" and describable(item)):
+        raise fp.UserError(f"--brief style reads one picture of the library (library:<rNNN>); {item.key} is not one")
     if a.brief == "describe" and not describable(item):
         raise fp.UserError(f"--brief describe reads one picture: a cast member's sheet, a place's plate or a library picture; "
                            f"{item.key} is not one")

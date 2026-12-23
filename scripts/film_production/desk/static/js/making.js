@@ -156,9 +156,9 @@ export function handOnly(ctx, e, { out, model }) {
     h("div", { class: "row wrap" }, button("Make it by hand", { small: true, kind: "small primary", title: "Copies the prompt and opens a folder with its source pictures. Nothing is sent.", onClick: async () => {
       if (busy) return;
       busy = true;
-      await copied(e.prompt || e.own_words || "");
+      await copied(e.sent || e.own_words || "");
       if (await ready(ctx, e, HAND, { out, model })) {
-        await openByHand(ctx, e.id, e.prompt || e.own_words);
+        await openByHand(ctx, e.id, e.sent || e.own_words);
         ctx.refreshAll().catch(() => {});
       }
       busy = false;
@@ -278,7 +278,7 @@ export function openNewLook(ctx, of, label, file, { href }) {
           const mine = !!e && !!e.parent && e.parent.change === sent.change.trim(); // still the change that was typed here
           if (!sent.route || sent.route === "krea2") return void start(ctx, id, `a new version of ${label}`, mine ? e.mark : "", { closed: thenTo(ctx, to) });
           ctx.navigate(to);
-          if (mine) await openByHand(ctx, id, e.prompt || "");
+          if (mine) await openByHand(ctx, id, e.sent || "");
         },
       });
       return { el: h("div", {}, h("div", { class: "row as-parent" }, file && file.exists ? mediaThumb(file) : null,

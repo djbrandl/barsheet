@@ -16,6 +16,7 @@ import { clipItem } from "../clipidea.js";
 import { describeItem } from "../describe.js";
 import { isPictures, assetPages, madeBlock, lookToSave, makeBlock, promptBlock, byHand, handButton, looksSection } from "./pictures.js";
 import { draftButton, askDraft } from "../routines.js";
+import { stylesSection, pictureStyle, styleInstead } from "../styles.js";
 import { stepHref } from "../nav.js";
 import { sourceLine } from "../sources.js";
 import { makeMissing, makePresses, newLooks, othersFor, missingWords, ownWords, handOwn, handMore, madeFor, choices, openNewLook } from "../making.js";
@@ -644,6 +645,10 @@ function attachList(e, model) {
     sources(l, n);
   }
   sources(e);
+  for (const id of arr(e.style && e.style.now && e.style.now.refs)) { // last: the prompt says so
+    const pic = arr(model.library).find((y) => y.id === id);
+    if (pic && pic.file && pic.file.exists && !out.some((o) => o.file.path === pic.file.path)) out.push({ what: "the style's example", file: pic.file });
+  }
   // in the order the prompt names them, then the others, then its own source pictures: as fp lays them out
   const words = (e.prompt || "").toLowerCase();
   const at = (x) => { if (x.first) return -1; if (!x.of) return words.length + 1; const i = words.indexOf(x.of.toLowerCase()); return i < 0 ? words.length : i; };
@@ -659,7 +664,7 @@ async function copyPrompt(e, btn) {
   const said = row.querySelector(".as-copy-said");
   if (said) said.remove();
   try {
-    await navigator.clipboard.writeText(e.prompt || "");
+    await navigator.clipboard.writeText(e.sent || e.prompt || "");
     const words = btn.textContent;
     if (words !== "Copied") {
       relabel(btn, "Copied");
@@ -804,7 +809,9 @@ function wantedBody(e, model) {
       ["tags", arr(e.tags).join(", ")],
     ]),
     madeFor(formCtx(), e, { href, model }),
-    e.prompt ? h("pre", { class: "as-prompt" }, e.prompt) : e.own_words ? ownWords(e) : h("p", { class: "small faint" }, `No prompt written yet.${e.write ? "" : " Edit adds one."}`),
+    e.prompt ? h("pre", { class: "as-prompt" }, e.sent || e.prompt) : e.own_words ? ownWords(e) : h("p", { class: "small faint" }, `No prompt written yet.${e.write ? "" : " Edit adds one."}`),
+    styleInstead(formCtx(), e, { styles: L.data.assets.styles, out, model }),
+    pictureStyle(formCtx(), e, { styles: L.data.assets.styles, out, model }),
     promptBlock(formCtx(), e),
     makeBlock(formCtx(), e, { href, model, looks: L.data.assets.looks }),
     here ? elsewhere(e, copyBtn, made) : h("div", { class: "as-made" }, h("div", { class: "row wrap" }, copyBtn, byHand(e) ? handMore(formCtx(), e, { out: hand, model }) : null,
@@ -1117,6 +1124,7 @@ function buildPage(d) {
           h("span", { class: "muted" }, "Nothing is listed for this film yet."),
           draftButton(L.ctx, "assets-from-script", d.draftFrom, `Draft the list from the ${d.draftWord}`))
       : null,
+    stylesSection(formCtx(), a, { href, model: d.model, dropBox }),
     readinessSection(d),
     h("div", { class: "section", dataset: { item: "section:cast" } },
       sectionHead("Cast", cast.length, button("Add a cast member", { small: true, onClick: () => openCastForm(formCtx(), null) })),

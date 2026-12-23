@@ -218,6 +218,6 @@ def items_of(path, film=None) -> list[tuple[str, int]]:
         out.append((p[1], 2))
     elif p[0] == "bible" and len(p) > 2 and p[1] in ("cast", "locations"):
         out.append((f"{'cast' if p[1] == 'cast' else 'location'}:{p[2]}", 3))
-    elif p[0] in ("library", "locks", "looks", "sessions") and len(p) > 1 and p[1] != ORDER:
+    elif p[0] in ("library", "locks", "looks", "styles", "sessions") and len(p) > 1 and p[1] != ORDER:
         out.append((f"{p[0] if p[0] == 'library' else p[0][:-1]}:{p[1]}", 2))
     return out

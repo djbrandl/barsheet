@@ -463,7 +463,8 @@ def made_view(entry: dict) -> dict:
     if not made and hand.get("by") == "hand":  # as the desk laid it out; what was sent is the director's
         refs = hand.get("references")
         return {"by_run": False, "by_hand": True, "prompt": hand.get("prompt") or None, "look": None, "seed": None,
-                "route": hand.get("route") or None, "references": refs if isinstance(refs, list) else None, "settings": None, "changed": hand.get("changed") is True}
+                "route": hand.get("route") or None, "references": refs if isinstance(refs, list) else None, "settings": None,
+                "style": as_dict(hand.get("style")).get("title"), "changed": hand.get("changed") is True}
     if not made:
         return {"by_run": False, "prompt": entry.get("prompt") or None, "look": None, "seed": None,
                 "route": entry.get("route") or None, "references": None, "settings": None}
@@ -474,7 +475,8 @@ def made_view(entry: dict) -> dict:
             "negative": negative_of(recipe) or None,
             "look": {k: look.get(k) for k in ("id", "title", "source", "of")} if look else None,
             "seed": as_dict(recipe.get("sampler")).get("seed"), "route": made.get("route") or entry.get("route") or None,
-            "references": refs if isinstance(refs, list) else None, "settings": facts(recipe), "edit": bool(made.get("edit")),
+            "references": refs if isinstance(refs, list) else None, "settings": facts(recipe),
+            "style": as_dict(made.get("style")).get("title"), "edit": bool(made.get("edit")),
             "start": as_dict(made.get("start")).get("of"), "graph": made.get("graph") is True, "changed": made.get("changed") is True,
             "mark": mark(resolve({}, {"like": like_of(entry)}), words)}  # of "another like this"
 

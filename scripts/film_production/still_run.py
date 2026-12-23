@@ -443,7 +443,7 @@ def one(L, a, entry: dict, recipe: dict, look: dict, prompt: str, edit: dict | N
     made = {"by": "still_run", "date": fp.now(), "route": looks.ROUTE, "recipe": recipe, "prompt": prompt,
             "look": {k: look[k] for k in ("id", "title", "source", "of")},
             "references": [x["path"] for x in (edit, start) if x], "graph": graph, "seconds": seconds,
-            **({"edit": edit} if edit else {}), **({"start": start} if start else {})}
+            **{k: look[k] for k in ("style",) if look.get(k)}, **({"edit": edit} if edit else {}), **({"start": start} if start else {})}
     line = pictures.record(fp, L.dir, rid, out, made) if choose is not None else fp.record_still(L.dir, rid, out, made)
     print(f"picture: {fp.posix(out)}")
     print(f"took: {seconds} s")

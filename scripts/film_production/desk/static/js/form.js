@@ -121,6 +121,7 @@ export function itemHref(project, key, model, film = null) {
     case "library":
     case "lock":
     case "look":
+    case "style":
       return to(here, "assets", k);
     case "location":
       return to(here, "assets", `place:${id}`);
