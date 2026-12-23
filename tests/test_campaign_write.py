@@ -396,26 +396,3 @@ def test_a_number_that_is_no_number_is_counted_anew(capsys, world):
     (world / "production.json").write_text(json.dumps(data), encoding="utf-8")
     assert [c["id"] for c in draft(capsys, world)][0] == "c01"
     assert add(capsys, world) == "n002"
-
-
-def test_words_from_the_notes_do_not_leave_until_the_director_writes_them(capsys, world, monkeypatch):
-    add(capsys, world)
-    draft(capsys, world)
-    ok(capsys, "session", world, "settle", "n001", "--accept", "c01,c02", "--added", "c01")
-    film = lambda: ledger(world)["films"][-1]
-    scene = lambda: next(s for s in ledger(world)["scenes"] if s["film"] == "f02")
-    went = lambda: [sessions.may_leave(film(), "about"), sessions.may_leave(film(), "background"),
-                    sessions.may_leave(scene(), "purpose"), *(sessions.may_leave(n, "text") for n in film()["notes"] + scene()["notes"])]
-    assert film()["background"] and scene()["purpose"] and went() == [""] * 5
-    set_ = ("film", world, "set", "f02")
-    monkeypatch.setattr(fp, "actor", lambda: "claude")
-    ok(capsys, *set_, "--background", "Drafted again from the notes.")
-    assert went() == [""] * 5  # a turn's words may come from the notes still
-    monkeypatch.setattr(fp, "actor", lambda: "director")
-    ok(capsys, *set_, "--about", film()["about"], "--background", "My own words.")
-    assert went() == ["", "My own words.", "", "", ""]  # a field saved as it was is not written by hand
-    ok(capsys, *set_, "--about", "Mine.")
-    ok(capsys, "scene", world, "set", scene()["id"], "--purpose", "Mine too.")
-    assert went() == ["Mine.", "My own words.", "Mine too.", "", ""] and film()["from_notes"] == ["title"] and scene()["from_notes"] == ["name"]
-    assert (sessions.may_leave(film(), "title"), sessions.may_leave(scene(), "name")) == ("f02", scene()["id"])
-    assert sessions.may_leave({"background": "x"}, "background") == "x" and sessions.may_leave({}, "background") == ""

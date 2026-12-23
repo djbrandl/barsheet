@@ -545,17 +545,17 @@ def pick_file(L, item: Item, value: str) -> None:
 
 
 # --------------------------------------------------------------------------- what is sent
-def send_name(p: Path, kind: str, proxy: bool, i: int, used: set, unnamed=lambda name: name) -> str:
-    """The name a file has in the temp folder: its own where that is safe, free and holds no name from session notes."""
+def send_name(p: Path, kind: str, proxy: bool, i: int, used: set) -> str:
+    """The name a file has in the temp folder: its own where that is safe and free."""
     ext = (".mp4" if kind == "video" else ".jpg") if proxy else p.suffix.lower()
     name = p.stem + ext
-    if not SAFE_NAME.fullmatch(name) or name.lower() in used or unnamed(name) != name:
+    if not SAFE_NAME.fullmatch(name) or name.lower() in used:
         name = f"file_{i:02d}{ext}"
     used.add(name.lower())
     return name
 
 
-def plan_send(item: Item, cap: int, unnamed=lambda name: name) -> tuple[list[dict], list[str]]:
+def plan_send(item: Item, cap: int) -> tuple[list[dict], list[str]]:
     """One entry per file: its source, the name it has in the temp folder, whether a proxy is made. And blockers."""
     blockers: list[str] = []
     if not item.files:
@@ -571,7 +571,7 @@ def plan_send(item: Item, cap: int, unnamed=lambda name: name) -> tuple[list[dic
         if proxy and kind == "audio":
             blockers.append(f"{p.name} is {mb(size)}, over the {mb(cap)} cap, and a sound file gets no proxy")
             proxy = False
-        sends.append({"src": p, "name": send_name(p, kind, proxy, i, used, unnamed), "bytes": size, "kind": kind, "proxy": proxy})
+        sends.append({"src": p, "name": send_name(p, kind, proxy, i, used), "bytes": size, "kind": kind, "proxy": proxy})
     plain = sum(s["bytes"] for s in sends if not s["proxy"])
     if plain > cap:
         blockers.append(f"the files come to {mb(plain)}, over the {mb(cap)} cap: name one with --file")
@@ -678,7 +678,7 @@ def left_out(p: Path, refs: list[tuple], why: str) -> str:
     return f"{p.name}, {shown(refs)}: {why}"
 
 
-def add_pictures(sends: list[dict], pictures: list[tuple[Path, list[tuple]]], cap: int, can_proxy: bool, unnamed) -> list[str]:
+def add_pictures(sends: list[dict], pictures: list[tuple[Path, list[tuple]]], cap: int, can_proxy: bool) -> list[str]:
     """Put the pictures to compare with beside the take in `sends`, as proxies when all of it is over the cap. A picture
     never blocks the review: one that does not fit is left out, named in the sentences returned."""
     out = [left_out(p, refs, f"one review takes at most {MAX_PICTURES} pictures") for p, refs in pictures[MAX_PICTURES:]]
@@ -688,14 +688,14 @@ def add_pictures(sends: list[dict], pictures: list[tuple[Path, list[tuple]]], ca
     small = can_proxy and (take["proxy"] or sum(p.stat().st_size for p, _ in pictures) > room)
     if small and take["kind"] == "video" and not take["proxy"] and room < PICTURE_ROOM * len(pictures):
         used.discard(take["name"].lower())
-        take.update(proxy=True, name=send_name(take["src"], "video", True, 1, used, unnamed))
+        take.update(proxy=True, name=send_name(take["src"], "video", True, 1, used))
     for i, (p, refs) in enumerate(pictures, 2):
         size = p.stat().st_size
         if not small and size > room:
             out.append(left_out(p, refs, f"it does not fit in the {mb(cap)} cap, and ffmpeg is not here to make it smaller"))
             continue
         room -= 0 if small else size
-        sends.append({"src": p, "name": send_name(p, "image", small, i, used, unnamed), "bytes": size, "kind": "image",
+        sends.append({"src": p, "name": send_name(p, "image", small, i, used), "bytes": size, "kind": "image",
                       "proxy": small, "shows": shown(refs), "refs": refs})
     return out
 
@@ -772,20 +772,15 @@ def files_line(sends: list[dict]) -> str:
     return "Attached: " + ", ".join(s["name"] for s in sends if not s.get("shows")) + "."
 
 
-def prompt_version(job: dict, take: dict | None) -> dict | None:
-    """The prompt the take was made with when the take remembers it, else the current one."""
+def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple[str, str]:
+    """(label, text) of the prompt the take was made with when the take remembers it, else the current one. as_kept: no text
+    when the file is no longer the one that was registered."""
     sl = job.get("prompt") or {}
     versions = sl.get("versions") or []
     want = ((take or {}).get("made_with") or {}).get("prompt", {}).get("v") if isinstance(
         (take or {}).get("made_with"), dict) else None
     v = next((x for x in versions if x.get("v") == want), None) if want else None
-    return v or (fp.current(sl) if versions else None)
-
-
-def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple[str, str]:
-    """(label, text) of the take's prompt (prompt_version). as_kept: no text when the file is no longer the one that was
-    registered."""
-    v = prompt_version(job, take)
+    v = v or (fp.current(sl) if versions else None)
     if v is None:
         return "no prompt version", ""
     at = files_.named(L.dir, v["path"])
@@ -1055,25 +1050,14 @@ def fields_of(L, item: Item, brief: str) -> tuple[list[str], bool] | None:
 BRIEFS = ("review", "arc", "describe")
 
 
-def retelling(L, item: Item, brief: str) -> list[str]:
-    """What of a request may retell the director's session notes, by name: the take's prompt, and the ledger's words in it."""
-    out = []
-    if item.kind == "take":
-        v = prompt_version(item.ctx["job"], item.ctx["take"])
-        if v and L.retells(fp.sessions.version_path(L.data, "job", item.ctx["job"], "prompt", v), v):
-            out.append(f"prompt {v['v']} of {item.ctx['job']['id']}")
-    return out + L.retold(brief)
-
-
 def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> str:
-    """The request. L: the ledger as it may go (sessions.outgoing)."""
     build = {"arc": brief_arc, "describe": brief_describe}.get(brief) or {
         "take": brief_take, "guide": brief_guide, "animatic": brief_guide, "stills": brief_pictures,
         "refs": brief_pictures, "board": brief_pictures, "library": brief_library, "cast": brief_bible,
         "location": brief_bible, "cut": brief_cut}[item.kind]
     head = ["This is a review request from a film production ledger. Report facts only, in the sections asked for.", ""]
     fields = fields_of(L, item, brief)
-    body = [*head, L.clean("\n".join(build(L, item, sends))), "", RULES, "", check_request(sends),
+    body = [*head, *build(L, item, sends), "", RULES, "", check_request(sends),
             *(["", *review_flags.request_times(fields[0]), ""] if item.kind == "cut" else []),
             *(review_flags.request(*fields) if fields else review_flags.request_words() if brief == "describe" else []), "",
             file_line([s["name"] for s in sends if not s.get("shows")], [s["name"] for s in sends if s.get("shows")])]
@@ -1181,7 +1165,7 @@ def run(argv=None) -> int:
         raise fp.UserError("--max-mb and --timeout must be > 0")
     cap = int(a.max_mb * 1e6)
 
-    L = fp.sessions.outgoing(fp, fp.Ledger(a.project).load())  # only read here: what the director's session notes put into it stays
+    L = fp.Ledger(a.project).load()
     item = resolve(L, a.item)
     item.ctx["arrival"] = a.arrival
     if a.file:
@@ -1202,14 +1186,14 @@ def run(argv=None) -> int:
         if blockers:  # there is no file, so no request to show
             raise Refused(blockers[0])
     else:
-        sends, blockers = plan_send(item, cap, L.unnamed)
+        sends, blockers = plan_send(item, cap)
         not_sent = held
     if a.timeout is None:  # a clip of nearly nine minutes took the tool eight
         a.timeout = max(DEFAULT_TIMEOUT_S, 300 + 2 * item.ctx["cut"]["length_s"]) if item.kind == "cut" else DEFAULT_TIMEOUT_S
     of = item.files[0] if len(item.files) == 1 else item.root
     tool = find_tool(a.reviewer_tool)
     pictures, none = to_compare(L, item)
-    not_sent += none + add_pictures(sends, pictures, cap, bool(ffmpeg), L.unnamed)
+    not_sent += none + add_pictures(sends, pictures, cap, bool(ffmpeg))
     for s in (x for x in list(sends) if "sha1" not in x):
         try:
             s["sha1"] = fp.facts(s["src"])[0]
@@ -1237,7 +1221,6 @@ def run(argv=None) -> int:
         if not long or item.kind != "cut":
             break
     mark = send_mark(brief, sends)
-    not_sent += L.withheld(brief)
     if long:
         blockers.append(f"the film has {len(shots_on(item))} shots, more than one request can name: review its takes one at a time"
                         if item.kind == "cut" else f"the brief makes the command line longer than {CMDLINE_MAX} characters: "
@@ -1267,8 +1250,6 @@ def run(argv=None) -> int:
               + (f"; {s['shows']}" if s.get("shows") else ""))
     for x in not_sent:
         print(f"  not sent: {x}")
-    for x in retelling(L, item, brief):
-        print(f"  in the request: {x}. {fp.sessions.RETOLD}")
     print("command (run in a fresh temp folder holding only those files; -p is the brief above):")
     print("  " + subprocess.list2cmdline([*cmd[:cmd.index("-p") + 1], "<brief>", *cmd[cmd.index("-p") + 2:]]))
     print(f"writes: {REVIEWS}/{slug(item.key)}_<stamp>.md" + (" (each fact it lists becomes a flag on its shot)" if fields else "")
@@ -1381,7 +1362,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         for s in list(sends):
             why = put(s, tmp, ffmpeg, log)
             if why == UNSHRUNK and not s.get("shows") and not s.get("parts") and s["bytes"] <= cap:  # made smaller only to make room for pictures
-                s.update(proxy=False, name=send_name(s["src"], s["kind"], False, 1, {x["name"].lower() for x in sends if x is not s}, L.unnamed))
+                s.update(proxy=False, name=send_name(s["src"], s["kind"], False, 1, {x["name"].lower() for x in sends if x is not s}))
                 why = put(s, tmp, ffmpeg, log)
             if why and s.get("shows"):
                 leave(s, why)

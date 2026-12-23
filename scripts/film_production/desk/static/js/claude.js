@@ -885,10 +885,6 @@ export function mountPanel(el, shell) {
     for (const o of had) el.appendChild(storedReplyNode(o, true));
     if (turn.ended !== "done" || !turn.at || typeof turn.text !== "string" || !turn.text.trim()) return el;
     const other = turn.role === GEMINI ? "claude" : GEMINI;
-    if (other === GEMINI && turn.from_notes) {
-      el.appendChild(h("div", { class: "rev-cl-opinion-foot small muted" }, "Claude had your session notes before it here, so this reply does not go to Google."));
-      return el;
-    }
     const ask = button(`Ask ${whoOf(other)}${had.length ? " again" : ""}${other === GEMINI ? " (sends to Google)" : ""}`, { kind: "small ghost", onClick: () => secondOpinion(t, turn, el) });
     ask.classList.add("rev-cl-opinion-ask");
     ask.dataset.who = other;

@@ -18,7 +18,7 @@ import { isPictures, assetPages, madeBlock, lookToSave, makeBlock, promptBlock, 
 import { routineButton, draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 import { sourceLine } from "../sources.js";
-import { makeMissing, makePresses, newLooks, othersFor, missingWords, ownWords, handOwn, handMore, madeFor, choices, openNewLook, copySaid } from "../making.js";
+import { makeMissing, makePresses, newLooks, othersFor, missingWords, ownWords, handOwn, handMore, madeFor, choices, openNewLook } from "../making.js";
 
 const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
 const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a" };
@@ -680,7 +680,7 @@ async function copyPrompt(e, btn) {
   const said = row.querySelector(".as-copy-said");
   if (said) said.remove();
   try {
-    await navigator.clipboard.writeText(e.copy ? e.copy.words : e.prompt || "");
+    await navigator.clipboard.writeText(e.prompt || "");
     const words = btn.textContent;
     if (words !== "Copied") {
       relabel(btn, "Copied");
@@ -688,9 +688,8 @@ async function copyPrompt(e, btn) {
     }
     return true;
   } catch {
-    const whole = !e.copy || e.copy.words === e.prompt; // else what may be copied is not what the row shows
-    row.appendChild(h("span", { class: "small amber as-copy-said", attrs: { role: "status" } }, whole ? "The browser would not copy. The prompt is selected: copy it by hand." : `The browser would not copy. It stands in by_hand/${e.id}/prompt.txt.`));
-    const pre = whole && row.closest(".as-item") && row.closest(".as-item").querySelector(".as-prompt");
+    row.appendChild(h("span", { class: "small amber as-copy-said", attrs: { role: "status" } }, "The browser would not copy. The prompt is selected: copy it by hand."));
+    const pre = row.closest(".as-item") && row.closest(".as-item").querySelector(".as-prompt");
     if (pre) {
       const range = document.createRange();
       range.selectNodeContents(pre);
@@ -829,7 +828,7 @@ function wantedBody(e, model) {
       attach.length
         ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)]))
         : e.route === "nano-banana-3" ? h("span", { class: "small faint" }, "Nothing to attach: it names no cast member or place with a picture.") : null),
-      copySaid(e.copy), hand, made),
+      hand, made),
     out];
 }
 

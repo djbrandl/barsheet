@@ -1,7 +1,6 @@
-"""What making pictures brings to the texts and files that go to Google: the prompts, the looks, what a picture was made with, the
-pictures to choose from, a new look's change, the by-hand folder. Each is held to the same rules as every other text of the
-world: words from the director's session notes stay on this PC, what Claude wrote after them is named beside it, and a picture
-that was removed does not go. The notes are made up, ComfyUI, Claude and Gemini are stand-ins, and nothing is sent."""
+"""What of the pictures does not go to Google: one that was removed from those to choose from, and what ComfyUI writes into
+its files (its graph, with paths on this PC). A picture to choose from can be reviewed by itself, and a kept one arrives once.
+ComfyUI and Gemini are stand-ins, and nothing is sent."""
 from __future__ import annotations
 
 import json
@@ -15,165 +14,14 @@ from PIL.PngImagePlugin import PngInfo
 
 import test_review_run as rr
 from test_arrivals import w  # noqa: F401  (w is a fixture)
-from test_film_desk import desk, server, touch  # noqa: F401  (desk is a fixture)
+from test_film_desk import desk, touch  # noqa: F401  (desk is a fixture)
 from test_film_desk_runs import rw  # noqa: F401  (a fixture)
-from test_making import edit, entry, env, four, fp_run, ledger, no, png  # noqa: F401  (env and four are fixtures)
-from test_notes_retold import who  # noqa: F401  (a fixture)
-from test_sessions import given
+from test_making import edit, entry, env, four, fp_run, ledger, png  # noqa: F401  (env and four are fixtures)
 
 import fp
-import gemini_turn as G
 
-LINE = fp.sessions.RETOLD
-NOTES = "The keeper of the drowned bell wears a coat of grey eelskin and never lights the second lamp.\n"
-OF_NOTES = "keeper of the drowned bell wears a coat of grey eelskin"
+NOTES = "The keeper of the drowned bell wears a coat of grey eelskin.\n"
 review = rr.review_run
-
-
-def notes(p: Path) -> None:
-    f = p.parent.parent / "n.md"
-    f.write_text(NOTES, encoding="utf-8")
-    assert fp_run(p, "session", "add", "--title", "Night one", "--file", str(f)) == 0
-
-
-def out(p: Path):
-    return fp.sessions.outgoing(fp, fp.Ledger(str(p)).load())
-
-
-def fields(p: Path, rid: str, **words) -> None:
-    assert fp_run(p, "ref", "set", rid, "--fields", json.dumps(words)) == 0
-
-
-def packet(p: Path, key: str) -> G.Packet:
-    app = server.App(p.parent)
-    return app.gemini_packet(p.name, app.thread_item(p.name, key), {"film": "f01"}, [], None)
-
-
-def mark(p: Path, *at) -> None:
-    """As a draft from the notes leaves a field."""
-    def put(d):
-        x = d
-        for k in at[:-1]:
-            x = x[k]
-        x["from_notes"] = [at[-1]]
-    edit(p, put)
-
-
-@pytest.fixture(autouse=True)
-def director(who):
-    """The commands here are the director's, but where a test says otherwise."""
-
-
-# --------------------------------------------------------------------------- a prompt put together from the world's words
-def test_a_prompt_built_from_a_marked_description_is_marked_and_stays(env):
-    notes(env.p)
-    mark(env.p, "bible", "cast", "Ada", "about")
-    assert fp_run(env.p, "picture", "want", "cast:Ada") == 0 and fp_run(env.p, "picture", "want", "location:Hall") == 0
-    ada, hall = entry(env.p), entry(env.p, "r002")
-    assert ada["from_notes"] == ["prompt"] and "from_notes" not in hall
-    assert ada["built_from"]["prompt"] == [["bible", "cast", "Ada", "about"]]
-    assert hall["built_from"]["prompt"] == [["bible", "locations", "Hall", "about"], ["locks", "K001", "text"]]
-    L = out(env.p)
-    ada, hall = L.data["library"]
-    assert ada["prompt"] == "" and "prompt_fields" not in ada and "green wool" not in json.dumps(L.data["library"]) and hall["prompt"]
-    assert any("the prompt of r001, which comes from your session notes" in x for x in L.withheld("about r001 and more"))
-    assert not L.withheld("about r002 and more")
-
-
-def test_nine_fields_keep_the_mark_until_none_is_as_it_was(env):
-    notes(env.p)
-    mark(env.p, "bible", "cast", "Ada", "about")
-    assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
-    had = entry(env.p)["prompt_fields"]
-    fields(env.p, "r001", light="Soft light from a high window")
-    assert entry(env.p)["from_notes"] == ["prompt"]
-    fields(env.p, "r001", **{k: f"My own words for {k}" for k in (*had, "light")})
-    assert "from_notes" not in entry(env.p) and "built_from" not in entry(env.p)
-
-
-def test_a_form_filled_in_from_the_world_and_saved_carries_its_mark(env):
-    notes(env.p)
-    mark(env.p, "bible", "cast", "Ada", "about")
-    assert fp_run(env.p, "ref", "want", "--kind", "image", "--about", "Ada in the hall", "--cast", "Ada", "--route", "krea2") == 0
-    app = server.App(env.projects)
-    row = app.assets("alpha")["library"][0]
-    assert row["write"]["from_notes"] and row["from_notes"] == []
-    fields(env.p, "r001", **{k: v for k, v in row["write"]["fields"].items() if v})
-    assert entry(env.p)["from_notes"] == ["prompt"]
-
-
-def test_what_a_picture_was_made_with_keeps_the_mark_and_another_like_it_has_it_too(env):
-    notes(env.p)
-    mark(env.p, "bible", "cast", "Ada", "about")
-    assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
-    assert env.run("r001", "--go")[0] == 0
-    e = entry(env.p)
-    assert e["made_with"]["from_notes"] == ["prompt"] and "green wool coat" in e["made_with"]["prompt"]
-    assert fp_run(env.p, "ref", "another", "r001") == 0
-    assert entry(env.p, "r002")["from_notes"] == ["prompt"]
-    assert "green wool" not in json.dumps(out(env.p).data["library"])
-    pk = packet(env.p, "library:r001")
-    assert "green wool" not in pk.text("a", "q") and any("the prompt of r001" in x for x in pk.left_out)
-
-
-def test_the_directors_own_prompt_goes_and_one_that_copies_the_notes_is_cut_there(env):
-    notes(env.p)
-    assert fp_run(env.p, "ref", "want", "--kind", "image", "--about", "A bell", "--route", "krea2", "--prompt", "A bronze bell on a sill") == 0
-    L = out(env.p)
-    assert L.clean(L.data["library"][0]["prompt"]) == "A bronze bell on a sill"
-    assert fp_run(env.p, "ref", "set", "r001", "--prompt", f"A bell. The {OF_NOTES}. Fog.") == 0
-    L = out(env.p)
-    said = L.clean(L.data["library"][0]["prompt"])
-    assert "eelskin" not in said and fp.sessions.CUT in said
-
-
-# --------------------------------------------------------------------------- the line beside what may retell them
-def retold(p: Path, key: str) -> list[str]:
-    L = out(p)
-    app = server.App(p.parent)
-    item = app.thread_item(p.name, key, L)
-    return L.retold("\n".join(item.context) if isinstance(item.context, list) else str(item.context))
-
-
-def test_a_prompt_from_words_claude_wrote_after_the_notes_says_so_and_one_from_the_directors_does_not(env, who):
-    notes(env.p)
-    assert fp_run(env.p, "picture", "want", "location:Hall") == 0
-    who("claude")
-    assert fp_run(env.p, "cast", "set", "Ada", "--about", "A bell keeper in a long grey coat, forty years old") == 0
-    who("director")
-    assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
-    L = out(env.p)
-    assert [L.retells(["library", r, "prompt"]) for r in ("r001", "r002")] == [False, True]
-    assert env.run("r002", "--go")[0] == 0 and env.run("r001", "--go")[0] == 0
-    L = out(env.p)
-    assert [L.retells(["library", r, "made_with", "prompt"]) for r in ("r001", "r002")] == [False, True]
-    assert "the prompt r002 was made with" in retold(env.p, "library:r002")
-    assert not [x for x in retold(env.p, "library:r001") if "r001" in x]
-
-
-def test_a_prompt_the_director_then_wrote_says_nothing_while_the_picture_made_before_does(env, who):
-    notes(env.p)
-    who("claude")
-    assert fp_run(env.p, "cast", "set", "Ada", "--about", "A bell keeper in a long grey coat, forty years old") == 0
-    who("director")
-    assert fp_run(env.p, "picture", "want", "cast:Ada") == 0 and env.run("r001", "--n", "2", "--go")[0] == 0
-    assert fp_run(env.p, "ref", "set", "r001", "--prompt", "A plain wall") == 0
-    L = out(env.p)
-    assert not L.retells(["library", "r001", "prompt"]) and L.retells(["library", "r001", "candidates", "c01", "made_with", "prompt"])
-    assert fp_run(env.p, "picture", "keep", "r001", "c01") == 0
-    assert out(env.p).retells(["library", "r001", "made_with", "prompt"])
-
-
-def test_a_look_and_a_new_looks_change_say_it_when_claude_wrote_them(env, who):
-    notes(env.p)
-    png(env.p / "refs" / "ada.png")
-    assert fp_run(env.p, "cast", "set", "Ada", "--sheet", "refs/ada.png") == 0
-    who("claude")
-    assert fp_run(env.p, "picture", "new", "cast:Ada", "--change", "a coat the colour of wet slate, soaked through") == 0
-    assert fp_run(env.p, "look", "add", "--title", "Slate and brine at dawn") == 0
-    who("director")
-    assert "the change in the new look r002" in retold(env.p, "library:r002")
-    assert [x for x in retold(env.p, "look:" + ledger(env.p)["looks"][0]["id"]) if x.startswith("the look")]
 
 
 # --------------------------------------------------------------------------- pictures
@@ -268,55 +116,16 @@ def test_a_videos_words_become_free_space_and_nothing_else_moves():
         assert bare(raw) == raw
 
 
-# --------------------------------------------------------------------------- made by hand, in Google's app
-def by_hand(p: Path, prompt: str) -> str:
-    assert fp_run(p, "ref", "want", "--kind", "image", "--about", "Ada at the bell", "--cast", "Ada", "--route", "nano-banana-3", "--prompt", prompt) == 0
-    return ledger(p)["library"][-1]["id"]
-
-
-def laid(p: Path, rid: str) -> str:
-    return (p / "by_hand" / rid / "prompt.txt").read_text(encoding="utf-8").strip()
-
-
-def test_the_by_hand_folder_and_the_copied_words_have_none_of_the_notes(env):
-    notes(env.p)
+def test_the_copies_for_a_picture_made_by_hand_go_without_them_too(env):
     info = PngInfo()
     info.add_text("prompt", NOTES)
     Image.new("RGB", (64, 64)).save(png(env.p / "refs" / "ada.png"), pnginfo=info)
     assert fp_run(env.p, "cast", "set", "Ada", "--sheet", "refs/ada.png") == 0
-    rid = by_hand(env.p, f"Ada, who is the {OF_NOTES}, by a wall.")
+    assert fp_run(env.p, "ref", "want", "--kind", "image", "--about", "Ada at the bell", "--cast", "Ada", "--route", "nano-banana-3", "--prompt", "Ada by a wall.") == 0
+    rid = ledger(env.p)["library"][-1]["id"]
     assert fp_run(env.p, "ref", "prepare", rid) == 0
-    words = laid(env.p, rid)
-    assert "eelskin" not in words and "left out" not in words and words.startswith("Ada") and words.endswith("by a wall.")
-    row = server.App(env.projects).assets("alpha")["library"][0]
-    assert row["copy"] == {"words": words, "said": ["Words of your session notes are left out of what is copied."]} and "eelskin" in row["prompt"]
     (copy,) = (env.p / "by_hand" / rid).glob("01_*.png")
     assert b"eelskin" not in copy.read_bytes() and b"eelskin" in (env.p / "refs/ada.png").read_bytes()
-    assert fp_run(env.p, "ref", "fill", rid, str(png(env.p / "refs" / "hand.png"))) == 0
-    made = entry(env.p, rid)["made_with"]
-    assert made["prompt"] == words and "changed" not in made  # what was laid out, and the entry's own was not touched since
-
-
-def test_a_prompt_that_is_a_draft_from_the_notes_is_not_laid_out(env, capsys):
-    notes(env.p)
-    rid = by_hand(env.p, "A bell on a wet sill")
-    mark(env.p, "library", 0, "prompt")
-    assert "comes from your session notes" in no(capsys, env.p, "ref", "prepare", rid) and not (env.p / "by_hand" / rid).exists()
-    row = server.App(env.projects).assets("alpha")["library"][0]
-    assert row["copy"]["words"] == "" and "comes from your session notes" in row["copy"]["said"][0]
-    assert fp_run(env.p, "ref", "set", rid, "--prompt", "A bell on a dry sill") == 0 and fp_run(env.p, "ref", "prepare", rid) == 0
-    assert laid(env.p, rid) == "A bell on a dry sill"
-
-
-def test_the_by_hand_press_says_it_when_the_words_may_retell_them(env, who):
-    notes(env.p)
-    who("claude")
-    rid = by_hand(env.p, "A tall keeper by a bell, grey coat, one lamp lit")
-    who("director")
-    app = server.App(env.projects)
-    assert app.assets("alpha")["library"][0]["copy"]["said"] == [LINE]
-    assert fp_run(env.p, "ref", "set", rid, "--prompt", "A plain wall") == 0
-    assert app.assets("alpha")["library"][0]["copy"] == {"words": "A plain wall", "said": []}
 
 
 def test_a_kept_picture_is_the_sheet_with_its_contents_marked(four):

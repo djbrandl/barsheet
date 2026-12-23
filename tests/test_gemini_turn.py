@@ -1148,29 +1148,6 @@ def test_a_folder_of_this_pc_is_never_named_whatever_it_is_called(tmp_path):
     assert G.named_only(f"kept in {at}") == "kept in night and day"
 
 
-def test_every_word_of_the_ledger_goes_through_one_function(desk, monkeypatch):
-    alpha = str(desk.projects / "alpha")
-    for args in (["film", alpha, "set", "f01", "--about", "HELD film"], ["scene", alpha, "set", "s01", "--purpose", "HELD purpose"],
-                 ["project", alpha, "set", "--background", "HELD background"], ["film", alpha, "set", "f01", "--background", "HELD of the film"],
-                 ["flag", alpha, "add", "--item", "scene:s01", "--text", "HELD flag"],
-                 ["art", alpha, "film:f01", "script", "add", str(touch(desk.projects / "alpha/story/s.md", "The door opens."))]):
-        assert fp.main(args) in (0, None), args
-    who = next(iter(desk.app.load("alpha")[0].data["bible"]["cast"]))
-    assert fp.main(["cast", alpha, "set", who, "--about", "HELD look"]) in (0, None)
-    before = (desk.projects / "alpha/production.json").read_bytes()
-    keys = ("project", "film:f01", "scene:s01", f"cast:{who}")
-
-    def texts():
-        L, base = desk.app.load("alpha")
-        for key in keys:
-            yield desk.app.gemini_packet("alpha", desk.app.thread_item("alpha", key), {"film": "f01"}, [], None).text("a", "q")
-        yield json.dumps(consistency.sources(L, base))
-    assert all(x.count("HELD") >= 3 for x in texts())
-    monkeypatch.setattr(fp.sessions, "may_leave", lambda entry, field: "" if entry[field].startswith("HELD") else entry[field])
-    assert [x.count("HELD") for x in texts()] == [0] * 5 and all("The door opens." in x for x in texts())
-    assert (desk.projects / "alpha/production.json").read_bytes() == before
-
-
 def test_a_sheet_in_another_folder_is_named_without_its_folder(desk, tmp_path):
     sheet = touch(tmp_path / "elsewhere of mine/ann sheet.md", "x")
     L, _ = desk.app.load("alpha")

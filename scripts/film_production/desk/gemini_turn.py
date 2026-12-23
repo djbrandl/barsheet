@@ -240,20 +240,15 @@ def named_only(text: str) -> str:
 class Packet:
     """The text of one turn, and what the page says was sent."""
 
-    def __init__(self, clean=lambda text: text, unnamed=lambda text: text):
-        self.clean, self.unnamed = clean, unnamed  # sessions.cleaner and unnamer: every text goes through the first, the
-        # message, which the director types to Gemini, through the second
+    def __init__(self):
         self.mark = f"[[{uuid.uuid4().hex[:12]}]]"  # new each time, so no text of the world can close its block
         self.blocks: list[str] = []
         self.parts: dict[str, list[tuple[bool, str]]] = {}  # what the page calls it -> of each block of it: it goes, how
         self.room = TOTAL_MAX
-        self.late: set[str] = set()  # of those, what may retell the director's session notes (sessions.retelling)
 
-    def add(self, title: str, text: str, said: str | None = None, limit: int = FILE_MAX, more: bool = False, late: bool = False) -> None:
+    def add(self, title: str, text: str, said: str | None = None, limit: int = FILE_MAX, more: bool = False) -> None:
         """more: the text is only the start of what `said` names, by the word of whoever read it."""
-        if late:
-            self.late.add(said or title)
-        key, text, title = fp.holds_key(text), named_only(self.clean(text.strip())), self.clean(" ".join(title.split()))
+        key, text, title = fp.holds_key(text), named_only(text.strip()), " ".join(title.split())
         if not text and not more:
             return
         keep = min(limit, self.room)
@@ -271,28 +266,23 @@ class Packet:
     def sent(self) -> list[str]:
         """What goes, in words; of a part in several blocks, that not all of them do."""
         return [said + (" (a part)" if not all(ok for ok, _ in ways) else next((how for _, how in ways if how), ""))
-                + (f". {fp.sessions.RETOLD}" if said in self.late else "")
                 for said, ways in self.parts.items() if any(ok for ok, _ in ways)]
 
     @property
     def left_out(self) -> list[str]:
         return [said + next((how for _, how in ways if how), "") for said, ways in self.parts.items() if not any(ok for ok, _ in ways)]
 
-    def file(self, L, base: Path, stored, title: str, late: bool = False) -> None:
+    def file(self, L, base: Path, stored, title: str) -> None:
         name, text, more = readable(L, base, stored)
         if text is not None:
             if name not in self.parts:
-                self.add(f"{title}, file {name}", text, name, more=more, late=late)
+                self.add(f"{title}, file {name}", text, name, more=more)
         elif name:
             self.parts.setdefault(name, []).append((False, ""))
 
-    def leave(self, said: str) -> None:
-        """Something that stays here, in words."""
-        self.parts.setdefault(said, []).append((False, ""))
-
     def text(self, ask: str, message: str, intro: str = INTRO) -> str:
-        gone = [self.clean(f"Not included: {', '.join(self.left_out)}.")] if self.left_out else []
-        return "\n\n".join([intro.format(mark=self.mark), *self.blocks, *gone, ask, "The director's message:\n" + self.unnamed(message)])
+        gone = [f"Not included: {', '.join(self.left_out)}."] if self.left_out else []
+        return "\n\n".join([intro.format(mark=self.mark), *self.blocks, *gone, ask, "The director's message:\n" + message])
 
 
 def quoted(parts: list[tuple[str, str]]) -> tuple[str, str]:
@@ -301,20 +291,6 @@ def quoted(parts: list[tuple[str, str]]) -> tuple[str, str]:
     for title, text in parts:
         p.add(title, text)
     return p.mark, "\n\n".join(p.blocks)
-
-
-def own_talk(turns: list[dict]) -> tuple[list[dict], int]:
-    """(the turns that may go to Google, how many may not): a reply marked `from_notes` stays here with the question before it
-    (server.App.notes_reader marks it: Claude had the director's session notes before it, or their words)."""
-    out, left = [], 0
-    for x in turns:
-        if not x.get("from_notes"):
-            out.append(x)
-        elif x.get("role") != "director":
-            left += 1
-            while x.get("type") != "opinion" and out and out[-1].get("role") == "director":
-                out.pop()
-    return out, left
 
 
 def talk(turns: list[dict]) -> list[tuple[str, str]]:
@@ -356,7 +332,6 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
     """The world's text for a turn about `item`: its facts, the film's idea and script, the scene's texts, the cast and
     places in words, the locks and the backgrounds. Every film's idea and script when no film is meant."""
     L, base = app.load(name)
-    L = fp.sessions.outgoing(fp, L)  # what may not leave this PC is held back there and nowhere else
     data = L.data
     film, scene, job = where(app, name, L, base, item, focus)
     films = [film] if film else fp.films_in_order(data)
@@ -391,17 +366,14 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
               for k in data.get("locks") or []]
     facts += [f"Open flag {x.get('id')} on {x.get('item')}: {x.get('text')}" for x in data.get("flags") or []
               if x.get("state") in ("open", "task")]
-    facts = "\n".join(f"- {' '.join(str(x).split())}" for x in facts)
-    p.add("What the ledger holds", app.scrub(named_only(facts), name),
-          "facts from the ledger: films, scenes, cast, places, locks, open flags" + (f", the shots and jobs of {scene['id']}" if scene else ""),
-          late=bool(L.retold(facts)))
-    p.add("The world's background, by the director", fp.background_of(data), "the world's background", late=L.retells(["background"]))
+    p.add("What the ledger holds", app.scrub(named_only("\n".join(f"- {' '.join(str(x).split())}" for x in facts)), name),
+          "facts from the ledger: films, scenes, cast, places, locks, open flags" + (f", the shots and jobs of {scene['id']}" if scene else ""))
+    p.add("The world's background, by the director", fp.background_of(data), "the world's background")
 
     def current(owner_kind: str, owner: dict, kind: str, title: str) -> None:
         cur = fp.current(fp.slot(owner_kind, owner, kind))
         if cur:
-            p.file(L, base, cur.get("path"), f"{title} ({fp.version_words(cur)})",
-                   L.retells(fp.sessions.version_path(data, owner_kind, owner, kind, cur), cur))
+            p.file(L, base, cur.get("path"), f"{title} ({fp.version_words(cur)})")
 
     if scene:  # what the question is most likely about goes first: the room is shared
         for kind in ("beats", "plan"):
@@ -409,11 +381,9 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
         for x in [job] if job else scene["jobs"]:
             current("job", x, "prompt", f"The prompt of job {x['id']}")
         lines = [f"- {x.get('id')} {x.get('who')}: {x.get('text')}" for x in scene.get("lines") or []]
-        p.add(f"The spoken lines of scene {scene['id']}", "\n".join(lines), f"the lines of {scene['id']}",
-              late=any(L.retells(["scenes", scene["id"], "lines", str(x.get("id")), "text"]) for x in scene.get("lines") or []))
+        p.add(f"The spoken lines of scene {scene['id']}", "\n".join(lines), f"the lines of {scene['id']}")
     for f in films:
-        p.add(f"The background of film {f['id']}, by the director", fp.background_of(f), f"the background of {f['id']}",
-              late=L.retells(["films", f["id"], "background"]))
+        p.add(f"The background of film {f['id']}, by the director", fp.background_of(f), f"the background of {f['id']}")
         current("film", f, "story", f"The idea of film {f['id']}")
         current("film", f, "script", f"The script of film {f['id']}")
     if item.key in ("song", "project"):
@@ -422,11 +392,6 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
     if newest:
         p.file(L, base, newest.get("path"), "The newest review of this item's picture or video"
                + (", of an earlier file" if newest.get("stale") else ""))
-    for why in L.withheld("\n".join(p.blocks)):
-        p.leave(why)
-    if L.flags_left:
-        p.leave(f"{L.flags_left} open {'flag' if L.flags_left == 1 else 'flags'} by Claude, who may have written "
-                f"{'it' if L.flags_left == 1 else 'them'} from your session notes")
 
 
 def platform_text(app, p: Packet, item) -> None:

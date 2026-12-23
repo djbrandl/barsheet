@@ -371,7 +371,7 @@ function buildControl(spec, onInput) {
  * fields: [{key, label, kind: text|area|int|num|select|bool|checks|list|range|own, options?, hint?, required?, rows?,
  *           boxText?, clearable? (int, num: empty clears), empty?, says? (lower-case words a refusal names the field by),
  *           own: control(onInput) -> {el, get, set, focus} and send(value) -> {value} or {error}}]
- * values: the server's values by key, and `from_notes`: the keys whose words came from session notes, which their fields say. `fixed`: the op's identifying args (sid, scene, id, name...).
+ * values: the server's values by key. `fixed`: the op's identifying args (sid, scene, id, name...).
  * Resolves nothing; returns {el, refresh(values), dirty(), focus()}.
  * A field marked `required` is always sent (an add); the rest only when changed. Fields marked `fold` stand together in one
  * closed part under the others. onSaved(res, sent): `sent` holds the control values that were saved; what was typed since
@@ -410,8 +410,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
         }
       });
     }
-    const origin = h("div", { class: "small muted" });
-    rows.set(spec.key, { spec, ctl, problem, origin });
+    rows.set(spec.key, { spec, ctl, problem });
     if (spec.onPick) {
       // a pick may fill other fields (a voice fills its name); a field the director typed in is left as it is
       ctl.el.addEventListener("change", () => {
@@ -423,7 +422,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
       });
     }
     (spec.fold ? inner : body).appendChild(h("div", { class: `fm-row${spec.kind === "area" || spec.kind === "checks" || spec.kind === "own" ? " wide" : ""}` },
-      field(spec.label + (spec.required ? " (needed)" : ""), ctl.el, spec.hint), origin, problem));
+      field(spec.label + (spec.required ? " (needed)" : ""), ctl.el, spec.hint), problem));
   }
 
   /** The row whose field a refusal names: "<key> must ...", or its fp flag "--<key>". */
@@ -482,8 +481,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
       // what was sent is now the server's value: the form is clean until the re-read says otherwise
       for (const k of keys) {
         server[k] = sent[k];
-        const { ctl, origin } = rows.get(k);
-        origin.textContent = "";
+        const { ctl } = rows.get(k);
         if (same(ctl.get(), sent[k])) ctl.set(sent[k]); // the dialog's guard reads what is typed against what was set
       }
       res.unsaved = !adds && dirtyKeys().length > 0;
@@ -506,7 +504,6 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
         r.ctl.set(keep);
       }
       server[r.spec.key] = v;
-      r.origin.textContent = (next.from_notes || []).includes(r.spec.key) ? "From your session notes: stays off Google until you write it yourself." : "";
     }
     sync();
   }

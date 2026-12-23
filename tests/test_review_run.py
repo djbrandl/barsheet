@@ -221,7 +221,7 @@ def test_dry_run_prints_the_brief_and_sends_nothing(env, capsys):
 
 def test_brief_words_forbid_judgment_and_hold_no_quality_word(env):
     from film_production import fp
-    L = fp.sessions.outgoing(fp, fp.Ledger(str(env.p)).load())
+    L = fp.Ledger(str(env.p)).load()
     for key in ("take:j_a/1", "rung:s01/blockout", "rung:s01/previs", "rung:s01/stills", "shot:s01_01",
                 "library:r001", "cast:Ana", "location:Hall"):
         item = review_run.resolve(L, key)

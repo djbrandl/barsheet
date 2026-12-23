@@ -150,7 +150,7 @@ export function removeAction(ctx, label, body, what, shown) {
 }
 
 // ----------------------------------------------------------------------------- scene
-const sceneValues = (sc) => ({ name: sc.name, purpose: sc.purpose, order: sc.order, track: sc.track, motion: sc.motion && sc.motion.mode, motion_note: sc.motion && sc.motion.note, film: sc.film || "", from_notes: sc.from_notes });
+const sceneValues = (sc) => ({ name: sc.name, purpose: sc.purpose, order: sc.order, track: sc.track, motion: sc.motion && sc.motion.mode, motion_note: sc.motion && sc.motion.note, film: sc.film || "" });
 const filmOptions = (data) => arr(data.model.films).map((f) => [f.id, f.title ? `${f.id} ${f.title}` : f.id]);
 
 function sceneFields(data, adding) {
@@ -520,7 +520,7 @@ export function openKreaPrompt(ctx, e) {
         project: ctx.project, op: "ref.set", model: data.model, saveLabel: "Save the prompt",
         fixed: { id: e.id, get of() { return kept ? undefined : e.write.of; } }, // the prompt they were split from: refused when it is another one by now
         fields: [{ key: "fields", label: "Nine fields, sent as one prompt in this order", kind: "own", control, send }],
-        values: { fields: { words: Object.fromEntries(vocab(data, "krea_fields").map(([k]) => [k, e.write.fields[k] || ""])), kept: !!(e.write.kept || e.prompt) }, from_notes: e.write.from_notes ? ["fields"] : [] }, // a prefill can be saved as it is; a split alone changes nothing
+        values: { fields: { words: Object.fromEntries(vocab(data, "krea_fields").map(([k]) => [k, e.write.fields[k] || ""])), kept: !!(e.write.kept || e.prompt) } }, // a prefill can be saved as it is; a split alone changes nothing
         onSaved: async (res, sent) => {
           base = sent.fields.words;
           kept = true;

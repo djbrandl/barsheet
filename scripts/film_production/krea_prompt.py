@@ -149,29 +149,6 @@ def _place_words(about: str) -> tuple[list[str], list[str]]:
     return ([", ".join(back)], [", ".join(light)] if light else []) if glue == ", " else (back, light)
 
 
-def shown(entry: dict, cast: dict, places: dict, scenes: list = ()) -> tuple[dict | None, list[str], list[str]]:
-    """(how it opens when it is a sheet or plate, its cast, its places) of a picture: those it is tagged with and those its
-    description names, and with no place the one its scenes are all in."""
-    def meant(key, known):
-        tagged = [x for x in entry[key] if isinstance(x, str)] if isinstance(entry.get(key), list) else []
-        about = entry["about"].strip() if isinstance(entry.get("about"), str) else ""
-        return tagged + [n for n in known if n not in tagged and re.search(rf"(?<!\w){re.escape(n)}(?!\w)", about, re.I)]
-
-    kind, _, whose = str(entry.get("fills") or "").partition(":")
-    opens = OPENS.get(kind)  # a sheet or plate: its description says whose it is, which no camera sees
-    who, where = ([whose] if kind == "cast" else [], [whose] if kind == "location" else []) if opens else (
-        meant("cast", cast), meant("locations", places))
-    if not where and len(there := set().union(*(v["places"] for v in scenes))) == 1:
-        where = list(there)
-    return opens, who, where
-
-
-def lock_words(locks: list, where: list[str]) -> tuple[list[dict], list[dict]]:
-    """(the light locked for these places, the world's lens) among the locks, those with words."""
-    has = [k for k in locks if isinstance(k, dict) and isinstance(k.get("text"), str) and k["text"].strip()]
-    return [k for k in has if k.get("kind") == "light" and k.get("owner") in where], [k for k in has if k.get("kind") == "lens"]
-
-
 def prefill(entry: dict, cast: dict, places: dict, locks: list, scenes: list = ()) -> dict:
     """The nine fields for an entry with no prompt, from what the world has written and nothing else: what the picture shows;
     (a sheet or plate opens as OPENS says); its cast and places in their own words, those it is tagged with and those its description names (with no place, the one
@@ -184,14 +161,23 @@ def prefill(entry: dict, cast: dict, places: dict, locks: list, scenes: list = (
     def about(x):
         return text(x.get("about")) if isinstance(x, dict) else ""
 
+    def meant(key, known):
+        tagged = [x for x in entry[key] if isinstance(x, str)] if isinstance(entry.get(key), list) else []
+        return tagged + [n for n in known if n not in tagged and re.search(rf"(?<!\w){re.escape(n)}(?!\w)", about(entry), re.I)]
+
     def agreed(values):
         values = [x for x in values if x]
         return values[0][0].upper() + values[0][1:] if len({" ".join(x.casefold().split()).strip(" .") for x in values}) == 1 else ""
 
     out = {k: [] for k in FIELDS}
-    opens, who, where = shown(entry, cast, places, scenes)
+    kind, _, whose = str(entry.get("fills") or "").partition(":")
+    opens = OPENS.get(kind)  # a sheet or plate: its description says whose it is, which no camera sees
     for k, words in (opens or split(about(entry))).items():
         out[k] += [words] if words else []
+    who, where = ([whose] if kind == "cast" else [], [whose] if kind == "location" else []) if opens else (
+        meant("cast", cast), meant("locations", places))
+    if not where and len(there := set().union(*(v["places"] for v in scenes))) == 1:
+        where = list(there)
     for name in who:
         own = {f: agreed(v["cast"].get(name, {}).get(f) for v in scenes) for f in ("wardrobe", "props", "injuries")}
         words = split(about(cast.get(name)))
@@ -202,12 +188,13 @@ def prefill(entry: dict, cast: dict, places: dict, locks: list, scenes: list = (
     for name in where:
         back, light = _place_words(about(places.get(name)))
         out["background"] += back
-        out["light"] += light + [text(k["text"]) for k in lock_words(locks, [name])[0]]
+        out["light"] += light + [text(k.get("text")) for k in locks if isinstance(k, dict) and k.get("kind") == "light"
+                                 and k.get("owner") == name and text(k.get("text"))]
     if props := agreed(v["scene_props"] for v in scenes):
         out["background"].append(props)
     if time := agreed(v["time"] for v in scenes):
         out["light"].insert(0, f"It is {time[0].lower()}{time[1:]}")
-    out["capture"] += [text(k["text"]) for k in lock_words(locks, [])[1]]
+    out["capture"] += [text(k.get("text")) for k in locks if isinstance(k, dict) and k.get("kind") == "lens" and text(k.get("text"))]
     return {k: " ".join(x if x[-1] in ".!?" or x is v[-1] else x + "." for x in v) for k, v in out.items()}
 
 

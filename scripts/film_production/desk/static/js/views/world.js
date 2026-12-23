@@ -15,7 +15,7 @@ import { backupBody } from "../backups.js";
 import { sessionsBody, openSessionAdd } from "../sessions.js";
 import { whoAnswersSec } from "./models.js";
 import { consistencyBody } from "./consistency.js";
-import { arrivalsField } from "../arrivals.js";
+import { ARRIVALS_FIELD } from "../arrivals.js";
 import { outOfDateSec } from "../outofdate.js";
 import { sourcesBody } from "../sources.js";
 import { variantOf, variantForm, filmMade } from "../forks.js";
@@ -26,16 +26,16 @@ let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spe
 
 // ----------------------------------------------------------------------------- the film forms
 const BUDGET = "Budget (dollars)";
-const FILM_FIELDS = (adding, f = {}) => [
+const FILM_FIELDS = (adding) => [
   { key: "title", label: "Title", kind: "text", required: adding, says: ["title"] },
   { key: "about", label: "About", kind: "area", rows: 3, hint: "What this film is, in a sentence or two." },
   { key: "length", label: "Target length (seconds)", kind: "num", clearable: !adding, hint: adding ? "Empty: the world's format length." : "Empty clears it.", says: ["length"] },
   { key: "budget", label: BUDGET, kind: "num", clearable: !adding, hint: `What you mean to spend on this film. The desk says when a take goes over it; only a job's cap refuses one.${adding ? "" : " Empty clears it."}`, says: ["budget"] },
   { key: "order", label: "Order among the films", kind: "int", says: ["order"] },
-  ...(adding ? [] : [arrivalsField(f.retelling)]),
+  ...(adding ? [] : [ARRIVALS_FIELD]),
 ];
 
-const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", budget: f.budget_usd ?? "", order: f.order ?? "", review_arrivals: !!f.review_arrivals, from_notes: f.from_notes });
+const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", budget: f.budget_usd ?? "", order: f.order ?? "", review_arrivals: !!f.review_arrivals });
 
 /** A dialog holding one film form, with the dialog's one "Review ramifications" box in its footer; `field`: the label
     of the field to start on. */
@@ -69,7 +69,7 @@ export function openFilmSettings(ctx, fid, field = null) {
   if (!f) return toast(`There is no film ${fid} in this world.`, "error");
   return filmDialog(`Film settings: ${f.title || fid}`, (m) => {
     const form = fieldForm({
-      project: ctx.project, op: "film.set", fixed: { fid }, fields: FILM_FIELDS(false, f), values: filmValues(f),
+      project: ctx.project, op: "film.set", fixed: { fid }, fields: FILM_FIELDS(false), values: filmValues(f),
       onSaved: async () => {
         const d = await ctx.refreshAll().catch(() => null);
         const now = d && arr(d.films).find((x) => x.id === fid);
@@ -97,10 +97,10 @@ export function openFilmSettings(ctx, fid, field = null) {
 
 // ----------------------------------------------------------------------------- background
 /** The free-text background of the world or of a film: the words as written and the dialog that edits them. */
-export function backgroundSec(ctx, { title, text, empty, op, fixed = {}, from_notes }) {
+export function backgroundSec(ctx, { title, text, empty, op, fixed = {} }) {
   const edit = () => filmDialog(title, () => fieldForm({
     project: ctx.project, op, fixed, fields: [{ key: "background", label: "Background", kind: "area", rows: 16, hint: "Backstory, context, anything Claude should know before writing. Empty clears it." }],
-    values: { background: text || "", from_notes }, onSaved: () => ctx.refreshAll().catch(() => {}),
+    values: { background: text || "" }, onSaved: () => ctx.refreshAll().catch(() => {}),
   }).el);
   return sec("Background", null, [button("Edit background", { small: true, onClick: edit })],
     text ? h("p", { class: "fl-background" }, text) : h("p", { class: "muted" }, empty));

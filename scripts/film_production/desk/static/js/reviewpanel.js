@@ -41,7 +41,7 @@ export function sendRows(q, label) {
   const words = q.cut ? "The shot list" : String(q.key).startsWith("take:") ? "The shot list and the prompt" : "";
   return [
     ["What happens", asks(q, label)],
-    ["Goes to Google", [what, h("div", { class: "small" }, `${words ? `${words}, in the` : "The"} request below. Nothing else.`), arr(q.retold).length ? listOr(q.retold, "") : null]],
+    ["Goes to Google", [what, h("div", { class: "small" }, `${words ? `${words}, in the` : "The"} request below. Nothing else.`)]],
     arr(q.not_sent).length ? [q.cut ? "Not in it" : "Stays here", listOr(q.not_sent, "")] : null,
     ["What comes back", comesBack(q)],
     ["Cost", "None: it uses your Gemini plan"],

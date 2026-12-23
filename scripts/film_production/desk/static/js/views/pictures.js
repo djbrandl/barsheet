@@ -121,7 +121,7 @@ export const byHand = (e) => e.kind === "image" && (e.route === "nano-banana-3" 
  * `copy(button)` copies and says so itself when the browser will not; what else happened goes to `out`.
  */
 export function handButton(ctx, e, { refs, copy, out }) {
-  const b = button(refs ? "Copy prompt and open references" : "Copy prompt", { small: true, disabled: !e.prompt || !e.copy.words, title: refs ? "Copies the prompt and opens a folder with its references, numbered. Nothing is sent." : "Nothing is sent.", onClick: async () => {
+  const b = button(refs ? "Copy prompt and open references" : "Copy prompt", { small: true, disabled: !e.prompt, title: refs ? "Copies the prompt and opens a folder with its references, numbered. Nothing is sent." : "Nothing is sent.", onClick: async () => {
     if (b.getAttribute("aria-disabled") === "true") return;
     b.setAttribute("aria-disabled", "true");
     const copied = await copy(b); // first, while the press still counts for the browser

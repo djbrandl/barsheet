@@ -28,19 +28,13 @@ async function copied(words) {
   }
 }
 
-/** What stands beside a by-hand press: that words of the session notes are left out, or that it stays here. `copy`: the
- * server's {words, said} of what may go to Google's app. */
-export const copySaid = (copy) => arr(copy && copy.said).map((x) => h("p", { class: "small muted" }, x));
-
-/** Lay out a by-hand picture's references, open their folder, and say what happened. prompt: the one on record; `copy`: what
- * is copied of it. */
-async function openByHand(ctx, id, prompt, copy) {
-  if (!copy || !copy.words) return void toast(arr(copy && copy.said)[0] || "There is nothing to copy yet.", "info");
-  const there = await copied(copy.words); // first, while the press still counts for the browser
+/** Lay out a by-hand picture's references, open their folder, and say what happened. */
+async function openByHand(ctx, id, prompt) {
+  const there = await copied(prompt); // first, while the press still counts for the browser
   try {
     const r = await api.handPrepare(ctx.project, { id, prompt });
     const n = arr(r.references).length;
-    toast([there ? `The prompt of ${id} is copied.` : `The browser would not copy the prompt of ${id}: it stands in by_hand/${id}/prompt.txt.`,
+    toast([there ? `The prompt of ${id} is copied.` : `The browser would not copy the prompt of ${id}: copy it from its row.`,
       n ? `${r.opened ? "The folder is open" : `The folder ${r.folder} could not be opened`}, with ${n === 1 ? "1 reference" : `${n} references`}.` : ""].filter(Boolean).join(" "), there ? "ok" : "info");
   } catch (e) {
     toast(errorText(e), "error");
@@ -74,7 +68,7 @@ export function makeMissing(ctx, kind, x, { model, out, href }) {
   const press = (more) => async () => {
     if (busy) return;
     busy = true;
-    if (m.by_hand) await copied(m.copy.words); // while the press still counts for the browser
+    if (m.by_hand) await copied(m.prompt); // while the press still counts for the browser
     if (m.move && !(await runOp(ctx.project, { op: "picture.make", id: m.entry, route: HAND }, { host: out, model }))) return void (busy = false);
     let id = m.entry;
     if (!id) {
@@ -84,11 +78,11 @@ export function makeMissing(ctx, kind, x, { model, out, href }) {
     }
     busy = false;
     if (!id) return;
-    if (m.by_hand) await openByHand(ctx, id, m.prompt, m.copy);
+    if (m.by_hand) await openByHand(ctx, id, m.prompt);
     else start(ctx, id, `${x.name}'s ${what}`, m.mark, more.n ? { ...more, closed: thenTo(ctx, href("assets", `library:${id}`)) } : more);
     ctx.refreshAll().catch(() => {});
   };
-  if (m.by_hand) return h("div", { class: "row wrap" }, button("Make it by hand", { small: true, kind: "small primary", disabled: !m.copy.words, title: `${x.name} is a real design: the prompt is copied and a folder opens with its source pictures. Nothing is sent`, onClick: press() }), copySaid(m.copy));
+  if (m.by_hand) return h("div", { class: "row wrap" }, button("Make it by hand", { small: true, kind: "small primary", title: `${x.name} is a real design: the prompt is copied and a folder opens with its source pictures. Nothing is sent`, onClick: press() }));
   return h("div", { class: "row wrap" },
     button("Make it", { small: true, kind: "small primary", title: `${ONE} It becomes ${x.name}'s ${what}.`, onClick: press({}) }),
     moreMenu(`${x.name}'s ${what}`, [[SEVERAL, press({ n: MANY })]]));
@@ -127,12 +121,12 @@ export function makePresses(ctx, e, { out, model }) {
 /** The by-hand press for an entry without a prompt: the words it copies are written on it first. */
 export function handOwn(ctx, e, { out, model }) {
   let busy = false;
-  return button("Copy prompt and open references", { small: true, disabled: !e.copy.words, title: "Copies the prompt above and opens a folder with its references. Nothing is sent.", onClick: async () => {
+  return button("Copy prompt and open references", { small: true, title: "Copies the prompt above and opens a folder with its references. Nothing is sent.", onClick: async () => {
     if (busy) return;
     busy = true;
-    await copied(e.copy.words);
+    await copied(e.own_words);
     if (await ready(ctx, e, e.route, { out, model })) {
-      await openByHand(ctx, e.id, e.own_words, e.copy);
+      await openByHand(ctx, e.id, e.own_words);
       ctx.refreshAll().catch(() => {});
     }
     busy = false;
@@ -157,16 +151,16 @@ export const ownWords = (e) => (e.prompt || !e.own_words ? null
 export function handOnly(ctx, e, { out, model }) {
   let busy = false;
   return h("div", { class: "as-made" }, h("p", { class: "small" }, e.by_hand_only),
-    h("div", { class: "row wrap" }, button("Make it by hand", { small: true, kind: "small primary", disabled: !e.copy.words, title: "Copies the prompt and opens a folder with its source pictures. Nothing is sent.", onClick: async () => {
+    h("div", { class: "row wrap" }, button("Make it by hand", { small: true, kind: "small primary", title: "Copies the prompt and opens a folder with its source pictures. Nothing is sent.", onClick: async () => {
       if (busy) return;
       busy = true;
-      await copied(e.copy.words);
+      await copied(e.prompt || e.own_words || "");
       if (await ready(ctx, e, HAND, { out, model })) {
-        await openByHand(ctx, e.id, e.prompt || e.own_words, e.copy);
+        await openByHand(ctx, e.id, e.prompt || e.own_words);
         ctx.refreshAll().catch(() => {});
       }
       busy = false;
-    } })), copySaid(e.copy));
+    } })));
 }
 
 /** The new looks made from a picture, by their change; `from(parent)`: whether one comes from it. */
@@ -282,7 +276,7 @@ export function openNewLook(ctx, of, label, file, { href }) {
           const mine = !!e && !!e.parent && e.parent.change === sent.change.trim(); // still the change that was typed here
           if (!sent.route || sent.route === "krea2") return void start(ctx, id, `a new look from ${label}`, mine ? e.mark : "", { closed: thenTo(ctx, to) });
           ctx.navigate(to);
-          if (mine) await openByHand(ctx, id, e.prompt || "", e.copy);
+          if (mine) await openByHand(ctx, id, e.prompt || "");
         },
       });
       return { el: h("div", {}, h("div", { class: "row as-parent" }, file && file.exists ? mediaThumb(file) : null,

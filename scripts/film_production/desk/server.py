@@ -391,7 +391,6 @@ OPINION_LINE = ("Mode second opinion: another model answered the director in thi
                 "yourself from the project's text, then name each point where the other answer disagrees with the project, "
                 "the rules or you, and why. Facts and reasons only: no praise, no ranking, no quality judgment. Change nothing.")
 OPINION_GONE = "That reply is not in this conversation any more"
-OPINION_STAYS = "Claude had your session notes before it for that reply, so it does not go to Google"
 CHECK = consistency.MODE  # the world consistency read, started from the world page: Gemini's, in the general conversation
 CHECK_GONE = "That list is not the last one any more. Load the page again"
 SINCE = ("(Added by the desk, not the director's words. Between the lines that hold the mark {mark} stands what was said in this "
@@ -565,7 +564,6 @@ class Turn:
         self.who = GEMINI if model == GEMINI else "claude"
         self.model = model  # as asked for, then as the tool names it
         self.reply = reply  # the reply a second opinion is about (App.find_reply)
-        self.notes = lambda texts: True  # App.notes_reader
         self.sent: list[str] = []  # Gemini: what the desk gave it, by name
         self.check: tuple | None = None  # a consistency read: what it is given, and what is not there to read
         self.began = time.monotonic()
@@ -576,7 +574,6 @@ class Turn:
         self.tools: list[str] = []
         self.denied: list[str] = []
         self.ended: str | None = None
-        self.from_notes = False  # Claude had words of the session notes before it: the reply is never sent to Google
         self.opened = False  # the director line is on disk
         self.gone = False    # the browser closed the stream
         self.watch = None    # the ledger as the turn found it (App.watch_start), a project's turns only
@@ -656,7 +653,6 @@ def thread_state(lines, keep: int = MAX_SHOWN) -> SimpleNamespace:
     after: deque = deque(maxlen=keep)
     total = count = 0
     session = last = last_turn = learning = None
-    from_notes = False  # what the session to resume has read holds words of the session notes
     since: list[dict] = []  # what was said that Claude's session does not hold
     asked = None  # the director's newest line
     opinions: dict[str, list] = {}  # a reply's time -> the second opinions on it
@@ -668,11 +664,11 @@ def thread_state(lines, keep: int = MAX_SHOWN) -> SimpleNamespace:
                 continue
         if x.get("type") == "reset":
             after.clear()
-            count, session, last, last_turn, learning, from_notes = 0, None, None, None, None, False
+            count, session, last, last_turn, learning = 0, None, None, None, None
             since, opinions = [], {}
             continue
         if x.get("type") == "opened":  # the world was opened from an archive (fp.settle_opened): the text is kept,
-            session, last_turn, from_notes = None, None, False  # the Claude session and what it waited for are not here
+            session, last_turn = None, None  # the Claude session and what it waited for are not here
             continue
         if x.get("type") == OPINION and x.get("role") in REPLIERS and isinstance(x.get("of"), str):
             opinions.setdefault(x["of"], []).append(x)  # beside the turns: a waiting proposal or learning stays waiting
@@ -702,7 +698,7 @@ def thread_state(lines, keep: int = MAX_SHOWN) -> SimpleNamespace:
             asked = x if x["role"] == "director" else asked
         s = x.get("session")
         if x["role"] == "claude" and isinstance(s, str) and UUID_RE.fullmatch(s):
-            session, from_notes = s, bool(x.get("from_notes"))
+            session = s
     turns = list(after)
     lt = last_turn
     proposal = bool(lt and lt["role"] == "claude" and lt.get("ended") == "done"
@@ -710,7 +706,7 @@ def thread_state(lines, keep: int = MAX_SHOWN) -> SimpleNamespace:
                     and any(ln.strip() == PROPOSAL_LINE for ln in lt["text"].splitlines()))
     return SimpleNamespace(head=head, turns=turns, count=count, earlier=total - len(turns), session=session,
                            proposal=proposal, last=last, learning=learning, last_turn=last_turn, opinions=opinions,
-                           from_notes=from_notes, since=since if any(x["role"] != "director" for x in since) else [])
+                           since=since if any(x["role"] != "director" for x in since) else [])
 
 
 def proposed_learning(x: dict) -> str | None:
@@ -739,8 +735,6 @@ def turn_view(x: dict, opinions=()) -> dict:
         for k in ("tools", "denied"):
             v = x.get(k)
             out[k] = [str(n) for n in v] if isinstance(v, list) else []
-        if x.get("from_notes"):
-            out["from_notes"] = True
         out["ended"] = x.get("ended") if x.get("ended") in ("done", "stopped", "error", "timeout") else "error"
         for k, ok in TURN_EXTRAS.items():  # what the turn's done event carried (lines written before B5 have none)
             if k in x and ok(x[k]):
@@ -1101,7 +1095,7 @@ MAX_LIST = 100
 MAX_ACTIVITY = 40        # changes in one answer of an item's history
 MAX_VERSIONS = 1000  # versions named in one removal
 AFFECTED_TTL = 30.0      # seconds a read route reuses `fp affected` at the same rev (it hashes every registered file)
-SNAP_NOISE = {"sha1", "sheet_sha1", "plate_sha1", "bytes", "date", "files", "notes", "of_sha1", "from_notes", "built_from"}
+SNAP_NOISE = {"sha1", "sheet_sha1", "plate_sha1", "bytes", "date", "files", "notes", "of_sha1"}
 TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")
 PROJECT_TEXT = ("story", "script", "song")
 TEXT_VERSION_GLOBS = ("story/**/*.md", "scenes/*/*.md", "jobs/*/prompt*.txt")  # where those and the prompts are
@@ -2347,10 +2341,6 @@ class App:
             facts["finish_file"] = self.file_obj(name, base, said) if file and file.is_file() else None
             facts["background"] = fp.background_of(f)  # the whole text, for the film's page and its form
             facts["notes"] = f.get("notes") or []
-            if f.get("from_notes"):
-                facts["from_notes"] = f["from_notes"]  # the fields whose words came from session notes
-            if L.data.get("sessions_seq"):
-                facts["retelling"] = fp.sessions.texts_retelling(fp, L, f)
             for kind in fp.FILM_KINDS:  # whether there is something to draft the next step from
                 facts[f"has_{kind}"] = bool(fp.current(fp.slot("film", f, kind)))
             out.append(facts)
@@ -3571,9 +3561,9 @@ class App:
             text = assumed.settle(text, kind, accept, strike, beats_check() if kind == "beats" else None)
         except ValueError as exc:  # assumed.py's own sentences
             raise bad(str(exc))
+        if kind != "beats":
+            return self.text_amend(name, base, L, {**v, "text": text})
         said = ", ".join(f"{len(x)} {word}" for x, word in ((accept, "accepted"), (strike, "struck")) if x)
-        if kind != "beats":  # the note tells it from an edit of the words (sessions.ACCEPTING)
-            return self.text_amend(name, base, L, {**v, "text": text, "note": f"What the draft assumed: {said}"})
         return self.text_new(name, base, L, {**v, "text": text, "note": f"From {entry['v']}: {said}", "parent": entry["v"]})
 
     def session_add(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
@@ -3685,8 +3675,6 @@ class App:
             if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited", "edited_by"))\
                     or c["path"][-1] in ("sheet_sha1", "plate_sha1"):
                 continue  # of an edit in place the logged words say it: who and when
-            if c["path"][-1] == "from_notes" or "built_from" in c["path"]:
-                continue
             if c["path"][0] == "sessions" and len(c["path"]) > 1:
                 row = session_row(c, titles)
                 rows += [{**row, **{k: self.scrub(row[k], name) for k in ("before", "after")}}] if row else []
@@ -3948,7 +3936,7 @@ class App:
                                                                 "cut_out")},
                       "cast": sh.get("cast") or [], "keyframe": bool(sh.get("keyframe_candidate"))} for sh in sc["shots"]]
             scenes.append({"sid": sc["id"], "film": sc.get("film"), "name": sc.get("name"), "purpose": sc.get("purpose"),
-                           "order": sc.get("order"), **({"from_notes": sc["from_notes"]} if sc.get("from_notes") else {}),
+                           "order": sc.get("order"),
                            "track": fp.track(sc), "motion": fp.motion(sc), "shots": shots, "jobs": jobs,
                            "lines": [{**ln, "voice": fp.line_voice(data, ln)} for ln in sc.get("lines") or []],
                            "audio": [{"id": x.get("id"), "kind": x.get("kind"), "label": x.get("label"),
@@ -4002,7 +3990,7 @@ class App:
         return {"id": x.get("id"), "path": x.get("path"), "url": f["url"] if f else None, "file": f,
                 "kind": x.get("kind"), "tags": x.get("tags") or [], "about": x.get("about") or "",
                 "cast": x.get("cast") or [], "locations": x.get("locations") or [],
-                "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []), "from_notes": x.get("from_notes") or [],
+                "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []),
                 "wanted": bool(x.get("wanted")), "route": x.get("route"), "surface": x.get("surface"),
                 "prompt": x.get("prompt"), "uses": x.get("uses"), **fp.real_designs.view(x), "state": fp.state_of(x),
                 "state_log": x.get("state_log") or [], **self.picture_facts(data, x),
@@ -4040,7 +4028,7 @@ class App:
         look, write = fp.looks.resolve(data, x), None
         if x.get("route") == fp.looks.ROUTE:
             words, kept = fp.krea_fields(data, x)
-            write = {"fields": words, "kept": kept, "from_notes": not fp.sessions.may_leave(fp.pictures.ready(fp, data, x), "prompt"), "of": fp.krea_prompt.text_mark(fp.krea_prompt.words_of(x)), "check": fp.krea_check(data, x) if fp.krea_prompt.words_of(x) else None}
+            write = {"fields": words, "kept": kept, "of": fp.krea_prompt.text_mark(fp.krea_prompt.words_of(x)), "check": fp.krea_check(data, x) if fp.krea_prompt.words_of(x) else None}
         return {"write": write, "look": x.get("look"),
                 "look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"]),
                              "negative": fp.looks.negative_of(look["recipe"])},
@@ -4930,42 +4918,10 @@ class App:
         env[platform_learnings.ENV_FILE] = str(self.platform_inbox)  # a turn's learnings go to this desk's inbox
         return env
 
-    def notes_reader(self, name: str):
-        """fn(texts) -> whether one of them names the files of session notes or holds their words, for what Claude is told and
-        what its tools answer. The platform's conversation can read every world. True when that cannot be told."""
-        worlds = self.world_names()[0] if name == PLATFORM else [name]
-        held: list = [None, {}]  # the ledgers' stamps, and the notes' words in them
-
-        def reads(texts) -> bool:
-            try:
-                revs = [self.ledger_rev(w) for w in worlds]
-                if held[0] != revs:
-                    held[:] = revs, fp.sessions.notes_words(fp, *self.ledgers(name))
-                return any(fp.sessions.has_notes_words(held[1], t) for t in texts if t)
-            except Exception:
-                log.exception("could not tell whether a turn in %s read session notes", name)
-                return True
-        return reads
-
-    def ledgers(self, name: str) -> list[fp.Ledger]:
-        """The world's ledger; for the platform's conversation every world's that can be read."""
-        if name != PLATFORM:
-            return [self.load(name)[0]]
-        out = []
-        for w in self.world_names()[0]:
-            try:
-                out.append(self.load(w)[0])
-            except HttpError:  # a turn's fp cannot read it either
-                log.warning("the ledger of %s does not read, so the platform's conversation goes on without it", w)
-        return out
-
-    def gemini_packet(self, name: str, item: Item, focus: dict, turns: list[dict], reply: dict | None) -> gemini_turn.Packet:
+    def gemini_packet(self, name: str, item: Item, focus: dict, talk: list, reply: dict | None) -> gemini_turn.Packet:
         """Everything of this project a Gemini turn is given, each part by name: what the page lists before the press and
-        what goes are the same. `turns`: the conversation's last ones; `reply`: the one a second opinion is about."""
-        if reply and reply["from_notes"]:
-            raise HttpError(409, OPINION_STAYS)
-        worlds = self.ledgers(name)
-        p = gemini_turn.Packet(fp.sessions.cleaner(fp, *worlds), fp.sessions.unnamer(*(L.data for L in worlds)))
+        what goes are the same. `reply`: the one a second opinion is about."""
+        p = gemini_turn.Packet()
         if reply:
             p.add("The director's question, asked before", reply["question"], "your question")
             p.add("The reply to judge", reply["text"], f"{NAMES[reply['who']]}'s reply")
@@ -4974,14 +4930,8 @@ class App:
             gemini_turn.platform_text(self, p, item)
         else:
             gemini_turn.world_text(self, p, name, item, focus)
-        turns, left = gemini_turn.own_talk(turns)
-        told = len(p.blocks) if name != PLATFORM else 0  # world_text has named what it cut
-        for who, words in gemini_turn.talk(turns):
+        for who, words in talk:
             p.add(f"The conversation so far. {who}", words, "this conversation's last turns")
-        for why in fp.sessions.passages("\n".join(p.blocks[told:])):
-            p.leave(f"in this conversation, {why}")
-        if left:
-            p.leave(f"{left} of this conversation's last replies, with what was asked: Claude had your session notes before it")
         return p
 
     def gemini_sends(self, name: str, key: str, film: str, of: str) -> dict:
@@ -4990,7 +4940,7 @@ class App:
         item = self.thread_item(name, key)
         reply = self.find_reply(name, item, of) if of else None
         st = self.read_thread(name, item.key, keep=gemini_turn.TALK_TURNS) or thread_state([])
-        p = self.gemini_packet(name, item, {"film": film}, talk_turns(st), reply)
+        p = self.gemini_packet(name, item, {"film": film}, gemini_turn.talk(talk_turns(st)), reply)
         return {"sent": [*gemini_turn.own_ways()[1], *p.sent], "left_out": p.left_out}
 
     @staticmethod
@@ -5918,7 +5868,7 @@ class App:
                 **{f"{m}-{GEMINI}": said(self.paid.reviewer_kind(), f"{m}-{GEMINI}") for m in (*gemini_turn.MODES, OPINION)}}
 
     def find_reply(self, name: str, item: Item, at) -> dict:
-        """The reply a second opinion is about, by its time: {at, question, who, text, from_notes}. 409 when the thread, as it is
+        """The reply a second opinion is about, by its time: {at, question, who, text}. 409 when the thread, as it is
         shown now, holds no finished reply of that time."""
         st = self.read_thread(name, item.key) or thread_state([])
         hit = None
@@ -5927,7 +5877,7 @@ class App:
             if x["role"] == "director":
                 question = x.get("text") if isinstance(x.get("text"), str) else ""
             elif x.get("at") == at and x.get("ended") == "done" and isinstance(x.get("text"), str) and x["text"].strip():
-                hit = {"at": at, "question": question, "who": x["role"], "text": x["text"], "from_notes": bool(x.get("from_notes"))}
+                hit = {"at": at, "question": question, "who": x["role"], "text": x["text"]}
         if hit is None or not isinstance(at, str):
             raise HttpError(409, OPINION_GONE)
         return hit
@@ -5968,7 +5918,6 @@ class App:
         `reply`: the reply a second opinion is about; such a turn writes no director line, resumes no session, reads
         only, and closes nothing that waits. Gemini has no session: it is given the conversation's last turns."""
         turn = Turn(item, mode, model, reply)
-        turn.notes = self.notes_reader(name)
         tool = gemini_turn.tool(self.paid) if turn.who == GEMINI else None
         if turn.who == GEMINI and fp.holds_key(message):
             raise bad(gemini_turn.HOLDS_KEY)
@@ -6003,11 +5952,7 @@ class App:
                 if turn.who == GEMINI:
                     # before the director's line: a world that does not read refuses the turn, and the page puts the words
                     # back in the box, so they must not stand in the conversation too
-                    said.packet = consistency.packet(turn.check[0]) if turn.check else self.gemini_packet(name, item, focus, talk_turns(st), reply)
-                if turn.who == "claude":
-                    told = mode != "apply" and any(x.get("from_notes") for x in st.since)
-                    turn.from_notes = (bool(NOTES_ASK.fullmatch(message.strip())) or not reply and (st.from_notes or told)
-                                       or turn.notes([said.extra, send or message]))
+                    said.packet = consistency.packet(turn.check[0]) if turn.check else self.gemini_packet(name, item, focus, gemini_turn.talk(talk_turns(st)), reply)
                 if reply:
                     return None
                 if mode == "apply" and not st.proposal:
@@ -6018,7 +5963,7 @@ class App:
                     mark, blocks = gemini_turn.quoted(gemini_turn.talk(st.since))
                     said.since = f"\n\n{SINCE.format(mark=mark)}\n\n{blocks}"
                 self.append_thread(name, item, {"type": "turn", "role": "director", "mode": mode, "text": store_text(message),
-                                                "at": stamp(), **({"from_notes": True} if NOTES_ASK.fullmatch(message.strip()) else {})})
+                                                "at": stamp()})
                 turn.opened = True
             if name != PLATFORM and turn.who == "claude":
                 turn.watch = self.watch_start(name)
@@ -6078,7 +6023,7 @@ class App:
             return self.key_link(name, L, key)
 
         return {"running": bool(run and run.mode == CHECK), "ready": any(s["script"] for s in given), "missing": missing,
-                "sends": [*gemini_turn.own_ways()[1], *(consistency.named(s) for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
+                "sends": [*gemini_turn.own_ways()[1], *(s["label"] for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
                 "time": film_runs.run_times.last_said(self.paid.times(), "turn", self.paid.reviewer_kind(), f"{CHECK}-{GEMINI}",
                                                       "check"),
                 "last": consistency.shown(reads, given, L.data, link)}
@@ -6117,8 +6062,7 @@ class App:
             self.append_thread(name, turn.item, {
                 **kind, "role": turn.who, "model": turn.model, "mode": turn.mode, "text": store_text(turn.text), "at": stamp(),
                 "session": turn.session if isinstance(turn.session, str) and UUID_RE.fullmatch(turn.session) else None,
-                "tools": turn.tools, "denied": turn.denied, "ended": ended, **turn.extras,
-                **({"from_notes": True} if turn.from_notes else {})})
+                "tools": turn.tools, "denied": turn.denied, "ended": ended, **turn.extras})
         except Exception:
             log.exception("could not record the end of a turn in %s", name)
 
@@ -6241,30 +6185,6 @@ def denied_event(d) -> tuple[str | None, dict]:
     ident = d.get("tool_use_id") or d.get("id")
     name = d.get("tool_name") or d.get("name") or "tool"
     return ident, {"type": "denied", "name": name, "summary": summary_of(d.get("tool_input") or d.get("input"))}
-
-
-def said_in(line: bytes) -> list[str]:
-    """Every text of a whole message in Claude's stream: what it wrote, what it asked a tool, what a tool answered. A call of
-    fp session is told as the folder it reads."""
-    try:
-        obj = json.loads(line.decode("utf-8", "replace"))
-    except ValueError:
-        return []
-    if not isinstance(obj, dict) or obj.get("type") not in ("assistant", "user"):
-        return []
-    out = []
-
-    def walk(x) -> None:
-        if isinstance(x, str):
-            out.append(x)
-        elif isinstance(x, (dict, list)):
-            args = x.get("args") if isinstance(x, dict) else None
-            if isinstance(args, list) and "session" in args[:2]:
-                out.append(f"{fp.sessions.FOLDER}/n0")
-            for y in x.values() if isinstance(x, dict) else x:
-                walk(y)
-    walk(obj.get("message"))
-    return out
 
 
 class Translator:
@@ -6809,8 +6729,6 @@ def make_handler(app: App):
                         continue
                     if line is None:
                         break
-                    if turn.who == "claude" and not turn.from_notes:
-                        turn.from_notes = turn.notes(said_in(line))
                     events = tr.feed(line)
                     if turn.who == GEMINI and tr.finished:
                         events = tr.settled(events, rest(), lambda: left_by(run))

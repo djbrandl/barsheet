@@ -101,7 +101,6 @@ FILE_LINE = re.compile(r"^  (.+) \((\d+(?:\.\d+)?) MB\) as (.+?), (.+)$")  # rev
 UNDER_TENTH = "under 0.1 MB"  # what "0.0 MB" says of a file that is there
 ONE_FILE = re.compile(r"  one file: (\S+), at most (\S+ MB)")  # a whole cut's parts are joined into this
 NOT_SENT = "  not sent: "  # ... and what it leaves out, under them
-RETOLD = "  in the request: "  # ... and what of its words may retell the session notes
 REVIEW_BUSY = "Gemini is at another item of this world now. One goes at a time."
 LINT_PRESS = "the director pressed Start with the prompt check's findings on the page"  # the runner's typed reason
 BRIEF_KINDS = ("review", "arc", "describe")  # review_run.py --brief
@@ -2575,10 +2574,9 @@ class RunManager:
         cut = ONE_FILE.fullmatch("".join(tail[len(files):][:1]))
         if cut:
             del tail[len(files)]
-        if not "".join(tail[len(files):][:1]).startswith((NOT_SENT, RETOLD, "command ")):  # never a list with a file missing
+        if not "".join(tail[len(files):][:1]).startswith((NOT_SENT, "command ")):  # never a list with a file missing
             raise ValueError("review_run.py's dry run listed a file the desk could not read")
         not_sent = [x[len(NOT_SENT):] for x in tail[len(files):] if x.startswith(NOT_SENT)]
-        retold = [x[len(RETOLD):] for x in tail[len(files):] if x.startswith(RETOLD)]
         total = size_text(sum(f["bytes"] for f in files) or None) or (files[0]["size"] if files else None)
         if cut:
             total = f"at most {cut.group(2)}"
@@ -2588,7 +2586,7 @@ class RunManager:
         with self._guard:
             quotes[pdir.name] = q
         return {"quote": q["id"], "expires_s": REVIEW_QUOTE_S, "key": key, "brief": brief_text, "brief_kind": brief,
-                "files": files, "cut": cut and {"length": cut.group(1), "most": cut.group(2)}, "not_sent": not_sent, "retold": retold, "total_bytes": sum(f["bytes"] for f in files),
+                "files": files, "cut": cut and {"length": cut.group(1), "most": cut.group(2)}, "not_sent": not_sent, "total_bytes": sum(f["bytes"] for f in files),
                 "total_size": total, "time": self.time_said("review", size, self.reviewer_kind()),
                 **writes_fields(pdir, told, "report")}
 

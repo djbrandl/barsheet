@@ -34,7 +34,7 @@ def test_the_nine_fields_are_saved_and_sent_as_one_prompt(pdesk):  # noqa: F811
     d, rid = pdesk, want(pdesk)
     ok(d, {"op": "ref.set", "id": rid, "fields": WORDS})
     e = row(d, rid)
-    assert e["prompt"] == " ".join(WORDS.values()) and e["write"] == {"fields": WORDS, "kept": True, "from_notes": False, "of": kp.text_mark(e["prompt"]), "check": []}
+    assert e["prompt"] == " ".join(WORDS.values()) and e["write"] == {"fields": WORDS, "kept": True, "of": kp.text_mark(e["prompt"]), "check": []}
     ok(d, {"op": "ref.set", "id": rid, "fields": {"light": "One lamp above, hard shadows below"}})  # the others stay
     e = row(d, rid)
     assert e["prompt"].endswith("grain.") and "One lamp above, hard shadows below. A 35mm" in e["prompt"] and WORDS["hair"] in e["prompt"]

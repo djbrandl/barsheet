@@ -202,7 +202,6 @@ def write(fp, data, entry) -> bool:
     if not fields:
         return False
     entry["prompt"] = fp.krea_prompt.join(fields)
-    fp.sessions.built(fp, data, entry, "prompt", fp.krea_sources(data, entry))
     if entry.get("route") == fp.looks.ROUTE:
         entry["prompt_fields"] = fields
     return True
@@ -253,9 +252,6 @@ def record(fp, proj, rid: str, file, made: dict, label: str | None = None) -> st
             entry = fp.find_ref(L.data, rid)
             stored = fp.store_path(L, file)
             sha1, size, _ = fp.facts(file)
-            like = of_id(entry, fp.looks.as_dict(made.get("start")).get("of"))  # its words are that one's
-            made = {**made, **({} if like else fp.changed_since(entry, made["prompt"])),
-                    **fp.sessions.mark_of(fp.looks.as_dict(like.get("made_with")) if like else entry, "prompt")}
             cid = add(entry, {"path": stored, "sha1": sha1, "bytes": size, "date": fp.now(), "made_with": made, **({"label": label} if label else {})})
             L.save(f"library {rid} candidate {cid} made: {stored}, seed {made['recipe']['sampler']['seed']}")
             return f"ledger: library {rid} candidate {cid} registered (draft): {stored}"
@@ -353,7 +349,6 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
     if src is None:  # as "Add to library" on the card does
         src = fp.library_add(L, fp.need_file(L, path))
         src.update({"tags": [ROLES["cast"]], "cast": [whose], "about": str((people[whose] or {}).get("about") or "")[:fp.ABOUT_MAX]})
-        fp.sessions.built(fp, L.data, src, "about", [["bible", "cast", whose, "about"]])
     one = (people[whose] or {}) if whose else {}
     said = change if change[-1] in ".!?" else change + "."
     prompt = f"{said} {KEEP_REST}"
@@ -365,8 +360,6 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
              "locations": fp.links(src, "locations"), "scenes": [], "state": "draft", "date": fp.now(), "route": route,
              "prompt": prompt, "parent": {"of": f"library:{src['id']}", "path": path, "change": change, **({"sheet_of": whose} if whose else {})},
              **{k: src.get(k) or one.get(k) for k in fp.real_designs.FIELDS if src.get(k) or one.get(k)}}
-    if not whose:  # it is called by the description of its parent
-        fp.sessions.built(fp, L.data, entry, "about", [["library", src["id"], "about"]])
     L.data["library"].append(entry)
     L.data["library_seq"] = n
     return entry
@@ -411,15 +404,7 @@ def view(fp, L, entry, file_of) -> dict:
         out["taken"] = bool(what) and fp.picture_there(L, (one or {}).get(BOOKS[what[0]][1]))
         if not fp.krea_prompt.words_of(entry).strip():
             out["own_words"] = fp.krea_prompt.join(words(fp, data, entry)) or None
-        if entry.get("route") in fp.HAND_ROUTES or out["by_hand_only"]:
-            out["copy"] = to_copy(fp, L, entry)
     return out
-
-
-def to_copy(fp, L, entry) -> dict:
-    """What the by-hand press copies for Google's app, with the sentences beside it (fp.hand_words)."""
-    words, said = fp.hand_words(L, ready(fp, L.data, entry))
-    return {"words": words, "said": said}
 
 
 def make_view(fp, L, kind: str, name: str, one: dict) -> dict | None:
@@ -432,12 +417,11 @@ def make_view(fp, L, kind: str, name: str, one: dict) -> dict | None:
         hand = at.get("route") in fp.HAND_ROUTES
         alone = None if hand else words_alone(fp, L.data, at)
         return {"entry": at["id"], "prompt": fp.krea_prompt.words_of(at), "by_hand": hand or bool(alone),
-                "copy": to_copy(fp, L, at) if hand or alone else None, "move": bool(alone), "mark": mark(fp, plan(fp, L, ready(fp, L.data, at)))}  # move: its route is not that yet
+                "move": bool(alone), "mark": mark(fp, plan(fp, L, ready(fp, L.data, at)))}  # move: its route is not that yet
     if not said_of(fp, L.data, kind, name):
         return {"entry": None, "prompt": None, "by_hand": bool(fp.real_designs.source(one))}
     new = entry_for(fp, L.data, kind, name)
-    return {"entry": None, "prompt": new["prompt"], "by_hand": new["route"] in fp.HAND_ROUTES,
-            "copy": to_copy(fp, L, new) if new["route"] in fp.HAND_ROUTES else None, "mark": mark(fp, plan(fp, L, new))}
+    return {"entry": None, "prompt": new["prompt"], "by_hand": new["route"] in fp.HAND_ROUTES, "mark": mark(fp, plan(fp, L, new))}
 
 
 # ----------------------------------------------------------------------------- the command

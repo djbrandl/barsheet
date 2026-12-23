@@ -304,7 +304,6 @@ class Ledger:
         self.text: str | None = None  # the file as it was read: what a save is compared with
         self.outside: money_.Beside | None = None  # what is paid for beside the ledger, read once per load
         self.copies: dict | None = None  # what kept_copy read of the backups, once per load
-        self.may_go: Ledger | None = None  # sessions.outgoing of it, once per load
 
     @property
     def cli(self) -> str:
@@ -324,7 +323,7 @@ class Ledger:
         self.migrated = migrate(data)  # read-only commands never write; the first save writes v3 and logs this
         derive_status(data)  # in memory: an older ledger's stored status followed an older ladder
         self.data = data
-        self.outside = self.copies = self.may_go = None
+        self.outside = self.copies = None
         return self
 
     def kept_copy(self, save: dict, path: str) -> Path | None:
@@ -2570,7 +2569,6 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         changed = True
         if key == "about":
             value = free_text(value, "the description", ABOUT_MAX)
-            sessions.by_hand(entry, key, value, actor())
         if value == "":
             entry.pop(key, None)
         elif key == "about":
@@ -2663,7 +2661,6 @@ def cmd_scene(a):
         return 0
     for key in ("name", "purpose", "order"):
         if getattr(a, key) is not None:
-            sessions.by_hand(existing, key, getattr(a, key), actor())
             existing[key] = getattr(a, key)
     if a.film is not None:
         existing["film"] = find_film(data, a.film)["id"]
@@ -2797,7 +2794,6 @@ def _set_scene(L: Ledger, a, sc: dict):
             value = free_text(value, f"the {key}", ABOUT_MAX)
             if key == "name" and not value:
                 raise refusal("The scene's name is empty.")
-            sessions.by_hand(sc, key, value, actor())
             sc[key] = value
             events.append(f"{key} \"{value}\"")
     if a.order is not None:
@@ -3114,8 +3110,8 @@ def _text_versions(a, kind_type: str, obj: dict, kind: str) -> dict:
 # keys of the ledger that hold words, names or ids: a lone word under one of them (a flag on the item `story`, a film
 # titled Story) is not the folder of that name. Under any other key it is taken for a folder, so a file is kept rather
 # than deleted. A string with a slash, or one that is the file itself, is a path under every key.
-WORD_KEYS = {"about", "action", "added", "angle", "background", "beat", "beats", "built_from", "by", "cast", "cause", "colour", "cut_out",
-             "film", "from_notes", "grade", "height", "id", "injuries", "injuries_why", "intent", "item", "kind", "label", "location",
+WORD_KEYS = {"about", "action", "added", "angle", "background", "beat", "beats", "by", "cast", "cause", "colour", "cut_out",
+             "film", "grade", "height", "id", "injuries", "injuries_why", "intent", "item", "kind", "label", "location",
              "locations", "mode", "model", "move", "name", "note", "owner", "project", "prompt", "props", "props_why",
              "purpose", "role", "route", "said", "scene_props",
              "scene_props_why", "scenes", "shots", "size", "source", "state", "status", "surface", "tags", "target", "text", "time", "time_why", "title",
@@ -5591,9 +5587,7 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
         entry["tags"] = tags
         changed.append("tags")
     if a.about is not None:
-        about = free_text(a.about, "the description", ABOUT_MAX)
-        sessions.by_hand(entry, "about", about, actor())
-        entry["about"] = about
+        entry["about"] = free_text(a.about, "the description", ABOUT_MAX)
         changed.append("about")
     for flag, key in (("cast", "cast"), ("location", "locations"), ("scene", "scenes")):
         value = getattr(a, flag)
@@ -5603,11 +5597,6 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
         check_named(L.data, flag, names)
         entry[key] = names
         changed.append(key)
-    if a.about:  # "Add to library" on a card gives the words of its cast member or place along
-        same = [["bible", k, n, "about"] for k in ("cast", "locations") for n in links(entry, k)
-                if entry["about"] == ((L.data["bible"].get(k) or {}).get(n) or {}).get("about")]
-        if same:
-            sessions.built(sys.modules[__name__], L.data, entry, "about", same)
     if a.route is not None:
         if a.route and a.route not in LIB_ROUTES:
             raise refusal(f"The route '{a.route}' is not one of: {', '.join(LIB_ROUTES)}.")
@@ -5618,7 +5607,6 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
         changed.append("surface")
     prompt = text_or_file(L, a.prompt, a.prompt_file, "the prompt", PROMPT_MAX)
     if prompt is not None:
-        sessions.by_hand(entry, "prompt", prompt or None, actor())
         entry["prompt"] = prompt or None
         changed.append("prompt")
     if a.fields_of is not None and a.fields is None:
@@ -5630,10 +5618,6 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
             raise refusal(f"The prompt of {entry['id']} was changed after it was split into these fields, so they were not saved. "
                           "Open the prompt again to work from the new one.")
         fields = prompt_fields(L.data, entry, a.fields)
-        had, before = krea_prompt.words_of(entry).strip(), krea_prompt.text_of(krea_fields(L.data, entry)[0])
-        theirs = actor() == "director" and not any(fields.get(k) == v for k, v in before.items())  # no field is as it was
-        if had and theirs:
-            sessions.by_hand(entry, "prompt", None, actor())
         if not krea_prompt.words_of(entry).strip() or fields != krea_prompt.text_of(krea_prompt.fields_of(entry)[0]):
             entry["prompt"] = krea_prompt.join(fields) or None  # fields as they were split change no word of the prompt
         entry.pop("prompt_fields", None)
@@ -5641,9 +5625,6 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
             entry["prompt_fields"] = fields
         if len(entry["prompt"] or "") > PROMPT_MAX:
             raise refusal(f"The nine fields together are too long: keep the prompt under {PROMPT_MAX} characters.")
-        if not theirs and fields != (before if had else {}):  # filled in from the world's words, or from the prompt it had
-            sessions.built(sys.modules[__name__], L.data, entry, "prompt", krea_sources(L.data, entry) if not had else
-                           [["library", entry["id"], "prompt"]])
         changed.append("prompt")
     elif prompt is not None:
         entry.pop("prompt_fields", None)  # they were the words before
@@ -5669,18 +5650,6 @@ def krea_fields(data, entry: dict) -> tuple[dict, bool]:
     bible, named = data["bible"], links(entry, "scenes")
     return krea_prompt.prefill(entry, bible.get("cast") or {}, bible.get("locations") or {}, data.get("locks") or [],
                                [{**continuity.view(sc), "places": continuity.places(sc)} for sc in data["scenes"] if sc["id"] in named]), False
-
-
-def krea_sources(data, entry: dict) -> list[list[str]]:
-    """The paths of the fields that krea_fields fills in a prompt from, for an entry without one."""
-    bible, scenes = data["bible"], [sc for sc in data["scenes"] if sc["id"] in links(entry, "scenes")]
-    opens, who, where = krea_prompt.shown(entry, bible.get("cast") or {}, bible.get("locations") or {},
-                                          [{"places": continuity.places(sc)} for sc in scenes])
-    light, lens = krea_prompt.lock_words(data.get("locks") or [], where)
-    return [*([] if opens else [["library", entry["id"], "about"]]), *(["bible", "cast", n, "about"] for n in who),
-            *(["bible", "locations", n, "about"] for n in where), *(["locks", k["id"], "text"] for k in light + lens),
-            *(["scenes", sc["id"], "continuity", k] for sc in scenes for k in ("time", "scene_props")),
-            *(["scenes", sc["id"], "continuity", "cast", n, k] for sc in scenes for n in who for k in ("wardrobe", "props", "injuries"))]
 
 
 HAND_ROUTES = ("nano-banana-3", "by-hand")  # made by the director outside barsheet, which sends nothing
@@ -5726,23 +5695,6 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
     return [(what, f) for what, f, at in sorted(out, key=lambda x: x[2])]
 
 
-def hand_words(L: Ledger, entry: dict) -> tuple[str, list[str]]:
-    """(the prompt as it is laid out for a picture made by hand, what to say beside it). The director pastes it into Google's
-    app, so it is what may go there (sessions.outgoing): without the words of their session notes."""
-    prompt = krea_prompt.words_of(entry).strip()
-    if not prompt or not sessions.has_notes(L.data):
-        return prompt, []
-    if not sessions.may_leave(entry, "prompt"):
-        return "", ["Its prompt comes from your session notes, so it is not laid out for Google's app. Write it yourself first."]
-    if L.may_go is None:
-        L.may_go = sessions.outgoing(sys.modules[__name__], L)
-    out, words = L.may_go, L.may_go.clean(prompt)
-    if words != prompt:
-        words = " ".join(words.replace(sessions.CUT, " ").split())
-    return words, [*(["Words of your session notes are left out of what is copied."] if words != prompt else []),
-                   *([sessions.RETOLD] if out.retells_new(entry, "prompt") else [])]
-
-
 def prepare_by_hand(L: Ledger, entry: dict) -> tuple[Path, dict]:
     """The folder the director works from: prompt.txt and numbered copies of the references, with a list of both. What an
     earlier press put there goes first; any other file in it stays."""
@@ -5754,20 +5706,17 @@ def prepare_by_hand(L: Ledger, entry: dict) -> tuple[Path, dict]:
     prompt = krea_prompt.words_of(entry).strip()
     if not prompt:
         raise refusal(f"Library {rid} has no prompt yet. Write one first.")
-    words, said = hand_words(L, entry)
-    if not words:
-        raise refusal(said[0])
     folder = L.dir / HAND_DIR / rid
     try:
-        return folder, lay_out(L, entry, folder, words, {} if words == prompt else {"of": krea_prompt.text_mark(prompt)})
+        return folder, lay_out(L, entry, folder, prompt)
     except OSError:
         raise refusal(f"The folder {HAND_DIR}/{rid} could not be written: a file in it may be open in another program. "
                       "Close it and press again.")
 
 
-def lay_out(L: Ledger, entry: dict, folder: Path, prompt: str, more: dict) -> dict:
+def lay_out(L: Ledger, entry: dict, folder: Path, prompt: str) -> dict:
     """The list goes first, marked unfinished, and again when all is there: a copy that fails halfway is on it, so the next
-    press takes it away. more: "of", the mark of the prompt on record when the one laid out is another."""
+    press takes it away."""
     if os.path.normcase(files_.named(L.dir, folder).stored) != os.path.normcase(f"{HAND_DIR}/{entry['id']}"):
         raise refusal(f"The folder {HAND_DIR}/{entry['id']} leads to another place on this PC, so nothing was put there. "
                       "Take that link away and press again.")
@@ -5780,7 +5729,7 @@ def lay_out(L: Ledger, entry: dict, folder: Path, prompt: str, more: dict) -> di
         copy_name = f"{n:02d}_{re.sub(r'[^A-Za-z0-9-]+', '_', what.replace(chr(39) + 's', '')).strip('_')}{f.suffix.lower()}"
         refs.append({"what": what, "path": store_path(L, f), "copy": copy_name})
         files.append(f)
-    done = {"date": now(), "route": entry["route"], "prompt": prompt, "references": refs, **more}
+    done = {"date": now(), "route": entry["route"], "prompt": prompt, "references": refs}
     write = lambda x: files_.swap_in(folder / HAND_LIST, files_.as_json(x))  # noqa: E731
     write({**done, "unfinished": True})
     for f, x in zip(files, refs):
@@ -5913,9 +5862,6 @@ def want_after(L: Ledger, a, src: dict) -> dict:
                       **{k: copy.deepcopy(src[k]) for k in (*real_designs.FIELDS, "parent") if src.get(k)}})
         if entry["prompt"] and krea_prompt.fields_of({**src, "prompt": entry["prompt"]})[1]:
             entry["prompt_fields"] = dict(src["prompt_fields"])
-        me, at = sys.modules[__name__], ["library", src["id"]]
-        sessions.built(me, L.data, entry, "about", [[*at, "about"]])
-        sessions.built(me, L.data, entry, "prompt", [[*at, *(["made_with"] if looks.as_dict(src.get("made_with")).get("prompt") == entry["prompt"] else []), "prompt"]])
     else:
         if not made or made.get("edit"):
             raise refusal(f"Library {src['id']} was made from another picture, so it has no look of its own." if made else
@@ -5948,7 +5894,7 @@ def record_still(proj: Path, rid: str, file: Path, made: dict) -> str:
             stored = library_file(L, L.data["library"], entry, Path(file))
             entry.pop("wanted")
             entry.pop("look", None)  # chosen for the making; made_with says which it was
-            entry["made_with"] = {**made, **changed_since(entry, made["prompt"]), **sessions.mark_of(entry, "prompt")}
+            entry["made_with"] = {**made, **changed_since(entry, made["prompt"])}
             also = pictures.fill(sys.modules[__name__], L, entry)
             L.save(f"library {rid} filled by a local render: {stored}, seed {made['recipe']['sampler']['seed']}{also}")
             return f"ledger: library {rid} registered (draft): {stored}{also}" + (
@@ -6047,9 +5993,7 @@ def cmd_ref(a):
         used = hand_list(L, entry["id"]) if entry.get("route") in HAND_ROUTES else {}
         if used:  # the desk knows what it laid out, not what was sent
             entry["made_with"] = {"by": "hand", "date": now(), "route": used.get("route"), "prompt": used["prompt"],
-                                  "references": [x["path"] for x in used["references"]], "prepared": used.get("date"),
-                                  **({} if used.get("of") == krea_prompt.text_mark(krea_prompt.words_of(entry).strip()) else changed_since(entry, used["prompt"])),
-                                  **sessions.mark_of(entry, "prompt")}
+                                  "references": [x["path"] for x in used["references"]], "prepared": used.get("date"), **changed_since(entry, used["prompt"])}
         changed = ref_fields(L, a, entry)
         also = pictures.fill(sys.modules[__name__], L, entry)
         L.save(f"library {entry['id']} filled: {entry['kind']} {stored}" + (f"; {', '.join(changed)}" if changed else "") + also)
@@ -6260,7 +6204,6 @@ def cmd_lock(a):
             raise refusal("A lock is its exact words; the new text is empty.")
         if text != k.get("text"):
             k.setdefault("history", []).append({"text": k.get("text"), "by": k.get("by"), "date": k.get("date")})
-            sessions.by_hand(k, "text", text, actor())
             k["text"], k["by"], k["date"] = text, by, now()
             changed.append("text (the old one kept in its history)")
     if not changed:
@@ -6834,16 +6777,12 @@ def cmd_film(a):
         title = free_text(a.title, "the title", 200)
         if not title:
             raise refusal("The film's title is empty.")
-        sessions.by_hand(film, "title", title, actor())
         film["title"] = title
         changed.append(f"title \"{title}\"")
     if a.about is not None:
-        about = free_text(a.about, "the description", ABOUT_MAX)
-        sessions.by_hand(film, "about", about, actor())
-        film["about"] = about
+        film["about"] = free_text(a.about, "the description", ABOUT_MAX)
         changed.append("about")
     if background is not None:
-        sessions.by_hand(film, "background", background, actor())
         film["background"] = background
         changed.append(f"background ({len(background)} characters)")
     if a.length is not None:
