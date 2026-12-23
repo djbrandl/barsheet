@@ -106,6 +106,9 @@ def _plain(x) -> bool:
     return not isinstance(x, dict) and not (isinstance(x, list) and any(isinstance(e, dict) for e in x))
 
 
+LINKS = ("cast", "scenes", "locations")  # what a library entry is of: lists of names
+
+
 def put_back(data, changes: list[dict]) -> None:
     """Undo a save's changes in data, in place. Raises ChangedSince when something it added, removed or decided was
     changed again since; a plain field goes back whatever it holds now."""
@@ -132,6 +135,14 @@ def _put_back(data, c: dict) -> None:
         box[k] = [*xs[:i], *before, *xs[i + len(after):]]
         return
     if not diff(now, before, tuple(path)):
+        return
+    if path[0] == "library" and k in LINKS and diff(now, after, tuple(path)):  # only what this change took or gave: newer links stay
+        old, gave, xs = ([] if x is MISSING or x is None else x for x in (before, after, now))
+        xs = [*(x for x in old if x not in gave or x in xs), *(x for x in xs if x not in old and x not in gave)]
+        if xs or before is not MISSING:
+            box[k] = xs
+        else:
+            box.pop(k, None)
         return
     standing = k in STANDING or (k == "sha1" and path[-3:-2] == ["versions"])  # a version's words, edited in place
     if diff(now, after, tuple(path)) and (standing or not all(_plain(x) for x in (now, before, after))):

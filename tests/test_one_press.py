@@ -86,6 +86,44 @@ def test_the_ids_of_a_removed_film_are_not_given_again_so_undo_always_fits(full,
     assert next(s for s in led["scenes"] if s["id"] == "s09")["name"] == "Changed since"
 
 
+def test_undo_of_a_removal_keeps_the_links_made_since(full, capsys):
+    p = full
+    pic = str(touch(p / "refs/one.png", b"one"))
+    run(p, "ref", "add", pic, "--scene", "s01")
+    rid = load(p)["library"][-1]["id"]
+    run(p, "film", "remove", "f01")
+    n = last(p)
+    run(p, "ref", "set", rid, "--scene", "s09")
+    run(p, "revert", n)
+    assert next(x for x in load(p)["library"] if x["id"] == rid)["scenes"] == ["s01", "s09"]
+
+
+def test_undo_takes_no_film_away_while_a_run_of_it_goes(full, capsys):
+    p = full
+    run(p, "film", "remove", "f01")  # another one stays removed
+    run(p, "film", "remove", "f02")
+    run(p, "revert", last(p))
+    touch(p / "takes/runs/voice.json", json.dumps({"scene": "s09"}))
+    capsys.readouterr()
+    run(p, "revert", last(p), code=1)
+    assert "A run of film f02 is going" in capsys.readouterr().err and "f02" in {f["id"] for f in load(p)["films"]}
+
+
+@pytest.mark.parametrize("held", ["flag", "background"])
+def test_a_turn_removes_no_film_that_holds_anything(full, capsys, monkeypatch, held):
+    p = full
+    run(p, "film", "add", "--title", "Third")
+    fid = load(p)["films"][-1]["id"]
+    if held == "flag":
+        run(p, "flag", "add", "--item", f"film:{fid}", "--text", "look here")
+    else:
+        run(p, "film", "set", fid, "--background", "what came before")
+    monkeypatch.setenv("FILM_DESK_PANEL", "1")
+    capsys.readouterr()
+    run(p, "film", "remove", fid, code=3)
+    assert fid in {f["id"] for f in load(p)["films"]}
+
+
 def test_undo_brings_the_film_back_when_one_of_its_files_is_gone(full, capsys):
     p = full
     run(p, "film", "remove", "f01")
@@ -115,10 +153,10 @@ def test_the_desk_removes_a_film_and_undoes_it_on_one_press_each(pdesk):
     after = d.get("/api/projects/beta/spend")[1]
     assert after["total"] == before["total"] and d.get("/api/projects/beta")[1]["films"] == []
     n = out["change"]["n"]
-    seen = d.get(f"/api/projects/beta/revert?n={n}")
-    if seen[0] == 200:
-        ok(d, {"op": "change.revert", "n": n, "seen": seen[1]["seen"]})
-        assert plain(d.ledger("beta")) == plain(was)
+    status, seen = d.get(f"/api/projects/beta/activity/preview?n={n}")[:2]
+    assert status == 200 and seen["refused"] is None
+    ok(d, {"op": "change.revert", "n": n, "seen": seen["seen"]})  # its job j_b names a shot that is not there, now as before
+    assert plain(d.ledger("beta")) == plain(was)
 
 
 # --------------------------------------------------------------------------- a line and its sounds

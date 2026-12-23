@@ -6765,15 +6765,22 @@ def _film_run(L: Ledger, held: list, jids: set) -> str | None:
     return None
 
 
+def no_film_run(L: Ledger, film: dict) -> list:
+    """The places of a film and its scenes in the ledger; refused while a run of it is going."""
+    scenes = film_scenes(L.data, film)
+    held = [["films", film["id"]], *(["scenes", sc["id"]] for sc in scenes)]
+    going = _film_run(L, held, {jb["id"] for sc in scenes for jb in sc["jobs"]})
+    if going:
+        raise refusal(f"A run of film {film['id']} is going ({going}). Remove the film when it has ended.")
+    return held
+
+
 def _remove_film(L: Ledger, film: dict) -> int:
     """fp film remove: the film goes whole, with its scenes and all they hold, the flags and reports on them. No file is
     deleted and what its takes cost stays in the spend (removed_films), so fp revert brings all of it back."""
     fid, scenes = film["id"], film_scenes(L.data, film)
     sids, jobs = {sc["id"] for sc in scenes}, [(sc, jb) for sc in scenes for jb in sc["jobs"]]
-    held = [["films", fid], *(["scenes", s] for s in sids)]
-    going = _film_run(L, held, {jb["id"] for _, jb in jobs})
-    if going:
-        raise refusal(f"A run of film {fid} is going ({going}). Remove the film when it has ended.")
+    held = no_film_run(L, film)
     its = lambda x: (item_path(L.data, x.get("item")) or [None, None])[:2] in held
     data = copy.deepcopy(L.data)
     data["films"] = [f for f in data["films"] if f["id"] != fid]
@@ -7445,7 +7452,9 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         data["format"]["bar_s"] = bar_seconds(data["format"].get("bpm"), data["format"].get("meter"))
     there = ledger_problems(L, L.data)
     new = [said for key, said in ledger_problems(L, data).items() if key not in there]
-    if new:
+    if new and whole_film:  # what was loose in it when it went, or came loose since: said, and never keeps a film away
+        said += [f"Back, with this still open: {x}" for x in new[:6]]
+    elif new:
         raise refusal(f"This cannot be put back as things stand: {new[0]}", " | ".join(new[1:6]) or None)
     if not data.get("removed_films"):
         data.pop("removed_films", None)
@@ -7475,6 +7484,9 @@ def cmd_revert(a):
     here = sys.modules[__name__]
     sessions.mend(here, L)
     data, save, notices, writes, outside = revert_plan(L, a.n)
+    for film in L.data.get("films") or []:  # undoing an Undo takes a film away as Remove does
+        if all(f["id"] != film["id"] for f in data.get("films") or []):
+            no_film_run(L, film)
     was, L.data = L.data, data
     away = sessions.files_gone(here, L, was)
     said = f"reverted change {a.n}: " + (f"the revert of change {save['reverts']}" if save["reverts"] else save["events"][0])
@@ -8398,7 +8410,10 @@ def stored_film_held(a) -> bool:
     try:
         data = Ledger(a.project).load().data
         film = find_film(data, a.fid)
-        return bool(film_scenes(data, film)) or any(slot("film", film, k)["versions"] for k in FILM_KINDS)
+        on_it = [x for k in ("flags", "reports") for x in data.get(k) or []
+                 if (item_path(data, x.get("item")) or [None, None])[:2] == ["films", film["id"]]]
+        return (bool(film_scenes(data, film) or on_it or film.get("background") or film.get("budget"))
+                or any(slot("film", film, k)["versions"] for k in FILM_KINDS))
     except (UserError, LedgerError, OSError):
         return False
 
