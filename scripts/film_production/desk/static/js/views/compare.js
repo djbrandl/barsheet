@@ -8,7 +8,8 @@ import { relabel } from "../icons.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
 import { stepHref } from "../nav.js";
-import { ruleItem, ruleKey } from "../keys.js";
+import { ruleItem } from "../keys.js";
+import { verdictPresses } from "../verdicts.js";
 import { verdictClass, verdictWords, patch, jobHref } from "./shots.js";
 
 const SPEEDS = [0.25, 0.5, 1];
@@ -48,7 +49,7 @@ export function sharedStart(takes) {
 
 /**
  * -> {el, player, update(jobs, job), step(dir), destroy()}. `player` answers Pick's keys as the single take's player does.
- * chosen: the ids shown last time (kept by the caller), or null; onChoose(ids); rule(verdict, job, take).
+ * chosen: the ids shown last time (kept by the caller), or null; onChoose(ids); rule(verdict, job, take, note).
  */
 export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule }) {
   let list = takesOfShots(jobs, job);
@@ -273,11 +274,7 @@ export function compareView({ ctx, jobs, job, fps, chosen = null, onChoose, rule
         pill(verdictClass(take.verdict), verdictWords(take.verdict)),
         h("span", { class: "small muted" }, [fmt.date(take.date), fmt.money(take.usd)].filter(Boolean).join(" · ")),
         c.size));
-      if (!c.verdict.childElementCount) {
-        add(c.verdict, h("div", { class: "row wrap" },
-          ruleKey(button("Approve", { kind: "approve", onClick: () => rule("approve", c.x.job, c.x.take) }), "approve"),
-          ruleKey(button("Reject", { kind: "reject", onClick: () => rule("reject", c.x.job, c.x.take) }), "reject")));
-      }
+      if (!c.verdict.childElementCount) add(c.verdict, verdictPresses((verdict, said) => rule(verdict, c.x.job, c.x.take, said)));
     }
   }
 

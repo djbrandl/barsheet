@@ -64,7 +64,7 @@ function voicesBlock(again) {
 
 /**
  * Open a dialog that loads the model, builds its forms with `build(data, again)` -> {el, refresh?(data)} and re-reads
- * after every save that leaves it open (`again()`), telling the shell; `added(res)` closes it with a notice (saved). `ramify` false: no "Review ramifications" in it. Returns nothing; the dialog returns focus to what opened it.
+ * after every save that leaves it open (`again()`), telling the shell; `added(res)` closes it with a notice (saved). `ramify` false: no "What does this touch?" in it. Returns nothing; the dialog returns focus to what opened it.
  */
 export function formDialog(ctx, title, { inbox = false, ramify: asks = true, build }) {
   const project = ctx.project;
@@ -73,7 +73,7 @@ export function formDialog(ctx, title, { inbox = false, ramify: asks = true, bui
   let built = null;
   // a view that holds its redraws while a dialog is up passes `dialogOpened` / `dialogClosed` on the ctx
   if (ctx.dialogOpened) ctx.dialogOpened();
-  // one "Review ramifications" for the whole dialog, in its footer: every save in the dialog reads it
+  // one "What does this touch?" for the whole dialog, in its footer: every save in the dialog reads it
   const ramify = asks ? ramifyToggle() : { el: null, checked: () => false };
   const m = modal({ title, body, wide: true, foot: [ramify.el], onClose: () => { closed = true; if (ctx.dialogClosed) ctx.dialogClosed(); } });
   const again = async () => {
@@ -116,7 +116,7 @@ function saved(ctx, title, res, close, { said, go, after } = {}) {
   const notes = saveNotices(res);
   toast([said || savedWords(title), ...notes,
     n ? `${n} ${n === 1 ? "thing does" : "things do"} not agree with the rest now: see Out of date.` : "",
-    res && res.change && res.change.ramify ? "Claude is reviewing what it touches." : ""].filter(Boolean).join(" "), "ok", n || notes.length ? 9000 : 4000);
+    res && res.change && res.change.ramify ? "Claude is checking what it touches." : ""].filter(Boolean).join(" "), "ok", n || notes.length ? 9000 : 4000);
   if (after) after();
   if (go) go();
 }

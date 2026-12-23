@@ -6,7 +6,7 @@
             [--res 480p] [--guide G] [--changed "..."] [--fact "..."]... [--flag "..."]... [--win "..."] [--fail "..."]
             [--verdict "..."] [--asset NAME]... [--passed] [--usd X] [--take N] [--model M] [--route fal]
     python scripts/film_production/takes.py log <project> judge --job J --take N [--win T] [--fail T] [--verdict T]
-            [--passed]
+            [--passed] [--change N]
     python scripts/film_production/takes.py log <project> cap --job J --usd X
     python scripts/film_production/takes.py log <project> show [--job J]
     python scripts/film_production/takes.py log <project> find <word>...
@@ -17,7 +17,8 @@ Method: pipelines/film/references/craft/generation-method.md. Commands: pipeline
 <project> is a bare name (projects/<name>/) or a path to the project folder. The log is <project>/takes/log.jsonl, one
 JSON object per line, appended and never rewritten. A record without "kind" is a take entry. Two more kinds are
 appended later: "judge" (the director's WIN, FAIL, verdict or pass for a take, which may be a ledger take that was
-never logged) and "cap" (the dollar cap the director set for a job). merged() folds the judge records into the take
+never logged; with "change", the ledger's change its words came with: undone, they go with it) and "cap" (the dollar cap
+the director set for a job). merged() folds the judge records into the take
 entries; show, find and check read that merged view. check uses --cap-usd when given, else the recorded cap, else
 refuses and asks the director to set one.
 Exit codes: 0 ok, 1 refused or user error, 3 the director's act refused inside the desk's Claude panel. Stdlib only; no GPU, no network, no money.
@@ -37,7 +38,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fp import FileLock  # noqa: E402  (the ledger's cross-process lock, here on a lock file beside the log; fp finds core)
+from fp import FileLock, history  # noqa: E402  (the ledger's cross-process lock, here on a lock file beside the log; fp finds core)
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LABELS = ("performance", "action", "test")
@@ -159,7 +160,15 @@ def read_log(proj: Path) -> list[dict]:
     log = money_.read_log(proj)
     if log.bad:
         raise UserError(log.bad)
-    return list(log.entries)
+    return standing(proj, list(log.entries))
+
+
+def standing(proj: Path, entries: list[dict]) -> list[dict]:
+    """The entries without what the director said with a verdict that is undone in the ledger."""
+    if not any(type(e.get("change")) is int for e in entries):
+        return entries
+    undone = {s["n"] for s in history({"log": [], **ledger_of(proj)}) if s["reverted_by"]}
+    return [e for e in entries if type(e.get("change")) is not int or e["change"] not in undone]
 
 
 def job_entries(entries: list[dict], job: str) -> list[dict]:
@@ -363,7 +372,8 @@ def cmd_log_judge(a) -> int:
         if entry is None or not entry.get("assets"):
             raise UserError(f"{a.job} take {a.take} is not logged with an asset: --passed belongs to a logged "
                             "asset test")
-    record = {"kind": "judge", "job": a.job, "take": a.take, **text, "passed": bool(a.passed), "date": now()}
+    record = {"kind": "judge", "job": a.job, "take": a.take, **text, "passed": bool(a.passed), "date": now(),
+              **({"change": a.change} if a.change else {})}
     append_record(proj, record)
     said = [name for name, on in (("WIN", text["win"]), ("FAIL", text["fail"]), ("verdict", text["verdict"]),
                                   ("pass", a.passed)) if on]
@@ -595,6 +605,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--fail", help="the director's words: what went wrong, and the likely cause")
     p.add_argument("--verdict", help="the director's verdict, verbatim")
     p.add_argument("--passed", action="store_true", help="the director passed the asset test (needs --verdict)")
+    p.add_argument("--change", type=int, help="the ledger change (the verdict) these words came with")
     p.set_defaults(fn=cmd_log_judge)
     p = lsub.add_parser("cap", help="record the dollar cap the director set for a job")
     p.add_argument("--job", required=True)

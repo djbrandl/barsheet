@@ -1,5 +1,5 @@
 // barsheet desk: making the pictures a world still wants. The one press for a cast member or place without its picture,
-// the pictures made to choose from, and a new look from a picture that is there. What each press does is the server's
+// the pictures made to choose from, and a new version of a picture that is there. What each press does is the server's
 // (scripts/film_production/pictures.py); assets.js and views/pictures.js show these blocks in their rows.
 
 import { api } from "./api.js";
@@ -12,7 +12,7 @@ import { toastUndo } from "./activity.js";
 const arr = (x) => (Array.isArray(x) ? x : []);
 const MANY = 4;
 const ONE = "Makes it now, on this PC. You can stop it while it runs.";
-const SEVERAL = `Make ${MANY} to choose from`; // one after another; they keep the one they like
+const SEVERAL = `Make ${MANY} to choose from`; // one after another; they use the one they like
 const HAND = "nano-banana-3"; // the route of a picture made by hand in Google's app
 const num = (id) => `no. ${parseInt(String(id).slice(1), 10)}`; // c02 as the page says it
 const itemOf = (res) => ((res && res.change && res.change.item) || "").replace(/^library:/, "");
@@ -45,7 +45,7 @@ async function openByHand(ctx, id, prompt) {
     something else by now, what that is is shown first. The dialog closes by itself when all is made, and a line says so. */
 export const start = (ctx, id, label, mark, more = {}) => openRun(ctx, { kind: "still", item: id, press: true, label, mark, ...more,
   told: (run) => {
-    if (run.n) toast(run.outcome, "ok"); // one of several is undone by not keeping it
+    if (run.n) toast(run.outcome, "ok"); // one of several is undone by not using it
     else toastUndo(ctx, run.outcome, { item: `library:${id}`, label });
     ctx.refreshAll().catch(() => {});
   } });
@@ -112,7 +112,7 @@ export function makePresses(ctx, e, { out, model }) {
     if (ok) start(ctx, e.id, e.about || e.id, e.mark, more);
     if (ok && !(e.prompt && e.route === "krea2")) ctx.refreshAll().catch(() => {});
   };
-  const some = arr(e.candidates).some((c) => !c.removed); // then the next press is to keep one of them
+  const some = arr(e.candidates).some((c) => !c.removed); // then the next press is to use one of them
   return h("div", { class: "row wrap" },
     button("Make it on this PC", { small: true, kind: some ? "small" : "small primary", disabled: !words, title: words ? ONE : "Nothing is written about it yet", onClick: press() }),
     words ? moreMenu(e.id, [[some ? `Make ${MANY} more to choose from` : SEVERAL, press({ n: MANY })]]) : null);
@@ -133,7 +133,7 @@ export function handOwn(ctx, e, { out, model }) {
   } });
 }
 
-/** For a picture made by hand: the other route, which sends words only (or its parent picture, for a new look). */
+/** For a picture made by hand: the other route, which sends words only (or its parent picture, for a new version). */
 export function handMore(ctx, e, { out, model }) {
   if (!(e.prompt || e.own_words) || e.by_hand_only) return null;
   return moreMenu(e.id, [["Make it on this PC instead", async () => {
@@ -163,10 +163,10 @@ export function handOnly(ctx, e, { out, model }) {
     } })));
 }
 
-/** The new looks made from a picture, by their change; `from(parent)`: whether one comes from it. */
+/** The new versions made from a picture, by their change; `from(parent)`: whether one comes from it. */
 export function newLooks(library, from, { href }) {
   const rows = arr(library).filter((e) => e.parent && from(e.parent));
-  return rows.length ? h("p", { class: "small" }, h("span", { class: "muted" }, rows.length === 1 ? "New look: " : "New looks: "),
+  return rows.length ? h("p", { class: "small" }, h("span", { class: "muted" }, rows.length === 1 ? "New version: " : "New versions: "),
     rows.map((e, i) => [i ? "; " : "", h("a", { href: href("assets", `library:${e.id}`) }, e.parent.change || e.id), e.wanted ? h("span", { class: "muted" }, " (not made yet)") : null])) : null;
 }
 
@@ -177,7 +177,7 @@ export function othersFor(library, file, { href }) {
   return n && !e.stays ? h("p", { class: "small" }, h("a", { href: href("assets", `library:${e.id}`) }, `${n} ${n === 1 ? "other" : "others"} to choose from`)) : null;
 }
 
-/** For the picture of a new look: the press that makes it the sheet of the cast member whose sheet it came from. */
+/** For the picture of a new version: the press that makes it the sheet of the cast member whose sheet it came from. */
 function useAsSheet(ctx, e, { out, model }) {
   const p = e.parent;
   const name = p.sheet_of;
@@ -206,7 +206,7 @@ export function madeFor(ctx, e, { href, model }) {
     e.wanted && name ? h("p", { class: "small muted" }, e.taken ? `${name} has a ${what} already, so this one goes to the library only.` : `It becomes ${name}'s ${what}.`) : null,
     p ? h("div", { class: "row as-parent" },
       p.file && p.file.exists ? mediaThumb(p.file, { onClick: () => openFile(p.file) }) : null,
-      h("div", { class: "small" }, h("div", {}, h("span", { class: "muted" }, "A new look from "), h("a", { href: href("assets", p.of) }, p.sheet_of ? `${p.sheet_of}'s sheet` : String(p.of).replace("library:", ""))), h("div", {}, p.change || ""), useAsSheet(ctx, e, { out, model }), out)) : null];
+      h("div", { class: "small" }, h("div", {}, h("span", { class: "muted" }, "A new version of "), h("a", { href: href("assets", p.of) }, p.sheet_of ? `${p.sheet_of}'s sheet` : String(p.of).replace("library:", ""))), h("div", {}, p.change || ""), useAsSheet(ctx, e, { out, model }), out)) : null];
 }
 
 /** The pictures made to choose from: side by side on a wanted entry, folded on one that has its picture. */
@@ -230,9 +230,9 @@ export function choices(ctx, e, { model, discuss }) {
     const presses = c.in_use ? [h("span", { class: "pill" }, "In use")]
       : e.stays ? []
       : c.removed ? [button("Put back", { small: true, onClick: act("restore", c) })]
-      : [button(e.wanted ? "Keep" : "Use this one instead", { small: true, disabled: !there, onClick: act("keep", c) }),
+      : [button("Use this one", { small: true, disabled: !there, onClick: act("keep", c) }),
         moreMenu(num(c.id), [
-          e.wanted && c.like && there ? ["More like this", () => start(ctx, e.id, `more like ${num(c.id)}`, c.mark, { n: MANY, like: c.id })] : null,
+          e.wanted && c.like && there ? [`${MANY} variations of this one`, () => start(ctx, e.id, `variations of ${num(c.id)}`, c.mark, { n: MANY, like: c.id })] : null,
           there ? reviewItem(ctx, `library:${e.id}`, `${num(c.id)} for ${e.id}`, c.file.path) : null,
           ["Remove", act("remove", c)]])];
     return h("div", { class: "as-choice", dataset: { pick: c.id } },
@@ -247,16 +247,16 @@ export function choices(ctx, e, { model, discuss }) {
   const folded = (words, rows) => (rows.length ? h("details", {}, h("summary", { class: "small" }, `${words} (${rows.length})`), grid(rows)) : null);
   return h("div", { class: "as-made" },
     e.wanted ? [h("div", { class: "fm-sub" }, `To choose from (${open.length})`), open.length ? grid(open) : h("p", { class: "small faint" }, "All are removed."), folded("Removed", off)]
-      : [e.stays ? h("p", { class: "small muted" }, `A take of ${e.stays} was made with this picture, so it stays. "Another like this" makes a new one.`) : null,
+      : [e.stays ? h("p", { class: "small muted" }, `A take of ${e.stays} was made with this picture, so it stays. "Another take of this one" makes a new one.`) : null,
         others || off.length ? h("details", {}, h("summary", { class: "small" }, others ? `${others} ${others === 1 ? "other" : "others"} ${e.stays ? "made with it" : "to choose from"}` : `Removed (${off.length})`), grid([...open, ...off])) : null],
     out);
 }
 
-/** Ask for a new look of a cast member's sheet (`of` cast:Ada) or a library picture (library:r005): it is wanted, linked to
+/** Ask for a new version of a cast member's sheet (`of` cast:Ada) or a library picture (library:r005): it is wanted, linked to
  * the picture it comes from, and the same press makes it. */
 export function openNewLook(ctx, of, label, file, { href }) {
   const cast = of.startsWith("cast:");
-  return formDialog(ctx, `New look from ${label}`, {
+  return formDialog(ctx, `New version of ${label}`, {
     ramify: false, // a new entry, which nothing uses yet
     build: (data, again, close, added) => {
       const form = fieldForm({
@@ -267,20 +267,20 @@ export function openNewLook(ctx, of, label, file, { href }) {
           { key: "route", label: "Made", kind: "select", options: [["krea2", "On this PC"], [HAND, "By hand, in Google's app (Nano Banana 3)"]], hint: "By hand: the prompt is copied and a folder opens with the picture. Nothing is sent." }],
         values: { change: "", route: "krea2" },
         onSaved: async (res, sent) => {
-          added({ ...res, affected: [] }, { said: "The new look is in Wanted." });
+          added({ ...res, affected: [] }, { said: "The new version is in Wanted." });
           const id = madeOf(res.lines) || itemOf(res);
           const to = href("assets", `library:${id}`);
           await ctx.refreshAll().catch(() => {});
           const now = await api.model(ctx.project).catch(() => null);
           const e = arr(now && now.library).find((x) => x.id === id);
           const mine = !!e && !!e.parent && e.parent.change === sent.change.trim(); // still the change that was typed here
-          if (!sent.route || sent.route === "krea2") return void start(ctx, id, `a new look from ${label}`, mine ? e.mark : "", { closed: thenTo(ctx, to) });
+          if (!sent.route || sent.route === "krea2") return void start(ctx, id, `a new version of ${label}`, mine ? e.mark : "", { closed: thenTo(ctx, to) });
           ctx.navigate(to);
           if (mine) await openByHand(ctx, id, e.prompt || "");
         },
       });
       return { el: h("div", {}, h("div", { class: "row as-parent" }, file && file.exists ? mediaThumb(file) : null,
-        h("p", { class: "small muted" }, "This picture stays as it is. The new look is a picture of its own.")), form.el) };
+        h("p", { class: "small muted" }, "This picture stays as it is. The new version is a picture of its own.")), form.el) };
     },
   });
 }

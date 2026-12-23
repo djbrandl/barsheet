@@ -1,4 +1,4 @@
-// barsheet: the conversation panel in the right dock. Claude answers, or Gemini in Ask and Review (models.js).
+// barsheet: the conversation panel in the right dock. Claude answers, or Gemini in Ask and Check (models.js).
 // One thread is shown at a time: the general conversation ("project") or one item's discussion ("<kind>:<id>").
 // The server keeps every thread in the project and the session to resume; the page reads a thread's turns when it is
 // opened and after each turn, and keeps none of it in storage. A turn that is still running for
@@ -45,11 +45,11 @@ const STOP_MS = 5000; // a stopped turn's stream that has not ended by then is c
 // [mode, chip, what it does]; the order of the chips
 const MODES = [
   ["ask", "Ask", "Answers. Changes nothing."],
-  ["review", "Review", "Reports facts against the plan and the rules. Changes nothing."],
+  ["review", "Check", "Reports facts against the plan and the rules. Changes nothing."],
   ["revise", "Revise", "Makes a new version, or proposes the change for you to accept."],
   ["do", "Do", "May take the free steps."],
 ];
-const MODE_TAG = { ask: "Ask", review: "Review", revise: "Revise", do: "Do", apply: "Apply", decline: "Do not apply", ramify: "Ramifications", check: "Contradictions" };
+const MODE_TAG = { ask: "Ask", review: "Check", revise: "Revise", do: "Do", apply: "Apply", decline: "Do not apply", ramify: "What it touches", check: "Contradictions" };
 const LEARN_ACTIONS = [["keep", "Keep for this world"], ["platform", "Send to the platform"], ["drop", "Drop"]];
 const APPLY_TEXT = "Apply the proposed change.";
 
@@ -314,7 +314,7 @@ export function mountPanel(el, shell) {
   const followBox = h("input", { type: "checkbox", checked: store("get", FOLLOW_KEY) !== "0" });
   followBox.addEventListener("change", () => store("set", FOLLOW_KEY, followBox.checked ? "1" : "0"));
   const followLabel = h("label", { class: "rev-cl-follow", title: "Open the item a turn changes first, unless you moved during the turn" }, followBox, " Follow");
-  // the same "Review ramifications" wish as the forms': after a turn that changed the model, review it
+  // the same "What does this touch?" wish as the forms': after a turn that changed the model, review it
   const ramify = ramifyToggle();
 
   const threadLabel = h("span", { class: "rev-cl-thread-name truncate" });
@@ -711,7 +711,7 @@ export function mountPanel(el, shell) {
     const step = stepFor(t);
     const preset = (step && defaultsOf(t.project)[step]) || "";
     const rows = [[STEP_CHOICE, step && preset ? `${STEP_LABELS[step]}'s default: ${modelName(preset)}` : modelName("")],
-      ...MODELS.filter((m) => m || preset).map((m) => [m, m === GEMINI ? `Gemini, Ask and Review only${geminiFound() ? "" : " (not on this PC)"}` : modelName(m)])];
+      ...MODELS.filter((m) => m || preset).map((m) => [m, m === GEMINI ? `Gemini, Ask and Check only${geminiFound() ? "" : " (not on this PC)"}` : modelName(m)])];
     const said = JSON.stringify(rows);
     if (modelSel.dataset.rows !== said) { // an open list is left alone while nothing in it differs
       modelSel.dataset.rows = said;
@@ -742,7 +742,7 @@ export function mountPanel(el, shell) {
     const none = !claudeFound() && !geminiFound();
     const missingNow = none || model !== GEMINI ? MISSING : GEMINI_MISSING;
     missing.hidden = claudeFound();
-    missing.textContent = none ? "Claude Code was not found on this PC, so this panel cannot answer." : "Claude Code was not found on this PC. Gemini can answer Ask and Review.";
+    missing.textContent = none ? "Claude Code was not found on this PC, so this panel cannot answer." : "Claude Code was not found on this PC. Gemini can answer Ask and Check.";
     const general = t.key === generalKey(t.project);
     const busyHere = projectRunning(t.project);
     // the project's own conversation is named by the project's title; its id stays in the title attribute
@@ -777,7 +777,7 @@ export function mountPanel(el, shell) {
     const took = (mode) => (t.times && t.times[mode] ? ` Time: ${t.times[mode]}.` : "");
     modeLine.textContent = !m ? "" : model === GEMINI
       ? `${m[2]}${took(`${t.mode}-${GEMINI}`)} Sends the text listed below to Google. ${ALLOWANCE}`
-      : `${byWhom && !changedTo ? `${byWhom} is Gemini, which ${geminiFound() ? "takes Ask and Review only" : "is not on this PC"}: Claude answers this. ` : ""}${m[2]}${took(t.mode)} Uses the Claude plan: no charge per turn.`;
+      : `${byWhom && !changedTo ? `${byWhom} is Gemini, which ${geminiFound() ? "takes Ask and Check only" : "is not on this PC"}: Claude answers this. ` : ""}${m[2]}${took(t.mode)} Uses the Claude plan: no charge per turn.`;
     for (const b of t.msgs.querySelectorAll("button.rev-cl-opinion-ask")) {
       const other = b.dataset.who;
       b.hidden = !canAnswer(other);
@@ -1050,7 +1050,7 @@ export function mountPanel(el, shell) {
     updateControls();
   }
 
-  /** A change as a card: the item (its link), each field before (struck) and after, Discuss, Review ramifications. */
+  /** A change as a card: the item (its link), each field before (struck) and after, Discuss, What does this touch? */
   function changeCard(t, c) {
     const fields = Array.isArray(c.fields) ? c.fields.filter((f) => f && typeof f === "object") : [];
     const label = c.label || itemLabel(c.item);
@@ -1073,7 +1073,7 @@ export function mountPanel(el, shell) {
         : h("div", { class: "small faint" }, "no field differs"),
       c.item && !isPlat(t.project)
         ? h("div", { class: "rev-cl-change-foot" },
-            button("Review ramifications", { kind: "small ghost", title: "Claude reviews what this change touches, in the item's discussion", onClick: () => startRamify(c.item, label, { note: changeNote(label, fields), fields }) }))
+            button("What does this touch?", { kind: "small ghost", title: "Claude checks what this change touches, in the item's discussion", onClick: () => startRamify(c.item, label, { note: changeNote(label, fields), fields }) }))
         : null);
   }
 
@@ -1167,7 +1167,7 @@ export function mountPanel(el, shell) {
     }
     if (ev.changed && changes.length && mode !== "ramify") {
       const note = changeNote(changes.length === 1 ? changes[0].label : `${changes.length} changes`, changes.flatMap((c) => (Array.isArray(c.fields) ? c.fields : [])));
-      sum.appendChild(h("div", {}, button("Review ramifications of these changes", { kind: "small ghost", onClick: () => startRamify(t.key, t.label, { note }) })));
+      sum.appendChild(h("div", {}, button("What do these changes touch?", { kind: "small ghost", onClick: () => startRamify(t.key, t.label, { note }) })));
     }
     host.appendChild(sum);
   }
@@ -1350,7 +1350,7 @@ export function mountPanel(el, shell) {
       } catch {
         // the shell is gone; nothing to tell
       }
-      // the panel's "Review ramifications" wish: a turn that changed the model is reviewed in the same thread
+      // the panel's "What does this touch?" wish: a turn that changed the model is checked in the same thread
       const changes = doneEv && Array.isArray(doneEv.changes) ? doneEv.changes : [];
       if (!destroyed && !halted && doneEv.changed && changes.length && ["revise", "apply", "do"].includes(mode) && !isPlat(t.project) && ramify.checked()) {
         const note = changeNote(changes.length === 1 ? changes[0].label : `${changes.length} changes`, changes.flatMap((c) => (Array.isArray(c.fields) ? c.fields : [])));
@@ -1397,11 +1397,11 @@ export function mountPanel(el, shell) {
   function noReview(p) {
     if (!claudeFound()) return MISSING;
     const r = runningT(p);
-    return r ? `${r.status.who} is answering in ${threadName(r)}; the review was not started.` : null;
+    return r ? `${r.status.who} is answering in ${threadName(r)}; the check was not started.` : null;
   }
 
   /**
-   * A ramifications review in the conversation `t`: {change: id, fields} (a save's change) or {note}. By itself it
+   * What a change touches, asked in the conversation `t`: {change: id, fields} (a save's change) or {note}. By itself it
    * opens nothing: the status line says where it runs. -> "started", or a sentence saying why it did not start.
    */
   function reviewIn(t, { change, fields, note }, auto = true) {
@@ -1409,7 +1409,7 @@ export function mountPanel(el, shell) {
     if (no) return no;
     if (t.busy) return "The conversation is busy.";
     const words = change ? fieldsText(fields) : `'${String(note || "").replace(/['"]/g, "")}'`;
-    runTurn(t, `Review the ramifications of this change: ${words}`, "ramify", change ? { change } : { note }, { ...asked(t, "ramify"), auto });
+    runTurn(t, `What does this change touch? ${words}`, "ramify", change ? { change } : { note }, { ...asked(t, "ramify"), auto });
     return "started";
   }
 

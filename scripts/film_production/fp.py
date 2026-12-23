@@ -2674,8 +2674,8 @@ def cmd_scene(a):
 
 
 def cmd_continuity(a):
-    """What each scene says of its time of day, wardrobe, props and injuries, and where two scenes contradict each other
-    (continuity.py). A contradiction is a notice, never a gate."""
+    """What each scene says of its time of day, wardrobe, props and injuries, and where two scenes clash
+    (continuity.py). A clash is a notice, never a gate."""
     L = Ledger(a.project).load()
     data = L.data
     given = {k: v for f in (*continuity.KEYS, *continuity.FIELDS) for k in (f, f"{f}_why")
@@ -2701,8 +2701,8 @@ def cmd_continuity(a):
             for who, e in x["cast"].items():
                 print(f"  {who}: " + "; ".join(f"{k} {e[k] or '-'}{why(e[k + '_why'])}" for k in continuity.FIELDS))
             for text in x["contradictions"]:
-                print(f"  contradiction: {text}")
-        print(f"contradictions: {sum(len(x['contradictions']) for x in out)}")
+                print(f"  clash: {text}")
+        print(f"clashes: {sum(len(x['contradictions']) for x in out)}")
         return 0
     if not a.sid:
         raise refusal("Name the scene.", f"fp continuity {L.cli} set SID --time T | --cast NAME --wardrobe W --props P --injuries I")
@@ -6997,7 +6997,7 @@ def on_record(L: Ledger, save: dict, used: dict | None = None) -> str | None:
         if p[0] == "reports":
             return "A review report stays on record: the request it answers was sent."
         if p[0] == "learnings" and len(p) == 2 and (c.get("after") or {}).get("platform"):
-            return "This learning is also in the platform's inbox, where a revert does not reach."
+            return "This learning is also in the platform's inbox, where an undo does not reach."
         if p[0] == "scenes" and len(p) == 4 and p[2] == "jobs" and "before" not in c and job_was_run(L, p[3]):
             return f"Job {p[3]} was run or is running, so it stays."
         if "after" in c and "versions" in p[:-1]:  # an entry of a version that was taken out since
@@ -8223,7 +8223,7 @@ def panel_refusal(a) -> str | None:
     if a.cmd == "job" and a.op == "grade" and a.rest == ["draft"] and stored_job_grade(a) == "final":
         return f"making final job {a.jid} a draft"
     if a.cmd == "revert":  # it can put back a verdict, a lock or a grade as easily as a title
-        return f"reverting change {a.n}"
+        return f"undoing change {a.n}"
     if a.cmd == "archive":
         return "saving an archive of the world"
     if a.cmd == "open-archive":

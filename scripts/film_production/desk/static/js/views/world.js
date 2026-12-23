@@ -37,7 +37,7 @@ const FILM_FIELDS = (adding) => [
 
 const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", budget: f.budget_usd ?? "", order: f.order ?? "", review_arrivals: !!f.review_arrivals });
 
-/** A dialog holding one film form, with the dialog's one "Review ramifications" box in its footer; `field`: the label
+/** A dialog holding one film form, with the dialog's one "What does this touch?" box in its footer; `field`: the label
     of the field to start on. */
 function filmDialog(title, build, field = null) {
   const ramify = ramifyToggle();

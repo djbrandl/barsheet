@@ -1,6 +1,6 @@
 // barsheet desk: the shared field form. Every Save is one `POST set` op carrying only the fields the director changed; a
 // refusal is shown beside the field it names (else under the Save); a re-read never replaces what was typed; beside
-// every Save sits "Review ramifications" (off by default, remembered in this browser; a dialog has one, in its footer). After a save a form of
+// every Save sits "What does this touch?" (off by default, remembered in this browser; a dialog has one, in its footer). After a save a form of
 // one thing closes with a short notice (forms.js); one that stays open says so and lists what no longer agrees.
 
 import { api } from "./api.js";
@@ -22,7 +22,7 @@ function ramifyStored() {
 // While a form dialog builds its forms, they share the dialog's one checkbox (in its footer) instead of making their own.
 let dialogRamify = null;
 
-/** Build a dialog's forms with `toggle` as the one "Review ramifications" checkbox every save in it reads. */
+/** Build a dialog's forms with `toggle` as the one "What does this touch?" checkbox every save in it reads. */
 export function withDialogRamify(toggle, build) {
   const prev = dialogRamify;
   dialogRamify = toggle;
@@ -34,7 +34,7 @@ export function withDialogRamify(toggle, build) {
 }
 
 /**
- * The "Review ramifications" checkbox: {el, checked()}; its state is remembered for every form in this browser. Inside
+ * The "What does this touch?" checkbox: {el, checked()}; its state is remembered for every form in this browser. Inside
  * a form dialog it is the dialog's own checkbox: `el` is null (h() skips it) and `checked` reads the footer's box.
  */
 export function ramifyToggle() {
@@ -48,7 +48,7 @@ export function ramifyToggle() {
     }
   });
   return {
-    el: h("label", { class: "fm-ramify small", title: "After the save, Claude reviews what this change touches and files a flag for each problem it finds." }, box, " Review ramifications"),
+    el: h("label", { class: "fm-ramify small", title: "After the save, Claude checks what this change touches and files a flag for each problem it finds." }, box, " What does this touch?"),
     checked: () => box.checked,
   };
 }
@@ -56,7 +56,7 @@ export function ramifyToggle() {
 // The shell's starter of a ramify turn (set by main.js): (change) -> "started" or a sentence saying why not.
 let ramifyStarter = null;
 
-/** main.js hands over how a ramifications review is started in the changed item's discussion. */
+/** main.js hands over how "What does this touch?" is started in the changed item's discussion. */
 export function setRamifyStarter(fn) {
   ramifyStarter = typeof fn === "function" ? fn : null;
 }
@@ -184,11 +184,11 @@ const AFFECTED_WORDS = {
   length: "lengths disagree",
   "older-than": "older than what it follows",
   missing: "missing",
-  continuity: "scenes contradict",
+  continuity: "scenes clash",
 };
 
 /** The mechanical list of what no longer agrees, with a count in its label. Each row names its item once. */
-export function affectedList(project, affected, model, title, onRamify, { rowLabel = "Review ramifications of this change" } = {}) {
+export function affectedList(project, affected, model, title, onRamify, { rowLabel = "What does this touch?" } = {}) {
   if (!affected.length) return h("div", { class: "small muted" }, `${title || "Out of date"}: nothing.`);
   return h("div", { class: "fm-affected" },
     title ? h("div", { class: "fm-sub" }, `${title} (${affected.length})`) : null,
@@ -222,10 +222,10 @@ export async function runOp(project, body, { host, ramify, model, place, view = 
     const res = await api.set(project, send);
     if (host) add(host, view(project, res, model));
     if (res && res.change && res.change.ramify) {
-      // the box was ticked: Claude reviews the change in the changed item's discussion
-      const said = ramifyStarter ? ramifyStarter(res.change) : "The review could not be started from here.";
+      // the box was ticked: Claude checks the change in the changed item's discussion
+      const said = ramifyStarter ? ramifyStarter(res.change) : "The check could not be started from here.";
       if (host) add(host, h("div", { class: `small ${said === "started" ? "muted" : "amber"}` },
-        said === "started" ? `Claude is reviewing the ramifications in the discussion of ${itemLabel(res.change.item, model)}.` : said));
+        said === "started" ? `Claude is checking what it touches in the discussion of ${itemLabel(res.change.item, model)}.` : said));
     }
     return res;
   } catch (e) {

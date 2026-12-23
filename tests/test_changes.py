@@ -343,7 +343,7 @@ def test_refusals(capsys, world, monkeypatch):
     assert f"already undone, by change {n + 1}" in refused(capsys, world, n)
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
     code, _, err = run(capsys, "revert", world, n + 1)
-    assert code == 3 and "director's to do on the desk: reverting change" in err
+    assert code == 3 and "director's to do on the desk: undoing change" in err
     ok(capsys, "history", world)  # reading it is anyone's
 
 

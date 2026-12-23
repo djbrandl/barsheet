@@ -79,9 +79,9 @@ const SECTIONS = {
   Spend: "money", Assets: "assets", "Real games and worlds": "world", Backup: "backup", Learnings: "idea",
   "This film": "settings", "World settings": "settings", Lines: "lines", Sounds: "sound", "References, in order": "library",
   Idea: "idea", Script: "script", "Song brief": "sound", "Spoken lines": "lines", Jobs: "shots", Shots: "storyboard",
-  "Readiness by shot": "ready", Cast: "person", Places: "place", "Look and locks": "lock", "Voices and sound": "sound", Guides: "film",
+  "Readiness by shot": "ready", Cast: "person", Places: "place", "Voices and sound": "sound", Guides: "film",
   "What the draft assumed": "claude", Wanted: "inbox", Library: "library", Looks: "look", Inbox: "inbox", "Loose files": "inbox",
-  Locks: "lock", Package: "package", Run: "start", Takes: "film", Review: "read", "What was logged": "list", "Recorded call": "list",
+  Locks: "lock", Package: "package", Run: "start", Takes: "film", "The take": "read", "What was logged": "list", "Recorded call": "list",
   "Add sound": "sound", "Edit list of this film": "list", "Finish of this film": "finish", Capabilities: "list", "Run queue": "queue",
   "The whole cut, watched": "read", "Side by side": "storyboard",
   "Who answers": "chat", Contradictions: "compare", "Session notes": "note",
@@ -96,16 +96,16 @@ export function titled(title) {
 
 // Which icon a button has, by the words it begins with; the first line that fits. One that is not here has words only.
 const ACTIONS = [
-  [/^(Draft|Redraft|Ask Claude|Review (these )?with Claude|Run the routine)\b/, "claude"],
+  [/^(Draft|Redraft|Ask Claude|Check (these )?with Claude|Run the routine)\b/, "claude"],
   [/^(Discuss|Ask Gemini)\b/, "chat"], [/^Activity$/, "history"],
   [/^(Edit|Write|Rename)\b/, "edit"], [/^Add a flag$/, "flag"], [/^(Add a note|Add note|Note)\b/, "note"],
-  [/^Add to the run queue$/, "queue"], [/^(Add|New|Another like|More like)\b/, "add"],
+  [/^Add to the run queue$/, "queue"], [/^(Add|New|Another take|\d+ variations)\b/, "add"],
   [/^Start (again )?from a clip/, "film"], [/^Compare takes$/, "storyboard"], [/^Describe/, "note"],
   [/^(Start the|Go on$|Play$|Get the exact price|Make (it|it on this PC|the picture)$)/, "start"], [/^Pause$/, "pause"], [/^To start$/, "toStart"], [/^Frame back$/, "back"], [/^Frame forward$/, "forward"],
   [/^Send\b/, "send"], [/^Stop$/, "stop"], [/^(Approve|This film is finished)/, "check"], [/^Reject$/, "reject"],
-  [/^Copy\b/, "copy"], [/^(Remove|Wipe)\b/, "remove"], [/^(Read|Look$|Watch|Review with Gemini)/, "read"],
+  [/^Copy\b/, "copy"], [/^(Remove|Wipe)\b/, "remove"], [/^(Read|Open$|Watch|Review with Gemini)/, "read"],
   [/^(Choose (a|the) .*file|Choose files|Drop in|Upload)/, "upload"], [/^(Save .*\.edl|Make the edit list)/, "download"],
-  [/^(Revert|Put (it |the text from before )?back|Undo)\b/, "revert"], [/^(Compare|Check for contradictions)\b/, "compare"], [/^(Accept|Keep)$/, "check"], [/^Strike( it)?$/, "strike"], [/^(Lock|Unlock) it$/, "lock"], [/^Set (a )?(cap|budget)/, "money"], [/^(Film s|S)ettings$/, "settings"],
+  [/^(Put (it |the text from before )?back|Undo)\b/, "revert"], [/^(Compare|Check for contradictions)\b/, "compare"], [/^(Accept|Keep|Use this one)$/, "check"], [/^Strike( it)?$/, "strike"], [/^(Lock|Unlock) it$/, "lock"], [/^Set (a )?(cap|budget)/, "money"], [/^(Film s|S)ettings$/, "settings"],
 ];
 
 function actionName(label) {

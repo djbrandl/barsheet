@@ -1485,7 +1485,7 @@ def _added_ref(v, b, a):
     if a is None:
         return None
     before = {x.get("id") for x in fp.library_of(b.data)}
-    # the last one: a new look from a sheet may put the sheet itself in the library first
+    # the last one: a new version of a sheet may put the sheet itself in the library first
     return next((f"library:{x['id']}" for x in reversed(fp.library_of(a.data)) if x.get("id") not in before), None)
 
 
@@ -2012,7 +2012,7 @@ class App:
     @staticmethod
     def read_log(base: Path) -> list[dict]:
         """The lines of the take log that read. A page is shown without the others; the Spend page names them (money.outside)."""
-        return [hide_provider_reply(e) for e in money_.read_log(base).entries]
+        return [hide_provider_reply(e) for e in takes.standing(base, list(money_.read_log(base).entries))]
 
     def ledger_rev(self, name: str) -> str:
         """What changes with the ledger or the take log."""
@@ -4654,10 +4654,17 @@ class App:
         with self.project_lock(name):
             out, _ = self.run_checked(name, "fp.py", args)
             L, _ = self.load(name)  # where each symptom sends the work, and the job's same-failure notice, as fp reads them
-        line, notices = last_line(out), [self.scrub(x, name) for x in asides(out, "notice:")]
+            line, notices = last_line(out), [self.scrub(x, name) for x in asides(out, "notice:")]
+            change = fp.history(L.data)[0]["n"]
+            if note:  # what they said of the take is what the next prompt reads in the take log
+                try:
+                    self.run_checked(name, "takes.py", ["log", str(d), "judge", f"--job={jid}", f"--take={n}", f"--change={change}",
+                                                        f"--{'win' if body['verdict'] == 'approve' else 'fail'}={note}"])
+                except HttpError as exc:  # the verdict stands, with its note
+                    notices.append(f"Your note is on the take, but not in the take log: {exc.message}")
         found = self.find_job(L, jid)
         t = cut.take_of(found[1], n) if found else None
-        return {"ok": True, "line": line, "notices": notices, "change": fp.history(L.data)[0]["n"],  # what Undo takes back
+        return {"ok": True, "line": line, "notices": notices, "change": change,  # what Undo takes back
                 "symptoms": list((t or {}).get("symptoms") or []),
                 "route": fp.take_route(L.data, found[1], t) if t else [],
                 "same_failure": fp.same_failure_notices_job(found[1]) if found else []}
@@ -5128,7 +5135,7 @@ class App:
             [f"props nobody carries {q(c['scene_props'])}"] if c["scene_props"] else [])
         said += [f"{q(e['name'])} " + ", ".join(f"{f} {q(e[f])}" for f in fp.continuity.FIELDS if e[f])
                  for e in c["cast"] if any(e[f] for f in fp.continuity.FIELDS)]
-        return ([f"continuity: {'; '.join(said)}"] if said else []) + [f"contradiction: {q(x['text'])}" for x in c["clashes"]]
+        return ([f"continuity: {'; '.join(said)}"] if said else []) + [f"clash: {q(x['text'])}" for x in c["clashes"]]
 
     def item_rung(self, L, name, base, ident):
         sid, sep, kind = ident.partition("/")
@@ -5499,7 +5506,7 @@ class App:
         """What a wanted picture is for, what it is a change of, and the pictures made to choose from."""
         p, rows = fp.pictures.parent(e), fp.pictures.listed(e)
         return [f"becomes the sheet or plate of {q(e.get('fills'))}" if e.get("wanted") and fp.pictures.fills(e) else "",
-                f"a new look from {q(p.get('of'))}, {q(p['path'])}: {q(p.get('change'))}" if p else "",
+                f"a new version of {q(p.get('of'))}, {q(p['path'])}: {q(p.get('change'))}" if p else "",
                 f"{len(rows)} pictures made to choose from: " + ", ".join(q(x["id"]) for x in rows)
                 + (f"; {q(now)} is in use" if (now := fp.pictures.in_use(e)) else "") if rows else ""]
 
@@ -5565,13 +5572,13 @@ class App:
         """(the director line the server writes, what Claude is sent: that line and fp affected's list as data)."""
         change_id, note = body.get("change"), body.get("note")
         if (change_id is None) == (note is None):
-            raise bad("a ramifications review takes change (a change id) or note")
+            raise bad("what a change touches is asked with change (a change id) or note")
         if change_id is not None:
             c = self.find_change(name, change_id) if isinstance(change_id, str) else None
             if c is None:
-                raise HttpError(409, "that change is no longer kept: save it again to review it")
+                raise HttpError(409, "that change is no longer kept: save it again to check it")
             if c["item"] != item.key:
-                raise HttpError(409, f"a ramifications review runs in the changed item's discussion: {c['item']}")
+                raise HttpError(409, f"what a change touches is asked in the changed item's discussion: {c['item']}")
             said = "; ".join(f"{f['field']}: {q(f['before'], MAX_VALUE)} -> {q(f['after'], MAX_VALUE)}"
                              for f in c["fields"]) or "no field differs"
         else:
@@ -5579,7 +5586,7 @@ class App:
                     or any(unicodedata.category(c) in ("Cc", "Cf") and c not in "\n\t\r" for c in note)):
                 raise bad(f"note must be 1 to {MAX_RAMIFY_NOTE} characters of plain text")
             said = q(note, MAX_RAMIFY_NOTE)
-        message = "Review the ramifications of this change: " + said
+        message = "What does this change touch? " + said
         try:
             found = self.affected_list(name)
         except HttpError:
@@ -6616,7 +6623,7 @@ def make_handler(app: App):
             if mode == CHECK and (name == PLATFORM or key != "project"):
                 raise bad("a consistency read belongs to a world, in its general conversation")
             if mode == "ramify" and name == PLATFORM:
-                raise bad("a ramifications review belongs to a project")
+                raise bad("what a change touches is asked in a world")
             if mode in ("ramify", OPINION):
                 message = mode  # the server writes the director line (below); the client's is ignored
             elif mode == CHECK:

@@ -18,7 +18,7 @@ fp film <p> fork <fid> [--title T]                        # the director's: the 
     #   versions keep their mark, jobs start as drafts. Pictures, guides, clips and sounds
     #   are named, not copied; cast, places, locks and library are shared. Takes, costs, caps, budget, flags, reports,
     #   the finish and history jobs stay with the parent. A copied job's --context-from names the copy's take.
-    #   `remove <fid>` on a variant is the director's: it goes whole, its files stay, and it can be reverted. Refused once one of
+    #   `remove <fid>` on a variant is the director's: it goes whole, its files stay, and it can be undone. Refused once one of
     #   its jobs was run, a report is about it, or it holds a scene that was not copied with it
     # add and set also take --budget USD (0.01 to 100000, "" clears; what the director means to spend: a desk turn may not
     #   set it, and going over it refuses nothing)
@@ -49,9 +49,9 @@ fp scene <p> set <sid> [--name N] [--purpose T] [--order k] [--film F] [--track 
 fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|night] [--time-why W] [--new-day on|off]
     # [--scene-props P [--scene-props-why W]]: props nobody carries, held against the last earlier scene in the same place
     # [--cast <Name> --wardrobe W --props P --injuries I, each with its -why]; a few words each, parts apart by commas; "" clears
-    # --new-day: the scene starts another day (a dawn or morning after a night does by itself), so an earlier hour is no contradiction
+    # --new-day: the scene starts another day (a dawn or morning after a night does by itself), so an earlier hour is no clash
     # a value is held against the last earlier scene of the film that says something of the same thing; another one is a
-    #   contradiction until its -why says the change is meant (the director's; a new value drops it). A notice
+    #   clash until its -why says the change is meant (the director's; a new value drops it). A notice
 fp continuity <p> list [--film F] [--json]
 fp scene <p> remove <sid>                                   # only an empty scene (no versions, shots, jobs, audio)
 fp scene <p> track <sid> quick|full|direct                  # the director's track
@@ -222,12 +222,12 @@ identity, place, look and voice at the cast, place and locks of the job's shots;
 runtime; a sound or timed note past the scene; a film's scenes over its target length (its own, else the format's),
 or under it once every scene has a plan); `older-than` (script before story, beats before script, plan before beats, the prompt of a ladder
 job before its plan; history jobs are left out); `missing` (a shot, a library entry or a chain panel a job names);
-`stale-report`; `stale-voice` (ledger-sound.md); `continuity` (two scenes of a film that contradict each other in time of day,
+`stale-report`; `stale-voice` (ledger-sound.md); `continuity` (two scenes of a film that clash in time of day,
 wardrobe, props or injuries, with no reason given).
 
 **Who changed what**: `fp history <p> [--item KEY] [--limit N] [--json]` lists the changes, newest first, of the world or of
 one item and what is inside it (KEY: an item key as above). `fp revert <p> <n> [--seen N]` puts back what change n
-changed, as a new change that can itself be reverted. An edit in place and a removed version come back with their words, from the copy
+changed, as a new change that can itself be undone. An edit in place and a removed version come back with their words, from the copy
 kept before them. It is refused, with the reason, when: that copy is gone (older than --bin-days, or from before copies were made); an edited file
 was written over since outside the ledger, or its version is not the current one any more (it names the change to undo first);
 it brought in a take,
@@ -267,7 +267,7 @@ registered_sha1, sha1_now, changed, changed_since}], package_drift, problems, no
 run sends: the one a job.json written by hand names, with a notice when that is not the version in use. `problems` stop a
 run (`run_gate`), and so does `package_drift` by hand; `notices` stop nothing. `since` is the last take, or the writing or mark
 of the prompt in use when that is later: a reference, target, length or H3 setting (segments included) changed or
-reverted after it is the notice "the length changed since take 2".
+undone after it is the notice "the length changed since take 2".
 
 A typed path is tried against the working directory, then the project folder. Exit codes: 0 ok, 1 refusal (a plain
 sentence, a hint may follow), 2 ledger missing or corrupt, 3 refused on the desk panel. Plain UTF-8 text; no command touches the

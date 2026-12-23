@@ -15,7 +15,7 @@ import { reviewItem } from "../runs.js";
 import { clipItem } from "../clipidea.js";
 import { describeItem } from "../describe.js";
 import { isPictures, assetPages, madeBlock, lookToSave, makeBlock, promptBlock, byHand, handButton, looksSection } from "./pictures.js";
-import { routineButton, draftButton } from "../routines.js";
+import { draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 import { sourceLine } from "../sources.js";
 import { makeMissing, makePresses, newLooks, othersFor, missingWords, ownWords, handOwn, handMore, madeFor, choices, openNewLook } from "../making.js";
@@ -469,7 +469,7 @@ function castCard(c, sheets) {
       activityButton(L.ctx, `cast:${c.name}`, c.name),
       discussButton(L.ctx, `cast:${c.name}`, c.name),
       moreMenu(c.name, sheet && sheet.exists ? [
-        sheet.kind === "image" ? ["New look from this sheet", () => openNewLook(formCtx(), `cast:${c.name}`, `${c.name}'s sheet`, sheet, { href })] : null,
+        sheet.kind === "image" ? ["New version of this sheet", () => openNewLook(formCtx(), `cast:${c.name}`, `${c.name}'s sheet`, sheet, { href })] : null,
         reviewItem(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`),
         sheet.kind === "image" ? describeItem(L.ctx, "cast", c.name) : null] : [])),
     stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name }),
@@ -582,10 +582,10 @@ function locksSection(d) {
   const locks = arr(d.assets.locks).slice().sort((a, b) => LOCK_ORDER.indexOf(a.kind) - LOCK_ORDER.indexOf(b.kind) || String(a.id).localeCompare(String(b.id)));
   const scenes = arr(d.refs.scenes);
   return h("div", { class: "section", dataset: { item: "section:locks" } },
-    sectionHead("Look and locks", locks.length, button("Add a lock", { small: true, onClick: () => openLockForm(formCtx(), null) })),
+    sectionHead("Locks", locks.length, button("Add a lock", { small: true, onClick: () => openLockForm(formCtx(), null) })),
     h("p", { class: "small muted as-lede" }, "A lock is exact words that every prompt it applies to should carry: the lens for the whole world, a place's light, a cast member's voice and behaviour. A locked lock missing from a job's prompt shows as a notice on that job; it never stops a run."),
     locks.length ? h("div", { class: "as-list" }, locks.map(lockRow)) : emptyState("No locks yet."),
-    scenes.length ? h("h3", { class: "as-sub as-gap" }, "Look references by scene") : null,
+    scenes.length ? h("h3", { class: "as-sub as-gap" }, "Style references by scene") : null,
     scenes.length ? h("div", { class: "col" }, scenes.map(lookVersions)) : null);
 }
 
@@ -916,7 +916,7 @@ function libraryRow(e) {
         activityButton(L.ctx, `library:${e.id}`, `Library ${e.id}`),
         discussButton(L.ctx, `library:${e.id}`, `Library ${e.id}`),
         moreMenu(`Library ${e.id}`, file.url && (e.kind === "image" || e.kind === "video") ? [
-          e.made && file.exists ? ["New look from this picture", () => openNewLook(formCtx(), `library:${e.id}`, `library ${e.id}`, file, { href })] : null,
+          e.made && file.exists ? ["New version of this picture", () => openNewLook(formCtx(), `library:${e.id}`, `library ${e.id}`, file, { href })] : null,
           lookToSave(formCtx(), e, { href, model: L.data.model, out }),
           reviewItem(L.ctx, `library:${e.id}`, `Library ${e.id}`),
           e.kind === "image" ? describeItem(L.ctx, "library", e.id) : null,
@@ -1136,9 +1136,7 @@ function buildPage(d) {
       : null,
     readinessSection(d),
     h("div", { class: "section", dataset: { item: "section:cast" } },
-      sectionHead("Cast", cast.length, [
-        cast.some((c) => !pictureThere(c.sheet)) ? routineButton(L.ctx, "cast-sheets", "Run the routine: cast sheets") : null,
-        button("Add a cast member", { small: true, onClick: () => openCastForm(formCtx(), null) })]),
+      sectionHead("Cast", cast.length, button("Add a cast member", { small: true, onClick: () => openCastForm(formCtx(), null) })),
       cast.length ? h("div", { class: "grid lib-refgrid" }, cast.map((c) => castCard(c, sheets))) : emptyState("No cast yet. Add one in words, or put a character sheet in the inbox below and use it as a cast sheet.")),
     h("div", { class: "section", dataset: { item: "section:places" } },
       sectionHead("Places", places.length, button("Add a place", { small: true, onClick: () => openLocationForm(formCtx(), null) })),

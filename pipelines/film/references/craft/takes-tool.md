@@ -7,7 +7,7 @@
 | `price --seconds S [--res 480p] [--guide G] [--runs N] [--route fal]` | The price of one generation, and of N runs of it |
 | `plan <plan.json>` | Prices every generation in a plan against the plan's `cap_usd`. Refuses a plan with no cap, a generation with no label or no `delivers`, and a total over the cap |
 | `log <project> add --job J --label performance\|action\|test --seconds S [--guide G] [--res 480p] ...` | Appends one take to `projects/<p>/takes/log.jsonl`, stamped with model, route, resolution, date and price |
-| `log <project> judge --job J --take N [--win ..] [--fail ..] [--verdict ..] [--passed]` | Appends the director's call on a take already made: WIN, FAIL, a verdict, or the pass of an asset test |
+| `log <project> judge --job J --take N [--win ..] [--fail ..] [--verdict ..] [--passed] [--change N]` | Appends the director's call on a take already made: WIN, FAIL, a verdict, or the pass of an asset test. The desk writes the note of Approve or Reject this way, with the ledger change it came with: undone there, it is left out here |
 | `log <project> cap --job J --usd X` | Appends the dollar cap the director set for a job |
 | `log <project> show [--job J]` | The log, with takes, spend and cap per job |
 | `log <project> find <word>...` | Every entry that holds all the words: read it before writing a prompt |

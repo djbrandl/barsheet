@@ -11,7 +11,7 @@ import { pageDialog } from "../keys.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
-import { routineButton, draftButton } from "../routines.js";
+import { draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 import { continuityBlock } from "../continuity.js";
 
@@ -232,7 +232,7 @@ function head(L, scene) {
           on: { click: () => { if (layout !== k) { layout = k; apply(L); } } },
         }, l), `layout:${k}`))),
       h("span", { class: "spacer" }),
-      scene.shots.length && !scene.shots.some((sh) => sh.job && sh.job.prompt) ? keyed(routineButton(L.ctx, "scenes-to-prompt", "Run the routine: scenes to prompt"), "routine-prompt") : null,
+      scene.shots.length && !scene.shots.some((sh) => sh.job && sh.job.prompt) ? keyed(draftButton(L.ctx, "scenes-to-prompt", scene.id, "Draft a prompt from the storyboard"), "draft-prompt") : null,
       keyed(button("Add a shot", { small: true, onClick: () => openShotAdd(L.ctx, scene.id) }), "add-shot"),
       keyed(button("Add a scene", { small: true, kind: "ghost small", onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(storyHref(L.project, sid))) }), "add-scene"),
       contact ? keyed(button("Contact sheet", { small: true, onClick: () => openFile(contact, L.project) }), "contact") : null));

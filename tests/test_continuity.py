@@ -61,7 +61,7 @@ def test_each_scene_holds_them_and_a_contradiction_names_both_scenes(w):
     assert items == {"scene:s03"}
     listed = json.loads(w("continuity", "list", "--json")[1])
     assert [len(x["contradictions"]) for x in listed] == [0, 0, 2] and listed[0]["time"] == "dusk"
-    assert "contradictions: 2" in w("continuity", "list", "--film", "f01")[1]
+    assert "clashes: 2" in w("continuity", "list", "--film", "f01")[1]
 
 
 def test_a_reason_settles_it_and_goes_with_the_value_it_was_for(w):
@@ -211,7 +211,7 @@ def test_the_desk_shows_the_contradiction_and_takes_the_reason(pdesk):
     assert c["before"]["scene"] == "s91" and c["cast"][0]["before"]["wardrobe"]["value"] == "grey dress"
     L, base = d.app.load("beta")
     said = "\n".join(d.app.item_scene(L, "beta", base, "s92")[1])
-    assert "time of day" in said and "contradiction: " in said
+    assert "time of day" in said and "clash: " in said
     ok(d, {"op": "continuity.set", "sid": "s92", "time_why": "the next day"})
     assert {x["key"] for x in view()["clashes"]} == {"Mara/wardrobe"}
     assert "is not in the project" in op_refused(d, {"op": "continuity.set", "sid": "s92", "cast": "Nobody", "props": "x"})

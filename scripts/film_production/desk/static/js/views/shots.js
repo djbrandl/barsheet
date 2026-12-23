@@ -900,7 +900,7 @@ function openView(jobId, unfinished, open, again, rs) {
 /** One request without an answer: what is known of it, and the two answers the director can give after a look at the provider's page. */
 function openRow(jobId, u, again, rs) {
   const said = h("div", { class: "rev-line amber", attrs: { role: "status" } }, u.said);
-  const look = button("Look again", { small: true, onClick: () => loadRun() });
+  const look = button("Read again", { small: true, onClick: () => loadRun() });
   if (u.running || u.unread === "held") return h("div", { class: "col" }, said, h("div", { class: "row wrap" }, look));
   if (u.unread) return h("div", { class: "col" }, said, h("div", { class: "row wrap" }, look, notMadeButton(jobId, u, null, rs)));
   return h("div", { class: "col" }, said, madeForm(jobId, u, rs), paidRow(again && again.budget, notMadeButton(jobId, u, again, rs)));

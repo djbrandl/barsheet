@@ -1,6 +1,6 @@
 // barsheet: the director's keys, one way for every page. A approves a take, R rejects it, N and P go to the next and
-// previous, J opens the jump box. A and R press the item's own button, which opens the verdict's dialog (verdicts.js):
-// nothing is ruled by a key alone. A page marks what the keys act on: ruleItem on each take to pick or run that failed, ruleKey on its
+// previous, J opens the jump box. A and R press the item's own button (verdicts.js): Approve is
+// one press with its Undo, Reject opens its dialog. A page marks what the keys act on: ruleItem on each take to pick or run that failed, ruleKey on its
 // buttons, ruleThere on the way to a thing that is ruled where it opens. A view with step(dir) moves itself instead (the
 // take on Pick, the job on Shots) and answers a sentence when there is nowhere to go; one with `byClick` is ruled another
 // way, and says how. pageDialog marks a dialog that has its own address (a shot's): J opens over it as over a page.
@@ -19,7 +19,7 @@ export function actOf(e) {
 }
 
 // ----------------------------------------------------------------------------- what a page marks
-/** The button that opens a verdict's dialog. */
+/** The button that gives a verdict. */
 export function ruleKey(btn, verdict) {
   btn.dataset.rule = verdict;
   btn.title = `Key: ${LETTER[verdict]}`;

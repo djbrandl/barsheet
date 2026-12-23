@@ -308,7 +308,7 @@ def test_the_picture_in_use_stands_first_and_one_a_take_used_has_no_press(pdesk,
       const { choices } = await import('./js/making.js');
       const el = choices({ project: 'beta' }, DATA.one, {});
       out({ said: text(el), first: el.querySelectorAll('.as-choice')[0].dataset.pick,
-            presses: el.all.filter((x) => x.tagName === 'BUTTON' && text(x) === 'Use this one instead').length });
+            presses: el.all.filter((x) => x.tagName === 'BUTTON' && text(x) === 'Use this one').length });
     """, data)
     assert got["first"] == "c02" and got["presses"] == presses and said in got["said"] and "In use" in got["said"]
 
@@ -345,11 +345,11 @@ def test_a_cast_card_names_its_other_pictures_and_new_looks(pdesk, page):  # noq
       out({ others: text(othersFor(DATA.library, { path: 'refs/c02.png' }, { href })), looks: text(newLooks(DATA.library, (p) => p.sheet_of === 'Mara', { href })),
             none: othersFor(DATA.library, { path: 'refs/zed.png' }, { href }) });
     """, data)
-    assert got == {"others": "2 others to choose from", "looks": "New look: a red wool coat", "none": None}
+    assert got == {"others": "2 others to choose from", "looks": "New version: a red wool coat", "none": None}
 
 
 @pytest.mark.parametrize("parent, press, said", [
-    ({}, True, "A new look from Mara's sheet"), ({"in_use": True}, False, "It is Mara's sheet now."),
+    ({}, True, "A new version of Mara's sheet"), ({"in_use": True}, False, "It is Mara's sheet now."),
     ({"locked": True}, False, "Mara is locked, so the sheet stays as it is.")])
 def test_a_new_look_can_become_the_sheet_unless_it_is_locked(page, parent, press, said):
     entry = {"id": "r002", "wanted": False, "path": "refs/n.png", "file": picture("n"),
@@ -396,7 +396,7 @@ def test_a_saved_prompt_closes_and_says_what_the_guide_misses_and_nothing_else(p
     """, data)
     assert got["unedited"] == "Nothing changed." and len(got["sent"]) == 1
     assert got["sent"][0]["of"] == next(x for x in data["assets"]["library"])["write"]["of"] and len(got["sent"][0]["fields"]) == 9
-    assert "puts its own words in front when the picture is made: misty style." in got["before"] and "ramifications" not in got["before"]
+    assert "puts its own words in front when the picture is made: misty style." in got["before"] and "touch" not in got["before"]
     misses = sum(not x.get("note") for x in data["said"]["check"])
     assert misses > 1 and f"The prompt of r001 is saved. The Krea guide misses {misses} things in it: they stand on its card." in got["said"]
     assert "1 thing does not agree with the rest now" in got["said"]  # its own row, and no other's
@@ -419,7 +419,7 @@ def test_another_like_this_is_one_press(page, made, prepared, went):
         ['/model', {}], ['/run', { still: { run: null, busy: null } }]]);
       const el = madeBlock(ctx, { id: 'r001', about: 'a mill', made: { ...DATA.made, mark: 'm9' } }, { href: (_, x) => `#/${x}`, model: {} });
       document.body.appendChild(el);
-      find(el, 'Another like this').click();
+      find(el, 'Another take of this one').click();
       await settle(80);
       const during = [...went];
       const shut = find(document.body, 'Close');
@@ -569,3 +569,34 @@ def test_words_typed_in_any_form_while_it_is_saved_stay_unsaved(pdesk, page):  #
     assert got["kept"] == ["99", "22", True] and got["seen"] == {"a": "9"} and got["open"] is True
     assert got["sent"][:2] == [{"op": "x.set", "a": "9"}, {"op": "x.set", "a": "99", "b": "22"}]
     assert (got["shut"], got["after"]) == (True, False)
+
+
+def test_a_verdict_takes_the_one_note_and_a_rejection_carries_it_into_its_form(page):
+    got = page(FORMS + """
+      const { verdictPresses, approveTake, rejectTake } = await import('./js/verdicts.js');
+      serve([['/takes/verdict', (body) => { sent.push(body); return { line: 'ok' }; }]]);
+      const table = [{ key: 'identity', label: 'Another face', step: 'assets', first: 'the sheet' }];
+      const el = verdictPresses((v, note) => (v === 'approve' ? approveTake('beta', 'j_a', 1, note) : rejectTake('beta', 'j_a', 1, table, '', note)));
+      document.body.appendChild(el);
+      const box = el.querySelector('textarea');
+      box.value = ' the walk ';
+      find(el, 'Approve').click();
+      await settle();
+      const after = box.value;
+      box.value = 'wrong coat';
+      find(el, 'Reject').click();
+      await settle();
+      const form = document.querySelector('.modal');
+      const carried = form.querySelector('textarea').value;
+      find(form, 'Cancel').click();
+      await settle();
+      const kept = box.value;
+      find(el, 'Reject').click();
+      await settle();
+      find(document.querySelector('.modal'), 'Reject').click();
+      await settle();
+      out({ sent, after, carried, kept, last: box.value });
+    """)
+    assert got == {"sent": [{"job": "j_a", "take": 1, "verdict": "approve", "note": "the walk"},
+                            {"job": "j_a", "take": 1, "verdict": "reject", "note": "wrong coat"}],
+                   "after": "", "carried": "wrong coat", "kept": "wrong coat", "last": ""}

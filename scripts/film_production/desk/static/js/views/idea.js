@@ -11,7 +11,7 @@ import { compareItem } from "../compare.js";
 import { assumedCard } from "../assumed.js";
 import { versionActs } from "../verdicts.js";
 import { ramifyToggle, runOp } from "../form.js";
-import { routineButton, draftButton } from "../routines.js";
+import { draftButton } from "../routines.js";
 import { clipButton, clipItem, clipLine } from "../clipidea.js";
 
 // kind -> [column title, the words for it in a sentence]
@@ -45,9 +45,7 @@ function emptyColumn(L, kind, words) {
       ? "No script yet. The idea comes first: write it on the Idea step."
       : `No ${words.replace(/^the /, "")} yet. Write the first version to start.`),
     kind === "story"
-      ? h("div", { class: "row wrap st-routines" },
-          draft ? null : routineButton(L.ctx, "story-from-idea", "Run the routine: story from an idea"),
-          clipButton(L.ctx, "Start from a clip"))
+      ? h("div", { class: "row wrap st-routines" }, clipButton(L.ctx, "Start from a clip"))
       : null,
   ];
 }
@@ -138,7 +136,7 @@ function paintColumn(L, kind) {
       : null,
     versions.length ? null : emptyColumn(L, kind, words),
     kind === "script" && versions.length && L.ctx.data && Array.isArray(L.ctx.data.scenes) && !L.ctx.data.scenes.length
-      ? h("div", { class: "row wrap st-routines" }, routineButton(L.ctx, "script-to-scenes", "Run the routine: script to scenes"))
+      ? h("div", { class: "row wrap st-routines" }, draftButton(L.ctx, "script-to-scenes", L.film, "Draft the scenes from the script"))
       : null,
     version
       ? h("div", { class: "row wrap st-meta" },

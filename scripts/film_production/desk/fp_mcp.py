@@ -91,7 +91,7 @@ TOOL_DOCS = {
            "place, library entry or lock, changing one that is locked, replacing the words or picture of a design "
            "marked as from a real game or world (--real, --real-refs) or writing a lock of one are the director's on "
            "the desk and are refused here (what such a design has none of yet may be filled in from its source "
-           "pictures), as are reverting a change, making a variant of a film, "
+           "pictures), as are undoing a change, making a variant of a film, "
            "saying why a scene's continuity changes, "
            "making films and scenes from session notes, writing the campaign file and saving or opening a world's archive."),
     "learnings": ("The film platform's learnings inbox, scripts/film_production/learnings.py. args: the command line "
@@ -257,7 +257,7 @@ def director_act(a) -> str | None:
     if a.cmd == "picture" and a.op in fp.pictures.DIRECTORS:
         return "choosing between pictures"
     if a.cmd == "revert":
-        return f"reverting change {a.n}"  # fp's panel refusal words
+        return f"undoing change {a.n}"  # fp's panel refusal words
     if a.cmd == "archive":
         return "saving an archive of the world"
     if a.cmd == "open-archive":

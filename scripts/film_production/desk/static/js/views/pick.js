@@ -1,19 +1,18 @@
 // barsheet desk: Pick (#/p/<world>/f/<film>/pick[/<job>[/<take n>]], or /pick/compare:<job>: compare.js). The takes of the film's jobs: watch the take beside
-// its guide, the Gemini review, the director's call (WIN, FAIL, notes) and the verdict. A rejection names its symptoms
-// and then shows where each one sends the work, with a link to that place. The director's call is written only from a
-// button. update() patches the lists around the player and never rebuilds the two <video> elements while the take is
+// its guide, the Gemini review, the notes and the verdict (Approve or Reject, with one note). A rejection names its symptoms
+// and then shows where each one sends the work, with a link to that place. WIN and FAIL by themselves are under More. update() patches the lists around the player and never rebuilds the two <video> elements while the take is
 // unchanged.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, section, field, emptyState, spinner, toast, attempt, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
+import { h, add, clear, fmt, pill, button, section, field, emptyState, spinner, toast, attempt, modal, promptDialog, errorText, isTyping, discussButton, moreMenu } from "../ui.js";
 import { face, relabel } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
 import { GOES_ON } from "../arrivals.js";
 import { stepHref } from "../nav.js";
-import { approveTake, rejectTake, undoVerdict, verdictNotices, routeView } from "../verdicts.js";
-import { ruleItem, ruleKey } from "../keys.js";
+import { verdictPresses, approveTake, rejectTake, undoVerdict, verdictNotices, routeView } from "../verdicts.js";
+import { ruleItem } from "../keys.js";
 import { compareView, compareHref, takesOfShots } from "./compare.js";
 import { verdictClass, verdictWords, patch, parseItem, jobHref, jobsList, listedJobs, noticesView, countLine } from "./shots.js";
 
@@ -308,7 +307,7 @@ function renderCompare(job) {
     ctx: S.ctx, jobs: S.data.jobs, job, fps: S.fps,
     chosen: S.compared.get(job.id),
     onChoose: (ids) => S.compared.set(job.id, ids),
-    rule: (verdict, j, take) => (verdict === "approve" ? approve : reject)(j, take),
+    rule: (verdict, j, take, note) => (verdict === "approve" ? approve : reject)(j, take, note),
   });
   S.compare = { key: job.id, view, said };
   S.player = view.player;
@@ -333,7 +332,7 @@ function buildJobPane(job) {
   add(clear(S.detail),
     h("div", { class: "rev-head" }, P.head, P.notices, P.count),
     section("Takes", {}, P.strip),
-    section("Review", {}, P.review));
+    section("The take", {}, P.review));
 }
 
 function jobHeadView(job) {
@@ -415,10 +414,7 @@ function buildReview(job, take) {
     notes: h("div", {}),
     route: h("div", {}),
     said: h("div", { attrs: { role: "status" } }),
-    win: h("textarea", { class: "textarea", rows: 3, attrs: { "aria-label": "WIN: what worked in this take" } }),
-    fail: h("textarea", { class: "textarea", rows: 3, attrs: { "aria-label": "FAIL: what did not work in this take" } }),
     noteBtn: null,
-    saveBtn: null,
   };
   S.rev = R;
 
@@ -454,7 +450,6 @@ function buildReview(job, take) {
   }
 
   R.noteBtn = button(S.player ? `Note at ${fmt.tc(0)}` : "Add a note", { onClick: () => addNote(job, take) });
-  R.saveBtn = button("Save to the take log", { kind: "primary", onClick: () => saveCall(job, take) });
 
   add(clear(P.review),
     R.head,
@@ -465,19 +460,15 @@ function buildReview(job, take) {
     h("div", { class: "two-col rev-under" },
       h("div", { class: "col" }, h("div", { class: "rev-sub" }, "What was logged"), R.logged),
       h("div", { class: "col" },
-        h("div", { class: "rev-sub" }, "Your call"),
+        h("div", { class: "rev-sub" }, "Your verdict"),
+        ruleItem(verdictPresses((verdict, note) => (verdict === "approve" ? approve : reject)(job, take, note)), `${jobId}/${n}`, `Take ${n} of ${jobId}`),
+        R.said,
         R.recorded,
-        field("WIN", R.win),
-        field("FAIL", R.fail),
-        h("div", { class: "row wrap" }, R.saveBtn, R.noteBtn),
         h("div", { class: "rev-sub" }, "Notes on this take"),
         R.notes,
-        ruleItem(h("div", { class: "row wrap rev-verdict" },
-          ruleKey(button("Approve", { kind: "approve", onClick: () => approve(job, take) }), "approve"),
-          ruleKey(button("Reject", { kind: "reject", onClick: () => reject(job, take) }), "reject")), `${jobId}/${n}`, `Take ${n} of ${jobId}`),
-        R.said)),
+        h("div", { class: "row wrap" }, R.noteBtn))),
     h("div", { class: "row wrap rev-ask" },
-      button("Ask Claude for notes on the next take", { disabled: !claudeFound, title: claudeFound ? undefined : CLAUDE_MISSING, onClick: () => S.ctx.discuss(takeThread(jobId, n), takeLabel(jobId, n), { mode: "do", text: `Write the notes for the next take of ${jobId} from my WIN and FAIL on take ${n}: one or two fixes, the one variable to change.` }) })));
+      button("Ask Claude for notes on the next take", { disabled: !claudeFound, title: claudeFound ? undefined : CLAUDE_MISSING, onClick: () => S.ctx.discuss(takeThread(jobId, n), takeLabel(jobId, n), { mode: "do", text: `Write the notes for the next take of ${jobId} from what I said of take ${n}: one or two fixes, the one variable to change.` }) })));
 }
 
 const takeThread = (jobId, n) => `take:${jobId}/${n}`;
@@ -493,8 +484,10 @@ function takeHeadView(job, take) {
     f && f.name ? h("span", { class: "faint small truncate", title: f.path || "" }, `${f.name}${f.bytes ? `, ${fmt.bytes(f.bytes)}` : ""}`) : null,
     take.request_id ? h("span", { class: "faint small mono truncate", title: `request id ${take.request_id}` }, take.request_id) : null,
     h("span", { class: "spacer" }),
-    activityButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)),
-    discussButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)));
+    h("span", { class: "row" },
+      activityButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)),
+      discussButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)),
+      moreMenu(takeLabel(job.id, take.n), [["Write WIN and FAIL in the take log", () => openCall(job, take)]])));
 }
 
 function loggedView(log) {
@@ -548,24 +541,31 @@ function notesView(take) {
 }
 
 // ----------------------------------------------------------------------------- the director's writes
-async function saveCall(job, take) {
+/** WIN and FAIL apart from a verdict: what worked in a take that is rejected, or the other way round. */
+function openCall(job, take) {
   const project = S.project;
-  const R = S.rev;
-  const winBox = R.win;
-  const failBox = R.fail;
-  const win = winBox.value.trim();
-  const fail = failBox.value.trim();
-  if (!win && !fail) return toast("Both boxes are empty, so nothing was saved.");
-  const body = { job: job.id, take: take.n };
-  if (win) body.win = win;
-  if (fail) body.fail = fail;
-  R.saveBtn.disabled = true;
-  const ok = await attempt(() => api.takeJudge(project, body), "Saved to the take log.");
-  R.saveBtn.disabled = false;
-  if (!ok) return;
-  if (win && winBox.value.trim() === win) winBox.value = "";
-  if (fail && failBox.value.trim() === fail) failBox.value = "";
-  await afterWrite(project);
+  const win = h("textarea", { class: "textarea", rows: 3 });
+  const fail = h("textarea", { class: "textarea", rows: 3 });
+  let busy = false;
+  modal({
+    title: `The take log: ${takeLabel(job.id, take.n)}`,
+    body: [
+      h("p", { class: "muted" }, "The note you give with Approve or Reject goes there by itself. This is for more than that, and gives no verdict."),
+      field("WIN", win, "What worked."), field("FAIL", fail, "What did not.")],
+    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Save to the take log", kind: "primary", onClick: async (close) => {
+      const body = { job: job.id, take: take.n };
+      if (win.value.trim()) body.win = win.value.trim();
+      if (fail.value.trim()) body.fail = fail.value.trim();
+      if (busy) return;
+      if (!body.win && !body.fail) return void toast("Both boxes are empty, so nothing was saved.");
+      busy = true;
+      const ok = await attempt(() => api.takeJudge(project, body), "Saved to the take log.");
+      busy = false;
+      if (!ok) return;
+      close();
+      await afterWrite(project);
+    } }],
+  });
 }
 
 async function addNote(job, take) {
@@ -597,19 +597,20 @@ function showVerdict(res) {
   const said = S && (S.compare || S.rev || {}).said;
   if (!said || !res) return;
   const project = S.project;
-  add(clear(said), res.line ? h("div", { class: "rev-line row wrap" }, res.line.replace(/^take (\S+)\/(\d+) (\w+)$/, S.compare ? "Take $2 of $1 is $3." : "Take $2 is $3."), undoVerdict(project, res, async () => { clear(said); await afterWrite(project); })) : null, verdictNotices(res));
+  add(clear(said), res.line ? h("div", { class: "rev-line row wrap" }, res.line.replace(/^take (\S+)\/(\d+) (\w+)(?:; symptoms .*)?$/, S.compare ? "Take $2 of $1 is $3." : "Take $2 is $3."), undoVerdict(project, res, async () => { clear(said); await afterWrite(project); })) : null, verdictNotices(res));
 }
 
 async function decide(ask) {
   const project = S.project;
   const res = await ask(project);
-  if (!res) return;
+  if (!res) return null;
   await afterWrite(project);
   showVerdict(res);
+  return res;
 }
 
-const approve = (job, take) => decide((project) => approveTake(project, job.id, take.n));
-const reject = (job, take) => decide((project) => rejectTake(project, job.id, take.n, S.symptoms));
+const approve = (job, take, note) => decide((project) => approveTake(project, job.id, take.n, note));
+const reject = (job, take, note) => decide((project) => rejectTake(project, job.id, take.n, S.symptoms, "", note));
 
 
 // ----------------------------------------------------------------------------- keys

@@ -314,7 +314,7 @@ def remove(fp, entry, cid, off: bool) -> str:
     return f"library {entry['id']} candidate {cid} " + ("removed; its file stays" if off else "is back")
 
 
-# ----------------------------------------------------------------------------- a new look from a picture that is there
+# ----------------------------------------------------------------------------- a new version of a picture that is there
 def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -> dict:
     """A wanted picture that is a change of one of the library's; a cast member's sheet that is not in the library yet is put
     there first. The parent stays as it is, locked or not. seen: the parent picture the page showed."""
@@ -323,7 +323,7 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
     if not change:
         raise fp.refusal("Say what is different in the new picture.")
     if route not in (fp.looks.ROUTE, *fp.HAND_ROUTES):
-        raise fp.refusal("A new look is made on this PC, or by hand.")
+        raise fp.refusal("A new version is made on this PC, or by hand.")
     people = L.data["bible"].get("cast") or {}
     if kind == "cast":
         src, whose = None, name
@@ -337,12 +337,12 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
         path = src.get("path")
         whose = next((n for n, x in people.items() if isinstance(x, dict) and path and x.get("sheet") == path), None)
     else:
-        raise fp.refusal("A new look starts from a cast member's sheet or a library picture.")
+        raise fp.refusal("A new version starts from a cast member's sheet or a library picture.")
     called = whose or src.get("about") or f"library {name}"
     if not fp.picture_there(L, path):
         raise fp.refusal(f"There is no picture of {called} to start from.")
     if seen is not None and seen != path:
-        raise fp.refusal(f"{called} has another picture now than the one you started from. Open New look again to change that one.")
+        raise fp.refusal(f"{called} has another picture now than the one you started from. Open New version again to change that one.")
     if fp.ref_kind(fp.abs_path(L, path)) != "image":
         raise fp.refusal(f"The sheet of {called} is not a picture.")
     src = src or next((x for x in L.data["library"] if x.get("path") == path and not x.get("wanted")), None)
@@ -444,7 +444,7 @@ def command(fp, a) -> int:
     if a.op not in DIRECTORS and a.value is not None:
         raise fp.UserError(f"unexpected argument '{a.value}'")
     if a.op != "new" and (a.change is not None or a.seen is not None):
-        raise fp.refusal("A change is what a new look says.", f"fp picture {L.cli} new cast:NAME --change T --route R")
+        raise fp.refusal("A change is what a new version says.", f"fp picture {L.cli} new cast:NAME --change T --route R")
     if a.route is not None and a.route not in fp.LIB_ROUTES:
         raise fp.refusal(f"The route '{a.route}' is not one of: {', '.join(fp.LIB_ROUTES)}.")
     if a.op == "want":
@@ -478,7 +478,7 @@ def command(fp, a) -> int:
     if a.op == "new":
         entry = new_look(fp, L, a.target, a.change, a.route or fp.looks.ROUTE, a.seen)
         p = parent(entry)
-        L.save(f"library {entry['id']} wanted: a new look from " + (f"{p['sheet_of']}'s sheet, " if p.get("sheet_of") else "") + p["of"].replace(":", " "))
+        L.save(f"library {entry['id']} wanted: a new version of " + (f"{p['sheet_of']}'s sheet, " if p.get("sheet_of") else "") + p["of"].replace(":", " "))
         print(f"library {entry['id']} wanted: {fp.ref_cell(entry)}")
         return 0
     entry = fp.find_ref(L.data, a.target)

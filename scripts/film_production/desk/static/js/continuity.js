@@ -1,5 +1,5 @@
 // barsheet: a scene's continuity on the Storyboard: its time of day, the props nobody carries and, for each cast member in
-// it, wardrobe, props and injuries, held against the film's earlier scenes by the ledger. A contradiction names both scenes;
+// it, wardrobe, props and injuries, held against the film's earlier scenes by the ledger. A clash names both scenes;
 // the director corrects a value or says why it changes there. The same, to read beside a job's prompt, on Shots.
 
 import { h, button, modal } from "./ui.js";
@@ -14,7 +14,7 @@ function pair(key, label, value, why, before, { none, ...extra } = {}) {
   const drops = why ? " Another value here drops the reason below: say it again if it still holds." : "";
   return [
     { key, label, kind: "text", hint: earlier(before, none) + drops, ...extra },
-    ...(before || why ? [{ key: `${key}_why`, label: `${label}: why it changes here`, kind: "text", hint: `A few words, when the change is meant. It is then no contradiction. It goes when ${label.toLowerCase()} is changed later.` }] : []),
+    ...(before || why ? [{ key: `${key}_why`, label: `${label}: why it changes here`, kind: "text", hint: `A few words, when the change is meant. It is then no clash. It goes when ${label.toLowerCase()} is changed later.` }] : []),
   ];
 }
 
@@ -34,7 +34,7 @@ const editTime = (ctx, sc, c) => edit(ctx, `Time of day: ${sc.name || sc.id}`, {
   fixed: { sid: sc.id }, values: { time: c.time, time_why: c.time_why, new_day: c.new_day },
   fields: [
     ...pair("time", "Time of day", c.time, c.time_why, c.before, { kind: "select", options: [["", "(not said)"], ...c.times.map((t) => [t, t])] }),
-    { key: "new_day", label: "A new day", kind: "bool", boxText: "this scene starts a new day", hint: "An earlier hour is then no contradiction. A morning after a night is the next day by itself." },
+    { key: "new_day", label: "A new day", kind: "bool", boxText: "this scene starts a new day", hint: "An earlier hour is then no clash. A morning after a night is the next day by itself." },
   ],
 });
 
@@ -58,7 +58,7 @@ function addPerson(ctx, sc, c) {
 /** What a scene says, a line each, to read beside a prompt (the server's lines). where: a link to where it is edited. */
 export function continuityLines(lines, where) {
   return h("div", { class: "ct-lines" },
-    (lines || []).map((x) => h("div", { class: x.clash ? "amber" : "" }, x.who ? [h("strong", {}, x.who), " "] : null, x.text, x.clash ? " (contradicts an earlier scene)" : null)),
+    (lines || []).map((x) => h("div", { class: x.clash ? "amber" : "" }, x.who ? [h("strong", {}, x.who), " "] : null, x.text, x.clash ? " (clashes with an earlier scene)" : null)),
     lines && lines.length ? null : h("span", { class: "muted" }, "nothing said yet "),
     where);
 }
@@ -71,7 +71,7 @@ export function continuityBlock(ctx, sc, { open, film, hasText }) {
   const said = c.time || c.new_day || c.scene_props || c.cast.some((e) => FIELDS.some(([k]) => e[k]));
   const cell = (value, why, bad) => h("td", { class: bad ? "amber" : "" }, value || h("span", { class: "faint" }, "not said"), why ? h("div", { class: "small muted" }, `changes here: ${why}`) : null);
   const key = `continuity:${sc.id}`;
-  const words = c.clashes.length ? `${c.clashes.length} ${c.clashes.length === 1 ? "contradiction" : "contradictions"}` : said ? "no contradiction" : "nothing said yet";
+  const words = c.clashes.length ? `${c.clashes.length} ${c.clashes.length === 1 ? "clash" : "clashes"}` : said ? "no clash" : "nothing said yet";
   const act = (el, name) => { el.dataset.key = `${key}:${name}`; return el; };
   return h("details", { class: "sb-fold ct", open: open.has(key), on: { toggle: (e) => open[e.currentTarget.open ? "add" : "delete"](key) } },
     h("summary", { dataset: { key: `fold:${key}` } }, "Continuity: ", h("span", { class: c.clashes.length ? "amber" : "muted" }, words)),

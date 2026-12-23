@@ -781,6 +781,43 @@ def test_judge_and_cap_append_records_through_takes_py(desk):
     assert [r["kind"] for r in takes.read_log(desk.alpha)] == ["judge", "cap"]
 
 
+def test_the_note_of_a_verdict_is_win_or_fail_in_the_take_log_until_it_is_undone(desk, monkeypatch):
+    def said():
+        t = desk.get("/api/projects/alpha/takes")[1]["jobs"][0]["takes"][0]
+        here = next((e for e in takes.merged(takes.read_log(desk.alpha)) if e["take"] == 1), {})
+        assert ((t["log"] or {}).get("win"), (t["log"] or {}).get("fail")) == (here.get("win"), here.get("fail"))
+        return here.get("win"), here.get("fail"), [x["text"] for x in t["notes"]]
+
+    def rule(verdict, **more):
+        status, body, _ = desk.post("/api/projects/alpha/takes/verdict", {"job": "j_a", "take": 1, "verdict": verdict, **more})
+        assert status == 200
+        return body
+
+    def undo(n):
+        seen = desk.get(f"/api/projects/alpha/activity/preview?n={n}")[1]["seen"]
+        assert desk.post("/api/projects/alpha/set", {"op": "change.revert", "n": n, "seen": seen})[0] == 200
+
+    before = said()
+    first = rule("reject", note="--the coat is wrong")
+    assert first["notices"] == [] and said() == (None, "--the coat is wrong", [*before[2], "--the coat is wrong"])
+    undo(first["change"])
+    assert said() == before
+    rule("approve", note="the walk")
+    assert said()[:2] == ("the walk", None)
+    n = len(takes.log_path(desk.alpha).read_text(encoding="utf-8").splitlines())
+    rule("approve")
+    assert len(takes.log_path(desk.alpha).read_text(encoding="utf-8").splitlines()) == n  # no note, nothing to log
+    real = desk.app.run_checked
+
+    def no_log(name, script, args):
+        if script == "takes.py":
+            raise server.HttpError(400, "the take log is in use by another command; try again")
+        return real(name, script, args)
+    monkeypatch.setattr(desk.app, "run_checked", no_log)
+    assert rule("reject", note="late")["notices"][-1].startswith("Your note is on the take, but not in the take log")
+    assert said()[2][-1] == "late"
+
+
 def test_check_refuses_over_the_cap_and_uses_the_recorded_cap(desk):
     log_add(desk.alpha, "--job", "j_a", "--label", "action", "--seconds", 5, "--usd", 4)
     url = "/api/projects/alpha/check"
@@ -3395,7 +3432,7 @@ def test_a_ramify_turn_states_the_change_and_hands_over_the_mechanical_list(cpde
     status, events = d.sse({"project": "beta", "thread": "scene:s01", "mode": "ramify", "change": cid,
                             "message": "ignored"})
     assert status == 200 and events[-1]["type"] == "done"
-    said = "Review the ramifications of this change: name: 'Two passengers' -> 'New name'"
+    said = "What does this change touch? name: 'Two passengers' -> 'New name'"
     director = thread_lines(d, "scene:s01", "beta")[-2]
     assert (director["role"], director["mode"], director["text"]) == ("director", "ramify", said)
     info = info_of(events)
@@ -3407,7 +3444,7 @@ def test_a_ramify_turn_states_the_change_and_hands_over_the_mechanical_list(cpde
     status, events = d.sse({"project": "beta", "thread": "shot:s01_sh010", "mode": "ramify", "note": "moved 'the' door"})
     assert status == 200
     assert thread_lines(d, "shot:s01_sh010", "beta")[-2]["text"] == \
-        "Review the ramifications of this change: 'moved  the  door'"
+        "What does this change touch? 'moved  the  door'"
 
 
 def test_a_turn_reports_what_it_changed_as_it_goes_and_when_it_ends(cpdesk, monkeypatch):
@@ -3690,7 +3727,7 @@ def test_a_saved_change_with_ramify_is_kept_for_a_ramify_turn_by_its_id(cpdesk):
                             "change": out["change"]["id"]})
     assert status == 200 and events[-1]["type"] == "done"
     assert thread_lines(d, "shot:s01_sh010", "beta")[-2]["text"] == \
-        "Review the ramifications of this change: size: 'wide' -> 'close'"
+        "What does this change touch? size: 'wide' -> 'close'"
 
 
 def test_a_library_file_is_not_listed_as_loose(pdesk):

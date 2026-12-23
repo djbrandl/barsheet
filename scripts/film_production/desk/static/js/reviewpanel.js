@@ -109,7 +109,7 @@ export function reviewPanel(ctx, it) {
         h("div", { class: "row wrap" }, go, h("span", { class: "small muted" }, "Nothing is sent before this press.")));
     }
     if (S.error) add(body, refused(S.error));
-    if (S.phase === "ended" || S.phase === "refused") add(body, h("div", { class: "row" }, button(S.phase === "ended" ? "Send it again" : "Look again", { small: true, title: "Lists what would go first", onClick: () => { S.notice = ""; list(); } })));
+    if (S.phase === "ended" || S.phase === "refused") add(body, h("div", { class: "row" }, button(S.phase === "ended" ? "Send it again" : "Read again", { small: true, title: "Lists what would go first", onClick: () => { S.notice = ""; list(); } })));
   }
 
   /** Make the list. Nothing is sent. */

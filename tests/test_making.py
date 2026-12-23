@@ -1,5 +1,5 @@
 """Tests for making the pictures a world still wants (scripts/film_production/pictures.py, krea_edit.py, still_run.py --n and
---like) and the desk's presses for it: the entry for a missing sheet or plate, pictures to choose from, a new look.
+--like) and the desk's presses for it: the entry for a missing sheet or plate, pictures to choose from, a new version.
 
 A stand-in ComfyUI on an ephemeral port and a stand-in workspace folder (tests/standin_comfy.py). No GPU, port 8000 is
 never touched, nothing is sent anywhere.
@@ -542,7 +542,7 @@ def test_a_run_reads_as_ended_only_when_its_place_is_free(desk, monkeypatch):
     assert seen == ["running"] and ended == [("done", 1)] and not desk.mgr.busy()
 
 
-# --------------------------------------------------------------------------- a new look from a picture that is there
+# --------------------------------------------------------------------------- a new version of a picture that is there
 @pytest.fixture
 def sheet(env):
     png(env.p / "refs" / "ada.png")

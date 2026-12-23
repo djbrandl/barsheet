@@ -43,7 +43,7 @@ log = logging.getLogger("film-desk.gemini")
 
 NAME = "gemini"
 MODES = ("ask", "review")
-ONLY_READS = "Gemini answers Ask and Review only: it cannot change anything here"
+ONLY_READS = "Gemini answers Ask and Check only: it cannot change anything here"
 NOT_FOUND = "Gemini's command-line tool (agy) was not found on this PC"
 FILE_MAX = 60_000    # characters of one file
 TOTAL_MAX = 300_000  # characters of the world's text in one turn

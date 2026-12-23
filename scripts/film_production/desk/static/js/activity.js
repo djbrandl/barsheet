@@ -25,10 +25,10 @@ const refusal = (rows) => h("div", { class: "fm-refusal", attrs: { role: "alert"
   h("div", { class: "hint red" }, rows[0]),
   rows.slice(1).map((x) => h("div", { class: "small muted" }, x)));
 
-/** What an undo puts back (a preview from the server) and the press that does it. `onDone` after it is put back,
-    `onFail` with the refusal's element; `cancel` closes. */
-function undoPreview(ctx, p, { onDone, onFail, cancel }) {
-  const go = button("Put it back", { kind: "primary small", onClick: async () => {
+/** What an undo brings back (a preview from the server) and the press that does it. `onDone` after it is done,
+    `onFail` with the refusal's element; `cancel` closes; `removed`: it is a removed thing, which is put back. */
+function undoPreview(ctx, p, { onDone, onFail, cancel, removed = false }) {
+  const go = button(removed ? "Put it back" : "Undo it", { kind: "primary small", onClick: async () => {
     go.disabled = true;
     try {
       await api.set(ctx.project, { op: "change.revert", n: p.n, seen: p.seen });
@@ -36,7 +36,7 @@ function undoPreview(ctx, p, { onDone, onFail, cancel }) {
       onFail(refusalView(e));
       return;
     }
-    toast("Put back", "ok");
+    toast(removed ? "Put back" : "Undone", "ok");
     onDone();
     if (ctx.refreshAll) ctx.refreshAll().catch(() => {});
   } });
@@ -53,7 +53,7 @@ function undoPreview(ctx, p, { onDone, onFail, cancel }) {
 /** The More entry that undoes the last change of one item (its thread key). */
 export const undoItem = (ctx, key, label) => ["Undo the last change", () => openUndo(ctx, { item: key, label })];
 
-/** Undo one change in a dialog that first shows what goes back: change `n`, or the last of `item`. When the last one stays
+/** Undo one change in a dialog that first shows what goes back: change `n` (a removal, from Backup), or the last of `item`. When the last one stays
     on record (a spend, a run), it is the newest one that can be undone, and the one passed over is named. */
 export async function openUndo(ctx, { n = "last", item, label }) {
   const body = h("div", { class: "act-list" }, spinner());
@@ -79,12 +79,12 @@ export async function openUndo(ctx, { n = "last", item, label }) {
     add(place, refusal(p.refused), h("p", { class: "small muted" }, "The changes before it are in Activity."), h("div", { class: "row" }, list));
     return;
   }
-  const view = undoPreview(ctx, p, { onDone: () => m.close(), cancel: () => m.close(), onFail: (el) => { if (!closed) add(clear(place), el); } });
+  const view = undoPreview(ctx, p, { removed: n !== "last", onDone: () => m.close(), cancel: () => m.close(), onFail: (el) => { if (!closed) add(clear(place), el); } });
   add(place, view.el);
   view.focus();
 }
 
-/** The news of a save or a run with its Undo. `n`: the change's number, from the answer to the save: one press puts it back,
+/** The news of a save or a run with its Undo. `n`: the change's number, from the answer to the save: one press undoes it,
  * and a refusal says why. Without it, `item` (its thread key) and `label`: what goes back is shown first. */
 export function toastUndo(ctx, words, { n, item, label } = {}) {
   if (!n) return void toast(item ? [words, " ", button("Undo", { small: true, onClick: () => openUndo(ctx, { item, label }) })] : words, "ok", item ? 15000 : undefined);
@@ -94,7 +94,7 @@ export function toastUndo(ctx, words, { n, item, label } = {}) {
       const p = await api.revertPreview(ctx.project, n);
       if (p.refused) return void toast(p.refused[0], "error");
       await api.set(ctx.project, { op: "change.revert", n: p.n, seen: p.seen });
-      toast("Put back", "ok");
+      toast("Undone", "ok");
     } catch (e) {
       toast(errorText(e), "error");
     } finally {

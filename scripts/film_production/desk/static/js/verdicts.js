@@ -1,13 +1,14 @@
 // barsheet: what the director says of a version and of a take, one way for every page. A version: "Keep this one" (a mark
 // nothing waits for) and "Use this version" (going back to an earlier one), one press each, in the version menu or beside
-// the version dropdown. A take: the dialogs that pick or reject it (a rejection can name what went wrong), and what the
-// verdict answers (a repeated failure, where the work goes back to).
+// the version dropdown. A take: Approve and Reject with one note (verdictPresses), the dialog in which a rejection can name
+// what went wrong, and what the verdict answers (a repeated failure, where the work goes back to).
 
 import { api, ApiError } from "./api.js";
 import { h, clear, field, pill, button, fmt, toast, attempt, modal, openFile, refusalWords } from "./ui.js";
 import { compareItem } from "./compare.js";
 import { itemHref } from "./form.js";
 import { stepHref, STEP_LABELS } from "./nav.js";
+import { ruleKey } from "./keys.js";
 
 // ----------------------------------------------------------------------------- a version
 const isKept = (x) => String((x && x.mark) || "").startsWith("kept");
@@ -51,7 +52,7 @@ export function versionMenu(project, at, slot, done) {
         h("span", { class: "row wrap" }, h("b", {}, x.v), x.v === slot.v ? pill("met", "in use") : null, x.mark && !(x.v === slot.v && x.mark === "rejected") ? pill("none", x.mark) : null, h("span", { class: "small muted" }, fmt.date(x.date))),
         [x.note, ...(x.notes || [])].filter(Boolean).map((t) => h("span", { class: "small muted" }, t))),
       h("div", { class: "fl-row-acts" },
-        x.file && x.file.exists ? button(x.file.kind === "text" ? "Read" : "Look", { small: true, onClick: () => openFile(x.file, project) }) : h("span", { class: "small muted" }, "not on disk"),
+        x.file && x.file.exists ? button(x.file.kind === "text" ? "Read" : "Open", { small: true, onClick: () => openFile(x.file, project) }) : h("span", { class: "small muted" }, "not on disk"),
         versionActs(project, at, x, x.v === slot.v, async () => { m.close(); await done(); })));
     m = modal({ title: `Versions of ${at.what}`, wide: true, body: [
       slot.said ? h("p", { class: "small muted" }, `${slot.said}.`) : null,
@@ -63,9 +64,32 @@ export function versionMenu(project, at, slot, done) {
 }
 
 // ----------------------------------------------------------------------------- a take
+/**
+ * The verdict of one take where it is watched: one note, which may stay empty, and the two presses it goes with. The server
+ * puts it on the take and in the take log. rule(verdict, note) resolves the answer, or null: then the note stays in its box.
+ */
+export function verdictPresses(rule) {
+  const note = h("textarea", { class: "textarea", rows: 2, placeholder: "What worked, or what did not" });
+  let busy = false;
+  const press = (verdict) => async () => {
+    if (busy) return;
+    busy = true;
+    const said = note.value;
+    try {
+      if (await rule(verdict, said.trim()) && note.value === said) note.value = "";
+    } finally {
+      busy = false;
+    }
+  };
+  return h("div", {}, field("Note (optional)", note),
+    h("div", { class: "row wrap rev-verdict" },
+      ruleKey(button("Approve", { kind: "approve", onClick: press("approve") }), "approve"),
+      ruleKey(button("Reject", { kind: "reject", onClick: press("reject") }), "reject")));
+}
+
 /** Approve a take: one press, and Undo beside what it answers (undoVerdict). Resolves the server's answer, or null. */
-export function approveTake(project, jobId, n) {
-  return attempt(() => api.takeVerdict(project, { job: jobId, take: n, verdict: "approve" }), `Take ${n} approved.`);
+export function approveTake(project, jobId, n, note = "") {
+  return attempt(() => api.takeVerdict(project, { job: jobId, take: n, verdict: "approve", ...(note ? { note } : {}) }), `Take ${n} approved.`);
 }
 
 /** The Undo beside a verdict just given (`res`, its answer): the change goes back, and done() is called. */
@@ -87,11 +111,11 @@ export function undoVerdict(project, res, done) {
 }
 
 /**
- * Reject a take: a note and its symptoms from fp's table, both optional. The server keeps both with the
- * verdict; afterwards the take shows where each symptom sends the work. Resolves the server's answer, or null.
+ * Reject a take: a note (said: the one typed beside the press) and its symptoms from fp's table, both optional. The server
+ * keeps both with the verdict; afterwards the take shows where each symptom sends the work. Resolves the server's answer, or null.
  */
-export function rejectTake(project, jobId, n, symptomTable, where = "") {
-  const note = h("textarea", { class: "textarea", rows: 3 });
+export function rejectTake(project, jobId, n, symptomTable, where = "", said = "") {
+  const note = h("textarea", { class: "textarea", rows: 3, value: said });
   const boxes = symptomTable.map((sy) => h("input", { type: "checkbox", value: sy.key }));
   const list = h("div", { class: "rev-symptoms", attrs: { role: "group", "aria-label": "Symptoms" } },
     symptomTable.map((sy, i) => h("label", { class: "rev-symptom" }, boxes[i],
@@ -135,7 +159,7 @@ export function rejectTake(project, jobId, n, symptomTable, where = "") {
     },
     body: [
       h("p", { class: "muted" }, "All of this is optional. Each symptom names where the work goes back to."),
-      field("What you say of it", note),
+      field("Note (optional)", note),
       h("div", { class: "field" }, h("span", { class: "label" }, "What went wrong"), list),
       problem,
     ],

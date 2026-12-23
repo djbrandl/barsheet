@@ -528,7 +528,7 @@ function changed() {
   }, 800);
 }
 
-/** A ramifications review in an item's discussion; resolves "started" or why it did not start. */
+/** What a change touches, asked in an item's discussion; resolves "started" or why it did not start. */
 function ramify(item, label, opts = {}) {
   if (!state.project) return "There is no world open.";
   return panel.ramify(item, label, opts);
@@ -867,7 +867,7 @@ async function start() {
   setThreadLookup(threadInfo);
   mountDockEdge();
   panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, viewCtx: () => ctx() });
-  // a save made with "Review ramifications" ticked starts the review in the changed item's discussion, unopened
+  // a save made with "What does this touch?" ticked starts the check in the changed item's discussion, unopened
   setRamifyStarter((change) => (change && change.item ? panel.ramifySaved(change.item, { change: change.id, fields: change.fields }) : "no change"));
   bindKeys({ root: els.view, dock: els.dock, view: () => state.view, jump });
   // one key to the composer: "/" outside a field, or Ctrl+/ anywhere

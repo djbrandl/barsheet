@@ -12,7 +12,6 @@ import { activityButton } from "../activity.js";
 import { itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
 import { factTime, factKind, factCaution, withoutWords } from "../facts.js";
 import { arrivalsLine } from "../arrivals.js";
-import { runRoutine } from "../routines.js";
 import { outOfDateSec } from "../outofdate.js";
 import { loadFilm, lastFilm, layFilm, buildStrip, rangeWords } from "../filmstrip.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openJobForm, openJobAdd, openLineForm, openLineAdd, openSoundForm, openFlagAdd } from "../forms.js";
@@ -118,8 +117,7 @@ function statement(L) {
       second(""),
       h("div", { class: "fl-start" },
         text ? h("a", { class: "btn primary", href: stepHref(L.project, L.fid, text) }, face(`Write the ${text}`)) : null,
-        button("Add a scene", { onClick: () => openSceneAdd(ctx, (sid) => ctx.navigate(filmHref(L.project, `scene:${sid}`))) }),
-        arr(L.routines).map((r) => button(r.title || r.name, { title: r.asks ? `Asks first: ${r.asks}` : "Runs the routine in the conversation", onClick: () => runRoutine(ctx, r.name) }))),
+        button("Add a scene", { onClick: () => openSceneAdd(ctx, (sid) => ctx.navigate(filmHref(L.project, `scene:${sid}`))) })),
     ];
   }
   const task = n.what ? `${cap(nextTask(n))}.` : "Every step is done.";
@@ -152,11 +150,11 @@ export const clearFailed = (project, w) => attempt(async () => {
   return true;
 }, w.kind === "unanswered" ? `Take ${w.asked} of ${w.job} was not made: the job can run again.` : `The failed run of ${w.job} is cleared.`);
 
-/** Look at a waiting item's file; missing: said so. */
+/** Open a waiting item's file; missing: said so. */
 export function lookButton(file, project) {
   if (!file) return null;
   if (!file.exists) return h("span", { class: "small muted" }, missingText(file));
-  return button(file.kind === "text" ? "Read" : file.kind === "folder" ? "Open files" : "Look", { small: true, onClick: () => openFile(file, project) });
+  return button(file.kind === "text" ? "Read" : file.kind === "folder" ? "Open files" : "Open", { small: true, onClick: () => openFile(file, project) });
 }
 
 /** What a waiting item offers: a take is watched and picked on Pick, a failed run or a request that was not made cleared here, a paid one fetched on Shots. */
@@ -290,7 +288,7 @@ export function reviewAll(L, affected) {
   const items = affected.map((x) => `${itemLabel(x.item, L.film.model)} ${x.kind || ""}`.trim());
   let note = `${affected.length} out of date: ${items.join("; ")}`;
   if (note.length > 300) note = `${note.slice(0, 297)}...`;
-  const said = L.ctx.ramify ? L.ctx.ramify("project", null, { note }) : "The review could not be started from here.";
+  const said = L.ctx.ramify ? L.ctx.ramify("project", null, { note }) : "The check could not be started from here.";
   if (said !== "started") toast(said, "info");
 }
 
@@ -657,12 +655,11 @@ const selOf = (params) => (params && params[0] === "film" && params[1] ? params[
 
 export default {
   mount(el, ctx) {
-    const L = { el, head: ctx.head, project: ctx.project, fid: ctx.film, ctx, film: lastFilm(ctx.project, ctx.film), lay: null, busy: false, learn: null, sel: selOf(ctx.params), seq: 0, strip: null, readSeq: 0, priceSeq: 0, routines: [] };
+    const L = { el, head: ctx.head, project: ctx.project, fid: ctx.film, ctx, film: lastFilm(ctx.project, ctx.film), lay: null, busy: false, learn: null, sel: selOf(ctx.params), seq: 0, strip: null, readSeq: 0, priceSeq: 0 };
     live = L;
     if (L.film && L.film.d.rev === (ctx.data && ctx.data.rev)) draw(L);
     else el.appendChild(h("div", { class: "muted" }, spinner(), " Reading the film..."));
     load(L, true);
-    api.routines().then((r) => { if (live === L) { L.routines = arr(r && r.routines); if (L.film && !L.film.d.scenes.length) drawHead(L); } }, () => {});
   },
 
   update(ctx) {
