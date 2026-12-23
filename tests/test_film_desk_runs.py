@@ -771,14 +771,15 @@ def test_noledger_the_desk_registers_the_take(desk, monkeypatch):
     assert log_entries(desk.alpha)[-1]["take"] == 1
 
 
-def test_wavespeed_skips_the_take_log(desk):
-    job_json(desk.alpha / "jobs/j_a", route="wavespeed")
+@pytest.mark.parametrize("route", runs.targets.KLING_ROUTES)
+def test_a_route_that_makes_a_kling_take_is_never_started_nor_priced(desk, route):
     q = ready(desk.mgr)
-    desk.mgr.start("alpha", q["id"], 1.32, "test", None)
-    run = wait_done(desk.mgr)
-    assert run["state"] == "done" and run["logged"] is False
-    assert any("no take log entry" in ln for ln in run["lines"])
-    assert log_entries(desk.alpha) == []
+    job_json(desk.alpha / "jobs/j_a", route=route)
+    with pytest.raises(runs.RunError, match="Kling 4.0"):  # the price shown before the file changed starts nothing either
+        desk.mgr.start("alpha", q["id"], 1.32, "test", None)
+    with pytest.raises(runs.RunError, match="Kling 4.0"):
+        desk.mgr.prepare("alpha", "j_a")
+    assert job_takes(desk.alpha) == [] and log_entries(desk.alpha) == []
 
 
 def test_unfinished_listing(desk):

@@ -1225,8 +1225,11 @@ class RunManager:
         if not isinstance(spec, dict):
             raise RunError(409, f"job {job} has no job.json that reads")
         route = spec.get("route")
-        if route not in ROUTES:
-            raise RunError(409, f"job {job} names no route the desk runs (one of {', '.join(ROUTES)})")
+        if route in targets.KLING_ROUTES:  # its runner still fetches what was made there; nothing new is started, nor priced as Seedance
+            raise RunError(409, f"job {job}'s job.json names the route {route}, which makes the take with Kling 4.0. "
+                                f"The desk runs Seedance 2.5 only: put {targets.SEEDANCE_ROUTE} there")
+        if route != targets.SEEDANCE_ROUTE:
+            raise RunError(409, f"job {job} names no route the desk runs ({targets.SEEDANCE_ROUTE})")
         inp = spec.get("inputs") if isinstance(spec.get("inputs"), dict) else {}
         secs = finite_num(inp.get("duration"))
         if secs is None or secs <= 0:
