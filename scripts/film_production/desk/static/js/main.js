@@ -540,11 +540,11 @@ const RUN_STATE = { live: "live", test: "stand-in", none: "not set up" };
 
 function toolLines() {
   const H = state.health || {};
-  const rows = [["paid takes", H.runner], ["this PC", H.local], ["Gemini", H.reviewer], ["voice", H.voice]];
+  const rows = [["Paid takes", H.runner], ["This PC", H.local], ["Gemini", H.reviewer], ["Voice", H.voice]];
   const out = rows.filter(([, v]) => typeof v === "string").map(([k, v]) =>
-    h("span", { class: `top-tool ${v}` }, k, h("b", {}, RUN_STATE[v] || v)));
-  if (H.claude && !H.claude.found) out.unshift(h("span", { class: "top-tool missing" }, "Claude Code", h("b", {}, "not found")));
-  return h("div", { class: "top-tools", attrs: { "aria-label": "What each tool is wired to" } }, out);
+    h("li", { class: `top-tool ${v}` }, k, h("b", {}, RUN_STATE[v] || v)));
+  if (H.claude && !H.claude.found) out.unshift(h("li", { class: "top-tool missing" }, "Claude Code", h("b", {}, "not found")));
+  return out.length ? h("ul", { class: "top-tools", attrs: { "aria-label": "What each tool is wired to" } }, out) : null;
 }
 
 const topMenus = []; // the open menus close on a press anywhere outside them (one listener, set in start)
@@ -581,22 +581,56 @@ function topMenu(label, ariaLabel, items, { title = "" } = {}) {
   return menu;
 }
 
-/** The world menu: every world with its step line, then All worlds and New world. */
+/** One line of a menu: what it is (an icon or a picture), its words with a quiet line under them, and what stands at its
+    right end (a count, a key, a tick on the one that is open). A link with href, else a button. */
+function menuItem(label, { lead, sub = "", end = null, waiting = 0, on = false, href = "", title = "", act }) {
+  const tail = [waiting ? h("span", { class: "wait" }, `${waiting} ${waiting === 1 ? "waits" : "wait"}`) : null, end,
+    on ? h("span", { class: "here" }, icon("check")) : null].filter(Boolean);
+  return h(href ? "a" : "button", {
+    ...(href ? { href } : { type: "button" }), class: `top-menu-item${on ? " on" : ""}`, title, on: { click: act },
+    attrs: on ? { "aria-current": "true" } : {},
+  },
+  typeof lead === "string" ? h("span", { class: "lead" }, icon(lead)) : lead,
+  h("span", { class: "words" }, h("span", { class: "name" }, label), sub ? h("span", { class: "sub" }, sub) : null),
+  tail.length ? h("span", { class: "end" }, tail) : null);
+}
+
+/** Lines of a menu that belong together; nothing when there are none. */
+const menuGroup = (label, items) => {
+  const there = items.filter(Boolean);
+  return there.length ? h("div", { class: "top-menu-group", attrs: { role: "group", "aria-label": label } }, there) : null;
+};
+
+/** A world's own picture, small; the drawn globe where it has none or its file cannot be shown. */
+function worldPicture(p) {
+  const box = h("span", { class: "lead pic" });
+  const none = () => box.replaceChildren(icon("world"));
+  if (p.thumb) box.appendChild(h("img", { src: p.thumb, alt: "", loading: "lazy", on: { error: none } }));
+  else none();
+  return box;
+}
+
+/** The world menu: the worlds, then where to go, then what to do, then what each tool is wired to. */
 function worldMenu() {
   const list = (state.projects && state.projects.projects) || [];
   const d = state.project ? state.data : null;
   const label = state.project ? worldTitle() : "All worlds";
+  const queued = (state.projects && state.projects.queued) || 0;
   return topMenu(label, `${label}: choose a world`, (close) => [
-    ...list.map((p) => h("a", { class: `top-menu-item${p.name === state.project ? " on" : ""}`, href: `#/p/${encodeURIComponent(p.name)}/f`, title: p.format_line || p.name, on: { click: close } },
-      h("span", {}, p.title || p.name, p.waiting ? h("span", { class: "wait" }, `  ${p.waiting} ${p.waiting === 1 ? "waits" : "wait"}`) : null),
-      h("span", { class: "sub" }, p.error ? "ledger problem" : `${p.scenes ?? 0} ${p.scenes === 1 ? "scene" : "scenes"}, ${fmt.money(p.spend_usd)} spent`))),
-    list.length ? h("div", { class: "top-menu-rule" }) : null,
-    h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: jump } }, "Find and go to (J)"),
-    d ? h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: () => { close(); openUndo(ctx(), { item: "project", label }); } } }, "Undo the last change") : null,
-    h("a", { class: `top-menu-item${state.tab === "board" ? " on" : ""}`, href: "#/", on: { click: close } }, "All worlds"),
-    h("a", { class: `top-menu-item${state.tab === "runs" ? " on" : ""}`, href: QUEUE_HREF, on: { click: close } }, `Run queue${state.projects && state.projects.queued ? ` (${state.projects.queued})` : ""}`),
-    h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: () => { close(); newProject(ctx()); } } }, "New world"),
-    h("div", { class: "top-menu-rule" }),
+    menuGroup("Worlds", list.map((p) => menuItem(p.title || p.name, {
+      lead: worldPicture(p), waiting: p.waiting, on: p.name === state.project, title: p.format_line || p.name, act: close,
+      href: `#/p/${encodeURIComponent(p.name)}/f`,
+      sub: p.error ? "ledger problem" : `${p.scenes ?? 0} ${p.scenes === 1 ? "scene" : "scenes"}, ${fmt.money(p.spend_usd)} spent`,
+    }))),
+    menuGroup("Go to", [
+      menuItem("All worlds", { lead: "all", on: state.tab === "board", href: "#/", act: close }),
+      menuItem("Run queue", { lead: "queue", on: state.tab === "runs", href: QUEUE_HREF, act: close, end: queued ? h("span", { class: "count" }, String(queued)) : null }),
+      menuItem("Find and go to", { lead: "find", act: jump, end: h("kbd", {}, "J") }),
+    ]),
+    menuGroup("Do", [
+      d ? menuItem("Undo the last change", { lead: "revert", act: () => { close(); openUndo(ctx(), { item: "project", label }); } }) : null,
+      menuItem("New world", { lead: "add", act: () => { close(); newProject(ctx()); } }),
+    ]),
     toolLines(),
   ], { title: d && d.format_line ? d.format_line : "" });
 }
@@ -608,12 +642,14 @@ function filmMenu() {
   const ff = filmFacts();
   const label = ff ? ff.title || ff.id : "All films";
   return topMenu(label, `${label}: choose a film`, (close) => [
-    ...films.map((f) => h("a", { class: `top-menu-item${f.id === state.film ? " on" : ""}`, href: stepHref(state.project, f.id), on: { click: close } },
-      h("span", {}, f.title || f.id, f.waiting ? h("span", { class: "wait" }, `  ${f.waiting} ${f.waiting === 1 ? "waits" : "wait"}`) : null),
-      h("span", { class: "sub" }, [f.step ? fmt.step(f.step) : "", f.planned_s ? `${f.planned_s} s planned` : ""].filter(Boolean).join(" · ")))),
-    films.length ? h("div", { class: "top-menu-rule" }) : null,
-    h("a", { class: `top-menu-item${!state.film ? " on" : ""}`, href: stepHref(state.project, null), on: { click: close } }, "All films"),
-    h("button", { type: "button", class: "top-menu-item btn ghost", on: { click: () => { close(); openFilmAdd(ctx()); } } }, "New film"),
+    menuGroup("Films", films.map((f) => menuItem(f.title || f.id, {
+      lead: "film", waiting: f.waiting, on: f.id === state.film, href: stepHref(state.project, f.id), act: close,
+      sub: [f.step ? fmt.step(f.step) : "", f.planned_s ? `${f.planned_s} s planned` : ""].filter(Boolean).join(", "),
+    }))),
+    menuGroup("More", [
+      menuItem("All films", { lead: "all", on: !state.film, href: stepHref(state.project, null), act: close }),
+      menuItem("New film", { lead: "add", act: () => { close(); openFilmAdd(ctx()); } }),
+    ]),
   ]);
 }
 

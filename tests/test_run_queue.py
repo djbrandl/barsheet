@@ -358,4 +358,4 @@ def test_the_top_bar_has_no_queue_link_and_the_world_menu_has_its_count():
     main = (server.STATIC / "js" / "main.js").read_text(encoding="utf-8")
     top, menu = main.split("function renderTop()")[1].split("\nfunction ")[0], main.split("function renderTop()")[0]
     assert "QUEUE_HREF" not in top and "queueLink" not in main
-    assert "Run queue${state.projects && state.projects.queued" in menu
+    assert 'menuItem("Run queue"' in menu and "state.projects.queued" in menu and "String(queued)" in menu
