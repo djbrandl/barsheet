@@ -3,9 +3,9 @@
 // other lists are assets.js's, which shows this page for the addresses isPictures names.
 
 import { api } from "../api.js";
-import { h, add, clear, button, moreMenu, discussButton, field, emptyState, errorText, modal, spinner } from "../ui.js";
+import { h, add, clear, button, moreMenu, field, emptyState, errorText, modal, spinner } from "../ui.js";
 import { titled } from "../icons.js";
-import { activityButton } from "../activity.js";
+import { activityItem } from "../activity.js";
 import { ROUTE_WORDS, openSameLook, openKreaPrompt } from "../forms.js";
 import { runOp } from "../form.js";
 import { lookWords, checkRows } from "../runs.js";
@@ -173,10 +173,8 @@ function lookCard(ctx, k, { href, model }) {
       h("span", { class: "mono" }, k.id),
       h("span", { class: "card-title" }, k.title || ""),
       h("span", { class: "spacer" }),
-      button("Edit", { small: true, kind: "small ghost", title: `Edit look ${k.id}`, onClick: () => openLookForm(ctx, k.id) }),
-      activityButton(ctx, `look:${k.id}`, `look ${k.id}`),
-      discussButton(ctx, `look:${k.id}`, `look ${k.id}`),
-      moreMenu(`look ${k.id}`, [["Copy this look", () => saveLook(ctx, { of: k.id }, { href, model, out })]])),
+      button("Edit", { small: true, title: `Edit look ${k.id}`, onClick: () => openLookForm(ctx, k.id) }),
+      moreMenu(`look ${k.id}`, [["Copy this look", () => saveLook(ctx, { of: k.id }, { href, model, out })], activityItem(ctx, `look:${k.id}`, `look ${k.id}`)])),
     h("dl", { class: "kv small" },
       h("dt", {}, "settings"), h("dd", {}, settingsView(k.settings)),
       k.settings.negative ? [h("dt", {}, "negative"), h("dd", {}, promptView(k.settings.negative))] : null,

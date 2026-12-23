@@ -133,6 +133,7 @@
 .rev-cl-more { position: relative; flex: none; }
 .rev-cl-more > summary { list-style: none; }
 .rev-cl-more > summary::-webkit-details-marker { display: none; }
+.rev-cl-more > summary.waits::after { content: ""; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--amber); }
 .rev-cl-more[open] > summary { background: var(--hover); color: var(--text); }
 .rev-cl-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-width: 220px; padding: 6px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-s); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); animation: rise var(--t) var(--ease); }
 .rev-cl-menu .btn { justify-content: flex-start; }

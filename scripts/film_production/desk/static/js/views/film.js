@@ -6,10 +6,10 @@
 // and settings are on the world page.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, discussButton, missingText, openFile, spinner, nextTask } from "../ui.js";
+import { h, add, clear, fmt, button, moreMenu, promptDialog, attempt, toast, errorText, missingText, openFile, spinner, nextTask } from "../ui.js";
 import { richText } from "../markdown.js";
 import { face, titled } from "../icons.js";
-import { activityButton } from "../activity.js";
+import { activityItem } from "../activity.js";
 import { itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
 import { factTime, factKind, factCaution, withoutWords } from "../facts.js";
 import { arrivalsLine } from "../arrivals.js";
@@ -194,7 +194,7 @@ export function lookButton(file, project) {
 /** What a waiting item offers: a take is watched and picked on Pick, a failed run or a request that was not made cleared here, a paid one fetched on Shots. */
 function waitActions(L, w) {
   if (w.kind === "take") {
-    return [lookButton(w.file, L.project), discussButton(L.ctx, `take:${w.take.job}/${w.take.n}`, `take ${w.take.n} of ${w.take.job}`),
+    return [lookButton(w.file, L.project),
       ruleThere(h("a", { class: "btn small approve", href: pickHref(L.project, w.take.job, w.take.n) }, face(`Watch take ${w.take.n} in Pick`)))];
   }
   return [
@@ -272,10 +272,9 @@ export function flagRow(L, f, asTask) {
       f.note ? h("span", { class: "small muted" }, `note: ${f.note}`) : null),
     h("div", { class: "fl-row-acts" },
       states.includes("addressed") ? button("Done", { small: true, onClick: () => setState(L, "flag.set", f.id, "addressed") }) : null,
-      button("Discuss", { small: true, onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "revise", text: f.text || "" }) }),
+      button("Have Claude fix it", { small: true, onClick: () => L.ctx.discuss(threadOf(key), label, { mode: "do", text: f.text || "" }) }),
       moreMenu(f.id, [
-        asTask ? ["Start", () => L.ctx.discuss(threadOf(key), label, { mode: "do", text: f.text || "" })]
-          : states.includes("task") ? ["Make it a task", () => setState(L, "flag.set", f.id, "task")] : null,
+        !asTask && states.includes("task") ? ["Make it a task", () => setState(L, "flag.set", f.id, "task")] : null,
         states.includes("ignored") ? ["Ignore", async () => {
           const note = await promptDialog({ title: `Ignore ${f.id}`, label: "Note (optional)", multiline: true, confirmLabel: "Ignore" });
           if (note !== null) setState(L, "flag.set", f.id, "ignored", note);
@@ -391,7 +390,7 @@ function filmFactsSec(L) {
   const f = arr(d.films).find((x) => x.id === L.fid) || { id: L.fid };
   const row = (k, v) => [h("dt", {}, k), h("dd", {}, v === null || v === undefined || v === "" ? h("span", { class: "faint" }, "not set") : String(v))];
   const sp = f.spend || {};
-  return sec("This film", null, [button("Film settings", { small: true, onClick: () => openFilmSettings(L.ctx, L.fid) }), activityButton(L.ctx, `film:${L.fid}`, "this film")],
+  return sec("This film", null, [button("Film settings", { small: true, onClick: () => openFilmSettings(L.ctx, L.fid) }), moreMenu("this film", [activityItem(L.ctx, `film:${L.fid}`, "this film")])],
     h("dl", { class: "fl-facts" },
       row("Title", f.title), row("About", f.about), row("Film id", f.id),
       f.forked_from ? [h("dt", {}, "Made as"), h("dd", {}, variantOf(L.project, f))] : null,
@@ -610,12 +609,12 @@ function piece(L, st) {
     st.lamp ? h("span", { class: st.lamp[0] === "you" || st.lamp[0] === "ring" ? "fl-lamp-line" : "" }, st.lamp[1]) : null,
     h("span", { class: "acts" },
       button("Edit", { onClick: () => (st.kind === "job" ? openJobForm(ctx, st.job.id) : openSceneForm(ctx, st.sid)) }),
-      activityButton(ctx, thread, title, { kind: "ghost" }),
       // one waiting item: its actions in the row; several (two takes, say): one labelled group each, so no two
       // buttons read alike
       waits.length === 1 ? waitActions(L, waits[0])
         : waits.length ? waits.map((w) => waitItem(L, h("span", { class: "fl-wait-group" }, h("span", { class: "small muted" }, w.kind === "take" ? `take ${w.take.n}` : w.what), waitActions(L, w)), w))
-        : discussButton(ctx, thread, title, { kind: "" }),
+        : null,
+      moreMenu(title, [activityItem(ctx, thread, title)]),
       button("Close", { kind: "ghost", title: "Back to the whole film (Escape on the strip)", onClick: () => ctx.navigate(filmHref(L.project)) }))));
   return h("div", { class: "fl-work" },
     waits.length === 1 ? waitItem(L, head, waits[0]) : head,

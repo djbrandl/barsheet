@@ -107,12 +107,7 @@ export function toastUndo(ctx, words, { n, item, label, after } = {}) {
   toast([words, " ", undo], "ok", 15000);
 }
 
-/** The Activity button of one item (its thread key); it stands beside the item's Discuss. */
-export function activityButton(ctx, key, label, { kind = "small ghost" } = {}) {
-  return button("Activity", { kind, title: `Who changed ${label}, and when`, onClick: () => openActivity(ctx, key, label) });
-}
-
-/** The same, as a row of the item's More. */
+/** The row of an item's More that shows who changed it, and when (`key`: its thread key). */
 export const activityItem = (ctx, key, label) => ["What happened to it", () => openActivity(ctx, key, label)];
 
 function openActivity(ctx, key, label) {

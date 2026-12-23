@@ -4,9 +4,9 @@
 // unchanged.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, section, field, emptyState, spinner, toast, attempt, modal, promptDialog, errorText, isTyping, discussButton, moreMenu } from "../ui.js";
+import { h, add, clear, fmt, pill, button, section, field, emptyState, spinner, toast, attempt, modal, promptDialog, errorText, isTyping, moreMenu } from "../ui.js";
 import { face, relabel } from "../icons.js";
-import { activityButton } from "../activity.js";
+import { activityItem } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
 import { GOES_ON } from "../arrivals.js";
@@ -346,8 +346,7 @@ function jobHeadView(job) {
       p ? h("span", { class: "muted small" }, `prompt ${p.v}`) : h("span", { class: "muted small" }, "no prompt"),
       h("span", { class: "spacer" }),
       h("a", { class: "btn small", href: jobHref(S.ctx, "shots", job) }, "The job on Shots"),
-      activityButton(S.ctx, `job:${job.id}`, `the job ${job.id}`),
-      discussButton(S.ctx, `job:${job.id}`, `the job ${job.id}`)),
+      moreMenu(`the job ${job.id}`, [activityItem(S.ctx, `job:${job.id}`, `the job ${job.id}`)])),
     job.replaces || job.history ? h("p", { class: "muted small" }, job.replaces ? `It ${job.replaces}.` : job.history) : null);
 }
 
@@ -455,7 +454,6 @@ function buildReview(job, take) {
     R.head,
     R.route,
     R.reports.el,
-    take.file && take.file.exists ? h("div", { class: "row wrap" }, reviewButton(S.ctx, takeThread(jobId, n), `take ${n} of ${jobId}`)) : null,
     playerNode,
     h("div", { class: "two-col rev-under" },
       h("div", { class: "col" }, h("div", { class: "rev-sub" }, "What was logged"), R.logged),
@@ -464,11 +462,11 @@ function buildReview(job, take) {
         ruleItem(verdictPresses((verdict, note) => (verdict === "approve" ? approve : reject)(job, take, note)), `${jobId}/${n}`, `Take ${n} of ${jobId}`),
         R.said,
         R.recorded,
-        h("div", { class: "rev-sub" }, "Notes on this take"),
+        h("div", { class: "rev-sub" }, "Notes at a moment"),
         R.notes,
         h("div", { class: "row wrap" }, R.noteBtn))),
     h("div", { class: "row wrap rev-ask" },
-      button("Ask Claude for notes on the next take", { disabled: !claudeFound, title: claudeFound ? undefined : CLAUDE_MISSING, onClick: () => S.ctx.discuss(takeThread(jobId, n), takeLabel(jobId, n), { mode: "do", text: `Write the notes for the next take of ${jobId} from what I said of take ${n}: one or two fixes, the one variable to change.` }) })));
+      button("Have Claude say what to fix in the next take", { disabled: !claudeFound, title: claudeFound ? undefined : CLAUDE_MISSING, onClick: () => S.ctx.discuss(takeThread(jobId, n), takeLabel(jobId, n), { mode: "do", text: `Write the notes for the next take of ${jobId} from what I said of take ${n}: one or two fixes, the one variable to change.` }) })));
 }
 
 const takeThread = (jobId, n) => `take:${jobId}/${n}`;
@@ -485,9 +483,9 @@ function takeHeadView(job, take) {
     take.request_id ? h("span", { class: "faint small mono truncate", title: `request id ${take.request_id}` }, take.request_id) : null,
     h("span", { class: "spacer" }),
     h("span", { class: "row" },
-      activityButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)),
-      discussButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)),
-      moreMenu(takeLabel(job.id, take.n), [["Write WIN and FAIL in the take log", () => openCall(job, take)]])));
+      f && f.exists ? reviewButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)) : null,
+      moreMenu(takeLabel(job.id, take.n), [["Write WIN and FAIL in the take log", () => openCall(job, take)],
+        activityItem(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n))])));
 }
 
 function loggedView(log) {
@@ -516,7 +514,7 @@ function loggedView(log) {
 
 function recordedView(log) {
   const has = log && (log.win || log.fail || log.verdict || log.passed);
-  if (!has) return h("p", { class: "muted small" }, "Nothing recorded yet for this take.");
+  if (!has) return null;
   const dl = h("dl", { class: "kv" });
   if (log.win) add(dl, h("dt", {}, "WIN"), h("dd", { class: "rev-text" }, log.win));
   if (log.fail) add(dl, h("dt", {}, "FAIL"), h("dd", { class: "rev-text" }, log.fail));
@@ -528,7 +526,7 @@ function recordedView(log) {
 
 function notesView(take) {
   const notes = take.notes || [];
-  if (!notes.length) return h("p", { class: "muted small" }, "No notes on this take yet.");
+  if (!notes.length) return null;
   return h("div", { class: "col rev-notes" }, notes.map((note) =>
     h("div", { class: "rev-note" },
       h("div", { class: "row wrap small" },

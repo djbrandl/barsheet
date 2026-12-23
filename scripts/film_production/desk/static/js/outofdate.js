@@ -4,8 +4,8 @@
 // world's conversation; the server reads the list again when that turn begins.
 
 import { api } from "./api.js";
-import { h, add, clear, fmt, button, toast, spinner } from "./ui.js";
-import { affectedList, itemHref, itemLabel } from "./form.js";
+import { h, add, clear, fmt, button, spinner, moreMenu } from "./ui.js";
+import { affectedList, itemHref } from "./form.js";
 import { stepHref, QUEUE_HREF } from "./nav.js";
 import { sec, reviewAll } from "./views/film.js";
 import { queueButton } from "./views/queue.js";
@@ -43,13 +43,7 @@ function heldRow(L, f, x, again) {
       ? h("a", { class: "small", href: QUEUE_HREF }, h("u", {}, "In the run queue")) : queueButton(L.ctx, L.project, x.job, done)) : null);
 }
 
-/** One entry's check by Claude, in the item's own conversation. */
-function review(L, x) {
-  const note = `${x.text || x.kind || "out of date"}${x.cause ? ` (cause: ${x.cause})` : ""}`.slice(0, 300);
-  const said = L.ctx.ramify ? L.ctx.ramify(x.item, itemLabel(x.item, L.film.model), { note }) : "The check could not be started from here.";
-  if (said !== "started") toast(said, "info");
-}
-const entries = (L, list) => affectedList(L.project, list, L.film.model, null, (x) => review(L, x), { rowLabel: "Check with Claude" });
+const entries = (L, list) => affectedList(L.project, list, L.film.model, null);
 
 const sizeOf = (f) => arr(f.steps).length + arr(f.held).length + arr(f.settle).length;
 
@@ -85,7 +79,7 @@ export function outOfDateSec(L, fid = null) {
     const n = films.reduce((sum, f) => sum + sizeOf(f), 0) + arr(d.world).length;
     const page = { ...L, queued: d.queued };
     add(clear(host), sec("Out of date", n,
-      mine.length ? [button("Check these with Claude", { small: true, title: "Claude says what every entry touches, in the world conversation", onClick: () => reviewAll(L, mine) })] : null,
+      mine.length ? [moreMenu("what is out of date", [["Have Claude explain these", () => reviewAll(L, mine)]])] : null,
       films.map((f) => [fid ? null : h("h3", { class: "od-film" }, h("a", { href: stepHref(L.project, f.id) }, f.title || f.id)), filmBody(page, f, read)]),
       arr(d.world).length ? [fid || !films.length ? null : h("h3", { class: "od-film" }, "The world's own"), entries(L, d.world)] : null,
       n ? null : h("p", { class: "muted" }, fid ? "Everything in this film agrees with what it was made from." : "Everything in this world agrees with what it was made from.")));

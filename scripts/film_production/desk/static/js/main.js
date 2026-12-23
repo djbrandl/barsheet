@@ -9,7 +9,7 @@
 // are sent on to their new homes.
 
 import { api } from "./api.js";
-import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, setThreadLookup, paintDiscussButtons, openFile } from "./ui.js";
+import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, openFile } from "./ui.js";
 import { icon } from "./icons.js";
 import { setRamifyStarter } from "./form.js";
 import { STEPS, STEP_LABELS, stepHref, spendHref, runningHref, QUEUE_HREF } from "./nav.js";
@@ -74,7 +74,7 @@ let panel = null;
 let routeSeq = 0;
 let polling = false;
 // The open world's discussions: one GET /threads answer, refreshed on load and after each turn.
-const threads = { project: null, list: [], byKey: new Map(), seq: 0 };
+const threads = { project: null, list: [], seq: 0 };
 
 // ----------------------------------------------------------------------------- routes
 function hashParts() {
@@ -201,7 +201,6 @@ function ctx() {
     ramify,
     checkWorld: (done) => panel.checkWorld(done),
     threads: threadList,
-    threadInfo,
   };
 }
 
@@ -210,19 +209,12 @@ function threadList() {
   return threads.project === state.project ? threads.list : [];
 }
 
-/** One thread's summary {key, kind, id, label, turns, last_at, last_role, proposal}, or null when it has no file yet. */
-function threadInfo(key) {
-  return threads.project === state.project ? threads.byKey.get(key) || null : null;
-}
-
 async function refreshThreads() {
   const name = state.project;
   const seq = ++threads.seq;
   if (!name) {
     threads.project = null;
     threads.list = [];
-    threads.byKey = new Map();
-    paintDiscussButtons();
     return;
   }
   let list;
@@ -235,8 +227,6 @@ async function refreshThreads() {
   if (seq !== threads.seq || name !== state.project) return;
   threads.project = name;
   threads.list = list;
-  threads.byKey = new Map(list.map((t) => [t.key, t]));
-  paintDiscussButtons();
   if (panel) panel.threadsChanged();
 }
 
@@ -900,7 +890,6 @@ async function start() {
     clear(els.view).appendChild(h("div", { class: "banner red" }, errorText(e)));
     return;
   }
-  setThreadLookup(threadInfo);
   mountDockEdge();
   panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, viewCtx: () => ctx() });
   // a save made with "What does this touch?" ticked starts the check in the changed item's discussion, unopened

@@ -3,7 +3,7 @@
 // then the capability list, shown as text.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, spinner, section } from "../ui.js";
+import { h, clear, fmt, pill, button, emptyState, errorText, toast, attempt, spinner, section } from "../ui.js";
 import { richText } from "../markdown.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);

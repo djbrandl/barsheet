@@ -5,9 +5,9 @@
 // with a form control, on one press; locking and unlocking are the director's own acts.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, attempt, versionSelect, moreMenu } from "../ui.js";
+import { h, add, clear, fmt, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, field, attempt, versionSelect, moreMenu } from "../ui.js";
 import { relabel, titled } from "../icons.js";
-import { activityButton, toastUndo } from "../activity.js";
+import { activityItem, toastUndo } from "../activity.js";
 import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, ROUTE_WORDS, LOCK_WORDS } from "../forms.js";
 import { runOp } from "../form.js";
 import { reportsBlock } from "../panels.js";
@@ -237,11 +237,6 @@ function href(step, item) {
   return stepHref(live.project, film, step, item);
 }
 
-/** The Discuss button of one reference file (its `ref` thread), or null for a file outside the project. */
-function discussFile(f) {
-  return f && f.exists && f.kind !== "folder" && projectPath(f.path) && live ? discussButton(live.ctx, `ref:${f.path}`, f.name || f.path) : null;
-}
-
 function facts(pairs) {
   const rows = pairs.filter(([, v]) => v !== null && v !== undefined && v !== "");
   return rows.length ? h("dl", { class: "kv small" }, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null;
@@ -258,9 +253,10 @@ function lastState(log) {
 /**
  * The state of one asset as a form control. `op` and `fixed` name the op (cast.state {name}, location.state {name},
  * ref.state {id}, lock.state {id}). One press sets it, with Undo in the notice; locked and unlocking are the director's acts:
- * the server refuses them while a conversation turn runs.
+ * the server refuses them while a conversation turn runs. Of a cast member or place that is a draft it stays out of sight
+ * until the row stateItem gives its More is pressed.
  */
-function stateControl({ op, fixed, state, log, label }) {
+function stateControl({ op, fixed, state, log, label, quiet = false }) {
   const L = live;
   const now = STATES.includes(state) ? state : "draft";
   const sel = h("select", { class: "select", attrs: { "aria-label": `State of ${label}` } }, STATES.map((s) => h("option", { value: s }, s)));
@@ -276,10 +272,14 @@ function stateControl({ op, fixed, state, log, label }) {
     L.ctx.refreshProject().catch(() => {});
     await refresh(true);
   });
-  return h("div", { class: "as-state" },
-    h("div", { class: "row" }, sel, now === "locked" ? h("span", { class: "small" }, "locked") : h("span", { class: "small amber" }, "not locked")),
-    h("div", { class: "small faint" }, lastState(log)));
+  return h("div", { class: "as-state", hidden: quiet && now === "draft" }, sel, h("div", { class: "small faint" }, lastState(log)));
 }
+
+/** The row of a card's More that brings its state control (`box`) out, or null when it stands there already. */
+const stateItem = (box) => (box.hidden ? ["Mark as tested, or lock it", () => {
+  box.hidden = false;
+  box.querySelector("select").focus();
+}] : null);
 
 // ----------------------------------------------------------------------------- readiness
 /** How a need reads: missing, none yet (an optional lock that does not exist), not locked (a caution), or there. */
@@ -351,8 +351,7 @@ function shotRow(shot) {
       range ? h("span", { class: "small faint" }, range) : null,
       shot.job ? h("a", { class: "small", href: href("shots", shot.job) }, `job ${shot.job}`) : h("span", { class: "small faint" }, "no job")),
     h("div", { attrs: { role: "cell" } },
-      e ? h("a", { href: needHref(e, shot) || undefined }, e.label) : h("span", { class: "faint" }, "nothing missing"),
-      arr(shot.cautions).length ? h("div", { class: "small amber" }, `${shot.cautions.length} not locked`) : null),
+      e ? h("a", { href: needHref(e, shot) || undefined }, e.label) : h("span", { class: "faint" }, "nothing missing")),
     h("div", { class: "small", attrs: { role: "cell" } }, readyWord(shot.run || {})),
     h("ul", { class: "as-needs", attrs: { role: "cell" } }, ordered.map((n) => needView(n, shot))));
 }
@@ -360,7 +359,7 @@ function shotRow(shot) {
 function countsLine(c) {
   if (!c) return "";
   return [`${c.shots} ${c.shots === 1 ? "shot" : "shots"}`, `${c.ready} can run`,
-    `${c.missing} missing`, `${c.cautions} not locked`].join(" · ");
+    `${c.missing} missing`].join(" · ");
 }
 
 function readinessSection(d) {
@@ -432,20 +431,20 @@ function inLibrary(file, fields, what) {
 function castCard(c, sheets) {
   const L = live;
   const sheet = c.sheet;
+  const state = stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name, quiet: true });
   return h("div", { class: "card lib-ref", dataset: { item: `cast:${c.name}` } },
     pictureThere(sheet)
-      ? mediaThumb(sheet, { onClick: () => openFile(sheet, L.project, sheets, { discuss: discussFile }) })
+      ? mediaThumb(sheet, { onClick: () => openFile(sheet, L.project, sheets) })
       : noPicture(`cast:${c.name}`, "sheet", sheet),
     h("div", { class: "card-title" }, c.name),
     h("div", { class: "row wrap lib-acts" },
-      button("Edit", { small: true, kind: "small ghost", title: `Edit ${c.name}`, onClick: () => openCastForm(formCtx(), c.name) }),
-      activityButton(L.ctx, `cast:${c.name}`, c.name),
-      discussButton(L.ctx, `cast:${c.name}`, c.name),
-      moreMenu(c.name, sheet && sheet.exists ? [
+      button("Edit", { small: true, title: `Edit ${c.name}`, onClick: () => openCastForm(formCtx(), c.name) }),
+      moreMenu(c.name, [...(sheet && sheet.exists ? [
         sheet.kind === "image" ? ["New version of this sheet", () => openNewLook(formCtx(), `cast:${c.name}`, `${c.name}'s sheet`, sheet, { href })] : null,
         reviewItem(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`),
-        sheet.kind === "image" ? describeItem(L.ctx, "cast", c.name) : null] : [])),
-    stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name }),
+        sheet.kind === "image" ? describeItem(L.ctx, "cast", c.name) : null] : []),
+        stateItem(state), activityItem(L.ctx, `cast:${c.name}`, c.name)])),
+    state,
     facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
     sourceLine(c, L.data.assets.library, L.project),
     missingPress("cast", c),
@@ -457,17 +456,17 @@ function castCard(c, sheets) {
 function placeCard(l, plates) {
   const L = live;
   const plate = l.plate;
+  const state = stateControl({ op: "location.state", fixed: { name: l.name }, state: l.state, log: l.state_log, label: l.name, quiet: true });
   return h("div", { class: "card lib-ref", dataset: { item: `place:${l.name}` } },
     pictureThere(plate)
-      ? mediaThumb(plate, { onClick: () => openFile(plate, L.project, plates, { discuss: discussFile }) })
+      ? mediaThumb(plate, { onClick: () => openFile(plate, L.project, plates) })
       : noPicture(`place:${l.name}`, "plate", plate),
     h("div", { class: "card-title" }, l.name),
     h("div", { class: "row wrap lib-acts" },
-      button("Edit", { small: true, kind: "small ghost", title: `Edit ${l.name}`, onClick: () => openLocationForm(formCtx(), l.name) }),
-      activityButton(L.ctx, `location:${l.name}`, l.name),
-      discussButton(L.ctx, `location:${l.name}`, l.name),
-      moreMenu(l.name, plate && plate.exists ? [reviewItem(L.ctx, `location:${l.name}`, `${l.name}'s plate`), plate.kind === "image" ? describeItem(L.ctx, "location", l.name) : null] : [])),
-    stateControl({ op: "location.state", fixed: { name: l.name }, state: l.state, log: l.state_log, label: l.name }),
+      button("Edit", { small: true, title: `Edit ${l.name}`, onClick: () => openLocationForm(formCtx(), l.name) }),
+      moreMenu(l.name, [...(plate && plate.exists ? [reviewItem(L.ctx, `location:${l.name}`, `${l.name}'s plate`), plate.kind === "image" ? describeItem(L.ctx, "location", l.name) : null] : []),
+        stateItem(state), activityItem(L.ctx, `location:${l.name}`, l.name)])),
+    state,
     facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
     sourceLine(l, L.data.assets.library, L.project),
     missingPress("location", l),
@@ -490,9 +489,8 @@ function lockRow(k) {
       k.owner ? h("span", { class: "muted" }, k.owner) : h("span", { class: "faint" }, "no owner"),
       k.title ? h("span", { class: "card-title" }, k.title) : null,
       h("span", { class: "spacer" }),
-      button("Edit", { small: true, kind: "small ghost", title: `Edit lock ${k.id} and see its history`, onClick: () => openLockForm(formCtx(), k.id) }),
-      activityButton(L.ctx, `lock:${k.id}`, `lock ${k.id}`),
-      discussButton(L.ctx, `lock:${k.id}`, `lock ${k.id}`)),
+      button("Edit", { small: true, title: `Edit lock ${k.id} and see its history`, onClick: () => openLockForm(formCtx(), k.id) }),
+      moreMenu(`lock ${k.id}`, [activityItem(L.ctx, `lock:${k.id}`, `lock ${k.id}`)])),
     h("blockquote", { class: "as-words" }, k.text || ""),
     h("div", { class: "row wrap" },
       stateControl({ op: "lock.state", fixed: { id: k.id }, state: k.state, log: k.state_log, label: `lock ${k.id}` }),
@@ -505,7 +503,7 @@ function paintFiles(host, path, list) {
   if (!Array.isArray(list)) return host.appendChild(h("p", { class: "red small" }, list && list.error ? list.error : "The files could not be listed."));
   if (!list.length) return host.appendChild(h("div", { class: "small faint" }, "No files in this version."));
   const limit = L.showAll.has(path) ? list.length : SHOW_FIRST;
-  host.appendChild(fileGrid(list.slice(0, limit), { project: L.project, discuss: discussFile }));
+  host.appendChild(fileGrid(list.slice(0, limit), { project: L.project }));
   if (list.length > limit) host.appendChild(button(`Show all ${list.length}`, { small: true, onClick: () => { L.showAll.add(path); paintFiles(host, path, list); } }));
   return null;
 }
@@ -514,7 +512,7 @@ function fillFiles(host, version) {
   const f = version && version.file;
   clear(host);
   if (!f || !f.exists) return host.appendChild(h("div", { class: "small faint" }, "This version's files are not on disk."));
-  if (f.kind !== "folder") return host.appendChild(fileGrid([f], { project: live.project, discuss: discussFile }));
+  if (f.kind !== "folder") return host.appendChild(fileGrid([f], { project: live.project }));
   const have = live.resolved.get(f.path);
   if (have !== undefined) return paintFiles(host, f.path, have);
   host.appendChild(h("div", { class: "muted small" }, spinner(), " Reading the folder..."));
@@ -577,8 +575,7 @@ function voicesSection(d) {
             : h("span", { class: "small faint" }, "no voice clip"),
           h("span", { class: "small muted" }, `cast member ${v.state || "draft"}`),
           arr(v.locks).length ? h("span", { class: "small" }, "locks ", lockLinks(v.locks)) : h("span", { class: "small faint" }, "no locks"),
-          button("Edit", { small: true, kind: "small ghost", title: `Edit ${v.name}'s voice`, onClick: () => openCastForm(formCtx(), v.name) }),
-          discussButton(live.ctx, `cast:${v.name}`, v.name))))
+          button("Edit", { small: true, title: `Edit ${v.name}'s voice`, onClick: () => openCastForm(formCtx(), v.name) }))))
       : emptyState("No cast, so no voices yet."),
     sounds.length ? h("h3", { class: "as-sub as-gap" }, "Sound references") : null,
     sounds.length ? h("div", { class: "as-libgrid" }, sounds.map(libraryRow)) : null,
@@ -767,9 +764,8 @@ function wantedRow(e, model) {
     n ? h("span", { class: "small" }, `${n} to choose from`) : null,
     h("span", { class: "spacer" }),
     ...(open ? [
-      button("Edit", { small: true, kind: "small ghost", title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
-      activityButton(L.ctx, `library:${e.id}`, `wanted ${e.id}`),
-      discussButton(L.ctx, `library:${e.id}`, `wanted ${e.id}`)]
+      button("Edit", { small: true, title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
+      moreMenu(`wanted ${e.id}`, [activityItem(L.ctx, `library:${e.id}`, `wanted ${e.id}`)])]
       : [e.kind === "image" && !n && !e.by_hand_only && (!e.route || e.route === "krea2") ? makePresses(formCtx(), e, { out, model }) : null, out]),
   ], () => wantedBody(e, model));
 }
@@ -787,7 +783,7 @@ function wantedBody(e, model) {
   const made = h("div", { class: "as-fill" }, field("Made on", surface), field("Generations it took", uses), drop);
   const here = e.kind === "image" && (!e.route || e.route === "krea2") && !e.by_hand_only;
   return [
-    choices(formCtx(), e, { model, discuss: discussFile }),
+    choices(formCtx(), e, { model }),
     facts([
       ["route", e.route ? ROUTE_WORDS[e.route] || e.route : h("span", { class: "faint" }, "not chosen")],
       ["for", [arr(e.cast).join(", "), arr(e.locations).join(", "), arr(e.scenes).join(", ")].filter(Boolean).join("; ")],
@@ -828,9 +824,8 @@ function pictureRow(kind, x, library) {
   return foldRow(`wanted:${item}`, h("span", { class: "card-title" }, `${x.name}'s ${what}`), (open) => [
       h("span", { class: "as-kind" }, "wanted image"),
       h("span", { class: "spacer" }),
-      ...(open ? [button("Edit", { small: true, kind: "small ghost", title: `Edit ${x.name}`, onClick: () => (cast ? openCastForm : openLocationForm)(formCtx(), x.name) }),
-      activityButton(live.ctx, key, x.name),
-      discussButton(live.ctx, key, x.name)] : [x.about ? null : h("span", { class: "small faint" }, "nothing written yet"), make(), out])], () => [
+      ...(open ? [button("Edit", { small: true, title: `Edit ${x.name}`, onClick: () => (cast ? openCastForm : openLocationForm)(formCtx(), x.name) }),
+      moreMenu(`${x.name}'s ${what}`, [activityItem(live.ctx, key, x.name)])] : [x.about ? null : h("span", { class: "small faint" }, "nothing written yet"), make(), out])], () => [
     lost ? h("p", { class: "small amber" }, `Its ${what} ${lost.path} is ${lost.exists ? "a folder, not a picture" : "not there any more"}.`) : null,
     x.about ? h("p", { class: "small" }, x.about) : h("p", { class: "small faint" }, "Nothing written about it yet. Edit adds it."),
     named.length
@@ -880,20 +875,19 @@ function libraryRow(e) {
   return h("div", { class: "as-lib", dataset: { item: `library:${e.id}` } },
     e.kind === "audio" && file.url
       ? h("div", { class: "thumb placeholder lib-audiobox" }, h("audio", { src: file.url, controls: true, preload: "none", attrs: { "aria-label": `${e.id}, ${file.name}` } }))
-      : mediaThumb(file, { onClick: file.exists ? () => openFile(file, L.project, undefined, { discuss: discussFile }) : undefined }),
+      : mediaThumb(file, { onClick: file.exists ? () => openFile(file, L.project, undefined) : undefined }),
     h("div", { class: "as-lib-body" },
       h("div", { class: "row wrap" },
         h("span", { class: "mono small" }, e.id),
         h("span", { class: "card-title truncate", title: e.path || "" }, file.name),
-        h("span", { class: "row right" }, button("Edit", { small: true, kind: "small ghost", title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
-        activityButton(L.ctx, `library:${e.id}`, `Library ${e.id}`),
-        discussButton(L.ctx, `library:${e.id}`, `Library ${e.id}`),
-        moreMenu(`Library ${e.id}`, file.url && (e.kind === "image" || e.kind === "video") ? [
+        h("span", { class: "row right" }, button("Edit", { small: true, title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
+        moreMenu(`Library ${e.id}`, [...(file.url && (e.kind === "image" || e.kind === "video") ? [
           e.made && file.exists ? ["New version of this picture", () => openNewLook(formCtx(), `library:${e.id}`, `library ${e.id}`, file, { href })] : null,
           lookToSave(formCtx(), e, { href, model: L.data.model, out }),
           reviewItem(L.ctx, `library:${e.id}`, `Library ${e.id}`),
           e.kind === "image" ? describeItem(L.ctx, "library", e.id) : null,
-          e.kind === "video" && L.film ? clipItem(L.ctx, "Start an idea from this clip", e.id) : null] : []))),
+          e.kind === "video" && L.film ? clipItem(L.ctx, "Start an idea from this clip", e.id) : null] : []),
+          activityItem(L.ctx, `library:${e.id}`, `Library ${e.id}`)]))),
       out,
       e.about ? h("div", { class: "small" }, e.about) : h("div", { class: "small faint" }, "nothing written about it yet"),
       facts([["tags", arr(e.tags).join(", ")], ["cast", arr(e.cast).join(", ")], ["places", arr(e.locations).join(", ")], ["scenes", arr(e.scenes).join(", ")],
@@ -904,7 +898,7 @@ function libraryRow(e) {
       madeFor(formCtx(), e, { href, model: L.data.model }),
       newLooks(L.data.assets.library, (p) => p.of === `library:${e.id}`, { href }),
       madeBlock(formCtx(), e, { href, model: L.data.model }),
-      choices(formCtx(), e, { model: L.data.model, discuss: discussFile }),
+      choices(formCtx(), e, { model: L.data.model }),
       stateControl({ op: "ref.state", fixed: { id: e.id }, state: e.state, log: e.state_log, label: e.id }),
       reports.el));
 }
@@ -976,13 +970,12 @@ function inboxCard(f, files, refs) {
   return h("div", { class: "card lib-inbox-card" },
     f.kind === "audio" && f.url
       ? h("div", { class: "thumb placeholder lib-audiobox" }, h("audio", { src: f.url, controls: true, preload: "none", attrs: { "aria-label": f.name } }))
-      : mediaThumb(f, { onClick: f.exists ? () => openFile(f, L.project, files, { discuss: discussFile }) : undefined }),
+      : mediaThumb(f, { onClick: f.exists ? () => openFile(f, L.project, files) : undefined }),
     h("div", { class: "thumb-caption", title: f.path }, f.name),
     h("div", { class: "small faint" }, [f.kind, fmt.bytes(f.bytes)].filter(Boolean).join(" · ")),
     h("div", { class: "row wrap" },
       roles.length ? button("Use as...", { small: true, onClick: () => useAs(f, roles, refs) }) : h("span", { class: "small faint" }, "view only"),
-      f.exists ? button("Add to library", { small: true, onClick: () => openLibraryAdd(formCtx(), f) }) : null,
-      discussFile(f)));
+      f.exists ? button("Add to library", { small: true, onClick: () => openLibraryAdd(formCtx(), f) }) : null));
 }
 
 function useAs(file, roles, refs) {
@@ -1121,7 +1114,7 @@ function buildPage(d) {
     loose.length
       ? section("Loose files", { count: loose.length },
           h("p", { class: "small muted lib-loose-note" }, "In the references folder, not named by any cast member, place or version."),
-          fileGrid(loose, { project: L.project, discuss: discussFile }))
+          fileGrid(loose, { project: L.project }))
       : null);
 }
 

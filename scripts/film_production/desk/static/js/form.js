@@ -188,7 +188,7 @@ const AFFECTED_WORDS = {
 };
 
 /** The mechanical list of what no longer agrees, with a count in its label. Each row names its item once. */
-export function affectedList(project, affected, model, title, onRamify, { rowLabel = "What does this touch?" } = {}) {
+export function affectedList(project, affected, model, title) {
   if (!affected.length) return h("div", { class: "small muted" }, `${title || "Out of date"}: nothing.`);
   return h("div", { class: "fm-affected" },
     title ? h("div", { class: "fm-sub" }, `${title} (${affected.length})`) : null,
@@ -202,9 +202,7 @@ export function affectedList(project, affected, model, title, onRamify, { rowLab
           named
             ? h("a", { class: "fm-aff-item", href }, x.text)
             : [h("a", { class: "fm-aff-item", href }, itemLabel(x.item, model)), x.text ? h("span", { class: "small" }, `: ${x.text}`) : null],
-          x.kind ? h("span", { class: "pill stale" }, AFFECTED_WORDS[x.kind] || x.kind.replace(/-/g, " ")) : null,
-          h("span", { class: "spacer" }),
-          onRamify ? button(rowLabel, { kind: "small ghost", onClick: () => onRamify(x) }) : null),
+          x.kind ? h("span", { class: "pill stale" }, AFFECTED_WORDS[x.kind] || x.kind.replace(/-/g, " ")) : null),
         x.cause ? h("div", { class: "small faint" }, x.cause) : null);
     })));
 }

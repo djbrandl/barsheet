@@ -28,7 +28,7 @@
 .tl-tc { font-size: 15px; color: var(--text); min-width: 78px; white-space: nowrap; }
 .tl-barbeat { display: inline-block; min-width: 104px; white-space: nowrap; }
 .tl-playbtn { min-width: 64px; justify-content: center; }
-.tl-notebtn { min-width: 132px; justify-content: center; }
+.tl-momentbtn { min-width: 190px; justify-content: center; }
 .tl-seg { display: inline-flex; gap: 2px; }
 .tl-seg .btn[aria-pressed="true"], .tl-opts > .btn[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
 

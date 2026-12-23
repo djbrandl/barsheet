@@ -175,55 +175,6 @@ export function button(label, { kind = "", onClick, title, disabled, small } = {
   return h("button", { class: `btn ${kind}${small ? " small" : ""}`.trim(), type: "button", title, disabled, on: onClick ? { click: onClick } : {} }, face(label));
 }
 
-// ----------------------------------------------------------------------------- discussions
-// The shell hands in how to look up a thread's summary ({turns, proposal, ...} or null); every Discuss button paints
-// its count and mark from it, and the shell repaints all of them in place when the threads list changes.
-let threadLookup = () => null;
-
-export function setThreadLookup(fn) {
-  threadLookup = typeof fn === "function" ? fn : () => null;
-}
-
-function paintDiscuss(b) {
-  const info = threadLookup(b.dataset.thread);
-  const turns = info && Number(info.turns) > 0 ? Number(info.turns) : 0;
-  const waiting = !!(info && info.proposal);
-  const sig = `${turns}|${waiting}`;
-  if (b.dataset.dsig === sig) return;
-  b.dataset.dsig = sig;
-  for (const c of [...b.querySelectorAll(".discuss-count, .discuss-mark")]) c.remove();
-  if (turns) b.appendChild(h("span", { class: "discuss-count", attrs: { "aria-hidden": "true" } }, String(turns)));
-  if (waiting) b.appendChild(h("span", { class: "discuss-mark", attrs: { "aria-hidden": "true" } }));
-  const turnsText = turns ? `${turns} ${turns === 1 ? "turn" : "turns"}` : "";
-  const waitText = waiting ? "a proposed change is waiting" : "";
-  b.title = [turnsText ? `${turnsText} in this conversation` : "", waitText].filter(Boolean).join("; ");
-  // the count and the mark are hidden from screen readers; the label says them instead
-  b.setAttribute("aria-label", [`Discuss ${b.dataset.label}`, turnsText, waitText].filter(Boolean).join(", "));
-}
-
-/**
- * The Discuss button of one item: opens the Claude dock on the item's thread (`key`, see the contract's thread keys).
- * opts: {mode, text, send} go to ctx.discuss; {kind} is the button class ("small" by default).
- */
-export function discussButton(ctx, key, label, { mode, text, send, kind = "small" } = {}) {
-  const b = h("button", {
-    class: `btn ${kind} discuss-btn`.trim(), type: "button", dataset: { thread: key, label },
-    on: { click: () => ctx.discuss(key, label, { mode, text, send }) },
-  }, face("Discuss"));
-  paintDiscuss(b);
-  return b;
-}
-
-/** Repaint every Discuss button's count and mark from the current threads list. */
-export function paintDiscussButtons(root = document) {
-  for (const b of root.querySelectorAll(".discuss-btn")) paintDiscuss(b);
-}
-
-/** A project-relative path (a `ref` thread can name it); an absolute or outside path cannot. */
-export function projectPath(path) {
-  return typeof path === "string" && path !== "" && !/^([a-z]:|[\\/]|\.\.([\\/]|$))/i.test(path);
-}
-
 export function emptyState(text) {
   return h("div", { class: "empty" }, text);
 }
@@ -497,16 +448,14 @@ export function mediaThumb(file, { onClick, shape = "" } = {}) {
 
 /**
  * Full-screen viewer for image and video {file}s. Left and right arrows move, Escape closes.
- * `discuss(file)`, when given, returns a control for the file shown (a Discuss button), placed in the bar.
  */
-export function lightbox(files, index = 0, { discuss } = {}) {
+export function lightbox(files, index = 0) {
   const items = (files || []).filter((f) => f && f.exists && f.url && (f.kind === "image" || f.kind === "video"));
   if (!items.length) return;
   let i = Math.min(Math.max(0, index), items.length - 1);
   const stage = h("div", { class: "lightbox-stage" });
   const caption = h("span", { class: "truncate" });
   const counter = h("span", { class: "faint nowrap" });
-  const extra = h("span", { class: "row" });
   const show = () => {
     const f = items[i];
     const failed = () => clear(stage).appendChild(h("div", { class: "lightbox-missing" }, missingText(f, true)));
@@ -516,7 +465,6 @@ export function lightbox(files, index = 0, { discuss } = {}) {
     caption.textContent = f.name;
     caption.title = f.path || "";
     counter.textContent = items.length > 1 ? `${i + 1} of ${items.length}` : "";
-    if (discuss) add(clear(extra), discuss(f));
   };
   const step = (d) => {
     i = (i + d + items.length) % items.length;
@@ -542,7 +490,7 @@ export function lightbox(files, index = 0, { discuss } = {}) {
   const closeButton = button("Close", { kind: "ghost", onClick: close });
   const box = h("div", { class: "lightbox", attrs: { role: "dialog", "aria-modal": "true" }, on: { mousedown: (e) => { if (e.target === stage) close(); } } },
     stage,
-    h("div", { class: "lightbox-bar" }, caption, counter, h("span", { class: "spacer" }), extra, closeButton),
+    h("div", { class: "lightbox-bar" }, caption, counter, h("span", { class: "spacer" }), closeButton),
     items.length > 1 ? h("button", { class: "lightbox-nav prev", type: "button", attrs: { "aria-label": "previous" }, on: { click: () => step(-1) } }, "‹") : null,
     items.length > 1 ? h("button", { class: "lightbox-nav next", type: "button", attrs: { "aria-label": "next" }, on: { click: () => step(1) } }, "›") : null);
   overlays().appendChild(box);
@@ -554,29 +502,27 @@ export function lightbox(files, index = 0, { discuss } = {}) {
 
 /**
  * A grid of thumbs with captions for a list of {file}s; images and video open in the lightbox, text in the reader.
- * `discuss(file)`, when given, returns a control shown under each caption and in the lightbox bar.
  */
-export function fileGrid(files, { project, shape = "", discuss } = {}) {
+export function fileGrid(files, { project, shape = "" } = {}) {
   const list = files || [];
   if (!list.length) return emptyState("No files.");
   return h("div", { class: "grid thumbs" }, list.map((f) =>
     h("div", {},
       f.kind === "audio" && f.url
         ? h("div", { class: `thumb ${shape} placeholder`.trim(), style: { padding: "8px" } }, h("audio", { src: f.url, controls: true, preload: "none" }))
-        : mediaThumb(f, { shape, onClick: () => openFile(f, project, list, { discuss }) }),
-      h("div", { class: "thumb-caption", title: f.path }, f.name),
-      discuss ? discuss(f) : null)));
+        : mediaThumb(f, { shape, onClick: () => openFile(f, project, list) }),
+      h("div", { class: "thumb-caption", title: f.path }, f.name))));
 }
 
 /**
  * Look at a {file}: an image or video in the lightbox (among `siblings` when given), text in the reader,
- * a folder as a grid of its files, audio in a small player. `discuss` goes on to the lightbox and a folder's grid.
+ * a folder as a grid of its files, audio in a small player.
  */
-export function openFile(file, project, siblings, { discuss } = {}) {
+export function openFile(file, project, siblings) {
   if (!file || !file.exists) return toast("That file is not on disk.", "error");
   if ((file.kind === "image" || file.kind === "video") && file.url) {
     const pool = (siblings || [file]).filter((f) => f && f.exists && f.url && (f.kind === "image" || f.kind === "video"));
-    return lightbox(pool, Math.max(0, pool.indexOf(file)), { discuss });
+    return lightbox(pool, Math.max(0, pool.indexOf(file)));
   }
   if (file.kind === "text" && file.text_url) return reader({ title: file.name, textUrl: file.text_url });
   if (file.kind === "audio" && file.url) {
@@ -586,7 +532,7 @@ export function openFile(file, project, siblings, { discuss } = {}) {
     const body = h("div", {}, spinner());
     modal({ title: file.name, body, wide: true });
     return api.files(project, file.path).then(
-      (d) => clear(body).appendChild(fileGrid(d.files, { project, discuss })),
+      (d) => clear(body).appendChild(fileGrid(d.files, { project })),
       (e) => clear(body).appendChild(h("p", { class: "red" }, errorText(e))));
   }
   return toast("This kind of file cannot be shown here.", "error");

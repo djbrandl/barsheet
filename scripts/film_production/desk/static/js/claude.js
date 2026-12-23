@@ -635,6 +635,10 @@ export function mountPanel(el, shell) {
     threadLabel.textContent = title || t.label;
     threadLabel.title = title ? `project ${t.project}` : general ? t.label : `${t.label} (${t.key})`;
     threadsBtn.hidden = plat;
+    // a change Claude proposed in another conversation waits there for an answer
+    const waits = plat || !shell.threads ? 0 : shell.threads().filter((x) => x.proposal && x.key !== t.key).length;
+    relabel(threadsBtn, waits ? `Other conversations (${waits} ${waits === 1 ? "waits" : "wait"} for you)` : "Other conversations");
+    moreSummary.classList.toggle("waits", waits > 0);
     noteBtn.hidden = plat;
     routinesBtn.hidden = plat;
     const going = goingNext(t.project);

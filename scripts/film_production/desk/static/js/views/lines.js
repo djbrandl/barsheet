@@ -4,8 +4,8 @@
 // line.add / line.set / line.remove. No voice is made here.
 
 import { api } from "../api.js";
-import { h, clear, fmt, button, section, emptyState, errorText, discussButton } from "../ui.js";
-import { activityButton } from "../activity.js";
+import { h, clear, fmt, button, section, emptyState, errorText, moreMenu } from "../ui.js";
+import { activityItem } from "../activity.js";
 import { openLineAdd, openLineForm } from "../forms.js";
 import { runOp } from "../form.js";
 import { openRun } from "../runs.js";
@@ -84,8 +84,7 @@ export function linesPart(ctx, title = "Lines") {
           kinds.map((k) => h("span", { class: `pill ${MARK[k][0]}` }, MARK[k][1])),
           h("span", { class: "spacer" }),
           up, down, edit,
-          activityButton(ctx, key, `${P.scene} line ${ln.id}`),
-          discussButton(ctx, key, `${P.scene} line ${ln.id}`)),
+          moreMenu(`${P.scene} line ${ln.id}`, [activityItem(ctx, key, `${P.scene} line ${ln.id}`)])),
         h("div", { class: "ln-text" }, ln.text || ""),
         ln.note ? h("div", { class: "small muted" }, ln.note) : null,
         soundsOf(ln.id).length

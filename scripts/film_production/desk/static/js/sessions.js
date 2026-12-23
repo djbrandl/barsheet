@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, button, field, modal, moreMenu, promptDialog, spinner, errorText, reader, toast } from "./ui.js";
 import { runOp, refusalView } from "./form.js";
-import { activityButton, toastUndo } from "./activity.js";
+import { activityItem, toastUndo } from "./activity.js";
 import { textRows } from "./compare.js";
 import { pickCard } from "./pickcard.js";
 import { stepHref } from "./nav.js";
@@ -100,8 +100,7 @@ function session(ctx, d, s, reload) {
       h("span", { class: "fl-row-acts" },
         s.notes && s.notes.text_url ? button("Read the notes", { small: true, onClick: () => reader({ title: s.title, textUrl: s.notes.text_url }) })
           : h("span", { class: "small amber" }, "The text of these notes is missing from the world's folder."),
-        activityButton(c, `session:${s.id}`, s.title),
-        moreMenu(`the notes ${s.title}`, [["Remove these notes", () => removeNotes(ctx(), s)]]))),
+        moreMenu(`the notes ${s.title}`, [["Remove these notes", () => removeNotes(ctx(), s)], activityItem(c, `session:${s.id}`, s.title)]))),
     h("h4", { class: "ses-sub" }, "Films and scenes"), found(ctx, d, s, reload),
     h("h4", { class: "ses-sub" }, "Campaign file"), campaign(ctx, d, s, reload));
 }

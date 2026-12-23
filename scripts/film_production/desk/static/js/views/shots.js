@@ -3,9 +3,9 @@
 // starting a run. The takes are watched and judged on Pick.
 
 import { api, ApiError } from "../api.js";
-import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, promptDialog, errorText, refusalWords, openFile, discussButton } from "../ui.js";
+import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, promptDialog, errorText, refusalWords, openFile, moreMenu } from "../ui.js";
 import { face, titled } from "../icons.js";
-import { activityButton } from "../activity.js";
+import { activityItem } from "../activity.js";
 import { openJobForm, openJobAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { packagePanel } from "../panels.js";
 import { runOp } from "../form.js";
@@ -487,24 +487,20 @@ function checkLines(lines) {
 }
 
 /**
- * Make the job a draft or final (job.grade). The answer is shown in the pane's grade box, outside the facts, so it
+ * The row of the job's More that makes it a draft or final (job.grade). The answer is shown in the pane's grade box, outside the facts, so it
  * survives the redraw the new grade causes: the grade's own line, or the server's refusal (a turn running).
  */
-function gradeButtons(job) {
+function gradeItem(job) {
   const to = job.grade === "draft" ? "final" : "draft";
   const project = S.project;
   let busy = false;
-  const btn = button(to === "draft" ? "Make it a draft" : "Make final", {
-    small: true,
-    onClick: async () => {
-      if (busy || !S || !S.pane) return;
-      busy = true;
-      const res = await runOp(project, { op: "job.grade", scene: job.scene, id: job.id, grade: to }, { host: S.pane.gradeOut });
-      busy = false;
-      if (res) await afterWrite(project);
-    },
-  });
-  return btn;
+  return [to === "draft" ? "Make it a draft" : "Make it final", async () => {
+    if (busy || !S || !S.pane) return;
+    busy = true;
+    const res = await runOp(project, { op: "job.grade", scene: job.scene, id: job.id, grade: to }, { host: S.pane.gradeOut });
+    busy = false;
+    if (res) await afterWrite(project);
+  }];
 }
 
 function factsView(job) {
@@ -516,23 +512,23 @@ function factsView(job) {
       job.on_ladder ? null : pill("history", "history"),
       job.scene_name ? h("span", { class: "muted" }, job.scene_name) : null,
       h("span", { class: "spacer" }),
-      button("Edit the job", { small: true, onClick: () => openJobForm(S.ctx, job.id) }),
-      button("Add a flag", { small: true, onClick: () => openFlagAdd(S.ctx, `job:${job.id}`) }),
-      activityButton(S.ctx, `job:${job.id}`, `the job ${job.id}`),
-      discussButton(S.ctx, `job:${job.id}`, `the job ${job.id}`)),
+      button("Edit", { small: true, title: `Edit the job ${job.id}`, onClick: () => openJobForm(S.ctx, job.id) }),
+      moreMenu(`the job ${job.id}`, [gradeItem(job),
+        ["Add a flag", () => openFlagAdd(S.ctx, `job:${job.id}`)],
+        activityItem(S.ctx, `job:${job.id}`, `the job ${job.id}`)])),
     job.replaces || job.history ? h("p", { class: "muted small" }, job.replaces ? `It ${job.replaces}.` : job.history) : null,
     h("dl", { class: "kv" },
       h("dt", {}, "Shots"), h("dd", {}, job.shots && job.shots.length ? job.shots.join(", ") : "none"),
       h("dt", {}, "Route"), h("dd", {}, runOf(job).route || h("span", { class: "faint" }, "none: this job cannot run")),
       h("dt", {}, "Duration"), h("dd", {}, job.duration_s ? `${job.duration_s} s` : "not set"),
-      h("dt", {}, "Meant as"), h("dd", {}, h("span", { class: "row wrap" }, gradePill(job.grade), gradeButtons(job))),
+      h("dt", {}, "Meant as"), h("dd", {}, gradePill(job.grade)),
       h("dt", {}, "Prompt"),
       h("dd", {},
         prompt
           ? h("span", { class: "row wrap" },
               versionMenu(S.project, { scope: job.id, kind: "prompt", text: true, what: `the prompt of ${job.id}` }, prompt, promptMoved),
-              prompt.file ? button("Read the prompt", { kind: "small", onClick: () => openFile(prompt.file, S.project) }) : null,
-              newPromptButton(job, "Write a new version"))
+              prompt.file ? button("Read", { kind: "small", onClick: () => openFile(prompt.file, S.project) }) : null,
+              newPromptButton(job, "Edit"))
           : h("span", { class: "row wrap" }, "none yet", newPromptButton(job, "Write the prompt"))),
       h("dt", {}, "Continuity"),
       h("dd", {}, continuityLines(job.continuity, h("a", { href: stepHref(S.project, job.film, "storyboard", job.scene) }, "The scene on the Storyboard"))),

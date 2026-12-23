@@ -210,7 +210,7 @@ export function madeFor(ctx, e, { href, model }) {
 }
 
 /** The pictures made to choose from: side by side on a wanted entry, folded on one that has its picture. */
-export function choices(ctx, e, { model, discuss }) {
+export function choices(ctx, e, { model }) {
   const all = arr(e.candidates);
   if (!all.length) return null;
   const out = h("div", { class: "fm-out" });
@@ -236,7 +236,7 @@ export function choices(ctx, e, { model, discuss }) {
           there ? reviewItem(ctx, `library:${e.id}`, `${num(c.id)} for ${e.id}`, c.file.path) : null,
           ["Remove", act("remove", c)]])];
     return h("div", { class: "as-choice", dataset: { pick: c.id } },
-      mediaThumb(c.file || { exists: false, kind: "image", name: c.id }, { shape: "as-choice-thumb", onClick: there ? () => openFile(c.file, ctx.project, files(rows), { discuss }) : undefined }),
+      mediaThumb(c.file || { exists: false, kind: "image", name: c.id }, { shape: "as-choice-thumb", onClick: there ? () => openFile(c.file, ctx.project, files(rows)) : undefined }),
       h("div", { class: "small", title: c.seed === null || c.seed === undefined ? "" : `seed ${c.seed}` }, num(c.id).replace("no", "No"), c.label ? `: ${c.label}` : "", c.from ? h("span", { class: "muted" }, `, made from ${num(c.from)}`) : null),
       h("div", { class: "row wrap" }, presses));
   };

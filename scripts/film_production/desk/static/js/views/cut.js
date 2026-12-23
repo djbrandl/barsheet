@@ -12,9 +12,9 @@
 import { api } from "../api.js";
 import { stepHref } from "../nav.js";
 import { opAction, refusalView } from "../form.js";
-import { h, add, clear, fmt, button, section, field, emptyState, spinner, toast, attempt, modal, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
+import { h, add, clear, fmt, button, section, field, emptyState, spinner, toast, attempt, modal, promptDialog, errorText, isTyping, moreMenu } from "../ui.js";
 import { relabel } from "../icons.js";
-import { activityButton, toastUndo } from "../activity.js";
+import { activityItem, toastUndo } from "../activity.js";
 import { cutWatch } from "../cutwatch.js";
 
 const DEFAULT_FPS = 24;
@@ -548,7 +548,7 @@ function paint(mine) {
   const t = Math.min(clockNow(E), D.length);
   setText(els.tc, fmt.tc(t));
   setText(els.barBeat, barBeat(D, t));
-  relabel(els.noteBtn, `Note at ${fmt.tc(t)}`);
+  relabel(els.momentBtn, `Tell Claude about ${fmt.tc(t)}`);
   setText(els.now, E.nowText || NOTHING);
   setText(els.msg, E.msg || "");
   els.msg.classList.toggle("red", !!E.msgRed);
@@ -966,14 +966,12 @@ function build(mine) {
       reflect(mine);
     },
   });
-  els.noteBtn = button("Note at 00:00.00", { kind: "tl-notebtn", small: true, onClick: () => addNote(mine) });
-  const momentBtn = button("Discuss this moment", { small: true, onClick: () => discussMoment(mine) });
+  els.momentBtn = button("Tell Claude about 00:00.00", { kind: "tl-momentbtn", small: true, onClick: () => tellMoment(mine) });
   const opts = h("div", { class: "row wrap tl-opts" },
     h("span", { class: "faint small" }, "Picture"),
     h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "Picture source" } }, els.sourceBtns),
     els.soundBtn,
-    els.noteBtn,
-    momentBtn,
+    els.momentBtn,
     h("span", { class: "spacer" }));
 
   els.head = h("div", { class: "tl-headbox" });
@@ -1111,9 +1109,9 @@ function renderHead(mine) {
       D.scene.name ? h("span", { class: "faint mono" }, D.scene.id) : null,
       h("span", { class: "muted small" }, D.planned === null ? "no length yet" : `planned ${fmt.tc(D.planned)}`),
       h("span", { class: "spacer" }),
-      activityButton(mine.ctx, `timeline:${D.scene.id}`, `the timeline of ${D.scene.id}`),
-      discussButton(mine.ctx, `timeline:${D.scene.id}`, `the timeline of ${D.scene.id}`),
-      picker);
+      picker,
+      moreMenu(`the timeline of ${D.scene.id}`, [["Write a note at this moment", () => addNote(mine)],
+        activityItem(mine.ctx, `timeline:${D.scene.id}`, `the timeline of ${D.scene.id}`)]));
   });
   patch(els.banner, JSON.stringify([D.shots.length > 0, D.length > 0, D.said]), () => (D.shots.length
     ? D.said.map((x) => h("p", { class: "small muted" }, x))
@@ -1587,8 +1585,7 @@ function renderInspector(mine) {
         a.fromLine && !a.fromCurrent ? h("span", { class: "pill stale", title: "The line's text or voice changed since this sound was made, or the line is gone" }, "out of date") : null,
         f && f.name ? h("span", { class: "faint small truncate", title: f.path || "" }, `${f.name}${f.bytes ? `, ${fmt.bytes(f.bytes)}` : ""}${f.exists === false ? " (not on disk)" : ""}`) : null,
         h("span", { class: "spacer" }),
-        activityButton(mine.ctx, `audio:${scene}/${id}`, `the sound ${a.label || id}`),
-        discussButton(mine.ctx, `audio:${scene}/${id}`, `the sound ${a.label || id}`),
+        moreMenu(`the sound ${a.label || id}`, [activityItem(mine.ctx, `audio:${scene}/${id}`, `the sound ${a.label || id}`)]),
         button("Close", { kind: "ghost small", onClick: () => select(mine, id) })),
       h("div", { class: "tl-insp-grid" },
         line("Label", inputs.label, "label"),
@@ -1762,13 +1759,13 @@ async function addNote(mine) {
   if (ok) await afterWrite(mine, project);
 }
 
-/** The scene's timeline thread, the box prefilled with the playhead's time. */
-function discussMoment(mine) {
+/** The chat, its box begun with the scene and the playhead's time. */
+function tellMoment(mine) {
   if (!mine.D) return;
   pause(mine);
   const t = round(Math.min(clockNow(mine.eng), mine.D.length), 2);
   const scene = mine.D.scene.id;
-  mine.ctx.discuss(`timeline:${scene}`, `the timeline of ${scene}`, { text: `At ${fmt.tc(t)}: ` });
+  mine.ctx.discuss("project", null, { mode: "do", text: `In ${scene}, at ${fmt.tc(t)}: ` });
 }
 
 // ----------------------------------------------------------------------------- keys
