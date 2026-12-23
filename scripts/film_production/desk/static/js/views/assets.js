@@ -461,7 +461,8 @@ function castCard(c, sheets) {
     pictureThere(sheet)
       ? mediaThumb(sheet, { onClick: () => openFile(sheet, L.project, sheets, { discuss: discussFile }) })
       : noPicture(`cast:${c.name}`, "sheet", sheet),
-    h("div", { class: "row" }, h("span", { class: "card-title truncate" }, c.name), h("span", { class: "spacer" }),
+    h("div", { class: "card-title" }, c.name),
+    h("div", { class: "row wrap" },
       button("Edit", { small: true, kind: "small ghost", title: `Edit ${c.name}`, onClick: () => openCastForm(formCtx(), c.name) }),
       activityButton(L.ctx, `cast:${c.name}`, c.name),
       discussButton(L.ctx, `cast:${c.name}`, c.name)),
@@ -483,7 +484,8 @@ function placeCard(l, plates) {
     pictureThere(plate)
       ? mediaThumb(plate, { onClick: () => openFile(plate, L.project, plates, { discuss: discussFile }) })
       : noPicture(`place:${l.name}`, "plate", plate),
-    h("div", { class: "row" }, h("span", { class: "card-title truncate" }, l.name), h("span", { class: "spacer" }),
+    h("div", { class: "card-title" }, l.name),
+    h("div", { class: "row wrap" },
       button("Edit", { small: true, kind: "small ghost", title: `Edit ${l.name}`, onClick: () => openLocationForm(formCtx(), l.name) }),
       activityButton(L.ctx, `location:${l.name}`, l.name),
       discussButton(L.ctx, `location:${l.name}`, l.name)),
