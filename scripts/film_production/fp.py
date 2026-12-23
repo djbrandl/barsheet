@@ -5136,7 +5136,7 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
         except Exception:  # the executor's own failure: the job is not compared, never a traceback
             continue
         for t in jb["takes"]:
-            made, aimed = t.get("target"), jb.get("target")
+            made, aimed = (x if isinstance(x, str) else None for x in (t.get("target"), jb.get("target")))
             if made and aimed and made != aimed:
                 was, is_ = ((targets.TARGETS.get(m) or {}).get("label", m) for m in (made, aimed))
                 add(f"take:{jid}/{t['n']}", "stale-take", f"take {t['n']} of {jid} was made with {was}; the job is aimed at "

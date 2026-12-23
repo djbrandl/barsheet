@@ -127,7 +127,7 @@ def job_target(job: dict) -> str | None:
     """The job's target; a v3 job has none: seedance when its route names seedance."""
     t = job.get("target")
     if t:
-        return t
+        return t if isinstance(t, str) else None
     return "seedance" if "seedance" in str(job.get("route") or "").lower() else None
 
 

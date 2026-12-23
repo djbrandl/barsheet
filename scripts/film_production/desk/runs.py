@@ -1212,6 +1212,10 @@ class RunManager:
     def _job(self, pdir: Path, job, L: fp.Ledger | None = None) -> dict:
         """The job's facts, or RunError(409) with the reason. L: the ledger as read."""
         at = self._job_folder(pdir, job, L)
+        aimed = targets.TARGETS.get(targets.job_target(at["jb"]) or "", {})
+        if aimed.get("kind") != "paid":  # its job.json is of before it was aimed elsewhere: never run, never charged
+            raise RunError(409, f"job {job} is aimed at {aimed['label']}, not at a paid model: aim it at Seedance 2.5 first" if aimed
+                           else f"job {job} names no target the desk runs")
         if outside := fp.outside_prompt(at["L"], at["jb"]):
             raise RunError(409, outside)
         jdir = at["dir"]

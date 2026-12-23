@@ -771,6 +771,33 @@ def test_noledger_the_desk_registers_the_take(desk, monkeypatch):
     assert log_entries(desk.alpha)[-1]["take"] == 1
 
 
+def test_a_job_aimed_at_the_local_model_starts_no_paid_take(desk):
+    q = ready(desk.mgr)  # the price is on the page; the job is aimed elsewhere in another tab
+    assert fp.main(["job", str(desk.alpha), "s01", "set", "j_a", "--target", "h3"]) in (0, None)
+    with pytest.raises(runs.RunError, match="aimed at MiniMax H3"):
+        desk.mgr.start("alpha", q["id"], 1.32, "test", None)
+    with pytest.raises(runs.RunError, match="aimed at MiniMax H3"):
+        desk.mgr.prepare("alpha", "j_a")
+    assert job_takes(desk.alpha) == [] and log_entries(desk.alpha) == []
+    assert fp.main(["job", str(desk.alpha), "s01", "set", "j_a", "--target", "seedance"]) in (0, None)
+    assert ready(desk.mgr)["usd"] == 1.32
+
+
+@pytest.mark.parametrize("odd", [["h3"], {"a": 1}])
+def test_a_target_that_is_no_word_breaks_no_read(desk, odd):
+    f = desk.alpha / "production.json"
+    data = json.loads(f.read_text(encoding="utf-8"))
+    [jb] = [j for s in data["scenes"] for j in s["jobs"] if j["id"] == "j_a"]
+    jb["takes"], jb["target"] = [{"n": 1, "path": "x.mp4", "target": odd}], "seedance"
+    f.write_text(json.dumps(data), encoding="utf-8")
+    fp.affected(fp.Ledger(str(desk.alpha)).load())
+    jb["target"] = odd
+    f.write_text(json.dumps(data), encoding="utf-8")
+    L = fp.Ledger(str(desk.alpha)).load()
+    fp.affected(L)
+    assert "no target the desk runs" in desk.mgr.run_view(desk.alpha, L, fp.resolve_scope(L.data, "j_a")[1])["why_not"]
+
+
 @pytest.mark.parametrize("route", runs.targets.KLING_ROUTES)
 def test_a_route_that_makes_a_kling_take_is_never_started_nor_priced(desk, route):
     q = ready(desk.mgr)
