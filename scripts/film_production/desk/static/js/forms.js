@@ -5,6 +5,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast } from "./ui.js";
 import { fieldForm, opAction, runOp, ramifyToggle, saveNotices, withDialogRamify, refusalView } from "./form.js";
+import { toastUndo } from "./activity.js";
 import { sourceFields } from "./sources.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -106,7 +107,7 @@ function savedWords(title) {
 }
 
 /**
- * After a save: the dialog closes and a short notice says what was saved, what the tool notes, what no longer agrees. With
+ * After a save: the dialog closes and a short notice says what was saved (with Undo in it after a removal), what the tool notes, what no longer agrees. With
  * words typed while it was saved it stays open: the form says that they are not saved.
  */
 function saved(ctx, title, res, close, { said, go, after } = {}) {
@@ -114,9 +115,11 @@ function saved(ctx, title, res, close, { said, go, after } = {}) {
   close();
   const n = arr(res && res.affected).length;
   const notes = saveNotices(res);
-  toast([said || savedWords(title), ...notes,
+  const words = [said || savedWords(title), ...notes,
     n ? `${n} ${n === 1 ? "thing does" : "things do"} not agree with the rest now: see Out of date.` : "",
-    res && res.change && res.change.ramify ? "Claude is reviewing what it touches." : ""].filter(Boolean).join(" "), "ok", n || notes.length ? 9000 : 4000);
+    res && res.change && res.change.ramify ? "Claude is reviewing what it touches." : ""].filter(Boolean).join(" ");
+  if (res && res.removed && res.change) toastUndo(ctx, words, { n: res.change.n });
+  else toast(words, "ok", n || notes.length ? 9000 : 4000);
   if (after) after();
   if (go) go();
 }
@@ -137,13 +140,12 @@ function pictureOptions(data, key, name) {
   return [...inboxOptions(data, IMAGE_EXT), ...named.map((e) => [e.path, `${((e.parent && e.parent.change) || e.about || e.file.name).slice(0, 80)} (${e.id})`])];
 }
 
-/** A remove button: after the op the dialog shows its lines and what no longer agrees (`shown(res)`). */
-export function removeAction(ctx, label, body, what, shown) {
+/** A remove button, one press: after the op the notice (`shown(res)`) says what went, with Undo in it. */
+export function removeAction(ctx, label, body, shown) {
   return opAction({
     project: ctx.project, label, kind: "small danger", body,
-    confirm: () => confirmDialog({ title: label, text: what, confirmLabel: "Remove", kind: "danger" }),
     onDone: async (res) => {
-      shown(res);
+      shown({ ...res, removed: true });
       await refreshAll(ctx).catch(() => {});
     },
   }).el;
@@ -177,8 +179,7 @@ export function openSceneForm(ctx, sid) {
       const form = fieldForm({ project: ctx.project, op: "scene.set", fixed: { sid }, fields: sceneFields(data, false), values: sceneValues(sc), model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
       return {
         el: h("div", {}, form.el,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this scene", { op: "scene.remove", sid },
-            `Remove scene ${sid}? The ledger refuses while it has versions, shots, jobs or sound.`, (res) => added(res, { said: `The scene ${sid} is removed.` })))),
+          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this scene", { op: "scene.remove", sid }, (res) => added(res, { said: `The scene ${sid} is removed.` })))),
         refresh: (d) => { const s = sceneOf(d, sid); if (s) form.refresh(sceneValues(s)); },
       };
     },
@@ -248,8 +249,7 @@ export function openShotForm(ctx, scene, id, onRemoved) {
       const form = fieldForm({ project: ctx.project, op: "shot.set", fixed: { scene, id }, fields: shotFields(data, false), values: shotValues(s), model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
       return {
         el: h("div", {}, form.el,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this shot", { op: "shot.remove", scene, id },
-            `Remove shot ${id}? The ledger refuses while it has board or paint versions or a job sends it.`, (res) => added(res, { said: `The shot ${id} is removed.`, after: onRemoved })))),
+          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this shot", { op: "shot.remove", scene, id }, (res) => added(res, { said: `The shot ${id} is removed.`, after: onRemoved })))),
         refresh: (d) => { const x = findShot(d, scene, id); if (x) form.refresh(shotValues(x)); },
       };
     },
@@ -329,46 +329,6 @@ export function openLineAdd(ctx, scene, onAdded) {
   });
 }
 
-/**
- * "Remove the line and its sounds": line.remove refuses while sounds made from the line are placed, so after the
- * confirm each of those sounds is taken off the timeline first (the audio remove), then the line goes.
- */
-function removeWithSounds(ctx, data, scene, id, done) {
-  const out = h("div", { class: "fm-out" });
-  let busy = false;
-  const btn = button("Remove the line and its sounds", {
-    kind: "small danger",
-    onClick: async () => {
-      if (busy) return;
-      const sc = arr(data.model && data.model.scenes).find((x) => x.sid === scene);
-      const sounds = arr(sc && sc.audio).filter((a) => a && a.made_from && a.made_from.line === id);
-      const what = sounds.length
-        ? `Remove line ${id} of ${scene}, and take ${sounds.map((a) => a.id).join(", ")} (placed from it) off the timeline? The sound files stay on disk.`
-        : `Remove line ${id} of ${scene}? No sound is placed from it.`;
-      if ((await confirmDialog({ title: "Remove the line and its sounds", text: what, confirmLabel: "Remove", kind: "danger" })) !== true) return;
-      busy = true;
-      btn.setAttribute("aria-disabled", "true");
-      clear(out);
-      try {
-        for (const a of sounds) await api.audioRemove(ctx.project, { scene, id: a.id });
-      } catch (e) {
-        add(out, h("div", { class: "hint red" }, `The line was kept: a sound could not be taken off the timeline: ${errorText(e)}`));
-        busy = false;
-        btn.setAttribute("aria-disabled", "false");
-        return;
-      }
-      const res = await runOp(ctx.project, { op: "line.remove", scene, id, keep_audio: false }, { host: out, model: data.model });
-      busy = false;
-      btn.setAttribute("aria-disabled", "false");
-      if (res) {
-        done(res);
-        await refreshAll(ctx).catch(() => {});
-      }
-    },
-  });
-  return h("div", {}, btn, out);
-}
-
 /** Edit a spoken line (line.set); remove it (line.remove), with or without its placed sounds. */
 export function openLineForm(ctx, scene, id, onChanged) {
   return formDialog(ctx, `${scene} line ${id}`, {
@@ -382,8 +342,8 @@ export function openLineForm(ctx, scene, id, onChanged) {
       const done = (res) => { added(res, { said: `The line ${id} is removed.`, after: onChanged }); };
       return {
         el: h("div", {}, form.el, h("div", { class: "fm-danger row wrap" },
-          removeWithSounds(ctx, data, scene, id, done),
-          removeAction(ctx, "Remove the line, keep its sounds", { op: "line.remove", scene, id, keep_audio: true }, `Remove line ${id} of ${scene}? The sounds placed from it stay on the timeline.`, done))),
+          removeAction(ctx, "Remove the line and its sounds", { op: "line.remove", scene, id, with_audio: true }, done),
+          removeAction(ctx, "Remove the line, keep its sounds", { op: "line.remove", scene, id, keep_audio: true }, done))),
         refresh: (d) => { const x = lineEntry(d, scene, id); if (x) form.refresh(x); },
       };
     },
@@ -403,7 +363,7 @@ export function openCastForm(ctx, name) {
       if (!c) return { el: h("p", { class: "red" }, `${name} is not in the cast.`) };
       const form = fieldForm({ project: ctx.project, op: "cast.set", fixed: { name }, fields: castFields(data, name), values: c, model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); }, extra: voicesBlock(again) });
       return {
-        el: h("div", {}, form.el, h("div", { class: "fm-danger" }, removeAction(ctx, "Remove from the cast", { op: "cast.remove", name }, `Remove ${name} from the cast? Files stay on disk.`, (res) => added(res, { said: `${name} is removed from the cast.` })))),
+        el: h("div", {}, form.el, h("div", { class: "fm-danger" }, removeAction(ctx, "Remove from the cast", { op: "cast.remove", name }, (res) => added(res, { said: `${name} is removed from the cast.` })))),
         refresh: (d) => { const x = castEntry(d, name); if (x) form.refresh(x); },
       };
     },
@@ -432,7 +392,7 @@ export function openLocationForm(ctx, name) {
       if (!l) return { el: h("p", { class: "red" }, `${name} is not a place of this world.`) };
       const form = fieldForm({ project: ctx.project, op: "location.set", fixed: { name }, fields: placeFields(data, name), values: l, model: data.model, onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); } });
       return {
-        el: h("div", {}, form.el, h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this place", { op: "location.remove", name }, `Remove the place ${name}? Files stay on disk.`, (res) => added(res, { said: `The place ${name} is removed.` })))),
+        el: h("div", {}, form.el, h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this place", { op: "location.remove", name }, (res) => added(res, { said: `The place ${name} is removed.` })))),
         refresh: (d) => { const x = placeEntry(d, name); if (x) form.refresh(x); },
       };
     },
@@ -479,7 +439,7 @@ export function openLibraryForm(ctx, id) {
             e.wanted ? h("div", { class: "thumb placeholder" }, `wanted ${e.kind}`) : mediaThumb({ exists: !!e.url || e.kind === "text", url: e.url, kind: e.kind, name: e.path }),
             h("div", {}, h("div", { class: "mono small" }, e.wanted ? "no file yet" : e.path), h("div", { class: "small muted" }, [e.kind, arr(e.used_by).length ? `used by ${arr(e.used_by).join(", ")}` : "used by no job"].join(" · ")))),
           form.el,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove from the library", { op: "ref.remove", id }, `Remove ${id} from the library? The file stays where it is.`, (res) => added(res, { said: `${id} is removed from the library.` })))),
+          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove from the library", { op: "ref.remove", id }, (res) => added(res, { said: `${id} is removed from the library.` })))),
         refresh: (d) => { const x = libEntry(d, id); if (x) form.refresh(x); },
       };
     },
@@ -664,7 +624,7 @@ export function openLockForm(ctx, id, preset = {}) {
         el: h("div", {},
           k.state === "locked" ? h("p", { class: "small amber" }, `${id} is locked: its words cannot change and it cannot be removed until it is unlocked.`) : null,
           form.el, hist,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this lock", { op: "lock.remove", id }, `Remove lock ${id}? Its words and history go with it.`, (res) => added(res, { said: `The lock ${id} is removed.` })))),
+          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this lock", { op: "lock.remove", id }, (res) => added(res, { said: `The lock ${id} is removed.` })))),
         refresh: (d) => { const x = lockEntry(d, id); if (x) { form.refresh(lockValues(x)); clear(hist).appendChild(lockHistory(x)); } },
       };
     },
@@ -794,8 +754,10 @@ function refsBlock(ctx, data, sc, jb, again) {
   };
   const clearAll = opAction({
     project: ctx.project, label: "Remove all", kind: "small ghost", body: { op: "job.ref.clear", scene: sc.sid, id: jb.id },
-    confirm: () => confirmDialog({ title: "Remove all references", text: `Stop sending every library entry with ${jb.id}? The entries stay in the library.`, confirmLabel: "Remove all", kind: "danger" }),
-    onDone: again,
+    onDone: async (res) => {
+      toastUndo(ctx, `${jb.id} sends no library entry any more. The entries stay in the library.`, { n: res.change && res.change.n, after: again });
+      await again();
+    },
   });
   fillPick();
   paint();
@@ -874,7 +836,7 @@ function segmentsBlock(ctx, data, sc, jb, again) {
         },
       })),
     addOut,
-    opAction({ project: ctx.project, label: "Clear the chain", kind: "small ghost", body: { op: "job.segment.clear", scene: sc.sid, id: jb.id }, confirm: () => confirmDialog({ title: "Clear the chain", text: `Remove every segment of ${jb.id}?`, confirmLabel: "Clear", kind: "danger" }), onDone: again }).el);
+    opAction({ project: ctx.project, label: "Clear the chain", kind: "small ghost", body: { op: "job.segment.clear", scene: sc.sid, id: jb.id }, onDone: async (res) => { toastUndo(ctx, `Every segment of ${jb.id} is removed.`, { n: res.change && res.change.n, after: again }); await again(); } }).el);
   return { el: host, refresh: (d, j) => { model = d.model; job = j; paint(); } };
 }
 
@@ -894,7 +856,8 @@ export function openJobForm(ctx, jid) {
           { key: "target", label: "Target", kind: "select", options: () => vocab(cur, "targets").map((t) => [t, (cur.model.vocab.target_labels || {})[t] || t]) },
           { key: "duration", label: "Duration (seconds)", kind: "num" },
           { key: "shots", label: "Shots", kind: "checks", options: shotOpts, empty: "The scene has no shots." },
-          { key: "route", label: "Provider route", kind: "text" },
+          // the desk picks the route from the target; only a job.json written by hand can hold another
+          ...(jb.by_hand ? [{ key: "route", label: "Provider route", kind: "text" }] : []),
         ],
       });
       const h3form = fieldForm({
@@ -938,28 +901,70 @@ export function openJobForm(ctx, jid) {
   });
 }
 
-/** Add a job to a scene (job.add); `onAdded(jid)` after the save. */
+/** The sheets, then the plates, of the cast and places of `shots`: [{what, name, file}], what a new job sends at first. */
+function picturesOf(data, sc, shots) {
+  const of = arr(sc && sc.shots).filter((x) => shots.includes(x.id));
+  const row = (what, name, file) => (file && file.exists ? [{ what, name, file }] : []);
+  return [
+    ...[...new Set(of.flatMap((x) => arr(x.cast)))].flatMap((n) => row("cast", n, (castEntry(data, n) || {}).sheet_file)),
+    ...[...new Set(of.map((x) => x.location).filter(Boolean))].flatMap((n) => row("location", n, (placeEntry(data, n) || {}).plate_file)),
+  ];
+}
+
+/**
+ * Add a job to a scene (job.add); `onAdded(jid)` after the save. The shots no job makes yet are ticked, and with each shot the
+ * pictures of its cast and places: what is ticked is what the job sends, no more than its model takes.
+ */
 export function openJobAdd(ctx, scene, onAdded) {
   return formDialog(ctx, "Add a job", {
     build: (data, again, close, added) => {
-      let sceneSel = scene || (arr(data.model.scenes)[0] || {}).sid || "";
+      const at = { scene: scene || (arr(data.model.scenes)[0] || {}).sid || "", target: "seedance", shots: [], out: new Set() };
+      const sc = () => sceneOf(data, at.scene);
+      const free = () => { const made = arr(sc() && sc().jobs).flatMap((j) => arr(j.shots)); return arr(sc() && sc().shots).map((x) => x.id).filter((x) => !made.includes(x)); };
+      const shotBox = h("div", { class: "fm-checks", attrs: { role: "group", "aria-label": "Shots" } });
+      const pictureBox = h("div", { attrs: { role: "group", "aria-label": "Pictures it sends" } });
+      const key = (p) => `${p.what}:${p.name}`;
+      const tick = (checked, onChange, disabled = false) => h("input", { type: "checkbox", checked, disabled, on: { change: (e) => onChange(e.target.checked) } });
+      const paintShots = () => {
+        const all = arr(sc() && sc().shots);
+        add(clear(shotBox), all.length ? all.map((x) => h("label", { class: "fm-checkitem small" }, tick(at.shots.includes(x.id), (on) => {
+          at.shots = all.map((y) => y.id).filter((y) => (y === x.id ? on : at.shots.includes(y)));
+          paintPictures();
+        }), " ", x.id)) : h("span", { class: "small faint" }, "The scene has no shots."));
+      };
+      const limit = () => { const n = ((sc() || {}).pictures || {})[at.target]; return n === null || n === undefined ? Infinity : n; };
+      const sent = () => picturesOf(data, sc(), at.shots).filter((p) => !at.out.has(key(p))).slice(0, limit());
+      const paintPictures = () => {
+        const all = picturesOf(data, sc(), at.shots);
+        const go = sent().map(key);
+        const over = all.filter((p) => !at.out.has(key(p)) && !go.includes(key(p)));
+        add(clear(pictureBox),
+          all.length ? h("div", { class: "row wrap" }, all.map((p) => h("label", { class: "fm-checkitem small" },
+            tick(go.includes(key(p)), (on) => { at.out[on ? "delete" : "add"](key(p)); paintPictures(); }, over.includes(p)), " ", mediaThumb(p.file), " ", `${p.name}, ${p.what === "cast" ? "sheet" : "plate"}`)))
+            : h("span", { class: "small faint" }, at.shots.length ? "The cast and places of these shots have no sheet or plate yet." : "Tick a shot: the sheets and plates of its cast and places come with it."),
+          over.length ? h("div", { class: "small amber" }, limit() ? `The model takes ${limit()} ${limit() === 1 ? "picture" : "pictures"}, so these are not sent: ${over.map((p) => p.name).join(", ")}.` : `A chained take sends its segments' panels only, so these are not sent: ${over.map((p) => p.name).join(", ")}.`) : null);
+      };
+      const start = () => { at.shots = free(); at.out = new Set(); paintShots(); paintPictures(); };
+      start();
+      const own = (el, send) => ({ kind: "own", always: true, control: () => ({ el, get: () => null, set: () => {}, focus: () => {} }), send: () => ({ value: send() }) });
       const fields = [
-        { key: "scene", label: "Scene", kind: "select", required: true, options: () => arr(data.model.scenes).map((s) => [s.sid, s.name ? `${s.sid} ${s.name}` : s.sid]) },
+        { key: "scene", label: "Scene", kind: "select", required: true, options: () => arr(data.model.scenes).map((s) => [s.sid, s.name ? `${s.sid} ${s.name}` : s.sid]), onPick: (v) => { at.scene = v; start(); } },
         { key: "id", label: "Job id", kind: "text", required: true },
         { key: "duration", label: "Duration (seconds)", kind: "num" },
-        { key: "target", label: "Target", kind: "select", options: () => [["", "(from the route)"], ...vocab(data, "targets").map((t) => [t, (data.model.vocab.target_labels || {})[t] || t])] },
+        { key: "target", label: "Target", kind: "select", options: () => vocab(data, "targets").map((t) => [t, (data.model.vocab.target_labels || {})[t] || t]), onPick: (v) => { at.target = v; paintPictures(); } },
         { key: "grade", label: "Grade", kind: "select", options: () => [["", "(the ledger's default)"], ...vocab(data, "grades").map((g) => [g, g])] },
-        { key: "route", label: "Provider route", kind: "text" },
+        { key: "shots", label: "Shots", ...own(shotBox, () => at.shots) },
+        { key: "pictures", label: "Pictures it sends", ...own(pictureBox, () => sent().map((p) => ({ [p.what]: p.name }))) },
       ];
       const form = fieldForm({
-        project: ctx.project, op: "job.add", fields, values: { scene: sceneSel, id: data.model.next.job }, saveLabel: "Add the job", model: data.model,
+        project: ctx.project, op: "job.add", fields, values: { scene: at.scene, id: data.model.next.job, target: at.target }, saveLabel: "Add the job", model: data.model,
         onSaved: async (res) => {
           const jid = res.change && typeof res.change.item === "string" ? res.change.item.replace(/^job:/, "") : null;
           added(res, jid && onAdded ? { go: () => onAdded(jid) } : {});
           await refreshAll(ctx).catch(() => {});
         },
       });
-      return { el: h("div", {}, h("p", { class: "small muted" }, "Shots are chosen after the add, in the job's own form."), form.el) };
+      return { el: form.el };
     },
   });
 }
@@ -1015,11 +1020,10 @@ export function openSoundForm(ctx, scene, id) {
       const remove = button("Take it off the timeline", {
         kind: "small danger",
         onClick: async () => {
-          if ((await confirmDialog({ title: "Take the sound off the timeline", text: `Take ${id} off ${scene}'s timeline? The file stays on disk.`, confirmLabel: "Take it off", kind: "danger" })) !== true) return;
           clear(removeOut);
           try {
-            await api.audioRemove(ctx.project, { scene, id });
-            added({}, { said: `${id} is off ${scene}'s timeline.` });
+            const res = await api.audioRemove(ctx.project, { scene, id });
+            added({ removed: true, change: { n: res.n } }, { said: `${id} is off ${scene}'s timeline. The file stays.` });
             await refreshAll(ctx).catch(() => {});
           } catch (e) {
             add(removeOut, refusalView(e));

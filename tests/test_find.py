@@ -311,7 +311,7 @@ def test_a_start_says_so_at_once_and_its_button_is_gone(tmp_path):
         body.appendChild(p.el);
         const named = (words) => p.el.all.find((x) => x.tag === 'button' && x.textContent.startsWith(words));
         const press = async (words) => { named(words).press('click'); await settle(); };
-        await press('Prepare');
+        await press('Check');
         const quote = { quote: 'q', job: 'j1', scene: 's01', chars: 5, lines: [], notices: [], changed: [], mark: {} };
         waits.at(-1)(quote);
         await settle();

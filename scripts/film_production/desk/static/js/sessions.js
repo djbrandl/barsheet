@@ -42,6 +42,7 @@ function setCampaignFile(ctx, now) {
 export function sessionsBody(ctx) {
   const project = ctx().project;
   const el = h("div", {}, h("div", { class: "muted small" }, spinner(), " Reading the session notes..."));
+  const fact = h("span", {}); // how many, for the section's fold
   let all = false;
   let seq = 0;
   let shown = ""; // what is on screen: a read that says the same leaves it alone, and what is open or picked on it
@@ -65,6 +66,7 @@ export function sessionsBody(ctx) {
 
   function paint(d) {
     const list = arr(d.sessions);
+    fact.textContent = String(list.length);
     add(clear(el), cutShort(ctx, d, reload),
       list.length ? null : h("p", { class: "muted" }, "No session notes yet. Paste what happened at the table: Claude looks for films and scenes in it and drafts the change to your campaign file. Nothing is made or written until you press."),
       (all ? list : list.slice(0, SHOWN)).map((s) => session(ctx, d, s, reload)),
@@ -72,7 +74,7 @@ export function sessionsBody(ctx) {
   }
 
   reload();
-  return { el, reload };
+  return { el, fact, reload };
 }
 
 /** A write of the campaign file that did not end: what is known, and the two ways on. */

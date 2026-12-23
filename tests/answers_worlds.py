@@ -158,10 +158,10 @@ def rich(P, projects: Path, name: str = "rich") -> Path:
         touch(w / rel, png(*size))
     touch(w / "refs/guide.mp4", clip("guide", 5))
     touch(w / "refs/ben_voice.wav", clip("ben", 6))
-    do("cast", "add", "Ann", "--sheet", "refs/ann.png", "--height", "tall", "--about", "she waits")
-    do("cast", "add", "Ben", "--sheet", "refs/ben.png", "--voice", "refs/ben_voice.wav", "--voice-id", "vBen0001", "--voice-name", "Low")
+    do("cast", "add", "Ann", "--height", "tall", "--about", "she waits")
+    do("cast", "add", "Ben", "--voice", "refs/ben_voice.wav", "--voice-id", "vBen0001", "--voice-name", "Low")
     do("cast", "add", "Mara", "--about", "the housekeeper, no picture yet")
-    do("location", "add", "Hall", "--plate", "refs/hall.png", "--about", "long, panelled")
+    do("location", "add", "Hall", "--about", "long, panelled")
     do("location", "add", "Yard", "--about", "wet cobbles")
     own = touch(projects.parent / "elsewhere/own picture.png", png(800, 600))  # the director's file, kept where it is
     for file, *more in (("refs/ann.png", "--cast", "Ann", "--tags", "character,ann"), ("refs/hall.png", "--location", "Hall"),
@@ -170,6 +170,10 @@ def rich(P, projects: Path, name: str = "rich") -> Path:
                         (own, "--about", "from outside the world")):
         do("ref", "add", file, *more)
     do("ref", "want", "--kind", "image", "--about", "the yard in rain", "--route", "nano-banana-3", "--prompt", "a yard in rain")
+    # after the library, so that its ids are the same whether or not a save gives a sheet its entry
+    do("cast", "set", "Ann", "--sheet", "refs/ann.png")
+    do("cast", "set", "Ben", "--sheet", "refs/ben.png")
+    do("location", "set", "Hall", "--plate", "refs/hall.png")
     do("ref", "set", "r001", "--real", "", "--uses", "3")
     do("ref", "state", "r002", "tested", "--evidence", "words")
     do("lock", "add", "--kind", "lens", "--title", "house lens", "--text", "a 35mm lens at eye height")
@@ -201,6 +205,7 @@ def rich(P, projects: Path, name: str = "rich") -> Path:
 
     def job(sid, jid, *argv, prompt="The woman of image_1 opens a door.\n"):
         do("job", sid, "add", jid, *argv)
+        do("job", sid, "ref", jid, "clear")  # it sends what is named below, whatever a new job starts with
         do("art", jid, "prompt", "add", touch(w / f"jobs/{jid}/prompt.txt", prompt))
 
     def take(jid, n, *argv, seconds=5):
@@ -226,6 +231,7 @@ def rich(P, projects: Path, name: str = "rich") -> Path:
     do("shot", "s01", "set", "sh020", "--range", "2.5", "5")  # the takes of j1 and j2 keep what they hold
     # j4: a local chain
     do("job", "s01", "add", "j4", "--shots", "sh040", "--duration", "10", "--target", "h3")
+    do("job", "s01", "ref", "j4", "clear")
     do("job", "s01", "set", "j4", "--continuity", "chain", "--h3-size", "512x1024")
     do("art", "j4", "prompt", "add", touch(w / "jobs/j4/prompt.txt", CHAIN))
     for ref, seed in (("r004", 7), ("r005", 8)):

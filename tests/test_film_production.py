@@ -1581,8 +1581,12 @@ def test_reference_library(capsys, proj):
     assert (proj / "audio" / "fury.wav").is_file()
     ok(capsys, "ref", proj, "add", proj / "audio" / "fury.wav")
     assert [x["id"] for x in ledger(proj)["library"]] == ["r001", "r003"]
-    code, _, err = run(capsys, "cast", proj, "remove", "Fury")
-    assert code == 1 and "library r001" in err
+    ok(capsys, "ref", proj, "want", "--kind", "image", "--about", "Fury's back", "--cast", "Fury")
+    code, _, err = run(capsys, "cast", proj, "remove", "Fury")  # a picture still to be made of them stands in the way
+    assert code == 1 and "named by library r004;" in err
+    ok(capsys, "ref", proj, "remove", "r004")
+    ok(capsys, "cast", proj, "remove", "Fury")  # one that is there stays, and names nobody
+    assert ledger(proj)["library"][0]["cast"] == [] and "library r001 no longer names it" in ledger(proj)["log"][-1]["event"]
 
 
 def test_job_draft_by_default_set_and_refs(capsys, proj):
@@ -2797,14 +2801,6 @@ def test_films_hold_their_own_story_scenes_and_finish(capsys, proj):
     ok(capsys, "scene", proj, "set", "s01", "--film", "f02")
     assert fp.film_facts(fp.Ledger(str(proj)).load(), "f02")["scenes"] == ["s01", "s02"]
     assert fp.film_facts(fp.Ledger(str(proj)).load(), "f01")["step"] == "step 1/7 idea"  # no scene and no idea
-    code, _, err = run(capsys, "film", proj, "remove", "f02")
-    assert code == 1 and err.splitlines() == [
-        "error: Film f02 holds scene(s) s01, s02; only an empty film is removed (move its scenes to another film "
-        "first).", f"fp scene {proj} set SID --film FID"]
-    code, _, err = run(capsys, "film", proj, "remove", "f01")
-    assert code == 1 and err.splitlines() == [
-        "error: Film f01 still has a script with versions; removing the film would drop them. Retire them first.",
-        f'fp art {proj} film:f01 script retire vN']
     ok(capsys, "film", proj, "set", "f01", "--title", "First", "--order", "3", "--length", "")
     facts_ = json.loads(ok(capsys, "film", proj, "list", "--json"))
     assert [f["id"] for f in facts_] == ["f02", "f01"] and facts_[1]["title"] == "First"
@@ -2859,8 +2855,6 @@ def test_the_film_line_and_the_next_line_name_the_same_step(capsys, proj):
 def test_asset_state_and_the_locked_rule(capsys, proj, monkeypatch):
     init(capsys, proj)
     ok(capsys, "cast", proj, "add", "Fury", "--sheet", touch(proj / "refs" / "fury.png"))
-    code, _, err = run(capsys, "cast", proj, "state", "Fury", "tested")
-    assert code == 1 and "needs the evidence" in err
     out = ok(capsys, "cast", proj, "state", "Fury", "tested", "--evidence", "j1/2", "--note", "holds in the wide")
     assert out.strip() == "cast Fury state tested (was draft): j1/2"
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
@@ -2884,8 +2878,7 @@ def test_asset_state_and_the_locked_rule(capsys, proj, monkeypatch):
     code, _, err = run(capsys, "location", proj, "set", "Tavern", "--plate", proj / "refs" / "fury2.png")
     assert code == 1 and "Tavern is locked" in err
     assert "Tavern [locked]" in ok(capsys, "location", proj, "list")
-    ok(capsys, "ref", proj, "add", proj / "refs" / "fury.png")
-    ok(capsys, "ref", proj, "state", "r001", "locked")
+    ok(capsys, "ref", proj, "state", "r001", "locked")  # the entry the sheet got when it was set
     code, _, err = run(capsys, "ref", proj, "remove", "r001")
     assert code == 1 and "Library r001 is locked" in err
 
@@ -2983,15 +2976,15 @@ def test_readiness_lists_each_shots_needs(capsys, proj):
     sh = sc["shots"][0]
     keys = [x["key"] for x in sh["needs"]]
     assert keys == ["cast:Fury", "place:Tavern", "voice:Fury", "line:s01/l01", "guide:s01/previs", "guide:s01/blockout",
-                    "stills:s01", "wanted:r001", "prompt:s01_01",
+                    "stills:s01", "wanted:r003", "prompt:s01_01",
                     "cast:Fury:behaviour", "cast:Fury:voice", "place:Tavern:light", "look:lens"]  # absent locks last
     need = {x["key"]: x for x in sh["needs"]}
     assert [k for k, x in need.items() if x["optional"]] == keys[-4:]  # a lock need is optional, every other is not
     assert need["look:lens"]["exists"] is False and need["look:lens"]["note"] == "none yet"
-    # absent locks are never missing: line l01's sound, two guide rungs, stills, the wanted r001, the prompt
+    # absent locks are never missing: line l01's sound, two guide rungs, stills, the wanted r003, the prompt
     assert sc["counts"]["missing"] == 7 and sc["counts"]["cautions"] == 1
     assert need["cast:Fury"]["exists"] and need["cast:Fury"]["state"] == "draft" and need["cast:Fury"]["own_job"] == "cast sheet"
-    assert need["place:Tavern"]["state"] == "locked" and need["wanted:r001"]["own_job"] == "picture"
+    assert need["place:Tavern"]["state"] == "locked" and need["wanted:r003"]["own_job"] == "picture"
     assert not need["line:s01/l01"]["exists"] and need["voice:Fury"]["exists"]
     assert sh["earliest"]["key"] == "stills:s01"  # storyboard work comes before asset work
     assert sh["run"] == {"ready": False, "unmet": ["no job holds this shot"], "notices": []}
@@ -3159,7 +3152,7 @@ def test_readiness_is_the_gates_own_judgement(capsys, proj):
 def test_cast_and_place_lines_show_the_state_as_a_word(capsys, proj):
     init(capsys, proj)
     ok(capsys, "cast", proj, "add", "Fury", "--colour", "green")
-    ok(capsys, "cast", proj, "state", "Fury", "tested", "--evidence", "j1/2")
+    assert ok(capsys, "cast", proj, "state", "Fury", "tested").strip() == "cast Fury state tested (was draft)"  # evidence is optional
     out = ok(capsys, "cast", proj, "set", "Fury", "--about", "the fighter")
     assert out.strip() == "cast Fury [tested]: colour green, about the fighter"
     ok(capsys, "location", proj, "add", "Tavern", "--plate", touch(proj / "refs" / "tavern.png"))
@@ -3168,22 +3161,6 @@ def test_cast_and_place_lines_show_the_state_as_a_word(capsys, proj):
     assert out.strip() == "location Tavern [tested]: plate refs/tavern.png, about warm"
     for text in (out, ok(capsys, "cast", proj, "list"), ok(capsys, "location", proj, "list")):
         assert "state_log" not in text and "{" not in text and "[{" not in text
-
-
-def test_a_film_with_live_idea_or_script_versions_is_kept_until_they_are_retired(capsys, proj):
-    init(capsys, proj)
-    ok(capsys, "film", proj, "add", "--title", "Second")
-    ok(capsys, "art", proj, "film:f02", "story", "add", touch(proj / "story.md", "# s"))
-    ok(capsys, "art", proj, "film:f02", "script", "add", touch(proj / "script.md", "# s"))
-    code, _, err = run(capsys, "film", proj, "remove", "f02")
-    assert code == 1 and err.splitlines() == [
-        "error: Film f02 still has an idea and a script with versions; removing the film would drop them. Retire them "
-        "first.", f'fp art {proj} film:f02 story retire vN | fp art {proj} film:f02 script retire vN']
-    ok(capsys, "art", proj, "film:f02", "story", "retire", "v1", "--note", "not this film")
-    code, _, err = run(capsys, "film", proj, "remove", "f02")
-    assert code == 1 and err.splitlines()[0].startswith("error: Film f02 still has a script with versions")
-    ok(capsys, "art", proj, "film:f02", "script", "retire", "v1", "--note", "not this film")
-    assert ok(capsys, "film", proj, "remove", "f02").strip() == "film f02 removed"
 
 
 def test_an_unknown_film_is_refused_before_the_scene_or_job(capsys, proj):
@@ -3380,7 +3357,7 @@ def test_filling_never_replaces_a_picture_nor_makes_an_entry(capsys, proj):
                        (["cast", "Fury", "refs/none.png"], "file not found"), (["cast", "Fury"], "Name the picture file")):
         code, _, err = run(capsys, args[0], proj, "fill", *args[1:])
         assert code == 1 and said in err, (args, err)
-    assert ok(capsys, "cast", proj, "fill", "Fury", a).strip() == "cast Fury [draft]: about a ranger, sheet refs/a.png"
+    assert ok(capsys, "cast", proj, "fill", "Fury", a).strip() == "cast Fury [draft]: about a ranger, sheet refs/a.png; library r001 added"
     code, _, err = run(capsys, "cast", proj, "fill", "Fury", b)
     assert code == 1 and "The sheet of Fury is there already: refs/a.png." in err
     assert ledger(proj)["bible"]["cast"]["Fury"]["sheet"] == "refs/a.png" and "Hall" not in ledger(proj)["bible"]["locations"]

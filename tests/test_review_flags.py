@@ -244,10 +244,11 @@ def test_a_reviews_facts_hold_no_removal_back(real, capsys):
     assert {f["id"] for f in real.data()["flags"]} == {"F001", "F002"}
     assert fp.main(["scene", str(real.p), "remove", "s02"]) in (0, None)
     ledger(real, lambda d: d["flags"][0].update(state="task"))
-    assert fp.main(["film", str(real.p), "remove", "f02"]) == 1  # the director's own task still does
-    ledger(real, lambda d: d["flags"][0].update(state="open"))
-    assert fp.main(["film", str(real.p), "remove", "f02"]) in (0, None)
-    assert [(f["state"], f["note"]) for f in real.data()["flags"]] == [("addressed", "the film was removed")]
+    was = real.data()["flags"]
+    assert fp.main(["film", str(real.p), "remove", "f02"]) in (0, None)  # its flags go with it, a task too
+    assert real.data()["flags"] == []
+    assert fp.main(["revert", str(real.p), str(real.data()["log"][-1]["n"])]) in (0, None)
+    assert real.data()["flags"] == was
 
 
 def test_a_guides_facts_go_on_the_scenes_shots_and_a_mark_on_it_closes_none(real, capsys, monkeypatch):

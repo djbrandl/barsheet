@@ -19,9 +19,10 @@ const refreshAll = (ctx) => (ctx.refreshAll ? ctx.refreshAll() : ctx.refreshProj
 /**
  * The package panel of a job: target, grade, the job against each model, prompt version and text, references with
  * roles, length, problems, whether the written package is out of date, Write package. out: where the answer to aiming
- * the job at another model goes; it outlives this panel, which another target rebuilds. -> {el, reload()}.
+ * the job at another model goes; it outlives this panel, which another target rebuilds. counted(n): how many problems it has,
+ * after each read (the page folds the panel). -> {el, reload()}.
  */
-export function packagePanel(ctx, jid, out) {
+export function packagePanel(ctx, jid, out, counted = () => {}) {
   // the facts are repainted; the Write package action stays put, so its result and the keyboard focus survive a reread
   const body = h("div", {}, h("div", { class: "muted small" }, spinner(), " Compiling the package..."));
   const write = opAction({
@@ -58,6 +59,7 @@ export function packagePanel(ctx, jid, out) {
     const job = d.job || {};
     const pkg = d.package || null;
     const problems = arr(d.problems);
+    counted(problems.length + (d.package_error ? 1 : 0));
     const written = d.written || {};
     const writtenText = !written.exists ? "not written yet"
       : written.stale === true ? "written; out of date with the model"
@@ -90,7 +92,6 @@ export function packagePanel(ctx, jid, out) {
         : h("p", { class: "small faint" }, "This job sends no library entries."),
       h("div", { class: "fm-sub" }, `Problems (${problems.length})`),
       problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, "Nothing stands in its way."),
-      arr(d.real_notices).map((x) => h("p", { class: "small amber" }, `Notice: ${x}`)),
       promptCheck(d.prompt_check, checkOpen));
   }
 

@@ -2,12 +2,12 @@
 // shot first (what each shot needs, what exists, its state, what is its own job), then the cast, the places, the look
 // and its locks, the voices, the guides and the inbox. What is wanted and the library are its second page, Pictures
 // (pictures.js names its addresses). Every asset's state is set here
-// with a form control; tested asks for the evidence, locking and unlocking are the director's own acts.
+// with a form control, on one press; locking and unlocking are the director's own acts.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, promptDialog, versionSelect, moreMenu } from "../ui.js";
+import { h, add, clear, fmt, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, discussButton, projectPath, field, attempt, versionSelect, moreMenu } from "../ui.js";
 import { relabel, titled } from "../icons.js";
-import { activityButton } from "../activity.js";
+import { activityButton, toastUndo } from "../activity.js";
 import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, ROUTE_WORDS, LOCK_WORDS } from "../forms.js";
 import { runOp } from "../form.js";
 import { reportsBlock } from "../panels.js";
@@ -257,8 +257,8 @@ function lastState(log) {
 
 /**
  * The state of one asset as a form control. `op` and `fixed` name the op (cast.state {name}, location.state {name},
- * ref.state {id}, lock.state {id}). Tested asks what was run; locked and unlocking are the director's acts: the server
- * refuses them while a conversation turn runs, and its sentence is shown in the dialog.
+ * ref.state {id}, lock.state {id}). One press sets it, with Undo in the notice; locked and unlocking are the director's acts:
+ * the server refuses them while a conversation turn runs.
  */
 function stateControl({ op, fixed, state, log, label }) {
   const L = live;
@@ -269,37 +269,10 @@ function stateControl({ op, fixed, state, log, label }) {
     const to = sel.value;
     if (to === now) return;
     sel.value = now; // it reads the real state until the new one is saved
-    const unlocking = now === "locked";
-    const text = to === "tested"
-      ? `Set ${label} to tested. Say what was run: a take like j_a/1, or words.`
-      : to === "locked"
-        ? `Lock ${label}. While it is locked its file cannot change and it cannot be removed. Locking is your act.`
-        : unlocking ? `Unlock ${label} and set it to ${to}. Unlocking is your act.` : `Set ${label} back to draft.`;
-    L.modals += 1;
-    let answer = null;
-    try {
-      answer = await promptDialog({
-        title: `${label}: ${to}`,
-        text,
-        label: to === "tested" ? "Evidence (needed)" : "Note (optional)",
-        required: to === "tested",
-        confirmLabel: to === "locked" ? "Lock it" : unlocking ? "Unlock it" : `Set to ${to}`,
-        act: async (value) => {
-          const body = { op, ...fixed, state: to };
-          if (to === "tested") body.evidence = value;
-          else if (value) body.note = value;
-          await api.set(L.project, body);
-        },
-      });
-    } finally {
-      L.modals -= 1;
-    }
+    const res = await attempt(() => api.set(L.project, { op, ...fixed, state: to }));
+    if (!res) return;
+    toastUndo(L.ctx, `${label} is ${to}.`, { n: res.change && res.change.n });
     if (live !== L) return;
-    if (typeof answer !== "string") {
-      release();
-      return;
-    }
-    toast(`${label} is ${to}.`, "ok");
     L.ctx.refreshProject().catch(() => {});
     await refresh(true);
   });

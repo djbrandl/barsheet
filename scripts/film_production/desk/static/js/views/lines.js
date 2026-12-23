@@ -99,7 +99,7 @@ export function linesPart(ctx, title = "Lines") {
     clear(el).appendChild(section(title, {
       count: lines.length,
       actions: [
-        lines.length ? button("Speak these lines", { small: true, title: "Prepare a voice run for this scene's lines: shows the characters it costs first", onClick: () => openRun(ctx, { kind: "voice", item: P.scene, label: P.scene }) }) : null,
+        lines.length ? button("Speak these lines", { small: true, title: "Check a voice run for this scene's lines: shows the characters it costs first", onClick: () => openRun(ctx, { kind: "voice", item: P.scene, label: P.scene }) }) : null,
         button("Add a line", { small: true, onClick: () => openLineAdd(ctx, P.scene, after) }),
       ],
     },

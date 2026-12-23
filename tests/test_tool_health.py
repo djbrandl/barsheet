@@ -79,8 +79,7 @@ def answers(monkeypatch, yes=True) -> list:
 def table(d) -> dict:
     status, body, _ = d.get("/api/health/tools")
     assert status == 200
-    assert [t["id"] for t in body["tools"]] == ["claude", "fal", "replicate", "wavespeed", "comfyui", "gemini",
-                                                "elevenlabs", "ffmpeg", "blender"]
+    assert [t["id"] for t in body["tools"]] == ["claude", "fal", "comfyui", "gemini", "elevenlabs", "ffmpeg", "blender"]
     return {t["id"]: t for t in body["tools"]}
 
 
@@ -101,8 +100,8 @@ def test_the_paid_routes_are_the_runners_own():
     spec = importlib.util.spec_from_file_location("seedance_http_read", server.LIVE_RUNNER)
     http = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(http)
-    assert tuple(r["route"] for r in health.PAID) == server.film_runs.ROUTES
-    hosts = {"fal": http.sends.FAL_QUEUE, "replicate": http.sends.RP_API, "wavespeed": http.sends.WS_API}
+    assert [r["route"] for r in health.PAID] == ["fal-seedance"]  # the one route the desk starts a take on
+    hosts = {"fal": http.sends.FAL_QUEUE}
     for r in health.PAID:
         route = http.ROUTES[r["route"]]
         assert (r["env"], r["key"]) == (route.key_env, route.key_file)
@@ -122,7 +121,7 @@ def test_stand_ins_are_named_and_contact_no_provider(make, comfy, tmp_path, monk
              run_options={"h3_studio": str(stub), "longtake": str(stub), "comfy": comfy.url, "reviewer_tool": str(stub),
                           "voice_api": "http://127.0.0.1:9", "voice_key_file": str(key)})
     T = table(d)
-    for id in ("claude", "fal", "replicate", "wavespeed", "comfyui", "gemini", "elevenlabs"):
+    for id in ("claude", "fal", "comfyui", "gemini", "elevenlabs"):
         assert (T[id]["wired"], T[id]["blocked"]) == ("test", []), id
         assert T[id]["key"] == {"state": "none", "label": "not checked", "note": "a stand-in"}, id
     assert T["fal"]["reach"]["state"] == "untried"
@@ -134,30 +133,29 @@ def test_stand_ins_are_named_and_contact_no_provider(make, comfy, tmp_path, monk
 
 def test_live_routes_say_which_key_is_missing_and_what_it_stops(make, comfy, tmp_path, monkeypatch):
     asked = answers(monkeypatch)
-    paid_keys(monkeypatch, tmp_path / "keys", "fal")
-    monkeypatch.setenv("WAVESPEED_API_KEY", "x")
+    paid_keys(monkeypatch, tmp_path / "keys")
     d = make(runner_cmd=LIVE_RUNNER, run_options={"comfy": comfy.url, "voice_key_file": str(tmp_path / "none.txt")})
     T = table(d)
-    assert (T["fal"]["wired"], T["fal"]["key"]["state"], T["fal"]["blocked"]) == ("live", "yes", [])
-    assert T["wavespeed"]["key"]["state"] == "yes"  # the variable counts, as it does for the runner
-    assert T["replicate"]["key"]["state"] == "no"
-    assert T["replicate"]["key"]["note"] == "replicate_token.txt, or the variable REPLICATE_API_TOKEN"
-    assert whys(T["replicate"]) == {"a job that names the Replicate route": ["Its key is missing."]}
+    assert (T["fal"]["wired"], T["fal"]["key"]["state"]) == ("live", "no")
+    assert T["fal"]["key"]["note"] == "fal_token.txt, or the variable FAL_KEY"
+    assert whys(T["fal"]) == {"a paid Seedance take": ["Its key is missing."]}
     assert (T["elevenlabs"]["wired"], T["elevenlabs"]["key"]["state"]) == ("none", "no")
     assert T["elevenlabs"]["key"]["note"] == "none.txt"
     assert whys(T["elevenlabs"]) == {"speaking a scene's lines": ["Its key is missing."]}
-    assert sorted(asked) == [("api.elevenlabs.io", 443), ("api.replicate.com", 443), ("api.wavespeed.ai", 443),
-                             ("queue.fal.run", 443)]
+    assert sorted(asked) == [("api.elevenlabs.io", 443), ("queue.fal.run", 443)]
     assert str(tmp_path) not in str(T)  # no folder of this PC on the page
     # the page and the top bar name one state for each tool
     H = d.get("/api/health")[1]
     assert (T["fal"]["wired"], T["comfyui"]["wired"], T["gemini"]["wired"], T["elevenlabs"]["wired"]) == (
         H["runner"], H["local"], H["reviewer"], H["voice"])
+    monkeypatch.setenv("FAL_KEY", "x")  # the variable counts, as it does for the runner
+    T = table(d)
+    assert (T["fal"]["key"]["state"], T["fal"]["blocked"]) == ("yes", [])
 
 
 def test_a_key_file_is_never_opened(make, comfy, tmp_path, monkeypatch):
     answers(monkeypatch)
-    paid_keys(monkeypatch, tmp_path / "keys", "fal", "replicate", "wavespeed")
+    paid_keys(monkeypatch, tmp_path / "keys", "fal")
     voice = touch(tmp_path / "keys" / "voice_token.txt", "not a real key")
     d = make(runner_cmd=LIVE_RUNNER, run_options={"comfy": comfy.url, "voice_key_file": str(voice)})
     opened = []
@@ -165,7 +163,7 @@ def test_a_key_file_is_never_opened(make, comfy, tmp_path, monkeypatch):
         real = mod.open
         monkeypatch.setattr(mod, "open", lambda f, *a, _real=real, **k: opened.append(str(f)) or _real(f, *a, **k))
     T = table(d)
-    assert all(T[i]["key"]["state"] == "yes" for i in ("fal", "replicate", "wavespeed", "elevenlabs"))
+    assert all(T[i]["key"]["state"] == "yes" for i in ("fal", "elevenlabs"))
     assert not [f for f in opened if "token" in f]
 
 
@@ -212,7 +210,7 @@ def test_a_connection_that_hangs_costs_only_its_own_answer(make, comfy, tmp_path
         T = table(d)
     finally:
         hold.set()
-    assert time.monotonic() - t0 < health.WAIT_S and len(asked) == 4
+    assert time.monotonic() - t0 < health.WAIT_S and len(asked) == 2
     assert T["fal"]["wired"] == "live" and T["fal"]["key"]["state"] == "no" and T["fal"]["reach"]["state"] == "no"
     assert whys(T["fal"]) == {"a paid Seedance take": ["Its key is missing.", "queue.fal.run does not answer."]}
     assert whys(T["elevenlabs"])["speaking a scene's lines"][0] == "Its key is missing."

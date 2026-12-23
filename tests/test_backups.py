@@ -221,7 +221,7 @@ def test_a_file_that_is_gone_or_reads_as_a_key_is_said_and_does_not_stop_a_remov
     assert max(kept(world), key=lambda r: r["n"])["files"] == [
         {"path": "refs/ann.png", "kept": None, "why": "it was not there any more"}]
     ok(capsys, "ref", world, "add", touch(world / "refs/my_api_key.txt", A_KEY))
-    ok(capsys, "ref", world, "remove", "r002")
+    ok(capsys, "ref", world, "remove", "r004")
     assert max(kept(world), key=lambda r: r["n"])["files"] == [{"path": "refs/my_api_key.txt", "kept": None, "stays": True}]
 
 

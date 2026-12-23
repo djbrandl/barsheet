@@ -129,7 +129,7 @@ export async function openLookForm(ctx, id) {
       const form = fieldForm({ project: ctx.project, op: "look.set", fixed: { id }, fields: lookFields(data, found, () => buildOf(k)), values: lookValues(k), model: data.model, onSaved: async (res) => { added(own(res)); await ctx.refreshAll().catch(() => {}); } });
       return {
         el: h("div", {}, used, form.el,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this look", { op: "look.remove", id }, `Remove the look ${id}? Pictures made with it keep their own copy of its settings.`, (res) => added(own(res), { said: `The look ${id} is removed.` })))),
+          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this look", { op: "look.remove", id }, (res) => added(own(res), { said: `The look ${id} is removed. Pictures made with it keep their own copy of its settings.` })))),
       };
     },
   });

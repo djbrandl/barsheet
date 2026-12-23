@@ -84,21 +84,18 @@ def test_refusals_are_one_line_and_append_nothing(capsys, inbox, monkeypatch):
                       (["rule", "P0001", "accept", "--words", "yes"], "rules on a proposed learning"),
                       (["close", "P0001", "--changed", "a.md", "--note", "n"], "only an accepted learning is closed"),
                       (["propose", "P0009", "--outcome", "app", "--text", "t"], "no platform learning P0009"),
-                      (["propose", "P0001", "--outcome", "maybe", "--text", "t"], "invalid choice"),
-                      (["rule", "P0001", "accept"], "--words")):
+                      (["propose", "P0001", "--outcome", "maybe", "--text", "t"], "invalid choice")):
         code, out, err = run(capsys, *args)
         assert code == 1 and msg in err and err.count("\n") == 1 and "Traceback" not in err, (args, err)
     ok(capsys, "propose", "P0001", "--outcome", "decline", "--text", "already covered by the H3 topic")
-    for args, msg in ((["rule", "P0001", "decline", "--words", "  "], "the director's words"),
-                      (["close", "P0001", "--changed", " , ", "--note", "n"], "--changed names the files")):
-        code, _, err = run(capsys, *args)
-        assert code == 1 and msg in err, (args, err)
+    code, _, err = run(capsys, "close", "P0001", "--changed", " , ", "--note", "n")
+    assert code == 1 and "--changed names the files" in err
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
     code, _, err = run(capsys, "rule", "P0001", "decline", "--words", "no")
     assert code == 1 and "cannot be made from the desk's Claude panel" in err
     monkeypatch.delenv("FILM_DESK_PANEL")
     assert len(lines(inbox)) == 2 and inbox.read_bytes().startswith(before)
-    ok(capsys, "rule", "P0001", "decline", "--words", "no")
+    ok(capsys, "rule", "P0001", "decline")  # one press: words are not asked for
     code, _, err = run(capsys, "propose", "P0001", "--outcome", "app", "--text", "again")
     assert code == 1 and "is declined" in err
 

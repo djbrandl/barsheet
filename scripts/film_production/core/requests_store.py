@@ -212,10 +212,15 @@ def _norm(p: Path) -> str:
     return os.path.normcase(str(Path(p).resolve()))
 
 
+def removed_jobs(data) -> list[dict]:
+    """The jobs of the films that were removed, with what each of their takes cost (fp's _remove_film)."""
+    return [jb for f in data.get("removed_films") or [] for jb in f["jobs"]]
+
+
 def ledgered(data, world: Path) -> Ledgered:
-    """The takes of the ledger `data`, of any schema."""
+    """The takes of the ledger `data`, of any schema, those of a removed film too."""
     ids, by_file, last = set(), {}, {}
-    for jb in (jb for sc in data["scenes"] for jb in sc.get("jobs") or [] if jb.get("takes")):
+    for jb in (jb for jobs in (*(sc.get("jobs") or [] for sc in data["scenes"]), removed_jobs(data)) for jb in jobs if jb.get("takes")):
         folder = _norm(Path(world) / "jobs" / str(jb.get("id")))
         for t in jb["takes"]:
             if _word(t.get("request_id")):

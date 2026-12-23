@@ -48,15 +48,15 @@ def world(capsys, proj):
     init(capsys, proj)
     for f in ("refs/ann.png", "refs/hall.png", "refs/lamp.png", "audio/rain.wav"):
         touch(proj / f, f)
+    ok(capsys, "ref", proj, "add", proj / "refs/lamp.png", "--about", "a lamp")
     ok(capsys, "cast", proj, "add", "Ann", "--sheet", "refs/ann.png")
     ok(capsys, "location", proj, "add", "Hall", "--plate", "refs/hall.png")
-    ok(capsys, "ref", proj, "add", proj / "refs/lamp.png", "--about", "a lamp")
     ok(capsys, "lock", proj, "add", "--kind", "lens", "--text", "35mm at eye height")
     ok(capsys, "shot", proj, "s01", "add", "sh010", "--range", "0", "2", "--cast", "Ann", "--location", "Hall")
     ok(capsys, "shot", proj, "s01", "add", "sh020", "--range", "2", "5")
     ok(capsys, "line", proj, "s01", "add", "--who", "Ann", "--text", "Who left it on?")
     ok(capsys, "audio", proj, "s01", "add", proj / "audio/rain.wav", "--kind", "sfx")
-    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "sh010", "--duration", "5")
+    ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "sh010", "--duration", "5", "--pictures", "[]")
     ok(capsys, "job", proj, "s01", "ref", "j1", "add", "r001", "--role", "prop")
     ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story/story_v001.md", "one"))
     ok(capsys, "review", proj, "project", "story", "v1", "keep")
@@ -364,7 +364,7 @@ def test_an_item_shows_its_changes_and_those_inside_it(capsys, world):
     def of(item):
         return [s["events"][0] for s in fp.history(d, item)][::-1]
 
-    assert of("cast:Ann") == ["cast Ann added"] and of("location:Hall") == ["location Hall added"]
+    assert of("cast:Ann") == ["cast Ann added; library r002 added"] and of("location:Hall") == ["location Hall added; library r003 added"]
     assert of("lock:K001")[0].startswith("lock K001 added") and of("library:r001")[0].startswith("library r001 added")
     assert len(of("job:j1")) == 2 and of("job:j1")[0].startswith("job j1 added")
     assert of("shot:sh010") == ["shot sh010 added"] and len(of("line:s01/l01")) == 1
@@ -443,12 +443,12 @@ def test_what_a_run_may_have_used_stays(capsys, world, trace):
 
 def test_a_filled_picture_a_take_used_is_not_emptied(capsys, world):
     ok(capsys, "ref", world, "want", "--kind", "image", "--about", "dusk")
-    ok(capsys, "ref", world, "fill", "r002", touch(world / "refs/dusk.png", "dusk"))
+    ok(capsys, "ref", world, "fill", "r004", touch(world / "refs/dusk.png", "dusk"))
     n = last(world)["n"]
     prompt(capsys, world)
-    package(world, refs=("r002",))
+    package(world, refs=("r004",))
     ok(capsys, "take", world, "j1", "add", touch(world / "jobs/j1/take_1.mp4", "a take"))
-    assert "Library r002 was used by a run" in refused(capsys, world, n)
+    assert "Library r004 was used by a run" in refused(capsys, world, n)
 
 
 def test_a_plan_taken_back_takes_its_track_back(capsys, world):

@@ -1,13 +1,14 @@
 // barsheet: the world page (#/p/<world>). The world's films as rows, each with its small strip, its step, its seconds,
 // its spend and what waits; New film; its session notes (#/p/<world>/sessions, sessions.js); the spend, dollar by dollar (#/p/<world>/spend);
 // who answers each step (#/p/<world>/models); the contradictions between its texts (#/p/<world>/contradictions); the world's settings; its cast, places, locks and library counted by state;
-// what is out of date in every film and in the world's own things (#/p/<world>/out-of-date); its flags; its learnings. Also the film forms (new film, a film's
+// what is out of date in every film and in the world's own things (#/p/<world>/out-of-date); its flags; its learnings. The films, what
+// is out of date, the flags and the background are open; the rest is folded, each with its one fact, and opens at its address. Also the film forms (new film, a film's
 // settings and its removal), opened from here, from the film menu and from a film's strip.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, modal, confirmDialog, spinner, errorText, discussButton, toast } from "../ui.js";
-import { activityButton } from "../activity.js";
-import { fieldForm, opAction, ramifyToggle, withDialogRamify, itemLabel } from "../form.js";
+import { h, add, clear, fmt, button, modal, spinner, errorText, discussButton, toast } from "../ui.js";
+import { activityButton, toastUndo } from "../activity.js";
+import { fieldForm, opAction, ramifyToggle, withDialogRamify, itemLabel, saveNotices } from "../form.js";
 import { openProjectFacts } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
@@ -19,7 +20,7 @@ import { ARRIVALS_FIELD } from "../arrivals.js";
 import { outOfDateSec } from "../outofdate.js";
 import { sourcesBody } from "../sources.js";
 import { variantOf, variantForm, filmMade } from "../forks.js";
-import { sec, flagsSection, learningRow, learnComposer, itemFilm } from "./film.js";
+import { sec, foldSec, flagsSection, learningRow, learnComposer, itemFilm } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, strips, busy, learn, seq}
@@ -63,7 +64,7 @@ export function openFilmAdd(ctx) {
   })).el);
 }
 
-/** A film's settings (film.set) and its removal (film.remove; the ledger refuses a film that holds scenes). */
+/** A film's settings (film.set) and its removal (film.remove: whole, on one press, and Undo brings it back). */
 export function openFilmSettings(ctx, fid, field = null) {
   const f = arr(ctx.data && ctx.data.films).find((x) => x.id === fid);
   if (!f) return toast(`There is no film ${fid} in this world.`, "error");
@@ -78,15 +79,9 @@ export function openFilmSettings(ctx, fid, field = null) {
     });
     const remove = opAction({
       project: ctx.project, label: f.forked_from ? "Remove this variant" : "Remove this film", kind: "small danger", body: { op: "film.remove", fid },
-      confirm: () => confirmDialog({
-        title: f.forked_from ? "Remove this variant" : "Remove this film", confirmLabel: "Remove", kind: "danger",
-        text: f.forked_from
-          ? `Remove ${f.title || fid} with its scenes, shots, jobs and the flags on them? What it holds is kept under Backup first, no file is deleted, and the film it was made from is not touched. The ledger refuses once one of its jobs was run.`
-          : `Remove ${f.title || fid}? The ledger refuses while the film holds a scene or a version of its idea or script.`,
-      }),
-      onDone: async () => {
+      onDone: async (res) => {
         m.close();
-        toast(`Film ${fid} removed.`, "ok");
+        toastUndo(ctx, [`${f.title || fid} is removed, with all it holds. Its files stay, and what was paid stays in the spend.`, ...saveNotices(res)].join(" "), { n: res.change && res.change.n, item: "project", label: "the world" });
         ctx.navigate(stepHref(ctx.project, null));
         await ctx.refreshAll().catch(() => {});
       },
@@ -154,7 +149,7 @@ function worldFacts(L) {
   const f = d.format || {};
   const r = d.route || {};
   const row = (k, v) => [h("dt", {}, k), h("dd", {}, v === null || v === undefined || v === "" ? h("span", { class: "faint" }, "not set") : String(v))];
-  return sec("World settings", null, [button("Edit", { small: true, onClick: () => openProjectFacts(L.ctx) }), activityButton(L.ctx, "project", d.title || d.name), discussButton(L.ctx, "project", d.title || d.name)],
+  return foldSec(L, "World settings", d.format_line || "not set", [button("Edit", { small: true, onClick: () => openProjectFacts(L.ctx) }), activityButton(L.ctx, "project", d.title || d.name), discussButton(L.ctx, "project", d.title || d.name)],
     h("dl", { class: "fl-facts" },
       row("Title", d.title), row("Folder", d.name),
       row("Aspect", f.aspect), row("Frames per second", f.fps), row("Default target length", f.target_length_s ? `${f.target_length_s} s` : null),
@@ -168,7 +163,7 @@ function worldFacts(L) {
 export const spentWords = (f) => `${fmt.money(f && f.spend ? f.spend.total : 0)}${f && f.budget_usd ? ` of ${fmt.money(f.budget_usd)}` : ""}`;
 export const overBudget = (f) => !!(f && f.over);
 /** Bring the Spend section up: the top bar's link, pressed while the page is already on /spend. */
-export const showSpend = () => { if (live && live.spendEl) live.spendEl.scrollIntoView({ block: "start" }); };
+export const showSpend = () => { if (live && live.spendEl) { live.spendEl.open = true; live.spendEl.scrollIntoView({ block: "start" }); } };
 
 const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const RUN_KINDS = { paid: ["paid take"], check: ["price check"], local: ["local render"], review: ["Gemini review"], voice: ["voice run"], fetch: ["fetched result"], turn: ["conversation turn"] };
@@ -182,7 +177,7 @@ const outsideRows = (rows) => arr(rows).map((r) => h("span", { class: "small" },
     that belong to no film's job, and what the desk's timed runs took. The parts add up to the total. */
 function spendSec(L) {
   const S = L.extra.spend;
-  if (!S) return sec("Spend", null, null, h("p", { class: "small faint" }, "The spend could not be read."));
+  if (!S) return foldSec(L, "Spend", "could not be read", null, h("p", { class: "small faint" }, "The spend could not be read."));
   const jobRows = (jobs, fid) => h("table", { class: "wd-spend" },
     h("thead", {}, h("tr", {}, ["Job", "Takes", "Spent", "Cap"].map((x) => h("th", { attrs: { scope: "col" } }, x)))),
     h("tbody", {}, jobs.map((j) => {
@@ -207,9 +202,11 @@ function spendSec(L) {
       h("div", { class: "fl-row-acts" }, button(f.budget_usd ? "Change the budget" : "Set a budget", { small: true, title: `Budget of ${f.title || f.id}`, onClick: () => openFilmSettings(L.ctx, f.id, BUDGET) })));
   };
   const [real, standIn] = [runWords(S.runs && S.runs.real), runWords(S.runs && S.runs.stand_in)];
-  return sec("Spend", null, null,
+  return foldSec(L, "Spend", fmt.money(S.total), null,
     h("p", {}, h("b", {}, fmt.money(S.total)), ` in this world: ${fmt.money(S.takes)} in takes, ${fmt.money(S.costs)} in other costs${S.outside_usd ? `, ${fmt.money(S.outside_usd)} in takes the ledger does not hold` : ""}${S.unpriced ? `; ${count(S.unpriced, "take")} not priced` : ""}.`),
     arr(S.films).map(filmRowOf),
+    arr(S.removed).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Films that were removed"),
+      S.removed.map((f) => h("span", {}, `${f.title || f.id}: ${fmt.money(f.usd)} in ${count(f.takes, "take")}${f.unpriced ? `, ${f.unpriced} not priced` : ""}`, h("span", { class: "muted" }, `, removed ${fmt.date(f.date)}`))))) : null,
     arr(S.loose).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Scenes in no film"), jobRows(S.loose, null))) : null,
     arr(S.outside).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Takes of no film, not in the ledger"), outsideRows(S.outside))) : null,
     arr(S.other).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Costs that belong to no film's job"),
@@ -222,7 +219,8 @@ function assetCounts(L) {
   const a = L.data.assets || {};
   const films = arr(L.data.films);
   const first = films.length ? [...films].sort((x, y) => (x.order ?? 0) - (y.order ?? 0))[0].id : null;
-  return sec("Assets", null, first ? [h("a", { class: "btn small", href: stepHref(L.project, first, "assets") }, "Open Assets")] : null,
+  const n = (by) => Object.values(by || {}).reduce((x, y) => x + (Number(y) || 0), 0);
+  return foldSec(L, "Assets", `${n(a.cast)} cast, ${count(n(a.places), "place")}, ${n(a.library)} in the library`, first ? [h("a", { class: "btn small", href: stepHref(L.project, first, "assets") }, "Open Assets")] : null,
     h("p", { class: "small muted wd-note" }, "Every film of this world shares these."),
     h("dl", { class: "fl-facts" },
       [["Cast", a.cast], ["Places", a.places], ["Locks", a.locks], ["Library", a.library]].map(([k, v]) => [h("dt", {}, k), h("dd", {}, countsWords(v))])));
@@ -231,23 +229,32 @@ function assetCounts(L) {
 /** Every real game or world the designs here belong to (#/p/<world>/sources). */
 function sourcesSec(L, films) {
   const { count: n, el } = sourcesBody(L.extra.model, L.project, films.length ? films[0].id : null);
-  return sec("Real games and worlds", n, null, el);
+  return foldSec(L, "Real games and worlds", String(n), null, el);
 }
 
+/** What is open under the films: out of date and flags. The learnings fold with the rest. */
 function worldAttention(L) {
   const aff = L.extra.aff;
   const model = L.extra.model;
   if (!aff || !model) return h("p", { class: "small faint" }, "Out of date, flags and learnings could not be read.");
   const mine = (x) => itemFilm(x.item, L.data, model) === null;
-  const learnings = [...arr(model.learnings)].sort((a, b) => (a.state === "open" ? 0 : 1) - (b.state === "open" ? 0 : 1));
   return [
     L.staleEl = outOfDateSec(L),
     flagsSection(L, arr(aff.flags).filter(mine), "No open flags on the world's own things."),
-    sec("Learnings", learnings.length, null,
-      learnings.length ? learnings.map((x) => learningRow(L, x)) : h("p", { class: "muted" }, "No learnings in this world yet."),
-      learnComposer(L)),
   ];
 }
+
+function learningsSec(L) {
+  if (!L.extra.model) return null; // the open part says that they could not be read
+  const learnings = [...arr(L.extra.model.learnings)].sort((a, b) => (a.state === "open" ? 0 : 1) - (b.state === "open" ? 0 : 1));
+  const open = learnings.filter((x) => (x.state || "open") === "open").length;
+  return foldSec(L, "Learnings", `${learnings.length}${open ? `, ${open} open` : ""}`, null,
+    learnings.length ? learnings.map((x) => learningRow(L, x)) : h("p", { class: "muted" }, "No learnings in this world yet."),
+    learnComposer(L));
+}
+
+// #/p/<world>/<address> -> the fold it opens
+const AT = { spend: "Spend", sessions: "Session notes", models: "Who answers", contradictions: "Contradictions", sources: "Real games and worlds" };
 
 function draw(L) {
   for (const s of L.strips) s.stop();
@@ -255,10 +262,12 @@ function draw(L) {
   const d = L.data;
   const films = [...arr(d.films)].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const top = L.el.scrollTop;
+  const at = arr(L.ctx.params)[0] || "";
+  if (L.at !== at && AT[at]) L.folds.add(AT[at]);
   const spend = L.spendEl = spendSec(L);
-  const notes = sec("Session notes", null, [button("Add session notes", { small: true, onClick: () => openSessionAdd(L.ctx) })], L.sessions.el);
+  const notes = foldSec(L, "Session notes", L.sessions.fact, [button("Add session notes", { small: true, onClick: () => openSessionAdd(L.ctx) })], L.sessions.el);
   const models = whoAnswersSec(L);
-  const contradictions = sec("Contradictions", null, null, L.check.el);
+  const contradictions = foldSec(L, "Contradictions", L.check.fact, null, L.check.el);
   const sources = sourcesSec(L, films);
   clear(L.el).appendChild(h("div", { class: "fl-work wd" },
     h("div", { class: "wd-head" },
@@ -266,18 +275,18 @@ function draw(L) {
       d.format_line ? h("p", { class: "small faint" }, d.format_line) : null),
     sec("Films", films.length, [button("New film", { kind: "primary small", onClick: () => openFilmAdd(L.ctx) })],
       films.length ? h("div", { class: "wd-films" }, films.map((f) => filmRow(L, f))) : h("p", { class: "muted" }, "No films in this world yet.")),
+    worldAttention(L),
+    backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
     notes,
     spend,
-    backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
     assetCounts(L),
     sources,
     contradictions,
-    worldAttention(L),
+    learningsSec(L),
     models,
     worldFacts(L),
-    sec("Backup", null, null, L.backup.el)));
+    foldSec(L, "Backup", L.backup.fact, null, L.backup.el)));
   L.el.scrollTop = top;
-  const at = arr(L.ctx.params)[0] || ""; // #/p/<world>/spend, /sessions, /models, /contradictions, /sources, /out-of-date
   if (L.at !== at && at) ({ spend, sessions: notes, models, contradictions, sources, "out-of-date": L.staleEl }[at] || L.el).scrollIntoView({ block: "start" });
   L.at = at;
 }
@@ -300,7 +309,7 @@ async function load(L) {
 
 export default {
   async mount(el, ctx) {
-    const L = { el, ctx, project: ctx.project, data: ctx.data, extra: { model: null, takes: null, run: null, aff: null, spend: null }, at: "", openJobs: new Set(), film: { model: null, aff: null }, strips: [], busy: false, learn: null, seq: 0 };
+    const L = { el, ctx, project: ctx.project, data: ctx.data, extra: { model: null, takes: null, run: null, aff: null, spend: null }, at: "", openJobs: new Set(), folds: new Set(), film: { model: null, aff: null }, strips: [], busy: false, learn: null, seq: 0 };
     L.backup = backupBody(() => L.ctx);
     L.sessions = sessionsBody(() => L.ctx);
     L.check = consistencyBody(() => L.ctx);

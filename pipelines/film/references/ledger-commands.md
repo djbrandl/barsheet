@@ -12,7 +12,7 @@ fp project <p> set --background T | --background-file F               # the worl
 fp project <p> set --bin-days N   # how long what was removed or edited over is kept: 1 to 3650, 0 for good; 30 when never set. A new time counts from today for what is kept already. The director's
 fp project <p> set --campaign-file F   # the director's own campaign file outside the platform, a whole path; "" clears. The director's
 fp film <p> add --title T [--about T] [--length S] [--order k]   # a new film fNN (never reused)
-fp film <p> set <fid> [--title T] [--about T] [--length S|""] [--order k] | remove <fid> | list [--json]
+fp film <p> set <fid> [--title T] [--about T] [--length S|""] [--order k] | remove <fid> | list [--json]   # remove: whole, with all it holds; files stay, its takes' cost stays in the spend
 fp film <p> fork <fid> [--title T]                        # the director's: the film again as a variant, "<title> (variant)" by default
     # new ids for its scenes, shots and current jobs, and an own file for each text (idea, script, beats, plan, prompts);
     #   versions keep their mark, jobs start as drafts. Pictures, guides, clips and sounds
@@ -36,7 +36,7 @@ fp location <p> add|set <name> [--plate P] [--about T]      # add needs one of t
     #   A desk turn replaces no words, height, sheet, plate, LoRA or prompt of such a design, writes and removes no lock of it,
     #   does not remove it, and replaces no wardrobe a scene gives it; with a source picture named it fills what is empty (ledger.md)
 fp cast|location <p> fill <name> <file>                     # the sheet or plate it has none of (or whose file is gone); never replaces one
-fp cast|location <p> state <name> draft|tested|locked [--evidence E] [--note T]   # tested needs --evidence; a place whose plate is not there stays draft
+fp cast|location <p> state <name> draft|tested|locked [--evidence E] [--note T]   # --evidence is optional; a place whose plate is not there stays draft
     # locked, and leaving locked, are the director's; while locked --sheet/--voice/--plate and remove are refused
 fp lock <p> add --kind lens|light|voice|behaviour|other [--owner N] [--title T] (--text T | --file F)
     # owner: lens none, light a place, voice/behaviour a cast name, other optional; the text is kept as written
@@ -91,7 +91,7 @@ fp art <p> <scope> <kind> remove <vN>|older|all [--expect v1,v2] [--film F]
 fp review <p> <scope> <kind> <vN> keep|unkeep|use [--note "..."] [--t SEC]   # the director's, each optional
     # keep: a mark for a version they like; use: go back to an earlier version (or forward again)
 fp note <p> <scope> [<kind> <vN> | take <N>] --text "..." [--t SEC] [--by director|claude]
-fp job <p> <sid> add <jid> --duration S [--shots a,b] [--target seedance|h3] [--route R] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N]
+fp job <p> <sid> add <jid> --duration S [--shots a,b] [--target seedance|h3] [--route R] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N] [--pictures JSON]   # a new job sends the sheets and plates of its shots' cast and places; --pictures '[{"cast": NAME}, {"location": NAME}]': only those
     # a draft unless --grade final; --route defaults from the target (h3-local, else
     #   fal-seedance); --clip: the slice_jobs clip, blockout version from jobs.json beside it, --blockout overrides
 fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R] [--video P] [--images N] [--audio N]
@@ -150,7 +150,7 @@ fp take <p> <jid> <N> approve|reject [--note "..."] [--t SEC] [--symptom K ...]
 fp take <p> <jid> <N> price --usd X [--note "..."]           # a failed run's charge, confirmed on the dashboard
 fp audio <p> <sid> add <path> --kind song|voice|sfx [--label T] [--at SEC] [--in SEC] [--gain DB] [--line lNN [--voice-id ID] [--model M]]   # also: list
 fp line <p> <sid> add --who <Name|narrator> --text T [--voice-id ID] [--at SEC] [--note T] [--pos k]   # ledger-sound.md
-fp line <p> <sid> set <lNN> [same flags] | remove <lNN> [--keep-audio] | list [--json]
+fp line <p> <sid> set <lNN> [same flags] | remove <lNN> [--keep-audio | --with-audio] | list [--json]
 fp audio <p> <sid> set <aNN> [--label T] [--at SEC] [--in SEC] [--gain DB] [--mute on|off]
 fp audio <p> <sid> remove <aNN>                              # the entry goes, the file stays; an id is never reused
 fp cost <p> add --usd X --what "..." [--route R] [--job J]
@@ -191,7 +191,7 @@ the job's most recent approved take); `fp.asset_counts(data)`;
 
 Platform inbox: `python scripts/film_production/learnings.py [--file F] add --text T [--project P] [--source S]
 [--by B] | list [--state S] [--json] | propose <PNNNN> --outcome covered|rule|app|trial|decline --text T | rule <PNNNN>
-accept|decline --words "<the director's>" | close <PNNNN> --changed a.md,b.md --note T` (env
+accept|decline [--words "<the director's>"] | close <PNNNN> --changed a.md,b.md --note T` (env
 `FILM_PLATFORM_LEARNINGS` moves the file; a ruling is refused from the desk's Claude panel).
 
 **Symptoms** (`fp.SYMPTOMS`, in this order; agrees with the Fix ladder in `rules.md`):

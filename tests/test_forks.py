@@ -260,7 +260,7 @@ def test_a_variant_goes_whole_and_comes_back(p, capsys):
     made, files = load(p), {f for f in p.rglob("*") if f.is_file()}
     capsys.readouterr()
     run(p, "film", "remove", "f02")
-    assert "film f02 removed with 2 scene(s) and flag(s) F001" in capsys.readouterr().out
+    assert "film f02 removed with 2 scenes, 1 flag" in capsys.readouterr().out
     led = load(p)
     assert led["scenes"] == before["scenes"] and led["films"] == before["films"] and led["flags"] == []
     assert led["library"][0]["scenes"] == ["s01"] and files <= {f for f in p.rglob("*") if f.is_file()}
@@ -276,17 +276,11 @@ def test_a_variant_goes_whole_and_comes_back(p, capsys):
         assert plain(back[k]) == plain(made[k]), k
 
 
-@pytest.mark.parametrize("what, says", [
-    ("ran", "Job f02_j1 was run or is running"), ("moved", "s02 that were not copied"), ("report", "report stays on record"),
-    ("carries", "names job f02_j1")])
-def test_a_variant_stays_when_something_in_it_is_on_record(p, capsys, what, says):
+@pytest.mark.parametrize("what, says", [("going", "A run of film f02 is going (job f02_j1)"), ("carries", "names job f02_j1")])
+def test_a_variant_stays_while_a_run_of_it_goes_or_another_film_needs_it(p, capsys, what, says):
     run(p, "film", "fork", "f01")
-    if what == "ran":
-        touch(p / "jobs/f02_j1/take_1.json", "{}")
-    elif what == "moved":
-        run(p, "scene", "set", "s02", "--film", "f02")
-    elif what == "report":
-        run(p, "report", "add", "--item", "job:f02_j1", "--by", "gemini", "--file", str(touch(p / "r.md", b"x")), "--of", str(p / "r.md"))
+    if what == "going":
+        touch(p / "takes/runs/going.json", json.dumps({"job": "f02_j1"}))
     else:
         add_job(p, "j2", shots=["s01_sh010"], h3={"mode": "i2v", "context_from": "f02_j1/1"})
     was = (p / "production.json").read_bytes()
@@ -299,7 +293,7 @@ def test_a_turn_removes_no_variant(world):
     cfg, _, alpha, _, _ = world
     run(alpha, "film", "fork", "f01")
     before = (alpha / "production.json").read_bytes()
-    assert "removing the variant f02" in refused(cfg, "fp", ["film", "alpha", "remove", "f02"])
+    assert "removing film f02 with all it holds" in refused(cfg, "fp", ["film", "alpha", "remove", "f02"])
     assert (alpha / "production.json").read_bytes() == before
 
 

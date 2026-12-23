@@ -47,12 +47,6 @@ def line(sc: dict) -> list[str]:
     return [x for x in ids if isinstance(x, str)] if isinstance(ids, list) else []
 
 
-def made_with(sc: dict, fid: str) -> bool:
-    """Whether the scene was copied when film fid was made, and not added to it or moved into it since."""
-    was = sc.get("forked_from")
-    return isinstance(was, dict) and was.get("film") == fid
-
-
 def shot_names(sc: dict, sid: str) -> dict[str, str]:
     """{shot id: its copy's id} under the scene's new id. <scene>_<shot>: the part after the scene is what plans and
     stills name."""

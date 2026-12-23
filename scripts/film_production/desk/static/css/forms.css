@@ -23,6 +23,7 @@
 .fm-check { gap: 6px; align-items: center; cursor: pointer; }
 .fm-checks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .fm-checkitem { display: inline-flex; align-items: center; gap: 2px; cursor: pointer; }
+.fm-checkitem .thumb { width: 128px; margin: 0 4px; }
 .fm-out:empty { display: none; }
 .fm-result { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; background: var(--raised); border-radius: var(--radius-s); }
 .fm-lines { display: flex; flex-direction: column; gap: 2px; }

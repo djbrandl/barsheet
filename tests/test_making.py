@@ -135,7 +135,7 @@ def test_what_stops_the_wish(env, capsys):
     png(env.p / "refs" / "a.png")
     assert fp_run(env.p, "cast", "set", "Ada", "--sheet", "refs/a.png") == 0
     assert "is there already" in no(capsys, env.p, "picture", "want", "cast:Ada")
-    assert ledger(env.p)["library"] == []
+    assert [(x["path"], x.get("wanted")) for x in ledger(env.p)["library"]] == [("refs/a.png", None)]  # the sheet's own entry, no wish
 
 
 def test_a_sheet_that_came_meanwhile_and_a_locked_member_are_not_touched(env):
@@ -575,7 +575,7 @@ def test_a_new_look_is_an_entry_that_names_its_parent_and_the_locked_sheet_stays
 
 
 def test_new_looks_of_one_sheet_share_its_library_entry(sheet):
-    assert fp_run(sheet.p, "ref", "add", "refs/ada.png", "--tags", "sheet") == 0
+    assert fp_run(sheet.p, "ref", "set", "r001", "--cast", "", "--tags", "sheet") == 0  # an entry that does not name her
     assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
     assert fp_run(sheet.p, "picture", "new", "library:r001", "--change", "hood up") == 0
     lib = ledger(sheet.p)["library"]
@@ -591,7 +591,7 @@ def test_what_a_new_look_needs(sheet, capsys):
     assert "made on this PC, or by hand" in no(capsys, sheet.p, "picture", "new", "cast:Ada", "--change", "x", "--route", "blender")
     png(sheet.p / "refs" / "ada2.png")
     assert "has another picture now" in no(capsys, sheet.p, "picture", "new", "cast:Ada", "--change", "x", "--seen", "refs/ada2.png")
-    assert ledger(sheet.p)["library"] == []
+    assert [x["path"] for x in ledger(sheet.p)["library"]] == ["refs/ada.png"]  # the sheet's own entry, and no wish
 
 
 def test_an_edit_that_cannot_run_here_says_so_and_names_the_other_way(sheet):
@@ -629,16 +629,16 @@ def test_another_of_an_edit_starts_from_the_same_picture_and_has_no_look_to_give
 def test_a_new_look_of_a_library_picture_of_a_real_design_keeps_its_source(sheet):
     png(sheet.p / "refs" / "b.png")
     assert fp_run(sheet.p, "ref", "add", "refs/b.png", "--about", "a mill", "--real", "A Known Game") == 0
-    assert fp_run(sheet.p, "picture", "new", "library:r001", "--change", "in snow") == 0
-    e = entry(sheet.p, "r002")
-    assert e["parent"]["of"] == "library:r001" and e["real"] == "A Known Game"
+    assert fp_run(sheet.p, "picture", "new", "library:r002", "--change", "in snow") == 0
+    e = entry(sheet.p, "r003")
+    assert e["parent"]["of"] == "library:r002" and e["real"] == "A Known Game"
 
 
 def test_the_presses_of_the_page(sheet):
     """Each op as the page sends it: its answer names the entry, and the change says what it is on."""
     app = server.App(sheet.projects)
     res = app.field_set("alpha", {"op": "location.want", "name": "Hall"})
-    assert res["lines"][0].startswith("library r001 wanted: ") and res["change"]["item"] == "location:Hall"
+    assert res["lines"][0].startswith("library r002 wanted: ") and res["change"]["item"] == "location:Hall"
     res = app.field_set("alpha", {"op": "cast.newlook", "name": "Ada", "change": "a red raincoat", "route": "krea2"})
     assert res["change"]["item"] == "library:r003"
     assert sheet.run("r003", "--go")[0] == 0

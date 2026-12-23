@@ -1,9 +1,9 @@
 // barsheet: the Platform screen (#/platform), outside any project. The platform's inbox of learnings, each with its
-// text, project, source, state and the specialist's proposal, and the director's Accept or Decline in their own words;
+// text, project, source, state and the specialist's proposal, and the director's Accept or Decline, one press each;
 // then the capability list, shown as text.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, promptDialog, spinner, section } from "../ui.js";
+import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, spinner, section } from "../ui.js";
 import { richText } from "../claude.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -24,21 +24,11 @@ async function refresh(L) {
 
 async function rule(L, item, ruling) {
   if (L.busy) return;
-  const words = await promptDialog({
-    title: `${ruling === "accept" ? "Accept" : "Decline"} ${item.id}`,
-    text: item.proposal ? `The proposal: ${item.proposal.outcome}: ${item.proposal.text}` : "There is no proposal on this learning yet.",
-    label: "Your words (needed): they are stored as typed",
-    required: true,
-    multiline: true,
-    confirmLabel: ruling === "accept" ? "Accept" : "Decline",
-    kind: ruling === "accept" ? "approve" : "reject",
-    // the ruling is sent from the dialog: a refusal shows there and the words stay as typed
-    act: async (w) => {
-      const res = await api.platformRule({ id: item.id, ruling, words: w });
-      toast(res && res.line ? res.line : ruling === "accept" ? "Accepted." : "Declined.", "ok");
-    },
-  });
-  if (!words || live !== L) return;
+  L.busy = true;
+  const res = await attempt(() => api.platformRule({ id: item.id, ruling }));
+  L.busy = false;
+  if (!res) return;
+  toast(res.line || (ruling === "accept" ? "Accepted." : "Declined."), "ok");
   if (live === L) {
     L.sig = "";
     await refresh(L).catch((e) => toast(errorText(e), "error"));
@@ -59,7 +49,7 @@ function itemCard(L, x) {
     h("p", { class: "pf-text" }, x.text || ""),
     x.source ? h("div", { class: "small faint" }, `source: ${x.source}`) : null,
     p ? h("div", { class: "pf-proposal" }, h("div", { class: "fm-sub" }, `Proposal: ${p.outcome || ""}`), h("p", { class: "small pf-text" }, p.text || "")) : h("div", { class: "small faint" }, "No proposal yet."),
-    ruled ? h("div", { class: "small" }, `Your ruling, ${fmt.date(ruled.date)}: ${ruled.words}`) : null,
+    ruled ? h("div", { class: "small" }, `Your ruling, ${fmt.date(ruled.date)}${ruled.words ? `: ${ruled.words}` : ""}`) : null,
     arr(x.changed).length ? h("div", { class: "small muted" }, `changed: ${arr(x.changed).join(", ")}`) : null,
     x.note ? h("div", { class: "small muted" }, x.note) : null,
     h("div", { class: "row wrap" },
@@ -90,7 +80,7 @@ function paint(L) {
 }
 
 export default {
-  byClick: "A learning is ruled by click, in your own words: its Accept or Decline button on this page.",
+  byClick: "A learning is ruled by click: its Accept or Decline button on this page.",
 
   async mount(el, ctx) {
     const L = { el, ctx, sig: "", data: null, busy: false, seq: 0 };

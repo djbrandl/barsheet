@@ -188,7 +188,7 @@ QUOTE = {"quote": "q1", "entry": "r001", "expires_s": 600, "problems": [], "one_
     ({"one_press": False, "problems": ["A render replaces what the ComfyUI canvas holds"]}, "stays", ["prepare"], "Problems A render replaces what the ComfyUI canvas holds"),
     ({"one_press": False, "changed": True}, "stays", ["prepare"], "Its words or look changed since the page was read"),
     ({}, "closed", ["prepare"], None),                                                               # closed while it prepared: nothing starts
-    ({}, "refused", ["prepare", "start"], "Prepare again"),
+    ({}, "refused", ["prepare", "start"], "Check again"),
 ])
 def test_the_press_on_a_card_makes_the_picture_or_says_what_stands_first(page, quote, how, calls, said):
     got = page("""
@@ -211,7 +211,7 @@ def test_the_press_on_a_card_makes_the_picture_or_says_what_stands_first(page, q
 
 @pytest.mark.parametrize("first", [{"one_press": False, "problems": ["A render replaces it"]}, "refused at the start", "refused"])
 def test_only_the_press_on_the_card_starts_by_itself(page, first):
-    """Prepare says that nothing starts: it does not, whatever the panel was opened with."""
+    """Check says that nothing starts: it does not, whatever the panel was opened with."""
     got = page("""
       const { runPanel } = await import('./js/runs.js');
       const calls = [];
@@ -224,11 +224,11 @@ def test_only_the_press_on_the_card_starts_by_itself(page, first):
       await settle(60);
       if (find(p.el, 'Make the picture')) { find(p.el, 'Make the picture').click(); await settle(60); }
       const at = calls.length;
-      find(p.el, 'Prepare again').click();
+      find(p.el, 'Check again').click();
       await settle(60);
       out({ opening, later: calls.slice(at), mark: calls[0], make: !!find(p.el, 'Make the picture') });
     """, {"quote": QUOTE, "first": first})
-    assert got == {"opening": "Preparing...", "later": ["prepare m1"], "mark": "prepare m1", "make": True}
+    assert got == {"opening": "Checking...", "later": ["prepare m1"], "mark": "prepare m1", "make": True}
 
 
 def test_a_second_press_while_the_picture_is_made_shows_that_run_and_starts_none(page):
@@ -516,6 +516,7 @@ def test_add_to_library_on_a_card_and_the_library_are_one_thing(pdesk, page):  #
     d = pdesk
     touch(d.projects / "beta/refs/ana.png", b"\x89PNG\r\n\x1a\nana")
     ok(d, {"op": "cast.set", "name": "Ana", "sheet": "refs/ana.png"})
+    ok(d, {"op": "ref.remove", "id": "r001"})  # a sheet set before a save gave it its entry has none
     sheet = d.get("/api/projects/beta/assets")[1]["cast"][0]
     before = answers(d)
     ok(d, {"op": "ref.add", "file": sheet["sheet"]["path"], "tags": ["character"], "cast": [sheet["name"]]})

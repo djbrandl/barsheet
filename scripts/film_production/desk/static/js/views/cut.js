@@ -12,9 +12,9 @@
 import { api } from "../api.js";
 import { stepHref } from "../nav.js";
 import { opAction, refusalView } from "../form.js";
-import { h, add, clear, fmt, button, section, field, emptyState, spinner, toast, attempt, modal, confirmDialog, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
+import { h, add, clear, fmt, button, section, field, emptyState, spinner, toast, attempt, modal, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
 import { relabel } from "../icons.js";
-import { activityButton } from "../activity.js";
+import { activityButton, toastUndo } from "../activity.js";
 import { cutWatch } from "../cutwatch.js";
 
 const DEFAULT_FPS = 24;
@@ -1544,17 +1544,11 @@ function renderInspector(mine) {
   const removeBtn = button("Remove from the timeline", {
     kind: "danger small",
     onClick: async () => {
-      const yes = await confirmDialog({
-        title: "Remove from the timeline",
-        text: `Remove "${a.label || a.id}" from this scene's timeline? The file stays on disk.`,
-        confirmLabel: "Remove",
-        kind: "danger",
-      });
-      if (yes !== true) return;
       removeBtn.disabled = true;
-      const ok = await attempt(() => api.audioRemove(project, { scene, id }), "Removed from the timeline.");
+      const ok = await attempt(() => api.audioRemove(project, { scene, id }));
       removeBtn.disabled = false;
       if (!ok) return;
+      toastUndo(mine.ctx, `"${a.label || a.id}" is off the timeline. The file stays.`, { n: ok.n });
       if (T === mine && mine.selected === id) mine.selected = null;
       await afterWrite(mine, project);
     },
