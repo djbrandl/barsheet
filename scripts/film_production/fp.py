@@ -544,7 +544,7 @@ def abs_path(L: Ledger, stored: str) -> Path:
 
 def picture_there(L: Ledger, stored: str | None) -> bool:
     """Whether a sheet or plate the ledger names is a file that is there: a path whose file is gone is no picture."""
-    return bool(stored) and abs_path(L, stored).is_file()
+    return isinstance(stored, str) and bool(stored) and abs_path(L, stored).is_file()
 
 
 def locate(L: Ledger, value: str, want: str = "file") -> Path | None:
@@ -2817,12 +2817,12 @@ def _show(L: Ledger, sl: dict, kind: str, v: str, rest: str | None = None):
     gets a long text in parts, each ending with the mark that asks for the next, and the base only with the last: it
     rewrites a text it has read whole, and one that changed between two parts is read again."""
     entry = get_version(sl, norm_v(v))
-    f = abs_path(L, entry["path"])
-    if f.suffix.lower() not in (".md", ".txt"):
+    at = files_.named(L.dir, entry["path"])
+    if at.file.suffix.lower() not in (".md", ".txt"):
         raise UserError(f"{kind} {entry['v']} is not a text")
-    if not f.is_file():
+    if isinstance(at, files_.WorldPath) and not at.file.is_file():
         raise UserError(f"the file of {kind} {entry['v']} is missing: {entry['path']}")
-    raw = f.read_bytes()
+    raw = files_.words(at)
     sha, words = hashlib.sha1(raw).hexdigest(), _utf8(raw, f"the file of {kind} {entry['v']}")
     parts, about = [], " ".join(filter(None, (kind, entry["v"], mark_of(entry, entry is current(sl))))) + f": {entry['path']}"
     while PANEL_MARK in os.environ and len(words) > SHOW_PART:
@@ -5367,16 +5367,28 @@ HAND_DIR = "by_hand"  # <project>/by_hand/<rNNN>/: the prompt and copies of the 
 HAND_LIST = "prepared.json"
 
 
+def may_go_along(L: Ledger, f: Path) -> bool:
+    """A picture by its name and, outside the world, by its first bytes too."""
+    if f.suffix.lower() not in REF_KINDS["image"]:
+        return False
+    if files_.inside(L.dir, f):
+        return True
+    with open(f, "rb") as fh:
+        head = fh.read(12)
+    return PANEL_MARK not in os.environ and (head.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or head[:4] + head[8:] == b"RIFFWEBP")
+
+
 def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
     """What goes along with a picture made by hand, [(what it is, the file)]: the sheets of its cast and the plates of its
     places, each with the source pictures of one that is a real design, in the order the prompt names them, then the
-    others, then the picture's own source pictures; one that is not there is left out."""
+    others, then the picture's own source pictures; one that is not there is left out, and so is a file that is no picture:
+    a world that came as an archive can name any file of this PC. A desk turn gets the world's own alone."""
     out, bible, words = [], L.data["bible"], krea_prompt.words_of(entry).lower()
     lib = {x["id"]: x for x in library_of(L.data)}
 
     def put(what, stored, at):
         f = abs_path(L, stored) if isinstance(stored, str) and stored.strip() else None
-        if f and f.is_file() and all(f != g for _, g, _ in out):
+        if f and f.is_file() and all(f != g for _, g, _ in out) and may_go_along(L, f):
             out.append((what, f, at))
 
     if pictures.parent(entry):  # the picture a new look starts from: its prompt says it is the first
@@ -6808,7 +6820,7 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
     for x in lib:
         who = f"library {x['id']}"
         for what, field in (("cast", "cast"), ("location", "locations"), ("scene", "scenes")):
-            for name in x.get(field) or []:
+            for name in links(x, field):
                 rule((who, what, name), who, check_named, data, what, [name])
         if x.get("path"):
             rule((who, "path", x["path"]), who, check_one_entry, lib, x["path"], x)

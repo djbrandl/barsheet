@@ -366,3 +366,29 @@ def test_the_logged_words_are_said_without_marks_and_paths(capsys, world):
     ok(capsys, "art", world, "film:f01", "script", "remove", "all")
     assert fp.plain_event(last(world)["event"]) == "Script v1 removed, film f01"
     assert fp.plain_event("scene s01 set") == "scene s01 set"
+
+
+def test_the_words_of_a_file_outside_the_world_are_not_shown(capsys, world, tmp_path):
+    away = touch(tmp_path / "away" / "fake_api_key.txt", "FAKE-SECRET-123")
+    data = ledger(world)
+    slot = next(x["artifacts"]["story"] for x in (data, *data["films"]) if (x.get("artifacts") or {}).get("story"))
+    slot["versions"][0]["path"] = Path(away).as_posix()
+    (world / "production.json").write_text(json.dumps(data), encoding="utf-8")
+    code, out, err = run(capsys, "art", world, "project", "story", "show", slot["versions"][0]["v"])
+    assert code == 1 and "outside this world" in err and "FAKE-SECRET" not in out + err
+
+
+@pytest.mark.parametrize("field", ("cast", "locations", "scenes"))
+@pytest.mark.parametrize("odd", (5, [5], "Ann", {"a": 1}))
+def test_an_odd_value_in_the_library_stops_no_undo(capsys, world, field, odd):
+    ok(capsys, "cast", world, "set", "Ann", "--about", "tall")
+    data = ledger(world)
+    data["library"][0][field] = odd
+    (world / "production.json").write_text(json.dumps(data), encoding="utf-8")
+    undo(capsys, world, last(world)["n"])
+    assert ledger(world)["bible"]["cast"]["Ann"].get("about") != "tall"
+
+
+@pytest.mark.parametrize("odd", (5, [5], {"a": 1}, True))
+def test_an_odd_sheet_is_no_picture(world, odd):
+    assert fp.picture_there(fp.Ledger(str(world)).load(), odd) is False

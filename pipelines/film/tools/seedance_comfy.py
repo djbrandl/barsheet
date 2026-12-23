@@ -227,7 +227,8 @@ def finish(ui, r):
         http.ledger_take(r, r.file, ROUTE, error=f"node error: {why[:300]}")
         sys.exit("job failed: " + why)
     if again:
-        print("  note: ComfyUI gave the video of an earlier job again; nothing was made or billed for this one")
+        print("  note: ComfyUI gave the video of an earlier job again; nothing was made or billed for this one, so its take costs $0")
+        r = http.moved(r, store.keep(r, {"price_estimate_usd": 0, "given_again": True}))
     http.bring(r, ui.address(video), video, lambda part: ui.fetch(video, part), ROUTE, t0)
 
 
