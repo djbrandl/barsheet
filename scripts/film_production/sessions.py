@@ -552,9 +552,10 @@ def _add(fp, L, a) -> int:
         raise fp.refusal(f"The notes are too long: {len(text)} characters, and {NOTES_MAX} is the most. Add them in two parts.")
     sessions = L.data.setdefault("sessions", [])
     nid, n = fp.next_id(sessions, "n", L.data, "sessions_seq")
+    while os.path.lexists(fp.abs_path(L, f"{FOLDER}/{nid}")):  # left by a save that was cut off: not written over, and not in the way
+        n += 1
+        nid = f"n{n:03d}"
     path, raw = f"{FOLDER}/{nid}/notes.md", (text + "\n").encode("utf-8")
-    if fp.abs_path(L, path).exists():
-        raise fp.UserError(f"{path} is there already and is not written over: move it away first")
     sessions.append({"id": nid, "title": title, "path": path, "sha1": _sha(raw), "bytes": len(raw), "date": fp.now(),
                      "by": fp.actor(), "candidates": [], "campaign": []})
     L.data["sessions_seq"] = n

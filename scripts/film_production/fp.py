@@ -5283,8 +5283,9 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
                 add(f"line:{sid}/{ln['id']}", "missing", f"line {ln['id']}'s speaker {who} has no voice"
                     + ("" if who == NARRATOR or who in cast else f" ({who} is not in the cast)"), f"voice {who}")
     for r in data.get("reports") or []:
-        of = abs_path(L, r.get("of") or "")
-        if not r.get("of") or not (of.is_file() or of.is_dir()):
+        read = r["of"] if isinstance(r.get("of"), str) else ""
+        of = abs_path(L, read)
+        if not read or not (of.is_file() or of.is_dir()):
             add(r["item"], "stale-report", f"report {r['id']} ({r.get('by')}): the reviewed file {r.get('of')} is "
                 "gone", "missing")
         elif facts(of)[0] != r.get("of_sha1"):

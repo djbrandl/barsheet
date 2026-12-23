@@ -2191,7 +2191,7 @@ class App:
         if not r:
             return None
         try:
-            stale = fp.file_sha1(fp.abs_path(L, r.get("of") or "")) != r.get("of_sha1")
+            stale = not isinstance(r.get("of"), str) or fp.file_sha1(fp.abs_path(L, r["of"])) != r.get("of_sha1")
         except (OSError, ValueError, fp.UserError):
             stale = True
         return {"id": r["id"], "date": r.get("date"), "stale": stale}
@@ -3450,8 +3450,8 @@ class App:
         fields = [{"field": k, "before": before.get(k, ""), "after": after.get(k, "")}
                   for k in dict.fromkeys([*before, *after]) if before.get(k, "") != after.get(k, "")]
         change = {"id": "c" + uuid.uuid4().hex[:12], "item": key, "fields": fields, "ramify": ramify}
-        last = max((x.get("n") or 0 for x in before_l.data["log"]), default=0)
-        made = [x["n"] for x in after_l.data["log"] if (x.get("n") or 0) > last]
+        was, now = ([x["n"] for x in one.data["log"] if isinstance(x, dict) and type(x.get("n")) is int] for one in (before_l, after_l))
+        made = [n for n in now if n > max(was, default=0)]
         made = made[0] if len(made) == 1 else None  # its number in Activity; none when another program saved in between
         with self.change_lock:
             self.changes.setdefault(name, deque(maxlen=MAX_CHANGES)).append({**change, "op": op_name, "at": stamp()})
@@ -4227,10 +4227,11 @@ class App:
             if r.get("item") != key:
                 continue
             try:
-                of = fp.abs_path(L, r.get("of") or "")
-                gone = kind in ("cast", "location", "library") and not (entry.get(field) and arrivals.covers(entry[field], r.get("of")))
+                read = r["of"] if isinstance(r.get("of"), str) else ""
+                of = fp.abs_path(L, read)
+                gone = kind in ("cast", "location", "library") and not (entry.get(field) and arrivals.covers(entry[field], read))
                 with files_.for_show(base):
-                    stale = gone or not r.get("of") or not (of.is_file() or of.is_dir()) or fp.facts(of)[0] != r.get("of_sha1")
+                    stale = gone or not read or not (of.is_file() or of.is_dir()) or fp.facts(of)[0] != r.get("of_sha1")
             except (OSError, ValueError, fp.UserError):
                 stale = True
             text, _ = self.read_project_text(base, r.get("path"))

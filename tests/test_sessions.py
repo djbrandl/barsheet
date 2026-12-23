@@ -133,6 +133,13 @@ def test_notes_are_kept_as_pasted_and_an_id_is_not_given_again(capsys, world):
     assert [x["id"] for x in ledger(world)["sessions"]] == ["n001", "n002"] and (world / s["path"]).is_file()
 
 
+def test_notes_whose_save_was_cut_off_are_not_in_the_way_of_the_next(capsys, world):
+    left = touch(world / "sessions/n001/notes.md", "written, and the ledger was not")
+    assert add(capsys, world) == "n002" and add(capsys, world) == "n003"
+    assert left.read_text(encoding="utf-8") == "written, and the ledger was not"
+    assert [s["id"] for s in ledger(world)["sessions"]] == ["n002", "n003"]
+
+
 def test_notes_that_are_empty_too_long_or_without_a_title_are_refused(capsys, world):
     for text, title, said in (("  \n", "T", "empty"), ("x" * (sessions.NOTES_MAX + 1), "T", "too long"), ("x", " ", "title")):
         f = touch(world / "pasted.txt", text)
@@ -534,6 +541,26 @@ def test_the_desk_takes_notes_and_settles_what_was_drafted(desk):
     made = next(r for r in rows if r["fields"] and r["reverted_by"])["fields"]
     assert {"field": 'Film "The Ferryman\'s Price"', "before": "found", "after": "made"} in made
     assert {"field": 'Film "Salt"', "before": "found", "after": "left out"} in made
+
+
+@pytest.mark.parametrize("odd", ["a note by hand", {"event": "x"}, {"event": "x", "date": "2026-01-01T00:00:00Z", "n": "5"}])
+def test_a_save_beside_an_odd_line_of_the_log_is_answered_as_saved(desk, odd):
+    data = desk.ledger()
+    data["log"].append(odd)
+    (desk.alpha / "production.json").write_text(json.dumps(data), encoding="utf-8")
+    out = save(desk, op="session.add", title="Night one", text="x")
+    assert out["change"]["n"] == desk.ledger()["log"][-1]["n"]
+
+
+@pytest.mark.parametrize("odd", [5, ["story_v001.md"], {"a": 1}, None])
+def test_a_report_on_what_is_no_path_reads_as_out_of_date(desk, odd):
+    data = desk.ledger()
+    data["reports"] = [{"id": "R001", "item": "film:f01", "by": "gemini", "path": "none.md", "sha1": "0", "of": odd, "of_sha1": "0",
+                        "date": "2026-12-22T00:00:00Z"}]
+    (desk.alpha / "production.json").write_text(json.dumps(data), encoding="utf-8")
+    status, got = desk.get("/api/projects/alpha/reviews?key=film:f01")[:2]
+    assert status == 200 and [r["stale"] for r in got["reports"]] == [True]
+    assert desk.get("/api/projects/alpha/cut-times?film=f01")[0] == 200
 
 
 def test_the_desk_shows_the_change_beside_the_file_and_writes_it_on_the_press(desk):
