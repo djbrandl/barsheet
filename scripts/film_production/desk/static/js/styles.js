@@ -106,7 +106,7 @@ function openNew(ctx, how, { model, dropBox }) {
     clear(out);
     try {
       if (file && !rid) {
-        const up = await api.upload(ctx.project, file);
+        const up = await api.uploadBeside(ctx.project, file);
         const res = await runOp(ctx.project, { op: "ref.add", file: up.file.path, tags: ["style"], about: `Example of the art style ${title}` }, { host: out, model, view: () => null });
         rid = idOf(res, /^library (r\d+) added/);
       }

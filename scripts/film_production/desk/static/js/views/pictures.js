@@ -26,11 +26,12 @@ export function isPictures(item, assets) {
 }
 
 /** The two pages of Assets, as links. */
-export function assetPages(href, wanted, here) {
+export function assetPages(href, wanted, here, act) {
   const link = (id, words, to) => h("a", { href: to, class: here === id ? "on" : "", attrs: here === id ? { "aria-current": "page" } : {} }, words);
   return h("nav", { class: "as-pages", attrs: { "aria-label": "Pages of Assets" } },
     link("assets", "Assets", href("assets")),
-    link("pictures", `Pictures${wanted ? ` (${wanted} wanted)` : ""}`, href("assets", "pictures")));
+    link("pictures", `Pictures${wanted ? ` (${wanted} wanted)` : ""}`, href("assets", "pictures")),
+    act ? h("span", { class: "spacer" }) : null, act);
 }
 
 const none = () => h("span", { class: "faint" }, "not recorded");

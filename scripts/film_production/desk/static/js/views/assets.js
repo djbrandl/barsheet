@@ -416,8 +416,10 @@ const planItem = (kind, x) => (x.about && x.state !== "locked" && !planned(kind,
 function missingPress(kind, x) {
   const out = h("div", { class: "fm-out" });
   const press = makeMissing(formCtx(), kind, x, { model: live.data.model, out, href, plan: planPress(kind, x) });
-  if (x.make && !x.make.prompt && x.state !== "locked") return h("p", { class: "small faint" }, `Nothing is written about ${x.name} yet. Edit adds it; then the picture can be made here.`);
-  return press && [missingWords(x), press, out];
+  if (!x.make || x.state === "locked") return null; // its picture is there, or may not change
+  const own = h("div", {}, ownButton(OWN, (f) => ownPicture(kind, x, f, out), { title: `It becomes ${x.name}'s ${kind === "cast" ? "sheet" : "plate"}` }));
+  if (!press) return [h("p", { class: "small faint" }, `Nothing is written about ${x.name} yet. Edit adds it; then the picture can be made here.`), own, out];
+  return [missingWords(x), press, own, out];
 }
 
 /** A job sends library entries only: the entry this card's picture has, or the one press that makes it one. */
@@ -437,11 +439,14 @@ function inLibrary(file, fields, what) {
   return [btn, out];
 }
 
+/** A card without its picture takes one that is dropped on it. One that has it does not: a slip would replace it. */
+const ownDrop = (kind, x, card) => (x.state === "locked" || pictureThere(x[kind === "cast" ? "sheet" : "plate"]) ? card : takesDrop(card, (f) => ownPicture(kind, x, f, h("div", {}))));
+
 function castCard(c, sheets) {
   const L = live;
   const sheet = c.sheet;
   const state = stateControl({ op: "cast.state", fixed: { name: c.name }, state: c.state, log: c.state_log, label: c.name, quiet: true });
-  return h("div", { class: "card lib-ref", dataset: { item: `cast:${c.name}` } },
+  return ownDrop("cast", c, h("div", { class: "card lib-ref", dataset: { item: `cast:${c.name}` } },
     pictureThere(sheet)
       ? mediaThumb(sheet, { onClick: () => openFile(sheet, L.project, sheets) })
       : noPicture(`cast:${c.name}`, "sheet", sheet),
@@ -451,7 +456,7 @@ function castCard(c, sheets) {
       moreMenu(c.name, [...(sheet && sheet.exists ? [
         sheet.kind === "image" ? ["New version of this sheet", () => openNewLook(formCtx(), `cast:${c.name}`, `${c.name}'s sheet`, sheet, { href })] : null,
         reviewItem(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`),
-        sheet.kind === "image" ? describeItem(L.ctx, "cast", c.name) : null, planItem("cast", c)] : []),
+        sheet.kind === "image" ? describeItem(L.ctx, "cast", c.name) : null, swapItem("cast", c), planItem("cast", c)] : []),
         stateItem(state), activityItem(L.ctx, `cast:${c.name}`, c.name)])),
     state,
     facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
@@ -459,28 +464,28 @@ function castCard(c, sheets) {
     missingPress("cast", c),
     othersFor(L.data.assets.library, sheet, { href }),
     newLooks(L.data.assets.library, (p) => p.sheet_of === c.name, { href }),
-    sheet && sheet.exists ? h("div", { class: "row wrap" }, inLibrary(sheet, { tags: ["character"], cast: [c.name], ...(c.about ? { about: c.about } : {}) }, `${c.name}'s sheet`)) : null);
+    sheet && sheet.exists ? h("div", { class: "row wrap" }, inLibrary(sheet, { tags: ["character"], cast: [c.name], ...(c.about ? { about: c.about } : {}) }, `${c.name}'s sheet`)) : null));
 }
 
 function placeCard(l, plates) {
   const L = live;
   const plate = l.plate;
   const state = stateControl({ op: "location.state", fixed: { name: l.name }, state: l.state, log: l.state_log, label: l.name, quiet: true });
-  return h("div", { class: "card lib-ref", dataset: { item: `place:${l.name}` } },
+  return ownDrop("location", l, h("div", { class: "card lib-ref", dataset: { item: `place:${l.name}` } },
     pictureThere(plate)
       ? mediaThumb(plate, { onClick: () => openFile(plate, L.project, plates) })
       : noPicture(`place:${l.name}`, "plate", plate),
     h("div", { class: "card-title" }, l.name),
     h("div", { class: "row wrap lib-acts" },
       button("Edit", { small: true, title: `Edit ${l.name}`, onClick: () => openLocationForm(formCtx(), l.name) }),
-      moreMenu(l.name, [...(plate && plate.exists ? [reviewItem(L.ctx, `location:${l.name}`, `${l.name}'s plate`), plate.kind === "image" ? describeItem(L.ctx, "location", l.name) : null, planItem("location", l)] : []),
+      moreMenu(l.name, [...(plate && plate.exists ? [reviewItem(L.ctx, `location:${l.name}`, `${l.name}'s plate`), plate.kind === "image" ? describeItem(L.ctx, "location", l.name) : null, swapItem("location", l), planItem("location", l)] : []),
         stateItem(state), activityItem(L.ctx, `location:${l.name}`, l.name)])),
     state,
     facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
     sourceLine(l, L.data.assets.library, L.project),
     missingPress("location", l),
     othersFor(L.data.assets.library, plate, { href }),
-    plate && plate.exists ? h("div", { class: "row wrap" }, inLibrary(plate, { tags: ["location"], locations: [l.name], ...(l.about ? { about: l.about } : {}) }, `${l.name}'s plate`)) : null);
+    plate && plate.exists ? h("div", { class: "row wrap" }, inLibrary(plate, { tags: ["location"], locations: [l.name], ...(l.about ? { about: l.about } : {}) }, `${l.name}'s plate`)) : null));
 }
 
 function sectionHead(title, count, actions) {
@@ -685,6 +690,12 @@ async function copyPrompt(e, btn) {
   }
 }
 
+/** Why a file was not taken: in its row, or as a notice when it came from a dialog that is closed. */
+function notTaken(out, words) {
+  if (!out.isConnected) return void toast(words, "error");
+  add(clear(out), h("div", { class: "hint red", attrs: { role: "alert" } }, words));
+}
+
 /** Upload a wanted file into the inbox, then run the op that puts it in its place: `bodyOf(path)`. */
 async function fillWith(file, bodyOf, said, out, done) {
   const L = live;
@@ -698,11 +709,11 @@ async function fillWith(file, bodyOf, said, out, done) {
   add(out, h("div", { class: "small muted" }, spinner(), ` Sending ${file.name}...`));
   let path = null;
   try {
-    const r = await api.upload(L.project, file);
+    const r = await api.uploadBeside(L.project, file);
     path = r && r.file && r.file.path;
   } catch (err) {
     L.uploading = false;
-    add(clear(out), h("div", { class: "hint red", attrs: { role: "alert" } }, errorText(err)));
+    notTaken(out, errorText(err));
     release();
     return;
   }
@@ -716,7 +727,8 @@ async function fillWith(file, bodyOf, said, out, done) {
     if (live === L && !out.isConnected && why) toast(why.textContent, "error"); // what it is for changed meanwhile: its row is redrawn or gone
     return;
   }
-  toast(said, "ok");
+  if (res.change && res.change.n) toastUndo(formCtx(), said, { n: res.change.n });
+  else toast(said, "ok");
   if (done) done();
   L.ctx.refreshProject().catch(() => {});
   await refresh(true);
@@ -726,12 +738,87 @@ async function fillWith(file, bodyOf, said, out, done) {
 function fillWanted(e, file, surface, uses, out) {
   const usesText = uses.value.trim();
   if (usesText && !/^\d+$/.test(usesText)) {
-    add(clear(out), h("div", { class: "hint red", attrs: { role: "alert" } }, "Generations is a whole number."));
+    notTaken(out, "Generations is a whole number.");
     return;
   }
   const more = { ...(surface.value.trim() ? { surface: surface.value.trim() } : {}), ...(usesText ? { uses: Number(usesText) } : {}) };
   fillWith(file, (path) => ({ op: "ref.fill", id: e.id, file: path, ...more }), `${e.id} is filled.`, out, () => { live.typed.delete(`surface:${e.id}`); live.typed.delete(`uses:${e.id}`); });
 }
+
+const OWN = "Use my own picture";
+/** The press that takes a file from this PC: `take(file)` gets it. */
+function ownButton(words, take, { kind = "image", title } = {}) {
+  const input = h("input", {
+    type: "file", accept: ACCEPT_BY_KIND[kind] || ACCEPT, class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
+    on: { change: () => { const f = input.files[0]; input.value = ""; if (f) take(f); } },
+  });
+  return h("span", { class: "as-own" }, button(words, { small: true, title, onClick: () => input.click() }), input);
+}
+
+/** Under More, for one whose sheet or plate is there: another picture in its place. */
+const swapItem = (kind, x) => (x.state === "locked" ? null : ["Use another picture", () => {
+  const input = h("input", { type: "file", accept: ACCEPT_BY_KIND.image, on: { change: () => { if (input.files[0]) ownPicture(kind, x, input.files[0], h("div", {})); } } });
+  input.click();
+}]);
+
+/** A card or row a file can be dropped on anywhere. */
+function takesDrop(el, take) {
+  const files = (ev) => [...((ev.dataTransfer && ev.dataTransfer.types) || [])].includes("Files");
+  el.addEventListener("dragover", (ev) => { if (files(ev)) { ev.preventDefault(); el.classList.add("as-over"); } });
+  el.addEventListener("dragleave", (ev) => { if (!el.contains(ev.relatedTarget)) el.classList.remove("as-over"); });
+  el.addEventListener("drop", (ev) => {
+    el.classList.remove("as-over");
+    if (ev.defaultPrevented || !files(ev)) return; // the drop box inside it took the file
+    ev.preventDefault();
+    if (ev.dataTransfer.files[0]) take(ev.dataTransfer.files[0]);
+  });
+  return el;
+}
+
+/** Fill a wanted entry with a file of the director's, with what is typed about it in its row. */
+const ownFill = (e, file, out) => fillWanted(e, file, { value: live.typed.get(`surface:${e.id}`) || "" }, { value: live.typed.get(`uses:${e.id}`) || "" }, out);
+
+/** Make a file of the director's the sheet or plate of a cast member or place (kind location): through the wanted entry that
+ * stands for it, else straight; in place of the one that is there. The file it had stays. */
+function ownPicture(kind, x, file, out) {
+  const what = kind === "cast" ? "sheet" : "plate";
+  if (pictureThere(x[what])) return void fillWith(file, (path) => ({ op: `${kind}.set`, name: x.name, [what]: path }), `${x.name} has a new ${what}. The old file stays.`, out);
+  const e = standsFor(live.data.assets, x);
+  if (e) return void ownFill(e, file, out);
+  fillWith(file, (path) => ({ op: `${kind}.fill`, name: x.name, file: path }), `${x.name}'s ${what} is set.`, out);
+}
+
+/** A picture from this PC, before it is said what it is of: one question, then it is in its place. */
+function openOwn(file) {
+  const L = live;
+  const a = L.data.assets;
+  const all = [...arr(a.cast).map((x) => ["cast", x, "sheet"]), ...arr(a.places).map((x) => ["location", x, "plate"])].filter(([, x]) => x.state !== "locked");
+  const of = (there) => all.filter(([, x, what]) => pictureThere(x[what]) === there)
+    .map(([kind, x, what]) => ({ words: `${x.name}'s ${what}${there ? " (in place of the one it has)" : ""}`, run: (out) => ownPicture(kind, x, file, out) }));
+  const jobs = of(false); // what is missing first; what would take the place of a picture last
+  const standing = new Set(missing(a).map(([, x]) => (standsFor(a, x) || {}).id));
+  for (const e of arr(a.library)) if (e.wanted && e.kind === "image" && !standing.has(e.id)) jobs.push({ words: `The wanted picture ${e.id}, ${e.about || "not described"}`, run: (out) => ownFill(e, file, out) });
+  jobs.push({ words: "Something else, for the library", run: async () => {
+    try {
+      const up = await api.uploadBeside(L.project, file);
+      if (live === L) openLibraryAdd(formCtx(), up.file);
+    } catch (err) { toast(errorText(err), "error"); }
+  } }, ...of(true));
+  const what = h("select", { class: "select" }, jobs.map((j, i) => h("option", { value: String(i) }, j.words)));
+  const url = URL.createObjectURL(file);
+  L.modals += 1;
+  modal({
+    title: "What is this picture?",
+    body: [h("img", { class: "as-ownpic", src: url, alt: file.name }), field("It is", what)],
+    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Use it", kind: "primary", onClick: (close) => {
+      close();
+      jobs[Number(what.value)].run(h("div", {}));
+    } }],
+    onClose: () => { URL.revokeObjectURL(url); L.modals -= 1; if (live === L) release(); },
+  });
+}
+
+const addOwn = () => ownButton("Add my own picture", openOwn, { title: "A picture you made or found: choose the file, then say what it is" });
 
 /** Where a wanted file is dropped or chosen; `take(file)` gets it. */
 function dropBox(kind, take) {
@@ -745,7 +832,7 @@ function dropBox(kind, take) {
       dragenter: (ev) => { ev.preventDefault(); drop.classList.add("over"); },
       dragover: (ev) => { ev.preventDefault(); drop.classList.add("over"); },
       dragleave: () => drop.classList.remove("over"),
-      drop: (ev) => { ev.preventDefault(); drop.classList.remove("over"); take(ev.dataTransfer.files[0]); },
+      drop: (ev) => { ev.preventDefault(); drop.classList.remove("over"); if (ev.dataTransfer.files[0]) take(ev.dataTransfer.files[0]); },
     },
   }, h("span", { class: "muted small" }, `Drop the ${kind} here`), button("Choose the file", { small: true, onClick: () => input.click() }), input);
   return drop;
@@ -758,13 +845,14 @@ const faceFirst = (e) => (arr(e.tags).includes("face") ? [] : arr(live.data.asse
 
 /** A wanted row folded to one line: `line` stands always, `more()` under it once it is open. The one the address names is
  * open, and so are all when there are few. */
-function foldRow(key, title, line, more) {
+function foldRow(key, title, line, more, take) {
   const L = live;
   const open = L.open.get(key) ?? (L.few || L.ctx.item === key);
   const row = h("div", { class: "as-item", dataset: { item: key } });
+  if (take) takesDrop(row, take);
   const toggle = h("button", { type: "button", class: "as-fold", attrs: { "aria-expanded": String(open) }, on: { click: () => {
     L.open.set(key, !open);
-    const next = foldRow(key, title, line, more);
+    const next = foldRow(key, title, line, more, take);
     if (row.classList.contains("as-marked")) next.classList.add("as-marked");
     row.replaceWith(next);
     L.rowSizes.observe(next);
@@ -772,6 +860,9 @@ function foldRow(key, title, line, more) {
   } } }, title);
   return add(row, h("div", { class: "row wrap as-item-head" }, toggle, line(open)), open ? more() : null);
 }
+
+/** Whether this PC can make it: its row then keeps the drop box folded under "Made elsewhere". */
+const makesHere = (e) => e.kind === "image" && (!e.route || e.route === "krea2") && !e.by_hand_only;
 
 function wantedRow(e, model) {
   const L = live;
@@ -782,11 +873,13 @@ function wantedRow(e, model) {
     h("span", { class: "as-kind" }, `wanted ${e.kind}${byHand(e) ? ", made by hand" : ""}`),
     n ? h("span", { class: "small" }, `${n} to choose from`) : null,
     h("span", { class: "spacer" }),
+    open && !makesHere(e) ? null : ownButton(e.kind === "image" ? OWN : "Use my own file", (f) => ownFill(e, f, out), { kind: e.kind, title: "A file you made yourself, in ComfyUI or anywhere else" }),
     ...(open ? [
       button("Edit", { small: true, title: `Edit ${e.id}`, onClick: () => openLibraryForm(formCtx(), e.id) }),
       moreMenu(`wanted ${e.id}`, [activityItem(L.ctx, `library:${e.id}`, `wanted ${e.id}`)])]
-      : [e.kind === "image" && !n && !e.by_hand_only && (!e.route || e.route === "krea2") ? makePresses(formCtx(), e, { out, model }) : null, out]),
-  ], () => wantedBody(e, model));
+      : [e.kind === "image" && !n && !e.by_hand_only && (!e.route || e.route === "krea2") ? makePresses(formCtx(), e, { out, model }) : null]),
+    out,
+  ], () => wantedBody(e, model), (f) => ownFill(e, f, out));
 }
 
 function wantedBody(e, model) {
@@ -800,7 +893,7 @@ function wantedBody(e, model) {
     : button("Copy prompt", { small: true, disabled: !e.prompt, onClick: (ev) => copyPrompt(e, ev.currentTarget) });
   const drop = dropBox(e.kind, (f) => fillWanted(e, f, surface, uses, out));
   const made = h("div", { class: "as-fill" }, field("Made on", surface), field("Generations it took", uses), drop);
-  const here = e.kind === "image" && (!e.route || e.route === "krea2") && !e.by_hand_only;
+  const here = makesHere(e);
   return [
     choices(formCtx(), e, { model }),
     facts([
@@ -836,18 +929,20 @@ function elsewhere(e, copy, made) {
 /** The picture a cast member (kind cast) or place has none of: its words, and the drop that fills its sheet or plate. */
 function pictureRow(kind, x, library) {
   const cast = kind === "cast";
-  const [what, op, names] = cast ? ["sheet", "cast.fill", "cast"] : ["plate", "location.fill", "locations"];
+  const [what, names] = cast ? ["sheet", "cast"] : ["plate", "locations"];
   const lost = x[what];
   const item = `${kind}:${x.name}`;
   const key = `${cast ? "cast" : "location"}:${x.name}`; // the ledger's name of it, as on its card
   const out = h("div", { class: "fm-out" });
+  const own = x.state === "locked" ? null : (f) => ownPicture(cast ? "cast" : "location", x, f, out);
   const named = library.filter((e) => e.kind === "image" && arr(e[names]).includes(x.name));
   const make = () => makeMissing(formCtx(), cast ? "cast" : "location", x, { model: live.data.model, out, href, plan: planPress(cast ? "cast" : "location", x) });
   return foldRow(`wanted:${item}`, h("span", { class: "card-title" }, `${x.name}'s ${what}`), (open) => [
       h("span", { class: "as-kind" }, "wanted image"),
       h("span", { class: "spacer" }),
+      own && !open ? ownButton(OWN, own, { title: `It becomes ${x.name}'s ${what}` }) : null,
       ...(open ? [button("Edit", { small: true, title: `Edit ${x.name}`, onClick: () => (cast ? openCastForm : openLocationForm)(formCtx(), x.name) }),
-      moreMenu(`${x.name}'s ${what}`, [activityItem(live.ctx, key, x.name)])] : [x.about ? null : h("span", { class: "small faint" }, "nothing written yet"), make(), out])], () => [
+      moreMenu(`${x.name}'s ${what}`, [activityItem(live.ctx, key, x.name)])] : [x.about ? null : h("span", { class: "small faint" }, "nothing written yet"), make()]), out], () => [
     lost ? h("p", { class: "small amber" }, `Its ${what} ${lost.path} is ${lost.exists ? "a folder, not a picture" : "not there any more"}.`) : null,
     x.about ? h("p", { class: "small" }, x.about) : h("p", { class: "small faint" }, "Nothing written about it yet. Edit adds it."),
     named.length
@@ -860,8 +955,7 @@ function pictureRow(kind, x, library) {
     h("p", { class: "small" }, h("a", { href: href("assets", item) }, `${x.name}'s card`)),
     x.state === "locked"
       ? h("p", { class: "small" }, `${x.name} is locked, so its ${what} cannot be set. `, h("a", { href: href("assets", item) }, "Unlock it first."))
-      : dropBox("image", (f) => fillWith(f, (path) => ({ op, name: x.name, file: path }), `${x.name}'s ${what} is set.`, out)),
-    out]);
+      : dropBox("image", own)], own);
 }
 
 const FEW = 3; // wanted rows that need no folding
@@ -1105,7 +1199,7 @@ function inboxSection(refs) {
 
 // ----------------------------------------------------------------------------- page
 function picturesPage(d) {
-  return h("div", { class: "as-page" }, assetPages(href, wantedCount(d.assets), "pictures"), wantedSection(d),
+  return h("div", { class: "as-page" }, assetPages(href, wantedCount(d.assets), "pictures", addOwn()), wantedSection(d),
     looksSection(formCtx(), arr(d.assets.looks), d.assets.look_use || {}, { href, model: d.model }), librarySection(d));
 }
 
@@ -1118,7 +1212,7 @@ function buildPage(d) {
   const plates = places.map((l) => l.plate).filter(Boolean);
   const loose = d.refs.loose || [];
   return h("div", { class: "as-page" },
-    assetPages(href, wantedCount(d.assets), "assets"),
+    assetPages(href, wantedCount(d.assets), "assets", addOwn()),
     d.draftFrom && !cast.length && !places.length && !arr(a.library).some((e) => e.wanted)
       ? h("div", { class: "row wrap" },
           h("span", { class: "muted" }, "Nothing is listed for this film yet."),

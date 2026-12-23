@@ -618,12 +618,12 @@ def test_cast_and_location_add_run_fp_and_check_the_paths(desk):
                      "height": "3'4\"", "colour": "green"}   # put to use: out of the inbox
     assert (desk.alpha / "refs" / "new one.png").is_file() and not (desk.alpha / "refs" / "_inbox" / "new one.png").exists()
     assert desk.get("/api/projects/alpha/refs")[1]["inbox"] == []
-    # an inbox file never replaces a reference of the same name, and stays in the inbox when it is refused
+    # an inbox file never replaces a reference of the same name: it gets the next free one
+    was = (desk.alpha / "refs" / "hall.png").read_bytes()
     touch(desk.alpha / "refs" / "_inbox" / "hall.png", b"new bytes")
     status, body, _ = desk.post("/api/projects/alpha/location", {"name": "Hall 2", "plate": "refs/_inbox/hall.png"})
-    assert status == 409 and "already exists" in body["error"]
-    assert (desk.alpha / "refs" / "_inbox" / "hall.png").read_bytes() == b"new bytes"
-    assert "Hall 2" not in desk.ledger()["bible"]["locations"]
+    assert status == 200 and desk.ledger()["bible"]["locations"]["Hall 2"]["plate"] == "refs/hall_2.png", body
+    assert (desk.alpha / "refs" / "hall_2.png").read_bytes() == b"new bytes" and (desk.alpha / "refs" / "hall.png").read_bytes() == was
     assert desk.post("/api/projects/alpha/location", {"name": "Cellar", "plate": "refs/stray.png"})[0] == 200
     assert desk.ledger()["bible"]["locations"]["Cellar"]["plate"] == "refs/stray.png"
     outside = touch(desk.tmp / "elsewhere.png")
@@ -1754,10 +1754,10 @@ def test_board_add_claims_an_inbox_file_into_boards_and_moves_it_back_when_fp_re
     assert sc["shots"][1]["pictures"]["board"]["file"]["name"] == "eyes.png"
     # a file already in the project is used where it stands
     assert desk.post("/api/projects/beta/board", {"shot": "s01_sh010", "file": "boards/seed.png"})[0] == 200
-    # a clash is 409 and the inbox file stays
+    # a name that is taken gets the next free one
     touch(inbox / "eyes.png", b"other")
     status, out, _ = desk.post("/api/projects/beta/board", {"shot": "s01_sh010", "file": "refs/_inbox/eyes.png"})
-    assert status == 409 and "already exists" in out["error"] and (inbox / "eyes.png").read_bytes() == b"other"
+    assert status == 200 and (beta / "boards" / "eyes_2.png").read_bytes() == b"other" and (beta / "boards" / "eyes.png").read_bytes() == png
     # fp refuses an unknown shot: the file goes back to the inbox
     touch(inbox / "lost.png", png)
     status, out, _ = desk.post("/api/projects/beta/board", {"shot": "s01_nope", "file": "refs/_inbox/lost.png"})
@@ -1801,10 +1801,6 @@ def test_audio_add_set_and_remove_go_through_fp_and_an_inbox_file_moves_into_aud
 def test_audio_refusals_leave_the_project_as_it_was(desk, beta):
     inbox = beta / "refs" / "_inbox"
     png = b"\x89PNG\r\n\x1a\n"
-    touch(inbox / "clash.wav", b"new")
-    touch(beta / "audio" / "clash.wav", b"old")
-    status, out, _ = desk.post("/api/projects/beta/audio", {"scene": "s01", "file": "refs/_inbox/clash.wav", "kind": "voice"})
-    assert status == 409 and "already exists" in out["error"] and (inbox / "clash.wav").read_bytes() == b"new"
     touch(inbox / "back.mp3", b"ID3")
     status, out, _ = desk.post("/api/projects/beta/audio", {"scene": "s09", "file": "refs/_inbox/back.mp3", "kind": "voice"})
     assert status == 400 and out["error"].startswith("unknown scene s09")

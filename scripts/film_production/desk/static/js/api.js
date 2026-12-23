@@ -136,6 +136,17 @@ export const api = {
   price: (params) => request("GET", "/api/price?" + query(params)),
 
   /** Upload one File into the project's inbox. onProgress(fraction 0..1). Resolves with {ok, file}. */
+  /** The same, for a file that is put to use at once: when one of its name waits in the inbox it goes beside it. */
+  async uploadBeside(p, file, onProgress) {
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? file.name : file.name.replace(/(\.[^.]+)$/, `_${n}$1`);
+      try {
+        return await api.upload(p, n === 1 ? file : new File([file], name, { type: file.type }), onProgress);
+      } catch (e) {
+        if (e.status !== 409 || n > 20) throw e;
+      }
+    }
+  },
   upload(p, file, onProgress) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();

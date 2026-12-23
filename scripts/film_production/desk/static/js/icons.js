@@ -100,7 +100,7 @@ export function titled(title) {
 // Which icon a button has, by the words it begins with; the first line that fits. One that is not here has words only.
 const ACTIONS = [
   [/^(Draft|Redraft|Ask Claude|Check (these )?with Claude|Run the routine)\b/, "claude"],
-  [/^(Discuss|Ask Gemini)\b/, "chat"], [/^Activity$/, "history"],
+  [/^(Use|Add) my own (picture|file)$/, "upload"], [/^(Discuss|Ask Gemini)\b/, "chat"], [/^Activity$/, "history"],
   [/^(Edit|Write|Rename)\b/, "edit"], [/^Add a flag$/, "flag"], [/^(Add a note|Add note|Note)\b/, "note"],
   [/^Add to the run queue$/, "queue"], [/^(Add|New|Another take|\d+ variations)\b/, "add"],
   [/^Start (again )?from a clip/, "film"], [/^Compare takes$/, "storyboard"], [/^Describe/, "note"],

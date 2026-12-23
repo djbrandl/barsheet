@@ -54,6 +54,9 @@
 .as-sub { font-size: 14px; font-weight: 600; }
 .as-gap { margin-top: 18px; }
 .as-pages { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 18px; border-bottom: 1px solid var(--line-soft); }
+.as-pages > .as-own { align-self: center; padding-bottom: 6px; }
+.as-over { outline: 2px dashed var(--focus); outline-offset: 2px; }
+.as-ownpic { max-width: 100%; max-height: 40vh; margin-bottom: 12px; border-radius: var(--radius); }
 .as-pages a { padding: 6px 0; color: var(--muted); border-bottom: 2px solid transparent; }
 .as-pages a:hover { color: var(--text); }
 .as-pages a.on { color: var(--text); border-bottom-color: var(--text); }

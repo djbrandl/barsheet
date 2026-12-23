@@ -456,6 +456,22 @@ def test_same_look_asks_for_the_subject_first_and_goes_to_the_new_picture(pdesk,
     assert got["went"] == ["library:r002"] and got["left"] == 0
 
 
+def test_a_picture_of_ones_own_is_one_press_from_every_place_that_lacks_one(pdesk, page):  # noqa: F811
+    d = pdesk
+    wanted(d, 1)
+    wanted(d, 1, route="by-hand")
+    ok(d, {"op": "cast.set", "name": "Ana", "about": "a tall woman"})
+    got = page(PAGE + """
+      const own = (x) => [...x.querySelectorAll('button')].map(text).filter((w) => w === 'Use my own picture').length;
+      await page.mount(el, ctx('pictures'));
+      for (const b of el.querySelectorAll('.as-undrawn')) b.draw();
+      const seen = { made: own(row('r001')), hand: own(row('r002')), box: text(row('r002')).includes('Drop the image here'), top: text(el.querySelector('.as-pages')).includes('Add my own picture') };
+      await page.mount(el, ctx(''));
+      out({ ...seen, card: own([...el.querySelectorAll('[data-item]')].find((x) => x.dataset.item === 'cast:Ana')), top2: text(el.querySelector('.as-pages')).includes('Add my own picture') });
+    """, answers(d))
+    assert got == {"made": 1, "hand": 0, "box": True, "top": True, "card": 1, "top2": True}
+
+
 def test_what_is_for_a_picture_made_elsewhere_is_folded_and_stays_open_once_opened(pdesk, page):  # noqa: F811
     d = pdesk
     wanted(d, 1)

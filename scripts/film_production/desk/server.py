@@ -353,7 +353,6 @@ STRUCT_ID = re.compile(r"^\s*(D\d+)\s*[.)]\s+(\S.*)$")
 BARS_RE = re.compile(r"\bbars?\s+(\d+)(?:\s*[-\u2013]\s*(\d+))?\b", re.I)
 SCENE_RUNGS = ("beats", "plan", "stills", "previs", "blockout")
 AUDIO_ORDER = {kind: i for i, kind in enumerate(fp.AUDIO_KINDS)}
-CLAIM_NAMES = {"refs": "reference", "boards": "board picture", "audio": "sound"}
 MAX_PLAN_BYTES = 1_000_000
 # where ends at the first ": " (a film's scope, film:f02, holds a colon with no space after it)
 NEXT_RE = re.compile(r"NEXT: (?P<step>[^|]*?) \| (?P<where>[^\n]+?): (?P<what>.*)", re.S)
@@ -3307,16 +3306,17 @@ class App:
     @staticmethod
     def claim(base: Path, picked: str, moves: list, target: str = "refs") -> str:
         """A file put to use leaves the inbox: it moves into the project's refs/, boards/ or audio/ folder (made when
-        it is missing, never over another file), so the inbox only ever holds what has no role yet. The move is
+        it is missing, never over another file: a name that is taken gets the next number), so the inbox only ever holds what has no role yet. The move is
         recorded so a refusal by the tool can put it back."""
         src = Path(picked)
         if src.parent != base / "refs" / "_inbox":
             return picked
         folder = base / target
         dst = folder / src.name
-        if dst.exists():
-            raise HttpError(409, f"a {CLAIM_NAMES[target]} named {src.name} already exists: rename the new file, "
-                                 "then use it")
+        n = 1
+        while dst.exists():
+            n += 1
+            dst = folder / f"{src.stem}_{n}{src.suffix}"
         try:
             folder.mkdir(exist_ok=True)
             if not App.stays_inside(folder, base):

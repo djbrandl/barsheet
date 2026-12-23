@@ -311,18 +311,10 @@ async function takeSong(L, files) {
   L.songBusy = "Sending 0%";
   paintSong(L);
   try {
-    let sent = null;
-    for (let n = 1; !sent; n++) { // a file of that name waits in the inbox: this one goes beside it under the next
-      const name = n === 1 ? f.name : f.name.replace(/(\.[^.]+)$/, `_${n}$1`);
-      try {
-        sent = await api.upload(L.project, n === 1 ? f : new File([f], name, { type: f.type }), (x) => {
-          L.songBusy = `Sending ${Math.round(x * 100)}%`;
-          if (L.songState) L.songState.textContent = L.songBusy;
-        });
-      } catch (e) {
-        if (e.status !== 409 || n > 20) throw e;
-      }
-    }
+    const sent = await api.uploadBeside(L.project, f, (x) => {
+      L.songBusy = `Sending ${Math.round(x * 100)}%`;
+      if (L.songState) L.songState.textContent = L.songBusy;
+    });
     await setSong(L, sent.file.path);
   } catch (e) {
     toast(refusalWords(e), "error");
