@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None, tool: str | None = None) -> int:
     app = server.App(ws / "projects", 0, claude_cmd=[], platform_dir=ws / "pipelines/film-platform", workspace=ws,
                      run_options={"reviewer_tool": tool} if tool else None)
     cmd = G.tool(app.paid)
-    why = G.not_now() if cmd else G.NOT_FOUND
+    why = G.gemini_tool.not_now() if cmd else G.NOT_FOUND
     if why:
         print(why)
         app.shutdown()

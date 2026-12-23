@@ -38,10 +38,11 @@ export function sendRows(q, label) {
       listOr(files.map((f) => `${f.says}: ${f.name}`), "")]
     : [listOr(files.map((f) => `${f.shows ? `${f.shows}, to compare with: ` : ""}${f.name}, ${f.size}${f.proxy ? ", as a smaller copy" : ""}`), "No file"),
       files.length > 1 ? h("div", { class: "small muted" }, `${files.length} files, ${q.total_size} in all`) : null];
+  const own = arr(q.sent_too).length ? listOr(q.sent_too, "") : null;
   const words = q.cut ? "The shot list" : String(q.key).startsWith("take:") ? "The shot list and the prompt" : "";
   return [
     ["What happens", asks(q, label)],
-    ["Goes to Google", [what, h("div", { class: "small" }, `${words ? `${words}, in the` : "The"} request below. Nothing else.`)]],
+    ["Goes to Google", [what, own, h("div", { class: "small" }, `${words ? `${words}, in the` : "The"} request below. Nothing else.`)]],
     arr(q.not_sent).length ? [q.cut ? "Not in it" : "Stays here", listOr(q.not_sent, "")] : null,
     ["What comes back", comesBack(q)],
     ["Cost", "None: it uses your Gemini plan"],

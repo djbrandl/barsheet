@@ -160,7 +160,7 @@ class Arrivals:
         waiting = [{**a, "film": f} for f, xs in films.items() for a in xs if a["id"] not in rec["tried"]]
         held = None  # nothing is tried while it is held, so nothing is lost: it waits
         if waiting and not rec["going"]:
-            held = gemini_tool.credits_refusal() or self._later_words(rec) or self._holds(pdir)
+            held = gemini_tool.not_now() or self._later_words(rec) or self._holds(pdir)
         self._tell(pdir, films, rec, held)
         if rec["going"] or rec["stopped"] or held or not waiting or not self._able():
             return rec["going"] is not None
@@ -259,13 +259,15 @@ class Arrivals:
         if what is not None:
             rec["sent"].append({"id": g["id"], "key": g["key"], "film": g.get("film") or "", "at": g.get("at") or self.runs.utc(),
                                 "what": what, "said": None if arrivals.reported(self.m._ledger(pdir).data, g) else said})
+        # switched off, ruled or moved while it was made ready: nothing went wrong, and it waits no more
+        over = state == "refused" and g["id"] not in {a["id"] for xs in self._films(pdir).values() for a in xs}
         kept = state in ENDED or (state == "credits" and arrivals.reported(self.m._ledger(pdir).data, g))
         rec["not_before"] = time.time() + 60 * LATER_MIN[rec["turned"]] if turned else None
         rec["turned"] = rec["turned"] + 1 if turned else 0
-        rec["failures"] = 0 if state in ENDED else rec["failures"] + (not turned)
+        rec["failures"] = 0 if state in ENDED else rec["failures"] + (not turned and not over)
         if state in STOPS or state in HALTS or (state == "turned" and not turned) or rec["failures"] >= FAILURES:
             rec["stopped"] = {"why": state, "said": HALTS.get(state, said), "at": self.runs.utc()}
-        if kept or state not in (*STOPS, "turned"):  # what met a used-up quota or no sign-in was not read: it goes again after Go on
+        if kept or not over and state not in (*STOPS, "turned"):  # what met a used-up quota or no sign-in was not read: it goes again after Go on
             rec["tried"][g["id"]] = {"said": None if kept else said, "at": self.runs.utc()}
         self._save(pdir, rec)
         return True

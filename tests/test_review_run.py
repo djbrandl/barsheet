@@ -172,6 +172,7 @@ def env(tmp_path, monkeypatch):
     tools = tmp_path / "tools"
     agy = touch(tools / "agy_stub.py", AGY)
     marker, fmark, ffm = tmp_path / "agy.jsonl", tmp_path / "fp.txt", tmp_path / "ffmpeg.txt"
+    monkeypatch.setattr(gemini_tool, "above", lambda: [tmp_path])  # never this PC's own folders
     monkeypatch.setenv("FILM_REVIEW_TOOL", str(agy))
     monkeypatch.setenv("FILM_FFPROBE", str(touch(tools / "ffprobe_stub.py", FFPROBE)))
     monkeypatch.setenv("FILM_FFMPEG", str(touch(tools / "ffmpeg_stub.py", FFMPEG)))
@@ -906,3 +907,70 @@ def test_a_prompt_file_changed_since_it_was_registered_is_not_in_an_arrivals_req
     assert "private" in run(env, "take:j_a/1", capsys=capsys)[1]  # a press shows the whole request before it goes
     code, out = run(env, "take:j_a/1", "--arrival", "f01", "--file", "jobs/j_a/take_1.mp4", capsys=capsys)
     assert code == 1 and "--file does not go with it" in out
+
+
+KEY = "AIza" + "aB3d_" * 7  # invented, in a key's form
+
+
+def test_a_prompt_that_no_gemini_turn_would_be_given_refuses_the_review(env, capsys, tmp_path):
+    import os
+    prompt = lambda path: ledger(env, lambda d: d["scenes"][0]["jobs"][0]["prompt"]["versions"][0].update(path=path))  # noqa: E731
+    touch(env.p / "google.key", KEY)
+    away = touch(tmp_path / "elsewhere/words.txt", "A door opens, quietly.")
+    os.link(away, env.p / "jobs/j_a/linked.txt")
+    touch(env.p / "jobs/j_a/long.txt", "A door. " * 3000 + KEY)  # past what is quoted of it
+    for path, why in (("google.key", "holds what reads as a key"), ("jobs/j_a/linked.txt", "a hard link"),
+                      (away.as_posix(), "lies outside this world"), ("jobs/j_a/long.txt", "holds what reads as a key")):
+        prompt(path)
+        for more in ([], ["--go"]):
+            code, out = run(env, "take:j_a/1", *more, capsys=capsys)
+            assert code == (3 if more else 0) and re.search(rf"blocked: the prompt of job j_a .*{why}", out), (path, out)
+            assert KEY not in out and "quietly" not in out
+    assert env.calls() == []
+    prompt("jobs/j_a/prompt.txt")
+    assert run(env, "take:j_a/1", "--go", capsys=capsys)[0] == 0 and len(env.calls()) == 1
+
+
+@pytest.mark.parametrize("item, change, named", [
+    ("take:j_a/1", lambda d: d["scenes"][0]["shots"][0].update(action=f"she types {KEY}"), "the action of shot s01_01"),
+    ("take:j_a/1", lambda d: d["library"][0].update(about=KEY), "the description of library entry r001"),
+    ("rung:s01/blockout", lambda d: d["scenes"][0].update(purpose=KEY), "the purpose of scene s01"),
+    ("rung:s01/stills", lambda d: d["bible"]["locations"]["Hall"].update(about=KEY), "the description of place Hall"),
+    ("cast:Ana", lambda d: d["bible"]["cast"]["Ana"].update(about="q7Zp4kWd9xLm2vRt" * 2), "the description of cast member Ana"),  # little else than one string
+    ("cast:Ana", lambda d: d["scenes"][0]["shots"][0].update(cast=["Ana", KEY]), None),  # a word that this request does not hold
+    (f"cast:{KEY}", lambda d: d["bible"]["cast"].update({KEY: d["bible"]["cast"]["Ana"]}), "the name of a cast member"),
+    ("library:r003", lambda d: d["library"][2].update(tags=[KEY]), "the tags of library entry r003")])
+def test_words_of_the_ledger_that_read_as_a_key_refuse_the_review_and_are_named(env, capsys, item, change, named):
+    ledger(env, change)
+    code, out = run(env, item, "--go", capsys=capsys)
+    assert code == (3 if named else 0) and (named is None or f"blocked: {named} holds what reads as a key" in out), out
+    if named and KEY not in item:
+        assert KEY not in out and "q7Zp" not in out
+    assert len(env.calls()) == (0 if named else 1)
+
+
+def test_the_tools_own_hooks_refuse_a_review_and_its_rules_are_listed(env, capsys, monkeypatch, tmp_path):
+    for k in ("USERPROFILE", "HOME"):
+        monkeypatch.setenv(k, str(tmp_path / "home"))
+    rules = touch(tmp_path / "home/.gemini/GEMINI.md", "be brief")
+    code, out = run(env, "take:j_a/1", capsys=capsys)
+    assert code == 0 and "  sent too: the Gemini tool's own rules, ~/.gemini/GEMINI.md\n" in out and "blocked" not in out
+    mark = out.split("expect: ")[1].split()[0]
+    assert run(env, "take:j_a/1", "--go", "--expect", mark, capsys=capsys)[0] == 0
+    assert "- sent too: the Gemini tool's own rules, ~/.gemini/GEMINI.md\n" in reports(env)[0].read_text(encoding="utf-8")
+    rules.unlink()
+    assert run(env, "take:j_a/1", "--go", "--expect", mark, capsys=capsys)[0] == 3  # not what was listed
+    hooks = touch(tmp_path / "home/.gemini/config/hooks.json", "{}")
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 3 and "~/.gemini/config/hooks.json" in out and len(env.calls()) == 1
+    hooks.unlink()
+    real = review_run.put
+    monkeypatch.setattr(review_run, "put", lambda *a: (touch(hooks, "{}"), real(*a))[1])  # it comes while the files are made ready
+    assert run(env, "take:j_a/1", "--go", capsys=capsys)[0] == 3 and len(env.calls()) == 1
+
+
+def test_a_file_that_was_refused_does_not_hide_a_notice_of_paid_credits(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_MODE", "denied")
+    monkeypatch.setenv("STUB_DENIED", "notice: read_file take_1.mp4 was denied\nFalling back to AI credits\n")
+    code, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert code == 8 and "used AI credits" in out and "not allowed to open the file" in out and reports(env) == []

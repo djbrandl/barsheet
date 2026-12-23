@@ -141,7 +141,7 @@ def desk(tmp_path, monkeypatch):
     for i, name in enumerate(LOOSE_VARS):
         monkeypatch.setenv(name, f"secret-{i}")
     d = Desk(tmp_path, claude_cmd=[sys.executable, str(fake)], run_options={"reviewer_tool": str(tool)})
-    monkeypatch.setattr(G, "above", lambda: [tmp_path / "tmp", tmp_path])  # never this PC's own folders
+    monkeypatch.setattr(G.gemini_tool, "above", lambda: [tmp_path / "tmp", tmp_path])  # never this PC's own folders
     d.calls = lambda: [json.loads(x) for x in marker.read_text(encoding="utf-8").splitlines()] if marker.exists() else []
     yield d
     d.close()

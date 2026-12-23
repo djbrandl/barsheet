@@ -654,3 +654,114 @@ def test_a_run_that_makes_a_take_says_it_goes_on_to_google(w, tmp_path):
     assert (off, gate()) == (False, True)
     on, *none = page_code(tmp_path, code, [{"arrival": True}, {"arrival": False}, {}, None])
     assert "uploaded to Google" in on and none == ["", "", ""]
+
+
+@pytest.mark.parametrize("by", ["director", "claude"])
+def test_a_scene_moved_into_the_film_brings_no_library_picture_along(w, by):
+    w.do("film", "add", "--title", "B")
+    w.do("scene", "add", "s02", "--name", "Later", "--film", "f02")
+    w.on()  # f01 only
+    w.do("ref", "add", touch(w.p / "refs/private.png", b"l" * 50), "--about", "for the other film", "--scene", "s02")
+    assert w.look(1)["films"] == {"f01": NOTHING}
+    w.do("scene", "set", "s02", "--film", "f01", by=by)
+    assert w.look(2)["films"] == {"f01": NOTHING} and w.sent() == []
+    w.do("ref", "add", touch(w.p / "refs/new.png", b"n" * 50), "--about", "of now", "--scene", "s02")  # what is added there now goes
+    w.look(2)
+    assert w.items() == [f"library:{w.data()['library'][-1]['id']}"]
+
+
+@pytest.mark.parametrize("by", ["director", "claude"])
+def test_a_picture_that_is_linked_or_registered_again_did_not_arrive(w, by):
+    w.do("scene", "add", "s09", "--name", "Nine")
+    old = touch(w.p / "refs/old.png", b"o" * 50)
+    w.do("ref", "add", old, "--about", "there before")
+    w.on()
+    w.do("ref", "add", touch(w.p / "refs/loose.png", b"q" * 50), "--about", "in no film")
+    for r in w.data()["library"][-2:]:
+        w.do("ref", "set", r["id"], "--scene", "s01", by=by)
+    w.do("art", "s01_01", "board", "add", old, by=by)  # the same file, now as a board
+    w.do("art", "s01_01", "board", "add", touch(w.p / "boards/again.png", b"o" * 50), by=by)  # the same picture under another name
+    assert w.look(2)["films"] == {"f01": NOTHING} and w.sent() == []
+
+
+def test_a_shot_or_a_job_that_moves_brings_nothing_and_an_unlogged_change_sends_nothing(tmp_path, monkeypatch):
+    from film_production import arrivals, changes
+    monkeypatch.setattr(arrivals, "since", lambda data, film, world: 1 if film["id"] == "f01" else None)
+    pic = lambda n: {"v": "v1", "path": f"{n}.png", "sha1": n * 40, "verdict": "pending"}  # noqa: E731
+    shot = {"id": "sh1", "artifacts": {"board": {"current": "v1", "versions": [pic("a")]}}}
+    job = {"id": "j1", "takes": [{"n": 1, "path": "t.mp4", "sha1": "b" * 40, "verdict": "pending"}]}
+    states = [{"scenes": [{"id": "s1", "film": "f01", "shots": [], "jobs": []}, {"id": "s2", "film": "f02", "shots": [], "jobs": []}], "library": []}]
+
+    def save(change):
+        states.append(json.loads(json.dumps(states[-1])))
+        change(*states[-1]["scenes"])
+    save(lambda one, two: (two["shots"].append(shot), two["jobs"].append(job)))  # they arrive in the other film
+    save(lambda one, two: (one["shots"].append(two["shots"].pop()), one["jobs"].append(two["jobs"].pop())))
+    save(lambda one, two: one["jobs"].append({"id": "j2", "takes": []}))
+    save(lambda one, two: one["jobs"][1]["takes"].append({**job["takes"][0], "n": 2}))  # the take put with another job
+    save(lambda one, two: one["jobs"][1]["takes"].append({"n": 3, "path": "u.mp4", "sha1": "c" * 40, "verdict": "pending"}))
+    log = [{"n": i + 2, "by": "director", "date": "d", "changes": changes.diff(a, b)} for i, (a, b) in enumerate(zip(states, states[1:]))]
+    data = {**states[-1], "log": log, "films": [{"id": "f01"}, {"id": "f02"}]}
+    assert [a["key"] for a in arrivals.arrived(data, {"id": "f01"}, tmp_path)] == ["take:j2/3"]
+    assert arrivals.stands(data, "f01", tmp_path, "take:j2/3", "u.mp4") and not arrivals.stands(data, "f01", tmp_path, "take:j1/1", "t.mp4")
+    del log[-1]["changes"]  # a save that does not say what it did
+    assert arrivals.arrived(data, {"id": "f01"}, tmp_path) == []
+
+
+def test_the_sheet_of_someone_claude_put_in_the_shot_does_not_go_with_the_directors_take(w):
+    w.do("cast", "add", "Cid", "--sheet", touch(w.p / "cast/cid.png", b"C" * 70))
+    w.on()
+    w.do("shot", "s01", "set", "s01_01", "--cast", "Ana,Cid", by="claude")
+    w.take()
+    w.look(2)
+    assert "cid.png" not in sent_files(w)[-1] and "ana_sheet.png" in sent_files(w)[-1]
+    w.do("shot", "s01", "set", "s01_01", "--cast", "Ana")
+    w.do("shot", "s01", "set", "s01_01", "--cast", "Ana,Cid")
+    w.take()
+    w.look(2)
+    assert "cid.png" in sent_files(w)[-1]
+
+
+@pytest.mark.parametrize("change", ["off", "ruled", "moved"])
+def test_what_is_over_while_it_is_made_ready_is_not_sent(w, monkeypatch, tmp_path, change):
+    from test_review_run import FFMPEG
+    go = tmp_path / "go"
+    wait = f"import os, time\nend = time.time() + 40\nwhile not os.path.exists({str(go)!r}) and time.time() < end:\n    time.sleep(0.1)\n"
+    monkeypatch.setenv("FILM_FFMPEG", str(touch(tmp_path / "tools/slow_ffmpeg.py", wait + FFMPEG)))
+    w.do("film", "add", "--title", "B")
+    w.on()
+    w.do("take", "j_a", "add", touch(w.p / "jobs/j_a/take_2.mp4", b"\1" * 21_000_000))
+    w.mgr.arrivals.look()
+    until(lambda: any("proxy: " in f.read_text(encoding="utf-8") for f in (w.p / "reviews").glob("*.log")), timeout=30)
+    w.do(*{"off": ("film", "set", "f01", "--review-arrivals", "off"), "ruled": ("take", "j_a", "2", "reject"),
+           "moved": ("scene", "set", "s01", "--film", "f02")}[change])
+    go.touch()
+    until(lambda: not (w.p / "takes/runs/review.json").exists(), timeout=40)
+    st = w.look(1)
+    assert w.sent() == [] and w.items() == []
+    rec = json.loads((w.p / "takes/runs/arrivals.json").read_text(encoding="utf-8"))
+    assert rec["failures"] == 0 and rec["stopped"] is None and rec["sent"] == [] and (st["films"] == {} or st["films"]["f01"] == NOTHING)
+
+
+def test_a_take_whose_prompt_holds_a_key_is_not_sent_and_the_page_says_why_once(w):
+    from test_review_run import KEY
+    w.on()
+    f = touch(w.p / "jobs/j_a/prompt_v002.txt", f"A door. {KEY}")
+    w.do("art", "j_a", "prompt", "add", f)
+    new = w.take()
+    st = w.look(3)["films"]["f01"]
+    assert w.sent() == [] and st["waiting"] == [] and [x["key"] for x in st["left"]] == [new]
+    assert "prompt of job j_a holds what reads as a key" in st["left"][0]["said"] and KEY not in json.dumps(st)
+
+
+def test_it_waits_while_the_tool_has_a_hooks_file(w, monkeypatch, tmp_path):
+    for k in ("USERPROFILE", "HOME"):
+        monkeypatch.setenv(k, str(tmp_path / "home"))
+    hooks = touch(tmp_path / "home/.gemini/config/hooks.json", "{}")
+    w.on()
+    new = w.take()
+    st = w.look(2)
+    assert w.sent() == [] and "hooks.json" in st["held"] and st["films"]["f01"]["waiting"] == [new]
+    hooks.unlink()
+    w.look(2)
+    assert w.items() == [new]

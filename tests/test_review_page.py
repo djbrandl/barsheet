@@ -63,6 +63,17 @@ def played(tmp_path, code):
 
 
 @NODE
+def test_the_list_says_what_the_gemini_tool_adds_of_its_own(tmp_path):
+    got = played(tmp_path, """
+  desk = { '/model': model, '/run': idle, '/review/prepare': { ...quote(1), sent_too: ["the Gemini tool's own rules, ~/.gemini/GEMINI.md"] } };
+  const { openRun } = await import('./js/runs.js');
+  openRun(ctx, { kind: 'review', item: 'cast:Ana', label: "Ana's sheet" });
+  await wait(120);
+  out(page());""")
+    assert "the Gemini tool's own rules, ~/.gemini/GEMINI.md" in got
+
+
+@NODE
 def test_a_review_opens_with_its_list_and_one_press_sends_it(tmp_path):
     got = played(tmp_path, """
   let n = 0; let st = idle;

@@ -231,7 +231,7 @@ def gemini(app) -> dict:
     turns = importlib.import_module("gemini_turn")
     wired = app.paid.reviewer_kind()
     ok = wired != "none"
-    paid = gemini_tool.credits_refusal()
+    held = gemini_tool.not_now()
     program = review_run.find_tool(app.paid.reviewer_tool or os.environ.get("FILM_REVIEW_TOOL")) if ok else None
     return {"build": gemini_tool.new_build(program), "plan": plan_meter(app.root)} | row(
                "gemini", "Gemini reviewer", "Reviews of pictures and video; answers in a conversation", wired,
@@ -239,7 +239,7 @@ def gemini(app) -> dict:
                         + ("A read-only turn passed its check on this PC" if turns.proven(app.paid) else
                            "That a conversation turn is read only is not yet proven on this PC") if wired == "live" else ""),
                said("none", "none needed", "it uses the plan's login"),
-               stops("a review with Gemini", None if ok else "The agy program was not found on this PC.", paid and f"{paid}."))
+               stops("a review with Gemini", None if ok else "The agy program was not found on this PC.", held and f"{held}."))
 
 
 def elevenlabs(app) -> dict:

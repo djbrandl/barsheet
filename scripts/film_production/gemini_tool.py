@@ -1,5 +1,6 @@
 """How Google's Antigravity CLI (`agy`) is started, in one place: the plan's login, the settings of one session, the variables
-that reach it, whether paid AI credits are on, and whether it says it used some.
+that reach it, whether paid AI credits are on, what it brings of its own (hooks, rules, skills), and whether it says it used
+credits.
 
 A review (review_run.py) and a Gemini turn of a conversation (desk/gemini_turn.py) both start the tool; what neither may
 loosen is here. Nothing here starts it. Only its settings files and its program are read, never a login or a key file.
@@ -13,11 +14,13 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 if (_scripts := str(Path(__file__).resolve().parents[1])) not in sys.path:
     sys.path.insert(0, _scripts)
 from film_production import agy_rules  # noqa: E402
+from film_production.core import files as files_  # noqa: E402
 
 # every action the tool takes a rule for; a deny rule holds in every permission mode. escalate_admin is asked by a command that
 # wants administrator rights, so the deny on command stops it before that
@@ -203,6 +206,52 @@ def credits_refusal(home: Path | None = None) -> str | None:
         return (f"Gemini's tool may be set to go on with paid AI credits: its settings in ~/{where} cannot be read, so the desk "
                 "cannot tell. Put that right, then try again")
     return None
+
+
+# --------------------------------------------------------------------------- what it brings of its own
+HOOKS = ("Gemini's tool has a hooks file of its own, which can run commands: {where}. The desk does not start it with one. Move that "
+         "file away, then try again")
+
+
+def above() -> list[Path]:
+    """The folder a run's own one is made in, and those above it: the tool looks upward for rules, skills and hooks."""
+    at = Path(tempfile.gettempdir()).resolve()
+    return [at, *at.parents]
+
+
+def own_ways() -> tuple[list[str], list[str]]:
+    """(the hooks files the tool may load, its own rules and skills in words), from the places its help names: its folders in
+    the home, their plugins, and above(). Looked for, never opened."""
+    root, home = Path.home() / ".gemini", Path.home()
+    at = [root, root / "config", root / "antigravity-cli"]
+    for folder in at[1:]:
+        try:
+            at += sorted(p for p in (folder / "plugins").iterdir() if p.is_dir())
+        except OSError:
+            continue
+    agents = [d / a for d in above() for a in (".agents", ".agent", "_agents", "_agent")]
+
+    def said(p: Path) -> str:
+        at = files_.named(home, p)
+        return f"~/{at.stored}" if isinstance(at, files_.WorldPath) else p.name
+    hooks = [said(f) for d in (*at, *agents) for f in (d / "hooks.json", d / "hooks" / "hooks.json") if os.path.lexists(f)]
+    rules = [f for d in (*at, *above()) for f in (d / "GEMINI.md", d / "AGENTS.md")]
+    skills = 0
+    for d in (*at, *agents):
+        rules += sorted((d / "rules").rglob("*.md"))
+        skills += sum(1 for _ in (d / "skills").glob("*/SKILL.md"))
+    ours = [f"the Gemini tool's own rules, {said(f)}" for f in dict.fromkeys(rules) if f.is_file() and f.stat().st_size]
+    return hooks, [*ours, *([f"the names of the Gemini tool's own skills ({skills})"] if skills else [])]
+
+
+def not_now() -> str | None:
+    """Why the tool may not be started now, in a sentence for the director. Asked when a turn or a review is made
+    ready and again right before the start: its files change outside the desk."""
+    try:
+        hooks = own_ways()[0]
+    except (OSError, RuntimeError):
+        hooks = ["its folder ~/.gemini cannot be read"]
+    return credits_refusal() or (HOOKS.format(where=hooks[0]) if hooks else None)
 
 
 # --------------------------------------------------------------------------- how it is started
