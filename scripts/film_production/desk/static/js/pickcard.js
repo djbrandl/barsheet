@@ -1,5 +1,5 @@
 // What a card of picks saved together needs, whatever its rows look like: the picks, kept while the page is open; one Save
-// with a line beside it; no second press while one is on its way. For assumed.js (Accept and Strike) and sessions.js (ticks).
+// with a line beside it; no second press while one is on its way. For sessions.js (ticks).
 
 import { h, clear, button } from "./ui.js";
 

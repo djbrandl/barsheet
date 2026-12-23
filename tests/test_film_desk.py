@@ -3001,7 +3001,7 @@ def test_the_story_and_job_reads(pdesk):
     d = pdesk
     assert d.get("/api/projects/beta/story")[1] == {"film": "f01", "scope": "film:f01",
         "story": {"versions": [], "current": None, "text": None, "said": ""}, "script": {"versions": [], "current": None, "text": None, "said": ""},
-        "song": {"versions": [], "current": None, "text": None, "said": ""}}
+        "song": {"versions": [], "current": None, "text": None, "said": ""}, "film_song": None}
     ok(d, {"op": "text.new", "scope": "project", "kind": "story", "text": "Once.\n", "note": "first"})
     story = d.get("/api/projects/beta/story")[1]["story"]
     assert story["current"] == "v1" and story["text"] == "Once.\n"

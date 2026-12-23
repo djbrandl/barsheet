@@ -297,6 +297,7 @@ h5.md-h { font-size: 14px; color: var(--muted); }
 .md-in1 { margin-left: 18px !important; }
 .md-in2 { margin-left: 36px !important; }
 .md-in3 { margin-left: 54px !important; }
+.md-added { color: var(--faint); font-size: 12px; }
 .md-code { font-family: var(--mono); font-size: .88em; background: var(--raised); border-radius: 3px; padding: 1px 4px; }
 .md-pre { margin: 0 0 10px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-s); overflow-x: auto; font-family: var(--mono); font-size: 12px; }
 .md-pre code { font-family: inherit; }

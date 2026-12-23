@@ -4,9 +4,9 @@
 
 import { h } from "./ui.js";
 
-const INLINE = /(`[^`\n]+`|\*\*[^\n]+?\*\*|(?<![\w*])\*[^\s*](?:[^*\n]*[^\s*])?\*(?![\w*]))/;
+const INLINE = /(`[^`\n]+`|\*\*[^\n]+?\*\*|(?<![\w*])\*[^\s*](?:[^*\n]*[^\s*])?\*(?![\w*])|\[added(?::[^\]\n]*)?\])/;
 
-/** Inline `code`, **bold** and *italic* to nodes; everything else stays literal text. */
+/** Inline `code`, **bold**, *italic* and a draft's [added] mark to nodes; everything else stays literal text. */
 function inline(text) {
   const out = [];
   for (const part of text.split(INLINE)) {
@@ -14,6 +14,7 @@ function inline(text) {
     if (/^`[^`\n]+`$/.test(part)) out.push(h("code", { class: "md-code" }, part.slice(1, -1)));
     else if (/^\*\*[^\n]+\*\*$/.test(part)) out.push(h("strong", {}, inline(part.slice(2, -2))));
     else if (/^\*[^*\n]+\*$/.test(part)) out.push(h("em", {}, inline(part.slice(1, -1))));
+    else if (/^\[added(?::[^\]\n]*)?\]$/.test(part)) out.push(h("span", { class: "md-added", title: "Claude added this" }, part));
     else out.push(part);
   }
   return out;

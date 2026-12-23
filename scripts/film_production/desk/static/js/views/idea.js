@@ -1,16 +1,17 @@
 // barsheet: the Idea step (#/p/<world>/f/<film>/idea[/<kind>:<version>]). The film's idea (its `story` slot) beside the world's song
 // brief: their versions as a dropdown beside the name, the chosen version's text as text, "Edit" (text.new for a new
-// version, text.amend for the current one in place), removal of versions and the wipe of a column (text.remove), a
-// first draft from the step before on an empty column, keeping a version or going back to it, Activity and Discuss. The columns are shared with the Script step (textPage).
+// version, text.amend for the current one in place), the press for the next step, and the rest under More. A text is changed
+// two ways: by hand with Edit, or by telling Claude in the chat. The columns are shared with the Script step (textPage).
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, emptyState, errorText, refusalWords, toast, attempt, modal, moreMenu, spinner, discussButton, versionSelect } from "../ui.js";
+import { h, add, clear, fmt, button, emptyState, errorText, refusalWords, toast, attempt, modal, moreMenu, spinner, versionSelect } from "../ui.js";
 import { titled } from "../icons.js";
 import { richText } from "../markdown.js";
-import { activityButton, toastUndo, undoItem } from "../activity.js";
+import { activityItem, toastUndo, undoItem } from "../activity.js";
 import { compareItem } from "../compare.js";
 import { assumedCard } from "../assumed.js";
-import { versionActs } from "../verdicts.js";
+import { keepItem, useButton } from "../verdicts.js";
+import { stepHref } from "../nav.js";
 import { ramifyToggle, runOp } from "../form.js";
 import { draftButton } from "../routines.js";
 import { clipButton, clipItem, clipLine } from "../clipidea.js";
@@ -105,6 +106,16 @@ const scopeOf = (L, kind) => (kind === "song" ? "project" : L.data.scope);
 /** The thread a column is discussed in: film:<fid>/story or film:<fid>/script; the song's is the world's "song". */
 const threadOf = (L, kind) => (kind === "song" ? "song" : `${L.data.scope}/${kind}`);
 
+/** What comes after this text: Claude drafts it when it is not there yet, else the way to it. */
+function nextStep(L, kind) {
+  const film = L.data.film;
+  const scenes = arr(L.ctx.data && L.ctx.data.scenes).length; // the open film's
+  const [there, routine, draft, step, name] = kind === "story"
+    ? [L.data.script && L.data.script.current, "script-from-story", "Next: draft the script", "script", "Next: Script"]
+    : [scenes, "script-to-scenes", "Next: draft the scenes", "storyboard", "Next: Storyboard"];
+  return there ? h("a", { class: "btn small primary", href: stepHref(L.project, film, step) }, name) : draftButton(L.ctx, routine, film, draft);
+}
+
 function paintColumn(L, kind) {
   const col = L.cols[kind];
   const [label, words] = WORDS[kind];
@@ -115,6 +126,7 @@ function paintColumn(L, kind) {
   const active = document.activeElement;
   const hadFocus = !!(active && col.contains(active) && active.classList.contains("ver-select"));
   const textBox = h("div", { class: "st-text" });
+  const at = { scope: L.data && scopeOf(L, kind), kind, what: words };
   clear(col);
   add(col,
     h("div", { class: "row wrap st-head" },
@@ -124,31 +136,27 @@ function paintColumn(L, kind) {
         : null,
       h("span", { class: "row st-acts" },
         button(versions.length ? "Edit" : "Write the first version", { small: true, onClick: () => edit(L, kind, version) }),
-        activityButton(L.ctx, threadOf(L, kind), words),
-        discussButton(L.ctx, threadOf(L, kind), words),
+        version && version.v !== block.current ? useButton(L.project, at, version, () => after(L)) : null,
         moreMenu(words, [...(version ? [
+          keepItem(L.project, at, version, () => after(L)),
           compareItem(L.ctx, { scope: scopeOf(L, kind), kind, what: words, count: versions.length, v }),
           version.v !== block.current
             ? ["Remove this version", () => removeVersions(L, kind, version.v, [version.v])]
             : olderOf(block).length ? [`Remove older versions (${olderOf(block).length})`, () => removeVersions(L, kind, "older", olderOf(block).map((x) => x.v))] : null,
           version.v === block.current ? [`Wipe ${words}`, () => wipe(L, kind, versions.map((x) => x.v))] : null,
           kind === "story" ? clipItem(L.ctx, "Start again from a clip") : null,
-        ] : []), undoItem(L.ctx, threadOf(L, kind), words)]))),
+        ] : []), undoItem(L.ctx, threadOf(L, kind), words), versions.length ? activityItem(L.ctx, threadOf(L, kind), words) : null]),
+        version && version.v === block.current && kind !== "song" ? nextStep(L, kind) : null)),
     kind === "story" ? clipLine(L.ctx, versions) : null,
     kind === "song"
       ? h("div", { class: "row wrap" },
           h("span", { class: "small faint" }, "The world's brief for the music you make by hand: style, lyrics or instrumental, length, where the hits fall. Every film of the world shares it."))
       : null,
     versions.length ? null : emptyColumn(L, kind, words),
-    kind === "script" && versions.length && L.ctx.data && Array.isArray(L.ctx.data.scenes) && !L.ctx.data.scenes.length
-      ? h("div", { class: "row wrap st-routines" }, draftButton(L.ctx, "script-to-scenes", L.film, "Draft the scenes from the script"))
-      : null,
     version
-      ? h("div", { class: "row wrap st-meta" },
-          h("span", { class: "small muted" }, [version.date ? fmt.date(version.date) : "", version.edited ? `edited ${fmt.date(version.edited)}` : "", version.v === block.current ? "" : "not the one in use"].filter(Boolean).join(" · ")),
-          version.path ? h("span", { class: "mono faint small truncate", title: version.path }, version.path) : null,
-          h("span", { class: "spacer" }),
-          versionActs(L.project, { scope: scopeOf(L, kind), kind, what: words }, version, version.v === block.current, () => after(L)))
+      ? h("p", { class: "small muted", title: version.path || "" }, version.v === block.current
+          ? "To change it, press Edit, or tell Claude in the chat."
+          : `You are reading ${version.v}${version.date ? ` of ${fmt.date(version.date)}` : ""}. ${block.current ? `${block.current} is the one in use.` : ""}`)
       : null,
     version && block.said ? h("div", { class: "small muted" }, `${block.said}.`) : null,
     version && version.note ? h("div", { class: "small muted" }, version.note) : null,

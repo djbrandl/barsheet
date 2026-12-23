@@ -1,14 +1,7 @@
-/* barsheet: what a first draft assumed (assumed.js: asm-*). */
-.asm { padding: 0 16px 14px; margin: 8px 0; max-width: 90ch; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); }
-.asm:not([open]) { padding-bottom: 0; }
-.asm > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0 -16px; padding: 8px 16px; min-height: 44px; cursor: pointer; font-weight: 600; background: var(--head); border-radius: 5px; }
-.asm[open] > summary { border-bottom: 1px solid var(--line); border-radius: 5px 5px 0 0; }
-.asm > summary .small { font-weight: 400; }
-.asm-title { margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
-.asm-title .small { font-weight: 400; }
-.asm-list { list-style: none; margin: 0 0 10px; padding: 0; }
-.asm-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px 16px; padding: 6px 0; border-top: 1px solid var(--line-soft); }
-.asm-text { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
-.asm-row.struck .asm-text { text-decoration: line-through; color: var(--faint); }
-.asm-acts { gap: 6px; }
-.asm-acts .btn[aria-pressed="true"] { background: var(--hover); border-color: var(--text); font-weight: 600; }
+/* what Claude put into a draft unasked: one line each, one press to take it out */
+.asm { padding: 8px 12px; margin: 8px 0; max-width: 90ch; border-left: 2px solid var(--line); }
+.asm-title { margin: 0 0 4px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.asm-list { list-style: none; margin: 0; padding: 0; }
+.asm-list + .asm-title { margin-top: 10px; }
+.asm-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; padding: 4px 0; }
+.asm-text { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }

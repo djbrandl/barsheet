@@ -112,6 +112,9 @@ export function activityButton(ctx, key, label, { kind = "small ghost" } = {}) {
   return button("Activity", { kind, title: `Who changed ${label}, and when`, onClick: () => openActivity(ctx, key, label) });
 }
 
+/** The same, as a row of the item's More. */
+export const activityItem = (ctx, key, label) => ["What happened to it", () => openActivity(ctx, key, label)];
+
 function openActivity(ctx, key, label) {
   const project = ctx.project;
   const list = h("div", { class: "act-list" });

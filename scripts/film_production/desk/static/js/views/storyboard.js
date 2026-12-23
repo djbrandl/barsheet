@@ -3,14 +3,14 @@
 // and the route holds that shot.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, moreMenu, mediaThumb, openFile, spinner, discussButton } from "../ui.js";
-import { activityButton, undoItem } from "../activity.js";
+import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, moreMenu, mediaThumb, openFile, spinner } from "../ui.js";
+import { activityItem, undoItem } from "../activity.js";
 import { assumedCard } from "../assumed.js";
 import { versionMenu } from "../verdicts.js";
 import { pageDialog } from "../keys.js";
 import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { reportsBlock } from "../panels.js";
-import { reviewButton } from "../runs.js";
+import { reviewItem } from "../runs.js";
 import { draftButton } from "../routines.js";
 import { stepHref } from "../nav.js";
 import { continuityBlock } from "../continuity.js";
@@ -217,9 +217,10 @@ function head(L, scene) {
       scene.track ? pill("none", `track ${scene.track}`) : null,
       h("span", { class: "spacer" }),
       keyed(button("Edit scene", { small: true, onClick: () => openSceneForm(L.ctx, scene.id) }), `edit:scene:${scene.id}`),
-      keyed(button("Add a flag", { small: true, onClick: () => openFlagAdd(L.ctx, `scene:${scene.id}`) }), `flag:scene:${scene.id}`),
-      keyed(activityButton(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`), `activity:scene:${scene.id}`),
-      keyed(discussButton(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`), `discuss:scene:${scene.id}`)),
+      moreMenu(`the scene ${scene.name || scene.id}`, [
+        ["Add a scene", () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(storyHref(L.project, sid)))],
+        ["Add a flag", () => openFlagAdd(L.ctx, `scene:${scene.id}`)],
+        activityItem(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`)])),
     scene.purpose ? h("p", { class: "muted sb-purpose" }, scene.purpose) : null,
     h("div", { class: "sb-rungs" }, RUNGS.map(([key, label]) => rungTile(L, scene, key, label))),
     scene.plan_problem ? h("div", { class: "small faint sb-problem" }, `The plan could not be read here: ${scene.plan_problem}`) : null,
@@ -234,17 +235,16 @@ function head(L, scene) {
       h("span", { class: "spacer" }),
       scene.shots.length && !scene.shots.some((sh) => sh.job && sh.job.prompt) ? keyed(draftButton(L.ctx, "scenes-to-prompt", scene.id, "Draft a prompt from the storyboard"), "draft-prompt") : null,
       keyed(button("Add a shot", { small: true, onClick: () => openShotAdd(L.ctx, scene.id) }), "add-shot"),
-      keyed(button("Add a scene", { small: true, kind: "ghost small", onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(storyHref(L.project, sid))) }), "add-scene"),
       contact ? keyed(button("Contact sheet", { small: true, onClick: () => openFile(contact, L.project) }), "contact") : null));
 }
 
 function rungTile(L, scene, key, label) {
   const v = scene.rungs[key];
-  const discuss = keyed(discussButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`), `discuss:rung:${key}`);
-  const activity = keyed(activityButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`), `activity:rung:${key}`);
+  const thread = `rung:${scene.id}/${key}`;
+  const words = `the ${label.toLowerCase()} of ${scene.id}`;
   const writable = key === "beats" || key === "plan";
   const write = writable
-    ? keyed(button(v ? "Write a new version" : `Write the ${label.toLowerCase()}`, { small: true, onClick: () => openTextForm(L.ctx, scene.id, key, { start: (scene.starts || {})[key], textUrl: v && v.file ? v.file.text_url : null, version: v ? `${label.toLowerCase()} ${v.v}` : null }) }), `write:${key}`)
+    ? keyed(button(v ? "Edit" : `Write the ${label.toLowerCase()}`, { small: true, onClick: () => openTextForm(L.ctx, scene.id, key, { start: (scene.starts || {})[key], textUrl: v && v.file ? v.file.text_url : null, version: v ? `${label.toLowerCase()} ${v.v}` : null }) }), `write:${key}`)
     : null;
   if (!v) {
     return h("div", { class: "sb-rung none" },
@@ -254,7 +254,7 @@ function rungTile(L, scene, key, label) {
         key === "plan" && (scene.beats.length || scene.rungs.beats)
           ? keyed(draftButton(L.ctx, "plan-from-beats", scene.id, "Draft the plan"), "draft-plan")
           : null,
-        write, activity, discuss));
+        write));
   }
   const file = v.file || null;
   const inner = [
@@ -268,14 +268,12 @@ function rungTile(L, scene, key, label) {
       ? keyed(h("button", { class: "sb-rung-main", type: "button", title: `Open ${label.toLowerCase()} ${v.v || ""}`.trim(), on: { click: () => openFile(file, L.project) } }, inner), `rung:${key}`)
       : h("div", { class: "sb-rung-main" }, inner),
     h("div", { class: "row wrap sb-rung-actions" },
-      keyed(versionMenu(L.project, { scope: scene.id, kind: key, text: writable, what: `the ${label.toLowerCase()} of ${scene.id}` }, v, () => afterWrite(L)), `versions:${key}`),
+      keyed(versionMenu(L.project, { scope: scene.id, kind: key, text: writable, what: words }, v, () => afterWrite(L)), `versions:${key}`),
       write,
-      activity,
-      discuss,
-      writable ? moreMenu(`the ${label.toLowerCase()} of ${scene.id}`, [undoItem(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`)]) : null,
-      file && file.exists && ["stills", "previs", "blockout"].includes(key)
-        ? reviewButton(L.ctx, `rung:${scene.id}/${key}`, `the ${label.toLowerCase()} of ${scene.id}`).map((b) => keyed(b, `review:rung:${key}`))
-        : null));
+      moreMenu(words, [
+        file && file.exists && ["stills", "previs", "blockout"].includes(key) ? reviewItem(L.ctx, thread, words) : null,
+        writable ? undoItem(L.ctx, thread, words) : null,
+        activityItem(L.ctx, thread, words)])));
 }
 
 // ----------------------------------------------------------------------------- structure grouping
@@ -398,8 +396,7 @@ function shotCard(L, scene, shot, withJob) {
     h("div", { class: "row wrap sb-card-top" },
       link,
       h("span", { class: "spacer" }),
-      notes ? h("span", { class: "small muted" }, `${notes} ${notes === 1 ? "note" : "notes"}`) : null,
-      keyed(discussButton(L.ctx, `shot:${shot.id}`, `shot ${shot.short} of ${scene.id}`), `discuss:shot:${shot.id}`)),
+      notes ? h("span", { class: "small muted" }, `${notes} ${notes === 1 ? "note" : "notes"}`) : null),
     time || bars ? h("div", { class: "small sb-time" }, [time, bars].filter(Boolean).join(" · ")) : null,
     meta ? h("div", { class: "small muted" }, meta) : null,
     shot.move ? h("div", { class: "small muted" }, shot.move) : null,
@@ -493,15 +490,13 @@ function openDetail(L, scene, shot) {
   const shotLabel = () => `shot ${d.shot.short} of ${d.sceneId}`;
   const claude = h("div", { class: "row wrap sb-claude" },
     keyed(button("Edit shot", { small: true, onClick: () => openShotForm(L.ctx, d.sceneId, d.shotId, () => d.modal.close()) }), "edit-shot"),
-    activityButton(L.ctx, thread, shotLabel()),
-    discussButton(L.ctx, thread, shotLabel()),
-    reviewButton(L.ctx, thread, `the board of ${shotLabel()}`),
-    button("Ask Claude to change this shot", {
-      onClick: () => L.ctx.discuss(thread, shotLabel(), { mode: "revise", text: `Change shot ${d.shot.short} of ${d.sceneId}: ` }),
+    button("Tell Claude what to change", {
+      small: true, onClick: () => L.ctx.discuss(thread, shotLabel(), { mode: "do", text: `Change shot ${d.shot.short} of ${d.sceneId}: ` }),
     }),
-    button("Ask Claude what this shot needs", {
-      onClick: () => L.ctx.discuss(thread, shotLabel(), { mode: "review", text: `List what shot ${d.shot.short} of ${d.sceneId} still needs before its take: facts only.` }),
-    }));
+    moreMenu(shotLabel(), [
+      ["What does this shot still need?", () => L.ctx.discuss(thread, shotLabel(), { mode: "review", text: `List what shot ${d.shot.short} of ${d.sceneId} still needs before its take: facts only.` })],
+      reviewItem(L.ctx, thread, `the board of ${shotLabel()}`),
+      activityItem(L.ctx, thread, shotLabel())]));
   d.reports = reportsBlock(L.ctx, thread);
   L.detail = d;
   paintDetail(L, d);

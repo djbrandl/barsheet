@@ -50,7 +50,7 @@ const MODES = [
   ["revise", "Revise", "Makes a new version, or proposes the change for you to accept."],
   ["do", "Do", "May take the free steps."],
 ];
-const MODE_TAG = { ask: "Ask", review: "Check", revise: "Revise", do: "Do", apply: "Apply", decline: "Do not apply", ramify: "What it touches", check: "Contradictions" };
+const MODE_TAG = { ask: "Ask", review: "Check", revise: "Revise", apply: "Apply", decline: "Do not apply", ramify: "What it touches", check: "Contradictions" };
 const LEARN_ACTIONS = [["keep", "Keep for this world"], ["platform", "Send to the platform"], ["drop", "Drop"]];
 const APPLY_TEXT = "Apply the proposed change.";
 
@@ -204,7 +204,7 @@ export function mountPanel(el, shell) {
   const ramify = ramifyToggle();
 
   const threadLabel = h("span", { class: "rev-cl-thread-name truncate" });
-  const threadsBtn = button("Threads", { kind: "small ghost", onClick: () => openThreadList() });
+  const threadsBtn = button("Other conversations", { kind: "small ghost", onClick: () => { closeMore(); openThreadList(); } });
   threadsBtn.setAttribute("aria-haspopup", "dialog");
   const newBtn = button("New", { kind: "small ghost", onClick: () => newConversation() });
   newBtn.setAttribute("aria-label", "New conversation");
@@ -215,11 +215,11 @@ export function mountPanel(el, shell) {
   const slot = h("div", { class: "rev-cl-slot" }); // holds the current thread's message list
   const box = h("textarea", { class: "textarea rev-cl-box", rows: 3, attrs: { "aria-label": "Message" } });
 
-  // the overflow menu: Routines, Note a learning, Hide
-  const moreSummary = h("summary", { class: "btn small ghost", attrs: { "aria-label": "More: routines, note a learning, hide" } }, "More");
+  // the overflow menu: the other conversations, Routines, Note a learning, Hide
+  const moreSummary = h("summary", { class: "btn small ghost", attrs: { "aria-label": "More: other conversations, routines, note a learning, hide" } }, "More");
   const more = h("details", { class: "rev-cl-more" }, moreSummary,
     h("div", { class: "rev-cl-menu", attrs: { role: "group", "aria-label": "More" } },
-      routinesBtn, noteBtn, hideBtn));
+      threadsBtn, routinesBtn, noteBtn, hideBtn));
   function closeMore() {
     more.open = false;
   }
@@ -297,6 +297,7 @@ export function mountPanel(el, shell) {
   const modeBtns = MODES.map(([id, label]) =>
     h("button", { class: "btn small rev-cl-chip", type: "button", dataset: { mode: id }, attrs: { "aria-pressed": "false" }, on: { click: () => setMode(id) } }, label));
   const modeLine = h("div", { class: "rev-cl-modeline" });
+  const setWords = h("summary", {}); // who answers and what it may do, in one line; the choices are under it
   const unproven = h("div", { class: "rev-cl-modeline amber", hidden: true }, UNPROVEN);
   const switchLine = h("div", { class: "rev-cl-switched amber", hidden: true, attrs: { role: "status" } }); // who answers changed under typed words
   let sendsFor = ""; // what the list under the choice was read for
@@ -310,7 +311,6 @@ export function mountPanel(el, shell) {
       h("h2", { class: "rev-cl-title" }, icon("claude"), "Chat"),
       threadLabel,
       h("span", { class: "spacer" }),
-      threadsBtn,
       newBtn,
       more),
     missing,
@@ -319,18 +319,16 @@ export function mountPanel(el, shell) {
     proposalBar,
     learnBar,
     quick,
-    h("div", { class: "rev-cl-modes" },
-      h("div", { class: "rev-cl-modebar" },
-        h("div", { class: "rev-cl-chips", attrs: { role: "group", "aria-label": "Mode" } }, modeBtns),
-        h("span", { class: "spacer" }),
-        h("span", { class: "rev-cl-opts" }, followLabel, ramify.el)),
-      h("div", { class: "rev-cl-by" }, h("label", { class: "rev-cl-by-field" }, h("span", { class: "small muted nowrap" }, "Answered by"), modelSel), modelsLink),
-      modeLine,
-      unproven,
-      sends.el),
     nextBar,
     switchLine,
-    h("div", { class: "rev-cl-input" }, box, sendBtn));
+    h("div", { class: "rev-cl-input" }, box, sendBtn),
+    h("details", { class: "rev-cl-modes" }, setWords,
+      h("div", { class: "rev-cl-by" }, h("label", { class: "rev-cl-by-field" }, h("span", { class: "small muted nowrap" }, "Answered by"), modelSel), modelsLink),
+      h("div", { class: "rev-cl-chips", attrs: { role: "group", "aria-label": "What it may do" } }, modeBtns),
+      modeLine,
+      unproven,
+      sends.el,
+      h("span", { class: "rev-cl-opts" }, followLabel, ramify.el)));
   el.appendChild(root);
 
   // ---- the server, by space: a project's threads, or the platform's one thread
@@ -356,7 +354,7 @@ export function mountPanel(el, shell) {
       project: p,
       key,
       label: label || (isPlat(p) ? PLATFORM_LABEL : general ? GENERAL_LABEL : key),
-      mode: general && pickOf(p) !== GEMINI ? "do" : "ask",
+      mode: pickOf(p) !== GEMINI ? "do" : "ask",
       typedFor: null, // the model that would have answered when the words in the box were begun; null: none are there
       msgs: h("div", { class: "rev-cl-msgs", attrs: { "aria-live": "polite" } }),
       hint: h("p", { class: "rev-cl-hint" }, isPlat(p) ? HINT_PLATFORM : HINT_PROJECT),
@@ -513,7 +511,7 @@ export function mountPanel(el, shell) {
     const m = next.of(t.project);
     nextBar.hidden = !m;
     if (!m) return;
-    clear(nextHead).append("Next message", h("span", { class: "rev-cl-mode" }, MODE_TAG[m.mode]), h("span", { class: "rev-cl-mode" }, modelName(m.model)), m.t === t ? "" : `in ${threadName(m.t)}`);
+    clear(nextHead).append("Next message", MODE_TAG[m.mode] ? h("span", { class: "rev-cl-mode" }, MODE_TAG[m.mode]) : "", h("span", { class: "rev-cl-mode" }, modelName(m.model)), m.t === t ? "" : `in ${threadName(m.t)}`);
     nextText.textContent = m.text;
     const why = m.why ? WHY[m.why] : m.model === GEMINI ? "Sent to Gemini, at Google, when the turn ends." : "Sent when the turn ends.";
     if (nextWhy.textContent !== why) nextWhy.textContent = why;
@@ -653,13 +651,14 @@ export function mountPanel(el, shell) {
     sendBtn.title = !found ? missingNow : full ? "One next message is held already: edit it, or remove it." : r ? "Held until the running turn ends, then sent" : "";
     newBtn.disabled = none || busyHere || t.busy;
     newBtn.title = none ? MISSING : t.running ? `${t.status.who} is answering in this conversation.` : busyHere ? BUSY_OTHER : "The next message starts a fresh session. Earlier turns stay in the world's file.";
-    quick.hidden = !general || plat;
+    quick.hidden = !general || plat || !t.hint.parentNode; // only in a conversation that has not begun
     for (const b of quickBtns) {
       b.disabled = none;
       b.title = none ? MISSING : "";
     }
     for (const b of modeBtns) b.setAttribute("aria-pressed", b.dataset.mode === t.mode ? "true" : "false");
     const m = MODES.find(([id]) => id === t.mode);
+    setWords.textContent = `${model === GEMINI ? "Gemini" : modelName(model)} · ${t.mode === "do" ? "makes the changes you ask for" : t.mode === "revise" ? "suggests changes" : "only answers"}`;
     const took = (mode) => (t.times && t.times[mode] ? ` Time: ${t.times[mode]}.` : "");
     modeLine.textContent = !m ? "" : model === GEMINI
       ? `${m[2]}${took(`${t.mode}-${GEMINI}`)} Sends the text listed below to Google. ${ALLOWANCE}`
@@ -735,10 +734,8 @@ export function mountPanel(el, shell) {
     const stored = new Set();
     let src = null;
     let anyReady = false;
-    let lastMode = null;
     turns.forEach((turn, i) => {
       if (turn.role === "director") {
-        lastMode = turn.mode;
         t.msgs.appendChild(directorNode(typeof turn.text === "string" ? turn.text : "", turn.mode));
       } else if (turn.role === "claude" || turn.role === GEMINI) {
         t.msgs.appendChild(withOpinions(t, turn, storedReplyNode(turn)));
@@ -747,7 +744,7 @@ export function mountPanel(el, shell) {
           const box = h("div", { class: "rev-cl-changes" });
           for (const c of turn.changes) if (c && typeof c === "object" && c.item) box.appendChild(changeCard(t, c));
           if (!src && Array.isArray(turn.flags) && turn.flags.length) src = flagSource(t);
-          doneSummary(t, turn, box, lastMode, src);
+          doneSummary(t, turn, box, src);
           if (box.firstChild) t.msgs.appendChild(box);
         }
         if (Array.isArray(turn.ready)) {
@@ -771,10 +768,10 @@ export function mountPanel(el, shell) {
     for (const o of had) el.appendChild(storedReplyNode(o, true));
     if (turn.ended !== "done" || !turn.at || typeof turn.text !== "string" || !turn.text.trim()) return el;
     const other = turn.role === GEMINI ? "claude" : GEMINI;
-    const ask = button(`Ask ${whoOf(other)}${had.length ? " again" : ""}${other === GEMINI ? " (sends to Google)" : ""}`, { kind: "small ghost", onClick: () => secondOpinion(t, turn, el) });
+    const ask = button(`${had.length ? "Another" : "Second"} opinion from ${whoOf(other)}`, { kind: "small ghost", onClick: () => secondOpinion(t, turn, el) });
     ask.classList.add("rev-cl-opinion-ask");
     ask.dataset.who = other;
-    el.appendChild(h("div", { class: "rev-cl-opinion-foot" }, ask, other === GEMINI ? sendsBox(() => ({ t, reply: turn.at })).el : null));
+    el.appendChild(h("div", { class: "rev-cl-opinion-foot" }, ask));
     return el;
   }
 
@@ -936,7 +933,7 @@ export function mountPanel(el, shell) {
     updateControls();
   }
 
-  /** A change as a card: the item (its link), each field before (struck) and after, Discuss, What does this touch? */
+  /** A change as a card: the item (its link), each field before (struck) and after. */
   function changeCard(t, c) {
     const fields = Array.isArray(c.fields) ? c.fields.filter((f) => f && typeof f === "object") : [];
     const label = c.label || itemLabel(c.item);
@@ -946,21 +943,16 @@ export function mountPanel(el, shell) {
         c.link
           ? h("a", { class: "rev-cl-change-label", href: c.link, title: "Open the item" }, label)
           : h("span", { class: "rev-cl-change-label" }, label),
-        h("span", { class: "spacer" }),
-        c.item && !isPlat(t.project) ? button("Discuss", { kind: "small ghost", onClick: () => discuss(c.item, label) }) : null),
+        ),
       fields.length
         ? h("ul", { class: "rev-cl-fields" }, fields.map((f) =>
             h("li", {},
-              h("span", { class: "rev-cl-field" }, f.field),
+              String(f.field).toLowerCase() === String(label).toLowerCase() ? null : h("span", { class: "rev-cl-field" }, f.field),
               h("span", { class: "rev-cl-diff" },
                 h("del", { class: "rev-cl-before" }, val(f.before)),
                 h("span", { class: "rev-cl-arrow", attrs: { "aria-label": "becomes" } }, "\u2192"),
                 h("span", { class: "rev-cl-after" }, val(f.after))))))
-        : h("div", { class: "small faint" }, "no field differs"),
-      c.item && !isPlat(t.project)
-        ? h("div", { class: "rev-cl-change-foot" },
-            button("What does this touch?", { kind: "small ghost", title: "Claude checks what this change touches, in the item's discussion", onClick: () => startRamify(c.item, label, { note: changeNote(label, fields), fields }) }))
-        : null);
+        : h("div", { class: "small faint" }, "no field differs"));
   }
 
   /** The flags a turn filed, each with Address, Make it a task and Ignore. */
@@ -1022,8 +1014,8 @@ export function mountPanel(el, shell) {
 
   const flagSource = (t) => Promise.all([api.affected(t.project), api.model(t.project)]);
 
-  /** The closing list of a turn: what changed, the flags filed, how many entries are newly out of date. */
-  function doneSummary(t, ev, host, mode, src) {
+  /** What a turn did beside its change cards: the flags filed, how many entries are newly out of date. */
+  function doneSummary(t, ev, host, src) {
     const changes = Array.isArray(ev.changes) ? ev.changes.filter((c) => c && typeof c === "object") : [];
     const flags = Array.isArray(ev.flags) ? ev.flags.filter((x) => typeof x === "string") : [];
     const affected = typeof ev.affected === "number" ? ev.affected : null;
@@ -1031,13 +1023,8 @@ export function mountPanel(el, shell) {
       if (ev.affected === null && ev.changed) host.appendChild(lineNode("quiet", "What is out of date could not be measured after this turn."));
       return;
     }
-    const sum = h("div", { class: "rev-cl-summary", attrs: { role: "status" } },
-      h("div", { class: "rev-cl-summary-head small" }, "What changed"));
-    if (changes.length) {
-      sum.appendChild(h("ul", { class: "rev-cl-summary-list" }, changes.map((c) =>
-        h("li", { class: "small" }, c.link ? h("a", { href: c.link }, c.label || itemLabel(c.item)) : c.label || itemLabel(c.item),
-          ` (${plural(Array.isArray(c.fields) ? c.fields.length : 0, "field", "fields")})`))));
-    } else if (ev.changed) {
+    const sum = h("div", { class: "rev-cl-summary", attrs: { role: "status" } });
+    if (!changes.length && ev.changed) {
       sum.appendChild(h("div", { class: "small" }, "The model changed."));
     }
     if (affected) {
@@ -1051,11 +1038,7 @@ export function mountPanel(el, shell) {
       sum.appendChild(fhost);
       flagRows(t, flags, fhost, src);
     }
-    if (ev.changed && changes.length && mode !== "ramify") {
-      const note = changeNote(changes.length === 1 ? changes[0].label : `${changes.length} changes`, changes.flatMap((c) => (Array.isArray(c.fields) ? c.fields : [])));
-      sum.appendChild(h("div", {}, button("What do these changes touch?", { kind: "small ghost", onClick: () => startRamify(t.key, t.label, { note }) })));
-    }
-    host.appendChild(sum);
+    if (sum.firstChild) host.appendChild(sum);
   }
 
   /**
@@ -1219,7 +1202,7 @@ export function mountPanel(el, shell) {
       t.status.el.remove();
       t.status = null;
       if (doneEv && !isPlat(t.project)) {
-        doneSummary(t, doneEv, changesBox, mode);
+        doneSummary(t, doneEv, changesBox);
         if (changesBox.firstChild && !changesBox.parentNode) addToList(t, changesBox);
       }
       if (!changesBox.firstChild) t.extras = t.extras.filter((x) => x !== extraRec);

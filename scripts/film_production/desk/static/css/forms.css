@@ -85,7 +85,6 @@
 .st-head { gap: 8px; align-items: center; margin: 0 -16px 4px; padding: 8px 16px; min-height: 44px; background: var(--head); border-bottom: 1px solid var(--line); border-radius: 5px 5px 0 0; }
 .st-title { display: flex; align-items: center; gap: 8px; font-size: 16px; margin: 0; }
 .st-acts { margin-left: auto; gap: 8px; }
-.st-meta { gap: 8px; align-items: center; }
 .st-text { overflow-wrap: anywhere; line-height: 1.55; background: var(--bg);
   border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 14px 16px; }
 .st-text.md > * { max-width: 78ch; }

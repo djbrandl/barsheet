@@ -14,14 +14,11 @@ import { ruleKey } from "./keys.js";
 const isKept = (x) => String((x && x.mark) || "").startsWith("kept");
 const DONE = { keep: "is kept.", unkeep: "is no longer marked.", use: "is the one in use.", note: "has your note." };
 
-/**
- * The presses on version `x` ({v, mark}) of `at` ({scope, kind, what}): keep it or not, a note of one line on it, and, on
- * one that is not in use, use it. done() after each; the desk's notices (a plan that no longer adds up) are said and stop nothing.
- */
-export function versionActs(project, at, x, inUse, done) {
+/** send(act, text) -> the press that says it of version `x`, one at a time. */
+function sender(project, at, x, done) {
   let busy = false;
   const of = { scope: at.scope, kind: at.kind, v: x.v };
-  const send = (act, text) => async () => {
+  return (act, text) => async () => {
     if (busy) return;
     busy = true;
     const res = await attempt(() => (act === "note" ? api.note(project, { ...of, text: text() }) : api.review(project, { ...of, act })), `${x.v} of ${at.what} ${DONE[act]}`);
@@ -30,6 +27,21 @@ export function versionActs(project, at, x, inUse, done) {
     for (const line of Array.isArray(res.notices) ? res.notices : []) toast(line, "info");
     await done();
   };
+}
+
+/** The mark as a row of a More menu, and going back to an earlier version as a button: a text's page. */
+export function keepItem(project, at, x, done) {
+  return isKept(x) ? ["Let Claude write over this version again", sender(project, at, x, done)("unkeep")]
+    : ["Protect this version from Claude", sender(project, at, x, done)("keep")];
+}
+export const useButton = (project, at, x, done) => button("Use this version", { small: true, onClick: sender(project, at, x, done)("use") });
+
+/**
+ * The presses on version `x` ({v, mark}) of `at` ({scope, kind, what}): keep it or not, a note of one line on it, and, on
+ * one that is not in use, use it. done() after each; the desk's notices (a plan that no longer adds up) are said and stop nothing.
+ */
+export function versionActs(project, at, x, inUse, done) {
+  const send = sender(project, at, x, done);
   const keep = button(isKept(x) ? "Take the mark off" : "Keep this one", {
     small: true, kind: "ghost", title: "A mark for a version you like: Claude does not write over it. Nothing waits for it.", onClick: send(isKept(x) ? "unkeep" : "keep"),
   });
