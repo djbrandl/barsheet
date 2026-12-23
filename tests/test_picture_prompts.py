@@ -237,7 +237,7 @@ def test_a_draft_can_be_asked_for_a_wanted_picture(pdesk):  # noqa: F811
     said = app.routine_line("beta", f"Draft the routine krea-prompt for {rid}.")
     assert f"for the wanted picture {rid}" in said and "pipelines/film/routines/krea-prompt.md" in said
     there = add_picture(pdesk)
-    with pytest.raises(Exception, match="no such film, scene or wanted picture"):
+    with pytest.raises(Exception, match="or wanted picture"):
         app.routine_line("beta", f"Draft the routine krea-prompt for {there}.")
 
 
@@ -316,6 +316,32 @@ def test_the_source_pictures_of_a_real_design_go_along(hand):
     assert fp.main(["ref", str(d.projects / "beta"), "another", own]) == 0
     new = fp.library_of(fp.Ledger(str(d.projects / "beta")).load().data)[-1]
     assert (new["real"], new["real_refs"]) == ("Hollow Harbour", [src])
+
+
+def test_the_face_goes_along_with_every_other_picture_of_its_cast_member(hand):
+    """The face alone, once it is made; not a wanted one, not one that shows two people, and never with itself."""
+    d, p = hand, hand.projects / "beta"
+    face = want(d, route="nano-banana-3", prompt="Mara's face", cast=["Mara"], tags=["face", "reference-set"])
+    both = add_picture(d)
+    ok(d, {"op": "ref.set", "id": both, "cast": ["Mara"], "tags": ["reference-set"]})  # of the set, and no face
+    assert prepare(d, d.rid)[1]["references"] == ["Mill's plate", "Mara's sheet"]
+    assert prepare(d, face)[1]["references"] == ["Mara's sheet"]
+    touch(p / "refs/_inbox/face.png", b"\x89PNG\r\n\x1a\nface")
+    ok(d, {"op": "ref.fill", "id": face, "file": "refs/_inbox/face.png"})
+    assert prepare(d, d.rid)[1]["references"] == ["Mill's plate", "Mara's face", "Mara's sheet"]
+
+
+def test_a_draft_of_the_pictures_is_asked_for_one_cast_member_or_place(hand):
+    d, line = hand, hand.app.routine_line
+    assert d.post("/api/projects/beta/cast", {"name": "The Old Man"}, headers=SAME)[0] == 200
+    for who, what in (("cast:The Old Man", "the cast member"), ("location:Mill", "the place")):
+        said = line("beta", f"Draft the routine asset-pictures for {who}.")
+        assert f"for {what} {who}" in said and "pipelines/film/routines/asset-pictures.md" in said
+    with pytest.raises(Exception, match="no such film, scene, cast member, place"):
+        line("beta", "Draft the routine asset-pictures for cast:Nobody.")
+    want(d, route="nano-banana-3", prompt="his face", cast=["The Old Man"], tags=["face", "reference-set"])
+    with pytest.raises(Exception, match="There is a set of pictures already"):
+        line("beta", "Draft the routine asset-pictures for cast:The Old Man.")
 
 
 def test_with_nothing_to_attach_no_folder_is_opened(hand):

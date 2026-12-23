@@ -2476,6 +2476,7 @@ def test_the_session_resumes_from_the_stored_turn_and_a_reset_starts_fresh(claud
     second = argv_of(d.sse({"project": "beta", "message": "two", "thread": key,
                             "session": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"})[1])
     assert second[second.index("--resume") + 1] == SESSION                       # the server's, not the client's
+    assert second[second.index("--model") + 1] == "default"                      # else it keeps the model it began with
     other = argv_of(d.sse({"project": "beta", "message": "elsewhere", "thread": "job:j_b"})[1])
     assert "--resume" not in other                                               # each thread has its own
     assert d.post("/api/projects/beta/thread/reset", {"key": key}) [:2] == (200, {"ok": True})
@@ -3611,8 +3612,8 @@ def test_a_draft_turn_reads_the_routine_and_does_not_ask(tmp_path):
             assert "do not put the routine's Asks first question" in prompt and "chose the routine" not in prompt
             assert prompt.index("first draft with") < prompt.index("Desk rules")
         for message, error in (("Draft the routine nope for s01.", "no such routine"),
-                               ("Draft the routine beats-from-script for s99.", "no such film, scene or wanted picture"),
-                               ("Draft the routine beats-from-script for j_a.", "no such film, scene or wanted picture")):
+                               ("Draft the routine beats-from-script for s99.", "no such film, scene, cast member, place or wanted picture"),
+                               ("Draft the routine beats-from-script for j_a.", "no such film, scene, cast member, place or wanted picture")):
             status, events = send(message)
             assert status == 404 and events[0]["error"] == error, message
         assert "first draft with" not in prompt_in(send("Draft the routine beats-from-script for s01.", mode="ask")[1])

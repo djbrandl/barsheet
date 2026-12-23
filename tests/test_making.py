@@ -160,6 +160,14 @@ def test_a_real_design_goes_by_hand(env):
     assert entry(env.p)["route"] == "nano-banana-3"
 
 
+def test_a_world_whose_stills_are_made_by_hand_asks_for_its_sheets_that_way(env):
+    assert not server.App(env.projects).assets("alpha")["cast"][0]["make"]["by_hand"]
+    edit(env.p, lambda led: led["route"].update(stills="nano-banana-3"))
+    assert server.App(env.projects).assets("alpha")["cast"][0]["make"]["by_hand"]
+    assert fp_run(env.p, "picture", "want", "cast:Ada") == 0
+    assert entry(env.p)["route"] == "nano-banana-3"
+
+
 def test_a_real_design_is_never_made_from_words_alone(env, capsys):
     """On no path: the card's press, the route of an entry, one asked for after it, one that was there before the mark."""
     assert fp_run(env.p, "picture", "want", "cast:Ada") == 0

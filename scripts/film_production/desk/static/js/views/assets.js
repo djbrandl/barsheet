@@ -15,7 +15,7 @@ import { reviewItem } from "../runs.js";
 import { clipItem } from "../clipidea.js";
 import { describeItem } from "../describe.js";
 import { isPictures, assetPages, madeBlock, lookToSave, makeBlock, promptBlock, byHand, handButton, looksSection } from "./pictures.js";
-import { draftButton } from "../routines.js";
+import { draftButton, askDraft } from "../routines.js";
 import { stepHref } from "../nav.js";
 import { sourceLine } from "../sources.js";
 import { makeMissing, makePresses, newLooks, othersFor, missingWords, ownWords, handOwn, handMore, madeFor, choices, openNewLook } from "../making.js";
@@ -403,10 +403,18 @@ function noPicture(item, what, f) {
   return h("div", { class: "thumb placeholder" }, h("span", {}, f ? `${what} file not there (${f.name}): ` : `no ${what} yet: `, h("a", { href: href("assets", `wanted:${item}`) }, "wanted")));
 }
 
+/** Whether the pictures of a cast member or place (kind location) were planned as a set, made or not. */
+const planned = (kind, x) => arr(live.data.assets.library).some((e) => arr(e.tags).includes("reference-set") && arr(e[kind === "cast" ? "cast" : "locations"]).includes(x.name));
+const PLAN = "asset-pictures";
+/** The press that has Claude plan them; null once they are, or with nothing written to plan from. */
+const planPress = (kind, x) => (x.about && !planned(kind, x) ? draftButton(live.ctx, PLAN, `${kind}:${x.name}`, "Have Claude plan the pictures") : null);
+/** The same under More, for one whose sheet or plate is there. */
+const planItem = (kind, x) => (x.about && x.state !== "locked" && !planned(kind, x) ? ["Have Claude plan more pictures", () => askDraft(live.ctx, PLAN, `${kind}:${x.name}`)] : null);
+
 /** The press that makes a missing sheet or plate, on its card. */
 function missingPress(kind, x) {
   const out = h("div", { class: "fm-out" });
-  const press = makeMissing(formCtx(), kind, x, { model: live.data.model, out, href });
+  const press = makeMissing(formCtx(), kind, x, { model: live.data.model, out, href, plan: planPress(kind, x) });
   if (x.make && !x.make.prompt && x.state !== "locked") return h("p", { class: "small faint" }, `Nothing is written about ${x.name} yet. Edit adds it; then the picture can be made here.`);
   return press && [missingWords(x), press, out];
 }
@@ -442,7 +450,7 @@ function castCard(c, sheets) {
       moreMenu(c.name, [...(sheet && sheet.exists ? [
         sheet.kind === "image" ? ["New version of this sheet", () => openNewLook(formCtx(), `cast:${c.name}`, `${c.name}'s sheet`, sheet, { href })] : null,
         reviewItem(L.ctx, `cast:${c.name}`, `${c.name}'s sheet`),
-        sheet.kind === "image" ? describeItem(L.ctx, "cast", c.name) : null] : []),
+        sheet.kind === "image" ? describeItem(L.ctx, "cast", c.name) : null, planItem("cast", c)] : []),
         stateItem(state), activityItem(L.ctx, `cast:${c.name}`, c.name)])),
     state,
     facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
@@ -464,7 +472,7 @@ function placeCard(l, plates) {
     h("div", { class: "card-title" }, l.name),
     h("div", { class: "row wrap lib-acts" },
       button("Edit", { small: true, title: `Edit ${l.name}`, onClick: () => openLocationForm(formCtx(), l.name) }),
-      moreMenu(l.name, [...(plate && plate.exists ? [reviewItem(L.ctx, `location:${l.name}`, `${l.name}'s plate`), plate.kind === "image" ? describeItem(L.ctx, "location", l.name) : null] : []),
+      moreMenu(l.name, [...(plate && plate.exists ? [reviewItem(L.ctx, `location:${l.name}`, `${l.name}'s plate`), plate.kind === "image" ? describeItem(L.ctx, "location", l.name) : null, planItem("location", l)] : []),
         stateItem(state), activityItem(L.ctx, `location:${l.name}`, l.name)])),
     state,
     facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
@@ -626,6 +634,7 @@ function attachList(e, model) {
   };
   for (const n of arr(e.cast)) {
     const c = arr(model.cast).find((x) => x.name === n);
+    for (const f of arr(model.library)) if (isFace(f, n) && !f.wanted && f.file && f.file.exists && !out.some((o) => o.file.path === f.file.path)) out.push({ what: `${n}'s face`, of: n, file: f.file });
     if (c && c.sheet_file && c.sheet_file.exists && !out.some((o) => o.file.path === c.sheet_file.path)) out.push({ what: `${n}'s sheet`, of: n, file: c.sheet_file });
     sources(c, n);
   }
@@ -737,6 +746,11 @@ function dropBox(kind, take) {
   return drop;
 }
 
+/** A picture of one cast member's face alone: what every other picture of them is matched to (pictures.faces). */
+const isFace = (e, name) => e.kind === "image" && arr(e.tags).includes("face") && arr(e.cast).length === 1 && e.cast[0] === name;
+/** The faces still to be made that this picture is matched to. */
+const faceFirst = (e) => (arr(e.tags).includes("face") ? [] : arr(live.data.assets.library).filter((f) => f.wanted && f.id !== e.id && arr(e.cast).some((n) => isFace(f, n))));
+
 /** A wanted row folded to one line: `line` stands always, `more()` under it once it is open. The one the address names is
  * open, and so are all when there are few. */
 function foldRow(key, title, line, more) {
@@ -796,7 +810,8 @@ function wantedBody(e, model) {
     here ? elsewhere(e, copyBtn, made) : h("div", { class: "as-made" }, h("div", { class: "row wrap" }, copyBtn, byHand(e) ? handMore(formCtx(), e, { out: hand, model }) : null,
       attach.length
         ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)]))
-        : e.route === "nano-banana-3" ? h("span", { class: "small faint" }, "Nothing to attach: it names no cast member or place with a picture.") : null),
+        : e.route === "nano-banana-3" && !faceFirst(e).length ? h("span", { class: "small faint" }, "Nothing to attach: it names no cast member or place with a picture.") : null,
+      faceFirst(e).map((f) => h("span", { class: "small amber" }, "Make ", h("a", { href: href("assets", `library:${f.id}`) }, `${f.cast[0]}'s face`), " first: this picture is matched to it."))),
       hand, made),
     out];
 }
@@ -820,7 +835,7 @@ function pictureRow(kind, x, library) {
   const key = `${cast ? "cast" : "location"}:${x.name}`; // the ledger's name of it, as on its card
   const out = h("div", { class: "fm-out" });
   const named = library.filter((e) => e.kind === "image" && arr(e[names]).includes(x.name));
-  const make = () => makeMissing(formCtx(), cast ? "cast" : "location", x, { model: live.data.model, out, href });
+  const make = () => makeMissing(formCtx(), cast ? "cast" : "location", x, { model: live.data.model, out, href, plan: planPress(cast ? "cast" : "location", x) });
   return foldRow(`wanted:${item}`, h("span", { class: "card-title" }, `${x.name}'s ${what}`), (open) => [
       h("span", { class: "as-kind" }, "wanted image"),
       h("span", { class: "spacer" }),
@@ -858,7 +873,9 @@ function wantedSection(d) {
     const e = standsFor(d.assets, x);
     if (!e) return pictureRow(kind, x, library);
     shown.add(e.id);
-    return h("div", { dataset: { item: `wanted:${kind}:${x.name}` } }, row(e)); // its address stays
+    const first = faceFirst(e).filter((f) => !shown.has(f.id)); // the face stands before the sheet that is matched to it
+    for (const f of first) shown.add(f.id);
+    return [first.map(row), h("div", { dataset: { item: `wanted:${kind}:${x.name}` } }, row(e))]; // its address stays
   });
   return h("div", { class: "section", dataset: { item: "section:wanted" } },
     sectionHead("Wanted", wantedCount(d.assets), button("Add a wanted asset", { small: true, onClick: () => openWantedAdd(formCtx()) })),

@@ -1792,7 +1792,7 @@ def take_route(data, job: dict, take: dict) -> list[dict]:
                 f"{sc['id']}'s plan or beats, then the pre-vis"
         elif key in ("acting", "artefact"):
             items, where = [f"job:{job['id']}"], f"{prompt}: {s['first'][0].lower()}{s['first'][1:]}"
-        elif key == "sound" and scene_sounds(L, sc):
+        elif key == "sound" and sc and (sc.get("audio") or any(f.get("song") for f in data.get("films") or [] if f["id"] == sc.get("film"))):
             items, where = [f"timeline:{sc['id']}"], f"the sound laid under {sc['id']}"
         out.append({"key": key, "label": s["label"], "step": s["step"], "first": s["first"],
                     "where": where or s["first"], "points_at": items})
@@ -5789,8 +5789,8 @@ def may_go_along(L: Ledger, f: Path) -> bool:
 
 
 def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
-    """What goes along with a picture made by hand, [(what it is, the file)]: the sheets of its cast and the plates of its
-    places, each with the source pictures of one that is a real design, in the order the prompt names them, then the
+    """What goes along with a picture made by hand, [(what it is, the file)]: the face and the sheet of its cast and
+    the plates of its places, each with the source pictures of one that is a real design, in the order the prompt names them, then the
     others, then the picture's own source pictures; one that is not there is left out, and so is a file that is no picture:
     a world that came as an archive can name any file of this PC. A desk turn gets the world's own alone."""
     out, bible, words = [], L.data["bible"], krea_prompt.words_of(entry).lower()
@@ -5807,6 +5807,8 @@ def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
         for name in links(entry, key):
             one, at = (bible.get(kind) or {}).get(name) or {}, words.find(str(name).lower())
             at = at if at >= 0 else len(words)
+            for x in pictures.faces(L.data, name) if kind == "cast" else ():
+                put(f"{name}'s face", x.get("path"), at)
             put(f"{name}'s {what}", one.get(what), at)
             for rid in real_designs.refs(one):
                 put(f"source picture {rid}", (lib.get(rid) or {}).get("path"), at)

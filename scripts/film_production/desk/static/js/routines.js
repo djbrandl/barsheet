@@ -18,7 +18,8 @@ export function routineButton(ctx, name, words) {
 }
 
 /**
- * The primary button on an empty step: a first draft with one routine, for a film or scene `id`, without its question.
+ * The primary button on an empty step: a first draft with one routine, for a film, scene, wanted picture, `cast:Name` or `location:Name`,
+ * without its question.
  * A press while a turn runs is held as the world's next message; when one is held already it waits in the box.
  */
 export function draftButton(ctx, name, id, words, small = true) {

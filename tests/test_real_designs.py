@@ -134,7 +134,7 @@ def test_a_library_design(w):
 
 
 def test_a_turn_fills_what_is_empty_from_the_source_pictures_and_never_replaces_it(w):
-    """The cast-sheets routine, step 5: the first sheet of a real cast member goes in; the next one is the director's."""
+    """The first sheet of a real cast member goes in; the next one is the director's."""
     w.ok("cast", "add", "Bell", "--real", GAME, turn=True)  # a name and the mark, no look of its own
     for argv in (("--about", "a ringer"), ("--sheet", "refs/sheet.png"), ("--height", "2 m"), ("--lora", "x")):
         said = w.no("cast", "set", "Bell", *argv, turn=True)

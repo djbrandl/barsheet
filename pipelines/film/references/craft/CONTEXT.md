@@ -9,6 +9,7 @@ All files are in `pipelines/film/references/craft/`.
 | any | Which input owns what; open trials; what waits on me | `ownership.md` |
 | Idea, Script | The hook; shots written before generating | `story-hook.md` |
 | Storyboard, Assets | Design a character, creature or prop; lock it | `design-method.md` |
+| Assets | Which pictures a cast member or place needs, and their prompts | `reference-set.md` |
 | Assets | Stills made by hand with Nano Banana 3 | `stills-nano-banana.md` |
 | Storyboard, Assets | Lens and lighting plates, their text locks | `look-plates.md` |
 | Shots, Pick | Performance lines; notes after a take | `performance-direction.md` |

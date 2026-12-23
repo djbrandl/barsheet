@@ -58,9 +58,10 @@ function thenTo(ctx, to) {
 
 /**
  * The press for a cast member (kind cast) or place (location) that has no picture: it makes the wanted entry with the prompt
- * its own words give, and then the picture; a real design goes to the by-hand press. Null when nothing is written about it.
+ * its own words give, and then the picture; a real design goes to the by-hand press. `plan`: the press that has Claude
+ * plan its pictures, which then leads. Null when nothing is written about it.
  */
-export function makeMissing(ctx, kind, x, { model, out, href }) {
+export function makeMissing(ctx, kind, x, { model, out, href, plan }) {
   const m = x.make;
   if (!m || !m.prompt || x.state === "locked") return null;
   const what = kind === "cast" ? "sheet" : "plate";
@@ -82,9 +83,10 @@ export function makeMissing(ctx, kind, x, { model, out, href }) {
     else start(ctx, id, `${x.name}'s ${what}`, m.mark, more.n ? { ...more, closed: thenTo(ctx, href("assets", `library:${id}`)) } : more);
     ctx.refreshAll().catch(() => {});
   };
-  if (m.by_hand) return h("div", { class: "row wrap" }, button("Make it by hand", { small: true, kind: "small primary", title: `${x.name} is a real design: the prompt is copied and a folder opens with its source pictures. Nothing is sent`, onClick: press() }));
-  return h("div", { class: "row wrap" },
-    button("Make it", { small: true, kind: "small primary", title: `${ONE} It becomes ${x.name}'s ${what}.`, onClick: press({}) }),
+  const lead = plan ? "small" : "small primary";
+  if (m.by_hand) return h("div", { class: "row wrap" }, plan, button("Make it by hand", { small: true, kind: lead, title: "Copies the prompt, and opens a folder with its reference pictures when there are any. Nothing is sent.", onClick: press() }));
+  return h("div", { class: "row wrap" }, plan,
+    button("Make it", { small: true, kind: lead, title: `${ONE} It becomes ${x.name}'s ${what}.`, onClick: press({}) }),
     moreMenu(`${x.name}'s ${what}`, [[SEVERAL, press({ n: MANY })]]));
 }
 

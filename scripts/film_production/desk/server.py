@@ -471,7 +471,7 @@ REDRAFT_TOO_LONG = ("The house rules, the background and the last run's report l
 REDRAFTS_A_LIMIT = 6  # a turn that redrafts many texts gets the time limit once for every so many (turn_limits)
 NOTES_ASK = re.compile(r'Draft (?P<what>the films and scenes|the change to the campaign file) from the session notes '  # sessions.js, notesAsk
                        r'"(?P<title>.{1,200})"(?: \((?P<id>n\d{1,6})\))?(?P<both>, then the change to the campaign file)?\.')
-ROUTINE_DRAFT = re.compile(r"Draft the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63}) for (\S{1,120})\.")
+ROUTINE_DRAFT = re.compile(r"Draft the routine ([A-Za-z0-9][A-Za-z0-9_-]{0,63}) for ((?:cast|location):[^\r\n]{1,100}|\S{1,120})\.")
 CLIP_DRAFT = re.compile(r"Write a new idea for .{0,200} \((f\d+)\) from the clip (r\d+), the way Gemini read it\.")  # clipidea.js
 CLIP_ROUTINE = "story-from-reference"
 MAX_ROUTINES = 200
@@ -4568,8 +4568,11 @@ class App:
             what = next((w for w, rows in (("film", data.get("films")), ("scene", data.get("scenes")), (
                 "the wanted picture", [x for x in data.get("library") or [] if x.get("wanted")]))
                          if any(x.get("id") == ident for x in rows or [])), None)
+            kind, _, one = ident.partition(":")
+            if what is None and kind in fp.pictures.BOOKS and one in ((data.get("bible") or {}).get(fp.pictures.BOOKS[kind][0]) or {}):
+                what = "the cast member" if kind == "cast" else "the place"
             if what is None:
-                raise HttpError(404, "no such film, scene or wanted picture")
+                raise HttpError(404, "no such film, scene, cast member, place or wanted picture")
             filled = draft_filled(data, routine, what, ident) if draft else None  # from a clip: over the idea there is, as asked
             if filled:  # a second press, or a press held until the first draft was written
                 raise HttpError(409, f"There {filled} already, so no first draft was started. Ask for a change in your "
@@ -4912,8 +4915,8 @@ class App:
         cmd += ["--append-system-prompt", prompt]
         if session:
             cmd += ["--resume", session]
-        if model:
-            cmd += ["--model", model]
+        if model or session:  # a conversation taken up again keeps the model it began with unless one is named
+            cmd += ["--model", model or "default"]
         return cmd
 
     def start_claude(self, name: str, message: str, session: str | None, model: str, focus: dict, extra: str = "",
@@ -6151,6 +6154,8 @@ def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
     the same emptiness the page's Draft button stands on. A wanted picture's prompt may be drafted again."""
     if what == "the wanted picture":
         return None
+    if what in ("the cast member", "the place"):
+        return "is a set of pictures" if fp.pictures.has_set(fp, data, *ident.split(":", 1)) else None
     if what == "film":
         film = fp.find_film(data, ident)
         if routine in ("story-from-idea", "script-from-story"):

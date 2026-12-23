@@ -17,6 +17,7 @@ import re
 BOOKS = {"cast": ("cast", "sheet"), "location": ("locations", "plate")}  # kind: its book in the bible, its picture
 ROLES = {"cast": "character", "location": "location"}  # what its picture is for a job: the tag that "Add to library" gives it
 FOLDER = "refs/candidates"
+SET, FACE = "reference-set", "face"  # tags: a picture of the set planned for one member or place, and the face of the set
 MANY = 4  # how many are made to choose from
 MOST = 12  # at most, in one press
 CHANGE_MAX = 1500
@@ -72,6 +73,17 @@ def parent(entry) -> dict | None:
 def wanted_for(data, kind: str, name: str) -> dict | None:
     """The wanted entry that already stands for a sheet or plate."""
     return next((x for x in data.get("library") or [] if x.get("wanted") and fills(x) == (kind, name)), None)
+
+
+def has_set(fp, data, kind: str, name: str) -> bool:
+    """Whether the library holds pictures planned as the reference set of a cast member or place, made or not."""
+    return any(SET in (x.get("tags") or []) and name in fp.links(x, BOOKS[kind][0]) for x in fp.library_of(data))
+
+
+def faces(data, name: str) -> list[dict]:
+    """The pictures of a cast member's face alone, made: what every other picture of them is matched to."""
+    return [x for x in data.get("library") or [] if FACE in (x.get("tags") or []) and x.get("cast") == [name]
+            and x.get("kind") == "image" and not x.get("wanted")]
 
 
 def edits(fp, entry) -> bool:
@@ -178,12 +190,14 @@ def mark(fp, planned: tuple) -> str:
 # ----------------------------------------------------------------------------- the entry for a missing sheet or plate
 def entry_for(fp, data, kind: str, name: str, rid: str = "r000") -> dict:
     """The wanted entry for a sheet or plate, its prompt written from the member's or place's own words. A real design goes
-    to the by-hand route, which takes its source pictures along; the route on this PC sends words only."""
+    to the by-hand route, which takes its source pictures along; the route on this PC sends words only. So does every
+    picture of a world whose stills are made that way."""
     book, key = BOOKS[kind]
     one = (data["bible"].get(book) or {}).get(name) or {}
+    by_hand = fp.real_designs.source(one) or (data.get("route") or {}).get("stills") == "nano-banana-3"
     entry = {"id": rid, "kind": "image", "wanted": True, "tags": [ROLES[kind]], "about": f"{name}'s {key}",
              "cast": [], "locations": [], "scenes": [], "state": "draft", "date": fp.now(),
-             "route": "nano-banana-3" if fp.real_designs.source(one) else fp.looks.ROUTE, "fills": f"{kind}:{name}"}
+             "route": "nano-banana-3" if by_hand else fp.looks.ROUTE, "fills": f"{kind}:{name}"}
     entry[book] = [name]
     write(fp, data, entry)
     return entry

@@ -11,5 +11,6 @@ Every cast member in the scene gets reference images the video model can hold on
 - **Check:** each file shows one figure, whole body, nothing else; images at output size (`projects/dnd_mv_dragon_waltz/tools/refs_at_output_size.py` is the existing checker); figures plus plates stay within 30 images per job.
 - **My part:** I lock the figures I want held. A locked figure is reused, not regenerated, in later scenes.
 - **Craft:** `pipelines/film/references/craft/CONTEXT.md`, this step's rows.
-- **Not written yet:** which workflow is the standard, how many views or states a character needs, and what "locked" still allows to change.
+- **Which pictures, and their prompts:** `pipelines/film/references/craft/reference-set.md`; Claude enters the set by `pipelines/film/routines/asset-pictures.md`.
+- **Not written yet:** which workflow is the standard, and what "locked" still allows to change.
 - **Do NOT load:** plate or Seedance prompt files.
