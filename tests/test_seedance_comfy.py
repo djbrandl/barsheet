@@ -294,6 +294,7 @@ def test_a_job_that_fails_in_the_node_is_a_failed_run_of_an_unknown_price(ui, no
 def test_an_earlier_result_that_comfyui_gives_again_is_said(ui, capsys):
     ui.s.node = "cached"
     assert ui.go() == "" and "gave the video of an earlier job again; nothing was made or billed" in capsys.readouterr().out
+    assert [t["usd"] for t in ui.takes()] == [0] and ui.off() == []
 
 
 @pytest.mark.parametrize("where", ["reference_images", "reference_videos", "reference_audios"])

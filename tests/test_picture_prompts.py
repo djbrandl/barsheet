@@ -272,6 +272,23 @@ def test_one_press_lays_out_the_words_and_the_references(hand):
     assert (folder / "02_Mara_sheet.png").read_bytes() == (p / "refs/mara.png").read_bytes()
 
 
+@pytest.mark.parametrize("name, data, director, turn", [
+    ("fake_api_key.txt", b"FAKE", [], []), ("key.png", b"FAKE", [], []),  # a world that came as an archive names any file of this PC
+    ("photo.png", b"\x89PNG\r\n\x1a\nphoto", ["01_Mill_plate.png", "02_Mara_sheet.png"], ["01_Mill_plate.png"])])
+def test_only_pictures_go_along_and_a_turn_gets_the_worlds_own(hand, tmp_path, monkeypatch, name, data, director, turn):
+    d, p, away = hand, hand.projects / "beta", tmp_path / "away" / name
+    touch(away, data)
+    led = json.loads((p / fp.LEDGER).read_text(encoding="utf-8"))
+    led["bible"]["cast"]["Mara"]["sheet"] = away.as_posix()
+    if not director:
+        led["bible"]["locations"]["Mill"]["plate"] = away.as_posix()
+    (p / fp.LEDGER).write_text(json.dumps(led), encoding="utf-8")
+    laid = lambda: sorted(x.name for x in (p / "by_hand" / d.rid).iterdir() if x.name[:2].isdigit())  # noqa: E731
+    assert fp.main(["ref", str(p), "prepare", d.rid]) == 0 and laid() == director
+    monkeypatch.setenv(fp.PANEL_MARK, "1")
+    assert fp.main(["ref", str(p), "prepare", d.rid]) == 0 and laid() == turn
+
+
 def test_a_second_press_replaces_what_the_first_laid_out_and_nothing_else(hand):
     d, folder = hand, hand.projects / "beta/by_hand" / hand.rid
     prepare(d, d.rid)

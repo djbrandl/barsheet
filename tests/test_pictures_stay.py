@@ -14,7 +14,9 @@ from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 import test_review_run as rr
-from test_film_desk import server, touch
+from test_arrivals import w  # noqa: F401  (w is a fixture)
+from test_film_desk import desk, server, touch  # noqa: F401  (desk is a fixture)
+from test_film_desk_runs import rw  # noqa: F401  (a fixture)
 from test_making import edit, entry, env, four, fp_run, ledger, no, png  # noqa: F401  (env and four are fixtures)
 from test_notes_retold import who  # noqa: F401  (a fixture)
 from test_sessions import given
@@ -321,3 +323,19 @@ def test_a_kept_picture_is_the_sheet_with_its_contents_marked(four):
     assert fp_run(four.p, "picture", "keep", "r001", "c02") == 0
     ada = ledger(four.p)["bible"]["cast"]["Ada"]
     assert ada["sheet_sha1"] == fp.facts(four.p / ada["sheet"])[0] == entry(four.p)["sha1"]
+
+
+def test_only_the_kept_picture_arrives_and_it_does_once(w):  # noqa: F811
+    w.do("ref", "want", "--kind", "image", "--about", "a lamp", "--scene", "s01", "--route", "krea2")
+    rid = w.data()["library"][-1]["id"]
+    w.on()
+    made = [touch(w.p / f"refs/candidates/{rid}_{i}.png", bytes([64 + i]) * 60) for i in (1, 2)]
+    data = w.data()
+    data["library"][-1]["candidates"] = [{"id": f"c0{i}", "path": f"refs/candidates/{f.name}", "date": "2026-12-22T10:00:00Z"}
+                                         for i, f in enumerate(made, 1)]
+    (w.p / fp.LEDGER).write_text(json.dumps(data), encoding="utf-8")
+    assert w.look(2)["films"]["f01"]["sent"] == [] and w.items() == []
+    assert fp.arrivals._added(["library", rid, "candidates", "c01"], data["library"][-1]["candidates"][0]) is None
+    w.do("picture", "keep", rid, "c02")
+    w.look(3)
+    assert w.items() == [f"library:{rid}"] and w.data()["reports"][-1]["of"] == f"refs/candidates/{rid}_2.png"
