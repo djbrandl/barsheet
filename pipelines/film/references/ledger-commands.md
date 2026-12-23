@@ -108,9 +108,26 @@ fp ref <p> add <file> [--tags a,b] [--about T] [--cast a,b] [--location a,b] [--
 fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [--location N] [--scene S] [--route R] [--prompt T | --prompt-file F]
     # a wanted entry rNNN, no file yet, state draft; no job sends it until filled; `ref state` to tested or locked
     #   is refused until filled: "rNNN has no file yet. Fill it first." + fp ref <p> fill rNNN FILE
+fp ref <p> prepare <rNNN>          # a picture made by hand: its prompt and numbered copies of its references in by_hand/<rNNN>/; the ledger is not changed
 fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wanted entry, of its kind; clears wanted
+fp ref <p> set <rNNN> --fields '{"camera": "...", "light": "..."}'   # a Krea 2 prompt as its nine fields, joined into `prompt` in this order:
+    #   camera head hair skin clothing arms background light capture; a field not named stays; not with --prompt; prints the check
+fp ref <p> check <rNNN>            # the prompt against the Krea guide: `fails <field>`, `look at <field>`, then whether it passes; writes nothing
 fp ref <p> set <rNNN> [add's flags; "" clears] | state <rNNN> draft|tested|locked [--evidence E] [--note T]
+fp ref <p> another <rNNN> | same-look <rNNN> --about T [want's flags]   # a wanted picture like one that is there: its words
+    #   and look, or its look alone; `python scripts/film_production/still_run.py <p> <rNNN>` shows what making it here would send
+fp picture <p> want cast:NAME | location:NAME [--route R]   # the wanted entry for a missing sheet or plate, its prompt from the world's words; filling it sets the sheet or plate
+fp picture <p> make <rNNN> [--route R]   # gives a wanted picture the route (krea2) and the prompt it lacks; makes nothing by itself. krea2 sends words only, so it is refused for a real design (also in fp ref want and set)
+fp picture <p> keep|remove|restore <rNNN> <cNN>   # the director's choice between pictures made for an entry; keep fills it, or takes the place of its picture; no file goes
+    # `still_run.py <p> <rNNN> --n 4 [--like cNN]` shows what making several, or more like one, would send
+fp picture <p> new cast:NAME | library:<rNNN> --change T [--route krea2|nano-banana-3|by-hand] [--seen PATH]   # a wanted picture that is a change of one that is there; a sheet that is not in the library yet is added to it; the parent is not touched
 fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a job sends it or it is locked
+fp look <p> list [builds|loras|recipes [--words W]] [--json] | add [--title T] [--recipe <name> | --of <rNNN|LKNNN>] [settings]
+    | set <LKNNN> [--title T] [settings] | use <LKNNN|none> [--film F | --for rNNN] | remove <LKNNN>
+    # a saved Krea recipe: from the guide's settings, a recipe of the ComfyUI workspace by its name, a picture made here, a look.
+    # settings: --build FILE (one of list builds) --loras JSON (the whole stack: [{"path", "strength", "on", "trigger"}],
+    # paths as list loras gives them) --size WxH --steps N --cfg N --sampler S --scheduler S --shift N|"" --clip FILE --vae FILE --negative T.
+    # use: the world's look, a film's own, a wanted picture's own; none: no look of its own
 fp package <p> <jid> [--write]    # targets.py compiles the job for its target; --write writes jobs/<jid>/package.json
     # without --write, each prompt law the current prompt breaks follows as a notice: line, with its line number
 fp learn <p> add --text T [--source S] [--by director|claude] [--platform]   # --platform also files it as PNNNN

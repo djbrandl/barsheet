@@ -124,9 +124,13 @@ def test_a_library_design(w):
     assert "Its prompt is not changed" in w.no("ref", "set", "r002", "--prompt", "a glass helmet", turn=True)
     w.ok("ref", "remove", "r002")
     w.ok("ref", "want", "--kind", "image", "--about", "real reference: the lamp", "--real", GAME, turn=True)
+    assert "takes words only" in w.no("ref", "set", "r004", "--prompt", "the lamp, as in the game", "--route", "krea2")
     w.ok("ref", "set", "r004", "--prompt", "the lamp, as in the game")
     assert "Its prompt is not changed" in w.no("ref", "fill", "r004", "refs/other.png", "--prompt", "a glass lamp", turn=True)
     w.ok("ref", "fill", "r004", "refs/other.png", turn=True)
+    w.ok("ref", "want", "--kind", "image", "--about", "the lamp", "--route", "krea2", "--prompt", "the lamp, as in the game")
+    w.ok("ref", "set", "r005", "--real", GAME)  # marked after its route was chosen: its nine fields are held like its prompt
+    assert "Its prompt is not changed" in w.no("ref", "set", "r005", "--fields", '{"light": "a glass lamp"}', turn=True)
 
 
 def test_a_turn_fills_what_is_empty_from_the_source_pictures_and_never_replaces_it(w):

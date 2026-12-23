@@ -151,7 +151,8 @@ export function moreMenu(what, items) {
   more.addEventListener("toggle", () => {
     document[more.open ? "addEventListener" : "removeEventListener"]("mousedown", outside);
     list.classList.remove("end");
-    if (more.open && list.getBoundingClientRect().right > document.documentElement.clientWidth) list.classList.add("end");
+    const page = more.closest("#view") || document.documentElement; // it cuts off what stands out of it
+    if (more.open && list.getBoundingClientRect().right > page.getBoundingClientRect().right) list.classList.add("end");
   });
   more.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !more.open) return;

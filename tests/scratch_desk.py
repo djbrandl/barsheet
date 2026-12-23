@@ -7,10 +7,10 @@ reach a real runner, a key, the owner's projects folder or the real platform inb
 Seeded: project alpha (the desk tests' fixture) with two films (f01 with a story and script, so its Idea and Script
 steps are done; f02 with neither, so they are skipped), locks in each state, a wanted picture with a prompt on
 route nano-banana-3, two rejected takes sharing a symptom, a draft job with no guide video, a budget and two costs,
-a test only the take log holds, a request of j_d sent and not fetched, a cast member with no picture; project h3demo (the
-target tests' fixture) for the local render; project doors, whose new idea leaves every text after it out of date. The
-stand-in ComfyUI says its last job was the canvas's. In alpha a take waits to be picked, and a paid
-run of j_old was refused by the provider. Alpha holds two session
+a test only the take log holds, a request of j_d sent and not fetched, a cast member with no picture, two wanted pictures
+on the Krea 2 route (one with no prompt); project h3demo (the target tests' fixture) for the local render; project doors,
+whose new idea leaves every text after it out of date. The stand-in ComfyUI says its last job was the canvas's. In alpha
+a take waits to be picked, and a paid run of j_old was refused by the provider. Alpha holds two session
 notes, one with drafts to settle, and its campaign file is campaign/campaign.md in the temp folder.
 """
 from __future__ import annotations
@@ -105,6 +105,10 @@ def seed_alpha(tfd, tfr, projects: Path) -> Path:
     tfr.add_no_guide_job(alpha, "j_d", "draft")
     tfd.touch(alpha / "jobs/j_d/take_1.json", json.dumps({"route": "fal-seedance", "prediction_id": "fake-0123456789ab",
                                                           "price_estimate_usd": 1.1}))
+    # pictures for this PC: one wanted with a prompt, one without
+    run("ref", "want", "--kind", "image", "--about", "the hall by day", "--route", "krea2", "--location", "Hall",
+        "--scene", "s01", "--prompt", "a long panelled hall by day, tall windows on the right, empty, eye-height 35mm")
+    run("ref", "want", "--kind", "image", "--about", "the cellar", "--route", "krea2")
     run("cast", "add", "Mara", "--about", "the housekeeper, sixty, grey plait")  # no picture yet: under Wanted
     # sound: two lines, Bronson with a voice, a voice sound from line l02, an inbox track
     wav = b"RIFF" + bytes(40)
@@ -148,14 +152,17 @@ def main() -> int:
     a = ap.parse_args()
     for k in CLEARED:
         os.environ.pop(k, None)
+    sys.path.insert(0, str(REPO / "tests"))
+    from standin_comfy import StillComfy, workspace
+    root = Path(tempfile.mkdtemp(prefix="scratch_desk_"))
+    os.environ["BARSHEET_COMFY_HOME"] = str(workspace(root / "comfy"))  # read as fp loads: never the owner's workspace
     tfd, tfr, tt = load_tests()
     import test_redraft as tr
-    from test_h3_run import STUB as H3_STUB, STUB_LT, Comfy
+    from test_h3_run import STUB as H3_STUB, STUB_LT
     from test_gemini_turn import FAKE_GEMINI, NAMED_CLAUDE
     from test_review_run import FFMPEG, FFPROBE
     from test_voice_run import KEY as VOICE_KEY, Stub as VoiceStub
 
-    root = Path(tempfile.mkdtemp(prefix="scratch_desk_"))
     projects = root / "projects"
     projects.mkdir()
     plat = root / "platform"
@@ -192,9 +199,8 @@ def main() -> int:
     os.environ["FAKE_STEP_S"] = "3"  # one that starts with "slowly" pauses this long at each step ("offer": it proposes a change)
     os.environ["FAKE_RUNNER_MARKER"] = str(root / "runner_marker.txt")
     os.environ["FAKE_RUNNER_SECONDS"] = "4"
-    comfy = Comfy()
-    comfy.history["canvas"] = {"prompt": [1, "canvas", {}, {"client_id": "a-browser", "extra_pnginfo": {"workflow": {}}}, []],
-                               "status": {"messages": [["execution_start", {"timestamp": int(time.time() * 1000)}]]}}
+    comfy = StillComfy(seconds=4)  # a still takes four seconds, and is a flat colour
+    comfy.canvas_ran()
     vsrv = ThreadingHTTPServer(("127.0.0.1", 0), VoiceStub)
     vsrv.daemon_threads = True
     vsrv.calls, vsrv.modes = [], ["ok"]
@@ -209,6 +215,7 @@ def main() -> int:
     assert app.paid.runner == "test", app.paid.runner
     assert app.paid.reviewer_kind() == "test", app.paid.reviewer_kind()
     app.paid.arrivals.watch()
+    app.open_folder = lambda folder: print(f"stand-in: would open {folder}", flush=True) or True
     httpd = server.make_server(app)
     print(f"scratch desk on http://127.0.0.1:{app.port}/ (pid {os.getpid()}), files in {root}", flush=True)
     print(f"projects: {alpha.name}, {h3demo.name}; runner {app.paid.runner}", flush=True)

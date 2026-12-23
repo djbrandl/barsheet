@@ -44,7 +44,7 @@ GET  /api/projects/<p>/cut-times?film=  {film, length_s, takes, shots: [{id, sce
                                     of the whole cut saw it (cut_reel.table), all on the film's clock
 GET  /api/projects/<p>              the project: next step, waiting items, scenes with ladders and jobs, cast, log, its
                                     films (fp.film_facts), the seven steps per film, asset counts by state
-GET  /api/projects/<p>/rev          {rev, run}: rev changes whenever production.json or takes/log.jsonl changes; run is
+GET  /api/projects/<p>/rev          {rev, run, still}: rev changes whenever production.json or takes/log.jsonl changes; run is
                                     true while a paid or resume run is going for this project
 GET  /api/projects/<p>/text?path=   a md/txt/json file in the project (400 KB cap)
 GET  /api/projects/<p>/files?path=  the files of a folder in the project (recursive, 500 at most)
@@ -79,12 +79,27 @@ GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by f
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, runner_check?, mark?} | local/start {quote, confirm} (202)   the local H3 render
+POST /api/projects/<p>/still/prepare {id, mark?, n?, like?: cNN} | still/start {quote, confirm: id} (202) | still/stop {id} (202)
+                                    one wanted picture on ComfyUI (Krea 2), or n to choose from; stop ends its own job only.
+                                    mark: the assets read's, of what the card showed; one_press only when it is still that,
+                                    changed when it is not
 POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc|describe} | review/start {quote} (202)   a Gemini review
 POST /api/projects/<p>/review/cancel {quote}   a prepared review that is not sent gives its place back
 POST /api/projects/<p>/review/stop   ends the Gemini review that is going in this world
 POST /api/projects/<p>/review/go-on  the reviews on arrival go on after a stop (GET run: review.arrivals)
 POST /api/projects/<p>/voice/prepare {scene, lines?, mark?} | voice/start {quote, confirm_chars} (202)   a voice run
 POST /api/voices/refresh            the voices list from the provider (the director's click); GET /api/voices
+GET  /api/recipes?q=                the ComfyUI workspace's Krea recipes whose name holds the words: {recipes: [{name,
+                                    settings, why?}], more, there}; settings null: why says what stops it; read only
+GET  /api/builds                    the Krea builds on this PC: {builds: [{path, name, gb}], there}
+GET  /api/loras?q=                  the Krea LoRAs on this PC whose folder and name hold the words: {loras: [{path, name,
+                                    folder, strength, on, trigger, unclear, about}], more, there}
+GET  /api/krea-guide                what the Krea guide says goes in each of a prompt's nine fields: {fields: [{key,
+                                    label, words}], there}; read only
+POST /api/projects/<p>/hand/prepare {id, prompt?}: lays out what a wanted picture made by hand needs (its prompt, copies
+                                    of its references) in <p>/by_hand/<id> and opens that folder when it holds references:
+                                    {folder, opened, references}; prompt: the words copied, refused (409) when they are
+                                    not the entry's any more; nothing is sent anywhere; this page's own request only
 GET  /api/routines                  {routines: [{name, title, asks}]} from pipelines/film/routines/*.md
                                     (every run POST needs Sec-Fetch-Site: same-origin and is refused when encoded;
                                     each is runs.py's: checks, quotes, refusals, slots)
@@ -108,7 +123,9 @@ POST /api/projects/<p>/set         {op, ...args, ramify?} -> {ok, lines, rev, ch
                                     and strikes what a draft assumed (an idea or script in place, beats as a new
                                     version); text.remove {v: vN|older|all, expect: [vN]} drops
                                     versions and their files (the director's) when they are exactly the ones expected;
-                                    its answer holds kept: [{v, path, reason}] when a file was not deleted
+                                    its answer holds kept: [{v, path, reason}] when a file was not deleted; ref.set with
+                                    `fields` answers with check too: what the Krea guide misses in the prompt now; `of`, the
+                                    assets read's write.of, refuses fields split from a prompt that is another one now
 GET  /api/projects/<p>/model        scenes with shots and jobs, cast, locations, library, learnings, flags, reports, vocab,
                                     next (the next free ids: {scene, job, shots: {<sid>: id}})
 GET  /api/projects/<p>/sessions     {campaign_file, file_problem, sessions: [{id, title, date, notes: a file, candidates: [{id, is:
@@ -466,7 +483,7 @@ TURN_RUNNING = "Claude is still working in this world. Wait until it ends, or pr
 # tool that opens a connection (TURN_TOOLS, desk/fp_mcp.py). run/prepare uploads (the paid runner's dry run). Nothing
 # else of the director's waits for a turn, and no turn in another world holds anything up.
 NO_TURN_ROUTES = ("run/prepare", "run/start", "review/start", "voice/start")
-RUN_STARTS = (*NO_TURN_ROUTES, "run/resume", "local/start")  # not while the world is being saved as an archive
+RUN_STARTS = (*NO_TURN_ROUTES, "run/resume", "local/start", "still/start")  # not while the world is being saved as an archive
 ARCHIVE_TIMEOUT = 4 * 3600  # seconds: a world can hold many gigabytes, on a slow disk
 MAX_RAMIFY_NOTE = 300
 MAX_RAMIFY_LIST = 80
@@ -515,6 +532,7 @@ THREAD_KINDS = {
     "location": ("item_location", lambda i: stage("05-location-sheets")),
     "ref": ("item_ref", lambda i: stage("02-inspiration-images")),
     "library": ("item_library", lambda i: stage("02-inspiration-images")),
+    "look": ("item_look", lambda i: stage("02-inspiration-images")),
     "line": ("item_line", lambda i: ["pipelines/film/references/ledger-sound.md"]),
     "film": ("item_film", lambda i: [*stage("01-premise"), PREMISE_STORY]),  # film:<fid>, film:<fid>/story|script
 }
@@ -890,6 +908,16 @@ def file_kind(path: Path | None, exists: bool) -> str:
 ASIDE = ("notice:", "note:", "problem:")  # a tool's added lines after its own line: never the line a write reports
 
 
+def open_folder(folder: Path) -> bool:
+    """Show a folder in this PC's file window; False when it cannot be shown."""
+    try:
+        os.startfile(folder)  # Windows only
+        return True
+    except (AttributeError, OSError):
+        log.exception("could not open %s", folder)
+        return False
+
+
 def last_line(text: str) -> str:
     """The tool's own last line: its notice, note and problem lines are skipped (they travel apart, see asides)."""
     rows = [r.strip() for r in text.splitlines() if r.strip() and not r.strip().startswith(ASIDE)]
@@ -1073,7 +1101,7 @@ MAX_LIST = 100
 MAX_ACTIVITY = 40        # changes in one answer of an item's history
 MAX_VERSIONS = 1000  # versions named in one removal
 AFFECTED_TTL = 30.0      # seconds a read route reuses `fp affected` at the same rev (it hashes every registered file)
-SNAP_NOISE = {"sha1", "sheet_sha1", "plate_sha1", "bytes", "date", "files", "notes", "of_sha1", "from_notes"}
+SNAP_NOISE = {"sha1", "sheet_sha1", "plate_sha1", "bytes", "date", "files", "notes", "of_sha1", "from_notes", "built_from"}
 TEXT_KINDS = ("story", "script", "song", "beats", "plan", "prompt")
 PROJECT_TEXT = ("story", "script", "song")
 TEXT_VERSION_GLOBS = ("story/**/*.md", "scenes/*/*.md", "jobs/*/prompt*.txt")  # where those and the prompts are
@@ -1206,7 +1234,7 @@ def flatten(value, prefix: str, out: dict, skip=()) -> None:
 
 
 CHANGE_WORDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "take", "films": "film", "lines": "line",
-                "locks": "lock", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
+                "locks": "lock", "looks": "look", "learnings": "learning", "flags": "flag", "reports": "report", "audio": "sound",
                 "locations": "place", "story": "idea", "bible": "", "artifacts": "", "versions": "", "duration_s": "length",
                 "range_s": "range", "at_s": "at", "in_s": "skip", "target_length_s": "target length", "budget_usd": "budget", "refs": "references",
                 "(order)": "order", "bin_days": "days removed things are kept", "current": "in use", "models": "who answers",
@@ -1217,7 +1245,7 @@ def change_label(path: list, depth: int = 0) -> str:
     """A change's place in words, without the part the page already names: 'job j1 length', 'v2 verdict'."""
     words = []
     for i, k in enumerate(path):
-        named = i > 0 and (path[i - 1] in ("scenes", "shots", "jobs", "takes", "films", "lines", "audio", "locks", "library",
+        named = i > 0 and (path[i - 1] in ("scenes", "shots", "jobs", "takes", "films", "lines", "audio", "locks", "looks", "library",
                                            "learnings", "flags", "reports", "versions", "cast", "locations", "sessions"))
         words.append(k if named and k != "(order)" else CHANGE_WORDS.get(k, k.replace("_", " ")))
     return " ".join(w for w in words[depth:] if w) or "the whole entry"
@@ -1319,6 +1347,20 @@ def check_arg(a, raw):
         if hi < lo:
             raise bad(f"{what} must end at or after its start")
         return [num_arg(lo), num_arg(hi)]
+    if k == "words_by_name":
+        if not isinstance(raw, dict) or not raw or not all(isinstance(x, str) for x in raw.values()):
+            raise bad(f"{what} must be names, each with its words")
+        text = json.dumps(raw, ensure_ascii=False)
+        if len(text) > a.limit:
+            raise bad(f"{what} is too long: keep it under {a.limit} characters")
+        return text
+    if k == "rows":
+        if not isinstance(raw, list) or len(raw) > MAX_LIST or not all(isinstance(x, dict) for x in raw):
+            raise bad(f"{what} must be a list of at most {MAX_LIST} rows")
+        text = json.dumps(raw, ensure_ascii=False)
+        if len(text) > a.limit:
+            raise bad(f"{what} is too long: keep it under {a.limit} characters")
+        return text
     if k == "size":
         if not isinstance(raw, str) or not SIZE_RE.fullmatch(raw):
             raise bad(f"{what} must be WxH in pixels, like 1280x720")
@@ -1403,8 +1445,10 @@ LINE_FIELDS = (Arg("who", "name", "--who"), _text("text", "--text", fp.LINE_TEXT
 REF_FIELDS = (Arg("tags", "tags", "--tags"), _text("about", "--about"), Arg("cast", "names", "--cast"),
               Arg("locations", "names", "--location"), Arg("scenes", "ids", "--scene"),
               Arg("route", "choice", "--route", choices=fp.LIB_ROUTES, clear=True),
-              _text("prompt", "--prompt", fp.PROMPT_MAX))
+              _text("prompt", "--prompt", fp.PROMPT_MAX), Arg("fields", "words_by_name", "--fields", limit=20000))
 REF_MADE = (_text("surface", "--surface", 200), Arg("uses", "int", "--uses", hi=100000, clear=True))
+NEW_LOOK = (_text("change", "--change", fp.pictures.CHANGE_MAX, required=True),
+            Arg("route", "choice", "--route", choices=(fp.looks.ROUTE, *fp.HAND_ROUTES)), _text("seen", "--seen", 400))
 STATE_ARGS = (Arg("state", "choice", required=True, choices=fp.ASSET_STATES), _text("evidence", "--evidence"),
               _text("note", "--note"))
 FILM_FIELDS = (_text("about", "--about"), _text("background", "--background", fp.BACKGROUND_MAX),
@@ -1412,6 +1456,10 @@ FILM_FIELDS = (_text("about", "--about"), _text("background", "--background", fp
                Arg("budget", "num", "--budget", hi=1e5, above=True, clear=True),
                Arg("order", "int", "--order", lo=-100000, hi=100000))
 LOCK_FIELDS = (Arg("owner", "name", "--owner"), _text("title", "--title", 200))
+LOOK_FIELDS = (_text("build", "--build", 300), Arg("loras", "rows", "--loras", limit=20000), Arg("size", "size", "--size"), Arg("steps", "int", "--steps", lo=1, hi=100),
+               Arg("cfg", "num", "--cfg", hi=30), _text("sampler", "--sampler", 80), _text("scheduler", "--scheduler", 80),
+               Arg("shift", "num", "--shift", hi=100, clear=True), _text("clip", "--clip", 300), _text("vae", "--vae", 300),
+               _text("negative", "--negative", fp.PROMPT_MAX))
 FILM_ARG = Arg("fid", "id", required=True)
 JOB_FIELDS = (Arg("shots", "ids", "--shots"), Arg("duration", "num", "--duration", hi=3600, above=True),
               Arg("target", "choice", "--target", choices=fp.TARGETS), _text("route", "--route", 120))
@@ -1427,7 +1475,7 @@ SEG_FIELDS = (Arg("panel", "id", "--panel"), Arg("seed", "int", "--seed", hi=2 *
 P = "{P}"
 ASSET_VOCAB = {"asset_states": list(fp.ASSET_STATES), "lock_kinds": list(fp.LOCK_KINDS),
                "lib_routes": list(fp.LIB_ROUTES), "stills_routes": list(fp.STILLS_ROUTES),
-               "ref_kinds": list(fp.REF_KINDS), "steps": list(fp.STEP_NAMES), "symptoms": list(fp.SYMPTOMS)}
+               "krea_fields": [[k, v] for k, v in fp.krea_prompt.LABELS.items()], "samplers": list(fp.looks.SAMPLERS), "schedulers": list(fp.looks.SCHEDULERS), "ref_kinds": list(fp.REF_KINDS), "steps": list(fp.STEP_NAMES), "symptoms": list(fp.SYMPTOMS)}
 
 
 def _scene_key(v, b, a):
@@ -1442,7 +1490,8 @@ def _added_ref(v, b, a):
     if a is None:
         return None
     before = {x.get("id") for x in fp.library_of(b.data)}
-    return next((f"library:{x['id']}" for x in fp.library_of(a.data) if x.get("id") not in before), None)
+    # the last one: a new look from a sheet may put the sheet itself in the library first
+    return next((f"library:{x['id']}" for x in reversed(fp.library_of(a.data)) if x.get("id") not in before), None)
 
 
 def _flag_item(v, b, a):
@@ -1476,7 +1525,7 @@ def _changed_item(v, b, a):
     """The innermost item a change touched (its first field's), for the snapshot a revert is shown by."""
     s = next((s for s in fp.history(b.data) if s["n"] == int(v["n"]) and s["changes"]), None)
     keys = [k for k, _ in fp.changes.items_of(s["changes"][0]["path"])] if s else []
-    return next((k for k in reversed(keys) if not k.startswith(("timeline:", "lock:"))), "project")
+    return next((k for k in reversed(keys) if not k.startswith(("timeline:", "lock:", "look:"))), "project")
 
 
 def _session_key(v, b, a):
@@ -1548,7 +1597,7 @@ FIELD_OPS = {
                          (Arg("name", "name", required=True), *STATE_ARGS), lambda v, b, a: f"location:{v['name']}"),
     "ref.add": Op(("ref", P, "add", "{file}"), (Arg("file", "file", required=True, exts=REF_EXTS), *REF_FIELDS,
                                                 *REF_MADE, *REAL_FIELDS), _added_ref),
-    "ref.set": Op(("ref", P, "set", "{id}"), (JOB_ID, *REF_FIELDS, *REF_MADE, *REAL_FIELDS), lambda v, b, a: f"library:{v['id']}"),
+    "ref.set": Op(("ref", P, "set", "{id}"), (JOB_ID, *REF_FIELDS, _text("of", "--fields-of", 40), *REF_MADE, *REAL_FIELDS), lambda v, b, a: f"library:{v['id']}"),
     "ref.remove": Op(("ref", P, "remove", "{id}"), (JOB_ID,), lambda v, b, a: f"library:{v['id']}"),
     "ref.state": Op(("ref", P, "state", "{id}", "{state}"), (JOB_ID, *STATE_ARGS), lambda v, b, a: f"library:{v['id']}"),
     "ref.want": Op(("ref", P, "want"), (Arg("kind", "choice", "--kind", required=True, choices=tuple(fp.REF_KINDS)),
@@ -1557,12 +1606,37 @@ FIELD_OPS = {
     "ref.fill": Op(("ref", P, "fill", "{id}", "{file}"),  # the file: one the upload put in the inbox, or the project's
                    (JOB_ID, Arg("file", "file", required=True, exts=REF_EXTS), *REF_MADE),
                    lambda v, b, a: f"library:{v['id']}"),
+    # a picture asked for after one that is there: the same again, or its look on another subject
+    "ref.another": Op(("ref", P, "another", "{id}"), (JOB_ID,), _added_ref),
+    "ref.samelook": Op(("ref", P, "same-look", "{id}"),
+                       (JOB_ID, _text("about", "--about", required=True),
+                        *(a for a in REF_FIELDS if a.key not in ("about", "route"))), _added_ref),
+    # making pictures (pictures.py): the entry for a missing sheet or plate, one's prompt from its own words, a choice
+    **{f"{kind}.want": Op(("picture", P, "want", "{of}"),
+                          (Arg("name", "name", required=True), Arg("route", "choice", "--route", choices=fp.LIB_ROUTES)),
+                          lambda v, b, a, kind=kind: f"{kind}:{v['name']}",
+                          pick=lambda v, L, kind=kind: {"of": f"{kind}:{v['name']}"}) for kind in fp.pictures.BOOKS},
+    "cast.newlook": Op(("picture", P, "new", "{of}"), (Arg("name", "name", required=True), *NEW_LOOK), _added_ref,
+                       pick=lambda v, L: {"of": f"cast:{v['name']}"}),
+    "ref.newlook": Op(("picture", P, "new", "{of}"), (JOB_ID, *NEW_LOOK), _added_ref,
+                      pick=lambda v, L: {"of": f"library:{v['id']}"}),
+    "picture.make": Op(("picture", P, "make", "{id}"), (JOB_ID, Arg("route", "choice", "--route", choices=fp.LIB_ROUTES)),
+                       lambda v, b, a: f"library:{v['id']}"),
+    **{f"picture.{k}": Op(("picture", P, k, "{id}", "{pick}"), (JOB_ID, Arg("pick", "id", required=True)),
+                          lambda v, b, a: f"library:{v['id']}") for k in fp.pictures.DIRECTORS},
     "lock.add": Op(("lock", P, "add"), (Arg("kind", "choice", "--kind", required=True, choices=fp.LOCK_KINDS),
                                         *LOCK_FIELDS, _text("text", "--text", fp.LOCK_TEXT_MAX, required=True)), _world),
     "lock.set": Op(("lock", P, "set", "{id}"), (JOB_ID, Arg("kind", "choice", "--kind", choices=fp.LOCK_KINDS),
                                                 *LOCK_FIELDS, _text("text", "--text", fp.LOCK_TEXT_MAX)), _world),
     "lock.state": Op(("lock", P, "state", "{id}", "{state}"), (JOB_ID, *STATE_ARGS), _world),
     "lock.remove": Op(("lock", P, "remove", "{id}"), (JOB_ID,), _world),
+    "look.add": Op(("look", P, "add"), (_text("title", "--title", 200), _text("recipe", "--recipe", 400), Arg("of", "id", "--of")),
+                   _world),
+    "look.set": Op(("look", P, "set", "{id}"), (JOB_ID, _text("title", "--title", 200), *LOOK_FIELDS), _world),
+    # the look the world's pictures are made with, or a film's or a wanted picture's own; id none: no own look
+    "look.use": Op(("look", P, "use", "{id}"), (JOB_ID, Arg("film", "id", "--film"), Arg("ref", "id", "--for")),
+                   lambda v, b, a: f"library:{v['ref']}" if v.get("ref") else "project"),
+    "look.remove": Op(("look", P, "remove", "{id}"), (JOB_ID,), _world),
     "job.add": _job_op("add", "{id}", args=(*JOB_FIELDS, Arg("grade", "choice", "--grade", choices=fp.GRADES))),
     "job.set": _job_op("set", "{id}", args=(*JOB_FIELDS, *H3_FIELDS)),
     "job.ref.add": _job_op("ref", "{id}", "add", "{ref}", args=(
@@ -1820,6 +1894,7 @@ class App:
         self.claude_timeout = claude_timeout
         self.ping_s = ping_s
         self.socket_timeout = socket_timeout
+        self.open_folder = open_folder  # a test's desk opens nothing
         if claude_cmd is None:
             found = shutil.which("claude")
             claude_cmd = [found] if found else []
@@ -3392,8 +3467,9 @@ class App:
             self.changes.setdefault(name, deque(maxlen=MAX_CHANGES)).append({**change, "op": op_name, "at": stamp()})
         kept = [{"v": m[1], "path": self.scrub(m[3], name), "reason": m[2]}
                 for m in map(fp.KEPT_LINE.fullmatch, out.splitlines()) if m] if op_name == "text.remove" else []
+        check = {"check": fp.krea_check(after_l.data, fp.find_ref(after_l.data, v["id"]))} if op_name == "ref.set" and v.get("fields") else {}
         return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "change": {**change, "n": made},
-                "affected": affected, **({"kept": kept} if kept else {})}
+                "affected": affected, **check, **({"kept": kept} if kept else {})}
 
     def find_change(self, name: str, change_id) -> dict | None:
         """A change of the project still kept in memory (the last MAX_CHANGES), or None."""
@@ -3609,7 +3685,7 @@ class App:
             if depth is None or (c["path"][-3:-2] == ["versions"] and c["path"][-1] in ("sha1", "bytes", "edited", "edited_by"))\
                     or c["path"][-1] in ("sheet_sha1", "plate_sha1"):
                 continue  # of an edit in place the logged words say it: who and when
-            if c["path"][-1] == "from_notes":
+            if c["path"][-1] == "from_notes" or "built_from" in c["path"]:
                 continue
             if c["path"][0] == "sessions" and len(c["path"]) > 1:
                 row = session_row(c, titles)
@@ -3719,7 +3795,7 @@ class App:
             film = next((f for f in data.get("films") or [] if f.get("id") == fid), None)
             if film is not None and (not sep or k in fp.FILM_KINDS):
                 if not sep:
-                    flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s", "budget_usd")}
+                    flatten({x: film.get(x) for x in ("title", "about", "order", "target_length_s", "budget_usd", "look")}
                             | {"review_arrivals": film.get("review_arrivals") and "on"}, "", out)
                     flatten({x: (film.get("finish") or {}).get(x) for x in ("state", "evidence")}, "finish", out)
                     out["background"] = background_value(film)
@@ -3745,7 +3821,9 @@ class App:
         elif kind == "library":
             entry = next((x for x in fp.library_of(data) if x.get("id") == ident), None)
             if entry is not None:
-                flatten(entry, "", out, ("id",))
+                flatten(entry, "", out, ("id", "made_with", "like", "prompt_fields"))
+                made = fp.looks.made_with(entry)
+                out["made with"] = short_value(fp.looks.facts(made["recipe"])) if made else ""
         elif kind == "job":
             found = self.find_job(L, ident)
             if found is not None:
@@ -3776,11 +3854,14 @@ class App:
             out[CHANGE_WORDS["bin_days"]] = short_value(fp.bin_days(data))
             out[CHANGE_WORDS["campaign_file"]] = short_value(fp.campaign_file(data))
             for f in data.get("films") or []:
-                flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd")}
+                flatten({k: f.get(k) for k in ("title", "about", "order", "target_length_s", "budget_usd", "look")}
                         | {"review_arrivals": f.get("review_arrivals") and "on"}, f"film {f['id']}", out)
                 out[f"film {f['id']}.background"] = background_value(f)
             for k in data.get("locks") or []:
                 flatten({x: k.get(x) for x in ("kind", "owner", "title", "text", "state")}, f"lock {k.get('id')}", out)
+            out["look"] = short_value(data.get("look"))
+            for k in data.get("looks") or []:
+                flatten({"title": k.get("title"), **self.look_facts(k)}, f"look {k.get('id')}", out)
             for x in data.get("learnings") or []:
                 lid = x.get("id")
                 out[f"learning {lid}"] = short_value(x.get("text"))
@@ -3882,7 +3963,7 @@ class App:
                 for who, e in (bible.get("cast") or {}).items()]
         places = [{"name": where, **(e or {}), **fp.real_designs.view(e), "plate_file": self.file_obj(name, base, (e or {}).get("plate"))}
                   for where, e in (bible.get("locations") or {}).items()]
-        library = [self.library_row(name, base, x, used) for x in fp.library_of(data)]
+        library = [self.library_row(name, base, L, x, used) for x in fp.library_of(data)]
         try:
             reg = fp.load_targets()
             labels = {k: t.get("label") for k, t in reg.TARGETS.items()}
@@ -3898,6 +3979,7 @@ class App:
         return {"film": film["id"] if film else None, "films": self.films_view(L, name, base, self.waiting_view(L, name, base)),
                 "scenes": scenes, "cast": cast,
                 "locations": places, "library": library, "locks": data.get("locks") or [],
+                "looks": [self.look_row(data, k) for k in data.get("looks") or []],
                 "learnings": data.get("learnings") or [], "flags": data.get("flags") or [],
                 "reports": data.get("reports") or [], "vocab": vocab, "next": self.next_ids(L, base)}
 
@@ -3914,15 +3996,55 @@ class App:
         return {"scene": fp.free_id(L, [x["id"] for x in world], "s01", taken),
                 "job": fp.free_id(L, [jb["id"] for sc in world for jb in sc["jobs"]], "j1", taken), "shots": shots}
 
-    def library_row(self, name: str, base: Path, x: dict, used: dict) -> dict:
+    def library_row(self, name: str, base: Path, L, x: dict, used: dict) -> dict:
+        data = L.data
         f = self.file_obj(name, base, x.get("path"))
         return {"id": x.get("id"), "path": x.get("path"), "url": f["url"] if f else None, "file": f,
                 "kind": x.get("kind"), "tags": x.get("tags") or [], "about": x.get("about") or "",
                 "cast": x.get("cast") or [], "locations": x.get("locations") or [],
-                "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []),
+                "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []), "from_notes": x.get("from_notes") or [],
                 "wanted": bool(x.get("wanted")), "route": x.get("route"), "surface": x.get("surface"),
                 "prompt": x.get("prompt"), "uses": x.get("uses"), **fp.real_designs.view(x), "state": fp.state_of(x),
-                "state_log": x.get("state_log") or []}
+                "state_log": x.get("state_log") or [], **self.picture_facts(data, x),
+                **fp.pictures.view(fp, L, x, lambda path: self.file_obj(name, base, path))}
+
+    @staticmethod
+    def look_facts(k: dict) -> dict:
+        """A look's settings as its page and its history name them."""
+        recipe = fp.looks.as_dict(k.get("recipe"))
+        m = fp.looks.as_dict(recipe.get("model"))
+        rows = fp.looks.loras_of(recipe)
+        return {**fp.looks.facts(recipe), "loras_off": [fp.looks.file_name(x["path"]) for x in rows if not x.get("on")],
+                "triggers": [x["trigger"] for x in fp.looks.loras_on(recipe) if x.get("trigger")], "shift": m.get("shift"), "clip": m.get("clip"), "vae": m.get("vae"),
+                "negative": fp.looks.negative_of(recipe)}
+
+    @classmethod
+    def look_row(cls, data: dict, k: dict) -> dict:
+        """A look for its page: its recipe, its settings in short, and what stops a picture from being made with it."""
+        recipe = fp.looks.as_dict(k.get("recipe"))
+        home = fp.comfy_home()
+        gone = fp.looks.missing_files(recipe, home) if (home / "models").is_dir() else []
+        return {**{x: k.get(x) for x in ("id", "title", "source", "by", "date")}, "recipe": recipe,
+                "settings": cls.look_facts(k), "used_by": fp.look_uses(data, k["id"]),
+                "problems": [*fp.looks.problems(recipe), *gone]}
+
+    @staticmethod
+    def picture_facts(data: dict, x: dict) -> dict:
+        """What made a library picture (made: a fact never recorded is null), or for a wanted one the look it would be
+        made with and where that comes from."""
+        if x.get("kind") != "image":
+            return {}
+        like = fp.looks.as_dict(x.get("like")).get("of")
+        if not x.get("wanted"):
+            return {"made": fp.looks.made_view(x), "like": like}
+        look, write = fp.looks.resolve(data, x), None
+        if x.get("route") == fp.looks.ROUTE:
+            words, kept = fp.krea_fields(data, x)
+            write = {"fields": words, "kept": kept, "from_notes": not fp.sessions.may_leave(fp.pictures.ready(fp, data, x), "prompt"), "of": fp.krea_prompt.text_mark(fp.krea_prompt.words_of(x)), "check": fp.krea_check(data, x) if fp.krea_prompt.words_of(x) else None}
+        return {"write": write, "look": x.get("look"),
+                "look_now": {**{k: look[k] for k in ("id", "title", "source", "of")}, "settings": fp.looks.facts(look["recipe"]),
+                             "negative": fp.looks.negative_of(look["recipe"])},
+                "like": like, "like_look": isinstance(fp.looks.as_dict(x.get("like")).get("recipe"), dict)}
 
     def assets(self, name: str, fid: str | None = None) -> dict:
         """The world's assets in one read: cast, places, locks, the library (wanted first), the voices, each with its
@@ -3942,11 +4064,12 @@ class App:
 
         cast = [{"name": who, "about": (e or {}).get("about") or "", "height": (e or {}).get("height"),
                  "colour": (e or {}).get("colour"), "sheet": self.file_obj(name, base, (e or {}).get("sheet")),
-                 **fp.real_designs.view(e), **state(e), "locks": owned(who, ("behaviour", "voice", "other"))}
+                 **fp.real_designs.view(e), **state(e), "locks": owned(who, ("behaviour", "voice", "other")),
+                 "make": fp.pictures.make_view(fp, L, "cast", who, e or {})}
                 for who, e in (bible.get("cast") or {}).items()]
         places = [{"name": where, "about": (e or {}).get("about") or "",
                    "plate": self.file_obj(name, base, (e or {}).get("plate")), **fp.real_designs.view(e), **state(e),
-                   "locks": owned(where, ("light", "other"))}
+                   "locks": owned(where, ("light", "other")), "make": fp.pictures.make_view(fp, L, "location", where, e or {})}
                   for where, e in (bible.get("locations") or {}).items()]
         voices = [{"name": who, "voice_id": (e or {}).get("voice_id"), "voice_name": (e or {}).get("voice_name"),
                    "voice": self.file_obj(name, base, (e or {}).get("voice")), "state": fp.state_of(e or {}),
@@ -3957,7 +4080,7 @@ class App:
             for jb in sc["jobs"]:
                 for rid in [r.get("ref") for r in jb.get("refs") or []]:
                     used.setdefault(rid, []).append(jb["id"])
-        library = sorted((self.library_row(name, base, x, used) for x in fp.library_of(data)),
+        library = sorted((self.library_row(name, base, L, x, used) for x in fp.library_of(data)),
                          key=lambda r: not r["wanted"])  # the wanted first, each group in the library's order
         guides = []
         for sc in self.scenes_of(L, film):
@@ -3974,6 +4097,9 @@ class App:
                            "rungs": rungs})
         return {"film": film["id"] if film else None, "counts": fp.asset_counts(data), "cast": cast,
                 "places": places, "locks": locks, "library": library, "voices": voices,
+                "looks": [self.look_row(data, k) for k in data.get("looks") or []],
+                "look_use": {"world": data.get("look"), "films": [
+                    {"id": f["id"], "title": f.get("title"), "look": f.get("look")} for f in fp.films_in_order(data)]},
                 "readiness": fp.readiness(L, film=film["id"] if film else None), "guides": guides,
                 "vocab": ASSET_VOCAB}
 
@@ -4203,6 +4329,33 @@ class App:
     def local_start(self, name: str, body: dict) -> dict:
         return self.paid.local_start(name, body.get("quote"), body.get("confirm"))
 
+    def still_prepare(self, name: str, body: dict) -> dict:
+        return self.paid.still_prepare(name, body.get("id"), body.get("mark"), body.get("n"), body.get("like"))
+
+    def still_start(self, name: str, body: dict) -> dict:
+        return self.paid.still_start(name, body.get("quote"), body.get("confirm"))
+
+    def still_stop(self, name: str, body: dict) -> dict:
+        return self.paid.still_stop(name, body.get("id"))
+
+    def krea_guide(self) -> dict:
+        words = fp.krea_prompt.guide(fp.comfy_home())
+        return {"fields": [{"key": k, "label": label, "words": words.get(k, "")} for k, label in fp.krea_prompt.LABELS.items()],
+                "there": bool(words)}
+
+    def hand_prepare(self, name: str, body: dict) -> dict:
+        """Lay out a wanted picture's prompt and references and open their folder on this PC, for the director to make it
+        in their own browser. Nothing leaves the PC."""
+        rid, words = need_id(body, "id"), body.get("prompt")
+        entry = next((x for x in fp.library_of(self.load(name)[0].data) if x.get("id") == rid), None)
+        if entry and words is not None and words != (entry.get("prompt") or ""):  # what was copied is what must be on record
+            raise HttpError(409, f"The prompt of {rid} changed since the page was read. Press again to copy the new one.")
+        self.write(name, "fp.py", ["ref", str(self.proj_dir(name)), "prepare", rid])
+        L = self.load(name)[0]
+        refs = [x["what"] for x in fp.hand_list(L, rid).get("references", [])]
+        folder = L.dir / fp.HAND_DIR / rid
+        return {"folder": posix(folder), "opened": bool(refs) and self.open_folder(folder), "references": refs}
+
     def review_prepare(self, name: str, body: dict) -> dict:
         return self.paid.review_prepare(name, body.get("key"), body.get("file"), body.get("brief", "review"))
 
@@ -4365,10 +4518,11 @@ class App:
         if not run:
             L = self.load(name)[0] if name != PLATFORM else None
             data = L.data if L else {}
-            what = next((w for w, rows in (("film", data.get("films")), ("scene", data.get("scenes")))
+            what = next((w for w, rows in (("film", data.get("films")), ("scene", data.get("scenes")), (
+                "the wanted picture", [x for x in data.get("library") or [] if x.get("wanted")]))
                          if any(x.get("id") == ident for x in rows or [])), None)
             if what is None:
-                raise HttpError(404, "no such film or scene")
+                raise HttpError(404, "no such film, scene or wanted picture")
             filled = draft_filled(data, routine, what, ident) if draft else None  # from a clip: over the idea there is, as asked
             if filled:  # a second press, or a press held until the first draft was written
                 raise HttpError(409, f"There {filled} already, so no first draft was started. Ask for a change in your "
@@ -4428,7 +4582,7 @@ class App:
         except Exception:  # the turn goes on without it; the reason goes to the log
             log.exception("could not read the runs of %s", name)
             return ""
-        runs = [st.get("run"), *((st.get(k) or {}).get("run") for k in ("local", "review", "voice"))]
+        runs = [st.get("run"), *((st.get(k) or {}).get("run") for k in ("local", "review", "voice", "still"))]
         runs = [r for r in runs if isinstance(r, dict) and r.get("ended")]
         if item.kind == "job":
             runs = [r for r in runs if r.get("job") == item.id]
@@ -5368,8 +5522,33 @@ class App:
                  listed("cast", e.get("cast")), listed("locations", e.get("locations")),
                  listed("scenes", e.get("scenes")), listed("used by jobs", used) or "used by no job",
                  *self.real_lines(L, name, base, "library", ident, e),
-                 listed("a source picture of", fp.real_designs.source_of(L.data, ident))]
+                 listed("a source picture of", fp.real_designs.source_of(L.data, ident)),
+                 *self.making_lines(e)]
+        made = fp.looks.made_with(e)
+        if made:
+            f = fp.looks.facts(made["recipe"])
+            lines.append(f"made on this PC with {q(f['build'])}, look {q((made.get('look') or {}).get('title') or 'not recorded')}, "
+                         f"seed {q(fp.looks.made_view(e)['seed'])}, prompt {q(made.get('prompt'))}")
         return f"Library {ident}", lines
+
+    @staticmethod
+    def making_lines(e) -> list[str]:
+        """What a wanted picture is for, what it is a change of, and the pictures made to choose from."""
+        p, rows = fp.pictures.parent(e), fp.pictures.listed(e)
+        return [f"becomes the sheet or plate of {q(e.get('fills'))}" if e.get("wanted") and fp.pictures.fills(e) else "",
+                f"a new look from {q(p.get('of'))}, {q(p['path'])}: {q(p.get('change'))}" if p else "",
+                f"{len(rows)} pictures made to choose from: " + ", ".join(q(x["id"]) for x in rows)
+                + (f"; {q(now)} is in use" if (now := fp.pictures.in_use(e)) else "") if rows else ""]
+
+    def item_look(self, L, name, base, ident):
+        k = next((x for x in L.data.get("looks") or [] if x.get("id") == ident), None)
+        if k is None:
+            return None
+        f = fp.looks.facts(fp.looks.as_dict(k.get("recipe")))
+        return f"Look {ident}", [
+            f"look {q(ident)}, {q(k.get('title'))}: a saved Krea recipe, started from {q(k.get('source'))}",
+            f"model build {q(f['build'])}, {q(f['size'])}, {q(f['steps'])} steps, CFG {q(f['cfg'])}, {q(f['sampler'])} "
+            f"{q(f['scheduler'])}", "LoRAs on: " + (", ".join(f"{q(x['name'])} at {q(x['strength'])}" for x in f["loras"]) or "none")]
 
     def item_line(self, L, name, base, ident):
         sid, sep, lid = ident.partition("/")
@@ -5959,7 +6138,9 @@ def summary_of(inp) -> str:
 
 def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
     """What a first draft with this routine would write and the film or scene holds already ("is an idea"), else None:
-    the same emptiness the page's Draft button stands on."""
+    the same emptiness the page's Draft button stands on. A wanted picture's prompt may be drafted again."""
+    if what == "the wanted picture":
+        return None
     if what == "film":
         film = fp.find_film(data, ident)
         if routine in ("story-from-idea", "script-from-story"):
@@ -5985,12 +6166,12 @@ def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
 THINKING = "Thinking"
 # by command: what one that only reads does, and one that writes (fp.is_read tells them apart); the rest is "Using the ledger"
 FP_THINGS = {"project": "the world's settings", "bible": "the world's notes", "cast": "the cast",
-             "location": "the places", "film": "the films", "lock": "the locks", "scene": "the scenes",
+             "location": "the places", "film": "the films", "lock": "the locks", "look": "the looks", "scene": "the scenes",
              "ref": "the reference library", "learn": "the learnings", "flag": "the flags", "report": "the reports",
              "art": "the versions", "plan": "the plan", "shots": "the shots", "shot": "the shots", "audio": "the sound",
              "session": "the session notes",
              "line": "the spoken lines", "job": "the jobs", "take": "the takes", "cost": "the costs",
-             "continuity": "the scenes' continuity"}
+             "continuity": "the scenes' continuity", "picture": "the wanted pictures"}
 FP_READING = {**{k: f"Reading {v}" for k, v in FP_THINGS.items()},
               "status": "Reading where the work stands", "next": "Reading where the work stands",
               "ready": "Checking what each shot still needs", "affected": "Checking what is out of date",
@@ -6330,6 +6511,14 @@ def make_handler(app: App):
                 return self._json(200, app.paid.voices())
             if path == "/api/symptoms":
                 return self._json(200, app.symptoms())
+            if path == "/api/krea-guide":
+                return self._json(200, app.krea_guide())
+            if path == "/api/builds":
+                return self._json(200, fp.looks.builds(fp.comfy_home()))
+            if path == "/api/loras":
+                return self._json(200, fp.looks.find_loras(fp.comfy_home(), (q.get("q") or [""])[0][:200]))
+            if path == "/api/recipes":
+                return self._json(200, fp.looks.find_recipes(fp.comfy_home(), (q.get("q") or [""])[0][:200]))
             m = re.fullmatch(r"/api/projects/([^/]+)(?:/(.*))?", path)
             if not m:
                 raise HttpError(404, "no such endpoint")
@@ -6338,7 +6527,7 @@ def make_handler(app: App):
             if sub == "":
                 return self._json(200, app.project(name, film))
             if sub == "rev":
-                return self._json(200, {"rev": app.rev(name), "run": app.paid.busy(name)})
+                return self._json(200, {"rev": app.rev(name), "run": app.paid.busy(name), "still": app.paid.making_still(name)})
             if sub == "run":
                 if "%" in self._raw_path:  # the run routes are matched only as typed (see _api_post)
                     raise HttpError(404, "no such endpoint")
@@ -6423,7 +6612,8 @@ def make_handler(app: App):
                     "local/start": (app.local_start, 202), "review/prepare": (app.review_prepare, 200),
                     "review/start": (app.review_start, 202), "review/cancel": (app.review_cancel, 200), "review/stop": (app.review_stop, 200),
                     "review/go-on": (app.review_go_on, 200), "voice/prepare": (app.voice_prepare, 200),
-                    "voice/start": (app.voice_start, 202)}
+                    "voice/start": (app.voice_start, 202), "still/prepare": (app.still_prepare, 200),
+                    "still/start": (app.still_start, 202), "still/stop": (app.still_stop, 202)}
             if sub in paid:  # every run: this page's own request only, on top of the Origin rule
                 if "%" in self._raw_path:  # an encoded path (run/%73tart) would slip past the panel's deny patterns
                     raise HttpError(404, "no such endpoint")
@@ -6447,6 +6637,11 @@ def make_handler(app: App):
                 app.proj_dir(name)
                 self._same_origin("a learning is answered from the desk's own page only")
                 return self._json(200, app.thread_learning(name, self._body()))
+            if sub == "hand/prepare":
+                app.proj_dir(name)
+                self._same_origin("the references are opened from the desk's own page only")
+                app.refuse_while_archiving(name)
+                return self._json(200, app.hand_prepare(name, self._body()))
             if sub not in routes:
                 raise HttpError(404, "no such endpoint")
             app.proj_dir(name)

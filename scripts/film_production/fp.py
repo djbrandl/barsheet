@@ -304,6 +304,7 @@ class Ledger:
         self.text: str | None = None  # the file as it was read: what a save is compared with
         self.outside: money_.Beside | None = None  # what is paid for beside the ledger, read once per load
         self.copies: dict | None = None  # what kept_copy read of the backups, once per load
+        self.may_go: Ledger | None = None  # sessions.outgoing of it, once per load
 
     @property
     def cli(self) -> str:
@@ -323,7 +324,7 @@ class Ledger:
         self.migrated = migrate(data)  # read-only commands never write; the first save writes v3 and logs this
         derive_status(data)  # in memory: an older ledger's stored status followed an older ladder
         self.data = data
-        self.outside = self.copies = None
+        self.outside = self.copies = self.may_go = None
         return self
 
     def kept_copy(self, save: dict, path: str) -> Path | None:
@@ -521,10 +522,10 @@ def check_shape(data, path: Path) -> None:
         if not isinstance(data[key], typ):
             bad(f"'{key}' is not a {typ.__name__}")
     for key, typ in (("artifacts", dict), ("library", list), ("learnings", list), ("flags", list), ("reports", list),
-                     ("films", list), ("locks", list), ("sessions", list)):  # v4 and v5; absent on older schemas
+                     ("films", list), ("locks", list), ("sessions", list), ("looks", list)):  # v4 and v5; absent on older schemas
         if key in data and not isinstance(data[key], typ):
             bad(f"'{key}' is not a {typ.__name__}")
-    for key in ("library", "learnings", "flags", "reports", "films", "locks", "sessions"):
+    for key in ("library", "learnings", "flags", "reports", "films", "locks", "sessions", "looks"):
         if not all(isinstance(x, dict) and isinstance(x.get("id"), str) for x in data.get(key) or []):
             bad(f"'{key}' entries need an id")
     film_ids = {f["id"] for f in data.get("films") or []}
@@ -720,6 +721,11 @@ def scenes_in_order(data) -> list[dict]:
 
 def library_of(data) -> list[dict]:
     return data.get("library") or []
+
+
+def links(entry: dict, key: str) -> list[str]:
+    """The cast, locations or scenes a library entry names; none for a value written by hand that is no list of names."""
+    return [x for x in entry[key] if isinstance(x, str)] if isinstance(entry.get(key), list) else []
 
 
 def find_ref(data, rid: str) -> dict:
@@ -1898,9 +1904,9 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                         needs.append(_need(f"motion:{jb['id']}", "motion", "the chain's panels", segs, None, None,
                                            f"{len(segs)} panel(s)"))
                 for x in library_of(data):
-                    if x.get("wanted") and (sid in (x.get("scenes") or [])
-                                            or set(x.get("cast") or []) & set(sh.get("cast") or [])
-                                            or (loc and loc in (x.get("locations") or []))):
+                    if x.get("wanted") and (sid in links(x, "scenes")
+                                            or set(links(x, "cast")) & set(sh.get("cast") or [])
+                                            or (loc and loc in links(x, "locations"))):
                         needs.append(_need(f"wanted:{x['id']}", "wanted", x.get("about") or x["id"], False,
                                            state_of(x), "picture" if x.get("kind") == "image" else None,
                                            f"wanted {x.get('kind')}" + (f", route {x['route']}" if x.get("route") else "")))
@@ -1976,9 +1982,13 @@ backups = sibling("backups")
 sessions = sibling("sessions")
 review_flags = sibling("review_flags")
 arrivals = sibling("arrivals")
+looks = sibling("looks")
+bare_media = sibling("bare_media")
+krea_prompt = sibling("krea_prompt")
 real_designs = sibling("real_designs")
 forks = sibling("forks")
 continuity = sibling("continuity")
+pictures = sibling("pictures")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -2451,7 +2461,7 @@ def bible_users(data, field: str, name: str) -> list[str]:
             hits += [f"line {sc['id']}/{ln['id']}" for ln in sc.get("lines") or [] if ln.get("who") == name]
             hits += [f"the continuity of {sc['id']}"] if name in continuity.view(sc)["cast"] else []
     key = "cast" if field == "cast" else "locations"
-    hits += [f"library {x['id']}" for x in library_of(data) if name in (x.get(key) or [])]
+    hits += [f"library {x['id']}" for x in library_of(data) if name in links(x, key)]
     hits += [f"lock {k['id']}" for k in data.get("locks") or []
              if k.get("owner") == name and LOCK_OWNER.get(k.get("kind")) in (("cast", "any") if field == "cast"
                                                                              else ("place", "any"))]
@@ -2558,10 +2568,13 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         if value is None:
             continue
         changed = True
+        if key == "about":
+            value = free_text(value, "the description", ABOUT_MAX)
+            sessions.by_hand(entry, key, value, actor())
         if value == "":
             entry.pop(key, None)
         elif key == "about":
-            entry[key] = free_text(value, "the description", ABOUT_MAX)
+            entry[key] = value
         elif key == "voice_id":
             entry[key] = voice_id(value)
         elif key == "voice_name":
@@ -2823,7 +2836,7 @@ def _remove_scene(L: Ledger, sc: dict):
     held += [f"flag(s) {', '.join(flagged)}"] if flagged else []
     if PANEL_MARK in os.environ and sc.get("continuity"):  # a turn may not rewrite it by removing the scene (E14)
         held.append("continuity")
-    users = [f"library {x['id']}" for x in library_of(L.data) if sc["id"] in (x.get("scenes") or [])]
+    users = [f"library {x['id']}" for x in library_of(L.data) if sc["id"] in links(x, "scenes")]
     if held or users:
         raise refusal(f"Scene {sc['id']} holds {', '.join(held + users)}; only an empty scene is removed (retire its "
                       f"versions instead).", f"fp art {L.cli} {sc['id']} KIND retire vN")
@@ -3101,7 +3114,7 @@ def _text_versions(a, kind_type: str, obj: dict, kind: str) -> dict:
 # keys of the ledger that hold words, names or ids: a lone word under one of them (a flag on the item `story`, a film
 # titled Story) is not the folder of that name. Under any other key it is taken for a folder, so a file is kept rather
 # than deleted. A string with a slash, or one that is the file itself, is a path under every key.
-WORD_KEYS = {"about", "action", "added", "angle", "background", "beat", "beats", "by", "cast", "cause", "colour", "cut_out",
+WORD_KEYS = {"about", "action", "added", "angle", "background", "beat", "beats", "built_from", "by", "cast", "cause", "colour", "cut_out",
              "film", "from_notes", "grade", "height", "id", "injuries", "injuries_why", "intent", "item", "kind", "label", "location",
              "locations", "mode", "model", "move", "name", "note", "owner", "project", "prompt", "props", "props_why",
              "purpose", "role", "route", "said", "scene_props",
@@ -5578,7 +5591,9 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
         entry["tags"] = tags
         changed.append("tags")
     if a.about is not None:
-        entry["about"] = free_text(a.about, "the description", ABOUT_MAX)
+        about = free_text(a.about, "the description", ABOUT_MAX)
+        sessions.by_hand(entry, "about", about, actor())
+        entry["about"] = about
         changed.append("about")
     for flag, key in (("cast", "cast"), ("location", "locations"), ("scene", "scenes")):
         value = getattr(a, flag)
@@ -5588,6 +5603,11 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
         check_named(L.data, flag, names)
         entry[key] = names
         changed.append(key)
+    if a.about:  # "Add to library" on a card gives the words of its cast member or place along
+        same = [["bible", k, n, "about"] for k in ("cast", "locations") for n in links(entry, k)
+                if entry["about"] == ((L.data["bible"].get(k) or {}).get(n) or {}).get("about")]
+        if same:
+            sessions.built(sys.modules[__name__], L.data, entry, "about", same)
     if a.route is not None:
         if a.route and a.route not in LIB_ROUTES:
             raise refusal(f"The route '{a.route}' is not one of: {', '.join(LIB_ROUTES)}.")
@@ -5598,8 +5618,35 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
         changed.append("surface")
     prompt = text_or_file(L, a.prompt, a.prompt_file, "the prompt", PROMPT_MAX)
     if prompt is not None:
+        sessions.by_hand(entry, "prompt", prompt or None, actor())
         entry["prompt"] = prompt or None
         changed.append("prompt")
+    if a.fields_of is not None and a.fields is None:
+        raise refusal("The mark of a prompt goes with its nine fields.", "--fields JSON --fields-of MARK")
+    if a.fields is not None:
+        if prompt is not None:
+            raise refusal("Give the prompt as one text or as its nine fields, not both.")
+        if a.fields_of is not None and a.fields_of != krea_prompt.text_mark(krea_prompt.words_of(entry)):
+            raise refusal(f"The prompt of {entry['id']} was changed after it was split into these fields, so they were not saved. "
+                          "Open the prompt again to work from the new one.")
+        fields = prompt_fields(L.data, entry, a.fields)
+        had, before = krea_prompt.words_of(entry).strip(), krea_prompt.text_of(krea_fields(L.data, entry)[0])
+        theirs = actor() == "director" and not any(fields.get(k) == v for k, v in before.items())  # no field is as it was
+        if had and theirs:
+            sessions.by_hand(entry, "prompt", None, actor())
+        if not krea_prompt.words_of(entry).strip() or fields != krea_prompt.text_of(krea_prompt.fields_of(entry)[0]):
+            entry["prompt"] = krea_prompt.join(fields) or None  # fields as they were split change no word of the prompt
+        entry.pop("prompt_fields", None)
+        if entry["prompt"] and krea_prompt.join(fields) == entry["prompt"]:
+            entry["prompt_fields"] = fields
+        if len(entry["prompt"] or "") > PROMPT_MAX:
+            raise refusal(f"The nine fields together are too long: keep the prompt under {PROMPT_MAX} characters.")
+        if not theirs and fields != (before if had else {}):  # filled in from the world's words, or from the prompt it had
+            sessions.built(sys.modules[__name__], L.data, entry, "prompt", krea_sources(L.data, entry) if not had else
+                           [["library", entry["id"], "prompt"]])
+        changed.append("prompt")
+    elif prompt is not None:
+        entry.pop("prompt_fields", None)  # they were the words before
     if a.uses is not None:
         if a.uses.strip() and not a.uses.strip().isdigit():
             raise refusal(f"The number of generations '{a.uses}' is not a whole number from 0 up.")
@@ -5610,8 +5657,175 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
     return changed
 
 
-REF_FIELD_FLAGS = ("tags", "about", "cast", "location", "scene", "route", "surface", "prompt", "prompt_file", "uses",
+REF_FIELD_FLAGS = ("tags", "about", "cast", "location", "scene", "route", "surface", "prompt", "prompt_file", "fields", "uses",
                    *real_designs.FIELDS)
+
+
+def krea_fields(data, entry: dict) -> tuple[dict, bool]:
+    """(the nine fields of a wanted Krea picture, whether they are on record): its own, its prompt split into them, or with
+    no prompt what the world has written about what it shows."""
+    if krea_prompt.words_of(entry).strip():
+        return krea_prompt.fields_of(entry)
+    bible, named = data["bible"], links(entry, "scenes")
+    return krea_prompt.prefill(entry, bible.get("cast") or {}, bible.get("locations") or {}, data.get("locks") or [],
+                               [{**continuity.view(sc), "places": continuity.places(sc)} for sc in data["scenes"] if sc["id"] in named]), False
+
+
+def krea_sources(data, entry: dict) -> list[list[str]]:
+    """The paths of the fields that krea_fields fills in a prompt from, for an entry without one."""
+    bible, scenes = data["bible"], [sc for sc in data["scenes"] if sc["id"] in links(entry, "scenes")]
+    opens, who, where = krea_prompt.shown(entry, bible.get("cast") or {}, bible.get("locations") or {},
+                                          [{"places": continuity.places(sc)} for sc in scenes])
+    light, lens = krea_prompt.lock_words(data.get("locks") or [], where)
+    return [*([] if opens else [["library", entry["id"], "about"]]), *(["bible", "cast", n, "about"] for n in who),
+            *(["bible", "locations", n, "about"] for n in where), *(["locks", k["id"], "text"] for k in light + lens),
+            *(["scenes", sc["id"], "continuity", k] for sc in scenes for k in ("time", "scene_props")),
+            *(["scenes", sc["id"], "continuity", "cast", n, k] for sc in scenes for n in who for k in ("wardrobe", "props", "injuries"))]
+
+
+HAND_ROUTES = ("nano-banana-3", "by-hand")  # made by the director outside barsheet, which sends nothing
+HAND_DIR = "by_hand"  # <project>/by_hand/<rNNN>/: the prompt and copies of the references, to work from
+HAND_LIST = "prepared.json"
+
+
+def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
+    """What goes along with a picture made by hand, [(what it is, the file)]: the sheets of its cast and the plates of its
+    places, each with the source pictures of one that is a real design, in the order the prompt names them, then the
+    others, then the picture's own source pictures; one that is not there is left out."""
+    out, bible, words = [], L.data["bible"], krea_prompt.words_of(entry).lower()
+    lib = {x["id"]: x for x in library_of(L.data)}
+
+    def put(what, stored, at):
+        f = abs_path(L, stored) if isinstance(stored, str) and stored.strip() else None
+        if f and f.is_file() and all(f != g for _, g, _ in out):
+            out.append((what, f, at))
+
+    if pictures.parent(entry):  # the picture a new look starts from: its prompt says it is the first
+        put("the picture to change", pictures.parent(entry)["path"], -1)
+    for kind, key, what in (("cast", "cast", "sheet"), ("locations", "locations", "plate")):
+        for name in links(entry, key):
+            one, at = (bible.get(kind) or {}).get(name) or {}, words.find(str(name).lower())
+            at = at if at >= 0 else len(words)
+            put(f"{name}'s {what}", one.get(what), at)
+            for rid in real_designs.refs(one):
+                put(f"source picture {rid}", (lib.get(rid) or {}).get("path"), at)
+    for rid in real_designs.refs(entry):
+        put(f"source picture {rid}", (lib.get(rid) or {}).get("path"), len(words) + 1)
+    return [(what, f) for what, f, at in sorted(out, key=lambda x: x[2])]
+
+
+def hand_words(L: Ledger, entry: dict) -> tuple[str, list[str]]:
+    """(the prompt as it is laid out for a picture made by hand, what to say beside it). The director pastes it into Google's
+    app, so it is what may go there (sessions.outgoing): without the words of their session notes."""
+    prompt = krea_prompt.words_of(entry).strip()
+    if not prompt or not sessions.has_notes(L.data):
+        return prompt, []
+    if not sessions.may_leave(entry, "prompt"):
+        return "", ["Its prompt comes from your session notes, so it is not laid out for Google's app. Write it yourself first."]
+    if L.may_go is None:
+        L.may_go = sessions.outgoing(sys.modules[__name__], L)
+    out, words = L.may_go, L.may_go.clean(prompt)
+    if words != prompt:
+        words = " ".join(words.replace(sessions.CUT, " ").split())
+    return words, [*(["Words of your session notes are left out of what is copied."] if words != prompt else []),
+                   *([sessions.RETOLD] if out.retells_new(entry, "prompt") else [])]
+
+
+def prepare_by_hand(L: Ledger, entry: dict) -> tuple[Path, dict]:
+    """The folder the director works from: prompt.txt and numbered copies of the references, with a list of both. What an
+    earlier press put there goes first; any other file in it stays."""
+    rid = entry["id"]
+    if not entry.get("wanted"):
+        raise refusal(f"Library {rid} already has its file. Ask for another like it.")
+    if entry.get("route") not in HAND_ROUTES:
+        raise refusal(f"Library {rid} is not made by hand. Set its route first.")
+    prompt = krea_prompt.words_of(entry).strip()
+    if not prompt:
+        raise refusal(f"Library {rid} has no prompt yet. Write one first.")
+    words, said = hand_words(L, entry)
+    if not words:
+        raise refusal(said[0])
+    folder = L.dir / HAND_DIR / rid
+    try:
+        return folder, lay_out(L, entry, folder, words, {} if words == prompt else {"of": krea_prompt.text_mark(prompt)})
+    except OSError:
+        raise refusal(f"The folder {HAND_DIR}/{rid} could not be written: a file in it may be open in another program. "
+                      "Close it and press again.")
+
+
+def lay_out(L: Ledger, entry: dict, folder: Path, prompt: str, more: dict) -> dict:
+    """The list goes first, marked unfinished, and again when all is there: a copy that fails halfway is on it, so the next
+    press takes it away. more: "of", the mark of the prompt on record when the one laid out is another."""
+    if os.path.normcase(files_.named(L.dir, folder).stored) != os.path.normcase(f"{HAND_DIR}/{entry['id']}"):
+        raise refusal(f"The folder {HAND_DIR}/{entry['id']} leads to another place on this PC, so nothing was put there. "
+                      "Take that link away and press again.")
+    folder.mkdir(parents=True, exist_ok=True)
+    for x in hand_list(L, entry["id"], unfinished=True).get("references", []):
+        if re.match(r"\d\d_", Path(x["copy"]).name):  # only a copy this made
+            (folder / Path(x["copy"]).name).unlink(missing_ok=True)
+    refs, files = [], []
+    for n, (what, f) in enumerate(hand_references(L, entry), 1):
+        copy_name = f"{n:02d}_{re.sub(r'[^A-Za-z0-9-]+', '_', what.replace(chr(39) + 's', '')).strip('_')}{f.suffix.lower()}"
+        refs.append({"what": what, "path": store_path(L, f), "copy": copy_name})
+        files.append(f)
+    done = {"date": now(), "route": entry["route"], "prompt": prompt, "references": refs, **more}
+    write = lambda x: files_.swap_in(folder / HAND_LIST, files_.as_json(x))  # noqa: E731
+    write({**done, "unfinished": True})
+    for f, x in zip(files, refs):
+        files_.swap_in(folder / x["copy"], bare_media.without_words(f.read_bytes()))
+    files_.swap_in(folder / "prompt.txt", files_.as_text(prompt + "\n"))
+    write(done)
+    return done
+
+
+def hand_list(L: Ledger, rid: str, unfinished: bool = False) -> dict:
+    """What was last prepared for a picture made by hand; {} when nothing was, or it does not read. One that was not
+    finished counts only when asked for."""
+    try:
+        x = json.loads(files_.text(files_.named(L.dir, f"{HAND_DIR}/{rid}/{HAND_LIST}")))
+    except (OSError, ValueError, UserError):
+        return {}
+    if not isinstance(x, dict) or not isinstance(x.get("prompt"), str) or not isinstance(x.get("references"), list):
+        return {}
+    if x.get("unfinished") and not unfinished:
+        return {}
+    x["references"] = [y for y in x["references"] if isinstance(y, dict) and all(isinstance(y.get(k), str) for k in ("what", "path", "copy"))]
+    return x
+
+
+def krea_check(data, entry: dict) -> list[dict]:
+    """The Krea guide's rows for a picture's prompt as it stands (krea_prompt.check)."""
+    fields = krea_prompt.fields_of(entry)[0]
+    return krea_prompt.check(fields, bool(entry.get("cast")), looks.resolve(data, entry)["recipe"])
+
+
+def say_check(L: Ledger, entry: dict) -> None:
+    """Print those rows, and whether the prompt passes."""
+    rows = krea_check(L.data, entry)
+    for x in rows:
+        print(f"{'look at' if x['note'] else 'fails'} {x['field']} ({x['label']}): {x['says']}")
+    print(f"library {entry['id']}: the prompt " + ("passes" if krea_prompt.passes(rows) else "does not pass")
+          + f" the Krea guide ({krea_prompt.GUIDE})")
+
+
+def prompt_fields(data, entry: dict, text: str) -> dict:
+    """The nine fields after `--fields`, a JSON object of field names and words: the ones it names, over the others as they
+    stand."""
+    try:
+        given = json.loads(text)
+    except ValueError:
+        given = None
+    if not isinstance(given, dict) or not given or not all(isinstance(v, str) for v in given.values()):
+        raise refusal("The prompt's fields are names, each with its words.", "names: " + ", ".join(krea_prompt.FIELDS))
+    strange = [k for k in given if k not in krea_prompt.FIELDS]
+    if strange:
+        raise refusal(f"'{strange[0]}' is not one of the nine fields.", "names: " + ", ".join(krea_prompt.FIELDS))
+    if entry.get("kind") != "image" or entry.get("route") != looks.ROUTE:
+        raise refusal(f"Library {entry['id']} is not a picture on the Krea 2 route, so its prompt has no nine fields.")
+    out = krea_fields(data, entry)[0]
+    for k, v in given.items():
+        out[k] = free_text(v, f"the field {krea_prompt.LABELS[k].lower()}", krea_prompt.FIELD_MAX)
+    return krea_prompt.text_of(out)
 
 
 def ref_cell(x: dict) -> str:
@@ -5646,6 +5860,90 @@ def check_filled(entry: dict, state: str, how: str | None = None) -> None:
     """A wanted entry stays draft until it is filled."""
     if entry.get("wanted") and state in ("tested", "locked"):
         raise refusal(f"{entry['id']} has no file yet. Fill it first.", how)
+
+
+def library_file(L: Ledger, lib: list[dict], entry: dict, f: Path) -> str:
+    """Put a file into a library entry; one file is one entry."""
+    stored = store_path(L, f)
+    check_one_entry(lib, stored, entry, f"fp ref {L.cli} set rNNN ...")
+    sha, size, _ = facts(f)
+    entry.update({"path": stored, "sha1": sha, "bytes": size})
+    return stored
+
+
+def library_add(L: Ledger, f: Path) -> dict:
+    """A new library entry for a file that is there. An id is never reused."""
+    lib = L.data["library"]
+    rid, n = next_id(lib, "r", L.data, "library_seq")
+    entry = {"id": rid, "path": None, "kind": ref_kind(f), "tags": [], "about": "", "cast": [], "locations": [], "scenes": [],
+             "sha1": None, "bytes": None, "date": now()}
+    library_file(L, lib, entry, f)
+    lib.append(entry)
+    L.data["library_seq"] = n
+    return entry
+
+
+def want_after(L: Ledger, a, src: dict) -> dict:
+    """A wanted picture asked for after one that is there. `another`: the same words, look and references, for a new seed;
+    `same-look`: its look only, for a subject the director names. The look goes along as it was made with."""
+    if src.get("kind") != "image" or src.get("wanted"):
+        raise refusal(f"Library {src['id']} is not a picture that is there, so nothing can be made like it.")
+    lib, made = L.data["library"], looks.made_with(src)
+    rid, n = next_id(lib, "r", L.data, "library_seq")
+    entry = {"id": rid, "kind": "image", "wanted": True, "tags": list(src.get("tags") or []), "about": "", "cast": [],
+             "locations": [], "scenes": [], "state": "draft", "date": now(),
+             "route": looks.ROUTE if made else src.get("route"), "like": looks.like_of(src)}
+    if a.op == "another":
+        hand = looks.as_dict(src.get("made_with"))  # what was laid out for one made by hand
+        entry.update({"about": src.get("about") or f"another like {src['id']}",
+                      "prompt": made.get("prompt") or (hand.get("by") == "hand" and hand.get("prompt")) or src.get("prompt"),
+                      **{k: list(src.get(k) or []) for k in ("cast", "locations", "scenes")},
+                      **{k: copy.deepcopy(src[k]) for k in (*real_designs.FIELDS, "parent") if src.get(k)}})
+        if entry["prompt"] and krea_prompt.fields_of({**src, "prompt": entry["prompt"]})[1]:
+            entry["prompt_fields"] = dict(src["prompt_fields"])
+        me, at = sys.modules[__name__], ["library", src["id"]]
+        sessions.built(me, L.data, entry, "about", [[*at, "about"]])
+        sessions.built(me, L.data, entry, "prompt", [[*at, *(["made_with"] if looks.as_dict(src.get("made_with")).get("prompt") == entry["prompt"] else []), "prompt"]])
+    else:
+        if not made or made.get("edit"):
+            raise refusal(f"Library {src['id']} was made from another picture, so it has no look of its own." if made else
+                          f"The look of library {src['id']} was not recorded, so it cannot be used for another subject.")
+        if not free_text(a.about or "", "the description", ABOUT_MAX):
+            raise refusal("Say what the new picture shows.", "--about T")
+    ref_fields(L, a, entry)
+    if entry["route"] == looks.ROUTE and pictures.words_alone(sys.modules[__name__], L.data, entry):
+        entry["route"] = HAND_ROUTES[0]  # a real design: its source pictures go along
+    lib.append(entry)
+    L.data["library_seq"] = n
+    return entry
+
+
+def changed_since(entry: dict, prompt: str) -> dict:
+    """{"changed": True} for made_with when the entry's prompt is no longer the one its picture was made from."""
+    return {} if krea_prompt.words_of(entry).strip() == prompt.strip() else {"changed": True}
+
+
+def record_still(proj: Path, rid: str, file: Path, made: dict) -> str:
+    """Runner hook: the picture a local render made fills its wanted entry, with what made it. Never raises: the picture
+    is on disk; the returned line says what happened."""
+    try:
+        with ledger_lock(proj):
+            L = Ledger(str(proj)).load()
+            entry = find_ref(L.data, rid)
+            if not entry.get("wanted"):
+                return f"ledger: library {rid} already has its file; the new picture is not registered"
+            check_unlocked("library", rid, entry)
+            stored = library_file(L, L.data["library"], entry, Path(file))
+            entry.pop("wanted")
+            entry.pop("look", None)  # chosen for the making; made_with says which it was
+            entry["made_with"] = {**made, **changed_since(entry, made["prompt"]), **sessions.mark_of(entry, "prompt")}
+            also = pictures.fill(sys.modules[__name__], L, entry)
+            L.save(f"library {rid} filled by a local render: {stored}, seed {made['recipe']['sampler']['seed']}{also}")
+            return f"ledger: library {rid} registered (draft): {stored}{also}" + (
+                "; its prompt was changed while it was made, and what made it names the one that was sent"
+                if entry["made_with"].get("changed") else "")
+    except (UserError, LedgerError, OSError) as e:
+        return f"ledger: {str(e).splitlines()[0]}; the picture is not registered"
 
 
 def cmd_ref(a):
@@ -5686,6 +5984,7 @@ def cmd_ref(a):
         entry = {"id": rid, "kind": a.kind, "wanted": True, "tags": [], "about": "", "cast": [], "locations": [],
                  "scenes": [], "state": "draft", "date": now()}
         ref_fields(L, a, entry)
+        pictures.check_route(sys.modules[__name__], L.data, entry)
         lib.append(entry)
         L.data["library_seq"] = n
         L.save(f"library {rid} wanted: {a.kind} \"{entry['about']}\"" + (f", route {entry['route']}"
@@ -5698,28 +5997,20 @@ def cmd_ref(a):
     if a.op not in ("state", "fill") and a.value is not None:
         raise UserError(f"unexpected argument '{a.value}'")
 
-    def register(entry: dict, f: Path) -> str:
-        stored = store_path(L, f)
-        check_one_entry(lib, stored, entry, f"fp ref {L.cli} set rNNN ...")
-        sha, size, _ = facts(f)
-        entry.update({"path": stored, "sha1": sha, "bytes": size})
-        return stored
-
     if a.op == "add":
         f = need_file(L, a.target)
-        kind = ref_kind(f)
-        issued = [int(m.group(1)) for x in lib if (m := re.fullmatch(r"r(\d+)", x["id"]))]
-        n = max([L.data.get("library_seq") or 0, *issued]) + 1  # a removed id is never reused
-        entry = {"id": f"r{n:03d}", "path": None, "kind": kind, "tags": [], "about": "", "cast": [],
-                 "locations": [], "scenes": [], "sha1": None, "bytes": None, "date": now()}
-        stored = register(entry, f)
+        entry = library_add(L, f)
         ref_fields(L, a, entry)
-        lib.append(entry)
-        L.data["library_seq"] = n
-        L.save(f"library {entry['id']} added: {kind} {stored}")
+        L.save(f"library {entry['id']} added: {entry['kind']} {entry['path']}")
         print(f"library {entry['id']} added: {ref_cell(entry)}")
         return 0
     entry = find_ref(L.data, a.target)
+    if a.op in ("another", "same-look"):
+        new = want_after(L, a, entry)
+        L.save(f"library {new['id']} wanted: " + (f"another like {entry['id']}" if a.op == "another"
+                                                  else f"the look of {entry['id']}, \"{new['about']}\""))
+        print(f"library {new['id']} wanted: {ref_cell(new)}")
+        return 0
     if a.op == "state":
         if any(getattr(a, k) is not None for k in REF_FIELD_FLAGS):
             raise refusal("A state change takes only the state, the evidence and a note.")
@@ -5738,11 +6029,32 @@ def cmd_ref(a):
         f = need_file(L, a.value)
         if ref_kind(f) != entry.get("kind"):
             raise refusal(f"Library {entry['id']} wants a {entry.get('kind')} file; {f.name} is {ref_kind(f)}.")
-        stored = register(entry, f)
+        stored = library_file(L, lib, entry, f)
         entry.pop("wanted", None)
+        entry.pop("look", None)
+        used = hand_list(L, entry["id"]) if entry.get("route") in HAND_ROUTES else {}
+        if used:  # the desk knows what it laid out, not what was sent
+            entry["made_with"] = {"by": "hand", "date": now(), "route": used.get("route"), "prompt": used["prompt"],
+                                  "references": [x["path"] for x in used["references"]], "prepared": used.get("date"),
+                                  **({} if used.get("of") == krea_prompt.text_mark(krea_prompt.words_of(entry).strip()) else changed_since(entry, used["prompt"])),
+                                  **sessions.mark_of(entry, "prompt")}
         changed = ref_fields(L, a, entry)
-        L.save(f"library {entry['id']} filled: {entry['kind']} {stored}" + (f"; {', '.join(changed)}" if changed else ""))
-        print(f"library {entry['id']} filled: {ref_cell(entry)}")
+        also = pictures.fill(sys.modules[__name__], L, entry)
+        L.save(f"library {entry['id']} filled: {entry['kind']} {stored}" + (f"; {', '.join(changed)}" if changed else "") + also)
+        print(f"library {entry['id']} filled: {ref_cell(entry)}{also}")
+        if used and entry["made_with"].get("changed"):
+            print("The prompt was changed after it was laid out; what made it names the one that was laid out.")
+        return 0
+    if a.op in ("check", "prepare") and any(getattr(a, k) is not None for k in REF_FIELD_FLAGS):
+        raise refusal(f"To {a.op} a picture takes only its id; change its fields first.", f"fp ref {L.cli} set {entry['id']} ...")
+    if a.op == "prepare":
+        folder, done = prepare_by_hand(L, entry)
+        print(f"library {entry['id']} prepared: the prompt and {len(done['references'])} reference(s) in {posix(folder)}")
+        return 0
+    if a.op == "check":
+        if entry.get("route") != looks.ROUTE or not krea_prompt.words_of(entry).strip():
+            raise refusal(f"Library {entry['id']} has no Krea 2 prompt to check.")
+        say_check(L, entry)
         return 0
     if a.op == "remove":
         check_unlocked("library", entry["id"], entry)
@@ -5758,12 +6070,16 @@ def cmd_ref(a):
         print(f"library {entry['id']} removed (the file stays): {entry.get('path') or 'wanted'}")
         return 0
     changed = ref_fields(L, a, entry)
+    if a.route is not None:
+        pictures.check_route(sys.modules[__name__], L.data, entry)
     if not changed:
         raise refusal(f"Nothing to change: give library {entry['id']} at least one new value.",
                       "fields: --tags, --about, --cast, --location, --scene, --route, --surface, --prompt, "
-                      "--prompt-file, --uses, --real, --real-refs")
+                      "--prompt-file, --fields, --uses, --real, --real-refs")
     L.save(f"library {entry['id']} set: {', '.join(changed)}")
     print(f"library {entry['id']} set: {ref_cell(entry)}")
+    if a.fields is not None and entry["prompt"]:
+        say_check(L, entry)
     return 0
 
 
@@ -5932,6 +6248,7 @@ def cmd_lock(a):
             raise refusal("A lock is its exact words; the new text is empty.")
         if text != k.get("text"):
             k.setdefault("history", []).append({"text": k.get("text"), "by": k.get("by"), "date": k.get("date")})
+            sessions.by_hand(k, "text", text, actor())
             k["text"], k["by"], k["date"] = text, by, now()
             changed.append("text (the old one kept in its history)")
     if not changed:
@@ -5953,6 +6270,249 @@ def new_film(data, title: str, about: str, order: int | None = None, length_s=No
                   "target_length_s": length_s, "artifacts": {k: empty_slot() for k in FILM_KINDS}, "finish": None,
                   "created": now()})
     return films[-1]
+
+
+LOOK_ID = "LK"
+
+
+def find_look(data, lid: str) -> dict:
+    hit = next((k for k in data.get("looks") or [] if k["id"] == lid), None)
+    if hit is None:
+        raise UserError(f"no look {lid} (have: {', '.join(k['id'] for k in data.get('looks') or []) or 'none'})")
+    return hit
+
+
+def look_uses(data, lid: str) -> list[str]:
+    """Where a look is chosen: the world, a film, a picture still wanted."""
+    return ((["the world"] if data.get("look") == lid else [])
+            + [f"film {f['id']}" for f in films_in_order(data) if f.get("look") == lid]
+            + [f"library {x['id']}" for x in library_of(data) if x.get("look") == lid])
+
+
+def look_changes(a, k: dict) -> list[str]:
+    """Apply the setting flags of `fp look` to a look's recipe; the names of what changed. "" clears the shift."""
+    recipe = k["recipe"] = looks.look_of(looks.as_dict(k.get("recipe")))
+    for part in ("model", "size"):
+        recipe[part] = dict(looks.as_dict(recipe.get(part)))
+    changed = []
+    if a.build is not None and a.build != recipe["model"].get("unet"):
+        if a.build not in [x["path"] for x in looks.builds(COMFY_HOME)["builds"]]:
+            raise refusal(f"The model build '{a.build}' is not among the Krea builds on this PC.")
+        recipe["model"]["unet"] = a.build
+        changed.append("model build")
+
+    def put(part, key, value, word):
+        if recipe[part].get(key) != value:
+            recipe[part][key] = value
+            changed.append(word)
+
+    for flag, part, key, word in (("clip", "model", "clip", "text encoder"), ("vae", "model", "vae", "VAE"),
+                                  ("sampler", "sampler", "sampler_name", "sampler"),
+                                  ("scheduler", "sampler", "scheduler", "scheduler")):
+        if getattr(a, flag) is not None:
+            put(part, key, getattr(a, flag).strip(), word)
+    for flag, part in (("steps", "sampler"), ("cfg", "sampler"), ("shift", "model")):
+        text = getattr(a, flag)
+        if text is None:
+            continue
+        try:
+            value = num(float(text)) if text.strip() or flag != "shift" else None
+        except ValueError:
+            raise refusal(f"The {flag if flag != 'cfg' else 'CFG'} '{text}' is not a number.")
+        put(part, flag, value, flag)
+    if a.size is not None:
+        m = re.fullmatch(r"(\d{1,5})x(\d{1,5})", a.size.strip())
+        if not m:
+            raise refusal("The size is width by height, like 1344x768.")
+        put("size", "width", int(m[1]), "size")
+        put("size", "height", int(m[2]), "size")
+    if a.loras is not None:
+        rows = lora_rows(a.loras, looks.loras_of(recipe))
+        if rows != recipe.get("loras"):
+            recipe["loras"] = rows
+            changed.append("LoRAs")
+    if a.negative is not None:
+        put("prompts", "negative", free_text(a.negative, "the negative prompt", PROMPT_MAX), "negative prompt")
+    return list(dict.fromkeys(changed))
+
+
+def lora_rows(text: str, held: list[dict]) -> list[dict]:
+    """The whole LoRA stack as --loras gives it, a JSON list of {path, strength, on, trigger}: each file one of the Krea
+    LoRAs on this PC, or one the look already holds."""
+    try:
+        given = json.loads(text)
+    except ValueError:
+        given = None
+    if not isinstance(given, list) or not all(isinstance(x, dict) and isinstance(x.get("path"), str) for x in given):
+        raise refusal("The LoRAs are a list, each with its file, strength, on or off, and trigger words.")
+    if len(given) > looks.LORAS_MAX:
+        raise refusal(f"A look holds at most {looks.LORAS_MAX} LoRAs.")
+    before = {x["path"]: x for x in held}
+    here = {x["path"] for x in looks.find_loras(COMFY_HOME, limit=sys.maxsize)["loras"]} if any(
+        x["path"] not in before for x in given) else set()
+    out = []
+    for x in given:
+        path, strength, on = x["path"], x.get("strength", 1), x.get("on", True)
+        name = looks.file_name(path)
+        if path not in before and path not in here:
+            raise refusal(f"The LoRA '{path}' is not among the Krea LoRAs on this PC.")
+        if any(y["path"] == path for y in out):
+            raise refusal(f"The LoRA {name} is in the list twice.")
+        if not isinstance(strength, (int, float)) or isinstance(strength, bool) or not -100 <= strength <= 100:
+            raise refusal(f"The strength of the LoRA {name} is a number from -100 to 100.")
+        if not isinstance(on, bool) or not isinstance(x.get("trigger", ""), str):
+            raise refusal(f"The LoRA {name} is on or off, and its trigger words are text.")
+        row = dict(before.get(path) or {"path": path})
+        if row.get("strength") != num(strength):
+            row.update(strength=num(strength), strength_clip=num(strength))
+        row["on"] = on
+        trigger = free_text(x.get("trigger", ""), f"the trigger words of {name}", looks.TRIGGER_MAX)
+        if trigger or "trigger" in row or "trigger" in x:
+            row["trigger"] = trigger
+        out.append(row)
+    return out
+
+
+LOOK_SETTINGS = ("build", "loras", "clip", "vae", "shift", "steps", "cfg", "sampler", "scheduler", "size", "negative")
+
+
+def check_look(k: dict) -> None:
+    """A look is a recipe that can be rendered as it stands; whether its files are on this PC is asked by the run."""
+    wrong = looks.problems(k.get("recipe"))
+    if wrong:
+        raise refusal(wrong[0], "\n".join(wrong[1:]))
+
+
+def look_cell(k: dict) -> str:
+    f = looks.facts(looks.as_dict(k.get("recipe")))
+    return (f"{k['id']} \"{k.get('title')}\" {f['build']}, {f['size']}, {f['steps']} steps, CFG {f['cfg']}, {f['sampler']} "
+            f"{f['scheduler']}, {''.join(x + ', ' for x in f['also'])}{len(f['loras'])} LoRA on - from {k.get('source')}")
+
+
+def cmd_look(a):
+    """Looks: saved recipes (model build, LoRA stack, sampler, size, negative prompt) in the format of ComfyUI's recipe
+    loader. A look starts from the Krea guide's settings, a recipe of the ComfyUI workspace, a picture made here or another look.
+    One is the world's default; a film or a wanted picture may choose its own."""
+    L = Ledger(a.project).load()
+    data = L.data
+    held = data.setdefault("looks", [])
+    if a.op == "list" and a.target:
+        find = {"builds": looks.builds, "recipes": looks.find_recipes, "loras": looks.find_loras}.get(a.target)
+        if find is None:
+            raise refusal("The list is of the world's looks, or of what is on this PC: builds, loras, recipes.")
+        got = find(COMFY_HOME, a.words or "")
+        print(json.dumps(got, indent=2, ensure_ascii=False) if a.json else
+              "\n".join(x.get("path") or x["name"] for x in got[a.target]) or "none found")
+        return 0
+    if a.words is not None:
+        raise refusal("Words narrow down a list of builds, LoRAs or recipes.", f"fp look {L.cli} list builds --words W")
+    if a.op == "list":
+        if a.json:
+            print(json.dumps(held, indent=2, ensure_ascii=False))
+            return 0
+        for k in held:
+            print(look_cell(k) + (f"; used by {', '.join(look_uses(data, k['id']))}" if look_uses(data, k["id"]) else ""))
+        if not held:
+            print("no looks")
+        return 0
+    if a.json:
+        raise refusal("The JSON form is for the list only.")
+    if a.op != "use" and (a.film is not None or a.picture is not None):
+        raise refusal("A film or a picture goes with choosing a look.", f"fp look {L.cli} use LK001 [--film F | --for rNNN]")
+    if a.op != "add" and (a.recipe or a.of):
+        raise refusal("A recipe or a picture to start from goes with a new look.", f"fp look {L.cli} add ...")
+    if a.op in ("use", "remove") and any(getattr(a, x) is not None for x in ("title", *LOOK_SETTINGS)):
+        raise refusal("A look's settings are changed on the look itself.", f"fp look {L.cli} set LK001 ...")
+    if a.op == "add":
+        if a.target:
+            raise UserError(f"unexpected argument '{a.target}': add numbers the look itself")
+        if a.recipe and a.of:
+            raise refusal("A look starts from one thing: a recipe or a picture, not both.")
+        title, source, notes = "", looks.GUIDE_TITLE, []
+        recipe = looks.look_of(looks.GUIDE)
+        if a.recipe:
+            try:
+                recipe, notes = looks.from_recipe(looks.read_recipe(COMFY_HOME, a.recipe))
+                notes += looks.with_triggers(recipe, COMFY_HOME)
+            except ValueError as e:
+                raise refusal(str(e))
+            name = a.recipe.strip().replace("\\", "/").removesuffix(".json")
+            title, source = name.rsplit("/", 1)[-1], f"recipe {name}"
+        elif a.of and a.of.startswith(LOOK_ID):
+            src = find_look(data, a.of)
+            recipe, title, source = copy.deepcopy(src["recipe"]), f"{src.get('title')}, a copy"[:120], f"look {src['id']}"
+        elif a.of:
+            src = find_ref(data, a.of)
+            made = looks.made_with(src)
+            if not made:
+                raise refusal(f"The look of library {src['id']} was not recorded, so no look can be saved from it.")
+            if made.get("edit"):
+                raise refusal(f"Library {src['id']} was made from another picture, so it has no look of its own to save.")
+            try:
+                recipe, notes = looks.from_recipe(made["recipe"])
+            except ValueError as e:
+                raise refusal(str(e))
+            title, source = f"as {src['id']}", f"picture {src['id']}"
+        title = free_text(a.title or title, "the title", 120)
+        if not title:
+            raise refusal("A new look needs a name.", "--title T")
+        lid, n = next_id(held, LOOK_ID, data, "looks_seq")
+        k = {"id": lid, "title": title, "recipe": recipe, "source": source, "by": actor(), "date": now()}
+        look_changes(a, k)
+        check_look(k)
+        held.append(k)
+        data["looks_seq"] = n
+        L.save(f"look {lid} added: {title}, from {source}")
+        print(f"look {lid} added: {look_cell(k)}")
+        for x in notes:
+            print(f"  {x}")
+        return 0
+    if not a.target:
+        raise refusal("Name the look.", f"fp look {L.cli} {a.op} LK001")
+    if a.op == "use":
+        if a.film and a.picture:
+            raise refusal("Choose the look for a film or for a picture, not both.")
+        k = None if a.target == "none" else find_look(data, a.target)
+        holder, who = data, "the world"
+        if a.film:
+            holder = find_film(data, a.film)
+            who = f"film {holder['id']}"
+        elif a.picture:
+            holder = find_ref(data, a.picture)
+            who = f"library {holder['id']}"
+            if not holder.get("wanted") or holder.get("kind") != "image":
+                raise refusal(f"Library {holder['id']} is not a picture still to be made, so no look can be chosen for it.")
+        if (k and k["id"]) == holder.get("look"):
+            raise refusal("Nothing to change: that look is the one chosen now.")
+        if k:
+            holder["look"] = k["id"]
+        else:
+            holder.pop("look")
+        event = f"look of {who}: " + (f"{k['id']} {k.get('title')}" if k else "none of its own")
+        L.save(event)
+        print(event)
+        return 0
+    k = find_look(data, a.target)
+    if a.op == "set":
+        changed = look_changes(a, k)
+        if a.title is not None and free_text(a.title, "the title", 120) != k.get("title"):
+            k["title"] = free_text(a.title, "the title", 120)
+            changed.append("title")
+            if not k["title"]:
+                raise refusal("The look's name is empty.")
+        if not changed:
+            raise refusal(f"Nothing to change: give look {k['id']} at least one new value.")
+        check_look(k)
+        L.save(f"look {k['id']} set: {', '.join(changed)}")
+        print(f"look {k['id']} set: {', '.join(changed)}")
+        return 0
+    uses = look_uses(data, k["id"])
+    if uses:
+        raise refusal(f"Look {k['id']} is chosen for {', '.join(uses)}. Choose another there first.")
+    data["looks"] = [x for x in held if x is not k]
+    L.save(f"look {k['id']} removed: {k.get('title')}")
+    print(f"look {k['id']} removed; pictures made with it keep their own copy")
+    return 0
 
 
 def _current_jobs(sc: dict) -> list[dict]:
@@ -6080,7 +6640,7 @@ def _fork_film(L: Ledger, a, film: dict) -> int:
     new = copy.deepcopy({k: v for k, v in film.items() if k not in ("budget_usd", "finish", "created", "forked_from",
                                                                             arrivals.FIELD)})  # a standing upload is given per film
     new.update(id=fid, title=title, order=max((f.get("order", 0) for f in films), default=0) + 1, finish=None,
-               created=now(), forked_from={"film": film["id"], "title": film.get("title")})
+               created=now(), forked_from={"film": film["id"], "title": film.get("title"), "films": [film["id"], *forks.line_of(film)]})
     order = max((sc.get("order", 0) for sc in data["scenes"]), default=0)
     scenes, sids, jids, history_jobs, taken = [], {}, {}, 0, _taken_ids(L)
     for i, sc in enumerate(film_scenes(data, film), 1):
@@ -6099,7 +6659,7 @@ def _fork_film(L: Ledger, a, film: dict) -> int:
         for old, jid in jids.items():
             _copy_job_json(L, old, jid, copied.setdefault(f"jobs/{jid}", {}), made)
         for x in library_of(data):  # a picture kept for a scene is kept for its copy too
-            named = [sids[s] for s in x.get("scenes") or [] if s in sids]
+            named = [sids[s] for s in links(x, "scenes") if s in sids]
             if named:
                 x["scenes"] = [*x["scenes"], *named]
         films.append(new)
@@ -6148,7 +6708,7 @@ def _remove_variant(L: Ledger, film: dict) -> int:
     if flags:
         data["flags"] = [x for x in data["flags"] if x["id"] not in flags]
     for x in library_of(data):
-        if sids & set(x.get("scenes") or []):
+        if sids & set(links(x, "scenes")):
             x["scenes"] = [s for s in x["scenes"] if s not in sids]
     there = ledger_problems(L, L.data)
     new = [said for key, said in ledger_problems(L, data).items() if key not in there]
@@ -6644,6 +7204,10 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         rule((who, "state"), "", check_filled, x, state_of(x))
     for step, model in (data["models"].items() if isinstance(data.get("models"), dict) else ()):
         rule(("model", step, str(model)), "", check_step_model, step, model)
+    for who, holder in (("the world", data), *((f"film {f['id']}", f) for f in data.get("films") or []),
+                        *((f"library {x['id']}", x) for x in lib)):
+        if holder.get("look"):
+            rule(("look", who, str(holder["look"])), who, find_look, data, holder["look"])
     for kind, name, x in real_designs.entries(data):
         rule(("source", kind, name), "", check_source_name, kind, name, x)
         for rid in real_designs.refs(x):
@@ -6652,6 +7216,8 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
         rule(("lock", k["id"], k.get("owner")), f"lock {k['id']}", lock_owner, data, k.get("kind"), k.get("owner"))
     if campaign_file(data) and campaign_file(data) != campaign_file(L.data):
         rule(("campaign_file",), "", check_campaign_file, L, campaign_file(data))
+    for k in data.get("looks") or []:
+        rule(("look", k["id"]), f"look {k['id']}", check_look, k)
     scenes = {sc["id"] for sc in data["scenes"]}
     for x in [*(data.get("flags") or []), *(data.get("reports") or [])]:
         sid = item_scene(x.get("item"))
@@ -7159,8 +7725,8 @@ def cmd_board(a):
     out += ["", "## Library", ""]
     out += md_table(["id", "kind", "path", "tags", "about", "cast", "locations", "scenes"],
                     [[x["id"], x.get("kind"), x.get("path"), ", ".join(x.get("tags") or []), x.get("about"),
-                      ", ".join(x.get("cast") or []), ", ".join(x.get("locations") or []),
-                      ", ".join(x.get("scenes") or [])] for x in library_of(data)]) \
+                      ", ".join(links(x, "cast")), ", ".join(links(x, "locations")),
+                      ", ".join(links(x, "scenes"))] for x in library_of(data)]) \
         if library_of(data) else ["(no library entries)"]
     learned = data.get("learnings") or []
     out += ["", "## Learnings", ""]
@@ -7365,6 +7931,29 @@ def build_parser() -> Parser:
     s.add_argument("--note")
     s.add_argument("--json", action="store_true")
 
+    s = sub("look", cmd_look)
+    s.add_argument("op", choices=["add", "set", "use", "remove", "list"])
+    s.add_argument("target", nargs="?", help="set, use, remove: the look id LKNNN; use none: no look of its own; "
+                                               "list builds, list loras, list recipes: what is on this PC")
+    s.add_argument("--words", help="list builds, loras, recipes: only those whose folder and name hold these words")
+    s.add_argument("--build", help="the Krea build's file, as list builds names it")
+    s.add_argument("--loras", help="the whole LoRA stack, JSON: [{\"path\", \"strength\", \"on\", \"trigger\"}], files as list loras names them")
+    s.add_argument("--film", help="use: for this film, not the world")
+    s.add_argument("--for", dest="picture", help="use: for this wanted picture, rNNN")
+    s.add_argument("--title")
+    s.add_argument("--clip", help="the text encoder's file")
+    s.add_argument("--vae", help="the VAE's file")
+    s.add_argument("--shift", help="the sampling shift; \"\" for none")
+    s.add_argument("--steps")
+    s.add_argument("--cfg")
+    s.add_argument("--sampler")
+    s.add_argument("--scheduler")
+    s.add_argument("--size", help="WxH, each a multiple of 32")
+    s.add_argument("--negative", help="the negative prompt")
+    s.add_argument("--recipe", help="add: a recipe by its name in the ComfyUI workspace's recipe folder")
+    s.add_argument("--of", help="add: the look a library picture was made with, rNNN, or a copy of a look, LKNNN")
+    s.add_argument("--json", action="store_true")
+
     s = sub("ready", cmd_ready)
     s.add_argument("--film")
     s.add_argument("--scene")
@@ -7388,8 +7977,12 @@ def build_parser() -> Parser:
     s.add_argument("--film", help="add: the film the scene is in (default: the only film); set: move it")
 
     s = sub("ref", cmd_ref)
-    s.add_argument("op", choices=["add", "set", "remove", "list", "state", "want", "fill"])
-    s.add_argument("target", nargs="?", help="add: the file | set, remove, state, fill: the library id rNNN")
+    s.add_argument("op", choices=["add", "set", "remove", "list", "state", "want", "fill", "another", "same-look", "check", "prepare"])
+    s.add_argument("target", nargs="?", help="add: the file | set, remove, state, fill, another, same-look, check, prepare: the library id rNNN")
+    s.add_argument("--fields", help="a Krea 2 prompt as its nine fields, JSON {name: words}; those not named stay: "
+                                    + ", ".join(krea_prompt.FIELDS))
+    s.add_argument("--fields-of", metavar="MARK", help="with --fields: the mark of the prompt they were split from; "
+                                                       "refused when it is another one now")
     s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)} | fill: the file")
     for flag in ("--tags", "--about", "--cast", "--location", "--scene", "--surface", "--prompt", "--prompt-file",
                  "--evidence", "--note"):
@@ -7399,6 +7992,15 @@ def build_parser() -> Parser:
     s.add_argument("--uses", help="how many generations it took; \"\" clears")
     real_flags(s)
     s.add_argument("--tag", help="list: only entries with this tag")
+
+    s = sub("picture", lambda a: pictures.command(sys.modules[__name__], a))
+    s.add_argument("op", choices=pictures.OPS)
+    s.add_argument("target", help="want: cast:NAME | location:NAME; make: the wanted entry rNNN; new: cast:NAME | library:rNNN; "
+                                  "keep, remove, restore: the library entry rNNN")
+    s.add_argument("value", nargs="?", help="keep, remove, restore: the picture made to choose from, cNN")
+    s.add_argument("--change", help="new: what is different in the new picture")
+    s.add_argument("--seen", help="new: the picture it starts from, as it was shown; refused when it is another one now")
+    s.add_argument("--route", help="want, make, new: how it is made: " + " | ".join(LIB_ROUTES))
 
     s = sub("learn", cmd_learn)
     s.add_argument("op", choices=["add", "set", "list"])
@@ -7599,7 +8201,7 @@ def build_parser() -> Parser:
 
 READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
          "archive")  # commands that only read the ledger (archive writes outside the project folder)
-LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock",
+LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock", "look",
             "session", "continuity")  # `list`
 # is a read
 
@@ -7608,7 +8210,7 @@ def is_read(a) -> bool:
     """A command that reads the ledger and writes nothing in the project folder. board and handoff write their
     files; package --write writes the job's package; both stay under the lock with every other write."""
     return (a.cmd in READS or (a.cmd == "package" and not a.write) or (a.cmd == "art" and a.op == "show")
-            or (a.cmd in LIST_OPS and getattr(a, "op", None) == "list"))
+            or (a.cmd in LIST_OPS and getattr(a, "op", None) == "list") or (a.cmd == "ref" and a.op == "check"))
 
 
 def panel_refusal(a) -> str | None:
@@ -7665,6 +8267,8 @@ def panel_refusal(a) -> str | None:
         return f"removing the variant {a.fid}"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
         return f"recording gate {a.name} as {a.state}"
+    if a.cmd == "picture" and a.op in pictures.DIRECTORS:
+        return f"choosing between the pictures made for library {a.target}"
     if a.cmd == "learn" and a.op == "set" and a.state is not None:
         return f"marking learning {a.target} {a.state}"
     if a.cmd == "flag" and a.op == "set" and a.state in ("addressed", "ignored"):

@@ -254,6 +254,8 @@ def director_act(a) -> str | None:
         return "filing a review's facts as flags"
     if a.cmd == "film" and a.review_arrivals is not None:
         return "turning a film's review on arrival on or off"
+    if a.cmd == "picture" and a.op in fp.pictures.DIRECTORS:
+        return "choosing between pictures"
     if a.cmd == "revert":
         return f"reverting change {a.n}"  # fp's panel refusal words
     if a.cmd == "archive":

@@ -120,6 +120,7 @@ export function itemHref(project, key, model, film = null) {
     case "cast":
     case "library":
     case "lock":
+    case "look":
       return to(here, "assets", k);
     case "location":
       return to(here, "assets", `place:${id}`);
@@ -210,15 +211,16 @@ export function affectedList(project, affected, model, title, onRamify, { rowLab
 
 /**
  * Run one op: the ramify wish goes with it, the result is shown in `host`. Resolves the answer, or null on a
- * refusal (its sentence shown in `host`, or beside the field `place(message)` returns).
+ * refusal (its sentence shown in `host`, or beside the field `place(message)` returns). `view(project, res, model)`: what a
+ * save shows, in place of the tool's lines and what no longer agrees; null for nothing.
  */
-export async function runOp(project, body, { host, ramify, model, place } = {}) {
+export async function runOp(project, body, { host, ramify, model, place, view = resultView } = {}) {
   const send = { ...body };
   if (ramify && ramify.checked()) send.ramify = true;
   if (host) clear(host);
   try {
     const res = await api.set(project, send);
-    if (host) add(host, resultView(project, res, model));
+    if (host) add(host, view(project, res, model));
     if (res && res.change && res.change.ramify) {
       // the box was ticked: Claude reviews the change in the changed item's discussion
       const said = ramifyStarter ? ramifyStarter(res.change) : "The review could not be started from here.";
@@ -249,6 +251,8 @@ const asText = (v) => (v === null || v === undefined ? "" : Array.isArray(v) ? v
 /** A field's value as its control holds it, from the server's value. */
 function toControl(spec, v) {
   switch (spec.kind) {
+    case "own":
+      return v;
     case "bool":
       return !!v;
     case "checks":
@@ -265,6 +269,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** The control's value as the op takes it; {error} when it cannot be sent. */
 function toBody(spec, v) {
   switch (spec.kind) {
+    case "own":
+      return spec.send(v);
     case "int": {
       const t = v.trim();
       if (t === "" && spec.clearable) return { value: "" };
@@ -302,6 +308,8 @@ function optionsOf(spec) {
 function buildControl(spec, onInput) {
   const label = spec.label;
   switch (spec.kind) {
+    case "own":
+      return spec.control(onInput);
     case "area": {
       const el = h("textarea", { class: "textarea", rows: spec.rows || 3, attrs: { "aria-label": label } });
       el.addEventListener("input", onInput);
@@ -360,11 +368,15 @@ function buildControl(spec, onInput) {
 // ----------------------------------------------------------------------------- the form
 /**
  * fieldForm({project, op, fixed, fields, values, title, saveLabel, model, onSaved, extra})
- * fields: [{key, label, kind: text|area|int|num|select|bool|checks|list|range, options?, hint?, required?, rows?,
- *           boxText?, clearable? (int, num: empty clears), empty?, says? (lower-case words a refusal names the field by)}]
+ * fields: [{key, label, kind: text|area|int|num|select|bool|checks|list|range|own, options?, hint?, required?, rows?,
+ *           boxText?, clearable? (int, num: empty clears), empty?, says? (lower-case words a refusal names the field by),
+ *           own: control(onInput) -> {el, get, set, focus} and send(value) -> {value} or {error}}]
  * values: the server's values by key, and `from_notes`: the keys whose words came from session notes, which their fields say. `fixed`: the op's identifying args (sid, scene, id, name...).
  * Resolves nothing; returns {el, refresh(values), dirty(), focus()}.
- * A field marked `required` is always sent (an add); the rest only when changed.
+ * A field marked `required` is always sent (an add); the rest only when changed. Fields marked `fold` stand together in one
+ * closed part under the others. onSaved(res, sent): `sent` holds the control values that were saved; what was typed since
+ * stays in the form as an unsaved change, and res.unsaved says so: a form that closes on its save stays open then. An add
+ * takes no typing while it is saved.
  */
 export function fieldForm({ project, op, fixed = {}, fields, values = {}, title, saveLabel = "Save", model, onSaved, extra }) {
   let server = {};
@@ -383,6 +395,9 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
   };
 
   const body = h("div", { class: "fm-fields" });
+  const folded = fields.filter((f) => f.fold);
+  const inner = h("div", { class: "fm-fields" });
+  const fold = folded.length ? h("details", { class: "fm-fold" }, h("summary", { class: "small" }, `More: ${folded.map((f) => (f.short || f.label).toLowerCase()).join(", ")}`), inner) : null;
   for (const spec of fields) {
     const ctl = buildControl(spec, () => sync());
     const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
@@ -407,13 +422,17 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
         sync();
       });
     }
-    body.appendChild(h("div", { class: `fm-row${spec.kind === "area" || spec.kind === "checks" ? " wide" : ""}` },
+    (spec.fold ? inner : body).appendChild(h("div", { class: `fm-row${spec.kind === "area" || spec.kind === "checks" || spec.kind === "own" ? " wide" : ""}` },
       field(spec.label + (spec.required ? " (needed)" : ""), ctl.el, spec.hint), origin, problem));
   }
 
   /** The row whose field a refusal names: "<key> must ...", or its fp flag "--<key>". */
   const place = (message) => {
-    const m = String(message);
+    const spot = named(String(message));
+    if (spot && fold && inner.contains(spot)) fold.open = true;
+    return spot;
+  };
+  const named = (m) => {
     for (const { spec, problem } of rows.values()) {
       const flag = `--${spec.key.replace(/_/g, "-")}`;
       if (m.startsWith(`${spec.key} `) || m.includes(`${flag} `) || m.includes(`${flag}=`) || m.endsWith(flag)) return problem;
@@ -432,10 +451,11 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
     clear(result);
     const keys = dirtyKeys();
     const send = { op, ...fixed };
+    const sent = Object.fromEntries(keys.map((k) => [k, rows.get(k).ctl.get()]));
     let bad = false;
     for (const k of keys) {
       const r = rows.get(k);
-      const out = toBody(r.spec, r.ctl.get());
+      const out = toBody(r.spec, sent[k]);
       if (out.error) {
         r.problem.textContent = out.error;
         bad = true;
@@ -449,16 +469,25 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
     }
     busy = true;
     sync();
+    const adds = fields.some((f) => f.required);
+    const at = document.activeElement;
+    if (adds) body.inert = inner.inert = true;
     const res = await runOp(project, send, { host: result, ramify, model, place });
     busy = false;
+    if (adds) {
+      body.inert = inner.inert = false;
+      if (!res && at && (body.contains(at) || inner.contains(at))) at.focus();
+    }
     if (res) {
       // what was sent is now the server's value: the form is clean until the re-read says otherwise
       for (const k of keys) {
+        server[k] = sent[k];
         const { ctl, origin } = rows.get(k);
         origin.textContent = "";
-        ctl.set(server[k] = ctl.get());
+        if (same(ctl.get(), sent[k])) ctl.set(sent[k]); // the dialog's guard reads what is typed against what was set
       }
-      if (onSaved) await onSaved(res);
+      res.unsaved = !adds && dirtyKeys().length > 0;
+      if (onSaved) await onSaved(res, sent);
     }
     sync();
   }
@@ -486,6 +515,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
   const el = h("div", { class: "fm" },
     title ? h("h3", { class: "fm-title" }, title) : null,
     body,
+    fold,
     extra || null,
     h("div", { class: "row wrap fm-foot" }, saveBtn, ramify.el, status),
     result);

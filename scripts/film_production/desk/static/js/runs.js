@@ -1,8 +1,9 @@
-// barsheet desk: one run panel for two of the tool runs the director starts from the page: a local H3 render (a job) and
-// a voice run (a scene's lines); a Gemini review has its own (reviewpanel.js). Prepare shows exactly
-// what would run, its cost (characters) and what past runs took. Both are prepared when the panel opens, so Start is the
-// one press, with what is missing or changed beside it. Then the running state from GET run, the end sentence, the tool's
-// last line and a link to the result. A refusal is shown as the server's sentence. Nothing starts by itself.
+// barsheet desk: one run panel for three of the tool runs the director starts from the page: a local H3 render (a job), a
+// voice run (a scene's lines) and a still (a wanted picture on this PC); a Gemini review has its own (reviewpanel.js).
+// Prepare shows exactly what would run, its cost (characters) and what past runs took. All are prepared when the panel
+// opens, so Start is the one press, with what is missing or changed beside it; the press that asks for a still starts it
+// too when nothing stands against it. Then the running state from GET run, the end sentence, the tool's last line and a
+// link to the result. A refusal is shown as the server's sentence.
 
 import { api } from "./api.js";
 import { h, add, clear, button, spinner, errorText, modal, fmt } from "./ui.js";
@@ -32,9 +33,18 @@ const KIND = {
     mine: (run, it) => run.scene === it.item,
     link: (p, it, model) => [itemHref(p, `timeline:${it.item}`, model), "Open the scene's cut and its placed sounds"],
   },
+  still: {
+    title: "Make this picture on this PC",
+    prepare: (p, it) => api.stillPrepare(p, { id: it.item, mark: it.mark, ...(it.n ? { n: it.n } : {}), ...(it.like ? { like: it.like } : {}) }),
+    start: (p, q) => api.stillStart(p, { quote: q.quote, confirm: q.entry }),
+    go: () => "Make the picture",
+    stop: (p, it) => api.stillStop(p, { id: it.item }),
+    mine: (run, it) => run.key === `library:${it.item}`,
+    link: (p, it, model) => [itemHref(p, `library:${it.item}`, model), "Open the picture"],
+  },
 };
 
-const RUN_WORDS = { local: "local render", voice: "voice run" };
+const RUN_WORDS = { local: "local render", voice: "voice run", still: "picture", paid: "paid take" };
 
 function refusal(host, e) {
   add(host, h("div", { class: "rn-refused", attrs: { role: "alert" } },
@@ -114,6 +124,20 @@ export const paidRow = (b, ...press) => [b && b.over ? h("div", { class: "rev-li
   h("div", { class: "row wrap" }, press)];
 export const budgetOver = (b) => `This take goes ${fmt.money(b.over)} over the budget of ${b.title || b.film}.`;
 
+/** A look in words: its id and name, and where it comes from. */
+export function lookWords(look) {
+  const name = [look.id, look.title].filter(Boolean).join(" ");
+  const from = { picture: "chosen for this picture", like: `as ${look.of} was made`, film: `the look of film ${look.of}`, world: "the world's default" }[look.source];
+  return [name, from].filter(Boolean).join(", ");
+}
+
+/** What the check of a Krea prompt against the guide found: each field that fails by name, then what is worth a look. */
+export function checkRows(rows) {
+  const all = arr(rows);
+  if (!all.length) return h("span", { class: "muted" }, "nothing in the prompt goes against it");
+  return h("div", {}, all.map((x) => h("div", { class: x.note ? "muted" : "amber" }, `${x.label}: ${x.says.slice(0, 1).toLowerCase()}${x.says.slice(1)}`)));
+}
+
 function quoteView(kind, q) {
   const facts = quoteFacts;
   const writes = typeof q.writes === "string" ? q.writes : many(q.writes).join("; ");
@@ -137,6 +161,24 @@ function quoteView(kind, q) {
       toolLines([...detail, ...arr(q.lines).map(String)]),
     ];
   }
+  if (kind === "still") {
+    const s = q.settings || {};
+    return [
+      facts([
+        ["Picture", [q.choose ? (q.n > 1 ? `${q.n} pictures to choose from, for ` : "one picture to choose from, for ") : "", q.about || q.entry, q.changed ? h("div", { class: "amber" }, "Its words or look changed since the page was read. This is what they are now.") : null]],
+        ["Cost", "none: it is made on this PC"],
+        timeRow(q.time),
+        ["Look", lookWords(q.look || {})],
+        ["Settings", [s.build, s.size, `${s.steps} steps`, `CFG ${s.cfg}`, s.sampler, s.scheduler, ...arr(s.also), `seed ${q.seed}`].filter(Boolean).join(", ")],
+        arr(s.loras).length ? ["LoRAs", listOr(s.loras.map((x) => `${x.name} ${x.strength}`), "")] : null,
+        ["Prompt, as sent", h("div", { class: "as-madewords" }, q.prompt || "")],
+        q.edit ? null : ["Krea guide", checkRows(q.check)],
+        q.negative ? ["Negative prompt", h("div", { class: "as-madewords" }, q.negative)] : null,
+        ["References", [q.edit ? `the picture it changes, ${q.edit.path}` : "", q.start ? `it starts from ${q.start.of}, ${q.start.path}, and repaints ${Math.round(q.start.denoise * 100)} % of it` : ""].filter(Boolean).join("; ") || "none: only the words are sent"],
+        many(q.problems).length ? tail[1] : null,
+      ]),
+    ];
+  }
   const lines = arr(q.lines);
   const skipped = many(q.skipped).map((x) => (typeof x === "string" ? x : `${x.id || ""} ${x.why || x.reason || ""}`.trim()));
   return [
@@ -156,18 +198,23 @@ function quoteView(kind, q) {
 }
 
 /**
- * runPanel(ctx, {kind: local|voice, item: job id | scene id, lines?, label?}) ->
- * {el, stop()}. Nothing runs until the director presses Start.
+ * runPanel(ctx, {kind: local|voice|still, item: job id | scene id | library id, lines?, label?}) ->
+ * {el, stop()}. Nothing runs until the director presses Start. `press` (a still): the panel was opened by the press that
+ * makes it, so it starts when the server says one press is enough (one_press in desk/runs.py). `done(run)`: called in place
+ * of the last lines when the run that goes here made all it was asked for.
  */
 export function runPanel(ctx, it) {
   const K = KIND[it.kind];
   const project = ctx.project;
   const body = h("div", { class: "rn-body" });
   const el = h("div", { class: "rn" }, body);
-  const S = { phase: "idle", quote: null, run: null, error: null, timer: 0, tick: 0, elapsedEl: null, other: null, model: null };
+  const S = { phase: "idle", quote: null, run: null, error: null, timer: 0, tick: 0, elapsedEl: null, other: null, model: null, stopping: false };
 
   const alive = () => el.isConnected || S.phase === "idle"; // before it is placed, it is still alive
 
+  /** Whether the picture this panel is for is made: one entry, one picture. An earlier run's was undone since, and one of
+      several to choose from fills nothing. */
+  const filled = () => it.kind === "still" && S.phase === "ended" && !S.earlier && !!S.run && S.run.state === "done" && !S.run.n;
   /** "02:31" since the run started (by the server's start time), or "" when it gave none. */
   function elapsedText() {
     const t0 = S.run && S.run.started ? Date.parse(S.run.started) : NaN;
@@ -200,8 +247,10 @@ export function runPanel(ctx, it) {
       const since = elapsedText();
       S.elapsedEl = since ? h("span", { class: "mono" }, since) : null;
       add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(),
-        since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
-        h("p", { class: "small muted" }, "Closing this panel does not stop the run."));
+        it.kind === "still" ? [S.run.n > 1 ? ` The pictures are being made, ${S.run.made || 0} of ${S.run.n} so far` : " The picture is being made", since ? [": ", S.elapsedEl] : "."]
+          : since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
+        h("p", { class: "small muted" }, it.kind === "still" ? "It goes on when you close this." : "Closing this panel does not stop the run."),
+        K.stop ? h("div", { class: "row" }, stopButton()) : null);
       if (S.error) refusal(body, S.error);
     } else if (S.phase === "ended" && S.run) {
       const r = S.run;
@@ -210,18 +259,18 @@ export function runPanel(ctx, it) {
       add(body,
         S.earlier ? h("div", { class: "small muted" }, `The last ${RUN_WORDS[it.kind]} here${r.ended ? `, ended ${fmt.datetime(r.ended)}` : ""}:`) : null,
         h("div", { class: `rn-end ${r.state === "done" ? "" : "amber"}`, attrs: { role: "status" } }, r.outcome || r.state),
-        href ? h("div", {}, h("a", { class: "btn small", href }, words)) : null,
+        href && (it.kind !== "still" || r.state === "done") ? h("div", {}, h("a", { class: "btn small", href }, words)) : null, // no picture, nothing to open
         toolLines(own));
     }
-    if (S.phase === "idle" || S.phase === "ended" || S.phase === "refused") {
+    if ((S.phase === "idle" || S.phase === "ended" || S.phase === "refused") && !filled() && !S.opening) {
       const prep = button(S.phase === "idle" ? "Prepare" : "Prepare again", { kind: "primary small", onClick: () => prepare() });
       prep.dataset.rn = "prepare";
       add(body,
-        S.phase === "idle" ? h("p", { class: "small muted" }, "Prepare shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press Start and confirm.") : null,
+        S.phase === "idle" ? h("p", { class: "small muted" }, "Prepare shows exactly what would run, what it costs and how long such runs took. Nothing starts until you press the button that starts it.") : null,
         h("div", { class: "row" }, prep));
       if (S.error) refusal(body, S.error);
     }
-    if (S.phase === "preparing") add(body, h("div", { class: "muted small" }, spinner(), " Preparing..."));
+    if (S.phase === "preparing" || S.opening) add(body, h("div", { class: "muted small" }, spinner(), " Preparing..."));
     if ((S.phase === "ready" || S.phase === "starting") && S.quote) {
       const q = S.quote;
       add(body, quoteView(it.kind, q));
@@ -235,6 +284,25 @@ export function runPanel(ctx, it) {
     }
   }
 
+  function stopButton() {
+    const b = button(S.stopping ? "Stopping..." : "Stop", { small: true, title: "Takes this job out of ComfyUI; any other job there goes on", onClick: async () => {
+      if (S.stopping) return;
+      S.stopping = true;
+      S.error = null;
+      paint();
+      try {
+        await K.stop(project, it);
+      } catch (e) {
+        S.stopping = false;
+        S.error = e;
+        if (alive()) paint();
+      }
+    } });
+    b.dataset.rn = "stop";
+    if (S.stopping) b.setAttribute("aria-disabled", "true");
+    return b;
+  }
+
   function confirmRow() {
     if (S.phase === "starting") return h("div", { class: "muted small", attrs: { role: "status" } }, spinner(), " Starting...");
     const go = button(K.go(S.quote), { kind: "primary run-go", onClick: () => start() });
@@ -246,7 +314,8 @@ export function runPanel(ctx, it) {
       h("div", { class: "row wrap" }, go));
   }
 
-  async function prepare() {
+  /** `press`: the press that opened the panel, which starts it too when nothing stands first; no later press does. */
+  async function prepare(press = false) {
     if (S.phase === "preparing" || S.phase === "starting" || S.phase === "running") return;
     S.phase = "preparing";
     S.error = null;
@@ -260,6 +329,7 @@ export function runPanel(ctx, it) {
       S.phase = "refused";
     }
     if (alive()) paint();
+    if (press && S.phase === "ready" && S.quote.one_press && el.isConnected) await start(); // closed meanwhile: nothing starts
   }
 
   async function start() {
@@ -269,15 +339,19 @@ export function runPanel(ctx, it) {
     S.error = null;
     paint();
     try {
-      S.quote = await K.prepare(project, it, S.quote.mark); // the check again, against what this panel shows
-      if (S.quote.changed.length) {
-        S.phase = "ready";
-        return paint();
+      // the check again, against what this panel shows; a still's start does it itself, and keeps the seed that was shown
+      if (it.kind !== "still") {
+        S.quote = await K.prepare(project, it, S.quote.mark);
+        if (S.quote.changed.length) {
+          S.phase = "ready";
+          return paint();
+        }
       }
       const res = await K.start(project, S.quote);
       S.run = res && res.run ? res.run : null;
       S.quote = null;
       S.phase = "running";
+      S.stopping = false;
       paint();
       poll();
     } catch (e) {
@@ -309,32 +383,38 @@ export function runPanel(ctx, it) {
       S.earlier = S.phase === "idle"; // read on opening: an earlier run, not one started here
       S.run = run;
       S.phase = "ended";
+      S.error = null;
+      if (!S.earlier && it.done && el.isConnected && run.state === "done" && (!run.n || run.made === run.n)) return void it.done(run);
     } else if (busy && S.phase !== "running") {
-      S.other = `A ${RUN_WORDS[it.kind]} is going for this project (${busy.job || busy.key || busy.scene || "another item"}); a start now would be refused.`;
+      S.other = `${(busy.kind || it.kind) === "still" ? "A picture is being made" : `A ${RUN_WORDS[busy.kind] || RUN_WORDS[it.kind]} is going`} for ${busy.project && busy.project !== project ? `the world ${busy.project}` : "this project"} (${String(busy.job || busy.key || busy.scene || "another item").replace(":", " ")}); a start now would be refused.`;
     }
     if (el.isConnected) paint();
     if (S.phase === "running" || busy) S.timer = setTimeout(poll, POLL_MS);
   }
 
+  S.opening = !!it.press; // no "Prepare" to press meanwhile
   paint();
   // what this item's last run did, and whether a run of this kind is going now; read once on opening
   Promise.resolve().then(async () => {
     try { S.model = await api.model(project); } catch { S.model = null; }
     await poll();
-    if (!S.other && (S.phase === "idle" || S.earlier)) prepare();
+    S.opening = false;
+    if (!S.other && el.isConnected && !filled() && (S.phase === "idle" || S.earlier)) prepare(!!it.press);
+    else if (it.press) paint();
   });
   return { el, stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
 }
 
-/** A dialog holding one run panel. `title` defaults to the kind's own words. */
+/** A dialog holding one run panel. `title` defaults to the kind's own words; `it.closed()` when it closes. `it.told(run)`:
+ * the run gave what was asked, so the dialog closes by itself and this says it; one that failed, was stopped or gave less stays. */
 export function openRun(ctx, it) {
   const review = it.kind === "review";
-  const panel = review ? reviewPanel(ctx, it) : runPanel(ctx, it);
-  modal({
+  const panel = review ? reviewPanel(ctx, it) : runPanel(ctx, { ...it, done: it.told ? (run) => { m.close(); it.told(run); } : null });
+  const m = modal({
     title: `${it.title || (review ? "Review with Gemini" : KIND[it.kind].title)}${it.label ? `: ${it.label}` : ""}`,
     body: panel.el,
     wide: true,
-    onClose: () => panel.stop(),
+    onClose: () => { panel.stop(); if (it.closed) it.closed(); },
   });
   const first = panel.el.querySelector("[data-rn=prepare]");
   if (first) first.focus();
@@ -344,8 +424,8 @@ export function openRun(ctx, it) {
 export function reviewButton(ctx, key, label) {
   return [button("Review with Gemini", { small: true, title: "Shows what would be sent first", onClick: () => openRun(ctx, { kind: "review", item: key, label }) })];
 }
-/** The same, as a row of the item's More. */
-export const reviewItem = (ctx, key, label) => ["Review with Gemini", () => openRun(ctx, { kind: "review", item: key, label })];
+/** The same, as a row of the item's More. file: one picture of several. */
+export const reviewItem = (ctx, key, label, file) => ["Review with Gemini", () => openRun(ctx, { kind: "review", item: key, label, file })];
 
 /** A READY entry from a turn: the button that opens that item's run panel (paid: the job on Shots). */
 export function readyButton(ctx, r) {

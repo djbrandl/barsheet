@@ -3,7 +3,7 @@
 // model's `vocab`; after a save the model is re-read and the forms take its values without dropping what was typed.
 
 import { api } from "./api.js";
-import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, spinner, errorText, mediaThumb, toast } from "./ui.js";
+import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast } from "./ui.js";
 import { fieldForm, opAction, runOp, ramifyToggle, saveNotices, withDialogRamify, refusalView } from "./form.js";
 import { sourceFields } from "./sources.js";
 
@@ -64,9 +64,9 @@ function voicesBlock(again) {
 
 /**
  * Open a dialog that loads the model, builds its forms with `build(data, again)` -> {el, refresh?(data)} and re-reads
- * after every save that leaves it open (`again()`), telling the shell; `added(res)` closes it with a notice (saved). Returns nothing; the dialog returns focus to what opened it.
+ * after every save that leaves it open (`again()`), telling the shell; `added(res)` closes it with a notice (saved). `ramify` false: no "Review ramifications" in it. Returns nothing; the dialog returns focus to what opened it.
  */
-function formDialog(ctx, title, { inbox = false, build }) {
+export function formDialog(ctx, title, { inbox = false, ramify: asks = true, build }) {
   const project = ctx.project;
   const body = h("div", { class: "fm-dialog" }, h("div", { class: "muted" }, spinner(), " Reading the model..."));
   let closed = false;
@@ -74,7 +74,7 @@ function formDialog(ctx, title, { inbox = false, build }) {
   // a view that holds its redraws while a dialog is up passes `dialogOpened` / `dialogClosed` on the ctx
   if (ctx.dialogOpened) ctx.dialogOpened();
   // one "Review ramifications" for the whole dialog, in its footer: every save in the dialog reads it
-  const ramify = ramifyToggle();
+  const ramify = asks ? ramifyToggle() : { el: null, checked: () => false };
   const m = modal({ title, body, wide: true, foot: [ramify.el], onClose: () => { closed = true; if (ctx.dialogClosed) ctx.dialogClosed(); } });
   const again = async () => {
     try {
@@ -105,8 +105,12 @@ function savedWords(title) {
   return add ? `The ${add[1]} is added.` : `${title.replace(/^(?:Cast|Place): /, "")} is saved.`;
 }
 
-/** After a save: the dialog closes and a short notice says what was saved, what the tool notes, what no longer agrees. */
+/**
+ * After a save: the dialog closes and a short notice says what was saved, what the tool notes, what no longer agrees. With
+ * words typed while it was saved it stays open: the form says that they are not saved.
+ */
 function saved(ctx, title, res, close, { said, go, after } = {}) {
+  if (res && res.unsaved) return void (after && after());
   close();
   const n = arr(res && res.affected).length;
   const notes = saveNotices(res);
@@ -117,7 +121,7 @@ function saved(ctx, title, res, close, { said, go, after } = {}) {
   if (go) go();
 }
 
-const vocab = (data, key) => arr(data.model.vocab && data.model.vocab[key]);
+export const vocab = (data, key) => arr(data.model.vocab && data.model.vocab[key]);
 const castNames = (data) => arr(data.model.cast).map((c) => c.name);
 const placeNames = (data) => arr(data.model.locations).map((l) => l.name);
 const sceneOf = (data, sid) => arr(data.model.scenes).find((s) => s.sid === sid) || null;
@@ -130,11 +134,11 @@ function inboxOptions(data, test) {
 /** Options for a sheet or plate: the inbox pictures, then the library's own pictures that name `name` (under `key`). */
 function pictureOptions(data, key, name) {
   const named = arr(data.model.library).filter((e) => name && !e.wanted && e.kind === "image" && e.file && e.file.exists && arr(e[key]).includes(name));
-  return [...inboxOptions(data, IMAGE_EXT), ...named.map((e) => [e.path, `library ${e.id}: ${e.file.name}`])];
+  return [...inboxOptions(data, IMAGE_EXT), ...named.map((e) => [e.path, `${((e.parent && e.parent.change) || e.about || e.file.name).slice(0, 80)} (${e.id})`])];
 }
 
 /** A remove button: after the op the dialog shows its lines and what no longer agrees (`shown(res)`). */
-function removeAction(ctx, label, body, what, shown) {
+export function removeAction(ctx, label, body, what, shown) {
   return opAction({
     project: ctx.project, label, kind: "small danger", body,
     confirm: () => confirmDialog({ title: label, text: what, confirmLabel: "Remove", kind: "danger" }),
@@ -482,6 +486,67 @@ export function openLibraryForm(ctx, id) {
   });
 }
 
+/**
+ * A Krea 2 prompt as its nine fields (ref.set with `fields`); `e.write` is the assets read's {fields, kept, check}. Fields
+ * not on record yet (split from one text, or taken from what the world has written) count as a change until saved.
+ */
+export function openKreaPrompt(ctx, e) {
+  const triggers = arr(e.look_now && e.look_now.settings && e.look_now.settings.triggers);
+  return formDialog(ctx, `The prompt of ${e.id}, ${e.about || "a picture"}`, {
+    ramify: false, // it touches this one picture, which is not made yet
+    build: (data, again, close, added) => {
+      const guide = h("p", { class: "small muted" }, spinner(), " Reading the Krea guide...");
+      const boxes = new Map();
+      const hints = new Map();
+      let base = {};
+      let kept = !!e.write.kept;
+      const control = (onInput) => {
+        const el = h("div", { class: "fm-nine" });
+        const now = () => ({ words: Object.fromEntries([...boxes].map(([k, b]) => [k, b.value])), kept: true });
+        for (const [k, label] of vocab(data, "krea_fields")) {
+          const box = h("textarea", { class: "textarea", rows: 2, attrs: { "aria-label": label } });
+          box.addEventListener("input", onInput);
+          boxes.set(k, box);
+          hints.set(k, h("span", {}));
+          el.appendChild(field(label, box, hints.get(k)));
+        }
+        return { el, get: now, set: (v) => { base = v.words; for (const [k, b] of boxes) b.value = b.defaultValue = v.words[k] || ""; }, focus: () => boxes.values().next().value.focus() };
+      };
+      const send = (v) => {
+        const said = Object.fromEntries(Object.entries(v.words).filter(([k, x]) => !kept || x !== (base[k] || ""))); // only what changed: another's edit of the rest stays
+        return Object.keys(said).length ? { value: said } : { value: v.words };
+      };
+      const form = fieldForm({
+        project: ctx.project, op: "ref.set", model: data.model, saveLabel: "Save the prompt",
+        fixed: { id: e.id, get of() { return kept ? undefined : e.write.of; } }, // the prompt they were split from: refused when it is another one by now
+        fields: [{ key: "fields", label: "Nine fields, sent as one prompt in this order", kind: "own", control, send }],
+        values: { fields: { words: Object.fromEntries(vocab(data, "krea_fields").map(([k]) => [k, e.write.fields[k] || ""])), kept: !!(e.write.kept || e.prompt) }, from_notes: e.write.from_notes ? ["fields"] : [] }, // a prefill can be saved as it is; a split alone changes nothing
+        onSaved: async (res, sent) => {
+          base = sent.fields.words;
+          kept = true;
+          const n = arr(res.check).filter((x) => !x.note).length;
+          const empty = Object.values(sent.fields.words).every((x) => !x.trim());
+          added({ ...res, affected: arr(res.affected).filter((x) => x && x.item === `library:${e.id}`) }, {
+            said: `The prompt of ${e.id} is saved.${n && !empty ? ` The Krea guide misses ${n === 1 ? "one thing" : `${n} things`} in it: ${n === 1 ? "it stands" : "they stand"} on its card.` : ""}` });
+          await refreshAll(ctx).catch(() => {});
+        },
+      });
+      api.kreaGuide().then((g) => {
+        guide.textContent = g.there ? "Under each field: what the Krea guide says goes in it."
+          : "The Krea guide was not found in the ComfyUI folder, or its list changed. The check still runs.";
+        guide.className = `small ${g.there ? "muted" : "amber"}`;
+        for (const x of arr(g.fields)) if (hints.has(x.key)) hints.get(x.key).textContent = x.words;
+      }, (err) => { guide.textContent = errorText(err); guide.className = "hint red"; });
+      return {
+        el: h("div", {},
+          h("p", { class: "small muted" }, e.write.kept ? "The fields as they were saved." : e.prompt ? "The prompt was written as one text. It is split here; nothing is changed until you save." : "Filled from what is written about the picture, its cast and its places. Nothing is saved yet."),
+          triggers.length ? h("p", { class: "small muted" }, `The look puts its own words in front when the picture is made: ${triggers.join(", ")}.`) : null,
+          guide, form.el),
+      };
+    },
+  });
+}
+
 /** Add an inbox file to the library (ref.add: the file moves to the references folder). */
 export function openLibraryAdd(ctx, file) {
   return formDialog(ctx, `Add ${file.name} to the library`, {
@@ -514,6 +579,29 @@ export function openWantedAdd(ctx, preset = {}) {
         onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
       });
       return { el: h("div", {}, h("p", { class: "small muted" }, "It is listed as wanted until its file is dropped in. Nothing makes it by itself."), form.el) };
+    },
+  });
+}
+
+/** A wanted picture with the look of picture `e` and the subject written here (ref.samelook). */
+export function openSameLook(ctx, e, done) {
+  return formDialog(ctx, `The look of ${e.id}, a different subject`, {
+    ramify: false, // a new entry, which nothing uses yet
+    build: (data, again, close, added) => {
+      const fields = libFields(data, { made: false }).filter((f) => f.key !== "route");
+      const first = (f) => (f.key === "about" ? { ...f, required: true, label: "What the new picture shows" } : f);
+      const open = ["about", "prompt"];
+      const form = fieldForm({
+        project: ctx.project, op: "ref.samelook", fixed: { id: e.id }, saveLabel: "Add the wanted picture", model: data.model,
+        fields: [...open.map((k) => first(fields.find((f) => f.key === k))), ...fields.filter((f) => !open.includes(f.key)).map((f) => ({ ...f, fold: true }))],
+        values: { tags: arr(e.tags), scenes: [] },
+        onSaved: async (res) => {
+          added({ ...res, affected: [] }, { said: "The wanted picture is added." }); // nothing uses it yet
+          await refreshAll(ctx).catch(() => {});
+          if (done && res.change) done(res.change.item);
+        },
+      });
+      return { el: h("div", {}, h("p", { class: "small muted" }, "The model build, the LoRAs and the settings go along as this picture was made with. Nothing is made yet."), form.el) };
     },
   });
 }

@@ -53,7 +53,7 @@ export function sendRows(q, label) {
 const refused = (e) => h("div", { class: "rn-refused", attrs: { role: "alert" } },
   h("div", { class: "red" }, errorText(e)), arr(e && e.lines).length ? h("ul", { class: "rn-list" }, e.lines.map((x) => h("li", {}, x))) : null);
 
-/** reviewPanel(ctx, {item: key, brief?, label?}) -> {el, stop(), going()}. going: sent, and nothing says it failed. */
+/** reviewPanel(ctx, {item: key, brief?, label?, file?}) -> {el, stop(), going()}. going: sent, and nothing says it failed. */
 export function reviewPanel(ctx, it) {
   const { project } = ctx;
   const body = h("div", { class: "rn-body" });
@@ -118,7 +118,7 @@ export function reviewPanel(ctx, it) {
     S.error = null;
     paint();
     try {
-      const q = await api.reviewPrepare(project, { key: it.item, brief: it.brief || "review" });
+      const q = await api.reviewPrepare(project, { key: it.item, brief: it.brief || "review", ...(it.file ? { file: it.file } : {}) });
       if (S.over) return void drop(q);
       S.quote = q;
       S.phase = "ready";

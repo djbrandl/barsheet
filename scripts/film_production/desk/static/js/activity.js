@@ -84,9 +84,10 @@ export async function openUndo(ctx, { n = "last", item, label }) {
   view.focus();
 }
 
-/** The news of a save with its Undo, one press: `n` is the change's number, from the answer to the save. A refusal says why. */
-export function toastUndo(ctx, words, n) {
-  if (!n) return void toast(words, "ok");
+/** The news of a save or a run with its Undo. `n`: the change's number, from the answer to the save: one press puts it back,
+ * and a refusal says why. Without it, `item` (its thread key) and `label`: what goes back is shown first. */
+export function toastUndo(ctx, words, { n, item, label } = {}) {
+  if (!n) return void toast(item ? [words, " ", button("Undo", { small: true, onClick: () => openUndo(ctx, { item, label }) })] : words, "ok", item ? 15000 : undefined);
   const undo = button("Undo", { small: true, onClick: async () => {
     undo.disabled = true;
     try {

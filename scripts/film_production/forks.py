@@ -23,6 +23,16 @@ def parent(data: dict, film: dict) -> dict | None:
     return {"film": was["film"], "title": str((now_ or was).get("title") or was["film"]), "gone": now_ is None}
 
 
+def line_of(film: dict) -> list[str]:
+    """The films a variant comes from, the nearest first, kept with it since one in between may be gone from the world.
+    One made before they were kept names the nearest alone."""
+    was = film.get("forked_from")
+    if not isinstance(was, dict):
+        return []
+    ids = was.get("films") if isinstance(was.get("films"), list) else [was.get("film")]
+    return [x for x in ids if isinstance(x, str)]
+
+
 def job_name(fid: str, jid: str) -> str:
     """The id of a job's copy: the variant's id first, so that no id starts with another job's. Film ids are never given
     again, so neither is this."""

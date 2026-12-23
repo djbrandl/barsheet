@@ -404,24 +404,57 @@ def _mend(fp, L, a) -> int:
 
 # --------------------------------------------------------------------------- what may leave this PC
 def from_notes(entry: dict, *fields: str) -> None:
-    entry["from_notes"] = sorted({*(entry.get("from_notes") or []), *(f for f in fields if entry.get(f))})
+    if marked := sorted({*(entry.get("from_notes") or []), *(f for f in fields if entry.get(f))}):
+        entry["from_notes"] = marked
 
 
 def by_hand(entry: dict, field: str, words, who: str) -> None:
     """The field is about to hold these words: when the director wrote them they are theirs now. A turn's edit, or a form
     saved with the field as it was, leaves the mark."""
-    marked = entry.get("from_notes")
-    if who == "director" and entry.get(field) != words and isinstance(marked, list) and field in marked:
-        entry["from_notes"] = [x for x in marked if x != field]
+    if who != "director" or entry.get(field) == words:
+        return
+    if field in _marked(entry):
+        entry["from_notes"] = [x for x in entry["from_notes"] if x != field]
         if not entry["from_notes"]:
             del entry["from_notes"]
+    if field in _built(entry):
+        entry[BUILT] = {k: v for k, v in entry[BUILT].items() if k != field}
+        if not entry[BUILT]:
+            del entry[BUILT]
+
+
+BUILT = "built_from"  # on an entry: {a field: [the path of each field its words were put together from]}
+
+
+def built(fp, data: dict, entry: dict, field: str, paths: list[list[str]]) -> None:
+    """The field's words were just put together from those of other fields (a picture's prompt from its cast's descriptions):
+    it carries their mark, and in a world with session notes it names them, so that retelling can ask who wrote them."""
+    said = [list(map(str, p)) for p in paths if isinstance(x := fp.changes.at(data, p), str) and x.strip()]
+    if any(p[-1] in _marked(fp.changes.at(data, p[:-1])) for p in said):
+        from_notes(entry, field)
+    if said and has_notes(data):
+        entry[BUILT] = {**_built(entry), field: said}
+
+
+def mark_of(entry: dict, field: str) -> dict:
+    """The field's mark for a copy of its words elsewhere: {"from_notes": [field]}, or {}."""
+    return {"from_notes": [field]} if field in _marked(entry) else {}
+
+
+def _built(entry) -> dict:
+    return entry[BUILT] if isinstance(entry, dict) and isinstance(entry.get(BUILT), dict) else {}
+
+
+def has_notes(data: dict) -> bool:
+    """Whether the world has or had session notes."""
+    return bool(data.get("sessions_seq") or data.get("sessions"))
 
 
 NAMES = ("title", "name")  # what a film or a scene is called by
 
 
-def _marked(entry: dict) -> list:
-    return entry["from_notes"] if isinstance(entry.get("from_notes"), list) else []
+def _marked(entry) -> list:
+    return entry["from_notes"] if isinstance(entry, dict) and isinstance(entry.get("from_notes"), list) else []
 
 
 def may_leave(entry: dict, field: str) -> str:
@@ -441,7 +474,12 @@ def outgoing(fp, L):
     written them from those. `retells` (retelling) and `retold` (retold_in) tell what goes and may retell the notes."""
     def copied(x):
         if isinstance(x, dict):
-            return {k: may_leave(x, k) if isinstance(v, str) else copied(v) for k, v in x.items()}
+            new = {k: may_leave(x, k) if isinstance(v, str) else copied(v) for k, v in x.items()}
+            if "prompt" in _marked(x):  # a picture's prompt stands beside itself once more: in its fields, in its recipe
+                new.pop("prompt_fields", None)
+                if isinstance(new.get("recipe"), dict) and isinstance(new["recipe"].get("prompts"), dict):
+                    new["recipe"]["prompts"]["positive"] = ""
+            return new
         return [copied(v) for v in x] if isinstance(x, list) else x
     out = copy.copy(L)
     out.data = copied(L.data)
@@ -455,15 +493,36 @@ def outgoing(fp, L):
     out.flags_left = sum(held and x.get("state") in ("open", "task") for x, held in zip(flags, stay))
     out.unnamed, out.clean = unnamer(L.data), cleaner(fp, L)
     held = [x["id"] for x in _entries(L.data) if {*NAMES, "about", "background", "purpose"} & set(_marked(x))]
+    said = list(_held_words(L.data))
 
     def withheld(text: str) -> list[str]:
-        ids = [x for x in held if re.search(rf"(?<!\w){re.escape(x)}(?!\w)", text)]
+        def named(x):
+            return re.search(rf"(?<!\w){re.escape(x)}(?!\w)", text)
+        ids = [x for x in held if named(x)]
         return ([f"what comes from your session notes in {', '.join(ids)}: the words are left out, the id stands for the name"]
-                if ids else []) + passages(text)
+                if ids else []) + [f"{what}, which comes from your session notes" for name, what in said if named(name)] + passages(text)
     out.withheld = withheld
     out.retells = retelling(fp, L)
     out.retold = lambda text: retold_in(out, text)
+
+    def retells_new(entry: dict, field: str) -> bool:
+        """For words of a library entry that may not be saved yet: then as the fields they were put together from."""
+        path = ["library", str(entry.get("id")), field]
+        return any(map(out.retells, [path] if fp.changes.at(L.data, path) == entry.get(field) else _built(entry).get(field, [])))
+    out.retells_new = retells_new
     return out
+
+
+def _held_words(data: dict):
+    """(what a text names it by, what it is called) of each description and prompt that came from session notes."""
+    for book in ("cast", "locations"):
+        for name, e in (data["bible"].get(book) or {}).items():
+            if "about" in _marked(e):
+                yield name, f"the description of {name}"
+    for e in _dicts(data.get("library")):
+        for k, what in (("about", "description"), ("prompt", "prompt")):
+            if k in _marked(e) or k == "prompt" and "prompt" in _marked(e.get("made_with")):
+                yield e["id"], f"the {what} of {e['id']}"
 
 
 RETOLD = "Written after your session notes: it may retell them."  # beside a text in a list of what goes; it stops nothing
@@ -471,25 +530,28 @@ ACCEPTING = re.compile(r"(?:From v\d+|What the draft assumed): (?:\d+ accepted(?
 
 
 def retelling(fp, L):
-    """fn(path, version=None) -> whether the words there may retell the session notes: written since the world has notes, and
-    not by the director, or nobody can tell by whom. path: the keys down to a field or a version (changes.py). Read off the
-    log, which has who made each change: the last one to these words decides. One that was undone does not count, nor does
-    accepting or striking what a draft assumed, which writes no words."""
-    if not (L.data.get("sessions_seq") or L.data.get("sessions")):
-        return lambda path, version=None: False
+    """fn(path, version=None, until=None) -> whether the words there may retell the session notes: written since the world has
+    notes, and not by the director, or nobody can tell by whom. path: the keys down to a field or a version (changes.py). Read
+    off the log, which has who made each change: the last one to these words decides. One that was undone does not count, nor
+    does accepting or striking what a draft assumed, which writes no words. What a press of the director's put together from other
+    fields (built), and the prompt a picture was made with, are as those words were then: until, a place in the log."""
+    if not has_notes(L.data):
+        return lambda path, version=None, until=None: False
     log, first = L.data["log"], _first_notes(L.data)
     touched: dict[tuple, list] = {}  # the path of a change -> [(place in the log, its entry, the change)]
     for i, e in enumerate(log):
         for c in e.get("changes") or []:
             touched.setdefault(tuple(map(str, c["path"])), []).append((i, e, c))
 
-    def last(path: tuple) -> tuple[int, str | None, dict] | None:
+    def last(path: tuple, until: int | None) -> tuple[int, str | None, dict] | None:
         """(place in the log, who, the change) of the last one that stands."""
         found = [(i, e, c) for n in range(1, len(path) + 1) for i, e, c in touched.get(path[:n], ())
                  if "cut" not in c and (n == len(path) or fp.changes.at(c.get("after", c.get("before")), path[n:]) is not fp.changes.MISSING)]
         stands, undone = {}, {}
         for i, e, c in sorted(found + [(i, e, c) for i, e, c in touched.get((*path, "sha1"), ())], key=lambda x: x[0]):
             was = e.get("reverts")
+            if until is not None and i > until:
+                break
             if was is not None:
                 if was in stands:
                     undone[e.get("n")] = was, stands.pop(was)
@@ -502,14 +564,30 @@ def retelling(fp, L):
                 stands[e.get("n")] = i, None if copied else e.get("by"), c
         return max(stands.values(), key=lambda x: x[0], default=None)
 
-    def retells(path, version: dict | None = None) -> bool:
+    def sources(path: tuple, until: int) -> list:
+        """What the words at a path were put together from (built), as it was then."""
+        at = (*path[:-1], BUILT, path[-1])
+        found = [(i, at[n:], c) for n in range(1, len(at) + 1) for i, _, c in touched.get(at[:n], ()) if i <= until]
+        if not found:
+            return []
+        _, rest, c = max(found, key=lambda x: x[0])
+        said = fp.changes.at(L.data, at) if "cut" in c else fp.changes.at(c["after"], rest) if "after" in c else None
+        return [p for p in said if isinstance(p, list)] if isinstance(said, list) else []
+
+    def retells(path, version: dict | None = None, until: int | None = None) -> bool:
         path = tuple(map(str, path))
         if version:
             f = fp.abs_path(L, version["path"])
             if f.is_file() and fp.facts(f)[0] != version.get("sha1"):  # written over, and the ledger does not know by whom
                 return first is None or datetime.fromtimestamp(f.stat().st_mtime, timezone.utc).strftime(
                     "%Y-%m-%dT%H:%M:%SZ") >= str(log[first].get("date") or "")
-        act = last(path)
+        act = last(path, until)
+        if "made_with" in path and act is not None and first is not None:
+            entry, made = (x if isinstance(x, dict) else {} for x in (
+                fp.changes.at(L.data, path[:2]), fp.changes.at(L.data, path[:path.index("made_with") + 1])))
+            pick = made["start"].get("of") if isinstance(made.get("start"), dict) else fp.pictures.in_use(entry) if path[2] == "made_with" else None
+            return act[0] >= first and (bool(made.get("changed")) or retells(  # one like another, or kept, has the words of that one
+                (*path[:2], "candidates", pick, *path[path.index("made_with"):]) if pick else (*path[:2], "prompt"), until=act[0]))
         if act is None:
             return first is None or bool(version) and str(version.get("date") or "") > str(log[first].get("date") or "")
         if first is not None and act[0] < first:
@@ -517,7 +595,8 @@ def retelling(fp, L):
         up = version and version.get("parent")
         if up and act[1] == "director" and ACCEPTING.fullmatch(version.get("note") or ""):
             return retells((*path[:-1], up))
-        return act[1] != "director"
+        return act[1] != "director" or any(
+            retells(p, until=act[0] - (tuple(p) == path)) for p in sources(path, act[0]))
     return retells
 
 
@@ -547,6 +626,12 @@ def texts_retelling(fp, L, film: dict) -> int:
 
 def _fields(data: dict):
     """(what it is called, its path, its words) of every field of prose in a ledger."""
+    def words_in(e, *keys):
+        """(the entry there, whatever a hand edit left)"""
+        for k in keys:
+            e = e.get(k) if isinstance(e, dict) else None
+        return e if isinstance(e, dict) else {}
+
     def of(what: str, entry: dict, path: list, *keys: str):
         return [(what, [*path, k], entry[k]) for k in keys if isinstance(entry.get(k), str) and k not in _marked(entry)]
     yield from of("the world's background", data, [], "background")
@@ -558,6 +643,17 @@ def _fields(data: dict):
     for key, what, k in (("library", "the description of", "about"), ("locks", "lock", "text"), ("flags", "flag", "text")):
         for e in _dicts(data.get(key)):
             yield from of(f"{what} {e.get('id')}", e, [key, str(e.get("id"))], k)
+    for e in _dicts(data.get("library")):
+        at = ["library", e["id"]]
+        yield from of(f"the change in the new look {e['id']}", words_in(e, "parent"), [*at, "parent"], "change")
+        yield from of(f"the prompt of {e['id']}", e, at, "prompt")
+        yield from of(f"the prompt {e['id']} was made with", words_in(e, "made_with"), [*at, "made_with"], "prompt")
+        for c in _dicts(e.get("candidates")):
+            yield from of(f"the words of a picture made for {e['id']}", c, [*at, "candidates", c["id"]], "label")
+            yield from of(f"the words of a picture made for {e['id']}", words_in(c, "made_with"), [*at, "candidates", c["id"], "made_with"], "prompt")
+    for k in _dicts(data.get("looks")):
+        yield from of(f"the look {k['id']}", k, ["looks", k["id"]], "title", "source")
+        yield from of(f"the look {k['id']}", words_in(k, "recipe", "prompts"), ["looks", k["id"], "recipe", "prompts"], "negative")
     for sc in _dicts(data.get("scenes")):
         at = ["scenes", sc["id"]]
         yield from of(f"the words of scene {sc['id']}", sc, at, "name", "purpose")
@@ -569,14 +665,19 @@ def _fields(data: dict):
 
 def retold_in(L, text: str) -> list[str]:
     """What of the ledger stands in a text that goes and may retell the notes, by name. L: outgoing's. A field is found by the
-    first words it has there, since a request may cut it."""
+    first words it has there, since a request may cut it; a picture's prompt by more of them, since every sheet's begins alike."""
     runs = {n: set(_runs(text, n)) for n in range(1, 5)}
+    whole = f" {' '.join(m.lower() for m in WORD.findall(text))} "
     out: list[str] = []
     for what, path, said in _fields(L.data):
-        start = tuple(m.lower() for m in WORD.findall(L.clean(said))[:4])
-        if start and what not in out and start in runs[len(start)] and L.retells(path):
+        start = tuple(m.lower() for m in WORD.findall(L.clean(said))[:PROMPT_START if path[-1] == "prompt" else 4])
+        there = start in runs[len(start)] if 0 < len(start) <= 4 else bool(start) and f" {' '.join(start)} " in whole
+        if there and what not in out and L.retells(path):
             out.append(what)
     return out
+
+
+PROMPT_START = 24  # words: past how a sheet or plate opens (krea_prompt.OPENS)
 
 
 def _entries(data: dict) -> list[dict]:

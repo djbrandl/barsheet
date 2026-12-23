@@ -54,6 +54,11 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
     ok(capsys, "job", world, "s01", "add", "c1", "--shots", "sh020", "--duration", "10", "--target", "h3")
     ok(capsys, "job", world, "s01", "set", "c1", "--h3-mode", "i2v", "--continuity", "chain")
     segment = ("job", world, "s01", "segment", "c1", "add", "--panel", "r001")
+    ok(capsys, "ref", world, "add", touch(world / "refs/door.png", "door"))
+    data = ledger(world)
+    door = next(x for x in data["library"] if str(x.get("path")).endswith("door.png"))
+    door["candidates"] = [{"id": "c01", "path": Path(touch(world / "refs/candidates/door_1.png", "one")).relative_to(world).as_posix()}]
+    (world / "production.json").write_text(json.dumps(data), encoding="utf-8")
     steps = [  # (the command it stands for or None, the command, the files of what it takes out; None: it takes nothing)
         (None, segment, None), (None, segment, None),
         (("job", "segment", "remove"), ("job", world, "s01", "segment", "c1", "remove", "2"), []),
@@ -63,12 +68,15 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
         (("job", "ref", "remove"), ("job", world, "s01", "ref", "j1", "remove", "r001"), []),
         (None, ("job", world, "s01", "ref", "j1", "add", "r001", "--role", "prop"), None),
         (("job", "ref", "clear"), ("job", world, "s01", "ref", "j1", "clear"), []),
+        (("picture", "remove"), ("picture", world, "remove", door["id"], "c01"), None),  # a mark: the entry and its file stay
         (("ref", "remove"), ("ref", world, "remove", "r001"), ["refs/lamp.png"]),
         (("audio", "remove"), ("audio", world, "s01", "remove", "a01"), ["audio/rain.wav"]),
         (("line", "remove"), ("line", world, "s01", "remove", "l01"), []),
         (None, ("shot", world, "s01", "add", "sh030", "--range", "5", "6"), None),
         (("shot", "remove"), ("shot", world, "s01", "remove", "sh030"), []),
         (("lock", "remove"), ("lock", world, "remove", "K001"), []),
+        (None, ("look", world, "add", "--title", "dusk"), None),
+        (("look", "remove"), ("look", world, "remove", "LK001"), []),
         (None, ("shot", world, "s01", "set", "sh010", "--cast", "", "--location", ""), None),  # cleared fields
         (("cast", "remove"), ("cast", world, "remove", "Ann"), ["refs/ann.png"]),
         (("location", "remove"), ("location", world, "remove", "Hall"), ["refs/hall.png"]),
@@ -102,6 +110,8 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
         # the file stays in the world, so it is named and not copied
         assert row["files"] == [{"path": f, "kept": None, "stays": True} for f in files], argv
         assert all((world / f).is_file() for f in files) and not (folder(world, row) / "files").exists()
+    assert [x["candidates"][0]["removed"] for x in ledger(world)["library"] if x["id"] == door["id"]] == [True]
+    assert (world / "refs/candidates/door_1.png").is_file()
     assert not (world / "backups").exists() and not list(backups.home(world).rglob(".part-*"))
 
 

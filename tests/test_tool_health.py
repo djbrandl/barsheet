@@ -230,8 +230,9 @@ def test_a_corrected_comfy_home_is_seen_by_the_next_look(make, comfy, tmp_path, 
     config, home = tmp_path / h3.fp.LOCAL_CONFIG, tmp_path / "Comfy"
     config.write_text(json.dumps({"comfy_home": str(tmp_path / "wrong")}), encoding="utf-8")
     touch(home / h3.targets.H3_STUDIO, "")
+    touch(home / "scripts/digital_double/common.py", "")
     d = make(run_options={"comfy": comfy.url})
-    assert set(whys(table(d)["comfyui"])) == {"a single H3 render", "a chained H3 render"}
+    assert set(whys(table(d)["comfyui"])) == {"a single H3 render", "a chained H3 render", "a picture on this PC (Krea 2)"}
     config.write_text(json.dumps({"comfy_home": str(home)}), encoding="utf-8")
     now = whys(table(d)["comfyui"])  # only the long-take runner is missing: a single render is not stopped
     assert list(now) == ["a chained H3 render"] and now["a chained H3 render"][0].startswith("run_longtake.py was not")

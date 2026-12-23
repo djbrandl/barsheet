@@ -53,6 +53,21 @@ def when(at: float | None) -> str:
     return f"at {t:%H:%M}" + ("" if t.date() == datetime.now().date() else f" on {t.day} {t:%b}")
 
 
+def lost(canvas: dict, was: str | None, unread: bool, what: str) -> str | None:
+    """Why `what` ("render", "picture") may not start over what ComfyUI holds now; None when it may. was, unread: the job
+    ComfyUI held at the check, and whether that could not be read then: what was said there, the press knew."""
+    n = canvas["running"] + canvas["pending"]
+    if n:
+        return (f"ComfyUI is working on {n} job{'' if n == 1 else 's'} now, and the {what} would replace the results: "
+                f"prepare the {what} again when its queue is empty")
+    if canvas["holds"] and canvas["id"] != was:
+        return (f"ComfyUI ran a job from its canvas after this check, and the {what} would replace its results: "
+                f"prepare the {what} again")
+    if canvas["holds"] is None and not unread:
+        return f"whether ComfyUI holds results of your canvas could not be read just now: prepare the {what} again"
+    return None
+
+
 def read(url: str) -> dict:
     """{reachable, running, pending, holds, id, lines}. holds: the newest job came from a canvas (None: could not be
     read). id: that job's. lines: what to say before a render is pressed, nothing when there is nothing to lose."""

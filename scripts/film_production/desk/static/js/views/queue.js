@@ -11,7 +11,7 @@ import { sec } from "./film.js";
 const POLL_MS = 3000;
 const CANVAS_EVERY = 5; // the canvas is asked every fifth look
 const arr = (x) => (Array.isArray(x) ? x : []);
-const GOING = { paid: "A paid take", local: "A local render", fetch: "Fetching a result", review: "A Gemini review", voice: "A voice run", archive: "An archive is being saved", turn: "Claude is working in a conversation" };
+const GOING = { paid: "A paid take", local: "A local render", still: "A picture on this PC", fetch: "Fetching a result", review: "A Gemini review", voice: "A voice run", archive: "An archive is being saved", turn: "Claude is working in a conversation" };
 const SOURCE = { job: "worked out when the job was written", rates: "the rates on file" };
 let live = null; // {ctx, el, d, canvas, seq, timer, looks}
 
@@ -19,7 +19,7 @@ const jobHref = (r) => (r.film ? stepHref(r.world, r.film, "shots", r.job) : ste
 
 function goingRow(g) {
   return h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" },
-    h("b", {}, GOING[g.kind] || "A run", g.what ? `: ${g.what}` : ""),
+    h("b", {}, GOING[g.kind] || "A run", g.what ? `: ${String(g.what).replace(":", " ")}` : ""),
     h("span", { class: "small muted" }, [g.title || "", g.started ? `since ${fmt.datetime(g.started)}` : "", g.time ? `time: ${g.time}` : ""].filter(Boolean).join(" · "))));
 }
 

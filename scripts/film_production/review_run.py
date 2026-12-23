@@ -488,6 +488,9 @@ def resolve(L, key: str) -> Item:
         raise fp.UserError(f"shot {ident} has no board or paint version")
     if kind == "library":
         entry = fp.find_ref(L.data, ident)
+        if not entry.get("path") and (some := choices(L, entry)):  # none is kept yet: one of those to choose from is named
+            return Item(key, "library", f"a picture made for library entry {ident}", L.dir / fp.pictures.FOLDER,
+                        some if len(some) == 1 else [], entry=entry)
         if not entry.get("path"):
             raise fp.UserError(f"library {ident} has no file yet, so there is nothing to look at")
         f = need_media(fp.abs_path(L, entry.get("path") or ""), f"library {ident}")
@@ -509,10 +512,30 @@ def resolve(L, key: str) -> Item:
     raise fp.UserError(f"Gemini reviews {KEY_USAGE}; {key!r} is not one of those")
 
 
+def choices(L, entry: dict) -> list[Path]:
+    """The pictures made for a library entry to choose from, but for those that were removed."""
+    files = [fp.abs_path(L, c["path"]) for c in fp.pictures.listed(entry) if c.get("removed") is not True]
+    return [f for f in files if f.is_file()]
+
+
+def keep_back(L, item: Item) -> list[str]:
+    """Take the pictures that were removed from those to choose from out of what goes: a sentence, or none."""
+    gone = fp.pictures.removed(fp, L)
+    left = [p for p in item.files if p.resolve() not in gone]
+    n, item.files = len(item.files) - len(left), left
+    if n and not left:
+        raise fp.UserError(f"{'this picture was' if n == 1 else 'these pictures were'} removed from the ones to choose from, so "
+                           f"{'it stays' if n == 1 else 'they stay'} on this PC")
+    return [f"{'a picture' if n == 1 else f'{n} pictures'} removed from the ones to choose from"] if n else []
+
+
 def pick_file(L, item: Item, value: str) -> None:
     if item.kind == "cut":
         raise fp.UserError("a whole cut goes as one file: --file does not go with it")
     f = fp.locate(L, value, "file")
+    if item.kind == "library" and f is not None and f in [x.resolve() for x in choices(L, item.ctx["entry"])]:
+        item.root, item.files, item.label = f, [f], f"a picture made for library entry {item.ctx['entry']['id']}"
+        return
     root = item.root.resolve()
     if f is None or not (f == root or (root.is_dir() and root in f.parents)):
         raise fp.UserError(f"{value} is not a file of {item.key} ({fp.posix(item.root)})")
@@ -588,13 +611,14 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
         return [], []
 
     film = next((f for f in L.data["films"] if f["id"] == item.ctx.get("arrival")), None)
+    gone = fp.pictures.removed(fp, L)
 
     def pictures(stored, sha1, place, fields) -> list[Path]:
         """The pictures at a place of the ledger; none when they may not go with a review no press started."""
         p = fp.abs_path(L, stored) if stored else None
         if p is None or not p.exists() or (p.is_file() and media_kind(p) != "image"):
             return []
-        pics = [x.resolve() for x in pictures_of(p)]
+        pics = [x for x in map(Path.resolve, pictures_of(p)) if x not in gone]
         if item.ctx.get("arrival"):
             why = (OUTSIDE if not all(inside(L, x) for x in pics) else NOT_AS_KEPT if not sha1 or fp.facts(p)[0] != sha1
                    else None if film and arrivals.vouched(L.data, film, L.dir, place, dict(zip(fields, (stored, sha1))))
@@ -1162,6 +1186,9 @@ def run(argv=None) -> int:
     item.ctx["arrival"] = a.arrival
     if a.file:
         pick_file(L, item, a.file)
+    elif not item.files and item.kind == "library" and item.root == L.dir / fp.pictures.FOLDER:
+        raise fp.UserError(f"{item.key} has several pictures to choose from: name one with --file")
+    held = keep_back(L, item)
     if a.brief == "arc" and (item.kind != "library" or len(item.files) != 1
                              or media_kind(item.files[0]) != "video"):
         raise fp.UserError(f"--brief arc reads one video from the library (library:<rNNN>); {item.key} is not one")
@@ -1176,7 +1203,7 @@ def run(argv=None) -> int:
             raise Refused(blockers[0])
     else:
         sends, blockers = plan_send(item, cap, L.unnamed)
-        not_sent = []
+        not_sent = held
     if a.timeout is None:  # a clip of nearly nine minutes took the tool eight
         a.timeout = max(DEFAULT_TIMEOUT_S, 300 + 2 * item.ctx["cut"]["length_s"]) if item.kind == "cut" else DEFAULT_TIMEOUT_S
     of = item.files[0] if len(item.files) == 1 else item.root
@@ -1320,6 +1347,10 @@ def put(s: dict, tmp: Path, ffmpeg, log: files_.RunLog) -> str | None:
         if why is None and any(fp.facts(p["src"] if s["proxy"] else out)[0] != p["sha1"] for p in s.get("parts") or [s]):
             why = CHANGED
         if why is None:
+            raw = out.read_bytes()
+            if (bare := fp.bare_media.without_words(raw)) != raw:  # ComfyUI writes its graph, the prompt and paths into its files
+                files_.swap_in(out, bare, sync=False)
+                log.add(f"{s['name']}: the words inside the file were left out of the copy")
             s["sent_bytes"] = out.stat().st_size
     except OSError as exc:
         why = UNSHRUNK if s["proxy"] else UNREADABLE

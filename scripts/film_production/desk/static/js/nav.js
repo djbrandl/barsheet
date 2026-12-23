@@ -27,6 +27,13 @@ export const spendHref = (world) => `${stepHref(world)}/spend`;
 /** The world's default model per step: the Who answers section of its page. */
 export const modelsHref = (world) => `${stepHref(world)}/models`;
 
+/** Where "a render is going" leads: a still to Pictures (of the first film when none is open), a take to Shots. */
+export function runningHref(world, film, films, still) {
+  const at = film || (still && Array.isArray(films) && films.length ? films[0].id : null);
+  if (!at) return stepHref(world, null);
+  return still ? stepHref(world, at, "assets", "pictures") : stepHref(world, at, "shots");
+}
+
 export const QUEUE_HREF = "#/runs";
 
 export function filmQuery(film) {

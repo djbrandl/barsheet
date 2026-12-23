@@ -883,14 +883,20 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
                           "| 90 | 0-3 s | medium / eye level / push in | hall | Zed | Zed waits | cut |\n")
     touch(p / "track.wav", b"RIFF" + bytes(40))
     touch(p / "report.md", "facts\n")
-    lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "scene", "ref", "learn", "flag", "report", "session", "continuity")]
+    for rid, route in (("r001", "krea2"), ("r002", "nano-banana-3")):  # one to check, one to lay out
+        assert fp.main(["ref", str(p), "want", "--kind", "image", "--about", rid, "--route", route, "--prompt", "a hall"]) == 0
+    capsys.readouterr()
+    lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "look", "scene", "ref", "learn", "flag", "report", "session", "continuity")]
     lists += [["audio", "s01", "list"], ["line", "s01", "list"]]
     reads = [["status"], ["next"], ["ready"], ["affected"], ["background"], ["history"], ["symptoms"], ["sends", "j_a"],
-             ["verify"], ["package", "j_a"], *lists]
+             ["verify"], ["package", "j_a"], ["ref", "check", "r001"], *lists]
     writes = [["project", "set", "--title", "New"], ["bible", "set", "style", "dry"], ["cast", "add", "list", "--colour", "red"],
               ["location", "add", "Yard", "--plate", "refs/hall.png"], ["film", "add", "--title", "Two"],
-              ["lock", "add", "--kind", "lens", "--title", "lens", "--text", "35mm"], ["scene", "add", "s02", "--name", "Two", "--film", "f02"],
+              ["lock", "add", "--kind", "lens", "--title", "lens", "--text", "35mm"], ["look", "add", "--title", "dusk"],
+              ["scene", "add", "s02", "--name", "Two", "--film", "f02"],
               ["ref", "want", "--kind", "image", "--about", "a hall", "--route", "nano-banana-3", "--prompt", "a hall"],
+              ["ref", "set", "r001", "--fields", '{"light": "a lamp on the left"}'], ["ref", "prepare", "r002"],
+              ["picture", "make", "r001", "--route", "nano-banana-3"],
               ["learn", "add", "--text", "doors open inward"], ["flag", "add", "--item", "scene:s01", "--text", "two doors"],
               ["report", "add", "--item", "take:j_a/1", "--by", "gemini", "--file", "report.md", "--of", "beats.md"],
               ["art", "s01", "beats", "add", "beats.md"], ["plan", "s01", "add", "beats.md"], ["shots", "s01", "import", "shots.md"],
@@ -1848,7 +1854,8 @@ def test_a_desk_without_a_runner_says_none_and_refuses_every_paid_route(desk):
     assert desk.get("/api/projects/alpha/run")[1] == {"runner": "none", "run": None, "busy": None, "unfinished": [], "unanswered": [],
                                                        "local": {"run": None, "busy": None},
                                                        "review": {"run": None, "busy": None, "arrivals": None},
-                                                       "voice": {"run": None, "busy": None}}
+                                                       "voice": {"run": None, "busy": None},
+                                                       "still": {"run": None, "busy": None}}
     assert desk.get("/api/projects/nope/run")[0] == 404
 
 
@@ -1856,7 +1863,7 @@ def test_run_status_shape_and_rev_run(run_desk):
     status, body, _ = run_desk.get("/api/projects/alpha/run")
     assert status == 200 and body == {"runner": "test", "run": None, "busy": None, "unfinished": [], "unanswered": [],
                                     "local": {"run": None, "busy": None}, "review": {"run": None, "busy": None, "arrivals": None},
-                                    "voice": {"run": None, "busy": None}}
+                                    "voice": {"run": None, "busy": None}, "still": {"run": None, "busy": None}}
     assert run_desk.get("/api/projects/alpha/rev")[1]["run"] is False
 
 
@@ -2706,7 +2713,8 @@ def put(d, body, proj="beta"):
 def ok(d, body, proj="beta") -> dict:
     status, out = put(d, body, proj)
     assert status == 200, (body, out)
-    assert set(out) == {"ok", "lines", "rev", "change", "affected"} and out["ok"] is True
+    more = {"check"} if body["op"] == "ref.set" and body.get("fields") else set()
+    assert set(out) == {"ok", "lines", "rev", "change", "affected", *more} and out["ok"] is True
     assert set(out["change"]) == {"id", "item", "fields", "ramify", "n"} and out["rev"] == d.app.rev(proj)
     return out
 
@@ -2999,8 +3007,9 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     ok(d, {"op": "job.ref.add", "scene": "s01", "id": "j_new", "ref": "r001", "role": "location"})
     m = d.get("/api/projects/beta/model")[1]
     assert set(m) == {"scenes", "cast", "locations", "library", "learnings", "flags", "reports", "vocab", "next", "film",
-                      "films", "locks"}
-    assert (m["film"], [f["id"] for f in m["films"]], m["locks"]) == (None, ["f01"], [])
+                      "films", "locks", "looks"}
+    assert [k for k, _ in m["vocab"]["krea_fields"]] == list(fp.krea_prompt.FIELDS)
+    assert (m["film"], [f["id"] for f in m["films"]], m["locks"], m["looks"]) == (None, ["f01"], [], [])
     v = m["vocab"]
     assert (v["tracks"], v["motion_modes"], v["targets"], v["grades"], v["roles"], v["continuity"], v["flag_states"]) \
         == (list(fp.TRACKS), list(fp.MOTIONS), list(fp.TARGETS), list(fp.GRADES), list(fp.REF_ROLES), list(fp.MOTIONS),
@@ -3515,16 +3524,17 @@ def test_a_draft_turn_reads_the_routine_and_does_not_ask(tmp_path):
     try:
         build_beta(d.projects)
         send = lambda message, **kw: d.sse({"project": "beta", "message": message, **kw})
+        ok(d, {"op": "ref.want", "kind": "image", "about": "the car", "route": "krea2"})
         assert fp.main(["scene", str(d.projects / "beta"), "add", "s02", "--name", "Two"]) in (0, None)  # s01 has its beats
-        for ident, what in (("s02", "scene"), ("f01", "film")):
+        for ident, what in (("s02", "scene"), ("f01", "film"), ("r001", "the wanted picture")):
             prompt = prompt_in(send(f"Draft the routine beats-from-script for {ident}.")[1])
             assert f"a first draft with the routine beats-from-script for {what} {ident}: read " in prompt
             assert "routines/beats-from-script.md and pipelines/film/routines/CONTEXT.md (A first draft) first" in prompt
             assert "do not put the routine's Asks first question" in prompt and "chose the routine" not in prompt
             assert prompt.index("first draft with") < prompt.index("Desk rules")
         for message, error in (("Draft the routine nope for s01.", "no such routine"),
-                               ("Draft the routine beats-from-script for s99.", "no such film or scene"),
-                               ("Draft the routine beats-from-script for j_a.", "no such film or scene")):
+                               ("Draft the routine beats-from-script for s99.", "no such film, scene or wanted picture"),
+                               ("Draft the routine beats-from-script for j_a.", "no such film, scene or wanted picture")):
             status, events = send(message)
             assert status == 404 and events[0]["error"] == error, message
         assert "first draft with" not in prompt_in(send("Draft the routine beats-from-script for s01.", mode="ask")[1])
@@ -3604,6 +3614,7 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
     for meth, out in (("local_prepare", {"quote": "q1"}), ("local_start", {"ok": True, "run": {}}),
                       ("review_prepare", {"quote": "q2"}), ("review_start", {"ok": True, "run": {}}), ("review_cancel", {"ok": True}),
                       ("voice_prepare", {"quote": "q3"}), ("voice_start", {"ok": True, "run": {}}),
+                      ("still_prepare", {"quote": "q4"}), ("still_start", {"ok": True, "run": {}}), ("still_stop", {"ok": True}),
                       ("voices_refresh", {"ok": True, "voices": 2, "left": 5}),
                       ("voices", {"voices": [{"id": "a", "name": "Ava"}], "left": 5, "fetched": "x"})):
         monkeypatch.setattr(d.app.paid, meth, (lambda m, o: lambda *a: calls.append((m, a)) or o)(meth, out))
@@ -3614,7 +3625,12 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
              ("review/start", {"quote": "q2"}, 202, ("review_start", ("beta", "q2"))),
              ("review/cancel", {"quote": "q2"}, 200, ("review_cancel", ("beta", "q2"))),
              ("voice/prepare", {"scene": "s01", "lines": ["l01"]}, 200, ("voice_prepare", ("beta", "s01", ["l01"], None))),
-             ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))))
+             ("voice/start", {"quote": "q3", "confirm_chars": 40}, 202, ("voice_start", ("beta", "q3", 40))),
+             ("still/prepare", {"id": "r001"}, 200, ("still_prepare", ("beta", "r001", None, None, None))),
+             ("still/prepare", {"id": "r001", "mark": "m1", "n": 4, "like": "c02"}, 200,
+              ("still_prepare", ("beta", "r001", "m1", 4, "c02"))),
+             ("still/start", {"quote": "q4", "confirm": "r001"}, 202, ("still_start", ("beta", "q4", "r001"))),
+             ("still/stop", {"id": "r001"}, 202, ("still_stop", ("beta", "r001"))))
     for sub, body, code, call in cases:
         assert d.post(f"/api/projects/beta/{sub}", body)[0] == 403, sub        # not the page's own request
         assert d.post(f"/api/projects/beta/{sub[:-1]}%{ord(sub[-1]):02x}", body, headers=SAME)[0] == 404
@@ -3671,7 +3687,7 @@ def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs_in_its
     d = cpdesk
     calls = []
     for meth in ("prepare", "start", "resume", "local_prepare", "local_start", "review_prepare", "review_start",
-                 "voice_prepare", "voice_start", "voices_refresh"):
+                 "voice_prepare", "voice_start", "still_prepare", "still_start", "voices_refresh"):
         monkeypatch.setattr(d.app.paid, meth, (lambda m: lambda *a: calls.append(m) or {"ok": True})(meth))
     guarded = (("/api/projects/beta/run/prepare", {"job": "j_b", "mark": {}}, 200),
                ("/api/projects/beta/run/start", {"quote": "q", "confirm_usd": 1, "label": "test"}, 202),
@@ -3679,10 +3695,12 @@ def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs_in_its
                ("/api/projects/beta/local/start", {"quote": "q", "confirm": "j_b"}, 202),
                ("/api/projects/beta/review/start", {"quote": "q"}, 202),
                ("/api/projects/beta/voice/start", {"quote": "q", "confirm_chars": 4}, 202),
+               ("/api/projects/beta/still/start", {"quote": "q", "confirm": "r001"}, 202),
                ("/api/voices/refresh", {}, 200))
     readers = (("/api/projects/beta/local/prepare", {"job": "j_b"}), ("/api/projects/beta/review/prepare",
                                                                      {"key": "take:j_b/2"}),
-               ("/api/projects/beta/voice/prepare", {"scene": "s01"}))
+               ("/api/projects/beta/voice/prepare", {"scene": "s01"}),
+               ("/api/projects/beta/still/prepare", {"id": "r001"}))
     seen = threading.Event()
     t = threading.Thread(target=lambda: d.sse({"project": "beta", "message": "sleep"},
                                               on_event=lambda e: seen.set()), daemon=True)
@@ -3698,7 +3716,8 @@ def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs_in_its
         assert got[0] == 200, got
     for path, body in readers:                                                 # prepare routes that only read
         assert d.post(path, body, headers=SAME)[0] == 200, path
-    assert calls == ["resume", "local_start", "voices_refresh", "local_prepare", "review_prepare", "voice_prepare"]
+    assert calls == ["resume", "local_start", "still_start", "voices_refresh", "local_prepare", "review_prepare", "voice_prepare",
+                     "still_prepare"]
     assert d.post("/api/claude/stop", {"project": "beta"})[1]["stopped"] is True
     t.join(20)
     deadline = time.time() + 10
@@ -3707,7 +3726,8 @@ def test_no_run_starts_and_nothing_is_spent_or_uploaded_while_a_turn_runs_in_its
     calls.clear()
     for path, body, code in guarded:
         assert d.post(path, body, headers=SAME)[0] == code, path
-    assert calls == ["prepare", "start", "resume", "local_start", "review_start", "voice_start", "voices_refresh"]
+    assert calls == ["prepare", "start", "resume", "local_start", "review_start", "voice_start", "still_start",
+                     "voices_refresh"]
 
 
 def test_one_reference_entry_is_re_roled_moved_or_removed_alone(pdesk):
@@ -3854,7 +3874,7 @@ def test_the_assets_read_locks_states_and_a_wanted_picture_filled_through_the_up
                  "prompt": "a subway car at night, two passengers"})
     assert out["change"]["item"] == "library:r001"
     a = d.get("/api/projects/beta/assets")[1]
-    assert set(a) == {"film", "counts", "cast", "places", "locks", "library", "voices", "readiness", "guides", "vocab"}
+    assert set(a) == {"film", "counts", "cast", "places", "locks", "library", "looks", "look_use", "voices", "readiness", "guides", "vocab"}
     (bron,) = a["cast"]
     assert (bron["name"], bron["state"], bron["locks"]) == ("Bronson", "tested", ["K001"])
     assert bron["state_log"][-1]["evidence"] == "j_b/2"

@@ -50,6 +50,7 @@ const PATHS = {
   lines: "M5 5h14v9h-7l-4 4v-4H5z M8.5 8.500h7 M8.5 11h4",
   package: "M12 3l8 4.500v9L12 21l-8-4.500v-9z M4 7.500l8 4.5 8-4.5 M12 12v9",
   library: "M4 4h4v16H4z M10 4h4v16h-4z M16.5 5l3.8-1 3 15.5",
+  look: "M12 3c3.6 4.4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 2.4-6.6 6-11z M9.3 14.5a2.8 2.8 0 0 0 2.7 2.7",
   inbox: "M4 13l3-8h10l3 8v7H4z M4 13h5l1.5 3h3L15 13h5",
   money: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 6.500v11 M15 9c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2.2 0 3.1 6 1.5 6 4.6 0 1.4-1.3 2.2-3 2.2-1.4 0-2.5-.5-3-1.5",
   settings: "M4 7h9 M17 7h3 M15 5v4 M4 17h3 M11 17h9 M9 15v4 M4 12h16",
@@ -79,7 +80,7 @@ const SECTIONS = {
   "This film": "settings", "World settings": "settings", Lines: "lines", Sounds: "sound", "References, in order": "library",
   Idea: "idea", Script: "script", "Song brief": "sound", "Spoken lines": "lines", Jobs: "shots", Shots: "storyboard",
   "Readiness by shot": "ready", Cast: "person", Places: "place", "Look and locks": "lock", "Voices and sound": "sound", Guides: "film",
-  "What the draft assumed": "claude", Wanted: "inbox", Library: "library", Inbox: "inbox", "Loose files": "inbox",
+  "What the draft assumed": "claude", Wanted: "inbox", Library: "library", Looks: "look", Inbox: "inbox", "Loose files": "inbox",
   Locks: "lock", Package: "package", Run: "start", Takes: "film", Review: "read", "What was logged": "list", "Recorded call": "list",
   "Add sound": "sound", "Edit list of this film": "list", "Finish of this film": "finish", Capabilities: "list", "Run queue": "queue",
   "The whole cut, watched": "read", "Side by side": "storyboard",
@@ -98,13 +99,13 @@ const ACTIONS = [
   [/^(Draft|Redraft|Ask Claude|Review (these )?with Claude|Run the routine)\b/, "claude"],
   [/^(Discuss|Ask Gemini)\b/, "chat"], [/^Activity$/, "history"],
   [/^(Edit|Write|Rename)\b/, "edit"], [/^Add a flag$/, "flag"], [/^(Add a note|Add note|Note)\b/, "note"],
-  [/^Add to the run queue$/, "queue"], [/^(Add|New)\b/, "add"],
+  [/^Add to the run queue$/, "queue"], [/^(Add|New|Another like|More like)\b/, "add"],
   [/^Start (again )?from a clip/, "film"], [/^Compare takes$/, "storyboard"], [/^Describe/, "note"],
-  [/^(Start the|Go on$|Play$|Get the exact price)/, "start"], [/^Pause$/, "pause"], [/^To start$/, "toStart"], [/^Frame back$/, "back"], [/^Frame forward$/, "forward"],
+  [/^(Start the|Go on$|Play$|Get the exact price|Make (it|it on this PC|the picture)$)/, "start"], [/^Pause$/, "pause"], [/^To start$/, "toStart"], [/^Frame back$/, "back"], [/^Frame forward$/, "forward"],
   [/^Send\b/, "send"], [/^Stop$/, "stop"], [/^(Approve|This film is finished)/, "check"], [/^Reject$/, "reject"],
   [/^Copy\b/, "copy"], [/^(Remove|Wipe)\b/, "remove"], [/^(Read|Look$|Watch|Review with Gemini)/, "read"],
   [/^(Choose (a|the) .*file|Choose files|Drop in|Upload)/, "upload"], [/^(Save .*\.edl|Make the edit list)/, "download"],
-  [/^(Revert|Put (it |the text from before )?back|Undo)\b/, "revert"], [/^(Compare|Check for contradictions)\b/, "compare"], [/^Accept$/, "check"], [/^Strike( it)?$/, "strike"], [/^(Lock|Unlock) it$/, "lock"], [/^Set (a )?(cap|budget)/, "money"], [/^(Film s|S)ettings$/, "settings"],
+  [/^(Revert|Put (it |the text from before )?back|Undo)\b/, "revert"], [/^(Compare|Check for contradictions)\b/, "compare"], [/^(Accept|Keep)$/, "check"], [/^Strike( it)?$/, "strike"], [/^(Lock|Unlock) it$/, "lock"], [/^Set (a )?(cap|budget)/, "money"], [/^(Film s|S)ettings$/, "settings"],
 ];
 
 function actionName(label) {
