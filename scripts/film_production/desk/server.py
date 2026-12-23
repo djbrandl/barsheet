@@ -2274,6 +2274,8 @@ class App:
             facts["notes"] = f.get("notes") or []
             if f.get("from_notes"):
                 facts["from_notes"] = f["from_notes"]  # the fields whose words came from session notes
+            if L.data.get("sessions_seq"):
+                facts["retelling"] = fp.sessions.texts_retelling(fp, L, f)
             for kind in fp.FILM_KINDS:  # whether there is something to draft the next step from
                 facts[f"has_{kind}"] = bool(fp.current(fp.slot("film", f, kind)))
             out.append(facts)
@@ -3493,9 +3495,9 @@ class App:
             text = assumed.settle(text, kind, accept, strike, beats_check() if kind == "beats" else None)
         except ValueError as exc:  # assumed.py's own sentences
             raise bad(str(exc))
-        if kind != "beats":
-            return self.text_amend(name, base, L, {**v, "text": text})
         said = ", ".join(f"{len(x)} {word}" for x, word in ((accept, "accepted"), (strike, "struck")) if x)
+        if kind != "beats":  # the note tells it from an edit of the words (sessions.ACCEPTING)
+            return self.text_amend(name, base, L, {**v, "text": text, "note": f"What the draft assumed: {said}"})
         return self.text_new(name, base, L, {**v, "text": text, "note": f"From {entry['v']}: {said}", "parent": entry["v"]})
 
     def session_add(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
@@ -5897,7 +5899,7 @@ class App:
             return self.key_link(name, L, key)
 
         return {"running": bool(run and run.mode == CHECK), "ready": any(s["script"] for s in given), "missing": missing,
-                "sends": [*gemini_turn.own_ways()[1], *(s["label"] for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
+                "sends": [*gemini_turn.own_ways()[1], *(consistency.named(s) for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
                 "time": film_runs.run_times.last_said(self.paid.times(), "turn", self.paid.reviewer_kind(), f"{CHECK}-{GEMINI}",
                                                       "check"),
                 "last": consistency.shown(reads, given, L.data, link)}

@@ -638,8 +638,8 @@ def test_one_that_was_sent_and_not_read_is_listed_once(tmp_path):
 def test_the_films_page_lists_what_was_sent_and_the_switch_says_what_is_never_sent(tmp_path):
     sent = [{"key": "take:j/2", "at": "2026-12-22T10:00:00Z", "what": "2 files, 1.4 MB", "said": None},
             {"key": "take:j/1", "at": "2026-12-22T09:00:00Z", "what": "", "said": "The review failed; no report was kept."}]
-    code = ("const { sentWords, ARRIVALS_FIELD } = await import('./js/arrivals.js');"
-            "out([sentWords(DATA, null).map((x) => x.words), sentWords(null, null), ARRIVALS_FIELD.hint]);")
+    code = ("const { sentWords, arrivalsField } = await import('./js/arrivals.js');"
+            "out([sentWords(DATA, null).map((x) => x.words), sentWords(null, null), arrivalsField(null).hint]);")
     [two, one], none, hint = page_code(tmp_path, code, sent)
     assert two.startswith("take j/2, ") and two.endswith(", 2 files, 1.4 MB") and one.endswith(": The review failed; no report was kept.")
     assert none == [] and all(x in hint for x in ("without asking again", "is not sent", "drops what waits")) and hint.count(". ") <= 2

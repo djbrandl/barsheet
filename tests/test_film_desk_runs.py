@@ -1875,7 +1875,7 @@ def test_a_prompt_from_elsewhere_is_copied_into_its_job_and_runs(lw, tmp_path, m
     assert why_not(lw.mgr, lw.alpha, "j_out") is None and why_not(lw.mgr, lw.alpha, "j_paid") is None
     assert lw.mgr.local_prepare("alpha", "j_out")["problems"] == [] and lw.mgr.prepare("alpha", "j_paid")["ok"] is True
     words = touch(words, "Another door.\n")
-    monkeypatch.setattr(fp.Ledger, "save", lambda *a: (_ for _ in ()).throw(fp.LedgerError("no")))
+    monkeypatch.setattr(fp.Ledger, "save", lambda *a, **k: (_ for _ in ()).throw(fp.LedgerError("no")))
     assert fp.main(["art", str(lw.alpha), "j_out", "prompt", "add", str(words)]) != 0
     assert not (job("j_out") / "prompt_v2.txt").exists() and words.is_file()  # not saved: no copy stays
 

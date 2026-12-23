@@ -22,6 +22,7 @@ import json
 import os
 import re
 from collections import Counter
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import NamedTuple
@@ -437,7 +438,7 @@ def outgoing(fp, L):
     session notes and the campaign file. Beside data it has `clean`, which any text goes through that is put together from it or
     from a file (cleaner; `unnamed` for a name alone), `withheld` (what stays here of what a text is about, a list in words)
     and `flags_left`, how many flags are out of it: Claude's own, filed since the world has session notes, since it may have
-    written them from those."""
+    written them from those. `retells` (retelling) and `retold` (retold_in) tell what goes and may retell the notes."""
     def copied(x):
         if isinstance(x, dict):
             return {k: may_leave(x, k) if isinstance(v, str) else copied(v) for k, v in x.items()}
@@ -446,7 +447,8 @@ def outgoing(fp, L):
     out.data = copied(L.data)
     for k in ("sessions", "campaign_file", OPEN):
         out.data.pop(k, None)
-    flags, since = _dicts(L.data.get("flags")), min((str(s.get("date") or "") for s in _dicts(L.data.get("sessions"))), default="")
+    flags, first = _dicts(L.data.get("flags")), _first_notes(L.data)
+    since = "" if first is None else str(L.data["log"][first].get("date") or "")
     stay = [bool(L.data.get("sessions_seq")) and x.get("by") == "claude" and str(x.get("date") or "") >= since for x in flags]
     if "flags" in out.data:
         out.data["flags"] = copied([x for x, held in zip(flags, stay) if not held])
@@ -459,6 +461,121 @@ def outgoing(fp, L):
         return ([f"what comes from your session notes in {', '.join(ids)}: the words are left out, the id stands for the name"]
                 if ids else []) + passages(text)
     out.withheld = withheld
+    out.retells = retelling(fp, L)
+    out.retold = lambda text: retold_in(out, text)
+    return out
+
+
+RETOLD = "Written after your session notes: it may retell them."  # beside a text in a list of what goes; it stops nothing
+ACCEPTING = re.compile(r"(?:From v\d+|What the draft assumed): (?:\d+ accepted(?:, \d+ struck)?|\d+ struck)")  # server.text_settle
+
+
+def retelling(fp, L):
+    """fn(path, version=None) -> whether the words there may retell the session notes: written since the world has notes, and
+    not by the director, or nobody can tell by whom. path: the keys down to a field or a version (changes.py). Read off the
+    log, which has who made each change: the last one to these words decides. One that was undone does not count, nor does
+    accepting or striking what a draft assumed, which writes no words."""
+    if not (L.data.get("sessions_seq") or L.data.get("sessions")):
+        return lambda path, version=None: False
+    log, first = L.data["log"], _first_notes(L.data)
+    touched: dict[tuple, list] = {}  # the path of a change -> [(place in the log, its entry, the change)]
+    for i, e in enumerate(log):
+        for c in e.get("changes") or []:
+            touched.setdefault(tuple(map(str, c["path"])), []).append((i, e, c))
+
+    def last(path: tuple) -> tuple[int, str | None, dict] | None:
+        """(place in the log, who, the change) of the last one that stands."""
+        found = [(i, e, c) for n in range(1, len(path) + 1) for i, e, c in touched.get(path[:n], ())
+                 if "cut" not in c and (n == len(path) or fp.changes.at(c.get("after", c.get("before")), path[n:]) is not fp.changes.MISSING)]
+        stands, undone = {}, {}
+        for i, e, c in sorted(found + [(i, e, c) for i, e, c in touched.get((*path, "sha1"), ())], key=lambda x: x[0]):
+            was = e.get("reverts")
+            if was is not None:
+                if was in stands:
+                    undone[e.get("n")] = was, stands.pop(was)
+                elif was in undone:
+                    n, act = undone.pop(was)
+                    stands[n] = act
+            elif "after" in c and not any(ACCEPTING.fullmatch(str(x.get("text"))) for k in e["changes"] if k["path"] == [*path, "notes"]
+                                          for x in k.get("after") or []):
+                copied = any(isinstance(k.get("after"), dict) and k["after"].get("forked_from") for k in e["changes"])  # a variant
+                stands[e.get("n")] = i, None if copied else e.get("by"), c
+        return max(stands.values(), key=lambda x: x[0], default=None)
+
+    def retells(path, version: dict | None = None) -> bool:
+        path = tuple(map(str, path))
+        if version:
+            f = fp.abs_path(L, version["path"])
+            if f.is_file() and fp.facts(f)[0] != version.get("sha1"):  # written over, and the ledger does not know by whom
+                return first is None or datetime.fromtimestamp(f.stat().st_mtime, timezone.utc).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ") >= str(log[first].get("date") or "")
+        act = last(path)
+        if act is None:
+            return first is None or bool(version) and str(version.get("date") or "") > str(log[first].get("date") or "")
+        if first is not None and act[0] < first:
+            return False
+        up = version and version.get("parent")
+        if up and act[1] == "director" and ACCEPTING.fullmatch(version.get("note") or ""):
+            return retells((*path[:-1], up))
+        return act[1] != "director"
+    return retells
+
+
+def _first_notes(data: dict) -> int | None:
+    """The place in the log of the world's first session notes; None when the log does not have it."""
+    return next((i for i, e in enumerate(data["log"]) for c in e.get("changes") or [] if c["path"][0] == "sessions" and "after" in c), None)
+
+
+def version_path(data: dict, kind_type: str, owner: dict, kind: str, version: dict) -> list[str]:
+    """The path of a text's version in the ledger."""
+    if kind_type == "job":
+        scene = next((s["id"] for s in data["scenes"] if any(j is owner or j["id"] == owner["id"] for j in s["jobs"])), "")
+        return ["scenes", scene, "jobs", owner["id"], "prompt", "versions", version["v"]]
+    top = {"film": ["films", owner.get("id")], "scene": ["scenes", owner.get("id")]}.get(kind_type, [])
+    return [*top, *([] if kind == "plan" else ["artifacts"]), kind, "versions", version["v"]]
+
+
+def texts_retelling(fp, L, film: dict) -> int:
+    """How many of a film's texts in use may retell the session notes: its idea and script, its scenes' beats and plans and
+    their jobs' prompts."""
+    retells = retelling(fp, L)
+    slots = [("film", film, k) for k in fp.FILM_KINDS]
+    for sc in fp.film_scenes(L.data, film):
+        slots += [("scene", sc, "beats"), ("scene", sc, "plan"), *(("job", jb, "prompt") for jb in sc["jobs"])]
+    return sum(retells(version_path(L.data, *s, cur), cur) for s in slots if (cur := fp.current(fp.slot(*s))))
+
+
+def _fields(data: dict):
+    """(what it is called, its path, its words) of every field of prose in a ledger."""
+    def of(what: str, entry: dict, path: list, *keys: str):
+        return [(what, [*path, k], entry[k]) for k in keys if isinstance(entry.get(k), str) and k not in _marked(entry)]
+    yield from of("the world's background", data, [], "background")
+    for f in _dicts(data.get("films")):
+        yield from of(f"the words of film {f['id']}", f, ["films", f["id"]], "title", "about", "background")
+    for book, what in (("cast", "cast"), ("locations", "place")):
+        for name, e in (data["bible"].get(book) or {}).items():
+            yield from of(f"the description of {what} {name}", e if isinstance(e, dict) else {}, ["bible", book, name], "about")
+    for key, what, k in (("library", "the description of", "about"), ("locks", "lock", "text"), ("flags", "flag", "text")):
+        for e in _dicts(data.get(key)):
+            yield from of(f"{what} {e.get('id')}", e, [key, str(e.get("id"))], k)
+    for sc in _dicts(data.get("scenes")):
+        at = ["scenes", sc["id"]]
+        yield from of(f"the words of scene {sc['id']}", sc, at, "name", "purpose")
+        for sh in _dicts(sc.get("shots")):
+            yield from of(f"the shots of {sc['id']}", sh, [*at, "shots", sh["id"]], "action", "intent")
+        for ln in _dicts(sc.get("lines")):
+            yield from of(f"the lines of {sc['id']}", ln, [*at, "lines", str(ln.get("id"))], "text")
+
+
+def retold_in(L, text: str) -> list[str]:
+    """What of the ledger stands in a text that goes and may retell the notes, by name. L: outgoing's. A field is found by the
+    first words it has there, since a request may cut it."""
+    runs = {n: set(_runs(text, n)) for n in range(1, 5)}
+    out: list[str] = []
+    for what, path, said in _fields(L.data):
+        start = tuple(m.lower() for m in WORD.findall(L.clean(said))[:4])
+        if start and what not in out and start in runs[len(start)] and L.retells(path):
+            out.append(what)
     return out
 
 

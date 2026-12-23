@@ -748,15 +748,20 @@ def files_line(sends: list[dict]) -> str:
     return "Attached: " + ", ".join(s["name"] for s in sends if not s.get("shows")) + "."
 
 
-def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple[str, str]:
-    """(label, text) of the prompt the take was made with when the take remembers it, else the current one. as_kept: no text
-    when the file is no longer the one that was registered."""
+def prompt_version(job: dict, take: dict | None) -> dict | None:
+    """The prompt the take was made with when the take remembers it, else the current one."""
     sl = job.get("prompt") or {}
     versions = sl.get("versions") or []
     want = ((take or {}).get("made_with") or {}).get("prompt", {}).get("v") if isinstance(
         (take or {}).get("made_with"), dict) else None
     v = next((x for x in versions if x.get("v") == want), None) if want else None
-    v = v or (fp.current(sl) if versions else None)
+    return v or (fp.current(sl) if versions else None)
+
+
+def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple[str, str]:
+    """(label, text) of the take's prompt (prompt_version). as_kept: no text when the file is no longer the one that was
+    registered."""
+    v = prompt_version(job, take)
     if v is None:
         return "no prompt version", ""
     at = files_.named(L.dir, v["path"])
@@ -1026,6 +1031,16 @@ def fields_of(L, item: Item, brief: str) -> tuple[list[str], bool] | None:
 BRIEFS = ("review", "arc", "describe")
 
 
+def retelling(L, item: Item, brief: str) -> list[str]:
+    """What of a request may retell the director's session notes, by name: the take's prompt, and the ledger's words in it."""
+    out = []
+    if item.kind == "take":
+        v = prompt_version(item.ctx["job"], item.ctx["take"])
+        if v and L.retells(fp.sessions.version_path(L.data, "job", item.ctx["job"], "prompt", v), v):
+            out.append(f"prompt {v['v']} of {item.ctx['job']['id']}")
+    return out + L.retold(brief)
+
+
 def compile_brief(L, item: Item, sends: list[dict], brief: str = "review") -> str:
     """The request. L: the ledger as it may go (sessions.outgoing)."""
     build = {"arc": brief_arc, "describe": brief_describe}.get(brief) or {
@@ -1225,6 +1240,8 @@ def run(argv=None) -> int:
               + (f"; {s['shows']}" if s.get("shows") else ""))
     for x in not_sent:
         print(f"  not sent: {x}")
+    for x in retelling(L, item, brief):
+        print(f"  in the request: {x}. {fp.sessions.RETOLD}")
     print("command (run in a fresh temp folder holding only those files; -p is the brief above):")
     print("  " + subprocess.list2cmdline([*cmd[:cmd.index("-p") + 1], "<brief>", *cmd[cmd.index("-p") + 2:]]))
     print(f"writes: {REVIEWS}/{slug(item.key)}_<stamp>.md" + (" (each fact it lists becomes a flag on its shot)" if fields else "")

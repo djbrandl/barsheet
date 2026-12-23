@@ -247,9 +247,12 @@ class Packet:
         self.blocks: list[str] = []
         self.parts: dict[str, list[tuple[bool, str]]] = {}  # what the page calls it -> of each block of it: it goes, how
         self.room = TOTAL_MAX
+        self.late: set[str] = set()  # of those, what may retell the director's session notes (sessions.retelling)
 
-    def add(self, title: str, text: str, said: str | None = None, limit: int = FILE_MAX, more: bool = False) -> None:
+    def add(self, title: str, text: str, said: str | None = None, limit: int = FILE_MAX, more: bool = False, late: bool = False) -> None:
         """more: the text is only the start of what `said` names, by the word of whoever read it."""
+        if late:
+            self.late.add(said or title)
         key, text, title = fp.holds_key(text), named_only(self.clean(text.strip())), self.clean(" ".join(title.split()))
         if not text and not more:
             return
@@ -268,17 +271,18 @@ class Packet:
     def sent(self) -> list[str]:
         """What goes, in words; of a part in several blocks, that not all of them do."""
         return [said + (" (a part)" if not all(ok for ok, _ in ways) else next((how for _, how in ways if how), ""))
+                + (f". {fp.sessions.RETOLD}" if said in self.late else "")
                 for said, ways in self.parts.items() if any(ok for ok, _ in ways)]
 
     @property
     def left_out(self) -> list[str]:
         return [said + next((how for _, how in ways if how), "") for said, ways in self.parts.items() if not any(ok for ok, _ in ways)]
 
-    def file(self, L, base: Path, stored, title: str) -> None:
+    def file(self, L, base: Path, stored, title: str, late: bool = False) -> None:
         name, text, more = readable(L, base, stored)
         if text is not None:
             if name not in self.parts:
-                self.add(f"{title}, file {name}", text, name, more=more)
+                self.add(f"{title}, file {name}", text, name, more=more, late=late)
         elif name:
             self.parts.setdefault(name, []).append((False, ""))
 
@@ -387,14 +391,17 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
               for k in data.get("locks") or []]
     facts += [f"Open flag {x.get('id')} on {x.get('item')}: {x.get('text')}" for x in data.get("flags") or []
               if x.get("state") in ("open", "task")]
-    p.add("What the ledger holds", app.scrub(named_only("\n".join(f"- {' '.join(str(x).split())}" for x in facts)), name),
-          "facts from the ledger: films, scenes, cast, places, locks, open flags" + (f", the shots and jobs of {scene['id']}" if scene else ""))
-    p.add("The world's background, by the director", fp.background_of(data), "the world's background")
+    facts = "\n".join(f"- {' '.join(str(x).split())}" for x in facts)
+    p.add("What the ledger holds", app.scrub(named_only(facts), name),
+          "facts from the ledger: films, scenes, cast, places, locks, open flags" + (f", the shots and jobs of {scene['id']}" if scene else ""),
+          late=bool(L.retold(facts)))
+    p.add("The world's background, by the director", fp.background_of(data), "the world's background", late=L.retells(["background"]))
 
     def current(owner_kind: str, owner: dict, kind: str, title: str) -> None:
         cur = fp.current(fp.slot(owner_kind, owner, kind))
         if cur:
-            p.file(L, base, cur.get("path"), f"{title} ({fp.version_words(cur)})")
+            p.file(L, base, cur.get("path"), f"{title} ({fp.version_words(cur)})",
+                   L.retells(fp.sessions.version_path(data, owner_kind, owner, kind, cur), cur))
 
     if scene:  # what the question is most likely about goes first: the room is shared
         for kind in ("beats", "plan"):
@@ -402,9 +409,11 @@ def world_text(app, p: Packet, name: str, item, focus: dict) -> None:
         for x in [job] if job else scene["jobs"]:
             current("job", x, "prompt", f"The prompt of job {x['id']}")
         lines = [f"- {x.get('id')} {x.get('who')}: {x.get('text')}" for x in scene.get("lines") or []]
-        p.add(f"The spoken lines of scene {scene['id']}", "\n".join(lines), f"the lines of {scene['id']}")
+        p.add(f"The spoken lines of scene {scene['id']}", "\n".join(lines), f"the lines of {scene['id']}",
+              late=any(L.retells(["scenes", scene["id"], "lines", str(x.get("id")), "text"]) for x in scene.get("lines") or []))
     for f in films:
-        p.add(f"The background of film {f['id']}, by the director", fp.background_of(f), f"the background of {f['id']}")
+        p.add(f"The background of film {f['id']}, by the director", fp.background_of(f), f"the background of {f['id']}",
+              late=L.retells(["films", f["id"], "background"]))
         current("film", f, "story", f"The idea of film {f['id']}")
         current("film", f, "script", f"The script of film {f['id']}")
     if item.key in ("song", "project"):

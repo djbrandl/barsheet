@@ -13,13 +13,15 @@ const SENT_SHOWN = 3; // the last ones; the rest on opening
 export const GOES_ON = "Review on arrival is on for this film";
 export const goesOn = (sends) => (sends && sends.arrival ? `${GOES_ON}: the take it makes is then uploaded to Google for Gemini's facts, without another press.` : "");
 
-/** The switch, as a field of the film's settings: what is sent is said before it is on. */
-export const ARRIVALS_FIELD = {
+/** The switch, as a field of the film's settings: what is sent is said before it is on. retelling: how many of the film's
+    texts were written after the world's session notes, by Claude or by nobody can tell whom; null: the world has none. */
+export const arrivalsField = (retelling) => ({
   key: "review_arrivals", label: "Review on arrival", kind: "bool",
   boxText: "Upload each take and picture I add to this film to Google, for Gemini's facts",
   hint: "On, every take and picture you add here from then on is uploaded without asking again, a take with its cast sheets, place plates, shot list and prompt. "
-    + "What Claude adds, what is here already, and what you rule or replace before its turn is not sent. Turning it off drops what waits.",
-};
+    + "What Claude adds, what is here already, and what you rule or replace before its turn is not sent. Turning it off drops what waits."
+    + (retelling == null ? "" : ` Texts written after your session notes go along with a take or a picture that uses them, and may retell the notes: ${retelling} of this film's ${retelling === 1 ? "is" : "are"} such now.`),
+});
 
 /** What the desk says of one film, in sentences: st is GET run's review.arrivals (null: the desk has not looked yet). */
 export function arrivalWords(st, fid) {

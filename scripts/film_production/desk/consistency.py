@@ -46,39 +46,42 @@ def sources(L, base) -> tuple[list[dict], list[str]]:
     L = fp.sessions.outgoing(fp, L)  # what may not leave this PC is held back there
     data, out, missing = L.data, [], []
 
-    def add(item: str, label: str, text: str, script: bool = False, own: bool = True, more: bool = False) -> None:
+    def add(item: str, label: str, text: str, script: bool = False, own: bool = True, more: bool = False,
+            late: bool = False) -> None:
         if fp.holds_key(text):
             missing.append(f"{label}: it holds a key, so it is not sent")
             return
         first = text[:len(text) - len(text.lstrip())].count("\n") + 1
         text = gemini_turn.named_only(L.clean(text.strip()))  # as the packet sends it, so a quote is looked for in what went
         if text:
-            out.append({"item": item, "label": L.unnamed(label), "text": text, "script": script, "more": more,
+            out.append({"item": item, "label": L.unnamed(label), "text": text, "script": script, "more": more, "late": late,
                         "first": first if own else None})
 
-    def put(item: str, label: str, *facts: tuple) -> None:
-        add(item, label, "\n".join(f"{k}: {v}" for k, v in facts if v), own=False)
+    def put(item: str, label: str, path: list[str], *facts: tuple) -> None:
+        add(item, label, "\n".join(f"{k}: {v}" for k, v in facts if v), own=False, late=L.retells(path))
 
     for name, c in (data["bible"].get("cast") or {}).items():
         c = c if isinstance(c, dict) else {}
-        put(f"cast:{name}", f"Cast: {name}", ("name", name), ("description", c.get("about")), ("height", c.get("height")))
+        put(f"cast:{name}", f"Cast: {name}", ["bible", "cast", name, "about"], ("name", name), ("description", c.get("about")), ("height", c.get("height")))
     for name, c in (data["bible"].get("locations") or {}).items():
-        put(f"location:{name}", f"Place: {name}", ("name", name), ("description", (c if isinstance(c, dict) else {}).get("about")))
+        put(f"location:{name}", f"Place: {name}", ["bible", "locations", name, "about"], ("name", name), ("description", (c if isinstance(c, dict) else {}).get("about")))
     for k in data.get("locks") or []:
         if k.get("text"):
             whose = k.get("owner") or "the world"
-            put(f"lock:{k['id']}", f"Lock {k['id']}: {k.get('kind')} of {whose}", ("kind", k.get("kind")), ("of", whose),
+            put(f"lock:{k['id']}", f"Lock {k['id']}: {k.get('kind')} of {whose}", ["locks", str(k["id"]), "text"], ("kind", k.get("kind")), ("of", whose),
                 ("title", k.get("title")), ("exact words", k["text"]))
-    add("project", "World background", fp.background_of(data))
+    add("project", "World background", fp.background_of(data), late=L.retells(["background"]))
     films = fp.films_in_order(data)
     for f in films:
-        add(f"film:{f['id']}", f"Background of {f.get('title') or f['id']} ({f['id']})", fp.background_of(f))
+        add(f"film:{f['id']}", f"Background of {f.get('title') or f['id']} ({f['id']})", fp.background_of(f),
+            late=L.retells(["films", f["id"], "background"]))
     for f in films:
         label = f"Script of {f.get('title') or f['id']} ({f['id']})"
         cur = fp.current(fp.slot("film", f, "script"))
         _, text, more = gemini_turn.readable(L, base, cur.get("path"), gemini_turn.TOTAL_MAX) if cur else ("", None, False)
         if text is not None and text.strip():
-            add(f"film:{f['id']}/script", label, text, True, more=more)
+            add(f"film:{f['id']}/script", label, text, True, more=more,
+                late=L.retells(fp.sessions.version_path(data, "film", f, "script", cur), cur))
         else:
             missing.append(f"{label}: {'its file could not be read, or may not be sent' if cur else 'not written yet'}")
     return out, missing + L.withheld("\n".join(f"{x['label']}\n{x['text']}" for x in out))
@@ -90,8 +93,13 @@ def packet(given: list[dict]) -> gemini_turn.Packet:
     for i, s in enumerate(given, 1):
         s["id"] = f"S{i}"
         s["sent"] = s["text"][:p.room]
-        p.add(f"{s['id']}: {s['label']}", s["text"], s["label"], gemini_turn.TOTAL_MAX, s.get("more", False))
+        p.add(f"{s['id']}: {s['label']}", s["text"], s["label"], gemini_turn.TOTAL_MAX, s.get("more", False), s.get("late", False))
     return p
+
+
+def named(s: dict, how: str = "") -> str:
+    """A source in the list of what goes."""
+    return s["label"] + how + (f". {fp.sessions.RETOLD}" if s.get("late") and s["sent"] else "")
 
 
 def whole(s: dict) -> bool:
@@ -101,7 +109,7 @@ def whole(s: dict) -> bool:
 
 def cut(given: list[dict]) -> list[str]:
     """What does not go, or not whole, once packet has shared out the room."""
-    return [f"{s['label']}: " + (f"only its first {len(s['sent']):,} characters" if s["sent"] else "no room left")
+    return [named(s, ": " + (f"only its first {len(s['sent']):,} characters" if s["sent"] else "no room left"))
             for s in given if not whole(s)]
 
 
