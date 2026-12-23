@@ -1,11 +1,11 @@
 """A film copied as a variant: which parts of the ledger are copied, under which new ids. Pure functions over the ledger's
 data; fp.py makes the ids and copies the files (fp film fork).
 
-What the variant gets: the film's idea, script, length, background and scenes, with every version and its verdict, each
+What the variant gets: the film's idea, script, length, background and scenes, with every version and its mark, each
 scene's shots, lines and placed sound, and its current jobs. What stays the parent's alone: takes, their cost and
-their reviews, the budget, the finish gate, flags, and jobs that are history. The cast, places, locks and library are the
-world's: both films use the same ones. Every copied job is a draft whose prompt waits on a verdict, because an approval of
-a prompt covers what that one job sends."""
+their reviews, the budget, the switch that sends what arrives to Google, the finish gate, flags, and jobs that are history.
+The cast, places, locks and library are the world's: both films use the same ones. Every copied job starts as a draft with no
+takes."""
 from __future__ import annotations
 
 import copy
@@ -69,12 +69,8 @@ def copy_scene(sc: dict, sid: str, fid: str, jobs: list[dict], names: dict[str, 
 
 
 def copy_job(jb: dict, jid: str, shots: dict[str, str]) -> dict:
-    out = copy.deepcopy({k: v for k, v in jb.items() if k != "takes"})
-    out.update(id=jid, takes=[], grade="draft", waiver=None, shots=[shots.get(s, s) for s in jb.get("shots") or []])
-    slot = out.get("prompt") or {}
-    for v in slot.get("versions") or []:
-        if v.get("verdict") == "approved":
-            v["verdict"] = "pending" if v.get("v") == slot.get("current") else "superseded"
+    out = copy.deepcopy({k: v for k, v in jb.items() if k not in ("takes", "waiver")})
+    out.update(id=jid, takes=[], grade="draft", shots=[shots.get(s, s) for s in jb.get("shots") or []])
     return out
 
 

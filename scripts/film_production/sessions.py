@@ -7,15 +7,15 @@ In the ledger: "sessions": [{"id": "n001", "title", "path" (the notes as pasted)
                  {"id": "c02", "is": "scene", "of": "c01" or "film": "f01", "title", "about", ..., "state", "made": "s03"}],
   "campaign": [{"id": "001", "from" (the campaign file), "was": {path, sha1, bytes} (it as it was, byte for byte), "new":
                 {path, and sha1 and bytes once it is handed in}, "date", "struck", "written": {"at", "sha1"}}]}]
-What was made from candidates names its fields that hold the notes' words, "from_notes": ["about", "background"], until
-the director writes them by hand; may_leave gives the words of a field that may leave this PC.
+What was made from candidates names its fields that hold the notes' words, "from_notes": ["about", "background", "title"],
+until the director writes them by hand. outgoing gives the ledger as another service may read it, and has_notes_words says
+whether a text holds words of the notes: whatever builds a text for one goes through them.
 The campaign file is outside the world and is the director's: it is read to make "was", and written by _write alone (and
 by fp revert of that write, and _mend), from Ledger.save, which keeps a copy of it first. While it is written the ledger
 holds "campaign_open": {"n": the change it belongs to, "from", "old", "new" (sha1 of the file before and after), "kept":
 [the kept folder, the file in it that holds the text from before], "back": it puts such a text back}."""
 from __future__ import annotations
 
-import contextlib
 import copy
 import hashlib
 import json
@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 FOLDER = "sessions"
-DRAFT = "candidates.md"
 ROUTINES = ("films-from-notes", "campaign-from-notes")
 NOTES_MAX = 200_000  # characters
 SAID_MAX = 4000  # what the notes say of one candidate
@@ -272,8 +271,8 @@ def ready(fp, L, o: Outside) -> bytes:
     """Before anything is touched: may the file be written? The ledger's own bytes, to put back when the write does not
     begin."""
     try:
-        with open(o.file, "r+b"):
-            return L.path.read_bytes()
+        fp.files_.check_writable(o.file)
+        return L.path.read_bytes()
     except OSError:
         raise fp.refusal(NOT_WRITTEN)
 
@@ -288,51 +287,21 @@ def open_mark(fp, L, o: Outside, kept: Path, n: int) -> None:
 
 
 def write_over(fp, L, o: Outside, ledger_was: bytes) -> None:
-    """Write the file in place, so it stays the same file to whatever else holds it, over what this very handle reads. When
-    it does not begin, or is put back whole, the ledger is what it was before and the refusal says that nothing changed."""
-    why = NOT_WRITTEN
+    """Write the file in place (files.write_over). When it does not begin, or is put back whole, the ledger is what it was
+    before and the refusal says that nothing changed."""
     try:
-        with open(o.file, "r+b", buffering=0) as h:
-            if h.readall() != o.was:
-                why = o.changed
-                raise OSError("changed")
-            try:
-                _fill(h, o.new)
-            except OSError:
-                with contextlib.suppress(OSError):
-                    h.seek(0)
-                    if _of_this_write(h.readall(), o.was, o.new):  # never over what another program saved since
-                        _fill(h, o.was)
-                now = None
-                with contextlib.suppress(OSError):
-                    h.seek(0)
-                    now = h.readall()
-                if now != o.was:
-                    raise CutShort(_cut_words(fp, L, L.data[OPEN], "neither"))
-                raise
+        if fp.files_.write_over(o.file, o.was, o.new):
+            return
+        why = o.changed
+    except fp.files_.HalfWritten:
+        raise CutShort(_cut_words(fp, L, L.data[OPEN], "neither"))
     except OSError:
-        try:
-            tmp = L.path.with_name(fp.LEDGER + ".tmp")
-            tmp.write_bytes(ledger_was)
-            fp._retry(lambda: os.replace(tmp, L.path), 10.0)
-        except OSError:
-            raise CutShort(why)  # the file is as it was; the open mark says so at the next look
-        raise fp.refusal(why)
-
-
-def _fill(h, raw: bytes) -> None:
-    h.seek(0)
-    rest = memoryview(raw)
-    while rest:
-        rest = rest[h.write(rest):]
-    h.truncate(len(raw))
-    os.fsync(h.fileno())
-
-
-def _of_this_write(now: bytes, was: bytes, new: bytes) -> bool:
-    """Whether the file holds what this write can have left: the new text up to some place and the old one from there."""
-    same = next((i for i, (a, b) in enumerate(zip(now, new)) if a != b), min(len(now), len(new)))
-    return now == new or now[same:] == was[same:]
+        why = NOT_WRITTEN
+    try:
+        fp.files_.swap_in(L.path, ledger_was)
+    except OSError:
+        raise CutShort(why)  # the file is as it was; the open mark says so at the next look
+    raise fp.refusal(why)
 
 
 def _open(L) -> dict | None:
@@ -350,7 +319,7 @@ def needed(data: dict) -> str | None:
 
 def _stands(fp, L, m: dict) -> str:
     """What the file of an open write holds: "new", "old", "neither", or "unread" when that cannot be told now."""
-    f = fp.near_path(Path(m["from"]))
+    f = fp.files_.near_path(Path(m["from"]))
     try:
         got = _sha(f.read_bytes()) if f is not None else None
     except OSError:
@@ -416,7 +385,7 @@ def _mend(fp, L, a) -> int:
         L.save("The campaign file left as it is, after a write that was cut short")
         print("the campaign file is left as it is")
         return 0
-    file = fp.near_path(Path(m["from"]))
+    file = fp.files_.near_path(Path(m["from"]))
     try:
         text = (fp.backups.home(L.dir) / "removed" / m["kept"][0] / m["kept"][1]).read_bytes()
     except OSError:
@@ -447,43 +416,194 @@ def by_hand(entry: dict, field: str, words, who: str) -> None:
             del entry["from_notes"]
 
 
+NAMES = ("title", "name")  # what a film or a scene is called by
+
+
+def _marked(entry: dict) -> list:
+    return entry["from_notes"] if isinstance(entry.get("from_notes"), list) else []
+
+
 def may_leave(entry: dict, field: str) -> str:
-    """The words of a field that may be sent to another service: "" for words that came from session notes. For a film, a
-    scene, or a note of one (field "text")."""
+    """The words of a field of any ledger entry that may be sent to another service. Of words that came from session notes:
+    "", and for the name of a film or a scene its id."""
     words = entry.get(field)
-    return words if isinstance(words, str) and field not in (entry.get("from_notes") or []) else ""
+    if not isinstance(words, str) or field not in _marked(entry):
+        return words if isinstance(words, str) else ""
+    return str(entry.get("id") or "") if field in NAMES else ""
+
+
+def outgoing(fp, L):
+    """The ledger as another service may read it: a copy, never saved, every text of every entry by may_leave, without the
+    session notes and the campaign file. Beside data it has `clean`, which any text goes through that is put together from it or
+    from a file (cleaner; `unnamed` for a name alone), `withheld` (what stays here of what a text is about, a list in words)
+    and `flags_left`, how many flags are out of it: Claude's own, filed since the world has session notes, since it may have
+    written them from those."""
+    def copied(x):
+        if isinstance(x, dict):
+            return {k: may_leave(x, k) if isinstance(v, str) else copied(v) for k, v in x.items()}
+        return [copied(v) for v in x] if isinstance(x, list) else x
+    out = copy.copy(L)
+    out.data = copied(L.data)
+    for k in ("sessions", "campaign_file", OPEN):
+        out.data.pop(k, None)
+    flags, since = _dicts(L.data.get("flags")), min((str(s.get("date") or "") for s in _dicts(L.data.get("sessions"))), default="")
+    stay = [bool(L.data.get("sessions_seq")) and x.get("by") == "claude" and str(x.get("date") or "") >= since for x in flags]
+    if "flags" in out.data:
+        out.data["flags"] = copied([x for x, held in zip(flags, stay) if not held])
+    out.flags_left = sum(held and x.get("state") in ("open", "task") for x, held in zip(flags, stay))
+    out.unnamed, out.clean = unnamer(L.data), cleaner(fp, L)
+    held = [x["id"] for x in _entries(L.data) if {*NAMES, "about", "background", "purpose"} & set(_marked(x))]
+
+    def withheld(text: str) -> list[str]:
+        ids = [x for x in held if re.search(rf"(?<!\w){re.escape(x)}(?!\w)", text)]
+        return ([f"what comes from your session notes in {', '.join(ids)}: the words are left out, the id stands for the name"]
+                if ids else []) + passages(text)
+    out.withheld = withheld
+    return out
+
+
+def _entries(data: dict) -> list[dict]:
+    return [*_dicts(data.get("films")), *_dicts(data.get("scenes"))]
+
+
+def _names(data: dict) -> dict[str, str]:
+    """{a name that came from session notes: the id that stands for it}: of the films and scenes that still have it, and of those
+    that had it when they were made. Not a name that something else has by the director's hand."""
+    out = {c["title"]: c["made"] for s in _dicts(data.get("sessions")) for c in candidates(s)
+           if isinstance(c.get("made"), str) and isinstance(c.get("title"), str)}
+    own = {data.get("title"), *(data["bible"].get("cast") or {}), *(data["bible"].get("locations") or {})}
+    for x in _entries(data):
+        for k in NAMES:
+            if isinstance(x.get(k), str):
+                out.update({x[k]: x["id"]} if k in _marked(x) else {})
+                own |= set() if k in _marked(x) else {x[k]}
+    return {k: v for k, v in out.items() if k not in own}
+
+
+def unnamer(*worlds: dict):
+    """fn(text) -> the text with the id in place of each name that came from session notes, however it is spaced, quoted or
+    written with hyphens. A name of one word counts only as it is written or all in capitals: "Salt", not the salt."""
+    ids, ways = [], []
+    named = {k: v for data in worlds for k, v in _names(data).items()}
+    for name in sorted(named, key=len, reverse=True):
+        parts = WORD.findall(name)
+        if parts:
+            one = r"[\W_]{1,3}".join(map(re.escape, parts))
+            ways.append(f"((?i:{one}))" if len(parts) > 1 else f"({one}|{re.escape(parts[0].upper())})")
+            ids.append(named[name])
+    if not ids:
+        return lambda text: text
+    found = re.compile(rf"(?<![^\W_])(?:{'|'.join(ways)})(?![^\W_])")
+    return lambda text: found.sub(lambda m: ids[m.lastindex - 1] + "\n" * m.group().count("\n"), text)  # a line stays the file's own
+
+
+CUT = "(left out: words of the session notes)"
+
+
+def cleaner(fp, *ledgers):
+    """fn(text) -> the text as it may go: each run of words that is the notes' own cut out, then the names (unnamer)."""
+    found, unnamed = notes_words(fp, *ledgers), unnamer(*(L.data for L in ledgers))
+
+    def clean(text: str) -> str:
+        said = list(WORD.finditer(text))
+        low, spans = [m.group().lower() for m in said], []
+        for n, runs in found.items():
+            spans += [(i, i + n) for i, run in enumerate(zip(*(low[k:] for k in range(n)))) if run in runs]
+        out, at = [], 0
+        for first, end in _joined(spans):
+            a, b = said[first].start(), said[end - 1].end()
+            out += [text[at:a], CUT, "\n" * text.count("\n", a, b)]
+            at = b
+        return unnamed("".join([*out, text[at:]]))
+    return clean
+
+
+def _joined(spans: list[tuple[int, int]]) -> list[list[int]]:
+    out: list[list[int]] = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def passages(text: str) -> list[str]:
+    n = text.count(CUT)
+    return [f"{n} {'passage' if n == 1 else 'passages'} of what goes: words of your session notes"] if n else []
+
+
+WORD = re.compile(r"[^\W_]+")
+SPAN = 8  # so many words of the notes in a row are the notes' own; a shorter text of theirs counts whole, from 4 words on
+IN_FOLDER = re.compile(rf"\b{FOLDER}[\\/]+n\d")
+
+
+def _runs(text: str, n: int):
+    said = WORD.findall(re.sub(r"\\[nrt\"]", " ", text).lower())  # a line end inside a JSON text too
+    return zip(*(said[i:] for i in range(n)))
+
+
+def notes_words(fp, *ledgers) -> dict[int, set]:
+    """What has_notes_words looks for: the runs of words in the notes, in what was drafted from them and in the fields that
+    still hold it. {how many words: the runs}."""
+    texts = [x[k] for L in ledgers for e in _entries(L.data) for x in (e, *_dicts(e.get("notes"))) for k in _marked(x)
+             if k not in NAMES and isinstance(x.get(k), str)]
+    for L, s in ((L, s) for L in ledgers for s in _dicts(L.data.get("sessions"))):
+        texts += [c[k] for c in candidates(s) for k in ("about", "why", "said", "added") if isinstance(c.get(k), str)]
+        try:
+            texts.append(words(fp.abs_path(L, s["path"]).read_bytes()))
+        except (OSError, KeyError, UnicodeDecodeError):
+            pass  # what is not there is not read by a turn either
+    out: dict[int, set] = {}
+    for t in texts:
+        n = min(SPAN, len(WORD.findall(t)))
+        if n >= 4:
+            out.setdefault(n, set()).update(_runs(t, n))
+    return out
+
+
+def has_notes_words(found: dict[int, set], text: str) -> bool:
+    """Whether a text names a file of session notes or holds their words (found: notes_words)."""
+    return bool(IN_FOLDER.search(text)) or any(not runs.isdisjoint(_runs(text, n)) for n, runs in found.items())
 
 
 # --------------------------------------------------------------------------- the files of a session
 def _paths(s: dict) -> list[str]:
     """Every file a session has or had in the world."""
     found = [s.get("path"), *(c[k].get("path") for c in _dicts(s.get("campaign")) for k in ("was", "new")
-                              if isinstance(c.get(k), dict)), f"{FOLDER}/{s['id']}/{DRAFT}"]
+                              if isinstance(c.get(k), dict))]
     return [p for p in found if isinstance(p, str)]
 
 
 def _on_disk(fp, L, s: dict, paths: list[str]) -> list[str]:
-    home = (L.dir / FOLDER / s["id"]).resolve()
-    return [p for p in paths if (f := fp.abs_path(L, p).resolve()).is_relative_to(home) and f.is_file()]
+    home = L.dir / FOLDER / s["id"]
+    return [p for p in paths if fp.files_.inside(home, f := fp.abs_path(L, p)) and f.is_file()]
 
 
-def files_gone(fp, L, data: dict) -> list[str]:
-    """The files of L's sessions that the ledger data names no more: they go with the save that brings it."""
-    stay = {p for s in _dicts(data.get("sessions")) for p in _paths(s)}
-    return [p for s in _dicts(L.data.get("sessions")) for p in _on_disk(fp, L, s, _paths(s)) if p not in stay]
+def files_gone(fp, L, was: dict) -> list[str]:
+    """The files of the sessions of the ledger `was` that L names no more: they go with its save."""
+    stay = {p for s in _dicts(L.data.get("sessions")) for p in _paths(s)}
+    return [p for s in _dicts(was.get("sessions")) for p in _on_disk(fp, L, s, _paths(s)) if p not in stay]
+
+
+def may_go(fp, L, paths: list[str]) -> list[str]:
+    """Those of them that fp deletes, and so copies first: not one that is used elsewhere or holds a key (fp._stays; take_away
+    says which stay)."""
+    named = fp._named_paths(L) if paths else None
+    return [p for p in paths if not fp._stays(L, fp.abs_path(L, p).resolve(), named)]
 
 
 def files_back(fp, L, data: dict, save: dict, got: set) -> list[tuple[str, bytes]]:
     """For fp revert: the files of sessions that change `save` took away and kept, a draft not handed in too."""
     if not any(c["path"][0] == "sessions" for c in save["changes"]):
         return []
-    home = (L.dir / FOLDER).resolve()
+    home = L.dir / FOLDER
     return [(p, kept.read_bytes()) for s in _dicts(data.get("sessions")) for p in _paths(s) if p not in got
-            and (f := fp.abs_path(L, p)).resolve().is_relative_to(home) and not f.exists() and (kept := L.kept_copy(save, p))]
+            and fp.files_.inside(home, f := fp.abs_path(L, p)) and not f.exists() and (kept := L.kept_copy(save, p))]
 
 
 def take_away(fp, L, paths: list[str]) -> None:
-    """Delete files of sessions that are out of the ledger and kept, and the folders they leave empty."""
+    """Delete files of sessions that are out of the ledger, and the folders they leave empty."""
     named = fp._named_paths(L) if paths else None
     for p in paths:
         f = fp.abs_path(L, p).resolve()
@@ -613,13 +733,11 @@ def _add(fp, L, a) -> int:
 
 def _candidates(fp, L, s, a) -> int:
     """Take a draft of films and scenes in (FORM); those that still wait are replaced, settled ones stay."""
-    if not a.path:
-        raise fp.refusal("Name the file that holds the draft.", f"fp session {L.cli} candidates {s['id']} FILE")
-    f = fp.need_file(L, a.path)
-    if not f.is_relative_to(L.dir.resolve()):
-        raise fp.UserError("the draft must be a file of this world")
+    if a.path != fp.WORDS_FROM_CALL:
+        raise fp.refusal("The draft's words go with the call itself, not in a file.",
+                         f"fp session {L.cli} candidates {s['id']} {fp.WORDS_FROM_CALL}   (the draft in `text`)")
     try:
-        found = parse(fp._utf8(f.read_bytes(), "the draft"))
+        found = parse(fp.called_words())
     except ValueError as e:
         raise fp.refusal(str(e), FORM)
     if len(found) > MOST:
@@ -645,8 +763,6 @@ def _candidates(fp, L, s, a) -> int:
     said = f"{_count(films, 'film')} and {_count(len(fresh) - films, 'scene')} drafted"
     L.save(f"{said} from {_name(s)}")
     print(f"session notes {s['id']}: {said}, waiting for the director")
-    if f.parent == (L.dir / FOLDER / s["id"]).resolve() and f.name == DRAFT:
-        f.unlink(missing_ok=True)  # its words are in the ledger now
     return 0
 
 
@@ -684,7 +800,7 @@ def _settle(fp, L, s, a) -> int:
             film = fp.new_film(L.data, c["title"], c["about"])
             if c.get("said"):
                 film["background"] = c["said"]
-            from_notes(film, "about", "background")
+            from_notes(film, "title", "about", "background")
             c["made"], into = film["id"], film
         else:
             of = by.get(c.get("of"))
@@ -695,7 +811,7 @@ def _settle(fp, L, s, a) -> int:
             if c.get("said"):
                 fp.add_note(sc, c["said"], by="claude")
                 from_notes(sc["notes"][-1], "text")
-            from_notes(sc, "purpose")
+            from_notes(sc, "name", "purpose")
             c["made"], into = sc["id"], sc
         if c.get("added") and c["id"] in added:
             fp.add_note(into, "Added by Claude, not in the session notes: " + c["added"], by="claude")
@@ -799,7 +915,7 @@ def _remove(fp, L, s, a) -> int:
     check_whole(fp, L)
     paths = _on_disk(fp, L, s, _paths(s))
     L.data["sessions"] = [x for x in L.data["sessions"] if x is not s]
-    L.save(f"Session notes removed: {s.get('title')}", deletes=paths)
+    L.save(f"Session notes removed: {s.get('title')}", deletes=may_go(fp, L, paths))
     print(f"session notes {s['id']} removed")
     take_away(fp, L, paths)
     return 0

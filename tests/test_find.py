@@ -3,6 +3,7 @@ what a word finds, where it goes (jump.js) and when a key counts (keys.js), run 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 
@@ -162,3 +163,178 @@ def page_code(tmp_path, code: str, data=None) -> dict:
                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert got.returncode == 0, got.stderr
     return json.loads(got.stdout)
+
+
+@NODE
+def test_an_idea_is_written_only_from_a_story_read_of_this_clip(tmp_path):
+    read = {"by": "gemini", "brief": "arc", "verified": True, "stale": False, "id": "R1"}
+    given = [None, [read], [read, {**read, "verified": False, "id": "R2"}], [{**read, "verified": False}], [{**read, "stale": True}],
+             [{**read, "brief": "review"}]]
+    code = """const { storyRead, readTrouble } = await import('./js/clipidea.js');
+out(DATA.map((x) => [(storyRead(x) || {}).id || null, readTrouble(x)]));"""
+    got = page_code(tmp_path, code, given)
+    assert got[0] == got[5] == [None, ""] and got[1] == ["R1", ""] and got[2][0] == "R1"
+    assert got[3][0] is None and "nothing in its answer shows that it opened the clip" in got[3][1]
+    assert got[4][0] is None and "file changed since" in got[4][1]
+
+
+@NODE
+def test_the_words_for_a_picture_say_before_the_press_what_becomes_of_the_present_ones(tmp_path):
+    code = "const { fits } = await import('./js/describe.js'); out(DATA.map(([a, b]) => fits(a, b)));"
+    new, over, long, one, two, blank = page_code(tmp_path, code, [["A hall.", ""], ["A hall.", "old"], ["x" * 700, "old"], ["x" * 601, ""], ["x  " * 300, ""], ["  ", ""]])
+    assert not new["hold"] and "become its description" in new["words"] and not over["hold"] and "Undo puts that one back" in over["words"]
+    assert long == {"words": "Too long to save: take out 100 characters.", "hold": True} and one["words"].endswith("take out 1 character.")
+    assert not two["hold"] and blank["hold"]  # counted as fp keeps it: one space for several
+
+
+@NODE
+def test_the_list_before_a_press_reads_as_a_person_would_put_it(tmp_path):
+    q = {"key": "take:j/2", "brief_kind": "review", "total_size": "2.4 MB", "not_sent": ["Bo has no sheet yet"], "time": "no run yet",
+         "files": [{"name": "jobs/j/take_2.mp4", "size": "2.0 MB"}, {"name": "cast/ana.png", "size": "400 KB", "shows": "the sheet of Ana", "proxy": True}]}
+    code = """const { asks, comesBack } = await import('./js/reviewpanel.js');
+out(DATA.map((q) => [asks(q, "Ana's sheet"), comesBack(q)]));"""
+    facts, words, story, cut = page_code(tmp_path, code, [q, {**q, "key": "cast:Ana", "brief_kind": "describe"}, {**q, "key": "library:r2", "brief_kind": "arc"},
+                                                          {**q, "key": "film:f01", "cut": {"length": "00:20.0"}}])
+    assert facts == ["Gemini looks at Ana's sheet and lists facts, no judgment", "A report with the item, and each fact it lists on its shot"]
+    assert words[0] == "Gemini puts Ana's sheet into words" and "nothing is saved until" in words[1]
+    assert "as a story" in story[0] and "the whole cut" in cut[0] and "Cut page" in cut[1]
+
+
+@NODE
+def test_only_a_description_of_the_picture_as_it_is_now_is_offered(tmp_path):
+    ok = {"by": "gemini", "brief": "describe", "verified": True, "stale": False, "id": "R1", "words": "A stone hall."}
+    given = [None, [ok], [ok, {**ok, "id": "R2", "verified": False}], [{**ok, "stale": True}], [{**ok, "words": ""}], [{**ok, "brief": "review"}]]
+    code = """const { described, standing } = await import('./js/describe.js');
+out([...DATA.map((x) => { const d = described(x); return [d.read && d.read.id, d.why]; }), standing('Ana', { real: 'Doom' }), standing('Ana', {})]);"""
+    got = page_code(tmp_path, code, given)
+    assert got[0] == got[5] == [None, ""] and got[1] == ["R1", ""]
+    assert got[2][0] == "R1" and "nothing shows that it opened the picture" in got[2][1]
+    assert got[3][0] is None and "changed since" in got[3][1] and got[4][0] is None and "without a description" in got[4][1]
+    assert "from Doom" in got[6] and got[7] == ""
+
+
+DOM = """
+  class El extends EventTarget {
+    constructor(tag) { super(); Object.assign(this, { tag, kids: [], dataset: {}, style: {}, attrs: {}, className: '', value: '', defaultValue: '', type: 'text', parent: null }); }
+    append(...k) { for (const x of k) this.appendChild(x); }
+    appendChild(x) { x.parent = this; this.kids.push(x); return x; }
+    remove() { if (this.parent) this.parent.kids = this.parent.kids.filter((x) => x !== this); this.parent = null; }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    get isConnected() { return this === body || !!(this.parent && this.parent.isConnected); }
+    get firstChild() { return this.kids[0] || null; }
+    removeChild(x) { this.kids = this.kids.filter((k) => k !== x); x.parent = null; return x; }
+    get lastElementChild() { return this.kids.at(-1) || null; }
+    get textContent() { return this.kids.map((x) => x.textContent).join(''); }
+    set textContent(t) { this.kids = [{ textContent: String(t) }]; }
+    get all() { return [this, ...this.kids.flatMap((x) => (x.all ? x.all : []))]; }
+    matches(sel) { return sel.includes('data-asks') ? 'asks' in this.dataset || 'kept' in this.dataset : this.tag === 'textarea' || (this.tag === 'input' && ['text', 'number'].includes(this.type)); }
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
+    contains(x) { return this.all.includes(x); }
+    focus() { document.activeElement = this; }
+    press(type) { const e = new Event(type); this.dispatchEvent(e); }
+  }
+  const body = new El('body');
+  globalThis.HTMLElement = globalThis.Node = El;
+  const keys = [];
+  globalThis.document = { body, activeElement: body, createElement: (t) => new El(t), createElementNS: (_, t) => new El(t), createTextNode: (t) => ({ textContent: String(t) }), getElementById: () => body,
+    querySelector: () => body, addEventListener: (_, f) => keys.push(f), removeEventListener: (_, f) => keys.splice(keys.indexOf(f), 1) };
+  const escape = () => { for (const f of [...keys]) f({ key: 'Escape', stopPropagation() {}, preventDefault() {} }); };
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+"""
+
+
+@NODE
+def test_a_dialog_with_typed_words_asks_once_before_it_closes(tmp_path):
+    out = page_code(tmp_path, DOM + """
+      const { modal } = await import('./js/ui.js');
+      const typed = (value, saved, marks = {}) => {
+        const box = new El('textarea');
+        Object.assign(box.dataset, marks);
+        const m = modal({ title: 'A form', body: box });
+        box.value = value; box.defaultValue = saved;
+        // an input event bubbles to the dialog
+        for (let p = box.parent; p; p = p.parent) { const e = new Event('input'); Object.defineProperty(e, 'target', { value: box }); p.dispatchEvent(e); }
+        return { m, box };
+      };
+      const named = (words) => body.all.find((x) => x.tag === 'button' && x.textContent === words);
+      const got = {};
+      for (const [name, args] of Object.entries({ words: ['New words', ''], saved: ['Saved', 'Saved'], none: ['', ''], kept: ['A note', '', { kept: '' }] })) {
+        const { m, box } = typed(...args);
+        escape(); await settle();
+        got[name] = [box.isConnected, body.kids.length];
+        if (body.kids.length > 1) {
+          named('Cancel').press('click'); await settle();
+          got.stays = [box.isConnected, box.value, body.kids.length];
+          named('Close').press('click'); await settle();
+          got.close = body.kids.length;
+          named('Close without saving').press('click'); await settle();
+          got.gone = body.kids.length;
+        }
+        m.close();
+      }
+      const { m, box } = typed('Words', '');
+      m.close();  // a save closes it itself: no question
+      got.saves = [box.isConnected, body.kids.length];
+      out(got);
+    """)
+    assert out == {"words": [True, 2], "stays": [True, "New words", 1], "close": 2, "gone": 0, "saved": [False, 0], "none": [False, 0],
+                   "kept": [False, 0], "saves": [False, 0]}
+
+
+@NODE
+def test_the_over_budget_line_stands_beside_the_paid_button(tmp_path):
+    out = page_code(tmp_path, DOM + """
+      const { paidRow, budgetRow } = await import('./js/runs.js');
+      const b = { film: 'f01', title: 'The Hall', usd: 5, spent: 4, after: 6.5, over: 1.5, unpriced: 0 };
+      const words = (x) => [x].flat(9).filter(Boolean).map((n) => n.textContent ?? String(n));
+      out({ over: words(paidRow(b, 'Start')), under: words(paidRow({ ...b, over: null }, 'Start')), none: words(paidRow(null, 'Start')), folded: words(budgetRow(b)).join(' ') });
+    """)
+    assert out["over"] == ["This take goes $1.50 over the budget of The Hall.", "Start"]
+    assert out["under"] == out["none"] == ["Start"] and "over the budget" not in out["folded"]
+    shots = (REPO / "scripts/film_production/desk/static/js/views/shots.js").read_text(encoding="utf-8")
+    for spends in ("Start the paid take: ${money(f.usd)}", "tk.startBtn, h(", "notMadeButton("):  # every press that spends stands in that row
+        assert re.search(r"paidRow\([^;]*\.budget, [^;]*" + re.escape(spends), shots), spends
+
+
+@NODE
+def test_a_start_says_so_at_once_and_its_button_is_gone(tmp_path):
+    out = page_code(tmp_path, DOM + """
+      const { runPanel } = await import('./js/runs.js');
+      const waits = [];
+      globalThis.fetch = (url) => new Promise((r) => { if (/prepare/.test(url)) waits.push((data) => r({ ok: true, status: 200, json: async () => data })); });
+      const got = {};
+      for (const [kind, item] of [['local', 'j1'], ['voice', 's01']]) {
+        waits.length = 0;
+        const p = runPanel({ project: 'w' }, { kind, item });
+        body.appendChild(p.el);
+        const named = (words) => p.el.all.find((x) => x.tag === 'button' && x.textContent.startsWith(words));
+        const press = async (words) => { named(words).press('click'); await settle(); };
+        await press('Prepare');
+        const quote = { quote: 'q', job: 'j1', scene: 's01', chars: 5, lines: [], notices: [], changed: [], mark: {} };
+        waits.at(-1)(quote);
+        await settle();
+        const go = kind === 'local' ? 'Start the render' : 'Speak the lines';
+        const before = !!named(go);
+        await press(go);
+        got[kind] = [before, !!named(go), p.el.textContent.includes('Starting...')];
+        p.stop();
+      }
+      out(got);
+      process.exit(0);
+    """)
+    assert out == {"local": [True, False, True], "voice": [True, False, True]}
+
+
+@NODE
+def test_every_icon_named_is_drawn_and_a_step_has_one(tmp_path):
+    out = page_code(tmp_path, """
+      const src = readFileSync('js/icons.js', 'utf8');
+      const block = (a, b) => src.split(a)[1].split(b)[0];
+      const drawn = [...block('const PATHS = {', '\\n};').matchAll(/^  (\\w+): "M/gm)].map((m) => m[1]);
+      const named = [...block('const SECTIONS = {', '\\n};').matchAll(/: "(\\w+)"/g), ...block('const ACTIONS = [', '\\n];').matchAll(/\\/, "(\\w+)"\\]/g)].map((m) => m[1]);
+      const { STEPS } = await import('./js/nav.js');
+      out({ named: named.length, missing: [...named, 'film', ...STEPS, 'claude'].filter((x) => !drawn.includes(x)) });
+    """)
+    assert out["named"] > 50 and out["missing"] == []

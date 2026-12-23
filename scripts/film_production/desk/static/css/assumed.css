@@ -1,6 +1,9 @@
 /* barsheet: what a first draft assumed (assumed.js: asm-*). */
-.asm { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 10px 12px; margin: 8px 0; max-width: 90ch; }
-.asm > summary { cursor: pointer; font-weight: 600; }
+.asm { padding: 0 16px 14px; margin: 8px 0; max-width: 90ch; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); }
+.asm:not([open]) { padding-bottom: 0; }
+.asm > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0 -16px; padding: 8px 16px; min-height: 44px; cursor: pointer; font-weight: 600; background: var(--head); border-radius: 5px; }
+.asm[open] > summary { border-bottom: 1px solid var(--line); border-radius: 5px 5px 0 0; }
+.asm > summary .small { font-weight: 400; }
 .asm-title { margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
 .asm-title .small { font-weight: 400; }
 .asm-list { list-style: none; margin: 0 0 10px; padding: 0; }

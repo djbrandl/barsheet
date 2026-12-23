@@ -58,7 +58,11 @@ def test_the_added_lines_and_the_questions_are_found_whole():
     ("## Open questions\n- Who? [left open]\n", []),
     ("## Open questions\n\nThese are yours to settle.\n\n- Who?\n- Why?\n\nNothing else is open.\n", ["Who?", "Why?"]),
     ("## Open questions\n\nThe boat is hired for one night only.\nWho pays for it?\nWhen?\n\nIs it winter?\n",
-     ["The boat is hired for one night only. Who pays for it?", "When?", "Is it winter?"]),
+     ["Who pays for it?", "When?", "Is it winter?"]),
+    ("## Open questions\n\nMara's coat is not settled.\nThe dog has no name.\n", ["Mara's coat is not settled.", "The dog has no name."]),
+    ("**Open questions:** none\n\nWhat a night?\n", []), ("## Open questions\n\nNone.\n\nWhat a night?\n", []),
+    ("## Open questions\n- None.\n\nWhat a night?\n", []), ("**Open questions**\n\nnone yet\n\nWhat a night?\n", []),
+    ("## Open questions\n\nNone yet.\n\n- Who sent the dog?\n", ["Who sent the dog?"]),
     ("Open questions:\nWho owns the boat?\nIs Mara alive?\nLength: 30 s\n", ["Who owns the boat?", "Is Mara alive?"]),
     ("## Open questions\n\nNone.\n\nLength: 30 s\n", [])])
 def test_open_questions_in_the_ways_they_are_written(text, said):
@@ -87,13 +91,27 @@ Logline: a door keeper lets nobody in.
 
 
 def test_a_paragraph_wrapped_before_a_capital_is_one_and_lines_of_their_own_are_not():
-    text = ("The keeper climbs the long stair of the lighthouse with old\nMara behind him, and neither of them speaks. [added]\n\n"
+    text = ("The keeper climbs the long stair of the lighthouse and\nMara comes up behind, and neither of them speaks. [added]\n\n"
             "Bronson waits by the door for the dog to come back home.\nMara lights the second lamp at the head of the stair. [added]\n"
             "Place: the hall\nCast: Mara [added]\n")
     assert found(text) == [
-        (1, "added", "The keeper climbs the long stair of the lighthouse with old Mara behind him, and neither of them speaks.", 0),
+        (1, "added", "The keeper climbs the long stair of the lighthouse and Mara comes up behind, and neither of them speaks.", 0),
         (5, "added", "Mara lights the second lamp at the head of the stair.", 0), (7, "added", "Cast: Mara", 0)]
     assert assumed.settle(text, "script", set(), {1}).startswith("\nBronson waits")
+
+
+@pytest.mark.parametrize("text, said, left", [
+    ("The hall is empty.\niPhone light on the wall. [added]\n", ["iPhone light on the wall."], "The hall is empty.\n"),
+    ("Mara leaves. [added]\ne-mail arrives.\n", ["Mara leaves."], "e-mail arrives.\n"),
+    ("Rain\nvan Gogh light on the wall. [added]\n", ["van Gogh light on the wall."], "Rain\n"),
+    ("Mara crosses the hall and finds the lamp still burning low\nJonas waits outside in the rain [added]\n",
+     ["Jonas waits outside in the rain"], "Mara crosses the hall and finds the lamp still burning low\n"),
+    ("Mara crosses the hall and finds the lamp and turns it on\nvan Gogh light on the wall [added]\n",
+     ["van Gogh light on the wall"], "Mara crosses the hall and finds the lamp and turns it on\n"),
+    ("- a lamp\n  that gutters [added]\n- a door\n", ["a lamp that gutters"], "- a door\n")])
+def test_a_strike_takes_no_words_of_the_line_beside_it(text, said, left):
+    assert [x["text"] for x in assumed.find(text)] == said
+    assert assumed.settle(text, "script", set(), {assumed.find(text)[0]["line"]}) == left
 
 
 def test_a_question_on_its_labels_line_leaves_the_label():

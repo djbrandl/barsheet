@@ -41,8 +41,8 @@ A line has a **current sound** when a placed sound's `made_from` matches the lin
 ## The song brief
 Project kind `song` (one markdown file a version, like story and script): the brief for the music the director makes
 by hand: a style line, the lyrics or `instrumental`, the target length, where the hits must fall.
-`fp art <p> project song add song_v001.md`; `fp review <p> project song vN approve|reject`. It is never asked for by
-`fp next`; a pending version is an open verdict of the world's, in no film's step. The finished track is placed as before:
+`fp art <p> project song add song_v001.md`; `fp review <p> project song vN use|keep`. It is never asked for
+by `fp next` and sets no film's step. The finished track is placed as before:
 `fp audio <p> <sid> add <file> --kind song`.
 
 Thread keys for flags and reports: `line:<sid>/<lNN>` (the line must exist) and `song`.

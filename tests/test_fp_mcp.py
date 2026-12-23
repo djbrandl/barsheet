@@ -20,7 +20,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 from film_production import fp  # noqa: E402
-from test_film_desk import build_alpha, touch, waive  # noqa: E402
+from test_film_desk import build_alpha, touch  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("film_desk_fp_mcp", REPO / "scripts/film_production/desk/fp_mcp.py")
 mcp = importlib.util.module_from_spec(_spec)
@@ -52,8 +52,8 @@ def world(tmp_path):
     return cfg, platform, alpha, projects, inbox
 
 
-def call(cfg, tool, args):
-    return mcp.call(cfg, tool, {"args": args})
+def call(cfg, tool, args, words=None):
+    return mcp.call(cfg, tool, {"args": args, **({} if words is None else {"text": words})})
 
 
 def refused(cfg, tool, args) -> str:
@@ -64,15 +64,15 @@ def refused(cfg, tool, args) -> str:
 
 # --------------------------------------------------------------------------- the director's acts
 @pytest.mark.parametrize("args", [
-    ["review", "alpha", "s01", "stills", "v1", "approve"],
-    ["review", "alpha", "s01", "stills", "v1", "reject", "--note", "no"],
+    ["review", "alpha", "s01", "stills", "v1", "keep"],
+    ["review", "alpha", "s01", "stills", "v1", "unkeep"],
+    ["review", "alpha", "s01", "stills", "v1", "use", "--note", "no"],
     ["take", "alpha", "j_a", "1", "approve"],
     ["take", "alpha", "j_a", "1", "reject"],
     ["take", "alpha", "j_a", "add", "jobs/j_a/take_1.mp4", "--verdict", "approved"],
     ["adopt", "alpha", "s01", "stills", "stills/s01/v001", "--verdict", "approved"],
     ["job", "alpha", "s01", "grade", "j_a", "final"],
     ["project", "alpha", "set", "--bin-days", "1"],
-    ["job", "alpha", "s01", "grade", "j_a", "draft", "--as-is", "my words"],
     ["job", "alpha", "s01", "grade", "j_a", "draft"],
     ["job", "alpha", "s01", "grade", "j_old", "final"],
     ["job", "alpha", "s01", "add", "j_new", "--grade", "final"],
@@ -82,7 +82,10 @@ def refused(cfg, tool, args) -> str:
     ["flag", "alpha", "set", "F001", "--state=ignored"],
     ["gate", "alpha", "previs", "pass"],
     ["film", "alpha", "set", "f01", "--budget", "50"],
+    ["film", "alpha", "set", "f01", "--review-arrivals", "on"], ["film", "alpha", "set", "f01", "--review-arrivals=off"],
     ["film", "alpha", "add", "--title", "More", "--budget="],
+    ["project", "alpha", "set", "--model", "idea=gemini"],
+    ["project", "alpha", "set", "--title", "T", "--model=idea="],
     ["gate", "alpha", "previs", "fail", "--evidence", "x"],
     ["gate", "alpha", "previs", "pending"],
     ["gate", "alpha", "finish", "pass", "--film", "f01", "--evidence", "notes.md"],
@@ -352,10 +355,10 @@ def test_a_turn_hands_in_what_it_drafts_from_session_notes_and_settles_nothing(w
     assert fp.main(["project", str(alpha), "set", "--campaign-file", str(camp)]) in (0, None)
     assert "outside the project" in refused(cfg, "fp", ["session", "alpha", "add", "--title", "T", "--file", str(camp)])
     touch(alpha / "pasted.txt", "They crossed the marsh.")
-    touch(alpha / "sessions/n001/candidates.md", "## Film: Salt\nStrength: strong\nWhy: It gives back what it took.\nAbout: The marsh.\n")
-    for args in (["add", "--title", "Night one", "--file", "pasted.txt"], ["candidates", "n001", "sessions/n001/candidates.md"],
-                 ["campaign", "n001"]):
-        text, err = call(cfg, "fp", ["session", "alpha", *args])
+    found = "## Film: Salt\nStrength: strong\nWhy: It gives back what it took.\nAbout: The marsh.\n"
+    for args, words in ((["add", "--title", "Night one", "--file", "pasted.txt"], None), (["candidates", "n001", "-"], found),
+                        (["campaign", "n001"], None)):
+        text, err = call(cfg, "fp", ["session", "alpha", *args], words)
         assert not err and str(camp) not in text and camp.as_posix() not in text, text
     touch(alpha / "sessions/n001/campaign_001.md", "# Campaign\n\nThe marsh.\n")
     text, err = call(cfg, "fp", ["session", "alpha", "propose", "n001"])
@@ -382,13 +385,12 @@ def test_a_turn_saves_and_opens_no_archive(world, monkeypatch):
     assert not (projects.parent / "backups").exists()
 
 
-def test_a_turn_cannot_loosen_a_finals_gate_by_grading_it_draft(world, monkeypatch):
+def test_a_turn_does_not_change_a_finals_grade(world, monkeypatch):
     cfg, _, alpha, *_ = world
     led = json.loads((alpha / "production.json").read_text(encoding="utf-8"))
     jb = led["scenes"][0]["jobs"][0]
     jb["grade"] = "final"
     (alpha / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
-    waive(alpha, "j_a", "run it")
     touch(alpha / "jobs/j_a/prompt.txt", "A door opens. The turn rewrote this.\n")     # the turn's own file edit
     before = (alpha / "production.json").read_bytes()
     with monkeypatch.context() as m:                                                 # fp_mcp's own check
@@ -399,12 +401,12 @@ def test_a_turn_cannot_loosen_a_finals_gate_by_grading_it_draft(world, monkeypat
     text, err = call(cfg, "fp", ["job", "alpha", "s01", "add", "j_a", "--grade", "draft"])  # add cannot change it
     assert err, text
     jb = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]
-    assert jb["grade"] == "final" and jb["waiver"]["words"] == "run it"
+    assert jb["grade"] == "final"
     monkeypatch.setattr(mcp, "director_act", lambda a: None)                         # fp's panel refusal (exit 3)
     text, err = call(cfg, "fp", ["job", "alpha", "s01", "grade", "j_a", "draft"])
     assert err and "director's to do on the desk" in text, text                      # waits on fp.py (model-fix)
     jb = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]
-    assert jb["grade"] == "final" and jb["waiver"]["words"] == "run it"
+    assert jb["grade"] == "final"
 
 
 def test_a_turn_runs_the_reshapes_commands(world):
@@ -454,6 +456,15 @@ def test_a_turn_reads_and_sets_background_even_when_it_looks_like_a_path(world):
                  ["project", "alpha", "set", "--background-file", "my_token.txt"],
                  ["lock", "alpha", "add", "--kind", "other", "--title", "x", "--file", "my_token.txt"]):
         assert "key or a secret" in refused(cfg, "fp", args), args
+    # no picture, video, sound, Blender file or document is one by its name (a document is looked into: fp.holds_a_key)
+    for name in ("color_key.png", "hall_key.png", "chroma key.blend", "color_key.json", "The Secret.md", "secret_door.png", "token_spin.mp4", "api_key.wav"):
+        mcp.check_path(cfg, f"refs/{name}")
+    for name in ("secrets_prod.json", "falkey.txt", "key.json", "elevenlabs.key", ".env.local"):
+        with pytest.raises(mcp.Refused, match="key or a secret"):
+            mcp.check_path(cfg, f"refs/{name}")
+    (alpha / "The Secret.md").write_text("r8_" + "aB3d" * 9, encoding="utf-8")  # made up
+    with pytest.raises(mcp.Refused, match="holds what reads as a key"):
+        mcp.check_path(cfg, "The Secret.md")
     text, _ = call(cfg, "fp", ["background", "alpha", "--film", "f01"])
     assert "sk-not-for-a-turn" not in text
     # the longest background still comes back whole, as text and as JSON with every character escaped
@@ -464,41 +475,42 @@ def test_a_turn_reads_and_sets_background_even_when_it_looks_like_a_path(world):
     assert "outside" in refused(cfg, "fp", ["project", "alpha", "set", "--background-file", "C:/Windows/win.ini"])
 
 
-def test_a_redraft_turn_reads_and_registers_its_own_new_versions_and_nothing_else(world, monkeypatch):
+def test_a_redraft_turn_reads_and_registers_one_new_version_of_each_of_its_texts_and_nothing_else(world, monkeypatch):
     _, _, alpha, projects, inbox = world
     song = touch(alpha / "story/song_v001.md", "one\n")
     assert fp.main(["art", str(alpha), "project", "song", "add", str(song)]) in (0, None)
-    touch(alpha / "story/new.md", "two\n")
-    touch(alpha / "plan_v9.md", "plan\n")
+    touch(alpha / "scenes/s01/plan_v9.md", "plan\n")
     made = []
     monkeypatch.setattr(mcp, "serve", lambda cfg, *_: made.append(cfg))
     base = ["--projects", str(projects), "--project", "alpha", "--inbox", str(inbox)]
-    assert mcp.main(base) == mcp.main([*base, "--new-versions", "project song story/new.md", "s01 plan plan_v9.md"]) == 0
+    assert mcp.main(base) == mcp.main([*base, "--new-versions", "project song", "s01 plan"]) == 0
     assert mcp.main([*base, "--new-versions"]) == 0
     plain, redraft, none = made
-    assert (plain.new_versions, none.new_versions) == (None, [])
+    assert (plain.new_versions, none.new_versions, redraft.new_versions) == (None, [], [("project", "song"), ("s01", "plan")])
     before = (alpha / "production.json").read_bytes()
     for args in (["art", "alpha", "s01", "blockout", "retire", "v1", "--note", "old"],                  # an approved one
-                 ["art", "alpha", "project", "song", "amend", "v1", "story/new.md"],
-                 ["art", "alpha", "project", "song", "add", "story/song_v001.md"],                      # not its file
-                 ["art", "alpha", "s01", "beats", "add", "plan_v9.md"], ["art", "alpha", "s01", "plan", "add", "story/new.md"],
-                 ["plan", "alpha", "s01", "add", "story/new.md"], ["package", "alpha", "j_a", "--write"], ["board", "alpha"],
+                 ["art", "alpha", "project", "song", "amend", "v1", "-"],
+                 ["art", "alpha", "project", "song", "add", "story/song_v001.md"],                      # a file, not its words
+                 ["art", "alpha", "s01", "beats", "add", "-"], ["plan", "alpha", "s01", "add", "scenes/s01/plan_v9.md"],
+                 ["package", "alpha", "j_a", "--write"], ["board", "alpha"],
                  ["cast", "alpha", "set", "Bronson", "--about", "tall"], ["note", "alpha", "s01", "--text", "x"],
                  ["flag", "alpha", "add", "--item", "job:j_a", "--text", "x"], ["learn", "alpha", "add", "--text", "x"],
                  ["scene", "alpha", "add", "s09", "--name", "Nine", "--purpose", "x"],
                  ["adopt", "alpha", "s01", "stills", "stills/s01/v001"]):
-        said = refused(redraft, "fp", args)
-        assert "registers its own new files, nothing else: art alpha project song add story/new.md; " in said, (args, said)
-    assert "nothing else" in refused(none, "fp", ["art", "alpha", "project", "song", "add", "story/new.md"])
+        said, err = say(redraft, args, "x\n") if args[-1] == "-" else (refused(redraft, "fp", args), True)
+        assert err and "one new version of each of its texts, nothing else: art alpha project song add -; " in said, (args, said)
+    assert "nothing else" in say(none, ["art", "alpha", "project", "song", "add", "-"], "x\n")[0]
     assert (alpha / "production.json").read_bytes() == before and song.read_text(encoding="utf-8") == "one\n"
-    for args in (["status", "alpha"], ["cast", "alpha", "list"], ["background", "alpha"], ["affected", "alpha"],
-                 ["art", "alpha", "project", "song", "add", "story/new.md"], ["plan", "alpha", "s01", "add", "./plan_v9.md"]):
+    for args in (["status", "alpha"], ["cast", "alpha", "list"], ["background", "alpha"], ["affected", "alpha"]):
         text, err = call(redraft, "fp", args)
         assert not err, (args, text)
+    assert say(redraft, ["art", "alpha", "project", "song", "add", "-"], " \n")[1]  # what fp refuses does not count
+    for args in (["art", "alpha", "project", "song", "add", "-"], ["plan", "alpha", "s01", "add", "-"]):
+        text, err = say(redraft, args, "two\n")
+        assert not err, (args, text)
     registered = (alpha / "production.json").read_bytes()
-    touch(alpha / "plan_v9.md", "plan, corrected\n")  # once only: a second version on the same file loses the first text
-    for path in ("plan_v9.md", "./plan_v9.md"):
-        assert "is registered already" in refused(redraft, "fp", ["plan", "alpha", "s01", "add", path])
+    for args in (["plan", "alpha", "s01", "add", "-"], ["art", "alpha", "s01", "plan", "add", "-"]):
+        assert "is registered already" in say(redraft, args, "plan, corrected\n")[0]
     for cfg in (redraft, none):
         assert "files no learning" in refused(cfg, "learnings", ["add", "--text", "sneaked", "--by", "claude"])
         assert not call(cfg, "learnings", ["list"])[1]
@@ -540,10 +552,11 @@ def say(cfg, args, words):
     return mcp.call(cfg, "fp", {"args": args, "text": words})
 
 
-def test_a_turn_gives_the_words_of_a_new_idea_script_or_song_with_the_call(world):
+def test_a_turn_gives_the_words_of_every_text_version_with_the_call(world):
     cfg, _, alpha, *_ = world
     for scope, kind, rel in (("film:f01", "story", "story/f01/story_v001.md"), ("film:f01", "script", "story/f01/script_v001.md"),
-                             ("project", "song", "story/song_v001.md")):
+                             ("project", "song", "story/song_v001.md"), ("s01", "beats", "scenes/s01/beats_v002.md"),
+                             ("s01", "plan", "scenes/s01/plan_v002.md"), ("j_a", "prompt", "jobs/j_a/prompt_v2.txt")):
         text, err = say(cfg, ["art", "alpha", scope, kind, "add", "-", "--note", "from the talk"], "Once \u2014 \u201cagain\u201d.\n")
         assert not err and rel in text, text
         assert (alpha / rel).read_text(encoding="utf-8") == "Once \u2014 \u201cagain\u201d.\n"
@@ -552,15 +565,55 @@ def test_a_turn_gives_the_words_of_a_new_idea_script_or_song_with_the_call(world
     touch(alpha / "notes/mine.md", "x\n")
     assert "with the call itself" in refused(cfg, "fp", [*add, "notes/mine.md"])  # a turn could write over that file later
     assert "with the call itself" in refused(cfg, "fp", ["adopt", "alpha", "film:f01", "script", "notes/mine.md"])
+    assert "with the call itself" in refused(cfg, "fp", ["plan", "alpha", "s01", "add", "./notes/mine.md"])
     assert "give the words as `text`" in refused(cfg, "fp", [*add, "-"])
     for args, words, why in ((["status", "alpha"], "x", "`text` goes with"), ([*add, "-"], "a\x00b", "control character"),
                              ([*add, "-"], "  \n", "empty"), ([*add, "-"], 7, "words themselves"),
-                             (["art", "alpha", "s01", "beats", "add", "-"], "x", "Only the idea")):
+                             (["art", "alpha", "s01", "refs", "add", "-"], "x", "Only the words of a text")):
         text, err = say(cfg, args, words)
         assert err and why in text, text
     assert (alpha / "production.json").read_bytes() == before
     by_name = {t["name"]: t["inputSchema"]["properties"] for t in mcp.tools_list()}
-    assert "text" in by_name["fp"] and "text" not in by_name["learnings"]
+    assert "text" in by_name["fp"] and "text" in by_name["beats_check"] and "text" not in by_name["learnings"]
+
+
+def test_the_track_of_a_plan_is_read_from_the_words_and_they_are_checked_before_they_are_given(world):
+    cfg, _, alpha, *_ = world
+    plan = "# Hall\n\nTrack: direct\n"
+    text, err = say(cfg, ["plan", "alpha", "s01", "add", "-"], plan)
+    assert not err and "track direct" in text, text
+    check = lambda args, **k: mcp.call(cfg, "beats_check", {"args": args, **k})  # noqa: E731
+    before = sorted(p for p in alpha.rglob("*"))
+    text, err = check(["-", "--beats-only"], text="# Hall\n\nno beats\n")
+    assert not err and "FAIL" in text and sorted(p for p in alpha.rglob("*")) == before, text
+    assert "give the words as `text`" in check(["-"])[0]
+    touch(alpha / "a.md", "# Hall\n")
+    assert "in place of the file" in check(["a.md"], text="x")[0]
+
+
+def test_the_next_step_told_to_a_turn_names_no_file_for_a_text(world, capsys):
+    cfg, _, alpha, projects, _ = world
+    assert fp.main(["init", str(projects / "bare"), "--title", "Bare", "--length", "20"]) in (0, None)
+    plain = mcp.Config(projects, None, None)
+    capsys.readouterr()
+    fp.main(["next", str(projects / "bare")])
+    assert "story add <story.md>" in capsys.readouterr().out  # at the command line it is a file
+    text, err = call(plain, "fp", ["next", "bare"])
+    assert not err and "story add -" in text and ".md>" not in text, text
+    assert fp.main(["job", str(alpha), "s01", "add", "j_new", "--duration", "5", "--target", "h3"]) in (0, None)
+    text, _ = call(cfg, "fp", ["package", "alpha", "j_new"])
+    assert "prompt add -" in text and "prompt.txt" not in text, text
+
+
+def test_a_text_that_quotes_a_crash_is_shown_and_a_crash_is_not(world, monkeypatch):
+    cfg, _, alpha, *_ = world
+    quote = "The screen reads:\nTraceback (most recent call last)\n"
+    assert not say(cfg, ["art", "alpha", "project", "song", "add", "-"], quote)[1]
+    text, err = call(cfg, "fp", ["art", "alpha", "project", "song", "show", "v1"])
+    assert not err and "Traceback (most recent call last)" in text
+    monkeypatch.setattr(mcp, "FP_DIR", touch(alpha / "broken/fp.py", "print('Traceback (most recent call last)')\n1 / 0\n").parent)
+    text, err = call(cfg, "fp", ["status", "alpha"])
+    assert err and text == mcp.GENERIC
 
 
 def test_a_long_text_is_shown_in_parts_and_its_base_only_after_the_last(world):
@@ -588,7 +641,7 @@ def test_a_long_text_is_shown_in_parts_and_its_base_only_after_the_last(world):
 
 @pytest.mark.parametrize("scope", [["project", "story", "--film", "f01"], ["project", "story", "--film=f01"],
                                    ["film:f01", "story"]])
-def test_a_turn_neither_removes_nor_edits_a_judged_version_however_the_film_is_named(world, scope):
+def test_a_turn_neither_removes_a_version_nor_writes_over_a_kept_one_however_the_film_is_named(world, scope):
     cfg, _, alpha, *_ = world
     f = touch(alpha / "story/story_v001.md", "one\n")
     assert fp.main(["art", str(alpha), "film:f01", "story", "add", str(f)]) in (0, None)
@@ -597,10 +650,9 @@ def test_a_turn_neither_removes_nor_edits_a_judged_version_however_the_film_is_n
     for which in ("v1", "older", "all"):
         assert refused(cfg, "fp", ["art", "alpha", where, kind, "remove", which, *film]).startswith(
             "That is the director's to do on the desk: ")
-    for verdict, said in (("approve", "editing an approved version"), ("reject", "editing a rejected version")):
-        assert fp.main(["review", str(alpha), "film:f01", "story", "v1", verdict]) in (0, None)
-        text = refused(cfg, "fp", ["art", "alpha", where, kind, "amend", "v1", "new.md", *film])
-        assert "the director's to do on the desk" in text and said in text
+    assert fp.main(["review", str(alpha), "film:f01", "story", "v1", "keep"]) in (0, None)
+    text = refused(cfg, "fp", ["art", "alpha", where, kind, "amend", "v1", "new.md", *film])
+    assert "the director's to do on the desk" in text and "writing over a version they kept" in text
     assert f.read_text(encoding="utf-8") == "one\n"
 
 

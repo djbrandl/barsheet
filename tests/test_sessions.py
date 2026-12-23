@@ -2,19 +2,23 @@
 is the director's own file outside the world. Every test works on a tmp_path project and a campaign file made there."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
 import stat
 import sys
 import time
+from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
 from test_changes import last, refused, undo  # noqa: F401
 from test_film_desk import FAKE_CLAUDE, Desk, server
-from test_film_production import init, ledger, ok, proj, run, touch, unordered  # noqa: F401
+from test_film_production import init, ledger, ok, proj, run, touch  # noqa: F401
 
 from film_production import fp  # noqa: E402  (test_film_production puts scripts/ on the path)
 
@@ -49,7 +53,7 @@ CAMPAIGN = "# Campaign\n\n## Places\n- The salt marsh\n\n## Open\n- Who is the f
 
 
 @pytest.fixture
-def world(capsys, proj, unordered):
+def world(capsys, proj):
     init(capsys, proj)
     return proj
 
@@ -70,8 +74,16 @@ def add(capsys, world, text=NOTES, title="Night one") -> str:
     return ledger(world)["sessions"][-1]["id"]
 
 
+@contextlib.contextmanager
+def given(text: str):
+    """The words that go with a command itself."""
+    with mock.patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(text.encode("utf-8")), isatty=lambda: False)):
+        yield
+
+
 def draft(capsys, world, text=DRAFT, nid="n001") -> list[dict]:
-    ok(capsys, "session", world, "candidates", nid, touch(world / f"sessions/{nid}/candidates.md", text))
+    with given(text):
+        ok(capsys, "session", world, "candidates", nid, "-")
     return ledger(world)["sessions"][0]["candidates"]
 
 
@@ -187,7 +199,7 @@ def test_what_the_writer_added_stands_apart_and_is_kept_only_as_a_note_that_says
 def test_accept_and_strike_in_one_save_and_one_undo_takes_it_back(capsys, world):
     add(capsys, world)
     before = [c["id"] for c in draft(capsys, world)]
-    assert before == ["c01", "c02", "c03", "c04", "c05"] and not (world / "sessions/n001/candidates.md").exists()
+    assert before == ["c01", "c02", "c03", "c04", "c05"] and [f.name for f in (world / "sessions/n001").iterdir()] == ["notes.md"]
     was = ledger(world)
     ok(capsys, "session", world, "settle", "n001", "--accept", "c05,c02,c01", "--strike", "c03,c04")
     now = ledger(world)
@@ -240,18 +252,14 @@ def test_a_new_draft_replaces_only_what_waits(capsys, world):
     assert [(c["id"], c["state"]) for c in found] == [("c04", "accepted"), ("c05", "struck"), ("c06", "waiting")]
 
 
-def test_a_draft_that_cannot_be_read_changes_nothing_and_stays(capsys, world, tmp_path):
+def test_a_draft_that_cannot_be_read_changes_nothing(capsys, world):
     add(capsys, world)
-    f = world / "sessions/n001/candidates.md"
     many = "".join(f"## Film: F{i}\nAbout: x\n" for i in range(sessions.MOST + 1))
     for text in ("words", "## In film f09\n### Scene: A\nPurpose: b\n", many, "## Film: A\nAbout: x\n" + "y" * 4001):
-        no(capsys, world, "session", world, "candidates", "n001", touch(f, text))
-        assert f.is_file()
-    out = touch(tmp_path / "elsewhere.md", DRAFT)
-    assert "file of this world" in no(capsys, world, "session", world, "candidates", "n001", out) and out.is_file()
-    other = touch(world / "story/mine.md", DRAFT)  # read, and never taken away: it is not the draft's own place
-    ok(capsys, "session", world, "candidates", "n001", other)
-    assert other.is_file()
+        with given(text):
+            no(capsys, world, "session", world, "candidates", "n001", "-")
+    f = touch(world / "story/mine.md", DRAFT)
+    assert "go with the call itself" in no(capsys, world, "session", world, "candidates", "n001", f) and f.is_file()
 
 
 # --------------------------------------------------------------------------- the campaign file's place
@@ -504,7 +512,8 @@ def test_the_desk_takes_notes_and_settles_what_was_drafted(desk):
     assert "too long" in said_no(d, op="session.add", title="T", text="x" * (sessions.NOTES_MAX + 1))
     assert "required" in said_no(d, op="session.add", title="T", text=" \n")
     assert "need a title" in said_no(d, op="session.add", title=" ", text="x")
-    assert fp.main(["session", str(d.alpha), "candidates", "n001", str(touch(d.alpha / "d.md", DRAFT))]) in (0, None)
+    with given(DRAFT):
+        assert fp.main(["session", str(d.alpha), "candidates", "n001", "-"]) in (0, None)
     waiting = d.get("/api/waiting")[1]
     out = save(d, op="session.settle", id="n001", accept=["c02"], strike=["c04"])  # a scene takes its film along
     rows = {c["id"]: c for c in read(d)["sessions"][1]["candidates"]}
@@ -512,7 +521,7 @@ def test_the_desk_takes_notes_and_settles_what_was_drafted(desk):
         "f02", "f02", "struck", "waiting")
     assert d.get("/api/waiting")[1]["worlds"][0]["items"] == waiting["worlds"][0]["items"]  # not verdicts
     p = d.get("/api/projects/alpha/activity/preview?n=last&item=session:n001")[1]
-    assert p["refused"] is None and any("film f02" in f["field"] for f in p["fields"]) and p["n"] == out["n"]
+    assert p["refused"] is None and any("film f02" in f["field"] for f in p["fields"]) and p["n"] == out["change"]["n"]
     save(d, op="change.revert", n=p["n"], seen=p["seen"])
     assert [f["id"] for f in d.ledger()["films"]] == ["f01"]
     save(d, op="session.remove", id="n002")
@@ -560,17 +569,21 @@ def test_the_desk_shows_the_change_beside_the_file_and_writes_it_on_the_press(de
     assert "no file at the path" in read(d)["file_problem"] and c()["state"] == "struck"
 
 
-def test_the_directors_acts_wait_while_a_turn_runs(desk):
+def test_the_directors_acts_go_on_while_a_turn_runs_and_an_old_press_is_refused(desk):
     d = desk
     save(d, op="session.add", title="Night one", text=NOTES)
+    with given(DRAFT):
+        assert fp.main(["session", str(d.alpha), "candidates", "n001", "-"]) in (0, None)
     with d.app.guard:
         d.app.runs["alpha"] = server.ClaudeRun()
     try:
-        for body in ({"op": "session.settle", "id": "n001", "accept": ["c01"]}, {"op": "session.remove", "id": "n001"},
-                     {"op": "session.write", "id": "n001", "seen": "x"}, {"op": "session.strike", "id": "n001", "seen": "x"},
-                     {"op": "project.set", "campaign_file": ""}):
-            assert said_no(d, 409, **body) == server.TURN_RUNNING
-        save(d, op="session.add", title="Night two", text="x")  # adding notes disturbs no turn
+        save(d, op="session.settle", id="n001", accept=["c01"])
+        with given(DRAFT):  # the turn hands its list in again
+            assert fp.main(["session", str(d.alpha), "candidates", "n001", "-"]) in (0, None)
+        assert said_no(d, op="session.settle", id="n001", accept=["c04"]) == sessions.SETTLED
+        assert "no drafted change" in said_no(d, op="session.write", id="n001", seen="x")
+        save(d, op="project.set", campaign_file=str(d.camp))
+        save(d, op="session.remove", id="n001")
     finally:
         with d.app.guard:
             d.app.runs.pop("alpha")
@@ -600,7 +613,8 @@ def test_a_draft_from_notes_names_them_and_is_refused_when_one_waits_or_there_is
     prompt = json.dumps(send(f'{films} the session notes "Night one" (n001), then the change to the campaign file.')[1])
     assert "the routines films-from-notes and then campaign-from-notes, the first whole and handed in" in prompt
     assert "routines/campaign-from-notes.md" in prompt and "Not drafted now" not in prompt
-    assert fp.main(["session", str(d.alpha), "candidates", "n001", str(touch(d.alpha / "d.md", DRAFT))]) in (0, None)
+    with given(DRAFT):
+        assert fp.main(["session", str(d.alpha), "candidates", "n001", "-"]) in (0, None)
     status, events = send(f'{films} the session notes "Night one" (n001).')
     assert status == 409 and events[0]["error"].endswith("ask Claude. No first draft was started.")
 
@@ -608,6 +622,6 @@ def test_a_draft_from_notes_names_them_and_is_refused_when_one_waits_or_there_is
 def test_a_turn_may_write_its_drafts_and_neither_the_notes_nor_the_copy(desk):
     rules = desk.app.turn_settings("alpha")["permissions"]
     edits = [x for x in rules["allow"] if x.startswith("Edit(") and "/sessions/" in x]
-    assert sorted(x.rsplit("/", 1)[1] for x in edits) == ["campaign_*.md)", "candidates.md)"]
+    assert sorted(x.rsplit("/", 1)[1] for x in edits) == ["campaign_*.md)"]
     assert "session notes" in server.fp_words(["session", "alpha", "list"]) and server.fp_words(
         ["session", "alpha", "propose", "n001"]) == "Updating the session notes"

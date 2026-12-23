@@ -24,6 +24,9 @@ export function stepHref(world, film, step, item) {
 /** The world's spend: the Spend section of its page. */
 export const spendHref = (world) => `${stepHref(world)}/spend`;
 
+/** The world's default model per step: the Who answers section of its page. */
+export const modelsHref = (world) => `${stepHref(world)}/models`;
+
 export const QUEUE_HREF = "#/runs";
 
 export function filmQuery(film) {

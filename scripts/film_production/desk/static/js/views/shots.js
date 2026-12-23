@@ -1,17 +1,16 @@
-// barsheet desk: Shots (#/p/<world>/f/<film>/shots[/<job>]). Per job of the film: its prompt and verdict, the package with
+// barsheet desk: Shots (#/p/<world>/f/<film>/shots[/<job>]). Per job of the film: its prompt and its versions, the package with
 // its references, the locks and their notices, the grade, the spend and cap, and the run section up to and including
 // starting a run. The takes are watched and judged on Pick.
 
 import { api, ApiError } from "../api.js";
-import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, confirmDialog, promptDialog, errorText, refusalWords, openFile, moreMenu, discussButton } from "../ui.js";
+import { h, add, clear, fmt, pill, gradePill, button, section, field, emptyState, spinner, toast, promptDialog, errorText, refusalWords, openFile, discussButton } from "../ui.js";
+import { face } from "../icons.js";
 import { activityButton } from "../activity.js";
-import { compareItem } from "../compare.js";
 import { openJobForm, openJobAdd, openTextForm, openFlagAdd } from "../forms.js";
 import { packagePanel } from "../panels.js";
-import { opAction, runOp } from "../form.js";
-import { ruleVersion } from "../verdicts.js";
-import { ruleItem, ruleKey } from "../keys.js";
-import { runPanel, quoteFacts, listOr, sendsRows, promptWords, timeRow, budgetRow, budgetOver } from "../runs.js";
+import { runOp } from "../form.js";
+import { versionMenu } from "../verdicts.js";
+import { runPanel, quoteFacts, sendsRows, missingView, timeRow, budgetRow, paidRow, routeWords } from "../runs.js";
 import { queueLine } from "./queue.js";
 import { stepHref } from "../nav.js";
 import { continuityLines } from "../continuity.js";
@@ -66,13 +65,13 @@ export function jobHref(ctx, step, job, n) {
   return n !== undefined && n !== null ? `${base}/${enc(n)}` : base;
 }
 
-/** The jobs by scene: those on the ladder and the drafts, then the scene's history. */
+/** The jobs by scene: those that carry its shots and the open replacements, then the scene's history. */
 function byScene(jobs) {
   const scenes = new Map();
   for (const j of jobs) {
     if (!scenes.has(j.scene)) scenes.set(j.scene, { id: j.scene, name: j.scene_name || j.scene, ladder: [], history: [] });
     const s = scenes.get(j.scene);
-    (j.on_ladder || j.grade === "draft" ? s.ladder : s.history).push(j);
+    (j.on_ladder ? s.ladder : s.history).push(j);
   }
   return [...scenes.values()];
 }
@@ -81,8 +80,8 @@ function byScene(jobs) {
 export const listedJobs = (jobs, openHist) => byScene(jobs).flatMap((s) => [...s.ladder, ...(openHist.has(s.id) ? s.history : [])]);
 
 /**
- * The jobs of the film as a list, grouped by scene: the jobs on the ladder and the drafts, then the scene's history
- * (finals no longer on the ladder) folded. A draft is current work, never history.
+ * The jobs of the film as a list, grouped by scene: the jobs that carry its shots and the open replacements (each with
+ * what it replaces), then the scene's history (those whose shots another job carries now) folded.
  * opts: {selKey ("job:<id>"), openHist (Set of scene ids), hrefOf(job), rowExtra(job) -> nodes, onNav(hash)}.
  */
 export function jobsList(jobs, { selKey, openHist, hrefOf, rowExtra, onNav }) {
@@ -97,7 +96,7 @@ export function jobsList(jobs, { selKey, openHist, hrefOf, rowExtra, onNav }) {
     },
       h("span", { class: "rev-job-id mono truncate", title: j.id }, j.id),
       h("span", { class: "rev-job-meta" }, rowExtra(j)),
-      j.history && j.grade !== "draft" ? h("span", { class: "rev-job-why" }, j.history) : null);
+      j.replaces || j.history ? h("span", { class: "rev-job-why" }, j.replaces || j.history) : null);
   };
   return h("div", {}, byScene(jobs).map((s) => {
     const fold = s.history.length ? h("details", { class: "rev-fold", open: openHist.has(s.id) },
@@ -143,6 +142,8 @@ export default {
       dismissed: new Set(),
       startedTake: null,
       resuming: null,
+      clearing: false,
+      typedIds: {}, // what the director typed as a request's id, by "job/take"
     };
     S = mine;
     add(el, spinner());
@@ -260,8 +261,8 @@ function renderList() {
   const { jobs } = S.data;
   const sel = S.sel;
   const selKey = sel.kind === "job" ? `job:${sel.job.id}` : "";
-  if (sel.kind === "job" && !sel.job.on_ladder && sel.job.grade !== "draft") S.openHist.add(sel.job.scene);
-  const sig = JSON.stringify([selKey, jobs.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.duration_s, j.history, j.grade, j.prompt && [j.prompt.v, j.prompt.verdict], j.takes.length])]);
+  if (sel.kind === "job" && !sel.job.on_ladder) S.openHist.add(sel.job.scene);
+  const sig = JSON.stringify([selKey, jobs.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.duration_s, j.history, j.replaces, j.grade, j.prompt && j.prompt.v, j.takes.length])]);
   patch(S.listEl, sig, () => {
     const addJob = h("div", { class: "row" }, button("Add a job", {
       small: true,
@@ -276,7 +277,7 @@ function renderList() {
       rowExtra: (j) => [
         j.duration_s ? h("span", {}, `${j.duration_s} s`) : null,
         h("span", {}, j.grade || "final"),
-        j.prompt ? h("span", {}, `prompt ${String(j.prompt.v).replace(/^v/i, "v")}${verdictClass(j.prompt.verdict) === "pending" ? ", waiting on you" : ""}`) : h("span", {}, "no prompt"),
+        j.prompt ? h("span", {}, `prompt ${j.prompt.v}`) : h("span", {}, "no prompt"),
         j.takes.length ? h("span", {}, j.takes.length === 1 ? "1 take" : `${j.takes.length} takes`) : null,
       ],
     }));
@@ -310,7 +311,7 @@ function renderDetail() {
     if (P.jobFacts !== undefined && S.tk) S.tk.facts = null;
     P.jobFacts = jobKey;
   }
-  patch(P.facts, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.shots, job.run, job.duration_s, job.prompt, job.continuity, job.carries_on, job.grade, job.guide && [job.guide.name, job.guide.exists], job.takes.length]), () => factsView(job));
+  patch(P.facts, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.replaces, job.shots, job.run, job.duration_s, job.prompt, job.continuity, job.carries_on, job.grade, job.guide && [job.guide.name, job.guide.exists], job.takes.length]), () => factsView(job));
   patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices, job.real_notices]), () => noticesView(job));
   patch(P.locks, JSON.stringify(job.locks || []), () => locksView(job));
   if (P.cap) patch(P.cap, JSON.stringify([job.cap, job.spend]), () => capView(job));
@@ -351,6 +352,7 @@ function buildJobPane(job, runSig) {
     run.push(h("div", { class: "rev-line amber", attrs: { role: "status" } },
       whyNot ? `This job cannot run: ${String(whyNot).replace(/\.?$/, ".")}` : "This job cannot run; the desk gave no reason."));
   }
+  if (kind !== "paid") run.unshift(P.earlier = h("div", {})); // paid requests from before the job was changed to this
   if (kind) run.push(queueLine(S.ctx, job.id));
 
   add(clear(S.detail),
@@ -361,7 +363,7 @@ function buildJobPane(job, runSig) {
   if (P.price) P.price();
 }
 
-/** The paid take's parts: spend and cap, the price of the next take, the check, and A new take. */
+/** The paid take: what it sends, what is missing and the press in sight; the facts, the cap and the sums under Details. */
 function paidSection(job, P) {
   P.cap = h("div", {});
   P.checkOut = h("div", { class: "rev-check-out" });
@@ -402,7 +404,7 @@ function paidSection(job, P) {
       if (S !== mine || seq !== mine.priceSeq) return;
       add(clear(P.priceOut),
         h("span", { class: "rev-fig" }, fmt.money(r.usd_each)),
-        " for one take",
+        " for a take of that length and size",
         r.rates_date ? h("span", { class: "faint small" }, `  (rates of ${r.rates_date})`) : null);
     } catch (e) {
       if (S !== mine || seq !== mine.priceSeq) return;
@@ -419,7 +421,8 @@ function paidSection(job, P) {
   }
   res.addEventListener("change", schedulePrice);
 
-  const checkBtn = button("Check before a take", {
+  const checkBtn = button("Does it fit under the cap?", {
+    small: true,
     onClick: async () => {
       const v = readInputs();
       if (v.error) return toast(v.error, "error");
@@ -440,20 +443,18 @@ function paidSection(job, P) {
   });
 
   P.price = runPrice;
-  // the cost and the check stand down while the server says this job cannot run (renderTake)
-  P.paidTools = h("div", { class: "col" },
-    h("div", { class: "two-col rev-cost" },
-      h("div", { class: "col" }, h("h3", { class: "rev-sub" }, "Spend and cap"), P.cap),
-      h("div", { class: "col" },
-        h("h3", { class: "rev-sub" }, "Price of the next take"),
-        h("div", { class: "rev-price-in" },
-          field("Seconds", seconds),
-          field("Resolution", res),
-          field("Guide seconds", guideSecs, "0 when the job sends no guide.")),
-        P.priceOut)),
+  add(S.tk.details, h("summary", {}, "Details"), S.tk.detailBox,
+    h("h3", { class: "rev-sub" }, "Spend and cap"), P.cap,
+    h("h3", { class: "rev-sub" }, "Try another length or size"),
+    h("p", { class: "small muted" }, "A sum by the rates on file. It changes nothing in the job: the price on the button is for what the job sends."),
+    h("div", { class: "rev-price-in" },
+      field("Seconds", seconds),
+      field("Resolution", res),
+      field("Guide seconds", guideSecs, "0 when the job sends no guide.")),
+    P.priceOut,
     h("div", { class: "row wrap" }, checkBtn),
     P.checkOut);
-  return [P.paidTools, S.tk.root];
+  return [S.tk.root];
 }
 
 function checkLines(lines) {
@@ -467,11 +468,9 @@ function checkLines(lines) {
   }));
 }
 
-/** Make the job a draft or final (job.grade). Final as it stands, with the director's words, is in the job's form. */
 /**
  * Make the job a draft or final (job.grade). The answer is shown in the pane's grade box, outside the facts, so it
- * survives the redraw the new grade causes: the grade's own line, then any "take N stays a draft: why" lines, or the
- * server's refusal (a turn running, final with earlier steps unmet).
+ * survives the redraw the new grade causes: the grade's own line, or the server's refusal (a turn running).
  */
 function gradeButtons(job) {
   const to = job.grade === "draft" ? "final" : "draft";
@@ -496,33 +495,26 @@ function factsView(job) {
   return h("div", { class: "rev-facts" },
     h("div", { class: "row wrap" },
       h("h2", { class: "rev-job-title" }, job.id),
-      job.on_ladder || job.grade === "draft" ? null : pill("history", "history"),
+      job.on_ladder ? null : pill("history", "history"),
       job.scene_name ? h("span", { class: "muted" }, job.scene_name) : null,
       h("span", { class: "spacer" }),
       button("Edit the job", { small: true, onClick: () => openJobForm(S.ctx, job.id) }),
       button("Add a flag", { small: true, onClick: () => openFlagAdd(S.ctx, `job:${job.id}`) }),
       activityButton(S.ctx, `job:${job.id}`, `the job ${job.id}`),
       discussButton(S.ctx, `job:${job.id}`, `the job ${job.id}`)),
-    job.history && job.grade !== "draft" ? h("p", { class: "muted small" }, job.history) : null,
+    job.replaces || job.history ? h("p", { class: "muted small" }, job.replaces ? `It ${job.replaces}.` : job.history) : null,
     h("dl", { class: "kv" },
       h("dt", {}, "Shots"), h("dd", {}, job.shots && job.shots.length ? job.shots.join(", ") : "none"),
       h("dt", {}, "Route"), h("dd", {}, runOf(job).route || h("span", { class: "faint" }, "none: this job cannot run")),
       h("dt", {}, "Duration"), h("dd", {}, job.duration_s ? `${job.duration_s} s` : "not set"),
-      h("dt", {}, "Grade"), h("dd", {}, h("span", { class: "row wrap" }, gradePill(job.grade), gradeButtons(job))),
+      h("dt", {}, "Meant as"), h("dd", {}, h("span", { class: "row wrap" }, gradePill(job.grade), gradeButtons(job))),
       h("dt", {}, "Prompt"),
       h("dd", {},
         prompt
           ? h("span", { class: "row wrap" },
-              h("span", {}, `version ${String(prompt.v).replace(/^v/i, "")}`),
-              pill(verdictClass(prompt.verdict), verdictWords(prompt.verdict)),
+              versionMenu(S.project, { scope: job.id, kind: "prompt", text: true, what: `the prompt of ${job.id}` }, prompt, promptMoved),
               prompt.file ? button("Read the prompt", { kind: "small", onClick: () => openFile(prompt.file, S.project) }) : null,
-              verdictClass(prompt.verdict) === "pending"
-                ? ruleItem(h("span", { class: "row wrap" }, promptButton(job, prompt.v, "approve"), promptButton(job, prompt.v, "reject")), `${job.id}:${prompt.v}`, `Prompt ${prompt.v} of ${job.id}`)
-                : null,
-              newPromptButton(job, "Write a new version"),
-              moreMenu(`the prompt of ${job.id}`, [
-                compareItem(S.ctx, { scope: job.id, kind: "prompt", what: `the prompt of ${job.id}`, count: prompt.count }),
-              ]))
+              newPromptButton(job, "Write a new version"))
           : h("span", { class: "row wrap" }, "none yet", newPromptButton(job, "Write the prompt"))),
       h("dt", {}, "Continuity"),
       h("dd", {}, continuityLines(job.continuity, h("a", { href: stepHref(S.project, job.film, "storyboard", job.scene) }, "The scene on the Storyboard"))),
@@ -530,22 +522,16 @@ function factsView(job) {
       h("dt", {}, "Guide"),
       h("dd", {}, job.guide
         ? [job.guide.name, job.guide.exists ? null : " (not on disk)"]
-        : h("span", {}, "none: this job sends no guide video", job.grade === "draft" ? h("span", { class: "muted" }, ". A draft runs without one.") : null)),
+        : "none: this job sends no guide video"),
       h("dt", {}, "Takes"),
       h("dd", {}, n ? h("a", { href: jobHref(S.ctx, "pick", job) }, `${n === 1 ? "1 take" : `${n} takes`}: watch and judge on Pick`) : "none yet")));
 }
 
-/** The verdict on the job's waiting prompt version, given here. */
-function promptButton(job, v, verdict) {
-  return ruleKey(button(`${verdict === "approve" ? "Approve" : "Reject"} prompt ${v}`, {
-    kind: verdict, small: true,
-    onClick: async () => {
-      if (!(await ruleVersion(S.project, { scope: job.id, kind: "prompt", v, seen: job.prompt.seen, url: job.prompt.file && job.prompt.file.text_url }, verdict, `prompt ${v} of ${job.id}`))) return;
-      if (!S) return; // the director left Shots while the answer was on its way
-      if (S.tk) { S.tk.refused = null; S.tk.facts = null; }
-      await afterWrite(S.project);
-    },
-  }), verdict);
+/** After a press in the prompt's version menu. */
+async function promptMoved() {
+  if (!S) return; // the director left Shots while the answer was on its way
+  if (S.tk) { S.tk.refused = null; S.tk.facts = null; }
+  await afterWrite(S.project);
 }
 
 /** A new version of the job's prompt by form (text.new), starting from the current one. */
@@ -613,7 +599,7 @@ async function setCap(job) {
       label: "Dollar cap for this job",
       type: "number",
       required: true,
-      confirmLabel: "Next",
+      confirmLabel: "Set cap",
       initial: text,
     });
     if (typeof text !== "string") return;
@@ -622,8 +608,6 @@ async function setCap(job) {
       said = "Enter a dollar figure above zero.";
       continue;
     }
-    const yes = await confirmDialog({ title: "Set the cap", text: `Set the cap for ${job.id} to ${fmt.money(usd)}?`, confirmLabel: "Set cap" });
-    if (yes !== true) return;
     try {
       await api.takeCap(project, { job: jobId, usd });
       break;
@@ -632,7 +616,9 @@ async function setCap(job) {
     }
   }
   toast("Cap set.", "ok");
+  if (S && S.tk && S.tk.jobId === jobId) S.tk.refused = null; // a refusal at the cap was about the old one
   await afterWrite(project);
+  renderTake();
 }
 
 function asText(x) {
@@ -640,16 +626,16 @@ function asText(x) {
 }
 
 // ----------------------------------------------------------------------------- a new take (the one paid path)
-// prepare (spends nothing) -> read the price -> press the priced button -> confirm in the dialog. Nothing is prefilled,
-// nothing is retried, and the quote lives only in this job's state: choosing another job drops it.
-const TAKE_LABELS = ["performance", "action", "test"];
+// One press on the button that carries the price: the check runs (it spends nothing), and the take starts when its exact
+// price is no more than the one on the button; else nothing starts and the new price is on the button. Nothing is retried,
+// and the quote lives only in this job's state: choosing another job drops it.
 const RUN_POLL_MS = 2000;
 const STAGE_WORDS = {
-  cap: "The cap check refused this take.",
-  dry: "The runner's check refused this take.",
+  cap: "This take does not fit under your cap.",
+  dry: "This take cannot be sent as it is.",
   price: "No price could be found for this take.",
 };
-const PRICE_SOURCE_WORDS = { runner: "the runner's figure", job: "the job file's figure", rates: "from the rates on file" };
+const PRICE_SOURCE_WORDS = { runner: "asked just now", job: "worked out when the job was written", rates: "from the rates on file" };
 const FETCH_LABEL = "Fetch the result (no new charge)";
 const REGISTER_LABEL = "Register the take (no new charge)"; // the file is already on disk; the ledger does not hold it
 
@@ -679,34 +665,24 @@ function lineBox(lines, { redLast = false, redAll = false } = {}) {
 }
 
 function createTake(jobId) {
-  const name = `rev-label-${jobId}`;
-  const radios = TAKE_LABELS.map((l) => h("input", { type: "radio", name, value: l, on: { change: () => syncStart() } }));
-  const changedEl = h("input", { class: "input", type: "text", maxLength: 300, attrs: { "aria-label": "The one thing changed since the last take" }, on: { input: () => syncStart() } });
-  const changedField = field("The one thing changed since the last take", changedEl, "Type none for a rerun.");
-  const group = h("div", { class: "rev-radios", attrs: { role: "radiogroup", "aria-label": "Label for this take" } },
-    TAKE_LABELS.map((l, i) => h("label", { class: "rev-radio" }, radios[i], l)));
-  const form = h("div", { class: "rev-new-form" }, field("Label", group), changedField);
   const tk = {
     jobId,
-    radios,
-    changedEl,
-    changedField,
-    form,
     top: h("div", {}),
     factsBox: h("div", {}),
     runBox: h("div", {}),
     results: h("div", {}),
     below: h("div", {}),
+    detailBox: h("div", {}),
+    details: h("details", { class: "rn-tool" }),
     root: null,
     quote: null, // {id, job, usd, usd_source, take, seconds, res, expires_s, first_take, check_lines, dry_lines, expiresAt}
     refused: null, // {stage, lines}
-    note: null, // one plain line from a refusal, shown above the form
+    note: null, // one plain line from a refusal, shown above the facts
     preparing: false,
-    confirming: false,
+    upTo: null, // the price on the button that was pressed: the take starts at that or less
     starting: false,
     clockId: 0,
     startBtn: null,
-    startHint: null,
     countEl: null,
     runTitle: null,
     elapsedEl: null,
@@ -715,7 +691,7 @@ function createTake(jobId) {
   };
   tk.root = h("div", { class: "rev-new" },
     h("h3", { class: "rev-new-title" }, "A new take"),
-    tk.top, tk.runBox, tk.results, tk.factsBox, form, tk.below);
+    tk.top, tk.runBox, tk.results, tk.factsBox, tk.below, tk.details);
   return tk;
 }
 
@@ -793,7 +769,7 @@ function schedulePoll() {
   if (!mine) return;
   clearTimeout(mine.runTimer);
   const st = mine.runStatus;
-  const going = !!st && (!!st.busy || (!!st.run && st.run.state === "running"));
+  const going = !!st && (!!st.busy || (!!st.run && st.run.state === "running") || (st.unanswered || []).some((u) => u.running));
   if (going) mine.runTimer = setTimeout(loadRun, RUN_POLL_MS);
 }
 
@@ -812,6 +788,7 @@ async function finishRun() {
 function renderTake() {
   const mine = S;
   const tk = mine && mine.tk;
+  if (mine && !tk && mine.pane && mine.pane.earlier) renderEarlier();
   if (!tk || !mine.pane) return;
   const job = currentJob();
   if (!job || job.id !== tk.jobId) return;
@@ -832,28 +809,27 @@ function renderTake() {
   }
 
   const showResults = phase !== "none" && phase !== "loading" && phase !== "error" && phase !== "running";
-  const unfinished = showResults && st ? (st.unfinished || []).filter((u) => u.job === job.id) : [];
+  const [unfinished, open] = showResults ? requestsOf(st, job.id) : [[], []];
+  const again = phase === "idle" && canStart(job, tk.facts && tk.facts.data) ? { usd: tk.facts.data.usd, budget: tk.facts.data.budget } : null;
   const resultsSig = showResults
-    ? JSON.stringify([run && [run.id, run.state, run.take, run.usd, run.exit, run.log_refused, run.resume_id, (run.lines || []).length], mine.dismissed.has(run && run.id), unfinished, st && st.fetch_time, tk.note, mine.resuming, rs.elsewhere])
+    ? JSON.stringify([run && [run.id, run.state, run.take, run.usd, run.exit, run.log_refused, run.resume_id, (run.lines || []).length], mine.dismissed.has(run && run.id), unfinished, open, again, mine.clearing, st && st.fetch_time, tk.note, mine.resuming, rs.elsewhere])
     : "off";
-  patch(tk.results, resultsSig, () => (showResults ? resultsView(run, unfinished, rs) : null));
+  patch(tk.results, resultsSig, () => (showResults ? resultsView(run, unfinished, open, again, rs) : null));
 
-  const showForm = phase === "idle" || phase === "preparing" || phase === "ready";
-  // the server's check-facts refusal (a final off the ladder, no route it runs, no job.json...) is the answer to
+  // the server's check-facts refusal (no route it runs, no job.json...) is the answer to
   // "can this job run": its sentence stands alone, with nothing to press
   const refused = phase === "idle" && !!(tk.facts && tk.facts.error);
-  tk.form.hidden = !showForm || refused;
-  if (mine.pane.paidTools) mine.pane.paidTools.hidden = refused;
-  tk.changedField.hidden = !(tk.quote ? !tk.quote.first_take : job.takes.length > 0);
+  tk.details.hidden = refused;
 
   const factsSig = tk.facts && (tk.facts.loading ? "l" : tk.facts.error ? "e" : JSON.stringify(tk.facts.data));
   patch(tk.factsBox, phase === "idle" ? `idle:${factsSig || "-"}` : "off", () => (phase === "idle" ? sendFactsView(job) : null));
-  const belowSig = JSON.stringify([phase, tk.quote && tk.quote.id, tk.refused, rs.elsewhere, rs.other, factsSig, job.prompt && job.prompt.verdict]);
-  patch(tk.below, belowSig, () => belowView(phase, job, rs));
+  const belowSig = JSON.stringify([phase, tk.quote && tk.quote.id, tk.refused, rs.elsewhere, rs.other, factsSig, job.prompt && job.prompt.v, job.cap && job.cap.usd, open.length]);
+  patch(tk.below, belowSig, () => belowView(phase, job, rs, open.length > 0));
+  const facts = phase === "ready" ? tk.quote : phase === "idle" && tk.facts && tk.facts.data;
+  patch(tk.detailBox, JSON.stringify([phase, tk.quote && tk.quote.id, factsSig, rs.elsewhere]), () => (facts && facts.sends ? detailRows(facts, job, rs) : null));
 
   ensureClock(tk, phase === "ready" || phase === "running");
   tickClock();
-  syncStart();
 }
 
 function topView(phase, runner) {
@@ -899,7 +875,93 @@ function fillRunning(run) {
   }
 }
 
-function resultsView(run, unfinished, rs) {
+/** The paid requests of a job that are not settled: [those to fetch, those that got no answer]. */
+const requestsOf = (st, jobId) => ["unfinished", "unanswered"].map((k) => ((st && st[k]) || []).filter((u) => u.job === jobId));
+
+/** Whether a press can go on to a paid take of this job as it is now (f: its check-facts). */
+const canStart = (job, f) => !!f && !(f.gate && !f.gate.ok) && !!job.cap;
+
+/** The unsettled paid requests. again: {usd, budget} when the press that closes one can go on to a new take at that price or less. */
+function openView(jobId, unfinished, open, again, rs) {
+  return [open.length ? h("div", { class: "rev-unfinished" }, open.map((u) => openRow(jobId, u, open.length === 1 ? again : null, rs))) : null,
+  unfinished.length ? h("div", { class: "rev-unfinished" },
+    h("div", { class: "rev-sub" }, "Paid for, and not here yet"),
+    unfinished.map((u) => h("div", { class: "row wrap rev-unf-row" },
+      h("span", {}, u.take !== null && u.take !== undefined ? `Take ${u.take}` : "A take"),
+      h("span", { class: "faint small" }, u.original ? `sent from the world ${u.original}: fetch it there` : u.on_disk ? "the file is here" : "sent, not fetched"),
+      h("span", { class: "faint small mono truncate", title: "request id" }, u.request_id),
+      h("span", { class: "spacer" }),
+      u.original ? null : fetchButton(jobId, u.request_id, rs, u.on_disk === true)))) : null];
+}
+
+/** One request without an answer: what is known of it, and the two answers the director can give after a look at the provider's page. */
+function openRow(jobId, u, again, rs) {
+  const said = h("div", { class: "rev-line amber", attrs: { role: "status" } }, u.said);
+  const look = button("Look again", { small: true, onClick: () => loadRun() });
+  if (u.running || u.unread === "held") return h("div", { class: "col" }, said, h("div", { class: "row wrap" }, look));
+  if (u.unread) return h("div", { class: "col" }, said, h("div", { class: "row wrap" }, look, notMadeButton(jobId, u, null, rs)));
+  return h("div", { class: "col" }, said, madeForm(jobId, u, rs), paidRow(again && again.budget, notMadeButton(jobId, u, again, rs)));
+}
+
+/** "It was made": the request's id from the provider's page, filled in when the run left it, and the fetch into its own take. */
+function madeForm(jobId, u, rs) {
+  const key = `${jobId}/${u.take}`;
+  const mine = S;
+  const typed = Object.hasOwn(mine.typedIds, key) ? mine.typedIds[key] : u.request_id || "";
+  const input = h("input", { class: "input mono", type: "text", value: typed, autocomplete: "off", spellcheck: false, maxlength: "120",
+    placeholder: "Request id, from the provider's page", attrs: { "aria-label": `Request id of take ${u.take}, from the provider's page` } });
+  const fetchIt = button("It was made: fetch it (no new charge)", { disabled: rs.elsewhere || mine.resuming !== null || mine.clearing, onClick: () => {
+    const id = input.value.trim();
+    if (!id) { input.focus(); toast("Paste the request's id from the provider's page first.", "info"); return; }
+    fetchResult(jobId, id, fetchIt, u.take);
+  } });
+  input.addEventListener("input", () => { mine.typedIds[key] = input.value; });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fetchIt.click(); } });
+  return h("div", { class: "row wrap" }, input, fetchIt);
+}
+
+/** The unsettled paid requests of a job that is no paid run now: its target changed, or its job.json is gone. */
+function renderEarlier() {
+  const job = currentJob();
+  const st = S.runStatus;
+  if (!job) return;
+  const rs = runState(job.id);
+  const [unfinished, open] = rs.running ? [[], []] : requestsOf(st, job.id);
+  const fetching = rs.running && !!st.run && st.run.job === job.id && st.run.phase === "resume";
+  patch(S.pane.earlier, JSON.stringify([fetching, rs.elsewhere, unfinished, open, S.clearing, S.resuming, st && st.fetch_time]), () => (fetching
+    ? h("p", { class: "muted" }, spinner(), " Fetching the result (no new charge).") : h("div", { class: "col" }, openView(job.id, unfinished, open, null, rs))));
+}
+
+function notMadeButton(jobId, u, again, rs) {
+  if (S.clearing && again && again.usd !== null) return h("span", { class: "muted" }, spinner(), " Starting...");
+  const label = u.unread ? "It was not made: set the record aside" : !again ? "It was not made" : again.usd === null ? "It was not made: run again" : `It was not made: run again for ${money(again.usd)}`;
+  return button(label, { kind: again && again.usd !== null ? "primary danger rev-spend" : "", disabled: rs.elsewhere || S.clearing, onClick: () => notMade(jobId, u, again) });
+}
+
+/** The director looked at the provider's page: the request was not made. It is closed, and the take goes on as from Start. */
+async function notMade(jobId, u, again) {
+  const mine = S;
+  if (!mine || mine.clearing) return;
+  mine.clearing = true;
+  renderTake();
+  let done = false;
+  try {
+    await api.runNotMade(mine.project, { job: jobId, take: u.take });
+    done = true;
+    if (mine.runStatus) mine.runStatus = { ...mine.runStatus, unanswered: (mine.runStatus.unanswered || []).filter((x) => x.job !== jobId || x.take !== u.take) };
+  } catch (e) {
+    if (S === mine && mine.tk && mine.tk.jobId === jobId) mine.tk.note = { line: errorText(e) };
+    else toast(errorText(e), "error");
+  }
+  mine.clearing = false;
+  if (S !== mine) return;
+  renderTake();
+  mine.ctx.refreshProjects().catch(() => {}); // the count in the top bar
+  if (done && again && mine.tk && mine.tk.jobId === jobId) await doPrepare(again.usd);
+  loadRun();
+}
+
+function resultsView(run, unfinished, open, again, rs) {
   const tk = S.tk;
   const parts = [];
   if (tk.note) {
@@ -919,7 +981,7 @@ function resultsView(run, unfinished, rs) {
     parts.push(h("div", { class: "rev-result" },
       h("div", { class: "row wrap" },
         h("span", { class: "rev-result-title" }, typeof shown.usd === "number" ? `Take ${shown.take} is in: ${money(shown.usd)}` : `Take ${shown.take} is in`),
-        job ? h("a", { class: "btn small", href: jobHref(S.ctx, "pick", job, shown.take) }, `Watch take ${shown.take} on Pick`) : null,
+        job ? h("a", { class: "btn small", href: jobHref(S.ctx, "pick", job, shown.take) }, face(`Watch take ${shown.take} on Pick`)) : null,
         h("span", { class: "spacer" }),
         button("Dismiss", { kind: "ghost small", onClick: () => dismissRun(shown.id) })),
       typeof shown.log_refused === "string" && shown.log_refused
@@ -938,16 +1000,7 @@ function resultsView(run, unfinished, rs) {
   }
   const failedId = shown && shown.state === "failed" ? shown.resume_id : null;
   const rest = unfinished.filter((u) => u.request_id !== failedId);
-  if (rest.length) {
-    parts.push(h("div", { class: "rev-unfinished" },
-      h("div", { class: "rev-sub" }, "Paid for, not yet in the ledger"),
-      rest.map((u) => h("div", { class: "row wrap rev-unf-row" },
-        h("span", {}, u.take !== null && u.take !== undefined ? `Take ${u.take}` : "A take"),
-        h("span", { class: "faint small" }, u.original ? `sent from the world ${u.original}: fetch it there` : u.on_disk ? "the file is here" : "sent, not fetched"),
-        h("span", { class: "faint small mono truncate", title: "request id" }, u.request_id),
-        h("span", { class: "spacer" }),
-        u.original ? null : fetchButton(tk.jobId, u.request_id, rs, u.on_disk === true)))));
-  }
+  parts.push(...openView(tk.jobId, rest, open, again, rs).filter(Boolean));
   return parts.length ? h("div", { class: "col" }, parts) : null;
 }
 
@@ -969,8 +1022,8 @@ function fetchButton(jobId, requestId, rs, onDisk = false) {
   return onDisk || !time ? btn : [h("span", { class: "muted small" }, `Time: ${time}.`), btn];
 }
 
-/** Fetches a result already paid for. One call per press; the page never repeats it. */
-async function fetchResult(jobId, requestId, btn) {
+/** Fetches a result already paid for. One call per press; the page never repeats it. take: the one without an answer that this id is of. */
+async function fetchResult(jobId, requestId, btn, take) {
   const mine = S;
   if (!mine || mine.resuming !== null) return;
   mine.resuming = requestId;
@@ -979,7 +1032,7 @@ async function fetchResult(jobId, requestId, btn) {
   if (tk) tk.note = null;
   renderTake();
   try {
-    const r = await api.runResume(mine.project, { job: jobId, request_id: requestId });
+    const r = await api.runResume(mine.project, { job: jobId, request_id: requestId, ...(take === undefined ? {} : { take }) });
     if (S !== mine) return;
     if (r && r.run) {
       mine.sawRunning.add(r.run.id);
@@ -997,24 +1050,23 @@ async function fetchResult(jobId, requestId, btn) {
   loadRun();
 }
 
-function belowView(phase, job, rs) {
+function belowView(phase, job, rs, open) {
   const tk = S.tk;
   const elsewhereLine = rs.elsewhere && rs.other
     ? h("div", { class: "rev-line amber" }, `A run is going for ${rs.other.job}.${rs.other.project && rs.other.project !== S.project ? ` (project ${rs.other.project})` : ""}`)
     : null;
   if (phase === "preparing") {
-    return h("div", { class: "row wrap" }, spinner(), h("span", { class: "muted" }, "Running the cap check and the dry run. Nothing is charged."));
+    return h("div", { class: "row wrap" }, spinner(), h("span", { class: "muted" }, tk.upTo === null ? "Asking for the price. Nothing is charged." : `Starting... It goes out when the exact price is ${money(tk.upTo)} or less.`));
   }
   if (phase === "starting") {
-    return h("div", { class: "row wrap" }, spinner(), h("span", { class: "muted" }, "Sending the take."));
+    return h("div", { class: "row wrap" }, spinner(), h("span", { class: "muted" }, "Starting... The take is being sent."));
   }
   if (phase === "refused") {
     const r = tk.refused;
     if (r.stage === "gate") {
-      // the gate refused before anything was uploaded: its sentence, and the action that fixes it
+      // the run cannot be what it says, and nothing was uploaded: the sentence, and the press that fixes it
       return h("div", { class: "col rev-refused" },
-        h("div", { class: "rev-line red", attrs: { role: "alert" } }, (r.lines && r.lines[0]) || "The gate refused this take."),
-        gateFixes(job, r.sends),
+        h("div", { class: "rev-line red", attrs: { role: "alert" } }, (r.lines && r.lines[0]) || "This take cannot run as it is."),
         elsewhereLine,
         h("div", { class: "row wrap" }, button("Read the facts again", { small: true, onClick: () => { tk.refused = null; tk.facts = null; renderTake(); } })));
     }
@@ -1022,44 +1074,64 @@ function belowView(phase, job, rs) {
       h("div", { class: "rev-line red" }, STAGE_WORDS[r.stage] || "This take was refused."),
       lineBox(r.lines, { redAll: true }),
       elsewhereLine,
-      h("div", { class: "row wrap" }, button("Prepare again", { disabled: rs.elsewhere, onClick: () => doPrepare() })));
+      h("div", { class: "row wrap" }, r.stage === "cap" ? button("Set cap", { kind: "primary", onClick: () => setCap(job) }) : null,
+        button("Prepare again", { disabled: rs.elsewhere, onClick: () => doPrepare() })));
   }
   if (phase === "ready") return readyView(job);
-  if (phase === "idle") return idleView(job, rs, elsewhereLine);
+  if (phase === "idle") return idleView(job, rs, elsewhereLine, open);
   return null;
 }
 
 
 /**
- * Before the director presses anything: what the check will send, read offline (check-facts), and the one button
- * that uploads the files and asks the price. A failed gate shows its sentence and its fix in place of the button.
+ * Before the director presses anything: what is missing or changed, read offline (check-facts), and the one button that
+ * starts the take at the price it carries. With no price on file it asks for one first. A run that cannot be made shows
+ * the sentence in place of the button. open: an earlier request got no answer, and the press that goes on is beside it.
  */
-function idleView(job, rs, elsewhereLine) {
+function idleView(job, rs, elsewhereLine, open) {
   const tk = S.tk;
-  const box = h("div", { class: "col" });
   const f = tk.facts && tk.facts.data;
   if (!f) return null; // the facts above are still being read, or could not be
-  const n = f.upload_count || 0;
-  if (f.gate && !f.gate.ok) {
-    add(box, h("div", { class: "rev-line red", attrs: { role: "alert" } }, f.gate.line), gateFixes(job, f.sends), elsewhereLine);
-    return box;
+  if (f.gate && !f.gate.ok) return h("div", { class: "col" }, h("div", { class: "rev-line red", attrs: { role: "alert" } }, f.gate.line), elsewhereLine);
+  if (open && job.cap) return h("div", { class: "col" }, missingBeside(f, job), elsewhereLine);
+  if (!job.cap) {
+    return h("div", { class: "col" }, missingBeside(f, job), elsewhereLine,
+      h("p", { class: "small muted" }, "A paid take starts only under a cap of yours, and this job has none yet."),
+      h("div", { class: "row wrap" }, button("Set cap", { kind: "primary", onClick: () => setCap(job) })));
   }
-  add(box,
-    h("p", { class: "small muted" }, n ? "This uploads the files and asks the provider for the price. No charge is made by it." : "This asks the provider for the price; nothing is uploaded. No charge is made by it.", ` Time: ${f.check_time}.`),
-    elsewhereLine,
-    h("div", { class: "row wrap" }, button(n ? `Upload ${n} ${n === 1 ? "file" : "files"} to ${f.route} and get the price` : `Get the price on ${f.route}`, { disabled: rs.elsewhere, onClick: () => doPrepare() })));
-  return box;
+  return h("div", { class: "col" }, missingBeside(f, job), elsewhereLine,
+    paidRow(f.budget, f.usd === null
+      ? askButton(f, rs)
+      : button(`Start the paid take: ${money(f.usd)}`, { kind: "primary danger rev-spend", disabled: rs.elsewhere, onClick: () => doPrepare(f.usd) })),
+    h("p", { class: "small muted" }, f.usd === null
+      ? "There is no price on file. Asking for it charges nothing."
+      : `It starts at ${money(f.usd)} or less, and is charged then. If ${routeWords(f.route)} asks more, nothing starts and you see the price.`));
 }
 
-/** What the take would send, read offline before anything is pressed (shown above the label and the button). */
+/** The press that asks for the exact price and starts nothing. */
+function askButton(f, rs) {
+  const n = f.upload_count || 0;
+  return button(n ? `Upload ${n} ${n === 1 ? "file" : "files"} to ${routeWords(f.route)} and get the exact price` : "Get the exact price", { small: f.usd !== null, disabled: rs.elsewhere, onClick: () => doPrepare() });
+}
+
+/** What the take sends, read offline before anything is pressed. Generated files that are out of date are written first. */
 function sendFactsView(job) {
   const tk = S.tk;
   const box = h("div", { class: "col" });
   if (!tk.facts) {
     tk.facts = { loading: true };
     const mine = S;
-    api.checkFacts(mine.project, job.id).then(
-      (f) => { if (S === mine && S.tk === tk) { tk.facts = { data: f }; tk.belowKey = null; renderTake(); } },
+    const read = async () => {
+      let f = await api.checkFacts(mine.project, job.id);
+      if (f.write) {
+        await api.set(mine.project, { op: "package.write", job: job.id });
+        if (S === mine && mine.pane) mine.pane.pkg.reload();
+        f = await api.checkFacts(mine.project, job.id);
+      }
+      return f;
+    };
+    read().then(
+      (f) => { if (S === mine && S.tk === tk) { tk.facts = { data: f }; renderTake(); } },
       (e) => { if (S === mine && S.tk === tk) { tk.facts = { error: e }; renderTake(); } });
   }
   if (tk.facts.loading) return add(box, h("p", { class: "muted small" }, spinner(), " Reading what this take would send."));
@@ -1068,83 +1140,40 @@ function sendFactsView(job) {
       h("div", { class: "row wrap" }, button("Read again", { small: true, onClick: () => { tk.facts = null; renderTake(); } })));
     return box;
   }
-  const f = tk.facts.data;
-  add(box, quoteFacts([
-    ["Prompt", promptWords(f.sends && f.sends.prompt)],
-    ["Route", f.route || "not set"],
-    ["Grade", f.grade || job.grade || "final"],
-    ["Cost", f.usd === null ? "no price on file: the check below asks the provider for it" : `${fmt.money(f.usd)}, ${PRICE_SOURCE_WORDS[f.usd_source]}; the check below gives the exact price`],
-    timeRow(f.time),
-    budgetRow(f.budget),
-    ["Guide", guideWords(f.sends, job)],
-    ...sendsRows(f.sends, { notices: f.notices }).filter((r) => r && r[0] !== "Prompt"),
-    lockRow(f.lock_notices),
-  ]));
-  return box;
+  return tk.facts.data.sends ? add(box, quoteFacts(sendsRows(tk.facts.data.sends, { plain: true }))) : null;
 }
 
-/** Whether the run sends a guide video, in words. */
-function guideWords(sends, job) {
-  const g = sends && Array.isArray(sends.files) ? sends.files.find((x) => x.role === "guide") : null;
-  if (g) return g.path || "the job's clip";
-  return job.grade === "draft" ? "none: this draft sends no guide video" : "none: this job sends no guide video";
+/** What is missing or changed, each thing once, and the press that saves an edited prompt file as a version. */
+function missingBeside(f, job) {
+  const p = f.sends && f.sends.prompt;
+  return [missingView([...(f.notices || []), ...(f.lock_notices || []).map(String)]),
+    p && p.matches_registered === false ? h("div", { class: "row wrap" }, newPromptButton(job, "Save the file as a new prompt version")) : null];
 }
 
-/** The locked locks whose words the prompt lacks, as a fact row; null when there are none. */
-function lockRow(notices) {
-  return Array.isArray(notices) && notices.length ? ["Lock notices", h("div", { class: "amber" }, listOr(notices.map(String), ""))] : null;
-}
-
-/** What fixes a failed gate: approve the new prompt version, or write the package again. */
-function gateFixes(job, sends) {
-  const out = [];
-  const p = sends && sends.prompt;
-  if (p && !p.approved && p.matches_registered !== false) {
-    // the new version waits for the director: read it, approve it here (the verdict and an optional note)
-    if (job.prompt && job.prompt.file) out.push(button(`Read prompt ${p.v}`, { small: true, onClick: () => openFile(job.prompt.file, S.project) }));
-    const approve = promptButton(job, p.v, "approve");
-    // a waiting prompt is already the keys' item, in the job's facts above; a rejected one is offered only here
-    out.push(job.prompt && verdictClass(job.prompt.verdict) === "pending" ? approve
-      : ruleItem(h("span", { class: "row wrap" }, approve), `${job.id}:${p.v}:again`, `Prompt ${p.v} of ${job.id}`));
-  }
-  if (p && p.matches_registered === false) out.push(newPromptButton(job, "Save the file as a new prompt version"));
-  if (sends && Array.isArray(sends.package_drift) && sends.package_drift.length) {
-    const w = opAction({ project: S.project, label: "Write the package again", body: { op: "package.write", job: job.id }, onDone: async () => { S.tk.refused = null; S.tk.facts = null; await afterWrite(S.project); } });
-    out.push(w.el);
-  }
-  if (sends && Array.isArray(sends.files) && sends.files.some((f) => f.after_approval === true) && !out.length) {
-    out.push(h("span", { class: "small muted" }, "A reference changed after the approval: read the job again and approve its prompt, or put the reference back."));
-  }
-  return out.length ? h("div", { class: "row wrap" }, out) : null;
+/** The rest of a take's facts (`f`: the check-facts, or the live quote), under Details. */
+function detailRows(f, job, rs) {
+  const quoted = f === S.tk.quote;
+  return h("div", { class: "col" },
+    quoteFacts([
+      ["Goes to", routeWords(f.route)],
+      ["Meant as", f.grade || job.grade || "final"],
+      ["Price", f.usd === null ? "none on file" : `${money(f.usd)}, ${PRICE_SOURCE_WORDS[f.usd_source]}${quoted ? `, for ${f.seconds} s at ${f.res}` : ""}`],
+      timeRow(f.time),
+      budgetRow(f.budget),
+    ]),
+    quoted ? null : f.usd === null ? null : h("div", { class: "row wrap" }, askButton(f, rs)),
+    quoted ? h("details", { class: "rn-tool" }, h("summary", {}, "The checks' own lines"), lineBox([...f.check_lines, ...f.dry_lines])) : null);
 }
 
 function readyView(job) {
   const tk = S.tk;
   const q = tk.quote;
-  const source = PRICE_SOURCE_WORDS[q.usd_source];
   tk.countEl = h("span", { class: "muted mono" }, "");
-  tk.startBtn = button(`Start the paid take: ${money(q.usd)}`, { kind: "primary danger rev-spend", onClick: () => onStartClick() });
-  tk.startHint = h("span", { class: "muted small", attrs: { "aria-live": "polite" } }, "");
-  // the same facts, in the same order, as the local render, the Gemini review and the voice run
-  const files = Number.isFinite(Number(q.files)) ? Number(q.files) : (Array.isArray(q.uploads) ? q.uploads.length : 0);
-  const prompt = q.prompt ? `prompt ${q.prompt.v}, ${q.prompt.approved ? "approved" : "not the approved version"}` : "no prompt";
+  tk.startBtn = button(`Start the paid take: ${money(q.usd)}`, { kind: "primary danger rev-spend", disabled: tk.starting, onClick: () => startTake() });
   return h("div", { class: "col rev-ready" },
-    quoteFacts([
-      ["What will run", `take ${q.take} of job ${q.job}, ${prompt}`],
-      ["On", files ? `${q.route || "the paid route"}: ${files} ${files === 1 ? "file" : "files"}, ${q.size} uploaded` : `${q.route || "the paid route"}. Nothing is uploaded: this job sends no files`],
-      ["Cost", [h("b", {}, money(q.usd)), ` for ${q.seconds} s at ${q.res}${source ? `, ${source}` : ""}; this price holds for `, tk.countEl]],
-      timeRow(q.time),
-      budgetRow(q.budget),
-      ["What it writes", `take ${q.take}'s video and its ledger entry, waiting for your read`],
-      ["Problems", h("span", { class: "muted" }, "none found")],
-      ["Guide", guideWords(q.sends, job)],
-      ...sendsRows(q.sends, { notices: q.notices }).filter((r) => r && r[0] !== "Prompt"),
-      lockRow(q.lock_notices),
-    ]),
-    q.gate_line ? h("p", { class: "small muted" }, q.gate_line) : null,
-    h("details", { class: "rn-tool" }, h("summary", {}, "The cap check's own lines"), lineBox(q.check_lines)),
-    h("details", { class: "rn-tool" }, h("summary", {}, "The runner's dry run, its own lines"), lineBox(q.dry_lines)),
-    h("div", { class: "row wrap" }, tk.startBtn, tk.startHint));
+    q.sends ? quoteFacts(sendsRows(q.sends, { plain: true })) : null,
+    missingBeside(q, job),
+    paidRow(q.budget, tk.startBtn, h("span", { class: "muted small" }, "It is charged when it is sent. This price holds for ", tk.countEl)));
 }
 
 // ---- the clock: the quote's countdown and the running time
@@ -1164,7 +1193,7 @@ function tickClock() {
     const left = Math.ceil((q.expiresAt - Date.now()) / 1000);
     if (left <= 0) {
       tk.quote = null;
-      tk.note = { line: "The quote ran out. Prepare again to see the price." };
+      tk.note = { line: "The price ran out: ask for it again." };
       renderTake();
       return;
     }
@@ -1177,45 +1206,36 @@ function tickClock() {
   }
 }
 
-function chosenLabel(tk) {
-  const r = tk.radios.find((x) => x.checked);
-  return r ? r.value : "";
-}
-
-/** The priced button is enabled only for a live quote, a chosen label, and (after a first take) a typed change. */
-function syncStart() {
-  const tk = S && S.tk;
-  if (!tk || !tk.startBtn || !tk.quote) return;
-  const needChanged = !tk.quote.first_take;
-  const missing = [];
-  if (!chosenLabel(tk)) missing.push("Choose a label.");
-  if (needChanged && !tk.changedEl.value.trim()) missing.push("Type the one thing changed.");
-  tk.startBtn.disabled = missing.length > 0 || tk.starting || tk.confirming;
-  tk.startHint.textContent = missing.join(" ");
-}
-
 // ---- the director's two writes
-async function doPrepare() {
+/** The check and the exact price. `upTo`: the price on the pressed Start button; the take starts at that or less. */
+async function doPrepare(upTo = null) {
   const mine = S;
   const tk = mine && mine.tk;
-  if (!tk || tk.preparing || tk.starting || tk.quote) return;
+  const seen = tk && tk.facts && tk.facts.data;
+  if (!seen || tk.preparing || tk.starting || tk.quote) return;
   const rs = runState(tk.jobId);
   if (rs.running || rs.elsewhere) return;
   tk.preparing = true;
+  tk.upTo = upTo;
   tk.note = null;
   tk.refused = null;
   renderTake();
   let result = null;
   let failed = null;
   try {
-    result = await api.runPrepare(mine.project, { job: tk.jobId });
+    result = await api.runPrepare(mine.project, { job: tk.jobId, mark: seen.mark });
   } catch (e) {
     failed = errorText(e);
   }
   if (S !== mine || S.tk !== tk) return; // the director has moved on: the answer is dropped, not kept
   tk.preparing = false;
-  if (failed !== null) tk.note = { line: failed };
-  else if (result && result.ok === false) tk.refused = { stage: String(result.stage || ""), lines: Array.isArray(result.lines) ? result.lines : [], sends: result.sends || null };
+  if (failed !== null) {
+    tk.note = { line: failed };
+    loadRun(); // what stands in the way can be a request this page does not show yet
+  } else if (result && result.stage === "changed") { // not what this page shows any more: read again, and shown
+    tk.note = { line: `Nothing was uploaded or started, because this is not what was shown: ${result.lines.join("; ")}. Below is what it sends now.` };
+    tk.facts = null;
+  } else if (result && result.ok === false) tk.refused = { stage: String(result.stage || ""), lines: Array.isArray(result.lines) ? result.lines : [], sends: result.sends || null };
   else if (result && result.ok === true && result.quote && Number.isFinite(Number(result.quote.usd))) {
     const q = result.quote;
     tk.quote = {
@@ -1225,51 +1245,29 @@ async function doPrepare() {
       dry_lines: Array.isArray(q.dry_lines) ? q.dry_lines : [],
       expiresAt: Date.now() + Math.max(0, Number(q.expires_s) || 0) * 1000,
     };
+    const shown = new Set(seen.notices || []);
+    const fresh = (q.notices || []).filter((x) => !shown.has(x)); // found by the check only: read before it is paid for
+    if (upTo !== null && tk.quote.usd <= upTo && !fresh.length) return startTake();
+    if (upTo !== null && tk.quote.usd <= upTo) tk.note = { line: "Nothing was started: the check found something that was not in the list yet. It is there now." };
+    else if (upTo !== null) tk.note = { line: `Nothing was started: the exact price is ${money(tk.quote.usd)}, not ${money(upTo)}.` };
   } else tk.note = { line: "The desk gave an answer this page could not read. Prepare again." };
   renderTake();
 }
 
-async function onStartClick() {
+async function startTake() {
   const mine = S;
   const tk = mine && mine.tk;
   const q = tk && tk.quote;
-  if (!q || tk.starting || tk.confirming) return;
-  const label = chosenLabel(tk);
-  const changed = tk.changedEl.value.trim();
-  const needChanged = !q.first_take;
-  if (!label || (needChanged && !changed)) return syncStart();
+  if (!q || tk.starting) return;
   if (Date.now() >= q.expiresAt) return tickClock();
-  const job = currentJob();
-  const total = money(q.usd);
-  tk.confirming = true;
-  syncStart();
-  let yes = false;
-  try {
-    yes = await confirmDialog({
-      title: `Spend ${total}?`,
-      text: `This starts take ${q.take} of ${q.job} on ${q.route || (job && runOf(job).route) || "its route"}. It is charged when it is sent and cannot be undone. Time: ${q.time}.${q.budget && q.budget.over ? ` ${budgetOver(q.budget)}` : ""}`,
-      confirmLabel: `Spend ${total}`,
-      kind: "primary danger",
-    });
-  } finally {
-    tk.confirming = false;
-  }
-  // Every condition is read again: the dialog may have stayed open past the quote, the job, or the typed words.
-  if (yes !== true || S !== mine || S.tk !== tk || tk.quote !== q || tk.starting) return syncStart();
-  if (Date.now() >= q.expiresAt || chosenLabel(tk) !== label || (needChanged && !tk.changedEl.value.trim())) return tickClock();
   tk.starting = true;
   tk.quote = null; // the quote is spent from the page's point of view: it can be sent once
   mine.startedTake = { job: q.job, take: q.take };
   renderTake();
-  const body = { quote: q.id, confirm_usd: q.usd, label };
-  if (needChanged) body.changed = changed;
   try {
-    const r = await api.runStart(mine.project, body);
+    const r = await api.runStart(mine.project, { quote: q.id, confirm_usd: q.usd });
     if (S !== mine) return;
     if (r && r.run) {
-      // The next take needs a fresh choice: nothing of this one is carried over.
-      for (const radio of tk.radios) radio.checked = false;
-      tk.changedEl.value = "";
       mine.sawRunning.add(r.run.id);
       mine.runStatus = { ...(mine.runStatus || { runner: "live", unfinished: [] }), run: r.run, busy: { project: mine.project, job: q.job } };
     }
@@ -1278,7 +1276,10 @@ async function onStartClick() {
     const line = e instanceof ApiError && e.status === 0
       ? `${errorText(e)} The page cannot tell whether the take was sent; the state below is what the desk reports.`
       : errorText(e);
-    if (S.tk === tk) tk.note = { line, lines: e && Array.isArray(e.lines) ? e.lines : [] };
+    if (S.tk === tk) {
+      tk.note = { line, lines: e && Array.isArray(e.lines) ? e.lines : [] };
+      tk.facts = null; // what it would send now
+    }
     else toast(line, "error");
   } finally {
     tk.starting = false;

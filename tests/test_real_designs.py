@@ -280,28 +280,6 @@ def test_the_desk_marks_shows_and_refuses(pdesk):
     ok(d, {"op": "cast.set", "name": "Wren", "real": ""})
 
 
-def test_while_a_turn_runs_the_page_does_not_change_a_real_design(pdesk, monkeypatch):
-    d = pdesk
-    ok(d, {"op": "cast.set", "name": "Wren", "about": "a diver", "real": GAME})
-    ok(d, {"op": "cast.set", "name": "Ana", "about": "a sailor"})
-    ok(d, {"op": "lock.add", "kind": "behaviour", "owner": "Wren", "text": "slow steps"})
-    sid = d.app.load("beta")[0].data["scenes"][0]["id"]
-
-    def busy():
-        raise type(d.app).__init__.__globals__["HttpError"](409, "A turn is running.")
-    monkeypatch.setattr(d.app, "refuse_during_turn", busy)
-    for body in ({"op": "cast.set", "name": "Wren", "about": "x"}, {"op": "cast.set", "name": "Wren", "real": ""},
-                 {"op": "cast.remove", "name": "Wren"}, {"op": "cast.set", "name": "Wren", "lora": "x"},
-                 {"op": "cast.set", "name": "Bell", "about": "a ringer", "real": GAME},
-                 {"op": "cast.set", "name": "Ana", "real": GAME},
-                 {"op": "lock.add", "kind": "behaviour", "owner": "Wren", "text": "glides"}, {"op": "lock.remove", "id": "K001"},
-                 {"op": "continuity.set", "sid": sid, "cast": "Wren", "wardrobe": "a cape"}):
-        assert put(d, body)[0] == 409, body
-    ok(d, {"op": "continuity.set", "sid": sid, "cast": "Ana", "wardrobe": "a cape"})
-    ok(d, {"op": "cast.set", "name": "Wren", "colour": "teal"})
-    ok(d, {"op": "cast.set", "name": "Ana", "about": "a sailor with one glove"})
-
-
 def test_a_turn_is_told_the_source_and_its_pictures(pdesk):
     d = pdesk
     touch(d.projects / "beta/refs/a.png", png(8, 8))

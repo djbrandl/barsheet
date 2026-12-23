@@ -10,6 +10,7 @@
 
 import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, setThreadLookup, paintDiscussButtons, openFile } from "./ui.js";
+import { icon } from "./icons.js";
 import { setRamifyStarter } from "./form.js";
 import { STEPS, STEP_LABELS, stepHref, spendHref, QUEUE_HREF } from "./nav.js";
 import { bindKeys } from "./keys.js";
@@ -92,7 +93,7 @@ function parseHash() {
   if (parts[0] === "health") return { project: null, film: null, tab: "health", params: [] };
   if (parts[0] !== "p" || !parts[1]) return { project: null, film: null, tab: "board", params: [] };
   const project = parts[1];
-  if (parts.length === 2 || (parts.length === 3 && ["spend", "sessions", "sources", "out-of-date"].includes(parts[2]))) return { project, film: null, tab: "world", params: parts.slice(2) };
+  if (parts.length === 2 || (parts.length === 3 && ["spend", "sessions", "models", "contradictions", "sources", "out-of-date"].includes(parts[2]))) return { project, film: null, tab: "world", params: parts.slice(2) };
   if (parts[2] !== "f") return { project, legacy: { tab: parts[2], params: parts.slice(3) } };
   if (!parts[3]) return { project, legacy: { tab: "enter", params: [] } };
   const step = parts[4] || "";
@@ -197,6 +198,7 @@ function ctx() {
     askClaude,
     discuss,
     ramify,
+    checkWorld: (done) => panel.checkWorld(done),
     threads: threadList,
     threadInfo,
   };
@@ -378,14 +380,14 @@ function askClaude(text, { send = false } = {}) {
 /**
  * Open the dock on one item's thread. key: "project" or "<kind>:<id>"; label: the item in words (the head shows the
  * server's label once the thread loads); mode: ask | review | revise | do (omitted: the thread keeps its mode);
- * text: prefill the box; send: send `text` at once. A dialog or lightbox the button sat in is closed first, as
+ * text: prefill the box; send: send `text` at once. -> whether it goes to Claude, now or behind a running turn. A dialog or lightbox the button sat in is closed first, as
  * cancelled, so the dock can take focus.
  */
 function discuss(key, label, { mode, text, send = false } = {}) {
-  if (!state.space) return;
+  if (!state.space) return false;
   closeOverlays();
   setDock(true);
-  panel.discuss(key, label, { mode, text, send });
+  return panel.discuss(key, label, { mode, text, send });
 }
 
 // ----------------------------------------------------------------------------- data
@@ -396,7 +398,7 @@ async function refreshProjects() {
   return state.projects;
 }
 
-/** The worlds read again on a slow beat, so a verdict that comes to wait in any world is counted on every page. */
+/** The worlds read again on a slow beat, so what comes to wait in any world is counted on every page. */
 let worldsSeq = 0; // a slow read gives way to one a page asked for meanwhile
 async function pollWorlds() {
   if (document.hidden) return;
@@ -636,8 +638,9 @@ function stepNav() {
       title: words.join(", "),
       attrs: { "aria-label": words.join(", "), ...(here ? { "aria-current": "page" } : {}) },
     },
-    STATE_MARKS.includes(s) ? h("span", { class: `top-step-mark ${s}`, attrs: { "aria-hidden": "true" } }) : null,
+    icon(key),
     STEP_LABELS[key],
+    STATE_MARKS.includes(s) ? h("span", { class: `top-step-mark ${s}`, attrs: { "aria-hidden": "true" } }) : null,
     waiting ? h("span", { class: "top-step-wait", attrs: { "aria-hidden": "true" } }, String(waiting)) : null);
   };
   return h("nav", { class: "top-nav", attrs: { "aria-label": "Steps of the film" } }, ["film", ...STEPS].map(link));
@@ -646,7 +649,7 @@ function stepNav() {
 /** The way to Waiting on you, on every page. Its count is of every world, so it is a plain figure: a filled one is a step's. */
 function waitingLink() {
   const n = ((state.projects && state.projects.projects) || []).reduce((sum, p) => sum + (p.waiting || 0), 0);
-  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Every verdict that waits on you, in every world", attrs: { "aria-label": n ? `Waiting on you, in every world: ${n}` : "Waiting on you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
+  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Takes to pick and runs that failed, in every world", attrs: { "aria-label": n ? `Waiting on you, in every world: ${n}` : "Waiting on you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
     "Waiting on you", n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
 }
 
@@ -663,7 +666,7 @@ function renderTop() {
   const unpriced = ff && ff.spend ? ff.spend.unpriced : d && d.spend ? d.spend.unpriced : 0;
   const space = state.project || state.tab === "platform";
   const open = narrow.matches ? document.body.classList.contains("sheet-open") : !document.body.classList.contains("dock-closed");
-  dockToggle = space ? button(narrow.matches ? "Claude" : open ? "Hide Claude" : "Claude", { kind: "ghost small", onClick: () => setDock(!open) }) : null;
+  dockToggle = space ? button(narrow.matches || !open ? "Chat" : "Hide chat", { kind: "ghost small", onClick: () => setDock(!open) }) : null;
   if (dockToggle) {
     dockToggle.setAttribute("aria-expanded", open ? "true" : "false");
     dockToggle.setAttribute("aria-controls", "dock");

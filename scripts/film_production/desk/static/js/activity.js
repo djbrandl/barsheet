@@ -7,7 +7,7 @@ import { h, add, clear, fmt, button, modal, spinner, emptyState, errorText, toas
 import { refusalView } from "./form.js";
 import { textRows } from "./compare.js";
 
-const WHO = { director: "You", claude: "Claude" };
+const WHO = { director: "You", claude: "Claude", gemini: "Gemini" };
 /** A value in words; a time the ledger holds (UTC) in the desk's own way. */
 const val = (v) => (v === "" || v === null || v === undefined ? "(empty)" : String(v).replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/g, (t) => fmt.datetime(t)));
 

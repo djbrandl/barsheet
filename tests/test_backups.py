@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from test_changes import last, undo, world  # noqa: F401
-from test_film_production import init, ledger, ok, proj, run, shotlist, touch, unordered  # noqa: F401
+from test_film_production import init, ledger, ok, proj, run, shotlist, touch  # noqa: F401
 
 from film_production import fp  # noqa: E402  (test_film_production puts scripts/ on the path)
 
@@ -133,14 +133,14 @@ def remove_and_delete(world, *names) -> None:
 
 def test_the_files_a_removal_deletes_are_copied_first(capsys, world, monkeypatch):
     touch(world / "shots/a/one.png", "1")
-    touch(world / "shots/fal_token.txt", "SECRETVALUE")
+    touch(world / "shots/fal_token.txt", A_KEY)
     remove_and_delete(world, "refs/lamp.png", "shots")
     (row,) = kept(world)
     lamp = next(x for x in row["files"] if x["path"] == "refs/lamp.png")
     shots = next(x for x in row["files"] if x["path"] == "shots")
     assert (folder(world, row) / lamp["kept"]).read_text() == "refs/lamp.png" and not (world / "refs/lamp.png").exists()
     assert (folder(world, row) / shots["kept"] / "a/one.png").read_text() == "1"
-    assert shots["left_out"] == [{"path": "fal_token.txt", "why": "its name reads as a key"}]
+    assert shots["left_out"] == [{"path": "fal_token.txt", "why": "it reads as a key"}]
     assert row["bytes"] > 0 and not [p for p in folder(world, row).rglob("*") if "token" in p.name]
 
 
@@ -180,8 +180,8 @@ def test_a_version_whose_copy_fails_or_would_not_be_made_keeps_its_file(capsys, 
             code, _, err = run(capsys, "art", world, "project", "story", "remove", which)
             assert code == 1 and "nothing was removed" in err
     assert (world / "production.json").read_bytes() == was and old.read_text() == "one" and kept(world) == []
-    ok(capsys, "adopt", world, "project", "song", touch(world / "story/my_api_key.txt", "abc"))
-    assert "kept v1 (its name reads as a key, so no copy of it is made)" in ok(
+    ok(capsys, "adopt", world, "project", "song", touch(world / "story/my_api_key.txt", A_KEY))
+    assert "kept v1 (it reads as a key, so no copy of it is made)" in ok(
         capsys, "art", world, "project", "song", "remove", "all")
     (row,) = kept(world)
     assert row["files"] == [{"path": "story/my_api_key.txt", "kept": None, "stays": True}]
@@ -210,19 +210,35 @@ def test_a_file_that_is_gone_or_reads_as_a_key_is_said_and_does_not_stop_a_remov
     ok(capsys, "cast", world, "remove", "Ann")
     assert max(kept(world), key=lambda r: r["n"])["files"] == [
         {"path": "refs/ann.png", "kept": None, "why": "it was not there any more"}]
-    ok(capsys, "ref", world, "add", touch(world / "refs/my_api_key.txt", "abc"))
+    ok(capsys, "ref", world, "add", touch(world / "refs/my_api_key.txt", A_KEY))
     ok(capsys, "ref", world, "remove", "r002")
     assert max(kept(world), key=lambda r: r["n"])["files"] == [{"path": "refs/my_api_key.txt", "kept": None, "stays": True}]
 
 
 KEYS = ("fal_token.txt", "elevenlabs_key.txt", ".env", ".env.local", "x.key", "elevenlabs.key", "server.pem",
-        "credentials.json", "client_secret.json", "apikey.txt", "api-key.txt", "api-key.json")
+        "credentials.json", "client_secret.json", "apikey.txt", "api-key.txt", "api-key.json", "secrets_prod.json", "falkey.txt")
 
 
-def test_a_key_is_what_a_turn_may_not_read_but_for_media_and_documents():
-    assert all(map(fp.reads_as_key, (*KEYS, *map(str.upper, KEYS))))
-    assert not any(map(fp.reads_as_key, ("token_sheet.pdf", "secret_door.png", "The Secret.md", "tokens.docx",
-                                         "secret_song.wav", "token_spin.mp4", "keys_of_the_city.txt")))
+A_KEY = "r8_SECRETVALUE" + "aB3d" * 8  # made up
+WORK = ("hall_key.psd", "hall_key.svg", "hall_key.fbx", "hall_key.glb", "lost_keys.srt", "shape_keys.json", "color_key.csv", "color_key.json",
+        "The_Silver_Key.fountain", "The_Silver_Key.txt", "secret_door.txt", "token_sheet.pdf", "password.txt", "keys/a.txt", "credentials_map.psd")
+
+
+def test_an_archive_leaves_no_work_out_for_a_word_in_its_name(capsys, world):
+    for name in WORK:
+        touch(world / "notes" / name, "work")
+    touch(world / "notes/plain.md", A_KEY)
+    touch(world / "notes/auth.json", "{}")
+    touch(world / "notes/named/credentials.txt", "The goblin's credentials, and nothing else.")
+    ok(capsys, "ref", world, "add", world / "notes/named/credentials.txt")  # the ledger names it: its name alone is no reason
+    out, z = archive(capsys, world)
+    with zipfile.ZipFile(z) as f:
+        names = {n.partition("/")[2] for n in f.namelist()}
+    assert {f"notes/{n}" for n in WORK} | {"notes/named/credentials.txt"} <= names
+    (row,) = backups.archives(backups.place(world.parent))
+    assert [x for x in row["left_out"] if x["path"].startswith("notes/")] == [
+        {"path": f"notes/{n}", "why": "it reads as a key"} for n in ("auth.json", "plain.md")]
+    assert "notice: not in it: notes/plain.md (it reads as a key)" in out
 
 
 def test_a_copy_that_cannot_be_read_is_listed_as_that(capsys, world):
@@ -277,7 +293,7 @@ def test_a_file_saved_while_an_archive_is_written_is_in_it_when_its_ledger_names
 
 def test_keys_locks_and_links_stay_out_of_an_archive_and_the_first_and_last_are_named(capsys, world, tmp_path):
     for name in KEYS:
-        touch(world / "notes" / name, "SECRETVALUE")
+        touch(world / "notes" / name, A_KEY)
     touch(world / "refs/secret_door.png", "a door")
     touch(world / "refs/token_sheet.pdf", "the goblins' counters")
     touch(world / "takes/runs/going.lock", "")
@@ -294,8 +310,8 @@ def test_keys_locks_and_links_stay_out_of_an_archive_and_the_first_and_last_are_
     assert not [n for n in names if n.endswith((".lock", ".tmp")) or n.split("/")[-1] in KEYS]
     (row,) = backups.archives(backups.place(world.parent))  # and in the list, from the archive itself
     for name in KEYS:
-        assert f"notice: not in it: notes/{name} (its name reads as a key)" in out
-        assert {"path": f"notes/{name}", "why": "its name reads as a key"} in row["left_out"]
+        assert f"notice: not in it: notes/{name} (it reads as a key)" in out
+        assert {"path": f"notes/{name}", "why": "it reads as a key"} in row["left_out"]
     assert not linked or "linked (it is a link to another folder)" in out
 
 
@@ -332,7 +348,7 @@ def test_no_archive_while_a_run_is_going(capsys, world, monkeypatch):
 def test_one_archive_of_a_world_at_a_time_and_a_run_can_see_it(capsys, world, monkeypatch):
     assert fp.archiving(world) is False
     backups.home(world).mkdir(parents=True)
-    monkeypatch.setattr(fp, "LOCK_WAIT_S", 0.1)
+    monkeypatch.setattr(fp.base, "LOCK_WAIT_S", 0.1)
     with fp.archive_lock(world):
         assert fp.archiving(world) is True
         code, _, err = run(capsys, "archive", world)
@@ -426,11 +442,16 @@ def test_an_opened_world_starts_new_sessions_and_leaves_a_sent_request_to_the_wo
     touch(world / "jobs/j1/take_1.json", sent("req-unfetched"))
     touch(world / "jobs/j1/take_2.json", sent("req-arrived"))
     touch(world / "jobs/j1/take_2.mp4", "video")
+    asked = {"at": "2026-12-20T10:00:00Z", "what": "5 s", "usd": 1}
+    touch(world / "jobs/j1/take_3.json", json.dumps({"asked": {"id": "no-answer", **asked}}))
+    touch(world / "jobs/j1/take_4.json", json.dumps({"asked": {"id": "not-made", **asked, "cleared": "2026-12-20T11:00:00Z"}}))
+    touch(world / "jobs/j1/fal_uploads.json", '{"sha": {"url": "https://elsewhere.test/x.png", "copied": true}}')
     _, z = archive(capsys, world)
     ok(capsys, "open-archive", tmp_path / "copy", z)
+    assert not (tmp_path / "copy/jobs/j1/fal_uploads.json").exists()  # an address from there is not sent from here
     text = (tmp_path / "copy/discussions/project.jsonl").read_text(encoding="utf-8").splitlines()
     assert text[1] == line and json.loads(text[2])["type"] == "opened"
-    assert fp.requests_elsewhere(tmp_path / "copy") == {"req-unfetched": "proj"}
+    assert fp.requests_elsewhere(tmp_path / "copy") == {"req-unfetched": "proj", "no-answer": "proj"}
     assert fp.requests_elsewhere(world) == {} and "opened" not in (world / "discussions/project.jsonl").read_text()
     shutil.rmtree(world)
     ok(capsys, "open-archive", world, z)  # the lost world again, under its own name: the request is its own
@@ -438,7 +459,7 @@ def test_an_opened_world_starts_new_sessions_and_leaves_a_sent_request_to_the_wo
     ok(capsys, "archive", tmp_path / "copy")
     z2 = next((backups.home(tmp_path / "copy") / "archives").glob("*.zip"))
     ok(capsys, "open-archive", tmp_path / "third", z2)  # a copy of the copy still says who sent it
-    assert fp.requests_elsewhere(tmp_path / "third") == {"req-unfetched": "proj"}
+    assert fp.requests_elsewhere(tmp_path / "third") == {"req-unfetched": "proj", "no-answer": "proj"}
 
 
 def test_an_archive_is_read_once_for_as_long_as_it_is_the_same(capsys, world, monkeypatch):
@@ -465,3 +486,13 @@ def test_a_desk_turn_saves_and_opens_no_archive(capsys, world, tmp_path, monkeyp
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
     assert run(capsys, "archive", world)[0] == 3
     assert run(capsys, "open-archive", tmp_path / "new", z)[0] == 3 and not (tmp_path / "new").exists()
+
+
+def test_an_opened_world_uploads_nothing_by_itself(capsys, proj):
+    init(capsys, proj)
+    ok(capsys, "film", proj, "set", "f01", "--review-arrivals", "on")
+    _, z = archive(capsys, proj)
+    shutil.rmtree(proj)
+    ok(capsys, "open-archive", proj, z)  # the same folder name, where the go was given
+    f = ledger(proj)["films"][0]
+    assert "review_arrivals" not in f and "review on arrival off for f01" in ledger(proj)["log"][-1]["event"]

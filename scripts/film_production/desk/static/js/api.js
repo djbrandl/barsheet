@@ -11,10 +11,6 @@ export class ApiError extends Error {
 
 import { filmQuery } from "./nav.js";
 
-const seenMarks = new Map(); // a text file's address -> the mark of the words last read from it here
-/** The mark of the words last read at a file's `text_url` on this page, or undefined. */
-export const seenAt = (url) => seenMarks.get(url);
-
 const GENERIC = "The desk could not do that. The server log has the reason.";
 
 async function request(method, path, body) {
@@ -61,7 +57,7 @@ export const api = {
   /** Every tool looked at now: {tools: [{id, name, use, wired, reach, key, blocked: [{work, why}]}]}. */
   healthTools: () => request("GET", "/api/health/tools"),
   projects: () => request("GET", "/api/projects"),
-  /** Every verdict waiting on the director: {worlds: [{name, title, films, items, error}]}. */
+  /** Takes to pick and runs that failed or are not fetched: {worlds: [{name, title, films, items, error}]}. */
   waiting: () => request("GET", "/api/waiting"),
   /** {going: [...], rows: [...], unread, broken, total}: the run queue of every world (desk/run_queue.py view). */
   queue: () => request("GET", "/api/queue"),
@@ -84,14 +80,16 @@ export const api = {
   archive: (p) => request("POST", pUrl(p, "/archive"), {}),
   /** The film's cut as an edit list: {name, text, takes, sounds, length_s, gaps, left_out}. */
   editList: (p, film) => request("GET", pUrl(p, "/edit-list" + filmQuery(film))),
+  /** Each shot's planned time against the time Gemini's newest watch of the whole cut saw it. */
+  cutTimes: (p, film) => request("GET", pUrl(p, "/cut-times" + filmQuery(film))),
   /** The world, or with `film` that film's scenes, waiting and next step. */
   project: (p, film) => request("GET", pUrl(p, filmQuery(film))),
   rev: (p) => request("GET", pUrl(p, "/rev")),
   refs: (p, film) => request("GET", pUrl(p, "/refs" + filmQuery(film))),
   takes: (p, film) => request("GET", pUrl(p, "/takes" + filmQuery(film))),
   files: (p, rel) => request("GET", pUrl(p, "/files?" + query({ path: rel }))),
-  /** `url` is a file's `text_url`. What was read is remembered: a verdict is on those words (seenAt). */
-  text: (url) => request("GET", url).then((d) => { if (d && d.seen) seenMarks.set(url, d.seen); return d; }),
+  /** `url` is a file's `text_url`. */
+  text: (url) => request("GET", url),
 
   review: (p, body) => request("POST", pUrl(p, "/review"), body),
   castAdd: (p, body) => request("POST", pUrl(p, "/cast"), body),
@@ -120,12 +118,17 @@ export const api = {
   spend: (p) => request("GET", pUrl(p, "/spend")),
   /** Session notes and what was drafted from them: {campaign_file, file_problem, sessions: [{id, title, date, notes, candidates, campaign}]}. */
   sessions: (p) => request("GET", pUrl(p, "/sessions")),
+  /** The last world consistency read, and what the next one would send. */
+  consistency: (p) => request("GET", pUrl(p, "/consistency")),
+  /** By name, what a Gemini turn asked now would be given. `p` null: the platform's conversation. */
+  geminiSends: (p, q) => request("GET", `${p === null ? "/api/platform/gemini-sends" : pUrl(p, "/gemini-sends")}?${new URLSearchParams(q)}`),
   runPrepare: (p, body) => request("POST", pUrl(p, "/run/prepare"), body),
   /** What a paid take of a job would send, read offline: {job, route, uploads, upload_count, upload_bytes, sends, gate, notices}. */
   checkFacts: (p, job) => request("GET", pUrl(p, "/takes/check-facts?" + query({ job }))),
   /** body: {quote, confirm_usd, label, changed?} */
   runStart: (p, body) => request("POST", pUrl(p, "/run/start"), body),
   /** body: {job, request_id}; fetches a result already paid for. */
+  runNotMade: (p, body) => request("POST", pUrl(p, "/run/not-made"), body),
   runResume: (p, body) => request("POST", pUrl(p, "/run/resume"), body),
   /** params: {seconds, res, guide, runs, route} */
   price: (params) => request("GET", "/api/price?" + query(params)),
@@ -166,7 +169,7 @@ export const api = {
   job: (p, id) => request("GET", pUrl(p, "/job?" + query({ id }))),
   /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */
   affected: (p) => request("GET", pUrl(p, "/affected")),
-  /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s, idea_waits}|null}], world}: what is out of date and what follows. */
+  /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s}|null}], world}: what is out of date and what follows. */
   outOfDate: (p, film) => request("GET", pUrl(p, "/out-of-date") + filmQuery(film)),
   /** The reports registered on an item: {reports: [{id, by, model, date, path, stale, verified, file}]}. */
   reviews: (p, key) => request("GET", pUrl(p, "/reviews?" + query({ key }))),
@@ -260,6 +263,12 @@ export const api = {
   localStart: (p, body) => request("POST", pUrl(p, "/local/start"), body),
   reviewPrepare: (p, body) => request("POST", pUrl(p, "/review/prepare"), body),
   reviewStart: (p, body) => request("POST", pUrl(p, "/review/start"), body),
+  /** A list of what would go that nobody sends: its place is free again. */
+  reviewCancel: (p, body) => request("POST", pUrl(p, "/review/cancel"), body),
+  /** Ends the Gemini review that is going in this world. */
+  reviewStop: (p) => request("POST", pUrl(p, "/review/stop"), {}),
+  /** The reviews on arrival go on after a stop (GET run: review.arrivals). */
+  reviewGoOn: (p) => request("POST", pUrl(p, "/review/go-on"), {}),
   voicePrepare: (p, body) => request("POST", pUrl(p, "/voice/prepare"), body),
   voiceStart: (p, body) => request("POST", pUrl(p, "/voice/start"), body),
   /** {voices: [{id, name}], left, fetched, time: what past fetches took}. */

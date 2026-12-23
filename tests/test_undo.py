@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from test_changes import last, refused, undo, world  # noqa: F401
-from test_film_production import approve, ledger, ok, proj, run, touch, unordered  # noqa: F401
+from test_film_production import ledger, ok, proj, run, touch  # noqa: F401
 
 from film_production import fp  # noqa: E402  (test_film_production puts scripts/ on the path)
 
@@ -49,28 +49,15 @@ def aged(world, what, **ago):
     return d
 
 
-def test_edits_go_back_one_by_one_with_the_verdict_they_changed(capsys, world):
-    ok(capsys, "review", world, "project", "story", "v1", "reject")
+def test_edits_go_back_one_by_one_and_leave_the_mark(capsys, world):
+    ok(capsys, "review", world, "project", "story", "v1", "unkeep")
     first, second = amend(capsys, world, "v1", "two"), amend(capsys, world, "v1", "three")
-    assert story(world)["versions"][0]["verdict"] == "pending"
     assert f"by change {second}" in refused(capsys, world, first)
+    ok(capsys, "review", world, "project", "story", "v1", "keep")  # a mark given on the new words stands in nothing's way
     undo(capsys, world, second)
     assert text(world, 1) == "two"
     undo(capsys, world, first)
-    assert text(world, 1) == "one" and story(world)["versions"][0]["verdict"] == "rejected"
-
-
-def test_a_verdict_given_on_the_new_words_does_not_stand_in_the_way(capsys, world):
-    add(capsys, world, 2, "two")
-    n = amend(capsys, world, "v2", "two, longer")
-    approve(capsys, world, "project", "story", "v2")
-    undo(capsys, world, n)
-    assert text(world, 2) == "two" and story(world)["versions"][1]["verdict"] == "pending"
-    ok(capsys, "review", world, "project", "story", "v2", "reject")
-    n = amend(capsys, world, "v2", "two, again")  # it waits again
-    approve(capsys, world, "project", "story", "v2")
-    undo(capsys, world, n)
-    assert text(world, 2) == "two" and story(world)["versions"][1]["verdict"] == "pending"
+    assert text(world, 1) == "one" and fp.mark_of(story(world)["versions"][0]) == "kept"
 
 
 def test_words_written_over_outside_the_ledger_are_not_lost_to_an_undo(capsys, world):
@@ -85,7 +72,7 @@ def test_a_wipe_goes_back_beside_what_was_written_since(capsys, world):
     wiped = last(world)["n"]
     add(capsys, world, 2, "again")
     out = ok(capsys, "revert", world, wiped)
-    assert "v2 stays the current version" in out and text(world, 1) == "one"
+    assert "v2 stays the version in use" in out and text(world, 1) == "one"
     assert story(world)["current"] == "v2" and [x["v"] for x in story(world)["versions"]] == ["v1", "v2"]
     undo(capsys, world)  # the way back takes v1 out again
     assert [x["v"] for x in story(world)["versions"]] == ["v2"]
@@ -93,13 +80,13 @@ def test_a_wipe_goes_back_beside_what_was_written_since(capsys, world):
     assert text(world, 1) == "one" and story(world)["current"] == "v2"
 
 
-def test_an_approved_version_comes_back_superseded_when_another_is_approved_now(capsys, world):
+def test_a_kept_version_comes_back_kept_beside_the_one_kept_since(capsys, world):
     ok(capsys, "art", world, "project", "story", "remove", "all")
     wiped = last(world)["n"]
     add(capsys, world, 2, "again")
-    approve(capsys, world, "project", "story", "v2")
-    assert "comes back as superseded" in ok(capsys, "revert", world, wiped)
-    assert [x["verdict"] for x in story(world)["versions"]] == ["superseded", "approved"]
+    ok(capsys, "review", world, "project", "story", "v2", "keep")
+    ok(capsys, "revert", world, wiped)
+    assert [fp.mark_of(x, x["v"] == story(world)["current"]) for x in story(world)["versions"]] == ["kept", "kept"]
 
 
 @pytest.mark.parametrize("what", ("edit", "removal"))
@@ -228,30 +215,30 @@ def test_on_a_full_disk_the_half_written_ledger_makes_room_and_no_copy_is_lost(c
         real_write(self, data[:100], *a, **k)
         raise OSError(28, "disk full")
 
-    real_swap = fp._swap
+    real_swap = fp.files_.swap_in
     new = touch(world / "new.md", "two")
 
-    def swap(target, raw, new=False):
+    def swap(target, raw, **k):
         if raw == b"one":
             room.append(ledger_tmp.exists())
-        return real_swap(target, raw, new)
+        return real_swap(target, raw, **k)
 
     with monkeypatch.context() as m:
         m.setattr(Path, "write_text", half)
-        m.setattr(fp, "_swap", swap)
+        m.setattr(fp.files_, "swap_in", swap)
         with pytest.raises(OSError):
             fp.main(["art", str(world), "project", "story", "amend", "v1", str(new)])
     assert room == [False] and text(world, 1) == "one" and not ledger_tmp.exists() and not list(store(world).iterdir())
 
-    def fails(target, raw, new=False):
+    def fails(target, raw, **k):
         if raw == b"one":
             raise OSError(28, "disk full")
-        return real_swap(target, raw, new)
+        return real_swap(target, raw, **k)
 
     before = (world / "production.json").read_bytes()
     with monkeypatch.context() as m:
         m.setattr(Path, "write_text", half)
-        m.setattr(fp, "_swap", fails)
+        m.setattr(fp.files_, "swap_in", fails)
         code, _, err = run(capsys, "art", world, "project", "story", "amend", "v1", new)
     (kept,) = store(world).iterdir()  # the only place the old words are now: it stays, and is named
     assert code == 1 and "could not be put back into story/story_v001.md" in err and kept.name in err
@@ -259,26 +246,15 @@ def test_on_a_full_disk_the_half_written_ledger_makes_room_and_no_copy_is_lost(c
     assert (world / "production.json").read_bytes() == before and not ledger_tmp.exists()
 
 
-def test_an_edit_of_a_version_that_is_not_current_any_more_names_what_came_after(capsys, world):
+def test_an_edit_of_a_version_that_is_not_in_use_any_more_names_what_came_after(capsys, world):
     n = amend(capsys, world, "v1", "one, longer")
     add(capsys, world, 2, "two")
     m = last(world)["n"]
     said = refused(capsys, world, n)
-    assert "v1 is not the current version any more" in said and f"change {m} came after it" in said and "Undo that one first." in said
+    assert "v1 is not the version in use any more" in said and f"change {m} came after it" in said and "Undo that one first." in said
     undo(capsys, world, m)
     undo(capsys, world, n)
     assert text(world, 1) == "one"
-
-
-def test_an_edit_undone_never_brings_the_old_words_back_as_approved(capsys, world):
-    approve(capsys, world, "project", "story", "v1")
-    n = amend(capsys, world, "v1", "two")  # the director's edit: it stays approved
-    ok(capsys, "review", world, "project", "story", "v1", "reject")
-    approve(capsys, world, "project", "story", "v1")  # approved before and after, and on other words
-    assert "It comes back waiting for your verdict." in ok(capsys, "revert", world, n)
-    assert text(world, 1) == "one" and story(world)["versions"][0]["verdict"] == "pending"
-    undo(capsys, world)  # the undo undone: those words were approved
-    assert text(world, 1) == "two" and story(world)["versions"][0]["verdict"] == "approved"
 
 
 def test_the_newest_change_that_can_be_undone_is_found_past_a_spend(capsys, world):
@@ -309,18 +285,54 @@ def test_new_words_are_given_with_the_command(capsys, world, monkeypatch):
     say("three\nlines\n")
     ok(capsys, "art", world, "project", "story", "amend", "v2", "-")
     assert (world / entry["path"]).read_bytes() == b"three\r\nlines\r\n"  # the file's own line ends
-    for args, words, why in ((("project", "story", "add", "-"), " \n", "empty"), (("s01", "beats", "add", "-"), "x", "Only the idea"),
+    for args, words, why in ((("project", "story", "add", "-"), " \n", "empty"), (("s01", "refs", "add", "-"), "x", "Only the words of a text"),
                              (("project", "story", "add", "-"), "x" * 200_001, "longer than 200000")):
         say(words)
         code, _, err = run(capsys, "art", world, *args)
         assert code == 1 and why in err
 
 
-def test_a_new_file_is_never_written_over_one_that_came_meanwhile(tmp_path):
-    f = touch(tmp_path / "a.md", "theirs")
+def test_a_save_never_replaces_a_new_versions_file_that_came_meanwhile(capsys, world, monkeypatch):
+    monkeypatch.setattr(fp.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"the tool's"), encoding="utf-8"))
+    before, keep = (world / "production.json").read_bytes(), fp.backups.take
+    monkeypatch.setattr(fp.backups, "take", lambda *a: (touch(world / "story/story_v002.md", "theirs"), keep(*a))[1])
     with pytest.raises(OSError):
-        fp._swap(f, b"mine", new=True)
-    assert f.read_text(encoding="utf-8") == "theirs" and [p.name for p in tmp_path.iterdir()] == ["a.md"]
+        fp.main(["art", str(world), "project", "story", "add", "-"])
+    assert (world / "story/story_v002.md").read_text(encoding="utf-8") == "theirs"
+    assert (world / "production.json").read_bytes() == before
+
+
+def test_an_edit_never_replaces_words_written_at_the_last_moment(capsys, world, monkeypatch):
+    before, keep = (world / "production.json").read_bytes(), fp.backups.take
+    new = touch(world / "new.md", "mine")
+    monkeypatch.setattr(fp.backups, "take", lambda *a: (touch(world / "story/story_v001.md", "theirs"), keep(*a))[1])
+    assert "changed since" in refused_run(capsys, "art", world, "project", "story", "amend", "v1", new)
+    assert text(world, 1) == "theirs" and (world / "production.json").read_bytes() == before
+
+
+def refused_run(capsys, *args) -> str:
+    code, _, err = run(capsys, *args)
+    assert code == 1
+    return err
+
+
+def test_what_was_put_in_a_kept_folder_is_named_when_it_goes(capsys, world):
+    old = aged(world, "Old", days=31)
+    touch(old / "mine/list.md", "x")
+    ok(capsys, "scene", world, "set", "s01", "--name", "Two")
+    assert not old.exists()
+    assert [e["event"] for e in ledger(world)["log"]][-1] == (
+        "emptied after 30 days: Old removed (change 1), with what was put in its folder since: mine/list.md")
+
+
+def test_an_edit_that_was_cut_off_says_where_the_words_before_are(capsys, world):
+    amend(capsys, world, "v1", "two")
+    before = (world / "production.json").read_bytes()
+    amend(capsys, world, "v1", "three")
+    (world / "production.json").write_bytes(before)  # the file was written, the ledger was not
+    (row,) = [x for x in fp.affected(fp.Ledger(str(world)).load()) if x["kind"] == "changed-file"]
+    kept = row["text"].split("the words it was registered with are kept in backups/")[1]
+    assert (fp.backups.home(world).parent / kept).read_text(encoding="utf-8") == "two"
 
 
 @pytest.mark.parametrize("odd", ("30", -1, True, None, 10 ** 6, 2.5))
@@ -347,8 +359,9 @@ def test_the_logged_words_are_said_without_marks_and_paths(capsys, world):
     said.append(fp.plain_event(last(world)["event"]))
     ok(capsys, "art", world, "project", "story", "remove", "all")
     said.append(fp.plain_event(last(world)["event"]))
-    assert said == ["Idea v1 edited in place (it was approved)", f"Undid change {n - 1}: Idea v1 edited in place (it was approved)",
-                    f"Undid change {n}: the undo of change {n - 1}", "Idea v1 removed (it was approved)"]
+    assert said == ["Idea v1 edited in place", f"Undid change {n - 1}: Idea v1 edited in place",
+                    f"Undid change {n}: the undo of change {n - 1}", "Idea v1 removed (it was kept)"]
+    assert fp.plain_event("project story v1 amended by director (was approved, sha1 0 to 1)") == "Idea v1 edited in place (it was kept)"  # an older log
     ok(capsys, "art", world, "film:f01", "script", "add", touch(world / "story/script_v001.md", "one"))
     ok(capsys, "art", world, "film:f01", "script", "remove", "all")
     assert fp.plain_event(last(world)["event"]) == "Script v1 removed, film f01"

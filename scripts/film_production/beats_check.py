@@ -2,7 +2,7 @@
 
     python scripts/film_production/beats_check.py <plan.md>
     python scripts/film_production/beats_check.py --beats-only <plan.md>    # stage 1: no shots table yet
-    python scripts/film_production/beats_check.py <plan.md> --approved <beats_vNNN.md>   # plan's beats == approved beats
+    python scripts/film_production/beats_check.py <plan.md> --against <beats_vNNN.md>   # plan's beats == that file's
 
 Contract (sections, table columns, value grammar): pipelines/film/01-premise/references/plan-format.md
 Reads: header (Location, Track, clip length), ## Structure, ## Beats, ## Shots, ## Floor plan, ## Runtime.
@@ -401,24 +401,71 @@ def cut_list(plan: Plan) -> list[tuple[str, int, int, int]]:
     return out
 
 
-def compare_approved(plan: Plan, approved: Plan) -> list[str]:
-    """The plan's beats must be the approved file's beats: same count, numbers and text (whitespace-normalised)."""
+def compare_beats(plan: Plan, beats: Plan) -> list[str]:
+    """The plan's beats must be the beats file's: same count, numbers and text (whitespace-normalised)."""
     def norm(s: str) -> str:
         return " ".join(s.split())
-    if not approved.beats:
-        return ["approved file has no numbered beats under ## Beats"]
-    for (k1, t1), (k2, t2) in zip(plan.beats, approved.beats):
+    if not beats.beats:
+        return ["beats file has no numbered beats under ## Beats"]
+    for (k1, t1), (k2, t2) in zip(plan.beats, beats.beats):
         if k1 != k2 or norm(t1) != norm(t2):
-            return [f"beat {k2} differs from the approved file: plan has {k1}. '{norm(t1)}', approved has {k2}. '{norm(t2)}'"]
-    a, b = len(plan.beats), len(approved.beats)
+            return [f"beat {k2} differs from the beats file: plan has {k1}. '{norm(t1)}', the file has {k2}. '{norm(t2)}'"]
+    a, b = len(plan.beats), len(beats.beats)
     if a != b:
-        k, t = (plan.beats[b] if a > b else approved.beats[a])
-        return [f"plan has {a} beats but the approved file has {b}; first extra beat is {k}. '{norm(t)}'"]
+        k, t = (plan.beats[b] if a > b else beats.beats[a])
+        return [f"plan has {a} beats but the beats file has {b}; first extra beat is {k}. '{norm(t)}'"]
     return []
+
+
+BEATS_START = """Location: the place
+
+Purpose: what this scene is for
+
+## Structure
+D1. opens - setup - beat 1
+D2. builds - development - beat 2
+D3. turns - turn - beat 3
+D4. ends - button - beat 4
+TURN = D3
+
+## Beats
+1. What we see or learn first.
+2. What comes next: one fact a line.
+3. The moment it changes.
+4. Where it ends.
+
+Count: 4 beats
+"""
+
+
+def plan_start(beats_text: str, track: str) -> str:
+    """The outline a scene's first plan starts from: its beats as they are, and a shot for each part of their structure,
+    to be written over. Beats that do not read are taken as BEATS_START."""
+    text = beats_text.replace("\r\n", "\n")
+    if check(load_plan(text, True), True)[0]:
+        text = BEATS_START
+    beats = load_plan(text, True)
+    parts = [m[1].strip() for ln in beats.sections["structure"] if STRUCT_LINE.match(ln) and (m := STRUCT_BEATS.search(ln.rstrip()))]
+    clip, n = CLIP_LEN.search("\n".join(beats.head)), len(parts)
+    total = max(int(clip[1]), n) if clip else 3 * n
+    secs = [total // n + (i < total % n) for i in range(n)]
+    con = conceit("\n".join(beats.head))
+    tagged = {k: tag for k, t in beats.beats for tag in (conceit_tags(con["key"], t) if con else [])}
+    if not TRACK_LINE.search("\n".join(beats.head)):
+        text = LOCATION_LINE.sub(lambda m: f"{m[0]}\n\nTrack: {track}", text, count=1)
+    rows = []
+    for i, (part, s) in enumerate(zip(parts, secs), 1):
+        tag = next((f" [{con['key']}: {tagged[k]}]" for k in parse_beat_spec(part) if k in tagged), "") if con else ""
+        rows.append(f"| sh{i:02d}0 | {part} | medium | 35 | eye | HOLD | {s} | neutral{tag} | hard cut |")
+    table = "\n".join(["| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS), *rows])
+    return (f"{text.rstrip()}\n\n## Shots\n{table}\n\n## Floor plan\nWho stands where, and where the camera is.\n\n"
+            f"## Runtime\nTotal: {total} s | Beats: {len(beats.beats)} | Per beat: {total / len(beats.beats):.2f} s\n")
 
 
 def _read(path: str) -> str | None:
     try:
+        if path == "-":
+            return sys.stdin.buffer.read().decode("utf-8-sig")
         return Path(path).read_text(encoding="utf-8-sig")
     except OSError as e:
         print(f"cannot read {path}: {e.strerror}", file=sys.stderr)
@@ -427,21 +474,21 @@ def _read(path: str) -> str | None:
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="beats_check.py", add_help=True)
-    ap.add_argument("plan", help="plan_vNNN.md (or beats_vNNN.md with --beats-only)")
+    ap.add_argument("plan", help="plan_vNNN.md (or beats_vNNN.md with --beats-only); - for standard input")
     ap.add_argument("--beats-only", action="store_true", help="stage 1: check header, Structure and Beats only")
-    ap.add_argument("--approved", metavar="beats_vNNN.md", help="the approved beats file; the plan's beats must match it")
+    ap.add_argument("--against", metavar="beats_vNNN.md", help="a beats file; the plan's beats must match it")
     ns = ap.parse_args(argv)  # a usage error exits 2
     beats_only = ns.beats_only
     text = _read(ns.plan)
-    approved_text = _read(ns.approved) if ns.approved else ""
-    if text is None or approved_text is None:
+    beats_text = _read(ns.against) if ns.against else ""
+    if text is None or beats_text is None:
         return 2
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     plan = load_plan(text, beats_only)
     problems, warnings, f = check(plan, beats_only)
-    if ns.approved:
-        problems += compare_approved(plan, load_plan(approved_text, True))
+    if ns.against:
+        problems += compare_beats(plan, load_plan(beats_text, True))
     if problems:
         for p in problems:
             print(f"FAIL {p}")
@@ -455,8 +502,8 @@ def main(argv: list[str]) -> int:
     else:
         print(f"PASS shots {f['shots']} | beats {f['beats']} ({added}) | total {f['total']} s | "
               f"{f['per_beat']:.2f} s per beat | track {f['track']}")
-    if ns.approved:
-        print(f"OK beats match the approved file {Path(ns.approved).name}")
+    if ns.against:
+        print(f"OK beats match the file {Path(ns.against).name}")
     for w in warnings:
         print(f"WARN {w}")
     if not beats_only:

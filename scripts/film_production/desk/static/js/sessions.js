@@ -107,7 +107,7 @@ function session(ctx, d, s, reload) {
 async function removeNotes(ctx, s) {
   try {
     const res = await api.set(ctx.project, { op: "session.remove", id: s.id });
-    toastUndo(ctx, "The notes are removed. Films and scenes made from them stay.", res.n);
+    toastUndo(ctx, "The notes are removed. Films and scenes made from them stay.", res.change.n);
   } catch (e) {
     toast(errorText(e), "error");
   }
@@ -248,7 +248,7 @@ async function finish(ctx, res, reload, words, out, undo = true) {
     if (!out.isConnected && why) toast(why, "error"); // what waits here was drawn anew, and the reason went with it
     return false;
   }
-  toastUndo(ctx, words, undo ? res.n : null);
+  toastUndo(ctx, words, undo ? res.change.n : null);
   await reload();
   ctx.refreshAll().catch(() => {});
   return true;

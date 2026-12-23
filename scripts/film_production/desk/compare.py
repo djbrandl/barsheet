@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections import Counter
 from difflib import SequenceMatcher
 
 WORDS = re.compile(r"\s+|\w+|[^\w\s]")
@@ -15,8 +16,8 @@ NEAR = 6  # how far ahead a changed line is looked for
 LONG = 200_000  # characters in both texts past which lines are compared whole, never word by word
 WIDE = 1_000  # characters in a line past which it is compared by sentences, not words
 SENTENCE = re.compile(r"[^.!?]*(?:[.!?]+[\"'\u2019\u201d)\]]*\s*|$)")
-ENOUGH = 3.0  # seconds of matching changed lines after which the rest are shown whole
-MANY = 4_000  # lines in a text past which the ones it repeats (blank ones) are not used to line the texts up
+ENOUGH = 1.5  # seconds of comparing after which the changed lines that are left are shown whole
+MANY = 20_000  # pairs of like lines past which the ones a text repeats are not used to line the texts up
 
 
 def _side(n: int, text) -> dict:
@@ -49,6 +50,22 @@ def _alike(x: str, y: str) -> float:
     return share if share >= ALIKE else 0
 
 
+def _lines_up(xs: list[str], ys: list[str]) -> list[tuple]:
+    """Which lines of the two texts stand for each other. Blank lines only go along with their neighbours. SequenceMatcher
+    looks at every pair of like lines again for each stretch it finds, and cannot be stopped, so with too many pairs the
+    lines that make them (the ones a text repeats) only go along too."""
+    p, q = ([NUMBER.sub("", t) for t in lines] for lines in (xs, ys))
+    there, here = Counter(p), Counter(q)
+    pairs = {t: n * there[t] for t, n in here.items() if t.strip() and there[t]}
+    left, along = sum(pairs.values()), set()
+    for t in sorted(pairs, key=pairs.get, reverse=True):
+        if left <= MANY or pairs[t] == 1:
+            break
+        along.add(t)
+        left -= pairs[t]
+    return SequenceMatcher(lambda t: not t.strip() or t in along, p, q, autojunk=False).get_opcodes()
+
+
 def rows(a: str, b: str) -> list[dict]:
     xs, ys = (t.replace("\r\n", "\n").rstrip("\n").split("\n") if t.strip() else [] for t in (a, b))
     until = time.monotonic() + (ENOUGH if len(a) + len(b) <= LONG else 0)
@@ -57,15 +74,14 @@ def rows(a: str, b: str) -> list[dict]:
     def both(i, j) -> None:
         if xs[i] == ys[j]:
             return out.append({"is": "same", "a": _side(i + 1, xs[i]), "b": _side(j + 1, ys[j])})
-        p, q = _pair(xs[i], ys[j])
+        p, q = _pair(xs[i], ys[j]) if time.monotonic() < until else ([[xs[i], True]], [[ys[j], True]])
         out.append({"is": "changed", "a": _side(i + 1, p), "b": _side(j + 1, q)})
 
     def one(i, j) -> None:  # the line of only one of them
         out.append({"is": "removed", "a": _side(i + 1, xs[i]), "b": None} if j is None else
                    {"is": "added", "a": None, "b": _side(j + 1, ys[j])})
 
-    for tag, i, i2, j, j2 in SequenceMatcher(None, *([NUMBER.sub("", t) for t in lines] for lines in (xs, ys)),
-                                             autojunk=max(len(xs), len(ys)) > MANY).get_opcodes():
+    for tag, i, i2, j, j2 in _lines_up(xs, ys):
         if tag == "equal":
             for k in range(i2 - i):
                 both(i + k, j + k)

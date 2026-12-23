@@ -2,25 +2,27 @@
 
 A desk turn runs Claude Code in restricted mode with no code-running tool at all. Its only ways to change anything are
 the file edits its permission rules allow and the three tools here, each taking `args`: the command line exactly as
-the tool's own documentation gives it, after the program name. fp takes `text` too, the words of an idea, a script or a
-song brief: a turn writes no file for one, fp puts the words into the version's own file (art ... add -, amend vN -).
+the tool's own documentation gives it, after the program name. fp takes `text` too, the words of a text version (idea,
+script, song brief, beats, plan, prompt): a turn writes no file for one, fp puts the words into the version's own file
+(art ... add -, plan ... add -, art ... amend vN -); so do the films and scenes drafted from session notes (session ...
+candidates nNNN -). beats_check takes it as well, to check words before they are given.
 
   fp           scripts/film_production/fp.py <args>          (the ledger: status, notes, flags, versions, jobs, ...)
   learnings    scripts/film_production/learnings.py <args>   (the platform inbox: add, list; the platform turn also
                                                               propose and close; never rule)
-  beats_check  scripts/film_production/beats_check.py <args> (a beats or plan file of the project)
+  beats_check  scripts/film_production/beats_check.py <args> (a beats list or plan: a file, or - and text)
 
 Each runs one program, as an argument list (never a shell), with FILM_DESK_PANEL=1 in its environment, the turn's
 project folder as its folder (the projects folder for the platform turn, so a relative path means what it says there),
 a time limit and its output capped. Before anything runs, a call is refused, in one sentence, when it is the director's
-act (a verdict, removing a version, changing a job's grade, the director's words, a ruling, keeping or dropping a learning, marking a flag
+act (picking a take, keeping a version or going back to one, removing a version, changing a job's grade, a ruling, keeping or dropping a learning, marking a flag
 addressed or ignored, setting a gate, speaking as the director, locking an asset or a lock, changing the state of one
-that is locked), writes anything but its own new versions (a redraft turn: --new-versions), names another project (a project turn), names a path
+that is locked), writes anything but its own new versions, one of each (a redraft turn: --new-versions), names another project (a project turn), names a path
 outside the project (outside the projects folder for the platform turn), or is not one of the program's own commands.
 Nothing here starts a render, an upload, a review, a voice run or a spend, and there is no generic run tool.
 
   python fp_mcp.py --projects <dir> (--project <name> | --platform) [--inbox <learnings.jsonl>]
-                   [--new-versions '<scope> <kind> <file>' ...]
+                   [--new-versions '<scope> <kind>' ...]
 
 The CLI speaks first: initialize, then notifications/initialized, tools/list, tools/call; ping is answered; any other
 request is an unknown method. A failure inside a call is logged to stderr (the CLI keeps it) and answered with one
@@ -30,7 +32,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import fnmatch
 import io
 import json
 import logging
@@ -48,6 +49,7 @@ if str(FP_DIR) not in sys.path:
     sys.path.insert(0, str(FP_DIR))
 import fp  # noqa: E402  (its parser only: every call runs fp.py as its own process)
 import learnings as platform_learnings  # noqa: E402  (its parser and inbox variable only)
+from film_production.core import files as files_  # noqa: E402
 
 log = logging.getLogger("fp-mcp")
 
@@ -75,15 +77,17 @@ TOOL_DOCS = {
            "documents it, e.g. [\"status\", \"<project>\"] or [\"note\", \"<project>\", \"s01\", \"--text\", \"...\"]. "
            "Backstory and context: [\"background\", \"<project>\"] reads the world's, with \"--film\", \"f01\" that film's; "
            "project set and film set take --background. "
-           "Session notes: [\"session\", \"<project>\", \"list\"]; candidates, campaign and propose hand in what is drafted "
-           "from them. "
+           "Session notes: [\"session\", \"<project>\", \"list\"]; [\"session\", \"<project>\", \"candidates\", \"n001\", \"-\"] hands in the films and scenes "
+           "drafted from them as `text`, campaign and propose a change to the campaign file. "
            "Who changed what: [\"history\", \"<project>\", \"--item\", \"job:j1\"]. "
-           "An idea, a script or a song brief is never a file you write: give its whole words as `text` beside args. A new "
+           "A text version is never a file you write: give its whole words as `text` beside args; fp names and writes the file. A new "
            "version: [\"art\", \"<project>\", SCOPE, KIND, \"add\", \"-\", \"--note\", \"...\"], SCOPE film:<fid> with KIND story or "
-           "script, or project with song; fp names the file. The current one in place, when the director asks for that: read it with "
+           "script, project with song, <sid> with beats or plan, <jid> with prompt. The idea, script or song brief in use "
+           "is edited in place when the director asks for that: read it with "
            "[\"art\", \"<project>\", SCOPE, KIND, \"show\", \"vN\"], a long one part by part as each part says; the base comes with "
            "the last part; then [\"art\", \"<project>\", SCOPE, KIND, \"amend\", \"vN\", \"-\", \"--base\", \"<base>\"]. "
-           "Name the project by its name. Verdicts, changing a job's grade, the director's words, locking a cast member, "
+           "Name the project by its name. A version you register is the one in use, and the next text follows from it. "
+           "Picking takes, keeping a version or going back to one, changing a job's grade, locking a cast member, "
            "place, library entry or lock, changing one that is locked, replacing the words or picture of a design "
            "marked as from a real game or world (--real, --real-refs) or writing a lock of one are the director's on "
            "the desk and are refused here (what such a design has none of yet may be filled in from its source "
@@ -93,8 +97,9 @@ TOOL_DOCS = {
     "learnings": ("The film platform's learnings inbox, scripts/film_production/learnings.py. args: the command line "
                   "after `learnings`, e.g. [\"add\", \"--text\", \"...\", \"--by\", \"claude\"] or [\"list\"]. A ruling "
                   "is the director's on the desk and is refused here."),
-    "beats_check": ("The beats and plan checker, scripts/film_production/beats_check.py. args: [\"<file>\"] plus "
-                    "optional \"--beats-only\" and \"--approved\" \"<beats file>\"; every file inside the project."),
+    "beats_check": ("The beats and plan checker, scripts/film_production/beats_check.py. args: [\"-\"] with the words as "
+                    "`text`, to check them before they are registered, or [\"<file>\"] of a version, plus "
+                    "optional \"--beats-only\" and \"--against\" \"<beats file>\"; every file inside the project."),
 }
 
 
@@ -112,16 +117,17 @@ def quiet():
 class Config:
     def __init__(self, projects: Path, project: str | None, inbox: Path | None, workspace: Path = ROOT,
                  timeout: float = TIMEOUT_S, python: str = sys.executable,
-                 new_versions: list[tuple[str, str, str]] | None = None):
+                 new_versions: list[tuple[str, str]] | None = None):
         self.projects = Path(projects).resolve()
         self.project = project  # None: the platform turn
         self.inbox = Path(inbox).resolve() if inbox else None
         self.workspace = Path(workspace).resolve()
         self.timeout = timeout
         self.python = python
-        # a redraft: (scope, kind, file from the project folder) of each version this turn may register; the ledger tool
-        # then takes nothing else that writes. None: any other turn
+        # a redraft: (scope, kind) of each text this turn may register one new version of; the ledger tool then takes
+        # nothing else that writes. None: any other turn
         self.new_versions = new_versions
+        self.registered: set[tuple[str, str]] = set()  # those it has registered: this server lives as long as the turn
 
     @property
     def base(self) -> Path:
@@ -154,21 +160,28 @@ def looks_like_path(value: str) -> bool:
 
 
 def check_path(cfg: Config, value: str) -> None:
-    """Refuse a path that resolves (from the turn's base, where the program runs) outside that base, and a file whose
-    name reads as a key or a secret (fp.KEY_NAMES, the names the turn's own Read is denied): an fp option that takes a
-    text file would otherwise carry its words into the ledger and back out."""
+    """Refuse a path that resolves (from the turn's base, where the program runs) outside that base, a file whose name
+    reads as a key or a secret unless the ledger names it (fp.name_refused, what the turn's own Read is denied), and one
+    that holds a key: an fp option that takes a text file would otherwise carry its words into the ledger and back out."""
     p = Path(value.strip())
-    if any(fnmatch.fnmatchcase(p.name.lower(), n) for n in fp.KEY_NAMES):
-        raise Refused("that file's name reads as a key or a secret; a turn does not read those.")
     full = p if p.is_absolute() else cfg.base / p
     try:
-        res = full.resolve()
-    except (OSError, ValueError, RuntimeError):
+        at = files_.named(cfg.base, p)
+    except files_.NotAPath:
         raise Refused("that path cannot be read.")
-    base = cfg.base.resolve()
-    if not (res == base or res.is_relative_to(base)):
+    res, inside = at.file, isinstance(at, files_.WorldPath)
+    if any(fp.reads_as_secret(x.name) for x in (full, res)):  # as it is named, and what it leads to
+        try:
+            L = fp.Ledger(str(cfg.base)).load() if cfg.project else None
+        except (fp.LedgerError, fp.UserError):
+            L = None
+        if fp.name_refused(L, full, res):
+            raise Refused("that file's name reads as a key or a secret; a turn does not read those.")
+    if not inside:
         where = "the project" if cfg.project else "the projects folder"
         raise Refused(f"the path {value.strip()[:120]} is outside {where}.")
+    if fp.holds_a_key(res):
+        raise Refused("that file holds what reads as a key or a secret; a turn does not read those.")
 
 
 def option_values(args: list[str]) -> list[str]:
@@ -180,14 +193,20 @@ def option_values(args: list[str]) -> list[str]:
 
 
 def check_words(a, words) -> bytes | None:
-    """The `text` of a call as fp reads it: with an idea, a script or a song brief added or edited from `-`, never else."""
-    wants = a.cmd == "art" and fp.WORDS_FROM_CALL == (a.path if a.op == "add" else a.file if a.op == "amend" else None)
+    """The `text` of a call as fp reads it: with a text version added or edited from `-`, never else."""
+    wants = (a.cmd in ("art", "plan") and fp.WORDS_FROM_CALL == (a.path if a.op == "add" else a.file if a.op == "amend" else None)
+             or a.cmd == "session" and a.op == "candidates")
+    return word_bytes(wants, words, "`text` goes with art SCOPE KIND add -, art SCOPE KIND amend vN - and session candidates nNNN - only.")
+
+
+def word_bytes(wants: bool, words, stray: str) -> bytes | None:
+    """The checked `text` of a call; stray: what is said when nothing in args takes one."""
     if words is None:
         if wants:
             raise Refused("give the words as `text`, beside args.")
         return None
     if not wants:
-        raise Refused("`text` goes with art SCOPE KIND add - and art SCOPE KIND amend vN - only.")
+        raise Refused(stray)
     if not isinstance(words, str) or len(words) > fp.WORDS_MAX:
         raise Refused(f"`text` is the words themselves, at most {fp.WORDS_MAX} characters.")
     if any(unicodedata.category(c) in ("Cc", "Cs") and c not in "\n\t\r" for c in words):
@@ -209,7 +228,7 @@ def fp_commands() -> tuple[str, ...]:
 def director_act(a) -> str | None:
     """What an fp command does that is the director's alone, or None."""
     if a.cmd == "review":
-        return "recording a verdict"
+        return "going back to a version" if a.act == "use" else "marking a version kept or not"
     if a.cmd == "take":
         rest = list(a.args)
         if len(rest) >= 2 and rest[1] in ("approve", "reject"):
@@ -219,12 +238,10 @@ def director_act(a) -> str | None:
     if a.cmd == "art" and a.op == "remove":
         return "removing a version"
     if a.cmd == "adopt" and a.verdict in ("approved", "rejected"):
-        return "adopting a version with a verdict"
+        return "marking a version"
     if a.cmd == "job":
-        if getattr(a, "as_is", None) is not None:
-            return "giving the director's words (--as-is)"
-        # either direction, whatever the job is now (fp's panel refusal words, read without the ledger): a draft runs
-        # on the paid route and loses the final's waiver. A grade change through add is fp's own refusal.
+        # either direction, whatever the job is now (fp's panel refusal words, read without the ledger): what its takes
+        # are meant for is the director's. A grade change through add is fp's own refusal.
         if a.op == "grade" and a.rest == ["draft"]:
             return f"making final job {a.jid} a draft"
         if a.op == "grade" or a.grade == "final":
@@ -233,6 +250,10 @@ def director_act(a) -> str | None:
         return "keeping or dropping a learning"
     if a.cmd == "flag" and a.op == "set" and a.state in ("addressed", "ignored"):
         return "marking a flag addressed or ignored"
+    if a.cmd == "report" and a.op == "add" and a.flags:
+        return "filing a review's facts as flags"
+    if a.cmd == "film" and a.review_arrivals is not None:
+        return "turning a film's review on arrival on or off"
     if a.cmd == "revert":
         return f"reverting change {a.n}"  # fp's panel refusal words
     if a.cmd == "archive":
@@ -241,6 +262,8 @@ def director_act(a) -> str | None:
         return "opening an archive as a world"
     if a.cmd == "film" and a.budget is not None:
         return "setting a film's budget"
+    if a.cmd == "project" and a.model is not None:
+        return "choosing who answers a step"
     if a.cmd == "project" and a.bin_days is not None:
         return "setting how long removed things are kept"
     if a.cmd == "project" and a.campaign_file is not None:
@@ -275,31 +298,23 @@ def leaving_locked(a, pdir: Path) -> str | None:
     return "unlocking what the director locked" if fp.state_of(entry) == "locked" else None
 
 
-def is_registered(pdir: Path, at: Path) -> bool:
-    """A version in the ledger names this file. False when the ledger cannot be read: fp itself says why."""
-    try:
-        L = fp.Ledger(str(pdir)).load()
-        return any((L.dir / e["path"]).resolve() == at for *_, sl in fp.slots_of(L.data)
-                   for e in sl["versions"] if e.get("path"))
-    except (fp.UserError, fp.LedgerError, OSError):
-        return False
-
-
-def new_versions_only(cfg: Config, a, pdir: Path) -> None:
-    """In a redraft: reading, and registering each of its own new files once, as the version it was made for. Raises
+def new_versions_only(cfg: Config, a) -> None:
+    """In a redraft: reading, and registering one new version of each of its texts, from the words of the call. Raises
     Refused."""
     if cfg.new_versions is None or fp.is_read(a):
         return
-    if a.cmd in ("art", "plan") and a.op == "add":
-        scope, kind = (a.scope, a.kind) if a.cmd == "art" else (a.sid, "plan")
-        at = (cfg.base / a.path).resolve()
-        if any((scope, kind) == (s, k) and at == (cfg.base / p).resolve() for s, k, p in cfg.new_versions):
-            if is_registered(pdir, at):  # again would leave two versions on one file, the first one's words gone
-                raise Refused(f"{a.path[:200]} is registered already, and this turn registers each file once. If its text "
-                              "was changed since, name that in the report.")
-            return
-    mine = "; ".join(f"art {cfg.project} {s} {k} add {p}" for s, k, p in cfg.new_versions)
-    raise Refused(f"this turn reads the ledger and registers its own new files, nothing else: {mine}.")
+    if a.cmd in ("art", "plan") and a.op == "add" and a.path == fp.WORDS_FROM_CALL and text_of(a) in cfg.new_versions:
+        if text_of(a) in cfg.registered:
+            raise Refused(f"the new version of {' '.join(text_of(a))} is registered already, and this turn registers one of "
+                          "each. If its text should change, name that in the report.")
+        return
+    mine = "; ".join(f"art {cfg.project} {s} {k} add -" for s, k in cfg.new_versions)
+    raise Refused(f"this turn reads the ledger and registers one new version of each of its texts, nothing else: {mine}.")
+
+
+def text_of(a) -> tuple[str, str]:
+    """(scope, kind) of the version an add registers."""
+    return (a.scope, a.kind) if a.cmd == "art" else (a.sid, "plan")
 
 
 def fp_argv(cfg: Config, args: list[str], words=None) -> tuple[list[str], str, bytes | None]:
@@ -335,7 +350,7 @@ def fp_argv(cfg: Config, args: list[str], words=None) -> tuple[list[str], str, b
     what = director_act(a)
     if what:
         raise Refused(DIRECTOR.format(what=what))
-    new_versions_only(cfg, a, pdir)
+    new_versions_only(cfg, a)
     if explicit(args, "--by") and getattr(a, "by", None) not in (None, "claude"):
         raise Refused(DIRECTOR.format(what="speaking as the director") if a.by == "director"
                       else f"a turn writes as claude, never as {a.by}.")
@@ -403,27 +418,29 @@ def learnings_argv(cfg: Config, args: list[str]) -> list[str]:
 
 
 # --------------------------------------------------------------------------- beats_check
-def beats_argv(cfg: Config, args: list[str]) -> list[str]:
+def beats_argv(cfg: Config, args: list[str], words=None) -> tuple[list[str], bytes | None]:
+    """The checked beats_check argument list and the words for its standard input. Raises Refused."""
     args = check_args(args)
     files, out, i = [], [], 0
     while i < len(args):
         a = args[i]
         if a == "--beats-only":
             out.append(a)
-        elif a == "--approved" or a.startswith("--approved="):
-            if a == "--approved":
+        elif a == "--against" or a.startswith("--against="):
+            if a == "--against":
                 i += 1
                 if i >= len(args):
-                    raise Refused("--approved needs the approved beats file.")
+                    raise Refused("--against needs a beats file.")
                 v = args[i]
             else:
                 v = a.split("=", 1)[1]
             files.append(v)
-            out.append(f"--approved={v}")
-        elif a.startswith("-"):
-            raise Refused("beats_check takes a file, --beats-only and --approved <file>.")
+            out.append(f"--against={v}")
+        elif a.startswith("-") and a != fp.WORDS_FROM_CALL:
+            raise Refused("beats_check takes a file or -, --beats-only and --against <file>.")
         else:
-            files.append(a)
+            if a != fp.WORDS_FROM_CALL:
+                files.append(a)
             out.append(a)
         i += 1
     if sum(1 for a in out if not a.startswith("--")) != 1:
@@ -432,7 +449,8 @@ def beats_argv(cfg: Config, args: list[str]) -> list[str]:
         check_path(cfg, v)
         if not (cfg.base / v).resolve().is_file():
             raise Refused(f"there is no file {v[:120]}.")
-    return [x if x.startswith("--") else str((cfg.base / x).resolve()) for x in out]
+    said = word_bytes(fp.WORDS_FROM_CALL in out, words, "`text` goes with - in place of the file.")
+    return [x if x.startswith("-") else str((cfg.base / x).resolve()) for x in out], said
 
 
 # --------------------------------------------------------------------------- running
@@ -460,7 +478,8 @@ def run(cfg: Config, script: str, argv: list[str], checks: bool = False, words: 
         log.exception("could not run %s", script)
         return GENERIC, True
     out, err = (x.decode("utf-8", "replace").replace("\r\n", "\n") for x in (r.stdout, r.stderr))
-    if CRASH.search(out) or CRASH.search(err):
+    if CRASH.search(err) or (r.returncode not in ((0, 1) if checks else (0,)) and CRASH.search(out)):
+        # a crash is told on stderr; what a finished command printed may quote one
         log.error("%s %s crashed (exit %s): %s", script, argv[:2], r.returncode, (err or out)[-1500:])
         return GENERIC, True
     rows = err.splitlines()
@@ -480,15 +499,19 @@ def run(cfg: Config, script: str, argv: list[str], checks: bool = False, words: 
 
 def call(cfg: Config, tool: str, arguments) -> tuple[str, bool]:
     """A tools/call: (text, is_error)."""
-    args = arguments.get("args") if isinstance(arguments, dict) else None
+    args, text = (arguments.get("args"), arguments.get("text")) if isinstance(arguments, dict) else (None, None)
     try:
         if tool == "fp":
-            argv, _, words = fp_argv(cfg, args, arguments.get("text") if isinstance(arguments, dict) else None)
-            return run(cfg, "fp.py", argv, words=words)
+            argv, _, words = fp_argv(cfg, args, text)
+            said, failed = run(cfg, "fp.py", argv, words=words)
+            if cfg.new_versions is not None and words is not None and not failed:
+                cfg.registered.add(text_of(fp.build_parser().parse_args(argv)))
+            return said, failed
         if tool == "learnings":
             return run(cfg, "learnings.py", learnings_argv(cfg, args))
         if tool == "beats_check":
-            return run(cfg, "beats_check.py", beats_argv(cfg, args), checks=True)
+            argv, words = beats_argv(cfg, args, text)
+            return run(cfg, "beats_check.py", argv, checks=True, words=words)
         return f"there is no tool {str(tool)[:40]}.", True
     except Refused as exc:
         return str(exc), True
@@ -501,9 +524,9 @@ def tools_list() -> list[dict]:
     schema = {"type": "object", "additionalProperties": False, "required": ["args"],
               "properties": {"args": {"type": "array", "items": {"type": "string"},
                                       "description": "the command line after the program name, one item per word"}}}
-    text = {"type": "string", "description": "the whole words of an idea, a script or a song brief, where args hold -"}
+    text = {"type": "string", "description": "the whole words of the text version or draft, where args hold -"}
     return [{"name": name, "description": doc, "inputSchema": {
-        **schema, "properties": {**schema["properties"], "text": text}} if name == "fp" else schema}
+        **schema, "properties": {**schema["properties"], "text": text}} if name != "learnings" else schema}
         for name, doc in TOOL_DOCS.items()]
 
 
@@ -557,15 +580,15 @@ def main(argv=None) -> int:
     who.add_argument("--project")
     who.add_argument("--platform", action="store_true")
     ap.add_argument("--inbox")
-    ap.add_argument("--new-versions", nargs="*", metavar="'SCOPE KIND FILE'",
-                    help="a redraft turn: reads, and registers these versions only")
+    ap.add_argument("--new-versions", nargs="*", metavar="'SCOPE KIND'",
+                    help="a redraft turn: reads, and registers one new version of each of these only")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="fp-mcp %(levelname)s %(message)s", stream=sys.stderr)
     if a.project is not None and not fp.ID_RE.fullmatch(a.project):
         log.error("not a project name: %r", a.project)
         return 2
     serve(Config(Path(a.projects), a.project, Path(a.inbox) if a.inbox else None,
-                 new_versions=None if a.new_versions is None else [tuple(x.split(" ", 2)) for x in a.new_versions]),
+                 new_versions=None if a.new_versions is None else [tuple(x.split(" ", 1)) for x in a.new_versions]),
           sys.stdin.buffer, sys.stdout.buffer)
     return 0
 

@@ -1,7 +1,7 @@
 // barsheet: a film as one strip. Scenes left to right in order, each as wide as its planned length; inside a scene
 // its current jobs on their shots' range, and the time no job covers as the scene itself. Each stretch shows the
 // furthest picture made for it (a take, the blockout guide, the pre-vis, the stills, a plate, else the words) and one
-// state line. Colour only where it needs someone: a filled amber lamp waits on the director, a hollow ring is worth a
+// state line. Colour only where it needs someone: a filled amber lamp is a take to pick, a hollow ring is worth a
 // look, cyan is running, red is refused or failed.
 // The big strip sits under Film's statement; the slim strip (frames and lamps only) under the top bar on the other steps.
 
@@ -87,17 +87,18 @@ function rangeShort(a, b, bar) {
 }
 
 // ----------------------------------------------------------------------------- the film as stretches
+/** The waiting rows (takes to pick, failed and unfetched runs, requests without an answer) by their job. */
 function waitingFor(d) {
   const byJob = new Map();
-  const byScene = new Map();
-  for (const w of arr(d.waiting)) {
-    if (w.take && w.take.job) byJob.set(w.take.job, [...(byJob.get(w.take.job) || []), w]);
-    else if (w.review && w.review.scope && !SCENE_RUNGS.includes(w.review.kind) && d.scenes.some((s) => arr(s.jobs).some((j) => j.id === w.review.scope)))
-      byJob.set(w.review.scope, [...(byJob.get(w.review.scope) || []), w]);
-    else if (w.scene) byScene.set(w.scene, [...(byScene.get(w.scene) || []), w]);
-  }
-  return { byJob, byScene };
+  for (const w of arr(d.waiting)) byJob.set(w.job, [...(byJob.get(w.job) || []), w]);
+  return byJob;
 }
+
+/** The lamp of what waits on a job: a take to pick comes before a run that failed. */
+const waitLamp = (waits) => (waits.some((w) => w.kind === "take") ? ["you", "your pick"]
+  : waits.some((w) => w.kind === "unanswered" && w.state !== "running") ? ["you", "no answer: it may have been charged"]
+  : waits.some((w) => w.kind === "unanswered") ? ["you", "its run waits for the provider"]
+  : waits.some((w) => w.kind === "unfetched") ? ["you", "paid for, not here yet"] : ["stop", "the last run failed"]);
 
 /** What runs now: [{kind, job?, key?, scene?}] from the run status, the machine's lamp. */
 function running(run) {
@@ -162,10 +163,10 @@ function sceneAt(sc) {
   return "words only";
 }
 
-/** What a job is at: "take approved", "blockout, prompt v1", "take rejected"... */
+/** What a job is at: "take picked", "blockout, prompt v1", "take rejected"... */
 function jobAt(job, tj) {
   const takes = arr(job.takes);
-  if (takes.some((t) => t.verdict === "approved")) return "take approved";
+  if (takes.some((t) => t.verdict === "approved")) return "take picked";
   if (takes.length && takes.every((t) => t.verdict === "rejected")) return "take rejected";
   const parts = [tj && tj.guide ? "blockout" : null, job.prompt ? `prompt ${job.prompt.v}` : null].filter(Boolean);
   return parts.length ? parts.join(", ") : "words only";
@@ -181,7 +182,7 @@ export function layFilm(F) {
   const bScenes = new Map(arr(F.board && F.board.scenes).map((s) => [s.id, s]));
   const mScenes = new Map(arr(model.scenes).map((s) => [s.sid, s]));
   const tJobs = new Map(arr(F.takes && F.takes.jobs).map((j) => [j.id, j]));
-  const { byJob, byScene } = waitingFor(d);
+  const byJob = waitingFor(d);
   const runs = running(F.run);
   const refused = refusedRuns(F.run);
   const bar = barOf(d.format);
@@ -193,22 +194,16 @@ export function layFilm(F) {
   for (const sc of arr(d.scenes)) {
     const bsc = bScenes.get(sc.id);
     const msc = mScenes.get(sc.id);
-    const shots = new Map(arr(msc && msc.shots).map((s) => [s.id, s]));
     const mJobs = new Map(arr(msc && msc.jobs).map((j) => [j.id, j]));
-    // the current jobs: those on the ladder, and a draft (kept off the ladder until it is made final) on shots no
-    // ladder job covers
-    const ladder = arr(sc.jobs).filter((j) => j.on_ladder);
-    const laddered = new Set(ladder.flatMap((j) => arr((mJobs.get(j.id) || {}).shots)));
-    const jobs = arr(sc.jobs).filter((j) => j.on_ladder || ((mJobs.get(j.id) || {}).grade === "draft"
-      && !arr((mJobs.get(j.id) || {}).shots).some((id) => laddered.has(id)) && !(ladder.length && !arr((mJobs.get(j.id) || {}).shots).length)));
+    const jobs = arr(sc.jobs).filter((j) => j.on_ladder && !j.replaces); // the jobs that carry its shots
     // the scene's length is the server's planned_s (null: no length yet)
     const len = num(sc.planned_s);
     const durOf = (j) => num(j.duration_s) ?? num((mJobs.get(j.id) || {}).duration);
     const fallback = scenePicture(sc, bsc, msc, model);
-    // what waits on a job off the ladder (history) waits on the scene itself
-    const sceneWaits = [...(byScene.get(sc.id) || []), ...arr(sc.jobs).filter((j) => !jobs.includes(j)).flatMap((j) => byJob.get(j.id) || [])];
+    // what waits on another job (history, an open replacement) waits on the scene itself
+    const sceneWaits = [...arr(sc.jobs).filter((j) => !jobs.includes(j)).flatMap((j) => byJob.get(j.id) || [])];
     const sceneLamp = (() => {
-      if (sceneWaits.length) return ["you", "your read"];
+      if (sceneWaits.length) return waitLamp(sceneWaits);
       if (runs.some((r) => r.kind === "voice" && r.scene === sc.id)) return ["machine", "speaking"];
       const m = marksOf(F.aff, `scene:${sc.id}`);
       const rungMarks = SCENE_RUNGS.map((k) => marksOf(F.aff, `rung:${sc.id}/${k}`));
@@ -217,38 +212,32 @@ export function layFilm(F) {
       return null;
     })();
     // the job stretches, on their shots' range (else one after another by duration)
+    const laid = arr(sc.laid);
     const stretches = [];
     let cursor = 0;
     for (const j of jobs) {
-      const rs = arr((mJobs.get(j.id) || {}).shots || j.shots).map((id) => shots.get(id)).filter((s) => s && Array.isArray(s.range_s));
-      let a;
-      let b;
-      if (rs.length) {
-        a = Math.min(...rs.map((s) => s.range_s[0]));
-        b = Math.max(...rs.map((s) => s.range_s[1]));
-      } else {
-        a = cursor;
-        b = cursor + (durOf(j) ?? 0);
-      }
-      cursor = Math.max(cursor, b);
+      // where the server laid its shots (a job under newer ones can have several pieces), else after the one before it
+      const own = laid.filter((p) => p.job === j.id);
+      const places = own.length ? own.map((p) => [p.start_s, p.end_s, p.in_s]) : [[cursor, cursor + (durOf(j) ?? 0), 0]];
+      cursor = Math.max(cursor, ...places.map((p) => p[1]));
       const tj = tJobs.get(j.id);
       const mj = mJobs.get(j.id) || {};
       const waits = byJob.get(j.id) || [];
       const m = marksOf(F.aff, `job:${j.id}`);
       const takeMarks = arr(j.takes).map((tk) => marksOf(F.aff, `take:${j.id}/${tk.n}`));
       let lamp = null;
-      if (waits.length) lamp = ["you", "your read"];
+      if (waits.length) lamp = waitLamp(waits);
       else if (runs.some((r) => (r.kind === "paid" || r.kind === "local") && r.job === j.id)) lamp = ["machine", "rendering"];
       else if (runs.some((r) => r.kind === "review" && typeof r.key === "string" && r.key.includes(j.id))) lamp = ["machine", "Gemini is reading"];
       else if (refused.some((r) => r.job === j.id)) lamp = ["stop", "refused"];
       else if (m.stale || takeMarks.some((x) => x.stale)) lamp = ["ring", "out of date"];
       else if (m.flags || takeMarks.some((x) => x.flags)) lamp = ["ring", "open flag"];
       const draft = mj.grade === "draft";
-      stretches.push({
-        key: `job:${j.id}`, select: `job:${j.id}`, kind: "job", sid: sc.id, job: j, mjob: mj, tjob: tj, a, b, waits,
+      places.forEach(([a, b, inS], k) => stretches.push({
+        key: k ? `job:${j.id}#${k}` : `job:${j.id}`, in: inS, select: `job:${j.id}`, kind: "job", sid: sc.id, job: j, mjob: mj, tjob: tj, a, b, waits,
         name: jobName(j.id, sc.id), picture: jobPicture(j, tj, fallback),
         state: `${jobAt(j, tj)}${draft ? ", draft" : ""}`, lamp, draft,
-      });
+      }));
     }
     // the time no job covers: the scene itself at its furthest rung
     const covered = stretches.map((s) => [s.a, s.b]).sort((x, y) => x[0] - y[0]);
@@ -279,7 +268,7 @@ export function layFilm(F) {
     for (const st of [...s.stretches, s.self]) {
       st.at = s.len === null ? null : s.start + st.a;
       st.to = s.len === null ? null : s.start + st.b;
-      const lampWords = st.lamp ? { you: "waits for your read", ring: st.lamp[1], machine: st.lamp[1], stop: "refused" }[st.lamp[0]] : "";
+      const lampWords = st.lamp ? st.lamp[1] : "";
       const where = st.at === null ? "no length yet" : rangeWords(st.at, st.to, bar);
       st.label = [st.kind === "job" ? `${s.name}, ${st.name}` : st.name, where, lampWords || st.state].filter(Boolean).join(", ");
     }
@@ -307,7 +296,7 @@ function framesOf(st, slim) {
   if (!pic || pic.kind !== "video" || slim) return [frameOf(pic, { t: 1, slim })];
   // two or three frames across a wide stretch, at times inside the clip
   const dur = Math.max(1, (st.b || 0) - (st.a || 0)) || num(st.job && st.job.duration_s) || 4;
-  return [0.2, 0.5, 0.8].map((x) => frameOf(pic, { t: round1(dur * x), slim }));
+  return [0.2, 0.5, 0.8].map((x) => frameOf(pic, { t: round1((st.in || 0) + dur * x), slim }));
 }
 
 function lampEl(lamp) {

@@ -7,7 +7,7 @@ import { refusalView } from "./form.js";
 import { openUndo } from "./activity.js";
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const WHO = { director: "You", claude: "Claude" };
+const WHO = { director: "You", claude: "Claude", gemini: "Gemini" };
 const SHOWN = 5; // removals listed before "Show all"
 const saving = new Set(); // worlds whose archive this page asked for and has no answer on yet
 const said = new Map(); // world -> why its last archive was refused

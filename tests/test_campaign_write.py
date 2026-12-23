@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from test_changes import last, refused, undo  # noqa: F401
-from test_film_production import REPO, init, ledger, ok, proj, run, touch, unordered  # noqa: F401
+from test_film_production import REPO, init, ledger, ok, proj, run, touch  # noqa: F401
 from test_sessions import CAMPAIGN, NOTES, Desk, add, camp, desk, draft, edited, kept, no, read, said_no, save, shown, world, write  # noqa: F401
 
 from film_production import fp  # noqa: E402
@@ -74,7 +74,7 @@ def test_a_write_that_is_interrupted_keeps_its_mark_and_the_copy(capsys, world, 
         raise KeyboardInterrupt
 
     with monkeypatch.context() as m:
-        m.setattr(sessions, "_fill", stopped)
+        m.setattr(fp.files_, "_fill", stopped)
         with pytest.raises(KeyboardInterrupt):
             fp.main(argv)
     assert copy_named(world).read_bytes() == OLD and camp.read_bytes() != OLD
@@ -84,15 +84,15 @@ def test_a_write_that_is_interrupted_keeps_its_mark_and_the_copy(capsys, world, 
 
 def test_a_save_after_the_write_stands_and_the_write_is_on_record(capsys, world, camp, monkeypatch):
     argv, _, new = press(capsys, world, "write")
-    real = sessions._fill
-    monkeypatch.setattr(sessions, "_fill", lambda h, raw: (real(h, raw), camp.write_bytes(THEIRS)))
+    real = fp.files_._fill
+    monkeypatch.setattr(fp.files_, "_fill", lambda h, raw: (real(h, raw), camp.write_bytes(THEIRS)))
     ok(capsys, *argv)
     assert camp.read_bytes() == THEIRS and shown(world)["state"] == "written" and sessions.OPEN not in ledger(world)
 
 
 def failing(times: int, then=lambda: None):
     """_fill that finds the disk full: half way on its first call, at once on the others up to `times`."""
-    real, calls = sessions._fill, []
+    real, calls = fp.files_._fill, []
 
     def fill(h, raw):
         calls.append(1)
@@ -110,7 +110,7 @@ def failing(times: int, then=lambda: None):
 def test_a_write_that_fails_half_way_is_put_back_and_nothing_changed(capsys, world, camp, monkeypatch, what):
     argv, old, _ = press(capsys, world, what)
     copies = len(kept(world))
-    monkeypatch.setattr(sessions, "_fill", failing(1))
+    monkeypatch.setattr(fp.files_, "_fill", failing(1))
     err = no(capsys, world, *argv)
     assert "Nothing was changed" in err and "No space" not in err
     assert camp.read_bytes() == old and len(kept(world)) == copies
@@ -121,7 +121,7 @@ def test_a_write_that_fails_half_way_is_put_back_and_nothing_changed(capsys, wor
 def test_a_half_written_file_that_cannot_be_put_back_is_said_and_theirs_is_left(capsys, world, camp, monkeypatch, what, theirs):
     argv, old, _ = press(capsys, world, what)
     with monkeypatch.context() as m:
-        m.setattr(sessions, "_fill", failing(1, lambda: camp.write_bytes(THEIRS)) if theirs else failing(2))
+        m.setattr(fp.files_, "_fill", failing(1, lambda: camp.write_bytes(THEIRS)) if theirs else failing(2))
         code, _, err = run(capsys, *argv)
     assert code == 1 and "cut short" in err and "Nothing was changed" not in err and "No space" not in err
     held = camp.read_bytes()
@@ -145,7 +145,7 @@ def test_a_ledger_that_cannot_be_put_back_keeps_the_copy_and_the_next_look_settl
     def full(fp_, L, o, was):
         camp.write_bytes(THEIRS)
         with monkeypatch.context() as m:
-            m.setattr(fp, "_retry", lambda *a: (_ for _ in ()).throw(OSError(28, "full")))
+            m.setattr(fp.files_, "swap_in", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "full")))
             return real(fp_, L, o, was)
 
     monkeypatch.setattr(sessions, "write_over", full)
@@ -159,7 +159,7 @@ KILLED = """
 import os, sys
 sys.path.insert(0, sys.argv[1])
 from film_production import fp
-step, s, seen = sys.argv[2], fp.sessions, []
+step, seen = sys.argv[2], []
 def then_end(home, name, times=1):
     real = getattr(home, name)
     def f(*a, **k):
@@ -175,9 +175,9 @@ def part(h, raw):
     os._exit(9)
 if step == "copied": then_end(fp.backups, "keep")
 elif step == "marked": then_end(fp.Ledger, "_write")
-elif step == "whole": then_end(s, "_fill")
+elif step == "whole": then_end(fp.files_, "_fill")
 elif step == "closed": then_end(fp.Ledger, "_write", 2)
-else: s._fill = part
+else: fp.files_._fill = part
 sys.exit(fp.main(sys.argv[3:]))
 """
 
@@ -308,7 +308,7 @@ def test_a_network_place_is_refused_through_a_link_and_never_touched(capsys, wor
     assert touched == []
     ok(capsys, "project", world, "set", "--campaign-file", tmp_path / "home" / "campaign.md")  # a link on this PC is fine
     assert ledger(world)["campaign_file"] == camp.resolve().as_posix()
-    monkeypatch.setattr(fp, "_far_drive", lambda anchor: True)  # a mapped drive
+    monkeypatch.setattr(fp.files_, "_far_drive", lambda anchor: True)  # a mapped drive
     assert "network drive" in no(capsys, world, "project", world, "set", "--campaign-file", camp)
 
 
@@ -416,5 +416,6 @@ def test_words_from_the_notes_do_not_leave_until_the_director_writes_them(capsys
     assert went() == ["", "My own words.", "", "", ""]  # a field saved as it was is not written by hand
     ok(capsys, *set_, "--about", "Mine.")
     ok(capsys, "scene", world, "set", scene()["id"], "--purpose", "Mine too.")
-    assert went() == ["Mine.", "My own words.", "Mine too.", "", ""] and "from_notes" not in film()
+    assert went() == ["Mine.", "My own words.", "Mine too.", "", ""] and film()["from_notes"] == ["title"] and scene()["from_notes"] == ["name"]
+    assert (sessions.may_leave(film(), "title"), sessions.may_leave(scene(), "name")) == ("f02", scene()["id"])
     assert sessions.may_leave({"background": "x"}, "background") == "x" and sessions.may_leave({}, "background") == ""

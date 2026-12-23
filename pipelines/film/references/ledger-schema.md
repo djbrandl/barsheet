@@ -38,7 +38,7 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
   ],
   "costs": [{"date": "...", "usd": 5.65, "what": "...", "route": "fal-seedance", "job": "s00_throw_v006"}],
   "gates": {"method_proof": {"state": "passed", "evidence": "...", "date": "..."}},
-  "log": [{"date": "...", "event": "...", "n": 41, "by": "claude|director", "changes": [...], "reverts": 38}]
+  "log": [{"date": "...", "event": "...", "n": 41, "by": "claude|director|gemini", "changes": [...], "reverts": 38}]
 }
 ```
 `log`: the events of one save share `n` (its number) and `by` (a desk turn or a Claude Code session's command: claude;
@@ -60,9 +60,15 @@ v4 adds, at project level (v5 moves `story` and `script` into the film; `song` s
 "learnings": [{"id": "L001", "text": "...", "source": "...", "by": "claude|director", "state": "open|kept|dropped",
                "date": "...", "note": "", "platform": "P0001 or null"}],
 "flags": [{"id": "F001", "item": "take:j1/1", "text": "...", "cause": "...", "by": "claude|director|gemini|platform",
-           "state": "open|addressed|task|ignored", "date": "...", "note": ""}],
+           "state": "open|addressed|task|ignored", "date": "...", "note": "",
+           "report": "R001", "kind": "departure|cast|place|sound|defect", "t": 2.1, "t_end": 3.0}],  # these four only on a
+           # fact a review lists: t and t_end are seconds of the reviewed file, null for a picture's; "without": the
+           # sheets and plates it leans on that the reviewer did not confirm opening, only where there are any
 "reports": [{"id": "R001", "item": "take:j1/1", "by": "gemini|claude", "model": "... or null", "path": "reviews/...md",
-             "sha1": "...", "of": "<the reviewed file>", "of_sha1": "...", "date": "..."}]
+             "sha1": "...", "of": "<the reviewed file>", "of_sha1": "...", "date": "...",
+             "answer": "flags|none|text", "left": 0,  # only where facts were asked for as fields; left: lines that did not fit
+             "brief": "arc|describe",  # only on a story read or a description: those are not the facts a review gives
+             "unread": ["the sheet of Ana"]}]  # what the reviewer did not confirm opening, only where there is any
 ```
 per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may be `direct`; per job:
 ```json
@@ -74,10 +80,12 @@ per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may
        "context_from": "j1/2 or null", "segments": [{"panel": "r004", "seed": 7}], "frames_per_segment": 209,
        "steps": 20} or null
 ```
-and per take `grade`, `target` (copied from the job when registered) and `made_with`: the snapshot of
-`jobs/<jid>/package.json` at registration, `{"package_sha1", "prompt": {"v", "sha1"}, "refs": [{"id", "sha1",
-"role"}], "guide_sha1", "duration_s", "segments": [{"panel", "sha1", "seed"}], "compiled"}`, or `null` when there
-was none or it did not parse; a take promoted with its job also holds `promoted: {"from": "draft", "date", "by",
+(`waiver` is kept from older ledgers as it stands and stops nothing); and per take `grade`, `target` (a paid take's as its run was sent, else the job's when registered) and `made_with`: for a
+local take the snapshot of `jobs/<jid>/package.json` at registration, for a paid one the prompt, files and length its run
+sent, `{"package_sha1", "prompt": {"v", "sha1"}, "refs": [{"id", "sha1", "role"}], "guide_sha1", "duration_s",
+"segments": [{"panel", "sha1", "seed"}], "compiled", "shots": [{"id", "length_s"}]}` (its shots in the order they lie in
+the file; `length_s` null where a shot had no time; a take without `shots` is laid by its job's until they change: the save that changes them keeps them as they were in the take's `filmed`), a paid one with `"resolution"`, `"draft"` and `"sent": "job"` (a
+job.json the platform wrote) or `"hand"`, or `null` when that is not known (a note on the take says so); a take promoted with its job also holds `promoted: {"from": "draft", "date", "by",
 "waiver"}`. A version note written from the desk panel has `note_by: "claude"`. A take made before v4 has no
 `made_with` key. Ids `rNNN`, `LNNN`, `FNNN`, `RNNN` are never reused (`library_seq`, `learnings_seq`,
 `flags_seq`, `reports_seq`). A missing `grade` reads as `final`. Platform learnings (`PNNNN`) are not in the ledger:
@@ -99,18 +107,22 @@ per scene `"film": "f01"` (a scene is in exactly one film; one with `film` null 
 no film"; one naming a film the world does not hold, or a film without a title or its `story` and `script` slots,
 makes the ledger corrupt, exit 2); per cast member, place and library entry the optional `state` (absent reads as `draft`) and
 `state_log: [{"state", "by": "claude|director", "date", "evidence", "note"}]`; a library entry may be `"wanted": true`
-with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
-(`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means the format's. `finish` is the film's gate (`gates` keeps the
+with no `path`, `sha1` or `bytes` (cleared by `fp ref fill`); a cast member's `sheet` and a place's `plate` are optional: with none the picture is wanted, and a place then has its `about`; `sheet_sha1` and `plate_sha1` beside them are the contents when the picture was set, which a review on arrival holds the file to; a cast member, place or library entry from a real game or world has `"real": "<its name>"` and `"real_refs": ["r004"]` (library pictures of it); per take the optional `symptoms: ["identity", ...]`
+(`fp.SYMPTOMS` keys), held only while the take is rejected (a later verdict replaces or clears them). A film's `target_length_s` null means the format's. `finish` is the director's word on the film's cut (`gates` keeps the
 world's, e.g. `method_proof`). Ids `fNN` and `KNNN` are never reused (`films_seq`, `locks_seq`). `fp init` writes one
 film `f01` titled as the project, target null.
 
 The world may hold `bin_days`: how many days what was removed or edited over is kept in the backups, 0 for good; absent reads as 30, and a value
 that cannot be read empties nothing. `bin_since`: when that was last changed; what was kept before then gets the whole new time from there on
 (both added with no schema bump).
-The world may hold `campaign_file` (a whole path outside the platform; absent reads as none) and `sessions`, each `{id: "n001", title, path, sha1, bytes, date, by, candidates, campaign}`; absent reads as none (added with no schema bump). A candidate: `{id: "c01", is: "film|scene", title, about, why, strong, said, added, state: "waiting|accepted|struck", made, of | film}`; `said` holds only what the notes say, `added` what the writer put beside it. A campaign change: `{id: "001", from, was: {path, sha1, bytes}, new: {path, sha1, bytes}, date, struck, written: {at, sha1}}`; `new` has no `sha1` until it is handed in. While the campaign file is written, and after a write that was cut short, the ledger holds `campaign_open`: `{n, from, old, new, kept, back}`. A film, a scene or a note made from session notes names its fields with their words, `from_notes: ["about", "background"]`, until the director writes them; `sessions.may_leave(entry, field)` gives what may be sent to another service. Ids are never reused (`sessions_seq`). The whole form is at the top of `sessions.py`.
+The world may hold `campaign_file` (a whole path outside the platform; absent reads as none) and `sessions`, each `{id: "n001", title, path, sha1, bytes, date, by, candidates, campaign}`; absent reads as none (added with no schema bump). A candidate: `{id: "c01", is: "film|scene", title, about, why, strong, said, added, state: "waiting|accepted|struck", made, of | film}`; `said` holds only what the notes say, `added` what the writer put beside it. A campaign change: `{id: "001", from, was: {path, sha1, bytes}, new: {path, sha1, bytes}, date, struck, written: {at, sha1}}`; `new` has no `sha1` until it is handed in. While the campaign file is written, and after a write that was cut short, the ledger holds `campaign_open`: `{n, from, old, new, kept, back}`. A film, a scene or a note made from session notes names its fields with their words, `from_notes: ["about", "background", "title"]`, until the director writes them; `sessions.outgoing` gives the ledger as another service may read it. A turn's line in a conversation's file has `from_notes: true` when Claude had words of the notes before it. Ids are never reused (`sessions_seq`). The whole form is at the top of `sessions.py`.
 A scene may hold `continuity`: `{"time": "dusk", "time_why": "", "new_day": true, "scene_props": "...", "scene_props_why": "...", "cast": {"Fury": {"wardrobe": "...", "wardrobe_why": "...", "props": "...", "props_why", "injuries", "injuries_why"}}}`, every key optional, at most 200 characters each, the names from the cast (added with no schema bump; `continuity.py`).
 
 The world (top level) and each film may hold `background`: free text, at most 12000 characters; absent reads as empty (added with no schema bump).
+
+The world may hold `models`: `{"<step>": "fable|opus|sonnet|haiku|gemini"}`, who answers a conversation about that step first; a step not named has Claude with the account's default. The desk skips an entry the command would refuse (added with no schema bump).
+
+Each film may hold `review_arrivals`: `{"on_since", "go"}` while its review on arrival is on, absent when off (added with no schema bump). It counts only while `go` names a file in `projects/.film_desk_turns/arrivals/` that was made for this very folder (a copy of the folder is another) and the save that wrote it is the director's in `log` (`arrivals.py`). What the desk tried is in `takes/runs/arrivals.json`. A cast entry's `sheet_sha1` and a place's `plate_sha1` are the contents when the picture was named (or when a film's switch went on): a review on arrival sends the picture only while they match.
 
 Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). A variant holds `forked_from: {"film": "f01", "title": "..."}` (the parent, its title then), its scenes `forked_from: {"film": "f02", "scenes": ["s03", "s01"]}` (the variant it was copied for; the scenes it comes from, the nearest first; added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
 
@@ -126,11 +138,12 @@ entry per file, `{"id": "a01", "kind": "song|voice|sfx", "path", "label", "at_s"
 "bytes", "date"}`. `at_s` is where the file starts on the scene's clock, `in_s` the seconds skipped at its head.
 Written by `fp audio`, checked by `fp verify`, placed on the desk's timeline.
 
-`verdict` is `pending | approved | rejected | superseded | retired`; approving a version supersedes the earlier
-approved one of the same kind (two approved blockouts never coexist). `retired` is history without a verdict: set by
-`fp art ... retire vN --note`, the previous verdict kept in `retired_from`, never an open verdict, still verified; a
-retired current version hands `current` to the approved version of that kind, or to none. A later review of a retired
-version brings it back. `notes[].t` is the time in seconds inside the artifact; the frame
+A slot's `current` names the version in use: the newest as it is registered, or the one the director went back to.
+A text's or picture's `verdict` is a mark: `approved` means kept (several may be), anything else no mark. `rejected` and
+`superseded` come from older ledgers and are history; they refuse nothing. A take's `verdict` is `pending | approved |
+rejected`: that is picking. `retired` is history: set by `fp art ... retire vN --note`, the previous mark kept in
+`retired_from`, still verified; retiring the version in use hands `current` to the newest one left, or to none. `use` on a
+retired version brings it back. `notes[].t` is the time in seconds inside the artifact; the frame
 is `round(t x fps)`, derived, not stored.
 
 ## Kinds
@@ -139,14 +152,14 @@ is `round(t x fps)`, derived, not stored.
 | film | `story`, `script` | one markdown file each (`fp art <p> film:f01 story add story.md`; `project story` means `--film F` or the only film); not rungs, never held; `bible.story` stays as it was |
 | project | `song` | one markdown file (`fp art <p> project song add song.md`); the world's, not a rung |
 | scene | `beats` | one markdown file (the purpose card + beats list); a folder is refused |
-| scene | `plan` | the Director's Plan file (a folder is refused); its `Track:` line is recorded on the version; approving it runs `beats_check` and refuses a failing plan or a quick plan over the limits |
-| scene | `stills` | a folder, `stills/<sid>/vNNN` (a file is refused): the approved shot stills/boards `<shot id>_*.png` (at least one), an optional `CONTACT_*.jpg`, an optional `SHOTLIST.md`, flat. Any other file or a subfolder is refused with its name, so the version holds only what the director approved. Rendered with `render_recipes.py --out stills/<sid>/vNNN`, iterated with the director one note at a time; the location look is decided here |
+| scene | `plan` | the Director's Plan file (a folder is refused); its `Track:` line is recorded on the version; when it comes into use the scene's track follows it, and `beats_check` and the quick limits are read as notices |
+| scene | `stills` | a folder, `stills/<sid>/vNNN` (a file is refused): the shot stills/boards `<shot id>_*.png` (at least one), an optional `CONTACT_*.jpg`, an optional `SHOTLIST.md`, flat. Any other file or a subfolder is refused with its name, so the version holds only the pictures. Rendered with `render_recipes.py --out stills/<sid>/vNNN`, iterated with the director one note at a time; the location look is decided here |
 | scene | `previs` | a blender-previs version folder; one holding `match_frame.json` (the set was built from a location still) records `inputs: {"reference_image": <its "image_resolved", stored like every ledger path: project-relative inside the project folder, absolute outside>}` on the version, shown as `ref: <path>` under the kind in `fp status` and in the scene's section of production.md for the current version (`fp art add` and `fp adopt` alike). A `match_frame.json` that does not parse, or names no `image_resolved`, is refused with that reason; a folder without one registers as before |
 | scene | `blockout` | the version's `guide_vNNN.mp4`; a folder is refused (files land beside the guide later) |
 | scene | `refs` | a refs folder (or one file) |
-| shot | `board`, `paint` | a still per shot; `paint` = a painted blockout frame (kept for history: painted frames are not a Seedance input since 2026-11-04, plates are). Not rungs; a pending one is still an open verdict |
+| shot | `board`, `paint` | a still per shot; `paint` = a painted blockout frame (kept for history: painted frames are not a Seedance input since 2026-11-04, plates are). Not rungs |
 | job | `prompt` | `prompt.txt` |
-| scene (history) | `legacy_boards` | the retired v1 scene rung `boards`: listed under History, never on the ladder, never an open verdict, still verified |
+| scene (history) | `legacy_boards` | the retired v1 scene rung `boards`: listed under History, never on the ladder, still verified |
 
 ## Migrations
 Every older ledger is migrated in memory on every load, chained (v1 -> v2 -> v3 -> v4 -> v5 in one load). Read-only

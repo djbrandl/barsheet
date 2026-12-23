@@ -5,7 +5,7 @@ Every scene gets thought and purpose; not every scene gets drama. This skill dec
 never writes the video prompt, builds nothing and spends no money.
 
 The order is fixed by the director's ruling of 2026-11-01, after three fully animated 40 s concepts were built before any
-beat or shot list was approved: **beats, then shots, then cheap pre-vis stills, then the blockout.** The method is
+beat or shot list was written: **beats, then shots, then cheap pre-vis stills, then the blockout.** The method is
 Scenario Labs' previs skill (Hjalti Hjalmarsson's Blender Studio method): write a beats-of-information list before any
 shot, one fact per line; group consecutive beats into shots; a new treatment re-orders the same facts. Process and
 reasoning: `_archive/tasks/research_previs_process_2026-11-01.md`.
@@ -15,8 +15,8 @@ shifts, Mamet on scene objectives, Mascelli's Five C's, Block's contrast/affinit
 Film School / Every Frame a Painting craft references, plus the Seedance constraints) — every claim there is tagged
 SOURCED or JUDGEMENT.
 
-Pipeline: description -> story -> Suno song -> lyric map -> **cinematic-director stage 1 (beats)** -> *director
-approves* -> **stage 2 (shots)** -> *director approves* -> inspiration images (Krea stills; each location's golden
+Pipeline: description -> story -> Suno song -> lyric map -> **cinematic-director stage 1 (beats)** -> **stage 2
+(shots)** -> inspiration images (Krea stills; each location's golden
 set image; both tracks) -> blender-previs (pre-vis stills + animatic; `Track: full` only) -> blender-blockout (guide
 clip) -> refs (character figures, one plate per shot camera) -> seedance-prompt-writing (from the blockout's hand-off sheet) ->
 Seedance 2.5 via fal (the Replicate node is the alternate) -> edit -> upscale.
@@ -45,7 +45,7 @@ never edited once registered: stage 1 writes `beats_vNNN.md`; stage 2 writes a s
    `<key>: none (<why>)` on its D line) and, in the plan, a shot whose beats carry a tag without one in its intent
    cell. The tag travels: the blockout's Performance lines carry it (audit `conceit`), the hand-off sheet prints a
    `## Conceit` table, the prompt lint checks each shot's Action phase states the move, and the review site's beats
-   checklist asks "reads on screen as the <key>". A beat whose fight half is not the move is caught here, at gate 1.
+   checklist asks "reads on screen as the <key>". A beat whose fight half is not the move is caught here.
 2. **Dramatic structure (3-8)** under `## Structure` — active verb + function (setup / development / turn / reaction /
    button) + the lyric or section under it + who dominates the frame, and now the **information beats it contains**.
    Mark the **turn** (exactly one; the value flips there). More than 8 = two scenes; fewer than 3 = a moment (fine in a
@@ -59,17 +59,18 @@ never edited once registered: stage 1 writes `beats_vNNN.md`; stage 2 writes a s
    - **Size the list from the runtime**: a cinematic cut spends about 1.6 to 1.9 s per beat, so aim for clip seconds / 1.75
      beats (20 s -> 11 beats). Too few beats and the shots drag; too many and the cut cannot breathe.
    - A new treatment re-orders the same facts. To tell the scene another way, write a new beats list (same facts, new
-     order, renumbered) and get it approved. Never reorder inside the shot table.
+     order, renumbered) and register it. Never reorder inside the shot table.
 
-**GATE 1 — the director approves the beats list before any shot is designed. Nothing is drawn, built or rendered before.**
+**Beats come before shots.** The registered list is the one in use; the plan is written from it, and nothing waits for an approval.
 Write the header (without `Track:`), `## Structure` and `## Beats` to `beats_vNNN.md`; run `beats_check.py --beats-only`
-on it; show the Purpose card, the structure and the beats.
+on it; show the Purpose card, the structure and the beats. A desk turn writes no file for it: `beats_check` with `-` and the
+words as the call's `text`, then `fp art <p> <sid> beats add -` with the same `text`; fp names and writes the file.
 
 ## Stage 2 — Director's Plan
-Write a **separate** `plan_vNNN.md`. It copies the approved header, `## Structure` and `## Beats` verbatim, so
+Write a **separate** `plan_vNNN.md`. It copies the header, `## Structure` and `## Beats` verbatim, so
 `beats_check.py` runs on the plan file alone, and adds `Track:` and the stage 2 sections. The registered
-`beats_vNNN.md` is never edited. To change a beat, write the next `beats_vNNN.md`, get it approved, then write a new
-plan version that copies it.
+`beats_vNNN.md` is never edited. To change a beat, write the next `beats_vNNN.md`, register it, then write a new
+plan version that copies it. In a desk turn both go with the call, as in stage 1: `fp plan <p> <sid> add -` for the plan.
 
 Design each shot from its beats. Never lay shots over a finished performance.
 4. **Track** — `Track: full` (plan -> inspiration images -> pre-vis -> blockout) is the default. `Track: quick`
@@ -87,9 +88,8 @@ Design each shot from its beats. Never lay shots over a finished performance.
 8. **Runtime** — total seconds, beats, seconds per beat against the 1.6 to 1.9 budget. The song may force an overrun;
    the check warns, and the rhythm check says why.
 9. **Rhythm check** — the checklist below, then
-   `python scripts/film_production/beats_check.py plan_vNNN.md --approved beats_vNNN.md` must pass. `--approved` fails
-   on the first beat whose number or text differs from the approved beats file, so the plan cannot drift from what the
-   director signed off.
+   `python scripts/film_production/beats_check.py plan_vNNN.md --against beats_vNNN.md` must pass. `--against` fails
+   on the first beat whose number or text differs from the beats file, so the plan cannot drift from the
+   beats in use.
 
-**GATE 2 — the director approves the plan (table, floor plan, runtime) and its track (`quick`, `full` or `direct`; a direct plan has no floor plan) before pre-vis
-or blockout starts.** The track is the director's choice; show both consequences when proposing `quick`.
+**The plan carries its track** (`quick`, `full` or `direct`; a direct plan has no floor plan), and the scene follows the plan in use. The track is the director's choice; show both consequences when proposing `quick`.

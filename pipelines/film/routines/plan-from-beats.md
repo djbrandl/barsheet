@@ -6,7 +6,7 @@ Turns one scene's current beats into its plan: the shot table, the runtime and t
 
 ## Inputs
 
-- **Working:** `projects/<p>/scenes/<sid>/` (the next `plan_vNNN.md`).
+- **Working:** `projects/<p>/scenes/<sid>/` (fp writes the next `plan_vNNN.md` there).
 - **Reference:** `pipelines/film/01-premise/stage.md` (2. Plan); `pipelines/film/01-premise/references/plan-format.md` and `shot-language.md`; the scene's current beats.
 
 ## Do NOT load
@@ -17,15 +17,15 @@ Turns one scene's current beats into its plan: the shot table, the runtime and t
 
 1. `fp status <p>`. Read the scene's current beats; none: stop and say so.
 2. Ask the one question.
-3. Write a new `scenes/<sid>/plan_vNNN.md` as the plan stage gives it: the beats file's header, structure and beats copied in unchanged, the shot table grouping consecutive beats (none dropped, duplicated or reordered), the runtime line, the `Track:` line, a "because" on each shot note. The registered beats file is never edited.
-4. `python scripts/film_production/beats_check.py <the file>`; fix until it passes.
-5. `fp plan <p> <sid> add scenes/<sid>/plan_vNNN.md --note "from beats vN"`. Beats with no approval: the ledger records the plan as ahead of them; nothing more is needed.
-6. Report: the shots, the runtime against the scene's length, the track, anything added. The shots are created from the plan after the director approves it: name that step, do not run it.
+3. Write the plan as the plan stage gives it, for the calls below (no file of your own): the beats file's header, structure and beats copied in unchanged, the shot table grouping consecutive beats (none dropped, duplicated or reordered), the runtime line, the `Track:` line, a "because" on each shot note. The registered beats file is never edited.
+4. The `beats_check` tool, args `-`, with the plan as the call's `text`; fix until it passes.
+5. `fp plan <p> <sid> add - --note "from beats vN"`, with the whole text as the call's `text` (fp names and writes the file). It prints what the check finds; nothing waits.
+6. Report: the shots, the runtime against the scene's length, the track, anything added. The shots come from the plan with `fp shots <p> <sid> import <the registered file>`.
 
 ## Outputs
 
-- `scenes/<sid>/plan_vNNN.md`, registered, pending, with the scene's track set from it.
+- `scenes/<sid>/plan_vNNN.md`, registered and in use, with the scene's track set from it.
 
 ## Check
 
-`beats_check` passes on the plan and `fp status <p>` shows it pending.
+`beats_check` passes on the plan and `fp status <p>` shows it.

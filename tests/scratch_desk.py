@@ -9,9 +9,9 @@ steps are done; f02 with neither, so they are skipped), locks in each state, a w
 route nano-banana-3, two rejected takes sharing a symptom, a draft job with no guide video, a budget and two costs,
 a test only the take log holds, a request of j_d sent and not fetched, a cast member with no picture; project h3demo (the
 target tests' fixture) for the local render; project doors, whose new idea leaves every text after it out of date. The
-stand-in ComfyUI says its last job was the canvas's. Verdicts wait in both: in alpha a take, a board, stills, texts of its
-films and the song; in h3demo a prompt. Alpha holds two session notes, one with drafts to settle, and its campaign file is
-campaign/campaign.md in the temp folder.
+stand-in ComfyUI says its last job was the canvas's. In alpha a take waits to be picked, and a paid
+run of j_old was refused by the provider. Alpha holds two session
+notes, one with drafts to settle, and its campaign file is campaign/campaign.md in the temp folder.
 """
 from __future__ import annotations
 
@@ -97,12 +97,11 @@ def seed_alpha(tfd, tfr, projects: Path) -> Path:
     led["scenes"][0]["jobs"][0]["takes"][1]["symptoms"] = ["camera"]
     (alpha / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
     run("take", "j_a", "1", "reject", "--symptom", "camera", "--symptom", "identity")
-    # j_a runnable on the stand-in runner (a waiver, as the tests do), and a draft job with no guide video
+    # j_a runnable on the stand-in runner, and a draft job with no guide video
     tfd.touch(alpha / "jobs/j_a/job.json", json.dumps({
         "route": "fal-seedance", "price": {"usd": 1.32},
         "inputs": {"prompt_file": "prompt.txt", "duration": 5, "resolution": "480p", "reference_videos": ["clip.mp4"]}}))
     tfd.edit_ledger_job(alpha, "j_a", sha1=fp.file_sha1(alpha / "jobs/j_a/prompt.txt"))
-    tfd.waive(alpha, "j_a", "scratch desk")
     tfr.add_no_guide_job(alpha, "j_d", "draft")
     tfd.touch(alpha / "jobs/j_d/take_1.json", json.dumps({"route": "fal-seedance", "prediction_id": "fake-0123456789ab",
                                                           "price_estimate_usd": 1.1}))
@@ -118,20 +117,23 @@ def seed_alpha(tfd, tfr, projects: Path) -> Path:
                     "--at", "4"]) in (0, None)
     tfd.touch(alpha / "refs/_inbox/finished_track.wav", wav)
     from test_targets import png
-    # verdicts that wait: a third take of j_a, a board, the second film's beats, the song brief
+    # what waits: a third take of j_a to pick, and a run of j_old the provider refused (a record and no video)
+    run("take", "j_old", "add", tfd.touch(alpha / "jobs/j_old/take_1.json", json.dumps({"error": "refused"})), "--usd", "0")
     run("take", "j_a", "add", tfd.touch(alpha / "jobs/j_a/take_3.mp4", bytes(range(256)) * 3), "--usd", "0.5")
+    # texts and pictures, each in use as it is written: a board, the second film's beats, the song brief
     run("art", "sh005", "board", "add", tfd.touch(alpha / "boards/sh005_v001.png", png(64, 36)))
     run("art", "s02", "beats", "add", tfd.touch(alpha / "beats_s02.md", "1. The door is still open.\n"))
     run("art", "project", "song", "add", tfd.touch(alpha / "song_v001.md", "# Song\n\nslow, brushed drums\n"))
     # session notes: one with films, scenes and a change to the campaign file waiting, one with nothing drafted
-    from test_sessions import CAMPAIGN, DRAFT, NOTES
+    from test_sessions import CAMPAIGN, DRAFT, NOTES, given
     camp = tfd.touch(projects.parent / "campaign" / "campaign.md", CAMPAIGN)
     run("project", "set", "--campaign-file", camp)
     notes = tfd.touch(alpha / "pasted.txt", NOTES)
     run("session", "add", "--title", "The salt marsh", "--file", notes)
     run("session", "add", "--title", "The long road", "--file", notes)
     notes.unlink()
-    run("session", "candidates", "n001", tfd.touch(alpha / "sessions/n001/candidates.md", DRAFT))
+    with given(DRAFT):
+        run("session", "candidates", "n001", "-")
     run("session", "campaign", "n001")
     copy = alpha / "sessions/n001/campaign_001.md"
     copy.write_text(copy.read_text(encoding="utf-8").replace("- The salt marsh\n", "- The salt marsh, crossed by ferry\n- The ferry\n"),
@@ -149,7 +151,8 @@ def main() -> int:
     tfd, tfr, tt = load_tests()
     import test_redraft as tr
     from test_h3_run import STUB as H3_STUB, STUB_LT, Comfy
-    from test_review_run import AGY, FFMPEG, FFPROBE
+    from test_gemini_turn import FAKE_GEMINI, NAMED_CLAUDE
+    from test_review_run import FFMPEG, FFPROBE
     from test_voice_run import KEY as VOICE_KEY, Stub as VoiceStub
 
     root = Path(tempfile.mkdtemp(prefix="scratch_desk_"))
@@ -173,13 +176,15 @@ def main() -> int:
     # the stand-ins: nothing renders, nothing is sent, nothing is spent
     tools = root / "tools"
     os.environ["FAKE_FP"] = str(tr.FP_PY)  # the stand-in Claude redrafts with it
-    fake_claude = tfd.touch(tools / "fake_claude.py", tfd.FAKE_CLAUDE)
+    fake_claude = tfd.touch(tools / "fake_claude.py", NAMED_CLAUDE)
     stub = tfd.touch(tools / "stub_h3_studio.py", SLOW + H3_STUB)
     lt = tfd.touch(tools / "stub_run_longtake.py", STUB_LT)
-    agy = tfd.touch(tools / "agy_stub.py", SLOW + AGY)
+    agy = tfd.touch(tools / "agy_stub.py", SLOW + FAKE_GEMINI)
     os.environ["FILM_FFPROBE"] = str(tfd.touch(tools / "ffprobe_stub.py", FFPROBE))
     os.environ["FILM_FFMPEG"] = str(tfd.touch(tools / "ffmpeg_stub.py", FFMPEG))
+    os.environ["USERPROFILE"] = os.environ["HOME"] = str(root / "home")  # the real tool's settings are not read here
     os.environ["STUB_MARKER"] = str(root / "stub_marker.txt")
+    os.environ["BARSHEET_STATE"] = str(root / "state")
     os.environ["STUB_FFMPEG_MARKER"] = str(root / "ffmpeg_marker.txt")
     os.environ["LT_OUT"] = str(root / "lt_out")
     os.environ["STUB_SLEEP"] = "4"
@@ -202,6 +207,8 @@ def main() -> int:
     app = server.App(projects, a.port, claude_cmd=[sys.executable, str(fake_claude)], media_root=root,
                      runner_cmd=[sys.executable, str(tfd.FAKE_RUNNER)], platform_dir=plat, run_options=run_options)
     assert app.paid.runner == "test", app.paid.runner
+    assert app.paid.reviewer_kind() == "test", app.paid.reviewer_kind()
+    app.paid.arrivals.watch()
     httpd = server.make_server(app)
     print(f"scratch desk on http://127.0.0.1:{app.port}/ (pid {os.getpid()}), files in {root}", flush=True)
     print(f"projects: {alpha.name}, {h3demo.name}; runner {app.paid.runner}", flush=True)
