@@ -49,7 +49,7 @@ NOTHING = re.compile(r"\s*(?:|[+-]?0+(?:\.0*)?(?:\s*(?:ai|g1|paid)?\s*credits?)?
 KIND = r"(?:AI|G1|Google(?: One)?|paid|purchased|extra)"
 LABEL = re.compile(rf"\s*(?:{KIND} )*(?:credits?|overages?)(?: (?:used|spent|consumed|charged|on|enabled|billing))?\s*", re.I)
 _USED = (r"(?:used|using|uses|spen[dt]\w*|consum\w+|charg\w+|billed|billing|deduct\w+|cost\w*|paid (?:with|by|from|for)|paying|"
-         r"(?:continuing|continued|running|now) (?:on|with))")
+         r"(?:continuing|continued|running|now) (?:on|with)|f[ae]ll\w* back (?:to|on|onto)|switch\w* (?:over )?to|buying|bought)")
 _GAP = rf"(?:(?!\b{_USED}\b)(?:[^.,!?;:\n]|\.(?=\d))){{0,60}}?"  # within one clause; a decimal point does not end it
 _NOT = r"(?:\bno\b|\bnot\b|n't\b|\bnever\b|\bwithout\b|(?<![\d.])0(?:\.0+)?(?![\d.]))"
 _OFFER = re.compile(r"\b(?:can|could|may|might|would|please|if|unless|until|whether|to be)\b", re.I)
@@ -59,12 +59,35 @@ _FILE = re.compile(r"\S*[/\\]\S*|\S+\.[a-z0-9]{2,5}\b", re.I)  # a path or a fil
 
 def _said(credits: str) -> re.Pattern:
     return re.compile(rf"\b{_USED}\b{_GAP}\b{credits}\b|"
-                      rf"\b{credits}\b{_GAP}\b(?:used|spent|consumed|charged|billed|deducted|paying|enabled|"
+                      rf"\b{credits}\b{_GAP}\b(?:used|spent|consumed|charged|billed|deducted|paying|enabled|active|in use|"
                       rf"(?:is|are|now|been|turned|switched) on)\b", re.I)
 
 
-SAID = _said(rf"(?:{KIND} )*(?:credits?|overages?)")  # in a field of its own output
-SAID_LOOSE = _said(rf"{KIND} (?:credits?|overages?)")  # in its notices, which can quote the prompt
+SAID = _said(rf"(?:{KIND} ){{0,3}}(?:credits?|overages?)")  # in a field of its own output
+
+# In its notices (stderr) a clause that names paid credits says that they are on or in use, unless it is one of these. Many are the
+# program's own sentences (1.5.28).
+_AI = rf"(?:{KIND} ){{0,3}}(?:credits?|overages?)"
+_OFF = r"(?:none|off|disabled|false|no|unused|not (?:used|enabled|active)|n/a)"
+_NIL = r"0+(?:\.0*)?(?: of \d+)?(?: credits?)?"
+_PAID = re.compile(rf"\b(?:{KIND} credits?|overages?)\b|\b(?:use|enable|allow) (?:\w+ )?credits? ?[:=]", re.I)
+_FILM = re.compile(rf"(?<!\bAI )(?<!\bG1 )\b(?:end|opening|closing|title|film|movie|rolling|cast) credits?\b|(?<!\bAI )(?<!\bG1 )\bcredits? (?:roll|sequence|crawl|card)s?\b", re.I)
+_IS_ON = re.compile(rf"\bcredits? ?[:=] ?(?:on|true|yes|active|enabled)\b|\b(?:credits?|overages?)\b (?:(?!(?:can|could|may|might|would|to|not|no)\b)\w+ )?"
+                    rf"(?:is|are|were|was|been|being|now)(?: being| now)? (?:on|active|enabled|in use|used|charged|spent|billed|consumed|deducted)\b|"
+                    rf"\b(?:is|are|was|were|been)(?: now)? {_USED}\b{_GAP}\b{_AI}\b", re.I)
+_IF = re.compile(rf"\b(?:if|unless|until|whether)\b.*\b{_AI}\b", re.I)
+_NONE = re.compile("|".join((
+    rf"\b(?:no|(?<![\d.,])0(?:\.0+)?) {_AI}\b",
+    rf"(?:\bnot|n't|\bnever|\bwithout)(?: (?:be|been|being|currently))?(?: {_USED})?(?: you)?(?: for)?(?: any)? {_AI}\b",
+    rf"\b{_AI} (?:(?:are|is|were|was|have|has|do|does|will|can)(?: been| be)? ?(?:not\b|n't|never\b|{_OFF}\b)|(?:aren|isn|weren|wasn|haven|hasn|don|won|can)'t\b|not\b)",
+    rf"\b{_AI}(?: (?:used|spent|charged))? ?[:=]? ?{_OFF}\s*$", rf"\b{_AI}\b[^:=]{{0,40}}[:=]? ?(?<![\d.,]){_NIL}\s*$",
+    rf"\b(?:out of|insufficient|not enough|lack(?:s|ing)?)(?: prepaid)? {_AI}\b",
+    rf"\b{_AI}(?: balance)?(?: (?:is|are|has|have))?(?: been)? (?:too low|insufficient|exhausted|depleted)\b")), re.I)
+_OFFERED = re.compile(rf"(?:^|\bto continue,? )(?:enable|turn on|buy|purchase|add|get|upgrade)\b.*\b{_AI}\b(?! ?[:=])|^use {_AI} to\b", re.I)
+_CLAUSE = re.compile(rf"(?<=[.!?])\s+|[;,\[\]]|:\s+(?=[A-Za-z(])(?!(?:{_OFF}|on|true|yes|active|enabled)\s*[.!]*$)|\s-+\s|\s(?:and|but|so|then|because|while)\s", re.I)
+_MORE = re.compile(r"\b(?:buying|bought|purchasing|purchased|topping up|topped up)\b|\b(?:charged|billed|deducted|spent)\W+[$]?0*(?:[1-9]|\.\d*[1-9])", re.I)
+_PATH = re.compile(r"(?<!\S)[\"'(]?(?:[A-Za-z]:|~|\.{1,2})?[/\\][^\s,;:]*|"  # and a file's name: neither says anything
+                   r"[^\s=:,;()\[\]]{1,200}\.(?:mp4|mov|webm|mkv|m4v|wav|mp3|flac|ogg|m4a|png|jpe?g|webp|gif|md|txt|json)\b", re.I)
 
 
 def _words(x) -> str:
@@ -72,12 +95,39 @@ def _words(x) -> str:
     return " ".join(re.sub(r"[_\W]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(x))).split())
 
 
+def _notice_says(line: str) -> bool:
+    """One line of the tool's stderr. What it says of paid credits in words this does not know counts as used: that costs an
+    answer, the other way costs money. Credits not named as paid ones may be the prompt's (a film has credits too), so
+    they count only where they are said to be used or on."""
+    line = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[_\s]+", " ", _FILM.sub("titles", _PATH.sub("", line))).strip()
+    if not CREDIT.search(line):
+        return False
+    if _MORE.search(line):
+        return True
+    for clause in (x.strip(" .!()\"'") for x in _CLAUSE.split(line) if x and CREDIT.search(x)):
+        named = bool(_PAID.search(clause))
+        if not named and not SAID.search(clause) and not _IS_ON.search(clause) or clause.endswith("?") or _IF.search(clause):
+            continue
+        if len(CREDIT.findall(clause)) == 1 and _NONE.search(clause):
+            continue
+        used = SAID.search(clause)
+        if not _IS_ON.search(clause) and (_OFFERED.search(clause) or _OFFER.search(clause) or LEFT.search(clause) and not used):
+            continue
+        return True
+    return False
+
+
 def says_credits_used(text: str, notices: bool = False) -> bool:
     """Whether a sentence of the tool says that paid credits were used or are on. An offer of them, a refusal for want of them
-    and what is left of them say no such thing. notices: its stderr, where the credits must be named as AI, G1 or paid ones."""
+    and what is left of them say no such thing. notices: its stderr, read line by line and more strictly (_notice_says); there
+    what is left, said twice, must also be the same number."""
+    if notices:
+        lines = [x for x in (_PATH.sub("", line) for line in (text or "").splitlines()) if CREDIT.search(x)]
+        left = {n[1] for x in lines if LEFT.search(x) for n in [re.search(r"(?<![\w.:])0*(\d+)(?![\w.:]\w)", re.sub(r"^[^\]]{0,80}\] ", "", x))] if n}
+        return len(left) > 1 or any(map(_notice_says, lines))
     for line in re.split(r"(?<=[.!?;])\s+|\n", text or ""):
         line = re.sub(r"[_\s]+", " ", _FILE.sub(" ", line))
-        for m in (SAID_LOOSE if notices else SAID).finditer(line):
+        for m in (*SAID.finditer(line), *_IS_ON.finditer(line)):
             before = re.split(r"[,;:]", line[:m.start()])[-1]
             if (re.search(_NOT, m.group(0), re.I) or re.search(rf"{_NOT}\s+(?:\w+\s+)?$", before, re.I)
                     or _OFFER.search(before + m.group(0)) or _ZERO.match(line, m.end()) or line.rstrip().endswith("?")):

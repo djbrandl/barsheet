@@ -615,8 +615,10 @@ def test_a_notice_that_names_a_tool_that_ran_takes_the_answer_back():
 @pytest.mark.parametrize("mode,shown", [
     ("late line", G.NOT_KNOWN), ("late credits", G.CREDITS), ("late stderr", G.CREDITS), ("late hang", G.NOT_KNOWN), ("late file", G.USED_A_TOOL),
     ("late program", G.USED_A_TOOL), ("late exit", G.NOT_KNOWN), ("late notice notice: using AI credits, the plan is used up|", G.CREDITS),
-    ("late notice AI credits are on|", G.CREDITS), ("late notice run_command: executed dir|", G.USED_A_TOOL),
-    ("late notice AI credits used: 0|", None)])
+    ("late notice AI credits are on|", G.CREDITS), ("late notice Falling back to AI credits|", G.CREDITS),
+    ("late notice Overage billing is active|", G.CREDITS), ("late notice run_command: executed dir|", G.USED_A_TOOL),
+    ("late notice AI credits used: 0|", None), ("late notice You can continue with AI credits|", None),
+    ("late notice Out of AI credits|", None)])
 def test_what_the_tool_does_after_its_closing_line_can_take_the_answer_back(desk, monkeypatch, mode, shown):
     if mode == "late hang":
         monkeypatch.setattr(server, "LATE_S", 1)

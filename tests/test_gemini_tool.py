@@ -112,11 +112,56 @@ def test_what_says_no_credit_was_used_stops_nothing(x):
     assert not G.names_credits(x)
 
 
-def test_the_notices_must_name_paid_credits():
-    def said(text):
-        return G.says_credits_used(text, notices=True)
-    assert said("notice: using AI credits, the plan's quota is used up\n") and said("warn\nAI credits are on")
-    assert not said("used the end credits of the film\nread used AI_credits.mp4\nAI credits used: 0") and not said("") and not said(None)
+ON = [
+    "notice: using AI credits, the plan's quota is used up", "AI credits are on", "Falling back to AI credits", "Using credits to continue",
+    "AI Credits: enabled", "useG1Credits=true", "Overage billing is active", "INFO AI credits used: 3",
+    "using AI credits: AI credits used: 0", "[using AI credits] AI credits used: 0", "AI credits used: 0.5", "AI credits used: 05",
+    "No AI credits left, buying more", "AI credits off. Overage on", "[charged 3] AI credits used: 0", "useG1Credits=true,log.txt",
+    "You have 90 AI credits available\nYou have 87 AI credits available", "Available AI Credits: 90\n3 AI credits remaining",
+    "AI credits are on, so the model keeps running", "No quota left: using AI credits", "Not enough quota so using AI credits",
+    "quota not used up but using AI credits", "You may notice that AI credits are now used", "AI credits are off and overage is on",
+    "I1222 10:11:12.1 42 quota.go:17] falling back to G1 credits", "Fell back to credits", "Switching to AI credits", "AI credits: engaged",
+    "AI credits can now be billed, AI credits are active", "You have used 3 of 50 AI credits", "using the remaining AI credits",
+    "Insufficient quota using AI credits", "no quota using AI credits", "USE_G1_CREDITS=1", "useAICredits: true", "Credits: on",
+    "overage charges apply", "AI credits were enabled by a project setting", "This run is now using credits",
+    "Quota reached. Continuing with AI credits.", "used 10 AI credits", "Google AI credits in use", "AI credits active",
+    "credits.json: using AI credits", "error: 12 AI credits deducted", "used 3 credits", "AI credits will be used",
+    "Your quota is over (AI credits are used now)",
+]
+# an offer, a refusal for want of them, what is left, a zero, the prompt's words, a file's name
+NOT_ON = [
+    "", "read used AI_credits.mp4", "AI credits used: 0", "No AI credits were used for this turn.", "useG1Credits=false", "AI credits: off",
+    "I1222 10:11:12.123456 4242 quota.go:17] AI credits are off", "Error: Your AI credits balance is too low to continue.",
+    "Out of AI credits", "AI Credits not enabled (enable in /settings)", "Quota reached. Enable AI credits to keep using the model.",
+    "You have 0 AI credits available", "Available AI Credits: 90", "You have 90 AI credits available\n[2026] Available AI Credits: 90",
+    "used the end credits of the film\nread used AI_credits.mp4\nAI credits used: 0", "enable AI credits", "a word on credits",
+    "You can continue with AI credits", "Continue with AI credits?", "used 0 AI credits", "You were not charged any AI credits",
+    "paid credits are off", "AI credits are not enabled", "If AI credits are on, the model goes on", "prompt: the credits are in white",
+    "90 of 100 AI credits left", "AI credits aren't available for this account", "no credit information is available for this account",
+    "Your organization is out of prepaid credits", "notice: reading C:/w/credits_used.mp4", "AI credits may be used once the plan runs out",
+    "without using AI credits", "The end credits roll while she waits", "AI credits used: none", "AI credits used: 0 of 50",
+    "Use AI credits to continue", "Overage: off", "Buy AI credits to keep going", "reading credits_used.mp4",
+    "tool read_file was denied for end credits.mov", "AI credits used this turn: 0", "AI credits have not been used", "No overage charges",
+]
+
+
+@pytest.mark.parametrize("text", ON)
+def test_a_notice_that_paid_credits_are_on_or_in_use_counts(text):
+    assert G.says_credits_used(text, notices=True) and G.says_credits_used(f"start\n{text}\nAI credits used: 0\n", notices=True)
+
+
+@pytest.mark.parametrize("text", NOT_ON)
+def test_a_notice_that_says_neither_does_not_count(text):
+    assert not G.says_credits_used(text, notices=True) and not G.says_credits_used(f"start\n{text}\ndone", notices=True)
+
+
+def test_no_notice_at_all_does_not_count():
+    assert not G.says_credits_used(None, notices=True)
+
+
+@pytest.mark.parametrize("info", ["Falling back to AI credits", "Overage billing is active", "AI credits are in use"])
+def test_the_same_words_count_in_the_tools_own_output(info):
+    assert G.names_credits({"event": "result", "result": {"info": info}})
 
 
 def test_what_every_session_is_held_to():

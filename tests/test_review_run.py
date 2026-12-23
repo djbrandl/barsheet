@@ -532,6 +532,16 @@ def test_a_report_that_cost_credits_is_kept_and_the_run_says_so(env, capsys, mon
     assert len(reports(env)) == 1 and len(env.fp_calls()) == 1
 
 
+@pytest.mark.parametrize("notice, code", [("Falling back to AI credits", 8), ("Overage billing is active", 8), ("You can continue with AI credits", 0),
+                                          ("AI credits used: 0", 0), ("used the end credits of the film", 0)])
+def test_a_notice_that_credits_are_in_use_keeps_the_report_and_says_so(env, capsys, monkeypatch, notice, code):
+    monkeypatch.setenv("STUB_MODE", "denied")  # an answer, with this on stderr
+    monkeypatch.setenv("STUB_DENIED", notice + "\n")
+    got, out = run(env, "take:j_a/1", "--go", capsys=capsys)
+    assert got == code and len(reports(env)) == 1 and len(env.fp_calls()) == 1
+    assert ("used AI credits, which cost money past the plan; the report is kept" in out) is (code == 8)
+
+
 @pytest.mark.parametrize("fields, err, spent", [
     ({"usage": {"credits": 2}}, "", True), ({"credit_cost": 1.5}, "", True), ({"use_ai_credits": True}, "", True),
     ({"credit_usage": {"items": [{"amount": "4"}]}}, "", True), ({}, "AI credits are on, so the model keeps running", True),
