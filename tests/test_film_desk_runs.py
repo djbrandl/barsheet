@@ -1479,6 +1479,22 @@ def test_a_prompt_cannot_speak_for_the_tool(rw):
     assert r["not_sent"] == ["the plate of Hall is not a picture on this PC"]
 
 
+def test_a_prompt_line_that_reads_like_a_refusal_is_not_one(rw):
+    touch(rw.p / "jobs/j_a/prompt.txt", b"blocked: the door\n  blocked: the way out\n")
+    assert "blocked: the door" in rw.mgr.review_prepare("proj", "take:j_a/1")["brief"]
+
+
+def test_the_list_names_the_tools_own_rules(rw, monkeypatch, tmp_path):
+    for k in ("USERPROFILE", "HOME"):
+        monkeypatch.setenv(k, str(tmp_path / "home"))
+    assert not any("GEMINI.md" in x for x in rw.mgr.review_prepare("proj", "take:j_a/1")["sent_too"])
+    touch(tmp_path / "home/.gemini/GEMINI.md", b"be brief")
+    r = rw.mgr.review_prepare("proj", "library:r003")  # no picture to compare with, nothing left out: the files, then this
+    assert "the Gemini tool's own rules, ~/.gemini/GEMINI.md" in r["sent_too"] and len(r["files"]) == 1
+    touch(tmp_path / "home/.gemini/config/hooks.json", b"{}")
+    assert "hooks.json" in refused(409, rw.mgr.review_prepare, "proj", "take:j_a/1").lines[0]
+
+
 def test_review_start_sends_once_and_keeps_the_report(rw):
     r = rw.mgr.review_prepare("proj", "take:j_a/1")
     run = rw.mgr.review_start("proj", r["quote"])["run"]

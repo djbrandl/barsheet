@@ -5,8 +5,9 @@ A film's switch (fp film set FID --review-arrivals on) is the director's standin
 from then on. It holds only when the film's history says the director turned it on, and only in the very folder it was
 turned on in: that go is a file outside the world's folder (GOES), so an opened archive, a copied folder and a ledger put
 back from a copy start with it off. What counts as arriving is a take, or a picture of a
-scene, a shot or the library, that a save of the director's added after that: nothing Claude added, nothing that was there
-before, nothing a revert put back. The desk sends them (desk/arrival_runs.py).
+scene, a shot or the library, that a save of the director's first brought into the ledger after that, in this film (arrived):
+nothing Claude added, nothing that was there before, nothing that came in by a move, a link or a revert. The desk sends them
+(desk/arrival_runs.py).
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import os
 import re
 import secrets
 import sys
+from collections import Counter
 from pathlib import Path
 
 if (_scripts := str(Path(__file__).resolve().parents[1])) not in sys.path:
@@ -101,28 +103,80 @@ def _added(path: list, after) -> tuple[str, str] | None:
     return None if key.startswith("library:") and after.get("kind") != "image" else (key, after["path"])
 
 
+def _marks(path: list, x):
+    """The path and the contents (sha1) of every take, picture and version at this place of the ledger or below it."""
+    if isinstance(x, dict):
+        for k, v in x.items():
+            yield from _marks([*path, k], v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _marks([*path, ""], v)
+    elif isinstance(x, str) and x and (path[-1] in ("sheet", "plate", "sheet_sha1", "plate_sha1") or (
+            path[-1] in ("path", "sha1") and path[-3:-2] and path[-3] in ("takes", "versions", "library"))):
+        yield x
+
+
+def _in_film(key: str, holder: str, fid: str, films: dict, scenes: dict) -> bool:
+    """Whether the item lay in the film. holder: the scene it is of, or the library entry; films: scene -> its film;
+    scenes: library entry -> its scenes."""
+    of = scenes.get(holder) if key.startswith("library:") else [holder]
+    return any(isinstance(s, str) and films.get(s) == fid for s in (of if isinstance(of, list) else []))
+
+
+def _holder_now(data, key: str) -> str | None:
+    kind, _, ident = key.partition(":")
+    head = ident.partition("/")[0]
+    if kind == "library":
+        return next((x["id"] for x in data.get("library") or [] if x["id"] == ident and x.get("kind") == "image"), None)
+    if kind == "rung":
+        return head
+    return next((sc["id"] for sc in data["scenes"] for x in sc["jobs" if kind == "take" else "shots"] if x["id"] == head), None)
+
+
 def arrived(data, film: dict, world: Path) -> list[dict]:
-    """[{id, key, path, date}]: what arrived in the film since its switch went on, oldest first; [] when it is off."""
+    """[{id, key, path, date}]: what arrived in the film since its switch went on, oldest first; [] when it is off.
+
+    One rule: a picture or take arrives once, in the save that first brings it into the ledger, and in the film it lay in
+    then. That save must be the director's, and the film this one. Whatever comes later to something that is there already (its
+    scene goes to another film, its entry gets a scene, a file is registered a second time) is no arrival."""
     n0 = since(data, film, world)
     if n0 is None:
         return []
-    scenes = {sc["id"] for sc in data["scenes"] if sc.get("film") == film["id"]}
-    library = {x["id"]: x for x in data.get("library") or [] if x.get("kind") == "image" and scenes & set(x.get("scenes") or [])}
-    out = {}
-    for e, changes in _saves(data):
-        if e["n"] <= n0:
-            continue
+    saves = [(e, changes) for e, changes in _saves(data) if e["n"] > n0]
+    # back from now to the switch: where each item lay when its save was done, and what the ledger held before all of them
+    films = {sc["id"]: sc.get("film") for sc in data["scenes"]}
+    scenes = {x["id"]: x.get("scenes") for x in data.get("library") or []}
+    now = dict(films), dict(scenes)
+    held = Counter(m for k, x in data.items() if k != "log" for m in _marks([k], x))
+    adds = []
+    for e, changes in reversed(saves):
+        hits = [(hit, c["path"][1]) for c in changes if _directors(e) and (hit := _added(c["path"], c.get("after")))]
+        adds.append([hit for hit, holder in hits if _in_film(hit[0], holder, film["id"], films, scenes)])
         for c in changes:
-            path = c["path"]
-            was = c.get("before") if path[2:] == ["scenes"] and isinstance(c.get("before"), list) else []
-            if path[2:] in (["film"], ["scenes"]) and not scenes & {x for x in was if isinstance(x, str)}:
-                # moved into the film: what it held was there before; one that was in the film already stays in the row
-                out = {k: a for k, a in out.items() if a["owner"] != path[1]}
-            hit = _added(path, c.get("after"))
-            if hit and e.get("by") == "director" and "reverts" not in e and (path[1] in scenes or path[1] in library):
-                out[hit] = {"id": f"{e['n']}:{hit[0]}", "key": hit[0], "path": hit[1], "date": e.get("date") or "",
-                            "owner": path[1]}
-    return [{k: a[k] for k in ("id", "key", "path", "date")} for a in out.values()]
+            path, was = c["path"], c.get("before")
+            held.subtract(_marks(path, c.get("after")))
+            held.update(_marks(path, was))
+            for top, field, lay in (("scenes", "film", films), ("library", "scenes", scenes)):
+                if path[0] == top and (len(path) == 2 or path[2:] == [field]):
+                    lay[path[1]] = was.get(field) if len(path) == 2 and isinstance(was, dict) else was if len(path) == 3 else None
+    known, out = {m for m, n in held.items() if n > 0}, {}
+    for (e, changes), hits in zip(saves, reversed(adds)):
+        for key, path in hits:
+            place = next(c["path"] for c in changes if _added(c["path"], c.get("after")) == (key, path))
+            its = {path, *(m for c in changes if c["path"][:len(place)] == place or c["path"] == [*place[:-1], "sha1"]
+                           for m in _marks(c["path"], c.get("after")))}
+            holder = _holder_now(data, key)
+            if not its & known and holder is not None and _in_film(key, holder, film["id"], *now):
+                out[key, path] = {"id": f"{e['n']}:{key}", "key": key, "path": path, "date": e.get("date") or ""}
+        known.update(m for c in changes for m in _marks(c["path"], c.get("after")))
+    return list(out.values())
+
+
+def stands(data, fid: str, world: Path, key: str, path: str) -> bool:
+    """Whether this still goes by itself: the film is there with its switch on, and the take or picture waits in it. Asked
+    again right before the tool is started."""
+    film = next((f for f in data.get("films") or [] if f["id"] == fid), None)
+    return film is not None and any(a["key"] == key and a["path"] == path and waits(data, a) for a in arrived(data, film, world))
 
 
 def _directors(e: dict) -> bool:
@@ -154,26 +208,39 @@ def vouched(data, film: dict, world: Path, place: list, values: dict) -> bool:
     return False
 
 
-def job_ref_vouched(data, film: dict, world: Path, job: str, ref: str) -> bool:
-    """Whether the director put this library picture on the job, or it was there when the switch went on."""
+def _linked(data, film: dict, world: Path, holder: list, field: str, names) -> bool:
+    """Whether the director made this shot or job name something, or it did when the switch went on. holder: ["jobs", id] or
+    ["shots", id], in whatever scene; names: whether a value of the field names it."""
     n0 = since(data, film, world)
     for e, changes in reversed(list(_saves(data))):
         if n0 is None or e["n"] <= n0:
             break
         held = {"before": False, "after": False}
         for c in changes:
-            if c["path"][:1] != ["scenes"] or c["path"][2:4] != ["jobs", job]:
+            if c["path"][:1] != ["scenes"] or c["path"][2:4] != holder:
                 continue
             for side in held:
-                refs = c.get(side)
+                value = c.get(side)
                 if len(c["path"]) == 4:
-                    refs = refs.get("refs") if isinstance(refs, dict) else None
-                elif c["path"][4:] != ["refs"]:
+                    value = value.get(field) if isinstance(value, dict) else None
+                elif c["path"][4:] != [field]:
                     continue
-                held[side] |= any(isinstance(r, dict) and r.get("ref") == ref for r in (refs if isinstance(refs, list) else []))
+                held[side] |= names(value)
         if held["after"] and not held["before"]:
             return _directors(e)
     return n0 is not None
+
+
+def job_ref_vouched(data, film: dict, world: Path, job: str, ref: str) -> bool:
+    """Whether the director put this library picture on the job, or it was there when the switch went on."""
+    return _linked(data, film, world, ["jobs", job], "refs",
+                   lambda refs: isinstance(refs, list) and any(isinstance(r, dict) and r.get("ref") == ref for r in refs))
+
+
+def shown_vouched(data, film: dict, world: Path, shot: str, field: str, name: str) -> bool:
+    """Whether the director put this cast member ("cast") or place ("location") in the shot, or it was there when the switch
+    went on."""
+    return _linked(data, film, world, ["shots", shot], field, lambda x: x == name or isinstance(x, list) and name in x)
 
 
 def covers(path: str, of) -> bool:

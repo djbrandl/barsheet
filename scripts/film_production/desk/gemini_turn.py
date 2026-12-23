@@ -9,9 +9,10 @@ It is read only because it has nothing to act with:
   and a deny rule for every action the program's own rule parser knows, which holds in every mode there. A turn denies all of
   them and sets strict permission beside it (command).
 - It spends nothing past the plan: no turn starts while any settings file of the tool may have paid credits on
-  (gemini_tool.credits_refusal), and a stream or a notice that says some were used ends the turn.
-- Its working folder is a new, empty one. What the tool brings of its own is looked at before each start (own_ways): with a
-  hooks.json, which can run commands, it does not start; its rules and skills are named among what is sent.
+  (gemini_tool.not_now), and a stream or a notice that says some were used ends the turn.
+- Its working folder is a new, empty one. What the tool brings of its own is looked at before each start
+  (gemini_tool.own_ways): with a hooks.json, which can run commands, it does not start; its rules and skills are named among
+  what is sent.
 - Once it has ended nothing may be left: a file in that folder, a program still running, an exit code or a notice that a tool
   ran take the answer back (Translator.settled).
 - Translator holds the answer back until the stream has ended, and shows it only when every line had exactly a shape listed
@@ -30,7 +31,6 @@ import logging
 import os
 import re
 import shutil
-import tempfile
 import uuid
 from pathlib import Path
 
@@ -55,8 +55,6 @@ NOT_KNOWN = "Gemini's tool answered in a way the desk does not know, so the turn
 CREDITS = ("Gemini's tool says it used paid AI credits, so the turn was stopped. Turn Use AI Credits off in its own settings (run "
            "agy, then /settings).")
 TOO_LOOSE = "Gemini's tool did not take the desk's read-only settings, so the turn was stopped."
-HOOKS = ("Gemini's tool has a hooks file of its own, which can run commands: {where}. The desk does not start it with one. Move that "
-         "file away, then try again.")
 HOLDS_KEY = "Your message holds what reads as a key, and it would go to Google. Take it out, then send again."
 WORDS = {"quota": "The plan's Gemini quota is used up for now. Try again later.",
          "signin": "Gemini has no sign-in on this PC. Run agy login once in a terminal, then ask again.",
@@ -83,47 +81,6 @@ def tool(paid) -> list[str] | None:
 def command(tool_cmd: list[str]) -> list[str]:
     held = gemini_tool.settings(toolPermission=MODE, permissions=gemini_tool.denied((), tool_cmd[-1]))
     return [*tool_cmd, "--input-format", "stream-json", "--output-format", "stream-json", *gemini_tool.arguments(held)]
-
-
-def above() -> list[Path]:
-    """The folder a turn's own one is made in, and those above it: the tool looks upward for rules, skills and hooks."""
-    at = Path(tempfile.gettempdir()).resolve()
-    return [at, *at.parents]
-
-
-def own_ways() -> tuple[list[str], list[str]]:
-    """(the hooks files the tool may load, its own rules and skills in words), from the places its help names: its folders in
-    the home, their plugins, and above(). Looked for, never opened."""
-    root, home = Path.home() / ".gemini", Path.home()
-    at = [root, root / "config", root / "antigravity-cli"]
-    for folder in at[1:]:
-        try:
-            at += sorted(p for p in (folder / "plugins").iterdir() if p.is_dir())
-        except OSError:
-            continue
-    agents = [d / a for d in above() for a in (".agents", ".agent", "_agents", "_agent")]
-
-    def said(p: Path) -> str:
-        at = files_.named(home, p)
-        return f"~/{at.stored}" if isinstance(at, files_.WorldPath) else p.name
-    hooks = [said(f) for d in (*at, *agents) for f in (d / "hooks.json", d / "hooks" / "hooks.json") if os.path.lexists(f)]
-    rules = [f for d in (*at, *above()) for f in (d / "GEMINI.md", d / "AGENTS.md")]
-    skills = 0
-    for d in (*at, *agents):
-        rules += sorted((d / "rules").rglob("*.md"))
-        skills += sum(1 for _ in (d / "skills").glob("*/SKILL.md"))
-    ours = [f"the Gemini tool's own rules, {said(f)}" for f in dict.fromkeys(rules) if f.is_file() and f.stat().st_size]
-    return hooks, [*ours, *([f"the names of the Gemini tool's own skills ({skills})"] if skills else [])]
-
-
-def not_now() -> str | None:
-    """Why the tool may not be started now, in a sentence for the director. Asked before the packet and again right before the
-    start: its files change outside the desk."""
-    try:
-        hooks = own_ways()[0]
-    except (OSError, RuntimeError):
-        hooks = ["its folder ~/.gemini cannot be read"]
-    return gemini_tool.credits_refusal() or (HOOKS.format(where=hooks[0]) if hooks else None)
 
 
 def environment(env) -> dict:
@@ -182,8 +139,8 @@ def readable(L, base: Path, stored, limit: int = FILE_MAX) -> tuple[str, str | N
         res, inside = at.file, isinstance(at, files_.WorldPath)
         parts = [x.lower() for x in (*at.stored.split("/"), path.name)] if inside else []
         name = at.stored if inside else path.name
-        if (not inside or res.suffix.lower() not in TEXT_EXT or any(x.startswith(".") or x == "_archive" for x in parts)
-                or fp.name_refused(L, res, path) or res.stat().st_nlink > 1):  # a hard link is another folder's file too
+        if (fp.stays_here(L, at, path) or res.suffix.lower() not in TEXT_EXT
+                or any(x.startswith(".") or x == "_archive" for x in parts)):
             return name, None, False
         with open(res, encoding="utf-8", errors="replace") as fh:
             text = fh.read(limit + 1)

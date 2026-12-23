@@ -42,7 +42,9 @@ says how to register it by hand); 8 the tool reported that it used AI credits, w
 it gave is kept and registered).
 
 The tool never spends past the plan: gemini_tool.py pins its settings and the variables that reach it, and nothing is sent
-while any settings file of its own has paid credits on or cannot be read (asked at the dry run and again before the start).
+while any settings file of its own has paid credits on or cannot be read, or it has a hooks file (gemini_tool.not_now: asked at the
+dry run and again before the start). Its own rules and skills are named in the list. No text goes that a Gemini turn would not be given:
+one that holds a key, has a key file's name, is a hard link or lies outside the world refuses the review and is named (withheld).
 """
 from __future__ import annotations
 
@@ -83,6 +85,9 @@ REVIEWS = "reviews"
 NOT_AS_KEPT = "what is in its place now is not what was added to the world, so it does not go without a press"
 OUTSIDE = "its file is not in the world's folder, so it does not go without a press"
 NOT_YOURS = "Claude added it after the switch went on, so it does not go without a press"
+OVER = ("it no longer goes by itself: review on arrival was switched off, or the take or picture was ruled, replaced, reviewed or "
+        "moved out of the film meanwhile")
+AGAIN = "then send the review again"
 HANDED = "handed to Gemini's tool: "  # the output's line from which on the files may have left this PC
 IMAGE_EXT = fp.REF_KINDS["image"]
 VIDEO_EXT = fp.REF_KINDS["video"]
@@ -636,6 +641,11 @@ def to_compare(L, item: Item) -> tuple[list[tuple[Path, list[tuple]]], list[str]
     places = list(dict.fromkeys(sh["location"] for sh in mine if sh.get("location")))
     for book, field, who in (("cast", "sheet", names), ("locations", "plate", places)):
         for n in who:
+            if item.ctx.get("arrival") and not (film and any(
+                    arrivals.shown_vouched(L.data, film, L.dir, sh["id"], "cast" if book == "cast" else "location", n) for sh in mine
+                    if n in (sh.get("cast") or []) or n == sh.get("location"))):
+                none.append(f"the {field} of {n}: {NOT_YOURS}")
+                continue
             entry = (L.data["bible"].get(book) or {}).get(n) or {}
             stored = entry.get(field)
             pics, what = pictures(stored, entry.get(f"{field}_sha1"), ["bible", book, n], (field, f"{field}_sha1")), f"the {field} of {n}"
@@ -700,9 +710,10 @@ def add_pictures(sends: list[dict], pictures: list[tuple[Path, list[tuple]]], ca
     return out
 
 
-def send_mark(brief: str, sends: list[dict]) -> str:
-    """What would be sent, as twelve characters: the brief and each file's name, contents and form."""
-    parts = [brief, *([s["name"], s["sha1"], s["proxy"]] for s in sends)]
+def send_mark(brief: str, sends: list[dict], own: list[str] = ()) -> str:
+    """What would be sent, as twelve characters: the brief, each file's name, contents and form, and what the tool adds of
+    its own."""
+    parts = [brief, *([s["name"], s["sha1"], s["proxy"]] for s in sends), *own]
     return hashlib.sha1(json.dumps(parts).encode("utf-8")).hexdigest()[:12]
 
 
@@ -772,9 +783,9 @@ def files_line(sends: list[dict]) -> str:
     return "Attached: " + ", ".join(s["name"] for s in sends if not s.get("shows")) + "."
 
 
-def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple[str, str]:
-    """(label, text) of the prompt the take was made with when the take remembers it, else the current one. as_kept: no text
-    when the file is no longer the one that was registered."""
+def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple[str, str, str | None]:
+    """(label, text, why none of it may go to Google or None) of the prompt the take was made with when the take remembers
+    it, else the current one. as_kept: no text when the file is no longer the one that was registered."""
     sl = job.get("prompt") or {}
     versions = sl.get("versions") or []
     want = ((take or {}).get("made_with") or {}).get("prompt", {}).get("v") if isinstance(
@@ -782,19 +793,67 @@ def prompt_text(L, job: dict, take: dict | None, as_kept: bool = False) -> tuple
     v = next((x for x in versions if x.get("v") == want), None) if want else None
     v = v or (fp.current(sl) if versions else None)
     if v is None:
-        return "no prompt version", ""
+        return "no prompt version", "", None
     at = files_.named(L.dir, v["path"])
-    try:
-        text = files_.text(at, "replace")
-    except files_.Outside:  # never uploaded: a world from an archive can name any file of this PC
-        return f"prompt {v['v']} (outside this world, not sent)", ""
+    try:  # a world from an archive can name any file of this PC
+        why = fp.stays_here(L, at, fp.abs_path(L, v["path"]))
+        text = "" if why else files_.text(at, "replace")
     except OSError:
-        return f"prompt {v['v']} (missing on disk: {v['path']})", ""
-    if as_kept and fp.facts(at.file)[0] != v.get("sha1"):
-        return f"prompt {v['v']} (its file was changed since it was registered, so its text is left out)", ""
+        return f"prompt {v['v']} (missing on disk: {v['path']})", "", None
+    if not why and as_kept and fp.facts(at.file)[0] != v.get("sha1"):
+        return f"prompt {v['v']} (its file was changed since it was registered, so its text is left out)", "", None
+    if not why and fp.holds_key(text):
+        why = "holds what reads as a key"
+    if why:
+        return f"prompt {v['v']} (it {why}, not sent)", "", why
     if len(text) > PROMPT_MAX:
         text = text[:PROMPT_MAX] + f"\n[cut at {PROMPT_MAX} characters]"
-    return f"prompt {fp.version_words(v)}", text
+    return f"prompt {fp.version_words(v)}", text, None
+
+
+KINDS = {"scenes": "scene", "shots": "shot", "jobs": "job", "takes": "take", "library": "library entry", "films": "film",
+         "cast": "cast member", "locations": "place", "lines": "line", "audio": "sound", "locks": "lock"}
+
+
+def keys_in(L, request: str) -> list[str]:
+    """What of the ledger's own words stands in the request and reads as a key, each named by where it is written."""
+    flat, found = " ".join(request.split()), {}
+
+    def goes(text: str) -> bool:
+        key = fp.key_in(text) if len(text) >= 20 else ""
+        return bool(key) and " ".join(key.split())[:12] in flat
+
+    def look(x, field: str, of: str) -> None:
+        if isinstance(x, str) and goes(x):
+            found[f"the {'description' if field == 'about' else field}{of}"] = None
+        elif isinstance(x, list):
+            for v in x:
+                ident = str(v.get("id") or v.get("n") or "") if isinstance(v, dict) else ""
+                look(v, field, f" of {KINDS[field]} {ident}" if ident and field in KINDS and not goes(ident) else of)
+        elif isinstance(x, dict):
+            for k, v in x.items():
+                named = field in ("cast", "locations") and isinstance(v, dict)
+                if goes(str(k)):
+                    found[f"the name of a {KINDS[field]}" if named else f"a name{of}"] = None
+                    look(v, str(k) if not named else field, f" of a {KINDS[field]}" if named else of)
+                else:
+                    look(v, field if named else str(k), f" of {KINDS[field]} {k}" if named else of)
+    look({k: v for k, v in L.data.items() if k != "log"}, "", "")
+    return list(found)
+
+
+def withheld(L, item, brief_name: str, request: str) -> list[str]:
+    """Why this request may not go to Google, one sentence for each text that holds it back: what a Gemini turn is held to."""
+    out = []
+    if item.kind == "take" and brief_name == "review":
+        why = prompt_text(L, item.ctx["job"], item.ctx["take"], bool(item.ctx.get("arrival")))[2]
+        if why:
+            out.append(f"the prompt of job {item.ctx['job']['id']} {why}, so it does not go to Google: "
+                       + ("take that out" if "reads as a key" in why else "write a new version of it") + f", {AGAIN}")
+    out += [f"{x} holds what reads as a key, so it does not go to Google: take that out, {AGAIN}" for x in keys_in(L, request)]
+    if not out and fp.holds_key(request):
+        out.append(f"the request, a file's name perhaps, holds what reads as a key, so it does not go to Google: take that out, {AGAIN}")
+    return out
 
 
 def unspoken(scenes: list[dict]) -> str:
@@ -818,7 +877,7 @@ def brief_take(L, item: Item, sends) -> list[str]:
     missing = [s for s, sh, _ in held if not sh] or ([] if cut_.filmed(take) else [s for s in job.get("shots") or [] if s not in have])
     if missing:
         lines.append(f"- not in the scene any more: {', '.join(missing)}")
-    label, text = prompt_text(L, job, take, bool(item.ctx.get("arrival")))
+    label, text, _ = prompt_text(L, job, take, bool(item.ctx.get("arrival")))
     lines += ["", f"The prompt the take was made from ({label}):", "<<<", text.strip() or "(none)", ">>>", ""]
     refs = targets.ref_entries(L, job, [])
     lines.append("References sent with the job:")
@@ -1111,7 +1170,8 @@ def remove_folder(d: Path) -> bool:
 
 
 def report_text(L, item: Item, sends, of: Path, model, brief: str, answer: str, log: files_.RunLog, cap: int,
-                check: str, brief_name: str = "review", not_sent: list[str] = (), arrival: str | None = None) -> str:
+                check: str, brief_name: str = "review", not_sent: list[str] = (), arrival: str | None = None,
+                own: list[str] = ()) -> str:
     rel = lambda p: fp.store_path(L, Path(p))  # noqa: E731
     head = [f"# Gemini review: {item.key}", "", f"- item: {item.key} ({item.label})", f"- brief: {brief_name}",
             *([f"- sent by: the review on arrival of film {arrival}, not a press"] if arrival else []),
@@ -1127,6 +1187,7 @@ def report_text(L, item: Item, sends, of: Path, model, brief: str, answer: str, 
                 else f"the file as it is ({sent_size(s['bytes'])})")
         what = f"compared with {s['shows']}, {s['name']}" if s.get("shows") else f"file {s['name']}"
         head.append(f"- {what}: {rel(s['src'])}, sha1 {s['sha1']}, sent {sent}")
+    head += [f"- sent too: {x}" for x in own]
     head += [f"- not sent: {x}" for x in not_sent]
     head += [f"- model: {model or 'the tool default (not named on the command line)'}",
              "- by: gemini, through the agy command-line tool", f"- read check: {check}", f"- date: {fp.now()}",
@@ -1209,9 +1270,10 @@ def run(argv=None) -> int:
         blockers.append("the agy command-line tool is not installed on this PC (or give --reviewer-tool)")
     elif tool.lower().endswith((".cmd", ".bat")):  # cmd.exe reads the settings' quotes again: credits might stay on
         blockers.append("the agy tool here is a batch file, which cannot be given its settings safely: install agy itself")
-    paid = gemini_tool.credits_refusal()
-    if paid:
-        blockers.append(paid)
+    held_now = gemini_tool.not_now()
+    if held_now:
+        blockers.append(held_now)
+    own = own_ways()
     if any(s["proxy"] for s in sends) and not ffmpeg:
         blockers.append("a proxy is needed and ffmpeg is not on this PC's PATH (or give --ffmpeg)")
     for item.ctx["words"] in CUT_WORDS:
@@ -1220,7 +1282,9 @@ def run(argv=None) -> int:
         long = len(subprocess.list2cmdline(cmd)) > CMDLINE_MAX
         if not long or item.kind != "cut":
             break
-    mark = send_mark(brief, sends)
+    mark = send_mark(brief, sends, own)
+    kept = withheld(L, item, a.brief, brief)
+    blockers += kept
     if long:
         blockers.append(f"the film has {len(shots_on(item))} shots, more than one request can name: review its takes one at a time"
                         if item.kind == "cut" else f"the brief makes the command line longer than {CMDLINE_MAX} characters: "
@@ -1236,7 +1300,7 @@ def run(argv=None) -> int:
 
     print(f"item: {item.key}: {item.label}")
     print(f"brief ({a.brief}):")
-    print(brief)
+    print("(not shown: it holds what reads as a key)" if fp.holds_key(brief) or keys_in(L, brief) else brief)
     print("would send:" if not a.go else "sends:")
     for s in sends:
         for p in s.get("parts", ()):
@@ -1250,6 +1314,8 @@ def run(argv=None) -> int:
               + (f"; {s['shows']}" if s.get("shows") else ""))
     for x in not_sent:
         print(f"  not sent: {x}")
+    for x in own:
+        print(f"  sent too: {x}")
     print("command (run in a fresh temp folder holding only those files; -p is the brief above):")
     print("  " + subprocess.list2cmdline([*cmd[:cmd.index("-p") + 1], "<brief>", *cmd[cmd.index("-p") + 2:]]))
     print(f"writes: {REVIEWS}/{slug(item.key)}_<stamp>.md" + (" (each fact it lists becomes a flag on its shot)" if fields else "")
@@ -1265,7 +1331,15 @@ def run(argv=None) -> int:
         raise Refused(blockers[0] + (f" (and {len(blockers) - 1} more above)" if len(blockers) > 1 else ""))
     if a.expect and a.expect != mark:
         raise Refused("what would be sent changed since it was shown: prepare the review again")
-    return go(L, a, item, sends, of, brief, cmd, cap, ffmpeg, ffprobe, not_sent)
+    return go(L, a, item, sends, of, brief, cmd, cap, ffmpeg, ffprobe, not_sent, own)
+
+
+def own_ways() -> list[str]:
+    """What the tool adds to every request of its own, in words."""
+    try:
+        return gemini_tool.own_ways()[1]
+    except (OSError, RuntimeError):  # not_now refuses the start then
+        return []
 
 
 FOLDER, JOIN = "film_review_", "_join"  # a run's folders in this PC's temp folder; beside them <name>.lock, held while it goes
@@ -1344,7 +1418,20 @@ def put(s: dict, tmp: Path, ffmpeg, log: files_.RunLog) -> str | None:
     return why
 
 
-def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, ffmpeg, ffprobe, not_sent) -> int:
+def refused_now(L, a, item: Item, brief: str) -> str | None:
+    """Why it may not go after all, asked right before the tool is started: joining a cut or shrinking a file takes minutes."""
+    if why := gemini_tool.not_now():
+        return why
+    if why := withheld(L, item, a.brief, brief):
+        return why[0]
+    if a.arrival:
+        held = item.ctx.get("take") or item.ctx.get("version") or item.ctx.get("entry") or {}
+        if not arrivals.stands(fp.Ledger(str(L.dir)).load().data, a.arrival, L.dir, item.key, held.get("path")):
+            return OVER
+    return None
+
+
+def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, ffmpeg, ffprobe, not_sent, own=()) -> int:
     log = files_.RunLog(L.dir / REVIEWS, f"{slug(item.key)}_{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}", but=".md")
     report = log.path.with_suffix(".md")  # its stem is the report's
     tmp, lock = run_folder()
@@ -1397,14 +1484,14 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             print(f"refused: the temp folder held files other than the reviewed ones; nothing was sent; log "
                   f"{fp.posix(log.path)}")
             return EXIT_REFUSED
-        paid = gemini_tool.credits_refusal()  # joining a cut or shrinking a file can take minutes
-        if paid:
-            log.add(f"refused: {paid}")
-            print(f"refused: {paid}; nothing was sent; log {fp.posix(log.path)}")
-            return EXIT_REFUSED
         ran = gemini_tool.build(cmd[1] if cmd[0] == sys.executable else cmd[0])
         if ran:
             log.add(f"tool: {gemini_tool.CHECKED.get(ran[0]) or 'a version the desk was not checked with'}, sha1 {ran[0]}")
+        why = refused_now(L, a, item, brief)
+        if why:
+            log.add(f"refused: {why}")
+            print(f"refused: {why}; nothing was sent; log {fp.posix(log.path)}")
+            return EXIT_REFUSED
         log.add(f"{fp.now()} start: {subprocess.list2cmdline(cmd)}")
         print(f"{HANDED}{len(sends)} {'file' if len(sends) == 1 else 'files'}, {sent_size(sent)}", flush=True)
         try:
@@ -1456,6 +1543,10 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
         for line, named in denied:
             if any(not s.get("shows") for s in named) or not (named or (verified and unopened(text, sends))):
                 log.add(f"failed: a tool action was denied: {line}")
+                if paid:
+                    print(f"credits: {CREDITS}; the reviewer was not allowed to open the file, so its answer is not kept; log "
+                          f"{fp.posix(log.path)}")
+                    return EXIT_CREDITS
                 print(f"failed: the reviewer was not allowed to open the file, so its answer is not kept; log "
                       f"{fp.posix(log.path)}")
                 return EXIT_FAILED
@@ -1466,7 +1557,7 @@ def go(L, a, item: Item, sends, of: Path, brief: str, cmd: list[str], cap: int, 
             of = report.with_name(report.stem + cut_reel.LIST_SUFFIX)
             files_.swap_in(of, files_.as_json(cut_reel.note(item.ctx["cut"], item.ctx["film"], seen)))
         files_.swap_in(report, files_.as_text(report_text(L, item, sends, of, model, brief, text, log, cap, check, a.brief,
-                                                          not_sent, a.arrival)))
+                                                          not_sent, a.arrival, own)))
         log.add(f"{fp.now()} report {fp.posix(report)}")
         reg = [*tool_cmd(a.fp), "report", str(L.dir), "add", "--item", item.key, "--by", "gemini", "--file",
                str(report), "--of", str(of)] + (["--model", model] if model else [])

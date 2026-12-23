@@ -4885,7 +4885,7 @@ class App:
                 cmd, cwd, env = self.claude_command(name, session, model, focus, extra, only=only), self.turn_cwd(name), self.turn_env()
             if who == GEMINI:
                 run.folder = cwd
-                if why := gemini_turn.not_now():  # its settings are its own: they can have changed while the text was put together
+                if why := gemini_tool.not_now():  # its settings are its own: they can have changed while the text was put together
                     raise HttpError(409, why)
             else:
                 run.folder = Path(tempfile.mkdtemp(prefix=SETTINGS_FOLDER))
@@ -4941,14 +4941,14 @@ class App:
         reply = self.find_reply(name, item, of) if of else None
         st = self.read_thread(name, item.key, keep=gemini_turn.TALK_TURNS) or thread_state([])
         p = self.gemini_packet(name, item, {"film": film}, gemini_turn.talk(talk_turns(st)), reply)
-        return {"sent": [*gemini_turn.own_ways()[1], *p.sent], "left_out": p.left_out}
+        return {"sent": [*gemini_tool.own_ways()[1], *p.sent], "left_out": p.left_out}
 
     @staticmethod
     def gemini_launch(tool: list[str], turn: Turn, p: gemini_turn.Packet, ask: str, message: str,
                       intro: str = gemini_turn.INTRO) -> tuple:
         """What start_claude needs for a Gemini turn: the tool's command, a new empty folder, a bare environment, and the
         whole text on its stdin. turn.sent names what went, for the page and the thread."""
-        turn.sent = [f"sent {x}" for x in (*gemini_turn.own_ways()[1], *p.sent)] + [f"not sent: {x}" for x in p.left_out]
+        turn.sent = [f"sent {x}" for x in (*gemini_tool.own_ways()[1], *p.sent)] + [f"not sent: {x}" for x in p.left_out]
         data = gemini_turn.stdin(p.text(ask, message, intro))
         return gemini_turn.command(tool), Path(tempfile.mkdtemp(prefix="desk_gemini_")), gemini_turn.environment(os.environ), data
 
@@ -5923,7 +5923,7 @@ class App:
             raise bad(gemini_turn.HOLDS_KEY)
         if turn.who == GEMINI and tool is None:  # before the director's line is written
             raise HttpError(503, gemini_turn.NOT_FOUND)
-        why = gemini_turn.not_now() if turn.who == GEMINI else None
+        why = gemini_tool.not_now() if turn.who == GEMINI else None
         if why:
             raise HttpError(409, why)
         if mode == CHECK:
@@ -6023,7 +6023,7 @@ class App:
             return self.key_link(name, L, key)
 
         return {"running": bool(run and run.mode == CHECK), "ready": any(s["script"] for s in given), "missing": missing,
-                "sends": [*gemini_turn.own_ways()[1], *(s["label"] for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
+                "sends": [*gemini_tool.own_ways()[1], *(s["label"] for s in given if consistency.whole(s))], "cut": consistency.cut(given), "ended": ended,
                 "time": film_runs.run_times.last_said(self.paid.times(), "turn", self.paid.reviewer_kind(), f"{CHECK}-{GEMINI}",
                                                       "check"),
                 "last": consistency.shown(reads, given, L.data, link)}

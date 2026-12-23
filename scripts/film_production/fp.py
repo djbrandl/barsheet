@@ -195,15 +195,20 @@ _PLAIN_PART = re.compile(r"[a-z]{0,45}(?:[A-Z][a-z]{1,20}){0,6}\d{0,6}|[A-Z]{1,2
 def holds_key(text: str) -> bool:
     """A text that holds a private key or a key of a known form, or is little else than one long unbroken string that is no
     name, path, address or time."""
+    return bool(key_in(text))
+
+
+def key_in(text: str) -> str:
+    """The first of what reads as a key in a text (holds_key), "" when nothing does."""
     text = text.replace("\0", "")  # UTF-16 read as UTF-8
-    if KEY_MARKS.search(text):
-        return True
+    if m := KEY_MARKS.search(text):
+        return m[0]
     long = max((x.strip(".:~/-") for x in _LONG.findall(text)), key=len, default="")
     if len(long) < 20 or len(set(long)) < 8 or len(long) > 5000 or "://" in long or re.search(r"\.[A-Za-z][A-Za-z0-9]{1,4}$", long):
-        return False
+        return ""
     if sum(map(len, text.split())) - len(long) > min(KEY_REST, len(long)):
-        return False
-    return sum(len(x) for x in re.split(r"[_\-+/=.:~]", long) if not _PLAIN_PART.fullmatch(x)) >= 12
+        return ""
+    return long if sum(len(x) for x in re.split(r"[_\-+/=.:~]", long) if not _PLAIN_PART.fullmatch(x)) >= 12 else ""
 
 
 def holds_a_key(path: Path) -> bool:
@@ -7394,6 +7399,16 @@ def name_refused(L: Ledger | None, *paths: Path) -> bool:
     """One of the paths has a key's name and leads to a file the ledger does not name."""
     odd = [p for p in paths if reads_as_secret(p.name)]
     return bool(odd) and (L is None or any(os.path.normcase(str(p.resolve())) not in named_files(L) for p in odd))
+
+
+def stays_here(L: Ledger, at, path: Path) -> str | None:
+    """Why no word of this text file goes to Google, in a turn or a review, in words that follow its name; None when only what
+    it says is left to be looked at (holds_key). at: the file as files.named has it; path: as the ledger names it."""
+    if not isinstance(at, files_.WorldPath):
+        return "lies outside this world"
+    if name_refused(L, at.file, path):
+        return "has a key file's name"
+    return "is a file of another folder too (a hard link)" if at.file.stat().st_nlink > 1 else None
 
 
 def archive_leaves(L: Ledger | None, named=()):
