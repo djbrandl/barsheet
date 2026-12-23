@@ -3429,6 +3429,9 @@ def cmd_shot(a):
     created = shot is None
     if created:
         shot = new_shot(a.shot_id)
+        plan = current(slot("scene", sc, "plan"))
+        if plan:  # added by hand beside this plan: it stands with the plan's own shots until another plan is in use
+            shot["beside_plan"] = plan["v"]
         sc["shots"].append(shot)
     if a.range is not None:
         shot["range_s"] = [num(lo), num(hi)]

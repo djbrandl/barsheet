@@ -1,5 +1,5 @@
 // barsheet: the Storyboard step (#/p/<world>/f/<film>/storyboard[/<scene>[/<shot>]]). One scene of the film at a time:
-// its five rungs, then its shots as boards or its beats with the shots that cover them. A shot opens in a wide dialog,
+// its five rungs, the beats no shot covers yet, then its shots as boards. A shot opens in a wide dialog,
 // and the route holds that shot.
 
 import { api } from "../api.js";
@@ -29,7 +29,6 @@ let live = null;
 // A note typed in a shot's dialog and not sent, kept for this page session (leaving the view does not drop it).
 const NOTE_DRAFTS = new Map(); // "<project>\n<shot id>" -> text
 const draftKey = (L, shotId) => `${L.project}\n${shotId}`;
-let layout = "boards"; // "boards" | "beats"; the route does not hold it, leaving the view does not reset it
 
 // ----------------------------------------------------------------------------- small helpers
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -146,7 +145,7 @@ function apply(L) {
   const scene = currentScene(L);
   const want = L.ctx.params[1] || null;
   const missing = !!(scene && want && !findShot(scene, want));
-  const key = [scene ? scene.id : "", L.sig, layout, missing ? want : "", hasScript(L), hasText(L)].join("|");
+  const key = [scene ? scene.id : "", L.sig, missing ? want : "", hasScript(L), hasText(L)].join("|");
   if (key !== L.paintKey) {
     L.paintKey = key;
     render(L, scene, missing ? want : null);
@@ -199,7 +198,7 @@ function page(L, scene, missingShot) {
             : keyed(button("Ask Claude to write the beats", {
                 onClick: () => L.ctx.discuss(`rung:${scene.id}/beats`, `the beats of ${scene.id}`, { mode: "revise", text: `Write the purpose card and the beats list for ${scene.id}.` }),
               }), "write-beats"))
-      : [layout === "beats" ? beatsBody(L, scene) : boardsBody(L, scene), historyFold(L, scene)]);
+      : [uncovered(L, scene), boardsBody(L, scene), historyFold(L, scene)]);
 }
 
 function head(L, scene) {
@@ -227,11 +226,6 @@ function head(L, scene) {
     scene.rungs.beats ? assumedCard(L.ctx, { scope: scene.id, kind: "beats", v: scene.rungs.beats.v, seen: scene.rungs.beats.seen, items: scene.assumed, what: `the beats of ${scene.id}`, onDone: () => afterWrite(L) }) : null,
     scene.beats_problem ? h("div", { class: "small faint sb-problem" }, `The beats could not be read here: ${scene.beats_problem}`) : null,
     h("div", { class: "row wrap sb-toolbar" },
-      h("div", { class: "sb-toggle", attrs: { role: "group", "aria-label": "Layout" } }, [["boards", "Boards"], ["beats", "Beats"]].map(([k, l]) =>
-        keyed(h("button", {
-          class: `btn small${layout === k ? " primary" : ""}`, type: "button", attrs: { "aria-pressed": layout === k ? "true" : "false" },
-          on: { click: () => { if (layout !== k) { layout = k; apply(L); } } },
-        }, l), `layout:${k}`))),
       h("span", { class: "spacer" }),
       scene.shots.length && !scene.shots.some((sh) => sh.job && sh.job.prompt) ? keyed(draftButton(L.ctx, "scenes-to-prompt", scene.id, "Draft a prompt from the storyboard"), "draft-prompt") : null,
       keyed(button("Add a shot", { small: true, onClick: () => openShotAdd(L.ctx, scene.id) }), "add-shot"),
@@ -422,26 +416,27 @@ function historyFold(L, scene) {
     h("div", { class: "grid sb-cards" }, scene.history.map((s) => shotCard(L, scene, s, false))));
 }
 
-// ----------------------------------------------------------------------------- beats
-function beatRow(L, scene, b) {
-  const chips = b.shots.map((id) => {
-    const s = findShot(scene, id);
-    return s
-      ? keyed(h("a", { class: "btn small sb-shotlink", href: storyHref(L.project, scene.id, s.id), title: s.id }, s.short), `beatshot:${b.n}:${s.id}`)
-      : h("span", { class: "small faint mono", title: id }, shortOf(id));
-  });
-  return h("div", { class: "sb-beat" },
-    h("span", { class: "sb-beat-n mono muted" }, b.n),
-    h("div", { class: "sb-beat-text" },
-      b.text || "",
-      b.tags.length ? h("div", { class: "sb-tags" }, b.tags.map((t) => h("span", { class: "sb-tag" }, t))) : null),
-    h("div", { class: "row wrap sb-beat-shots" }, chips.length ? chips : h("span", { class: "small amber" }, "no shot")));
-}
-
-function beatsBody(L, scene) {
-  if (!scene.beats.length) return emptyState("No beats listed for this scene.");
-  return h("div", { class: "sb-groups" }, placeIn(scene, scene.beats, (b) => b.n).map((g) =>
-    h("div", { class: "sb-group" }, groupHead(g), h("div", { class: "sb-beats" }, g.items.map((b) => beatRow(L, scene, b))))));
+// ----------------------------------------------------------------------------- beats no shot covers
+/** One line that says how many beats have no shot, opening to those beats; null when every beat has one. Open while the
+ * scene has no shot at all: its beats are then all there is to read. */
+function uncovered(L, scene) {
+  const list = scene.beats.filter((b) => !b.shots.length);
+  if (!list.length) return null;
+  const key = `uncovered:${scene.id}`, shut = `shut:${key}`;
+  const none = !scene.shots.length;
+  return h("details", {
+    class: "sb-fold sb-uncovered", open: none ? !L.open.has(shut) : L.open.has(key),
+    on: { toggle: (e) => {
+      const [on, off] = e.currentTarget.open ? [key, shut] : [shut, key];
+      L.open.add(on);
+      L.open.delete(off);
+    } },
+  },
+    h("summary", { dataset: { key: `fold:${key}` } }, `${list.length} ${list.length === 1 ? "beat has" : "beats have"} no shot yet`),
+    h("div", { class: "sb-beats" }, list.map((b) => h("div", { class: "sb-beat" },
+      h("span", { class: "sb-beat-n mono muted" }, b.n),
+      h("div", { class: "sb-beat-text" }, b.text || ""),
+      keyed(button("Add a shot for it", { small: true, title: `Add a shot for beat ${b.n}`, onClick: () => openShotAdd(L.ctx, scene.id, String(b.n)) }), `add-shot:${b.n}`)))));
 }
 
 // ----------------------------------------------------------------------------- shot detail

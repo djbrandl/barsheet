@@ -2673,15 +2673,20 @@ class App:
                 "action": (led or {}).get("action")}
 
     def scene_shots(self, base: Path, sc: dict) -> tuple[list[dict], list[dict], str | None]:
-        """(the plan's shots, the ledger's that the plan does not name, what is wrong with the plan); without a usable
+        """(the scene's shots, the earlier ones, what is wrong with the plan). The scene's are the plan's and those added
+        by hand beside it, in the order of their times; a ledger shot that is neither is an earlier one. Without a usable
         plan the ledger's own shots stand in."""
         rows, problem = self.plan_rows(base, sc)
         if rows is None:
             return [self.shot_fields(sc, x, None) for x in sc["shots"]], [], problem
         led = {x["id"]: x for x in sc["shots"]}
         shots = [self.shot_fields(sc, led.get(f"{sc['id']}_{row['nn']}"), row) for row in rows]
-        seen = {f["id"] for f in shots}
-        return shots, [self.shot_fields(sc, x, None) for x in sc["shots"] if x["id"] not in seen], problem
+        seen, v = {f["id"] for f in shots}, fp.current(fp.slot("scene", sc, "plan"))["v"]
+        rest = [x for x in sc["shots"] if x["id"] not in seen]
+        added = [self.shot_fields(sc, x, None) for x in rest if x.get("beside_plan") == v]
+        if added:
+            shots = sorted(shots + added, key=lambda f: f["range_s"][0] if f["range_s"] else math.inf)
+        return shots, [self.shot_fields(sc, x, None) for x in rest if x.get("beside_plan") != v], problem
 
     def story_scene(self, L: fp.Ledger, name: str, base: Path, sc: dict) -> dict:
         data = L.data
@@ -2705,8 +2710,9 @@ class App:
         shots, history, plan_problem = self.scene_shots(base, sc)
         ledger_shots = {x["id"]: x for x in sc["shots"]}
         refs_cache: dict[str, list[Path]] = {}
-        for in_plan, group in ((True, shots), (False, history)):
+        for group in (shots, history):
             for f in group:
+                in_plan = f in shots and (ledger_shots.get(f["id"]) or {}).get("beside_plan") is None
                 self.shot_extras(name, base, sc, f, in_plan, bar_s, ledger_shots.get(f["id"]), ladder_ids, stills,
                                  previs_pngs, refs_cache, L.data["scenes"])
         beats = self.beats_view(base, sc)

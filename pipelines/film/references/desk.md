@@ -117,6 +117,10 @@ Where a step holds nothing and the step before has something, a button asks for 
 
 **Describe this picture.** Under More on a cast member's sheet, a place's plate and a picture of the library, in Assets (Review with Gemini is there too, and under More on each picture to choose from). One dialog: the picture and its description now on one side; on the other what would go to Google, and after Send to Gemini its description of what the picture shows. The request does not hold the words the entry has now. The new words can be changed; "Use these words" saves them as the entry's description, the same save as its form, closes the dialog and offers Undo, which leaves words written since alone; nothing is saved before that press. Words over the length limit say how many characters to take out. A real design keeps its source and its source pictures. A locked entry can take new words: its lock holds the picture. A description of an earlier picture, or one that does not show it opened the picture, is not offered.
 
+## Storyboard: beats with no shot
+
+Above the shots one line says how many beats of the scene have no shot yet, and opens to those beats, each with "Add a shot for it"; it is gone when every beat has one, and open from the start while the scene has no shot. A shot added by hand beside a plan stands among the plan's shots and covers its beats until another version of the plan is in use; then it is one of the earlier shots, as is any shot the plan in use does not name.
+
 ## Storyboard: continuity
 
 Under a scene's head, "Continuity" holds its time of day, the props nobody carries and, for each cast member in its shots or lines, wardrobe, props and injuries. "Add someone" takes in a cast member that no shot or line of the scene names. A job's page on Shots shows the same beside the prompt, a line each, to read only. The folded line says how many clashes there are. Each is named with both scenes and both values, and is listed with what is out of date on the film's page.

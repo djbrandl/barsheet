@@ -1531,6 +1531,7 @@ def build_beta(root: Path) -> Path:
     ledger_shots = {s["id"]: s for s in sc["shots"]}
     ledger_shots["s01_sh010"]["size"] = "wide"                # the ledger's value wins over the plan row
     ledger_shots["s01_sh020"]["intent"] = None                # a null in the ledger takes the plan row's value
+    del ledger_shots["s01_sh005"]["beside_plan"]              # one from before the plan in use
     ledger_shots["s01_sh010"]["location"] = "subway car"
     ledger_shots["s01_sh010"]["cast"] = ["Bronson"]
     cur = next(v for v in sc["artifacts"]["blockout"]["versions"] if v["v"] == sc["artifacts"]["blockout"]["current"])
@@ -1599,6 +1600,26 @@ def test_storyboard_has_rungs_structure_beats_and_plan_shots_with_their_pictures
     assert (old["id"], old["in_plan"], old["range_s"], old["bars"], old["beats"]) == ("s01_sh005", False, [0, 2], [1, 2], [])
     assert old["job"]["id"] == "j_h" and old["job"]["on_ladder"] is True and old["job"]["takes"] == []
     assert old["pictures"]["still"] is None and old["pictures"]["previs"] == [] and old["notes"] == []
+
+
+def test_a_shot_added_by_hand_stands_with_the_plans_and_covers_its_beats(desk, beta):
+    """Until another plan is in use; then it is one of the earlier shots."""
+    beats = beta / "scenes/s01/beats_v001.md"
+    text = beats.read_text(encoding="utf-8")
+    assert "4. She has no eyes." in text
+    beats.write_text(text.replace("4. She has no eyes.", "4. She has no eyes.\n5. He runs."), encoding="utf-8")
+    read = lambda: desk.get("/api/projects/beta/storyboard")[1]["scenes"][0]  # noqa: E731
+    assert [b["n"] for b in read()["beats"] if not b["shots"]] == [5]
+    assert fp.main(["shot", str(beta), "s01", "add", "s01_sh015", "--range", "3", "4", "--beats", "5"]) in (0, None)
+    sc = read()
+    assert [(s["id"], s["in_plan"]) for s in sc["shots"]] == [("s01_sh010", True), ("s01_sh015", False), ("s01_sh020", True)]
+    assert all(b["shots"] for b in sc["beats"]) and [s["id"] for s in sc["history"]] == ["s01_sh005"]
+    again = beta / "scenes/s01/plan_again.md"
+    again.write_text((beta / "scenes/s01/plan_v001.md").read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert fp.main(["adopt", str(beta), "s01", "plan", str(again)]) in (0, None)
+    sc = read()
+    assert [s["id"] for s in sc["shots"]] == ["s01_sh010", "s01_sh020"]
+    assert sorted(s["id"] for s in sc["history"]) == ["s01_sh005", "s01_sh015"]
 
 
 def test_storyboard_of_a_scene_with_no_plan_that_parses_gives_ledger_fields_and_a_reason(desk):

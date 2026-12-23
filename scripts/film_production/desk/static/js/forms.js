@@ -256,12 +256,14 @@ export function openShotForm(ctx, scene, id, onRemoved) {
   });
 }
 
-/** Add a shot to a scene (shot.add). */
-export function openShotAdd(ctx, scene) {
+/** Add a shot to a scene (shot.add); `beats`: the beat numbers it begins with. */
+export function openShotAdd(ctx, scene, beats) {
   return formDialog(ctx, `Add a shot to ${scene}`, {
     build: (data, again, close, added) => {
       const form = fieldForm({
-        project: ctx.project, op: "shot.add", fixed: { scene }, fields: shotFields(data, true), values: { id: data.model.next.shots[scene] }, saveLabel: "Add the shot", model: data.model,
+        project: ctx.project, op: "shot.add", fixed: { scene }, model: data.model,
+        // beats it begins with are saved untouched too
+        fields: shotFields(data, true).map((f) => (beats && f.key === "beats" ? { ...f, always: true } : f)), values: { id: data.model.next.shots[scene], beats }, saveLabel: "Add the shot",
         onSaved: async (res) => { added(res); await refreshAll(ctx).catch(() => {}); },
       });
       return { el: form.el };

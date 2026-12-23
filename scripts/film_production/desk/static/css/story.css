@@ -25,7 +25,6 @@ button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
 .sb-rung-name { font-weight: 600; }
 
 .sb-toolbar { gap: 10px; }
-.sb-toggle { display: inline-flex; gap: 4px; }
 
 /* ---------------------------------------------------------------- groups and cards */
 .sb-groups { display: flex; flex-direction: column; gap: 20px; }
@@ -73,13 +72,12 @@ button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
 .sb-empty .empty { align-self: stretch; }
 .sb-missing { max-width: 90ch; }
 
-/* ---------------------------------------------------------------- beats layout */
+/* ---------------------------------------------------------------- beats no shot covers */
 .sb-beats { display: flex; flex-direction: column; }
-.sb-beat { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(120px, auto); gap: 14px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--line-soft); }
+.sb-beat { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--line-soft); }
 .sb-beat-n { text-align: right; padding-top: 2px; }
 .sb-beat-text { overflow-wrap: anywhere; max-width: 90ch; }
-.sb-beat-shots { gap: 6px; justify-content: flex-end; }
-.sb-shotlink { color: var(--text); }
+.sb-uncovered > summary { color: var(--amber); font-size: 13px; }
 .sb-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .sb-tag { font-size: 12px; padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
 .sb-beat-full .sb-tags { display: inline-flex; margin: 0 0 0 8px; }
@@ -107,7 +105,7 @@ button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
 .sb-pickitem:hover { background: var(--raised); border-color: var(--grey); }
 .sb-pickitem.on { background: var(--raised); border-color: var(--text); }
 
-@media (max-width: 760px) { .sb-beat { grid-template-columns: 28px minmax(0, 1fr); } .sb-beat-shots { grid-column: 2; justify-content: flex-start; } }
+@media (max-width: 760px) { .sb-beat { grid-template-columns: 28px minmax(0, 1fr); } .sb-beat > .btn { grid-column: 2; justify-self: start; } }
 .sb-picbtn { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 
 /* ---------------------------------------------------------------- the Idea and Script steps (st-*; columns in forms.css) */
