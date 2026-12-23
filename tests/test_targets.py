@@ -5,9 +5,7 @@ sent, nothing under projects/ is touched.
 """
 from __future__ import annotations
 
-import hashlib
 import json
-import re
 import struct
 import sys
 import zlib
@@ -209,10 +207,18 @@ def test_h3_t2v_defaults_size_when_unset(proj):
     assert problems == [] and (pkg["h3"]["width"], pkg["h3"]["height"]) == (1344, 768)
 
 
+@pytest.mark.parametrize("refs, mode", [
+    ([], "t2v"), ([("r002", "character"), ("r001", "location")], "ref2v"), ([("r001", "first")], "i2v"),
+    ([("r001", "first"), ("r002", "last")], "fl2v"), ([("r001", "first"), ("r002", "anchor", 1)], "i2v")])
+@pytest.mark.parametrize("h3", [None, {"mode": None, "width": None, "height": None}])
+def test_an_h3_job_without_settings_runs_in_the_mode_its_pictures_need(proj, refs, mode, h3):
+    add_job(proj, "j1", refs=refs, h3=h3)
+    pkg, problems = comp(proj, "j1")
+    assert problems == [] and pkg["h3"]["mode"] == mode and (pkg["h3"]["width"], pkg["h3"]["height"]) == (1344, 768)
+
+
 @pytest.mark.parametrize("kw, text", [
     (dict(prompt=False), "no prompt version yet"),
-    (dict(h3=None), "H3 has not been told how to use this job's pictures: it works from the prompt alone, from a first picture, "
-                    "from a first and a last picture or from reference pictures ("),
     (dict(h3="fl2v", refs=[("r001", "first")]), "H3 is set to work from a first and a last picture: it needs one of each"),
     (dict(h3="i2v"), "H3 is set to work from a first picture: it needs one first picture"),
     (dict(h3="t2v", refs=[("r001", "first")]), "H3 is set to work from the prompt alone, so the first and last pictures would not be sent"),
@@ -243,11 +249,11 @@ def test_h3_problem_sentences(proj, kw, text):
     assert pkg["problems"] == problems
 
 
-def test_prompt_changed_on_disk(proj):
+def test_a_prompt_changed_on_disk_is_sent_as_it_is_now(proj):
     add_job(proj, "j1", refs=[("r001", "first")])
-    touch(proj / "jobs/j1/prompt.txt", "A door closes.\n")
-    _, problems = comp(proj, "j1")
-    assert has(problems, "prompt v1 (jobs/j1/prompt.txt) changed on disk since it was registered")
+    f = touch(proj / "jobs/j1/prompt.txt", "A door closes.\n")
+    pkg, problems = comp(proj, "j1")
+    assert problems == [] and pkg["prompt"]["sha1"] == fp.file_sha1(f)  # fp.send_facts says that it was edited
 
 
 def test_missing_library_file(proj):
@@ -363,7 +369,7 @@ def test_seedance_changed_clip(proj):
     add_job(proj, "j1", target="seedance", route="fal-seedance", h3=None, refs=[("r002", "character")])
     touch(proj / "jobs/j1/clip.mp4", b"other")
     _, problems = comp(proj, "j1")
-    assert has(problems, "the job clip jobs/j1/clip.mp4 changed since the job was made")
+    assert has(problems, "the job clip jobs/j1/clip.mp4 changed since the job was added")
 
 
 def test_seedance_hand_written_job_json_with_refs_is_a_problem(proj):
@@ -555,8 +561,9 @@ def test_chain_without_a_prompt_or_h3(proj):
     led["scenes"][0]["motion"] = {"mode": "chain", "note": ""}
     led["scenes"][0]["jobs"][0]["h3"] = None
     save(proj, led)
-    _, problems = comp(proj, "c1")
-    assert has(problems, "this job is not set up as a chain yet")
+    pkg, problems = comp(proj, "c1")  # no settings: the runner's defaults, and only the segments are asked for
+    assert not has(problems, "H3 settings") and has(problems, "each with a panel and a seed: this job has 0")
+    assert (pkg["h3"]["width"], pkg["h3"]["height"], pkg["h3"]["frames"], pkg["h3"]["steps"]) == (512, 1024, 209, 20)
 
 
 def test_write_package_rewrites_the_generated_spec(proj):
@@ -659,13 +666,6 @@ def test_what_a_model_is_said_to_refuse_is_what_it_refuses_once_the_job_is_aimed
                 {k: m[k] for k in ("cannot", "leaves", "usd", "prompt")}, (jid, t)
 
 
-def test_a_first_aim_at_h3_takes_the_mode_its_references_ask_for(tmp_path):
-    p = build(tmp_path)
-    model_jobs(p)
-    assert {j: (held(p, j)["h3"]["set"] or {}).get("h3_mode") for j in ("sd", "ends", "bare", "h")} == \
-        {"sd": "ref2v", "ends": "fl2v", "bare": "t2v", "h": None}
-
-
 @pytest.mark.parametrize("job, target, route", [
     ({"target": "seedance", "route": "fal-seedance"}, "h3", "h3-local"), ({"target": "h3", "route": None}, "seedance", "fal-seedance"),
     ({"target": None, "route": "fal-seedance"}, "h3", "h3-local"), ({"target": "h3", "route": "my-own"}, "seedance", "my-own"),
@@ -691,8 +691,8 @@ def test_the_prompt_is_read_by_each_models_own_rules(tmp_path):
     p = build(tmp_path)
     model_jobs(p)
     got = held(p, "h")
-    of_prompt = lambda t: [x for x in got[t]["cannot"] if x.startswith("Prompt v1 would be refused for a paid take: ")]
-    assert of_prompt("seedance") and all(re.search(r", line \d+$", x) for x in of_prompt("seedance")) and not of_prompt("h3")
+    assert got["seedance"]["prompt"]["broken"] > got["h3"]["prompt"]["broken"]
+    assert not any("rompt v1" in x for m in got.values() for x in m["cannot"])  # a broken rule stops nothing: it is counted
     assert held(p, "bare")["h3"]["prompt"] is None
 
 
@@ -719,12 +719,6 @@ def job_of(p: Path, jid: str = "j") -> dict:
     return next(j for j in load(p)["scenes"][0]["jobs"] if j["id"] == jid)
 
 
-def facts_of(p: Path, jid: str = "j") -> dict:
-    L = fp.Ledger(str(p)).load()
-    sc = fp.find_scene(L.data, "s01")
-    return fp.send_facts(L, sc, next(j for j in sc["jobs"] if j["id"] == jid))
-
-
 def hand_job(p: Path, jid: str = "j", *, route="fal-seedance", price=None, files=("hero.png",), **inputs) -> dict:
     """A hand-written job.json in the job's folder, its pictures beside it."""
     for f in files:
@@ -737,73 +731,17 @@ def hand_job(p: Path, jid: str = "j", *, route="fal-seedance", price=None, files
     return spec
 
 
-def send(p: Path, n: int, rid: str, jid: str = "j", route="fal-seedance") -> Path:
-    """What the paid runner leaves when it has sent the job as it is now: take_N.json with its record. The video's path."""
-    jd = p / "jobs" / jid
-    spec, pkg = json.loads((jd / "job.json").read_text(encoding="utf-8")), jd / "package.json"
-    files = {k: [(f, fp.file_sha1(f)) for f in v] for k, v in fp.job_json_files(jd, spec).items()}
-    kept = fp.sent_record(jd, spec, files, pkg.read_bytes() if pkg.is_file() else None)
-    touch(jd / f"take_{n}.json", json.dumps({"route": route, "prediction_id": rid, "sent": kept}))
-    return jd / f"take_{n}.mp4"
-
-
-def going(p: Path, jid: str) -> Path:
-    return touch(p / "takes/runs" / fp.RUN_MARK, json.dumps({"job": jid}))
-
-
 def test_an_aim_changes_the_model_and_nothing_else(tmp_path, monkeypatch):
     p = build(tmp_path)
     add_job(p, "j", grade="final", refs=[("r002", "character")], **SD)
-    assert do(p, "review", "j", "prompt", "v1", "approve") == 0
     was = job_of(p)
+    assert held(p, "j")["h3"]["set"] == {"target": "h3"} and held(p, "j")["h3"]["uses"] == "from reference pictures"
     monkeypatch.setenv(fp.PANEL_MARK, "1")  # a conversation turn may aim it too: nothing is given up by it
-    assert do(p, "job", "s01", "set", "j", "--target", "h3", "--h3-mode", "ref2v") == 0
-    now, h3 = job_of(p), {"mode": "ref2v", "width": None, "height": None, "final": False, "continuity": "none", "context_from": None,
-                          "segments": None, "frames_per_segment": None, "steps": None}
-    assert now == {**was, "target": "h3", "route": "h3-local", "h3": h3}
-    assert load(p)["log"][-1]["event"] == "job j set: target h3; route h3-local (was fal-seedance: the h3 default); h3 mode ref2v"
+    assert do(p, "job", "s01", "set", "j", "--target", "h3") == 0
+    assert job_of(p) == {**was, "target": "h3", "route": "h3-local"}
+    assert load(p)["log"][-1]["event"] == "job j set: target h3; route h3-local (was fal-seedance: the h3 default)"
     assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0
-    assert job_of(p) == {**was, "h3": h3}
-
-
-def test_the_h3_settings_a_command_gave_are_all_its_log_line_names(tmp_path):
-    p = build(tmp_path)
-    add_job(p, "j", h3={"mode": "i2v"}, refs=[("r001", "first")])
-    said = lambda *argv: do(p, "job", "s01", "set", "j", *argv) or load(p)["log"][-1]["event"]
-    assert said("--h3-size", "1280x720", "--h3-final", "on") == "job j set: h3 size 1280x720, final quality on"
-    assert said("--steps", "12", "--context-from", "none", "--h3-final", "off") == \
-        "job j set: h3 final quality off, context from no take, 12 steps"
-
-
-def test_a_job_known_by_its_route_alone_keeps_its_model(tmp_path):
-    p = build(tmp_path)
-    add_job(p, "j", target=None, route="h3-local", h3="ref2v", refs=[("r002", "character")])
-    mark = going(p, "j")
-    got = held(p, "j")  # H3 is the model it has: naming it changes nothing
-    assert got["h3"]["wait"] is None and got["seedance"]["wait"]
-    mark.unlink()
-    assert do(p, "job", "s01", "add", "j", "--duration", "4") == 0  # an upsert that names no model changes none
-    assert (job_of(p)["target"], job_of(p)["duration_s"]) == ("h3", 4)
-
-
-def test_a_job_keeps_its_model_while_a_run_of_it_is_going(tmp_path, capsys):
-    p = build(tmp_path)
-    for jid in ("j", "k"):
-        add_job(p, jid, refs=[("r002", "character")], **SD)
-    assert do(p, "job", "s01", "set", "k", "--target", "h3", "--h3-mode", "ref2v") == 0
-    aimed = load(p)["log"][-1]["n"]
-    mark = going(p, "j")
-    said = "A run of job j is going. Aim it at another model when the run has ended."
-    assert held(p, "j")["h3"]["wait"] == said and held(p, "j")["seedance"]["wait"] is None
-    assert held(p, "k")["seedance"]["wait"] is None
-    for argv in (("set", "j", "--target", "h3", "--h3-mode", "ref2v"), ("add", "j", "--target", "h3")):
-        capsys.readouterr()
-        assert do(p, "job", "s01", *argv) == 1 and said in capsys.readouterr().err and job_of(p)["target"] == "seedance"
-    assert do(p, "job", "s01", "set", "j", "--duration", "6") == 0
-    going(p, "k")
-    assert do(p, "revert", aimed) == 1 and job_of(p, "k")["target"] == "h3"  # nor by putting an earlier aim back
-    mark.unlink()
-    assert held(p, "j")["h3"]["wait"] is None and do(p, "revert", aimed) == 0
+    assert job_of(p) == was
 
 
 def test_a_hand_written_job_json_is_what_the_paid_card_describes(tmp_path):
@@ -813,7 +751,7 @@ def test_a_hand_written_job_json_is_what_the_paid_card_describes(tmp_path):
     got = held(p, "j")
     m = got["seedance"]
     assert m["note"] == "This job's job.json was written by hand: a take sends what that file says (12 s, 480p)."
-    assert m["usd"] == targets.fp.take_log().price_on_file(json.loads((p / "jobs/j/job.json").read_text()))[0]
+    assert m["usd"] == fp.sibling("takes").price_on_file(json.loads((p / "jobs/j/job.json").read_text()))[0]
     assert 0 < m["usd"] < targets.seedance_price(12)["usd"]  # 480p for 12 s, not the job's 30 s at 720p
     assert m["cannot"][0] == "jobs/j/voice.wav is missing on disk, and jobs/j/job.json sends it"
     leaves = got["h3"]["leaves"]
@@ -851,7 +789,7 @@ def test_an_odd_job_json_never_breaks_the_cards(tmp_path, body):
     touch(p / "jobs/j/job.json", body)
     m = held(p, "j")["seedance"]
     assert m["cannot"] and m["problems"] == m["shared"] + m["cannot"] and m["usd"] is None and held(p, "j")["h3"]["leaves"]
-    ok, line = fp.run_gate(p / "jobs/j", [])
+    ok, line = fp.run_gate(p / "jobs/j")
     assert isinstance(line, str)
 
 
@@ -862,16 +800,13 @@ def test_every_problem_is_counted_once_and_the_common_ones_are_said(tmp_path, ca
     for m in got.values():
         assert has(m["shared"], "No prompt version yet") and has(m["shared"], "r099 is not in the project library")
         assert m["problems"] == m["shared"] + m["cannot"] and len(set(m["problems"])) == len(m["problems"])
-        assert m["said"] == targets.count_said(len(m["problems"]), 2) and "2 of them on both models." in m["said"]
+        assert m["said"] == targets.count_said(len(m["problems"]), 2) and "on both models." in m["said"]
     capsys.readouterr()
     assert do(p, "package", "j", "--models") == 0
     out = capsys.readouterr().out
-    assert "both refuse: r099 is not in the project library" in out and "2 of them on both models" in out and "Nothing" not in out
+    assert "both refuse: r099 is not in the project library" in out and "2 problems, on both models." in out and "3 problems, 2 of them on both models." in out and "Nothing" not in out
     add_job(p, "k", clip=False, refs=[("r002", "character")], **SD)
-    m = held(p, "k")["seedance"]  # nothing in the job, but its prompt: never "no problem"
-    assert len(m["problems"]) > 1 and all(x.startswith("Prompt v1 would be refused for a paid take") for x in m["problems"])
-    assert m["said"] == f"{len(m['problems'])} problems."
-    assert held(p, "k")["h3"]["said"] == "No problem found in this job for it."
+    assert held(p, "k")["seedance"]["said"] == held(p, "k")["h3"]["said"] == "No problem found in this job for it."
     assert [targets.count_said(*n) for n in ((1, 0), (2, 2), (3, 1))] == \
         ["1 problem.", "2 problems, on both models.", "3 problems, 1 of them on both models."]
 
@@ -882,7 +817,7 @@ def test_the_card_says_when_a_take_passes_the_cap_or_the_films_budget(tmp_path):
     usd = held(p, "j")["seedance"]["usd"]
     money = lambda t="seedance": held(p, "j")[t]["money"]
     assert money() == [] and usd == 2.36
-    log = targets.fp.take_log()
+    log = fp.sibling("takes")
     assert log.main(["log", str(p), "cap", "--job", "j", "--usd", "2.36"]) == 0
     assert money() == []  # on the cap is not above it
     assert log.main(["log", str(p), "cap", "--job", "j", "--usd", "2"]) == 0
@@ -900,143 +835,6 @@ def test_the_card_says_when_a_take_passes_the_cap_or_the_films_budget(tmp_path):
     assert money()[0] == "The take log does not read, so the job's cap could not be checked."
 
 
-@pytest.mark.parametrize("grade", ["draft", "final"])
-def test_a_run_never_starts_on_a_job_json_written_for_the_job_as_it_was(tmp_path, grade):
-    p = build(tmp_path)
-    add_job(p, "j", grade=grade, clip=False, duration=30, refs=[("r002", "character"), ("r007", "look")], **SD)
-    assert do(p, "package", "j", "--write") == 0
-    gate = lambda: fp.run_gate(p / "jobs/j", [])
-    assert "job.json" not in gate()[1]
-    for argv in (("job", "s01", "set", "j", "--target", "h3", "--h3-mode", "ref2v"),
-                 ("job", "s01", "ref", "j", "remove", "r007"), ("job", "s01", "set", "j", "--duration", "5")):
-        assert do(p, *argv) == 0
-    ok, line = gate()
-    assert not ok and "was written for Seedance and the job is aimed at h3 now" in line
-    assert fp.run_gate(p / "jobs/j")[1].find("job.json") < 0  # a local run reads none
-    assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0
-    for ok, line in (gate(), fp.run_gate(p / "jobs/j")):
-        assert not ok and "was written for the job as it was (length, pictures, price changed since)" in line
-    assert has(facts_of(p)["problems"], "was written for the job as it was")
-    L = fp.Ledger(str(p)).load()
-    assert any(x["item"] == "job:j" and "was written for the job as it was" in x["text"] for x in fp.affected(L))
-    assert do(p, "package", "j", "--write") == 0
-    assert "was written for" not in gate()[1] and (grade == "final" or gate()[0])
-
-
-def test_a_hand_written_job_json_is_never_called_out_of_date(tmp_path):
-    p = build(tmp_path)
-    add_job(p, "j", clip=False, **SD)
-    hand_job(p)
-    assert fp.run_gate(p / "jobs/j", [])[0] and not has(facts_of(p)["problems"], "was written for")
-    assert do(p, "job", "s01", "set", "j", "--target", "h3", "--h3-mode", "t2v") == 0
-    assert fp.run_gate(p / "jobs/j", [])[0]  # the director's own file: theirs to run
-
-
-def test_a_take_is_the_model_that_made_it_whatever_the_job_is_aimed_at_by_then(tmp_path):
-    p = build(tmp_path)
-    add_job(p, "j", clip=False, refs=[("r002", "character")], target="h3", route="h3-local", h3="ref2v")
-    jd = p / "jobs/j"
-    assert do(p, "package", "j", "--write") == 0
-    started = (jd / "package.json").read_bytes()
-    assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0 and do(p, "package", "j", "--write") == 0
-    assert "registered" in fp.record_take(jd, touch(jd / "take_1.mp4", b"1"), usd=0, request_id="a", route="h3-local", package=started)
-    assert "registered" in fp.record_take(jd, touch(send(p, 2, "b"), b"2"), usd=1.0, request_id="b", route="fal-seedance")
-    assert do(p, "job", "s01", "set", "j", "--target", "h3") == 0
-    fp.record_take(jd, touch(jd / "take_3.mp4", b"3"), usd=1.0, request_id="c", route="replicate-seedance")
-    assert do(p, "package", "j", "--write") == 0
-    fp.record_take(jd, touch(jd / "take_4.mp4", b"4"), usd=1.0, request_id="d", route="fal-seedance")
-    assert do(p, "take", "j", "add", touch(jd / "take_5.mp4", b"5"), "--target", "seedance") == 0
-    assert do(p, "take", "j", "add", touch(jd / "take_6.mp4", b"6")) == 0
-    touch(jd / "take_7.json", json.dumps({"route": "replicate", "prediction_id": "k"}))
-    assert do(p, "take", "j", "add", touch(jd / "take_7.mp4", b"7"), "--request-id", "k") == 0  # that route's is Kling
-    fp.record_take(jd, touch(jd / "take_8.mp4", b"8"), usd=1.0, request_id="w", route="wavespeed")
-    assert [t["target"] for t in job_of(p)["takes"][6:]] == ["kling", "kling"]
-    takes = job_of(p)["takes"][:6]
-    assert [t["target"] for t in takes] == ["h3", "seedance", "seedance", "seedance", "seedance", "h3"]
-    assert takes[0]["made_with"]["package_sha1"] == hashlib.sha1(started).hexdigest()
-    # a paid take is made with what its run kept, or with nothing known: never with the package that is there by then
-    assert [bool(t["made_with"]) for t in takes] == [True, True, False, False, False, True]
-
-
-@pytest.mark.parametrize("by", ["model", "hand"])
-def test_a_paid_take_remembers_what_was_sent_and_a_changed_job_does_not_make_it_final(tmp_path, capsys, by):
-    p = build(tmp_path)
-    add_job(p, "j", clip=False, shots=["s01_sh010"], refs=[("r002", "character")] if by == "model" else [], **SD)
-    jd = p / "jobs/j"
-    if by == "hand":
-        hand_job(p, duration=5)
-    assert do(p, "package", "j", "--write") == 0
-    first = fp.file_sha1(jd / "prompt.txt")
-    one = send(p, 1, "a")
-    touch(jd / "prompt2.txt", "A door closes.\n")  # while it runs: another prompt and length, and the package again
-    assert do(p, "art", "j", "prompt", "add", jd / "prompt2.txt") == 0
-    assert do(p, "job", "s01", "set", "j", "--duration", "6") == 0
-    if by == "hand":
-        hand_job(p, duration=6, prompt_file="prompt2.txt")
-    assert do(p, "package", "j", "--write") == 0
-    assert do(p, "take", "j", "add", touch(one, b"1"), "--request-id", "a") == 0
-    assert do(p, "take", "j", "add", touch(send(p, 2, "b"), b"2")) == 0  # by its file's own name, with no request given
-    assert do(p, "take", "j", "add", touch(jd / "take_3.mp4", b"3"), "--request-id", "c") == 0  # its record is lost
-    made = [t["made_with"] for t in job_of(p)["takes"]]
-    assert (made[0]["prompt"], made[0]["duration_s"]) == ({"v": "v1", "sha1": first}, 5)
-    assert (made[1]["prompt"]["v"], made[1]["duration_s"], made[2]) == ("v2", 6, None)
-    ref = {"id": "r002", "role": "character"} if by == "model" else {"id": "jobs/j/hero.png", "role": None}
-    assert [{k: r[k] for k in ("id", "role")} for r in made[1]["refs"]] == [ref]
-    stale = [x["text"] for x in fp.affected(fp.Ledger(str(p)).load()) if x["kind"] == "stale-take"]
-    assert stale == ["take 1 of j was made with prompt v1; the current prompt is v2", "take 1 of j was made at 5 s; the job is 6 s now"]
-    capsys.readouterr()
-    assert do(p, "job", "s01", "grade", "j", "final", "--as-is", "go") == 0
-    out = capsys.readouterr().out
-    assert "take 1 stays a draft: it was made with prompt v1" in out and "take 3 stays a draft: it has no record" in out
-    assert [t["grade"] for t in job_of(p)["takes"]] == ["draft", "final", "draft"]
-
-
-@pytest.mark.parametrize("changed", [True, False])
-def test_a_draft_that_arrives_after_its_job_was_made_final_is_final_only_when_nothing_changed(tmp_path, changed):
-    p = build(tmp_path)
-    add_job(p, "j", clip=False, shots=["s01_sh010"], refs=[("r002", "character")], **SD)
-    assert do(p, "package", "j", "--write") == 0
-    one = send(p, 1, "a")
-    if changed:
-        assert do(p, "job", "s01", "set", "j", "--duration", "6") == 0
-    assert do(p, "job", "s01", "grade", "j", "final", "--as-is", "go") == 0
-    assert do(p, "take", "j", "add", touch(one, b"1"), "--request-id", "a") == 0
-    assert job_of(p)["takes"][0]["grade"] == ("draft" if changed else "final")
-
-
-def test_the_record_of_a_run_holds_the_bytes_sent_whatever_the_package_beside_it_says(tmp_path):
-    p = build(tmp_path)
-    add_job(p, "j", clip=False, refs=[("r002", "character")], **SD)
-    jd = p / "jobs/j"
-    assert do(p, "package", "j", "--write") == 0
-    spec, pkg = json.loads((jd / "job.json").read_text(encoding="utf-8")), (jd / "package.json").read_bytes()
-    files = {k: [(f, "f" * 40) for f in v] for k, v in fp.job_json_files(jd, spec).items()}
-    got = fp.sent_record(jd, spec, files, pkg)["made_with"]
-    assert got["prompt"] == {"v": "jobs/j/prompt.txt", "sha1": "f" * 40}  # no version the ledger holds has these bytes
-    assert got["refs"] == [{"id": "r002", "sha1": "f" * 40, "role": "character"}]
-    assert fp.sent_record(jd, {**spec, "name": "other"}, files, pkg)["made_with"]["package_sha1"] is None  # another job.json's
-    assert fp.sent_record(jd, {}, files, pkg) is None and fp.sent_record(tmp_path, spec, files, pkg) is None
-    for bad in ({}, {"sent": 1}, {"sent": {"made_with": {"prompt": {}, "refs": [1], "segments": [], "sent": "job"}}}):
-        assert fp.sent_of(bad) == (None, None)
-
-
-def test_a_draft_take_of_another_model_is_never_made_final_and_is_said_to_be_the_others(tmp_path, capsys):
-    p = build(tmp_path)
-    add_job(p, "j", clip=False, shots=["s01_sh010"], refs=[("r002", "character")], target="h3", route="h3-local", h3="ref2v")
-    jd = p / "jobs/j"
-    assert do(p, "package", "j", "--write") == 0
-    assert do(p, "take", "j", "add", touch(jd / "take_1.mp4", b"1")) == 0
-    assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0 and do(p, "package", "j", "--write") == 0
-    assert do(p, "take", "j", "add", touch(send(p, 2, "b"), b"2")) == 0
-    why = "was made with MiniMax H3 (local ComfyUI); the job is aimed at Seedance 2.5 (fal, paid) now"
-    texts = [x["text"] for x in fp.affected(fp.Ledger(str(p)).load()) if x["kind"] == "stale-take"]
-    assert texts == [f"take 1 of j {why}"]
-    capsys.readouterr()
-    assert do(p, "job", "s01", "grade", "j", "final", "--as-is", "go") == 0
-    assert f"take 1 stays a draft: it {why}" in capsys.readouterr().out
-    assert [t["grade"] for t in job_of(p)["takes"]] == ["draft", "final"]
-
-
 def test_the_cards_read_no_file_the_jobs_package_was_compiled_from(tmp_path, monkeypatch):
     p = build(tmp_path)
     add_job(p, "j", refs=[("r002", "character"), ("r003", "look")], **SD)
@@ -1049,3 +847,19 @@ def test_the_cards_read_no_file_the_jobs_package_was_compiled_from(tmp_path, mon
     assert read == []
     plain = targets.fits(L, sc, sc["jobs"][0])
     assert got == plain and len(read) == len(set(read)) == 4  # without it each file once: the prompt, the guide, two pictures
+
+
+def test_a_take_of_the_other_model_is_listed_once_the_job_is_aimed_away(tmp_path):
+    p = build(tmp_path)
+    add_job(p, "j", clip=False, shots=["s01_sh010"], refs=[("r002", "character")], target="h3", route="h3-local", h3="ref2v")
+    assert do(p, "package", "j", "--write") == 0
+    assert do(p, "take", "j", "add", touch(p / "jobs/j/take_1.mp4", b"1")) == 0
+    texts = lambda: [x["text"] for x in fp.affected(fp.Ledger(str(p)).load()) if x["kind"] == "stale-take"]
+    assert texts() == []
+    assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0
+    assert texts() == ["take 1 of j was made with MiniMax H3 (local ComfyUI); the job is aimed at Seedance 2.5 (fal, paid) now"]
+
+
+def test_the_other_routes_are_the_paid_runners_own():
+    from film_production.core import sends
+    assert set(targets.KLING_ROUTES) | {targets.SEEDANCE_ROUTE} == set(sends.ROUTES)

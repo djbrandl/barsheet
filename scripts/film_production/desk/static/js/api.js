@@ -11,15 +11,7 @@ export class ApiError extends Error {
 
 import { filmQuery } from "./nav.js";
 
-const seenMarks = new Map(); // a text file's address -> the mark of the words last read from it here
-/** The mark of the words last read at a file's `text_url` on this page, or undefined. */
-export const seenAt = (url) => seenMarks.get(url);
-
 const GENERIC = "The desk could not do that. The server log has the reason.";
-
-/** How long an answer is waited for, what is said then, and what a write without one calls: set by the phone's page only. A
- *  run or a check on the desk can take minutes. */
-export const patience = { ms: 0, words: "", late: () => {} };
 
 async function request(method, path, body) {
   const init = { method, headers: {} };
@@ -27,23 +19,17 @@ async function request(method, path, body) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
-  const stop = patience.ms ? new AbortController() : null;
-  if (stop) init.signal = stop.signal;
-  const timer = stop ? setTimeout(() => stop.abort(), patience.ms) : 0;
   let res;
-  let data = null;
   try {
     res = await fetch(path, init);
-    try {
-      data = await res.json();
-    } catch (e) {
-      if (stop && stop.signal.aborted) throw e;
-    }
   } catch {
-    if (stop && stop.signal.aborted && method === "POST") patience.late();
-    throw new ApiError(stop && stop.signal.aborted ? patience.words : "The desk server is not answering. Is it still running?", 0);
-  } finally {
-    clearTimeout(timer);
+    throw new ApiError("The desk server is not answering. Is it still running?", 0);
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
   }
   if (!res.ok) {
     const lines = data && Array.isArray(data.lines) ? data.lines.filter((x) => typeof x === "string") : [];
@@ -71,7 +57,7 @@ export const api = {
   /** Every tool looked at now: {tools: [{id, name, use, wired, reach, key, blocked: [{work, why}]}]}. */
   healthTools: () => request("GET", "/api/health/tools"),
   projects: () => request("GET", "/api/projects"),
-  /** Every verdict waiting on the director: {worlds: [{name, title, films, items, error}]}. */
+  /** Takes to pick and runs that failed or are not fetched: {worlds: [{name, title, films, items, error}]}. */
   waiting: () => request("GET", "/api/waiting"),
   /** {going: [...], rows: [...], unread, broken, total}: the run queue of every world (desk/run_queue.py view). */
   queue: () => request("GET", "/api/queue"),
@@ -83,14 +69,6 @@ export const api = {
   queueRemove: (id) => request("POST", "/api/queue/remove", { id }),
   /** What every world holds, for the jump box: {worlds: [{name, title, films, items, error}]}. */
   find: () => request("GET", "/api/find"),
-  /** Phone review: {on, url, addresses, code: {code, seconds} | null, phones: [{id, name, paired, last, other}], said}. */
-  phone: () => request("GET", "/api/phone"),
-  /** what: on {address}, off, code, remove {id} -> the same. */
-  phoneSet: (what, body) => request("POST", `/api/phone/${what}`, body ?? {}),
-  // the phone's own page (phone.js), answered by its own listener only
-  phonePair: (code) => request("POST", "/api/phone/pair", { code }),
-  phoneTakes: () => request("GET", "/api/phone/takes"),
-  phoneUndo: (id) => request("POST", "/api/phone/undo", { id }),
   createProject: (body) => request("POST", "/api/projects", body),
   /** Every archive: {folder, archives: [{file, world, title, saved, files, bytes, left_out, error}]}. */
   allBackups: () => request("GET", "/api/backups"),
@@ -102,14 +80,16 @@ export const api = {
   archive: (p) => request("POST", pUrl(p, "/archive"), {}),
   /** The film's cut as an edit list: {name, text, takes, sounds, length_s, gaps, left_out}. */
   editList: (p, film) => request("GET", pUrl(p, "/edit-list" + filmQuery(film))),
+  /** Each shot's planned time against the time Gemini's newest watch of the whole cut saw it. */
+  cutTimes: (p, film) => request("GET", pUrl(p, "/cut-times" + filmQuery(film))),
   /** The world, or with `film` that film's scenes, waiting and next step. */
   project: (p, film) => request("GET", pUrl(p, filmQuery(film))),
   rev: (p) => request("GET", pUrl(p, "/rev")),
   refs: (p, film) => request("GET", pUrl(p, "/refs" + filmQuery(film))),
   takes: (p, film) => request("GET", pUrl(p, "/takes" + filmQuery(film))),
   files: (p, rel) => request("GET", pUrl(p, "/files?" + query({ path: rel }))),
-  /** `url` is a file's `text_url`. What was read is remembered: a verdict is on those words (seenAt). */
-  text: (url) => request("GET", url).then((d) => { if (d && d.seen) seenMarks.set(url, d.seen); return d; }),
+  /** `url` is a file's `text_url`. */
+  text: (url) => request("GET", url),
 
   review: (p, body) => request("POST", pUrl(p, "/review"), body),
   castAdd: (p, body) => request("POST", pUrl(p, "/cast"), body),
@@ -136,12 +116,19 @@ export const api = {
   run: (p) => request("GET", pUrl(p, "/run")),
   /** The world's money: {total, takes, costs, unpriced, films: [{id, title, budget_usd, spend, jobs}], loose, other, runs}. */
   spend: (p) => request("GET", pUrl(p, "/spend")),
+  /** Session notes and what was drafted from them: {campaign_file, file_problem, sessions: [{id, title, date, notes, candidates, campaign}]}. */
+  sessions: (p) => request("GET", pUrl(p, "/sessions")),
+  /** The last world consistency read, and what the next one would send. */
+  consistency: (p) => request("GET", pUrl(p, "/consistency")),
+  /** By name, what a Gemini turn asked now would be given. `p` null: the platform's conversation. */
+  geminiSends: (p, q) => request("GET", `${p === null ? "/api/platform/gemini-sends" : pUrl(p, "/gemini-sends")}?${new URLSearchParams(q)}`),
   runPrepare: (p, body) => request("POST", pUrl(p, "/run/prepare"), body),
   /** What a paid take of a job would send, read offline: {job, route, uploads, upload_count, upload_bytes, sends, gate, notices}. */
   checkFacts: (p, job) => request("GET", pUrl(p, "/takes/check-facts?" + query({ job }))),
   /** body: {quote, confirm_usd, label, changed?} */
   runStart: (p, body) => request("POST", pUrl(p, "/run/start"), body),
   /** body: {job, request_id}; fetches a result already paid for. */
+  runNotMade: (p, body) => request("POST", pUrl(p, "/run/not-made"), body),
   runResume: (p, body) => request("POST", pUrl(p, "/run/resume"), body),
   /** params: {seconds, res, guide, runs, route} */
   price: (params) => request("GET", "/api/price?" + query(params)),
@@ -182,7 +169,7 @@ export const api = {
   job: (p, id) => request("GET", pUrl(p, "/job?" + query({ id }))),
   /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */
   affected: (p) => request("GET", pUrl(p, "/affected")),
-  /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s, idea_waits}|null}], world}: what is out of date and what follows. */
+  /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s}|null}], world}: what is out of date and what follows. */
   outOfDate: (p, film) => request("GET", pUrl(p, "/out-of-date") + filmQuery(film)),
   /** The reports registered on an item: {reports: [{id, by, model, date, path, stale, verified, file}]}. */
   reviews: (p, key) => request("GET", pUrl(p, "/reviews?" + query({ key }))),
@@ -274,8 +261,28 @@ export const api = {
   // and the confirm its route asks for. The status of all of them is GET run.
   localPrepare: (p, body) => request("POST", pUrl(p, "/local/prepare"), body),
   localStart: (p, body) => request("POST", pUrl(p, "/local/start"), body),
+  /** The ComfyUI workspace's Krea recipes whose name holds the words: {recipes: [{name, settings}], more, there}. */
+  recipes: (words) => request("GET", `/api/recipes?q=${encodeURIComponent(words)}`),
+  /** What the Krea guide says goes in each of a prompt's nine fields: {fields: [{key, label, words}], there}. */
+  kreaGuide: () => request("GET", "/api/krea-guide"),
+  /** The Krea builds on this PC: {builds: [{path, name, gb}], there}. */
+  builds: () => request("GET", "/api/builds"),
+  /** The Krea LoRAs on this PC whose folder and name hold the words: {loras: [row], more, there}. */
+  loras: (words) => request("GET", `/api/loras?q=${encodeURIComponent(words)}`),
+  /** One wanted picture on this PC (Krea 2): prepare {id, mark: the assets read's, of what the card showed}, start {quote, confirm: id}, stop {id}. */
+  stillPrepare: (p, body) => request("POST", pUrl(p, "/still/prepare"), body),
+  stillStart: (p, body) => request("POST", pUrl(p, "/still/start"), body),
+  /** Lay out the prompt and the references of a picture made by hand {id, prompt: the words copied} and open their folder: {folder, opened, references}. */
+  handPrepare: (p, body) => request("POST", pUrl(p, "/hand/prepare"), body),
+  stillStop: (p, body) => request("POST", pUrl(p, "/still/stop"), body),
   reviewPrepare: (p, body) => request("POST", pUrl(p, "/review/prepare"), body),
   reviewStart: (p, body) => request("POST", pUrl(p, "/review/start"), body),
+  /** A list of what would go that nobody sends: its place is free again. */
+  reviewCancel: (p, body) => request("POST", pUrl(p, "/review/cancel"), body),
+  /** Ends the Gemini review that is going in this world. */
+  reviewStop: (p) => request("POST", pUrl(p, "/review/stop"), {}),
+  /** The reviews on arrival go on after a stop (GET run: review.arrivals). */
+  reviewGoOn: (p) => request("POST", pUrl(p, "/review/go-on"), {}),
   voicePrepare: (p, body) => request("POST", pUrl(p, "/voice/prepare"), body),
   voiceStart: (p, body) => request("POST", pUrl(p, "/voice/start"), body),
   /** {voices: [{id, name}], left, fetched, time: what past fetches took}. */

@@ -1,7 +1,7 @@
-// barsheet: the Claude panel in the right dock.
+// barsheet: the conversation panel in the right dock. Claude answers, or Gemini in Ask and Review (models.js).
 // One thread is shown at a time: the general conversation ("project") or one item's discussion ("<kind>:<id>").
 // The server keeps every thread in the project and the session to resume; the page reads a thread's turns when it is
-// opened and after each turn, and keeps nothing in storage but the model choice. A turn that is still running for
+// opened and after each turn, and keeps none of it in storage. A turn that is still running for
 // another thread or project keeps writing into its own transcript. Claude's text is turned into DOM nodes by a small
 // safe renderer: nothing from the stream or the stored turns is ever parsed as HTML.
 // While a turn runs, one line says what Claude is doing, for how long, with Stop; a message written meanwhile is held
@@ -9,14 +9,18 @@
 
 import { api } from "./api.js";
 import { h, clear, button, spinner, errorText, fmt, modal, toast } from "./ui.js";
+import { icon, relabel } from "./icons.js";
 import { itemLabel, ramifyToggle } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
-import { stepHref } from "./nav.js";
+import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
+import { GEMINI, READS, MODELS, ALLOWANCE, UNPROVEN, stepOf, answering, goesTo, switched, whoOf, modelName } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
 
-const MODEL_KEY = "film-desk.model";
 const FOLLOW_KEY = "film-desk.follow";
+const MODEL_KEY = "film-desk.model."; // + the world: the model the director picked there
+const STEP_CHOICE = "step"; // the choice "the step's default" in the model list
+const GEMINI_MISSING = "Gemini's tool (agy) was not found on this PC.";
 const GENERAL = "project";
 const GENERAL_LABEL = "General conversation";
 /** The panel's "project" while the Platform tab is open: its one thread is the platform conversation. */
@@ -32,6 +36,9 @@ const HINT_PROJECT = "Claude fills in the world and its films and hands you the 
 const HINT_PLATFORM = "Ask the platform specialist about the inbox, the capability list or a rule. It never starts a run.";
 const STICK_PX = 40;
 const MISSING = "Claude Code was not found on this PC.";
+const OPINION = "opinion"; // a second opinion on one reply, drawn under it
+const CHECK = "check"; // the world consistency read, pressed on the world page
+const CHECK_TEXT = "Check every script, the cast list, the places and the locks for contradictions.";
 const BUSY_OTHER = "A turn is still running in another conversation of this project.";
 const REREAD_MS = 1500;
 const STOP_MS = 5000; // a stopped turn's stream that has not ended by then is closed from here
@@ -39,10 +46,10 @@ const STOP_MS = 5000; // a stopped turn's stream that has not ended by then is c
 const MODES = [
   ["ask", "Ask", "Answers. Changes nothing."],
   ["review", "Review", "Reports facts against the plan and the rules. Changes nothing."],
-  ["revise", "Revise", "Makes a new version for your verdict, or proposes the change for you to accept."],
+  ["revise", "Revise", "Makes a new version, or proposes the change for you to accept."],
   ["do", "Do", "May take the free steps."],
 ];
-const MODE_TAG = { ask: "Ask", review: "Review", revise: "Revise", do: "Do", apply: "Apply", decline: "Do not apply", ramify: "Ramifications" };
+const MODE_TAG = { ask: "Ask", review: "Review", revise: "Revise", do: "Do", apply: "Apply", decline: "Do not apply", ramify: "Ramifications", check: "Contradictions" };
 const LEARN_ACTIONS = [["keep", "Keep for this world"], ["platform", "Send to the platform"], ["drop", "Drop"]];
 const APPLY_TEXT = "Apply the proposed change.";
 
@@ -210,9 +217,14 @@ function stepsFold() {
   };
 }
 
-/** A stored claude turn: its text, the tools it used and was refused, and how it ended when that was not "done". */
-function storedClaudeNode(turn) {
-  const el = h("div", { class: "rev-cl-msg claude" }, h("div", { class: "rev-cl-who" }, "Claude"));
+/** Who wrote a reply, by the model that was named when it was written; lines from before models were kept name none. */
+function whoNode(role, model, opinion) {
+  return h("div", { class: "rev-cl-who" }, role === GEMINI || !model ? whoOf(role) : modelName(model), opinion ? h("span", { class: "rev-cl-mode" }, "Second opinion") : null);
+}
+
+/** A stored reply: its text, the tools it used and was refused, and how it ended when that was not "done". */
+function storedReplyNode(turn, opinion = false) {
+  const el = h("div", { class: `rev-cl-msg claude${opinion ? " opinion" : ""}` }, whoNode(turn.role, turn.model, opinion));
   const text = typeof turn.text === "string" ? turn.text : "";
   if (text.trim()) {
     const run = h("div", { class: "rev-cl-run" });
@@ -259,16 +271,43 @@ export function mountPanel(el, shell) {
   let focus = null;
   let destroyed = false;
 
-  const claudeFound = () => !!(shell.health && shell.health.claude && shell.health.claude.found);
+  const found = (who) => { // read each time: the Health page looks again
+    const now = (shell.viewCtx && shell.viewCtx().health) || shell.health;
+    return !!(now && now[who] && now[who].found);
+  };
+  const claudeFound = () => found("claude");
+  const geminiFound = () => found(GEMINI);
+  const geminiProven = () => !!((shell.viewCtx && shell.viewCtx().health) || shell.health || {}).gemini?.proven;
+  /** The one that answers with `model` is on this PC. */
+  const canAnswer = (model) => (model === GEMINI ? geminiFound() : claudeFound());
   const tid = (p, key) => `${p}\n${key}`;
 
   // ---- fixed parts
-  const models = (shell.health && shell.health.models) || [""];
-  const modelSel = h("select", { class: "select rev-cl-model" },
-    models.map((m) => h("option", { value: m }, m === "" ? "account default" : m)));
-  const savedModel = store("get", MODEL_KEY);
-  if (savedModel !== null && models.includes(savedModel)) modelSel.value = savedModel;
-  modelSel.addEventListener("change", () => store("set", MODEL_KEY, modelSel.value));
+  // the director's pick of a model, one per world, kept in this browser; null: they picked nothing, the step's default answers
+  const picks = new Map();
+  function pickOf(p) {
+    if (!picks.has(p)) {
+      const kept = store("get", MODEL_KEY + p);
+      picks.set(p, MODELS.includes(kept) ? kept : null);
+    }
+    return picks.get(p);
+  }
+  function setPick(p, model) {
+    picks.set(p, model);
+    store(model === null ? "remove" : "set", MODEL_KEY + p, model);
+  }
+
+  // who answers the shown conversation: the step's default, or the pick
+  const modelSel = h("select", { class: "select rev-cl-model", attrs: { "aria-label": "Answered by" } });
+  modelSel.addEventListener("change", () => {
+    const t = cur();
+    if (!t) return;
+    setPick(t.project, modelSel.value === STEP_CHOICE ? null : modelSel.value);
+    if (modelSel.value === GEMINI && !READS.includes(t.mode)) t.mode = "ask"; // Gemini takes no turn that can change something
+    typedNow(t);
+    updateControls();
+  });
+  const modelsLink = h("a", { class: "small", title: "The model each step starts with, on the world's page" }, "Defaults");
   const hideBtn = button("Hide the conversation", { kind: "ghost small", title: "The / key opens it again", onClick: () => { closeMore(); if (shell.setDock) shell.setDock(false); } });
 
   // Follow: the screen moves to the item of a turn's first change (default on, remembered)
@@ -288,13 +327,12 @@ export function mountPanel(el, shell) {
   routinesBtn.setAttribute("aria-haspopup", "dialog");
   noteBtn.setAttribute("aria-haspopup", "dialog");
   const slot = h("div", { class: "rev-cl-slot" }); // holds the current thread's message list
-  const box = h("textarea", { class: "textarea rev-cl-box", rows: 3, attrs: { "aria-label": "Message to Claude" } });
+  const box = h("textarea", { class: "textarea rev-cl-box", rows: 3, attrs: { "aria-label": "Message" } });
 
-  // the overflow menu: the model choice, Routines, Note a learning, Hide
-  const moreSummary = h("summary", { class: "btn small ghost", attrs: { "aria-label": "More: model, routines, note a learning, hide" } }, "More");
+  // the overflow menu: Routines, Note a learning, Hide
+  const moreSummary = h("summary", { class: "btn small ghost", attrs: { "aria-label": "More: routines, note a learning, hide" } }, "More");
   const more = h("details", { class: "rev-cl-more" }, moreSummary,
     h("div", { class: "rev-cl-menu", attrs: { role: "group", "aria-label": "More" } },
-      h("label", { class: "rev-cl-menu-field" }, h("span", { class: "small muted" }, "Model"), modelSel),
       routinesBtn, noteBtn, hideBtn));
   function closeMore() {
     more.open = false;
@@ -314,6 +352,14 @@ export function mountPanel(el, shell) {
       e.preventDefault();
       send();
     }
+  });
+
+  box.addEventListener("input", () => { // the words are meant for the one that answers as they are begun
+    const t = cur();
+    if (!t) return;
+    if (!box.value.trim()) t.typedFor = null;
+    else if (t.typedFor === null) typedNow(t);
+    updateControls();
   });
 
   // one line per running turn: the open project's first, then any other world's
@@ -365,18 +411,23 @@ export function mountPanel(el, shell) {
   const modeBtns = MODES.map(([id, label]) =>
     h("button", { class: "btn small rev-cl-chip", type: "button", dataset: { mode: id }, attrs: { "aria-pressed": "false" }, on: { click: () => setMode(id) } }, label));
   const modeLine = h("div", { class: "rev-cl-modeline" });
+  const unproven = h("div", { class: "rev-cl-modeline amber", hidden: true }, UNPROVEN);
+  const switchLine = h("div", { class: "rev-cl-switched amber", hidden: true, attrs: { role: "status" } }); // who answers changed under typed words
+  let sendsFor = ""; // what the list under the choice was read for
+  const sends = sendsBox(() => { const t = cur(); return t && { t }; });
 
   const quickBtns = QUICK_PROMPTS.map((q) => button(q, { kind: "small", onClick: () => prefill(q) }));
   const quick = h("div", { class: "rev-cl-quick" }, quickBtns);
+  const missing = h("div", { class: "rev-cl-missing banner amber" });
   const root = h("div", { class: "rev-cl", hidden: true },
     h("div", { class: "rev-cl-head" },
-      h("h2", { class: "rev-cl-title" }, "Claude"),
+      h("h2", { class: "rev-cl-title" }, icon("claude"), "Chat"),
       threadLabel,
       h("span", { class: "spacer" }),
       threadsBtn,
       newBtn,
       more),
-    h("div", { class: "rev-cl-missing banner amber", hidden: claudeFound() }, "Claude Code was not found on this PC, so this panel cannot answer."),
+    missing,
     slot,
     statusHost,
     proposalBar,
@@ -387,8 +438,12 @@ export function mountPanel(el, shell) {
         h("div", { class: "rev-cl-chips", attrs: { role: "group", "aria-label": "Mode" } }, modeBtns),
         h("span", { class: "spacer" }),
         h("span", { class: "rev-cl-opts" }, followLabel, ramify.el)),
-      modeLine),
+      h("div", { class: "rev-cl-by" }, h("label", { class: "rev-cl-by-field" }, h("span", { class: "small muted nowrap" }, "Answered by"), modelSel), modelsLink),
+      modeLine,
+      unproven,
+      sends.el),
     nextBar,
+    switchLine,
     h("div", { class: "rev-cl-input" }, box, sendBtn));
   el.appendChild(root);
 
@@ -403,7 +458,7 @@ export function mountPanel(el, shell) {
 
   const next = nextMessages({
     read: (m) => io.read(m.t),
-    free: (m) => !destroyed && claudeFound() && !m.t.busy && !projectRunning(m.t.project),
+    free: (m) => !destroyed && canAnswer(m.model) && !m.t.busy && !projectRunning(m.t.project),
     send: (m) => runTurn(m.t, m.text, m.mode, {}, { ...m, auto: true }),
     changed: () => { if (!destroyed) updateControls(); },
   });
@@ -415,7 +470,8 @@ export function mountPanel(el, shell) {
       project: p,
       key,
       label: label || (isPlat(p) ? PLATFORM_LABEL : general ? GENERAL_LABEL : key),
-      mode: general ? "do" : "ask",
+      mode: general && pickOf(p) !== GEMINI ? "do" : "ask",
+      typedFor: null, // the model that would have answered when the words in the box were begun; null: none are there
       msgs: h("div", { class: "rev-cl-msgs", attrs: { "aria-live": "polite" } }),
       hint: h("p", { class: "rev-cl-hint" }, isPlat(p) ? HINT_PLATFORM : HINT_PROJECT),
       running: false,
@@ -488,7 +544,7 @@ export function mountPanel(el, shell) {
     const mark = spinner();
     mark.removeAttribute("role"); // the words beside it are the status
     mark.setAttribute("aria-hidden", "true");
-    return { el: h("div", { class: "rev-cl-status" }, mark, h("div", { class: "rev-cl-status-words" }, words, " ", time), go, stopBtn), words, time, go, stopBtn, says: "Starting", since: Date.now() };
+    return { el: h("div", { class: "rev-cl-status" }, mark, h("div", { class: "rev-cl-status-words" }, words, " ", time), go, stopBtn), words, time, go, stopBtn, says: "Starting", who: "Claude", since: Date.now() };
   }
 
   function worldTitle(p) {
@@ -533,8 +589,8 @@ export function mountPanel(el, shell) {
     if (away.hidden) return;
     const at = whereabouts(awayTo);
     const more = running.length > 1 ? ` (and ${running.length - 1} more)` : "";
-    const text = t ? `Claude${at ? ` in ${at}` : ""}: ${t.stopping ? "Stopping" : t.status.says}${more}` : `Next message not sent${at ? ` in ${at}` : ""}`;
-    if (awayGo.textContent !== text) awayGo.textContent = text;
+    const text = t ? `${t.status.who}${at ? ` in ${at}` : ""}: ${t.stopping ? "Stopping" : t.status.says}${more}` : `Next message not sent${at ? ` in ${at}` : ""}`;
+    relabel(awayGo, text);
     awayGo.title = t ? `${text}. Open its conversation` : `${WHY[m.why]} Open its conversation`;
     awayStop.hidden = !t;
     away.classList.toggle("running", !!t);
@@ -571,22 +627,122 @@ export function mountPanel(el, shell) {
     const m = next.of(t.project);
     nextBar.hidden = !m;
     if (!m) return;
-    clear(nextHead).append("Next message", h("span", { class: "rev-cl-mode" }, MODE_TAG[m.mode]), m.t === t ? "" : `in ${threadName(m.t)}`);
+    clear(nextHead).append("Next message", h("span", { class: "rev-cl-mode" }, MODE_TAG[m.mode]), h("span", { class: "rev-cl-mode" }, modelName(m.model)), m.t === t ? "" : `in ${threadName(m.t)}`);
     nextText.textContent = m.text;
-    const why = m.why ? WHY[m.why] : "Sent when the turn ends.";
+    const why = m.why ? WHY[m.why] : m.model === GEMINI ? "Sent to Gemini, at Google, when the turn ends." : "Sent when the turn ends.";
     if (nextWhy.textContent !== why) nextWhy.textContent = why;
     nextSend.hidden = projectRunning(t.project);
-    nextSend.disabled = m.t.busy || !claudeFound();
+    nextSend.disabled = m.t.busy || !canAnswer(m.model);
+  }
+
+  /** The step whose default answers `t`; the general conversation takes the step on screen. */
+  function stepFor(t) {
+    const v = shell.viewCtx ? shell.viewCtx() : null;
+    return isPlat(t.project) ? null : stepOf(t.key, v && v.project === t.project && STEP_LABELS[v.step] && v.step !== "film" ? v.step : null);
+  }
+
+  function defaultsOf(p) {
+    const v = shell.viewCtx ? shell.viewCtx() : null;
+    return (v && v.project === p && v.data && v.data.models) || {};
+  }
+
+  /** The model that answers `t` in `mode`, as chosen now. */
+  const modelFor = (t, mode) => answering({ choice: pickOf(t.project), models: defaultsOf(t.project), step: stepFor(t), mode, gemini: geminiFound() });
+
+  /** What answers now is what the typed words are meant for: they were typed, or the way to ask was chosen, just now. */
+  function typedNow(t) {
+    t.typedFor = modelFor(t, t.mode);
+  }
+
+  /** Put words that were for `model` into the box of `t`. Among others already there, one part meant for Claude keeps it all there. */
+  function meant(t, model, put) {
+    const empty = !box.value.trim();
+    put();
+    if (empty || model !== GEMINI) t.typedFor = model;
+  }
+
+  /** Who gets what is in the box of the open conversation `t`. */
+  const boxGoesTo = (t) => (box.value.trim() ? goesTo(t.typedFor, modelFor(t, t.mode)) : modelFor(t, t.mode));
+
+  /** What Send says when the page changed who answers the typed words, or "". */
+  function switchedWords(t) {
+    const step = pickOf(t.project) === null ? stepFor(t) : null;
+    return box.value.trim() ? switched(t.typedFor, modelFor(t, t.mode), step && STEP_LABELS[step]) : "";
+  }
+
+  /** What a Gemini turn asked now would be sent, by name, folded: read as it opens. `of()` -> {t, reply} | null. */
+  function sendsBox(of) {
+    const sum = h("summary", {}, "What is sent");
+    const list = h("ul", {});
+    let seq = 0;
+    async function read() {
+      const q = of();
+      if (!q) return;
+      const mine = ++seq;
+      const page = q.t.project === project && focus ? focus.film : "";
+      try {
+        const got = await api.geminiSends(isPlat(q.t.project) ? null : q.t.project, { key: q.t.key, film: page || "", of: q.reply || "" });
+        if (mine !== seq) return;
+        sum.textContent = `What is sent to Google (${got.sent.length + 1})`;
+        clear(list).append(h("li", {}, q.reply ? "the desk's question for a second opinion" : "your message"), ...got.sent.map((s) => h("li", {}, s)), ...got.left_out.map((s) => h("li", { class: "amber" }, `not sent: ${s}`)));
+      } catch (e) {
+        if (mine !== seq) return;
+        sum.textContent = "What is sent";
+        clear(list).append(h("li", { class: "red" }, `The list could not be read: ${errorText(e)}`));
+      }
+    }
+    const el = h("details", { class: "rev-cl-sends", on: { toggle: () => { if (el.open) read(); } } }, sum, list);
+    return { el, read };
+  }
+
+  /** The list under the choice, when Gemini would answer: read again when what it is about has changed. */
+  function paintSends(t, on) {
+    sends.el.hidden = !on;
+    unproven.hidden = !on || geminiProven();
+    const v = shell.viewCtx ? shell.viewCtx() : null;
+    const now = on ? JSON.stringify([t.project, t.key, focus && focus.film, t.loadSeq, v && v.data && v.data.rev]) : "";
+    if (now === sendsFor) return;
+    sendsFor = now;
+    if (on) sends.read();
+  }
+
+  /** The choice under the chips: the step's default first, then every model. -> who chose Gemini, in words, or "" */
+  function paintModels(t, plat) {
+    const step = stepFor(t);
+    const preset = (step && defaultsOf(t.project)[step]) || "";
+    const rows = [[STEP_CHOICE, step && preset ? `${STEP_LABELS[step]}'s default: ${modelName(preset)}` : modelName("")],
+      ...MODELS.filter((m) => m || preset).map((m) => [m, m === GEMINI ? `Gemini, Ask and Review only${geminiFound() ? "" : " (not on this PC)"}` : modelName(m)])];
+    const said = JSON.stringify(rows);
+    if (modelSel.dataset.rows !== said) { // an open list is left alone while nothing in it differs
+      modelSel.dataset.rows = said;
+      clear(modelSel).append(...rows.map(([value, words]) => h("option", { value, disabled: value === GEMINI && !geminiFound() }, words)));
+    }
+    const pick = pickOf(t.project);
+    modelSel.value = pick === null || (pick === "" && !preset) ? STEP_CHOICE : pick;
+    modelsLink.hidden = plat;
+    if (!plat) modelsLink.href = modelsHref(t.project);
+    return pick === GEMINI ? "Your pick" : preset === GEMINI && pick === null ? `${STEP_LABELS[step]}'s default` : "";
   }
 
   function updateControls() {
     const t = cur();
-    const found = claudeFound();
     paintStatus();
     root.hidden = !t;
     if (!t) return;
     paintNext(t);
     const plat = isPlat(t.project);
+    const byWhom = paintModels(t, plat);
+    const model = boxGoesTo(t);
+    paintSends(t, model === GEMINI);
+    const changedTo = switchedWords(t);
+    switchLine.hidden = !changedTo;
+    if (switchLine.textContent !== changedTo) switchLine.textContent = changedTo;
+    const who = whoOf(model);
+    const found = canAnswer(model);
+    const none = !claudeFound() && !geminiFound();
+    const missingNow = none || model !== GEMINI ? MISSING : GEMINI_MISSING;
+    missing.hidden = claudeFound();
+    missing.textContent = none ? "Claude Code was not found on this PC, so this panel cannot answer." : "Claude Code was not found on this PC. Gemini can answer Ask and Review.";
     const general = t.key === generalKey(t.project);
     const busyHere = projectRunning(t.project);
     // the project's own conversation is named by the project's title; its id stays in the title attribute
@@ -598,31 +754,39 @@ export function mountPanel(el, shell) {
     noteBtn.hidden = plat;
     routinesBtn.hidden = plat;
     const going = goingNext(t.project);
-    routinesBtn.disabled = !found || busyHere || going;
+    routinesBtn.disabled = !claudeFound() || busyHere || going;
     ramify.el.hidden = plat;
     followLabel.hidden = plat;
-    box.disabled = !found;
-    box.title = found ? "" : MISSING;
-    box.placeholder = `${plat ? "Ask the platform specialist" : general ? "Ask Claude about this world" : `Ask Claude about ${t.label}`}  ( / to write here)`;
+    box.disabled = none;
+    box.title = none ? MISSING : "";
+    box.placeholder = `${plat ? "Ask the platform specialist" : general ? `Ask ${who} about this world` : `Ask ${who} about ${t.label}`}  ( / to write here)`;
     const r = runningT(t.project);
     const full = going || (!!r && !!next.of(t.project));
-    sendBtn.textContent = r || going ? "Send next" : "Send";
+    relabel(sendBtn, r || going ? "Send next" : "Send");
     sendBtn.disabled = !found || full || !!(r && r.stopping);
-    sendBtn.title = !found ? MISSING : full ? "One next message is held already: edit it, or remove it." : r ? "Held until the running turn ends, then sent" : "";
-    newBtn.disabled = !found || busyHere || t.busy;
-    newBtn.title = !found ? MISSING : t.running ? "Claude is answering in this conversation." : busyHere ? BUSY_OTHER : "The next message starts a fresh session. Earlier turns stay in the world's file.";
+    sendBtn.title = !found ? missingNow : full ? "One next message is held already: edit it, or remove it." : r ? "Held until the running turn ends, then sent" : "";
+    newBtn.disabled = none || busyHere || t.busy;
+    newBtn.title = none ? MISSING : t.running ? `${t.status.who} is answering in this conversation.` : busyHere ? BUSY_OTHER : "The next message starts a fresh session. Earlier turns stay in the world's file.";
     quick.hidden = !general || plat;
     for (const b of quickBtns) {
-      b.disabled = !found;
-      b.title = found ? "" : MISSING;
+      b.disabled = none;
+      b.title = none ? MISSING : "";
     }
     for (const b of modeBtns) b.setAttribute("aria-pressed", b.dataset.mode === t.mode ? "true" : "false");
     const m = MODES.find(([id]) => id === t.mode);
     const took = (mode) => (t.times && t.times[mode] ? ` Time: ${t.times[mode]}.` : "");
-    modeLine.textContent = m ? `${m[2]}${took(t.mode)} Uses the Claude plan: no charge per turn.` : "";
+    modeLine.textContent = !m ? "" : model === GEMINI
+      ? `${m[2]}${took(`${t.mode}-${GEMINI}`)} Sends the text listed below to Google. ${ALLOWANCE}`
+      : `${byWhom && !changedTo ? `${byWhom} is Gemini, which ${geminiFound() ? "takes Ask and Review only" : "is not on this PC"}: Claude answers this. ` : ""}${m[2]}${took(t.mode)} Uses the Claude plan: no charge per turn.`;
+    for (const b of t.msgs.querySelectorAll("button.rev-cl-opinion-ask")) {
+      const other = b.dataset.who;
+      b.hidden = !canAnswer(other);
+      b.disabled = busyHere || t.busy;
+      b.title = busyHere ? BUSY_OTHER : `A second opinion from ${whoOf(other)}, under this reply. It changes nothing.${took(`${OPINION}-${other}`)} ${other === GEMINI ? `${ALLOWANCE}${geminiProven() ? "" : ` ${UNPROVEN}`}` : "Uses the Claude plan: no charge per turn."}`;
+    }
     proposalBar.hidden = !(t.proposal && !t.running);
-    applyBtn.disabled = declineBtn.disabled = !found || busyHere || t.busy;
-    declineBtn.title = !found ? MISSING : busyHere ? BUSY_OTHER : "";
+    applyBtn.disabled = declineBtn.disabled = !claudeFound() || busyHere || t.busy;
+    declineBtn.title = !claudeFound() ? MISSING : busyHere ? BUSY_OTHER : "";
     applyBtn.title = declineBtn.title || took("apply").trim();
     learnBar.hidden = !(t.learning && !t.running);
     learnText.textContent = t.learning || "";
@@ -637,6 +801,7 @@ export function mountPanel(el, shell) {
     const t = cur();
     if (!t || !MODES.some(([m]) => m === id)) return;
     t.mode = id;
+    typedNow(t);
     updateControls();
   }
 
@@ -676,7 +841,7 @@ export function mountPanel(el, shell) {
     // a live turn's own copy (not yet placed) belongs to the claude turn the read ends with: place it before drawing,
     // so a stored copy of the same turn replaces it instead of both showing
     const last = turns[turns.length - 1];
-    if (last && last.role === "claude") for (const x of t.extras) if (x.at === null) x.at = turns.length;
+    if (last && last.role !== "director") for (const x of t.extras) if (x.at === null) x.at = turns.length;
     if (!turns.length && !t.extras.length) t.msgs.appendChild(t.hint);
     const extrasAt = (n) => { for (const x of t.extras) if (x.at === n) t.msgs.appendChild(x.node); };
     // a claude turn that stored what its done event carried is drawn from that: its change cards, what changed, its
@@ -689,8 +854,8 @@ export function mountPanel(el, shell) {
       if (turn.role === "director") {
         lastMode = turn.mode;
         t.msgs.appendChild(directorNode(typeof turn.text === "string" ? turn.text : "", turn.mode));
-      } else if (turn.role === "claude") {
-        t.msgs.appendChild(storedClaudeNode(turn));
+      } else if (turn.role === "claude" || turn.role === GEMINI) {
+        t.msgs.appendChild(withOpinions(t, turn, storedReplyNode(turn)));
         if (!isPlat(t.project) && Array.isArray(turn.changes)) {
           stored.add(i + 1);
           const box = h("div", { class: "rev-cl-changes" });
@@ -712,6 +877,28 @@ export function mountPanel(el, shell) {
     if (!anyReady) readyRow(t, data.ready);
     if (t.notice) t.msgs.appendChild(lineNode("red", t.notice));
     t.msgs.scrollTop = t.stick ? t.msgs.scrollHeight : keep;
+  }
+
+  /** A finished reply's foot: the second opinions on it, and the press that asks the other one. */
+  function withOpinions(t, turn, el) {
+    const had = (Array.isArray(turn.opinions) ? turn.opinions : []).filter((o) => o && typeof o === "object");
+    for (const o of had) el.appendChild(storedReplyNode(o, true));
+    if (turn.ended !== "done" || !turn.at || typeof turn.text !== "string" || !turn.text.trim()) return el;
+    const other = turn.role === GEMINI ? "claude" : GEMINI;
+    const ask = button(`Ask ${whoOf(other)}${had.length ? " again" : ""}${other === GEMINI ? " (sends to Google)" : ""}`, { kind: "small ghost", onClick: () => secondOpinion(t, turn, el) });
+    ask.classList.add("rev-cl-opinion-ask");
+    ask.dataset.who = other;
+    el.appendChild(h("div", { class: "rev-cl-opinion-foot" }, ask, other === GEMINI ? sendsBox(() => ({ t, reply: turn.at })).el : null));
+    return el;
+  }
+
+  /** One press: the other model's opinion on a reply, written under it. What waits for an answer goes on waiting. */
+  function secondOpinion(t, turn, el) {
+    const other = turn.role === GEMINI ? "claude" : GEMINI;
+    if (t.busy || projectRunning(t.project) || goingNext(t.project) || !canAnswer(other)) return;
+    // Claude's: the model chosen for this conversation, never Gemini here
+    const how = { ...asked(t, OPINION), model: other === GEMINI ? GEMINI : modelFor(t, "do"), of: turn.at, under: el };
+    runTurn(t, "", OPINION, {}, how);
   }
 
   /** READY lines of a turn: each a button that opens that item's run panel at its Prepare step. */
@@ -791,32 +978,35 @@ export function mountPanel(el, shell) {
   // ---- one turn
   async function send(textOverride) {
     const t = cur();
-    if (!t || t.busy || !claudeFound()) return;
     const typed = textOverride === undefined;
+    if (!t || t.busy) return;
+    const model = typed ? boxGoesTo(t) : modelFor(t, t.mode);
+    if (!canAnswer(model)) return;
     const message = (typed ? box.value : textOverride).trim();
     if (!message) return;
     const r = runningT(t.project);
     if (goingNext(t.project)) return; // it stays in the box: the held one goes first
     // while a turn runs, what he typed is held; a full hold or a turn on its way out leaves it in the box
-    if (r && (!typed || r.stopping || !holdNext(t, message))) return;
+    if (r && (!typed || r.stopping || !holdNext(t, message, true, model))) return;
     if (typed) box.value = "";
     t.draft = "";
-    if (!r) await runTurn(t, message, t.mode, {}, { typed, ...asked(t) });
+    if (typed) t.typedFor = null;
+    if (!r) await runTurn(t, message, t.mode, {}, { typed, ...asked(t), model });
   }
 
   /** Hold what he typed or pressed behind the running turn; false when a message is held already. */
-  const holdNext = (t, text, typed = true) => next.hold(t.project, { t, text, typed, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t) });
+  const holdNext = (t, text, typed = true, model = modelFor(t, t.mode)) => next.hold(t.project, { t, text, typed, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t), model });
 
   /** Whether exactly this message runs in project `p` now, or is held to go next. */
   const withClaude = (p, text) => [runningT(p), next.of(p)].some((x) => x && (x.asked || x.text) === text);
 
-  /** How a message of `t` is asked, as chosen now: the mode, the model and the page he looks at. */
-  const asked = (t) => ({ mode: t.mode, model: modelSel.value, focus: t.project === project && !isPlat(t.project) ? focus : null });
+  /** How a message of `t` is asked in `mode`, as chosen now: the mode, the model and the page they look at. */
+  const asked = (t, mode = t.mode) => ({ mode, model: modelFor(t, mode), choice: pickOf(t.project), focus: t.project === project && !isPlat(t.project) ? focus : null });
 
   /** Send the held message now: his press, whatever it was waiting for. */
   function sendHeld() {
     const m = next.of(project);
-    if (!m || m.t.busy || projectRunning(project) || !claudeFound()) return;
+    if (!m || m.t.busy || projectRunning(project) || !canAnswer(m.model)) return;
     next.take(project);
     focusBox(); // the bar goes away under the button
     runTurn(m.t, m.text, m.mode, {}, m);
@@ -831,22 +1021,23 @@ export function mountPanel(el, shell) {
       show(m.t.key, m.t.label);
     }
     m.t.mode = m.mode;
+    setPick(m.t.project, m.choice);
+    meant(m.t, m.model, () => putText(m.text));
     updateControls();
-    putText(m.text);
   }
 
   /**
    * A typed message whose turn never started goes back into its box with its mode. When he is writing something else
    * there, that is left as it is and the message is held, for his press.
    */
-  function giveBack(t, text, mode, { model, focus: page }) {
+  function giveBack(t, text, mode, { model, choice, focus: page }) {
     const here = t === cur();
     const old = here ? box.value : t.draft;
     if (old.trim()) {
-      if (next.hold(t.project, { t, text, typed: true, mode, model, focus: page }, "refused")) return;
+      if (next.hold(t.project, { t, text, typed: true, mode, model, choice, focus: page }, "refused")) return;
       const at = [box.selectionStart, box.selectionEnd];
       if (here) {
-        box.value = `${old}\n${text}`; // another is held already: after his words, the cursor where it was
+        meant(t, model, () => { box.value = `${old}\n${text}`; }); // another is held already: after his words, the cursor where it was
         box.setSelectionRange(...at);
       } else t.draft = `${old}\n${text}`;
       return;
@@ -854,6 +1045,8 @@ export function mountPanel(el, shell) {
     if (here) box.value = text;
     else t.draft = text;
     t.mode = mode;
+    setPick(t.project, choice);
+    t.typedFor = model;
     updateControls();
   }
 
@@ -982,23 +1175,30 @@ export function mountPanel(el, shell) {
   /**
    * One turn. `extra`: for mode "ramify", {change} or {note} (the server writes the director line; `message` is only
    * what this page shows until the reread). `how`: {model, focus, typed, auto} as they were when it was asked; typed: he wrote
-   * the message in the box; auto: the desk sends it by itself, so nothing he reads or writes may move.
+   * the message in the box; auto: the desk sends it by itself, so nothing he reads or writes may move; of, under: for a
+   * second opinion, the reply it is about and that reply's node.
    */
-  async function runTurn(t, message, mode, extra = {}, how = asked(t)) {
+  async function runTurn(t, message, mode, extra = {}, how = asked(t, mode)) {
+    const who = whoOf(how.model);
+    const opinion = mode === OPINION;
     t.notice = null;
     t.loadSeq++; // a read still out would draw over this turn: drop it
-    t.proposal = false; // any director turn closes a waiting proposal
-    if (mode !== "ramify") t.learning = null; // a later claude turn replaces a waiting learning
+    if (!opinion && mode !== CHECK) t.proposal = false; // any director turn closes a waiting proposal
+    if (mode !== "ramify" && who === "Claude" && !opinion) t.learning = null; // a later claude turn replaces a waiting learning
     if (t.readNote) {
       t.readNote.remove();
       t.readNote = null;
     }
-    if (!how.auto) t.stick = true;
-    addToList(t, directorNode(message, mode));
+    if (!how.auto && !opinion) t.stick = true;
+    if (!opinion) addToList(t, directorNode(message, mode));
 
     const steps = stepsFold();
-    const msgEl = h("div", { class: "rev-cl-msg claude" }, h("div", { class: "rev-cl-who" }, "Claude"));
-    addToList(t, msgEl);
+    let whoEl = whoNode(how.model || "claude", how.model, opinion);
+    const msgEl = h("div", { class: `rev-cl-msg claude${opinion ? " opinion" : ""}` }, whoEl);
+    if (opinion) {
+      how.under.insertBefore(msgEl, how.under.lastElementChild); // above the foot with the press
+      follow(t);
+    } else addToList(t, msgEl);
     const add = (node) => {
       msgEl.appendChild(node);
       follow(t);
@@ -1021,7 +1221,9 @@ export function mountPanel(el, shell) {
     let followed = false;
     let doneEv = null;
 
-    const body = isPlat(t.project)
+    const body = opinion
+      ? { ...(isPlat(t.project) ? { thread: PLATFORM_KEY } : { project: t.project, thread: t.key }), mode, of: how.of }
+      : isPlat(t.project)
       ? { thread: PLATFORM_KEY, mode, message }
       : mode === "ramify"
         ? { project: t.project, thread: t.key, mode, ...extra }
@@ -1032,6 +1234,7 @@ export function mountPanel(el, shell) {
     t.running = true;
     t.asked = message;
     t.status = statusLine(t);
+    t.status.who = who;
     t.stopping = false;
     t.ctrl = new AbortController();
     updateControls();
@@ -1041,6 +1244,11 @@ export function mountPanel(el, shell) {
       switch (ev.type) {
         case "session":
           doing("Thinking"); // the server keeps the session itself
+          if (typeof ev.model === "string" && ev.model && who === "Claude") {
+            const named = whoNode("claude", ev.model, opinion);
+            whoEl.replaceWith(named);
+            whoEl = named;
+          }
           break;
         case "doing":
           doing(ev.says);
@@ -1090,7 +1298,7 @@ export function mountPanel(el, shell) {
             line("quiet", "stopped");
             break;
           }
-          t.notice = typeof ev.message === "string" && ev.message ? ev.message : "Claude could not answer.";
+          t.notice = typeof ev.message === "string" && ev.message ? ev.message : `${who} could not answer.`;
           steps.fail();
           line("red", t.notice);
           break;
@@ -1173,10 +1381,23 @@ export function mountPanel(el, shell) {
     return reviewIn(getT(project, item, item === GENERAL ? undefined : itemLabel(item)), what);
   }
 
+  /** The world consistency read: Gemini, in the world's general conversation, which is not opened. `done(refused)` once it has
+   *  ended: why the desk refused it, or null. -> "started", or why it did not start. */
+  function checkWorld(done) {
+    if (destroyed || !project || isPlat(project)) return "There is no world open.";
+    if (!geminiFound()) return GEMINI_MISSING;
+    const r = runningT(project);
+    if (r) return `${r.status.who} is answering in ${threadName(r)}. Wait until it ends, or press Stop there.`;
+    const t = getT(project, GENERAL);
+    if (t.busy || goingNext(project)) return "The conversation is busy. Try again in a moment.";
+    runTurn(t, CHECK_TEXT, CHECK, {}, { model: GEMINI, choice: pickOf(project), focus: null, auto: true }).finally(() => done(t.notice));
+    return "started";
+  }
+
   function noReview(p) {
     if (!claudeFound()) return MISSING;
     const r = runningT(p);
-    return r ? `Claude is answering in ${threadName(r)}; the review was not started.` : null;
+    return r ? `${r.status.who} is answering in ${threadName(r)}; the review was not started.` : null;
   }
 
   /**
@@ -1188,7 +1409,7 @@ export function mountPanel(el, shell) {
     if (no) return no;
     if (t.busy) return "The conversation is busy.";
     const words = change ? fieldsText(fields) : `'${String(note || "").replace(/['"]/g, "")}'`;
-    runTurn(t, `Review the ramifications of this change: ${words}`, "ramify", change ? { change } : { note }, { ...asked(t), auto });
+    runTurn(t, `Review the ramifications of this change: ${words}`, "ramify", change ? { change } : { note }, { ...asked(t, "ramify"), auto });
     return "started";
   }
 
@@ -1334,7 +1555,7 @@ export function mountPanel(el, shell) {
   // ---- the thread's head
   async function newConversation() {
     const t = cur();
-    if (!t || t.busy || !claudeFound() || projectRunning(t.project)) return;
+    if (!t || t.busy || !(claudeFound() || geminiFound()) || projectRunning(t.project)) return;
     t.busy = true;
     t.notice = null;
     updateControls();
@@ -1416,12 +1637,14 @@ export function mountPanel(el, shell) {
   }
 
   function prefill(text) {
-    if (!cur() || !claudeFound()) return;
+    if (!cur() || !(claudeFound() || geminiFound())) return;
     putText(text);
   }
 
   /** Prefill the box. Typed text is never lost: a prefill goes on its own line before it, the cursor after the prefill. */
   function putText(text) {
+    const t = cur();
+    if (t && (t.typedFor === null || !box.value.trim())) typedNow(t);
     if (!box.value.trim()) {
       box.value = text;
       focusBox();
@@ -1436,7 +1659,7 @@ export function mountPanel(el, shell) {
   /** Open a thread of the open project; select `mode`; prefill `text`, or send it with `send`: while a turn runs it is
    *  held as the next message, and with one held already it goes in the box. */
   function discuss(key, label, { mode, text, send: sendNow = false } = {}) {
-    if (!project || typeof key !== "string" || !key) return;
+    if (!project || typeof key !== "string" || !key) return false;
     if (isPlat(project)) key = PLATFORM_KEY; // the platform has one thread
     if (key !== (openKey.get(project) || generalKey(project)) || !cur()) {
       leave();
@@ -1448,16 +1671,20 @@ export function mountPanel(el, shell) {
     if (mode && MODES.some(([m]) => m === mode)) t.mode = mode;
     updateControls();
     if (typeof text === "string" && text) {
-      if (sendNow && withClaude(t.project, text)) return void toast("Claude has that already: it runs now, or goes next.", "info"); // a second press
-      if (sendNow && claudeFound() && !t.busy && !goingNext(t.project)) {
+      if (sendNow && withClaude(t.project, text)) return void toast("That is asked already: it runs now, or goes next.", "info"); // a second press
+      if (sendNow && canAnswer(modelFor(t, t.mode)) && !t.busy && !goingNext(t.project)) {
         const r = runningT(t.project);
-        if (!r) return void send(text);
-        if (!r.stopping && holdNext(t, text, false)) return;
+        if (!r) {
+          send(text);
+          return true;
+        }
+        if (!r.stopping && holdNext(t, text, false)) return true;
       }
       putText(text);
-      return;
+      return false;
     }
     focusBox();
+    return false;
   }
 
   // the page asks before it closes or loads again over a held message, which goes with it
@@ -1479,10 +1706,12 @@ export function mountPanel(el, shell) {
     retitle: () => updateControls(),
     setFocus(f) {
       focus = f || null;
+      if (cur()) updateControls(); // the general conversation is answered by the step on screen
     },
     discuss,
     ramify: startRamify,
     ramifySaved,
+    checkWorld,
     focusComposer: focusBox,
     threadsChanged,
     destroy() {

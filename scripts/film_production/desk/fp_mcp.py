@@ -4,7 +4,8 @@ A desk turn runs Claude Code in restricted mode with no code-running tool at all
 the file edits its permission rules allow and the three tools here, each taking `args`: the command line exactly as
 the tool's own documentation gives it, after the program name. fp takes `text` too, the words of a text version (idea,
 script, song brief, beats, plan, prompt): a turn writes no file for one, fp puts the words into the version's own file
-(art ... add -, plan ... add -, art ... amend vN -). beats_check takes it as well, to check words before they are given.
+(art ... add -, plan ... add -, art ... amend vN -); so do the films and scenes drafted from session notes (session ...
+candidates nNNN -). beats_check takes it as well, to check words before they are given.
 
   fp           scripts/film_production/fp.py <args>          (the ledger: status, notes, flags, versions, jobs, ...)
   learnings    scripts/film_production/learnings.py <args>   (the platform inbox: add, list; the platform turn also
@@ -14,7 +15,7 @@ script, song brief, beats, plan, prompt): a turn writes no file for one, fp puts
 Each runs one program, as an argument list (never a shell), with FILM_DESK_PANEL=1 in its environment, the turn's
 project folder as its folder (the projects folder for the platform turn, so a relative path means what it says there),
 a time limit and its output capped. Before anything runs, a call is refused, in one sentence, when it is the director's
-act (a verdict, removing a version, changing a job's grade, the director's words, a ruling, keeping or dropping a learning, marking a flag
+act (picking a take, keeping a version or going back to one, removing a version, changing a job's grade, a ruling, keeping or dropping a learning, marking a flag
 addressed or ignored, setting a gate, speaking as the director, locking an asset or a lock, changing the state of one
 that is locked), writes anything but its own new versions, one of each (a redraft turn: --new-versions), names another project (a project turn), names a path
 outside the project (outside the projects folder for the platform turn), or is not one of the program's own commands.
@@ -31,7 +32,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import fnmatch
 import io
 import json
 import logging
@@ -49,6 +49,7 @@ if str(FP_DIR) not in sys.path:
     sys.path.insert(0, str(FP_DIR))
 import fp  # noqa: E402  (its parser only: every call runs fp.py as its own process)
 import learnings as platform_learnings  # noqa: E402  (its parser and inbox variable only)
+from film_production.core import files as files_  # noqa: E402
 
 log = logging.getLogger("fp-mcp")
 
@@ -76,25 +77,29 @@ TOOL_DOCS = {
            "documents it, e.g. [\"status\", \"<project>\"] or [\"note\", \"<project>\", \"s01\", \"--text\", \"...\"]. "
            "Backstory and context: [\"background\", \"<project>\"] reads the world's, with \"--film\", \"f01\" that film's; "
            "project set and film set take --background. "
+           "Session notes: [\"session\", \"<project>\", \"list\"]; [\"session\", \"<project>\", \"candidates\", \"n001\", \"-\"] hands in the films and scenes "
+           "drafted from them as `text`, campaign and propose a change to the campaign file. "
            "Who changed what: [\"history\", \"<project>\", \"--item\", \"job:j1\"]. "
            "A text version is never a file you write: give its whole words as `text` beside args; fp names and writes the file. A new "
            "version: [\"art\", \"<project>\", SCOPE, KIND, \"add\", \"-\", \"--note\", \"...\"], SCOPE film:<fid> with KIND story or "
-           "script, project with song, <sid> with beats or plan, <jid> with prompt. The current idea, script or song brief in "
-           "place, when the director asks for that: read it with "
+           "script, project with song, <sid> with beats or plan, <jid> with prompt. The idea, script or song brief in use "
+           "is edited in place when the director asks for that: read it with "
            "[\"art\", \"<project>\", SCOPE, KIND, \"show\", \"vN\"], a long one part by part as each part says; the base comes with "
            "the last part; then [\"art\", \"<project>\", SCOPE, KIND, \"amend\", \"vN\", \"-\", \"--base\", \"<base>\"]. "
-           "Name the project by its name. Verdicts, changing a job's grade, the director's words, locking a cast member, "
+           "Name the project by its name. A version you register is the one in use, and the next text follows from it. "
+           "Picking takes, keeping a version or going back to one, changing a job's grade, locking a cast member, "
            "place, library entry or lock, changing one that is locked, replacing the words or picture of a design "
            "marked as from a real game or world (--real, --real-refs) or writing a lock of one are the director's on "
            "the desk and are refused here (what such a design has none of yet may be filled in from its source "
            "pictures), as are reverting a change, making a variant of a film, "
-           "saying why a scene's continuity changes and saving or opening a world's archive."),
+           "saying why a scene's continuity changes, "
+           "making films and scenes from session notes, writing the campaign file and saving or opening a world's archive."),
     "learnings": ("The film platform's learnings inbox, scripts/film_production/learnings.py. args: the command line "
                   "after `learnings`, e.g. [\"add\", \"--text\", \"...\", \"--by\", \"claude\"] or [\"list\"]. A ruling "
                   "is the director's on the desk and is refused here."),
     "beats_check": ("The beats and plan checker, scripts/film_production/beats_check.py. args: [\"-\"] with the words as "
                     "`text`, to check them before they are registered, or [\"<file>\"] of a version, plus "
-                    "optional \"--beats-only\" and \"--approved\" \"<beats file>\"; every file inside the project."),
+                    "optional \"--beats-only\" and \"--against\" \"<beats file>\"; every file inside the project."),
 }
 
 
@@ -155,21 +160,28 @@ def looks_like_path(value: str) -> bool:
 
 
 def check_path(cfg: Config, value: str) -> None:
-    """Refuse a path that resolves (from the turn's base, where the program runs) outside that base, and a file whose
-    name reads as a key or a secret (fp.KEY_NAMES, the names the turn's own Read is denied): an fp option that takes a
-    text file would otherwise carry its words into the ledger and back out."""
+    """Refuse a path that resolves (from the turn's base, where the program runs) outside that base, a file whose name
+    reads as a key or a secret unless the ledger names it (fp.name_refused, what the turn's own Read is denied), and one
+    that holds a key: an fp option that takes a text file would otherwise carry its words into the ledger and back out."""
     p = Path(value.strip())
-    if any(fnmatch.fnmatchcase(p.name.lower(), n) for n in fp.KEY_NAMES):
-        raise Refused("that file's name reads as a key or a secret; a turn does not read those.")
     full = p if p.is_absolute() else cfg.base / p
     try:
-        res = full.resolve()
-    except (OSError, ValueError, RuntimeError):
+        at = files_.named(cfg.base, p)
+    except files_.NotAPath:
         raise Refused("that path cannot be read.")
-    base = cfg.base.resolve()
-    if not (res == base or res.is_relative_to(base)):
+    res, inside = at.file, isinstance(at, files_.WorldPath)
+    if any(fp.reads_as_secret(x.name) for x in (full, res)):  # as it is named, and what it leads to
+        try:
+            L = fp.Ledger(str(cfg.base)).load() if cfg.project else None
+        except (fp.LedgerError, fp.UserError):
+            L = None
+        if fp.name_refused(L, full, res):
+            raise Refused("that file's name reads as a key or a secret; a turn does not read those.")
+    if not inside:
         where = "the project" if cfg.project else "the projects folder"
         raise Refused(f"the path {value.strip()[:120]} is outside {where}.")
+    if fp.holds_a_key(res):
+        raise Refused("that file holds what reads as a key or a secret; a turn does not read those.")
 
 
 def option_values(args: list[str]) -> list[str]:
@@ -182,9 +194,9 @@ def option_values(args: list[str]) -> list[str]:
 
 def check_words(a, words) -> bytes | None:
     """The `text` of a call as fp reads it: with a text version added or edited from `-`, never else."""
-    wants = a.cmd in ("art", "plan") and fp.WORDS_FROM_CALL == (
-        a.path if a.op == "add" else a.file if a.op == "amend" else None)
-    return word_bytes(wants, words, "`text` goes with art SCOPE KIND add - and art SCOPE KIND amend vN - only.")
+    wants = (a.cmd in ("art", "plan") and fp.WORDS_FROM_CALL == (a.path if a.op == "add" else a.file if a.op == "amend" else None)
+             or a.cmd == "session" and a.op == "candidates")
+    return word_bytes(wants, words, "`text` goes with art SCOPE KIND add -, art SCOPE KIND amend vN - and session candidates nNNN - only.")
 
 
 def word_bytes(wants: bool, words, stray: str) -> bytes | None:
@@ -216,7 +228,7 @@ def fp_commands() -> tuple[str, ...]:
 def director_act(a) -> str | None:
     """What an fp command does that is the director's alone, or None."""
     if a.cmd == "review":
-        return "recording a verdict"
+        return "going back to a version" if a.act == "use" else "marking a version kept or not"
     if a.cmd == "take":
         rest = list(a.args)
         if len(rest) >= 2 and rest[1] in ("approve", "reject"):
@@ -226,12 +238,10 @@ def director_act(a) -> str | None:
     if a.cmd == "art" and a.op == "remove":
         return "removing a version"
     if a.cmd == "adopt" and a.verdict in ("approved", "rejected"):
-        return "adopting a version with a verdict"
+        return "marking a version"
     if a.cmd == "job":
-        if getattr(a, "as_is", None) is not None:
-            return "giving the director's words (--as-is)"
-        # either direction, whatever the job is now (fp's panel refusal words, read without the ledger): a draft runs
-        # on the paid route and loses the final's waiver. A grade change through add is fp's own refusal.
+        # either direction, whatever the job is now (fp's panel refusal words, read without the ledger): what its takes
+        # are meant for is the director's. A grade change through add is fp's own refusal.
         if a.op == "grade" and a.rest == ["draft"]:
             return f"making final job {a.jid} a draft"
         if a.op == "grade" or a.grade == "final":
@@ -240,6 +250,12 @@ def director_act(a) -> str | None:
         return "keeping or dropping a learning"
     if a.cmd == "flag" and a.op == "set" and a.state in ("addressed", "ignored"):
         return "marking a flag addressed or ignored"
+    if a.cmd == "report" and a.op == "add" and a.flags:
+        return "filing a review's facts as flags"
+    if a.cmd == "film" and a.review_arrivals is not None:
+        return "turning a film's review on arrival on or off"
+    if a.cmd == "picture" and a.op in fp.pictures.DIRECTORS:
+        return "choosing between pictures"
     if a.cmd == "revert":
         return f"reverting change {a.n}"  # fp's panel refusal words
     if a.cmd == "archive":
@@ -248,8 +264,14 @@ def director_act(a) -> str | None:
         return "opening an archive as a world"
     if a.cmd == "film" and a.budget is not None:
         return "setting a film's budget"
+    if a.cmd == "project" and a.model is not None:
+        return "choosing who answers a step"
     if a.cmd == "project" and a.bin_days is not None:
         return "setting how long removed things are kept"
+    if a.cmd == "project" and a.campaign_file is not None:
+        return "setting the campaign file"
+    if a.cmd == "session" and a.op in fp.sessions.DIRECTORS:
+        return fp.sessions.DIRECTORS[a.op]
     if a.cmd == "film" and a.op == "fork":
         return f"making a variant of film {a.fid}"
     if a.cmd == "continuity" and any(getattr(a, k, None) is not None for k in vars(a) if k.endswith("_why")):
@@ -406,18 +428,18 @@ def beats_argv(cfg: Config, args: list[str], words=None) -> tuple[list[str], byt
         a = args[i]
         if a == "--beats-only":
             out.append(a)
-        elif a == "--approved" or a.startswith("--approved="):
-            if a == "--approved":
+        elif a == "--against" or a.startswith("--against="):
+            if a == "--against":
                 i += 1
                 if i >= len(args):
-                    raise Refused("--approved needs the approved beats file.")
+                    raise Refused("--against needs a beats file.")
                 v = args[i]
             else:
                 v = a.split("=", 1)[1]
             files.append(v)
-            out.append(f"--approved={v}")
+            out.append(f"--against={v}")
         elif a.startswith("-") and a != fp.WORDS_FROM_CALL:
-            raise Refused("beats_check takes a file or -, --beats-only and --approved <file>.")
+            raise Refused("beats_check takes a file or -, --beats-only and --against <file>.")
         else:
             if a != fp.WORDS_FROM_CALL:
                 files.append(a)
@@ -504,7 +526,7 @@ def tools_list() -> list[dict]:
     schema = {"type": "object", "additionalProperties": False, "required": ["args"],
               "properties": {"args": {"type": "array", "items": {"type": "string"},
                                       "description": "the command line after the program name, one item per word"}}}
-    text = {"type": "string", "description": "the whole words of the text version, where args hold -"}
+    text = {"type": "string", "description": "the whole words of the text version or draft, where args hold -"}
     return [{"name": name, "description": doc, "inputSchema": {
         **schema, "properties": {**schema["properties"], "text": text}} if name != "learnings" else schema}
         for name, doc in TOOL_DOCS.items()]

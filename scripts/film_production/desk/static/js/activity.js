@@ -7,7 +7,7 @@ import { h, add, clear, fmt, button, modal, spinner, emptyState, errorText, toas
 import { refusalView } from "./form.js";
 import { textRows } from "./compare.js";
 
-const WHO = { director: "You", claude: "Claude" };
+const WHO = { director: "You", claude: "Claude", gemini: "Gemini" };
 /** A value in words; a time the ledger holds (UTC) in the desk's own way. */
 const val = (v) => (v === "" || v === null || v === undefined ? "(empty)" : String(v).replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/g, (t) => fmt.datetime(t)));
 
@@ -84,6 +84,28 @@ export async function openUndo(ctx, { n = "last", item, label }) {
   view.focus();
 }
 
+/** The news of a save or a run with its Undo. `n`: the change's number, from the answer to the save: one press puts it back,
+ * and a refusal says why. Without it, `item` (its thread key) and `label`: what goes back is shown first. */
+export function toastUndo(ctx, words, { n, item, label } = {}) {
+  if (!n) return void toast(item ? [words, " ", button("Undo", { small: true, onClick: () => openUndo(ctx, { item, label }) })] : words, "ok", item ? 15000 : undefined);
+  const undo = button("Undo", { small: true, onClick: async () => {
+    undo.disabled = true;
+    try {
+      const p = await api.revertPreview(ctx.project, n);
+      if (p.refused) return void toast(p.refused[0], "error");
+      await api.set(ctx.project, { op: "change.revert", n: p.n, seen: p.seen });
+      toast("Put back", "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      const el = undo.closest(".toast");
+      if (el) el.remove();
+    }
+    if (ctx.refreshAll) ctx.refreshAll().catch(() => {});
+  } });
+  toast([words, " ", undo], "ok", 15000);
+}
+
 /** The Activity button of one item (its thread key); it stands beside the item's Discuss. */
 export function activityButton(ctx, key, label, { kind = "small ghost" } = {}) {
   return button("Activity", { kind, title: `Who changed ${label}, and when`, onClick: () => openActivity(ctx, key, label) });
@@ -128,7 +150,7 @@ function openActivity(ctx, key, label) {
     else if (known && c.stays) add(place, h("span", { class: "small faint" }, c.stays));
     return h("div", { class: "act-row", dataset: { n: known ? String(c.n) : "" } },
       h("div", { class: "row wrap" },
-        h("strong", {}, `${WHO[c.by] || "Not recorded"}${c.phone ? `, by phone (${c.phone})` : ""}`),
+        h("strong", {}, WHO[c.by] || "Not recorded"),
         h("span", { class: "small muted" }, fmt.datetime(c.at)),
         known ? h("span", { class: "small faint" }, `change ${c.n}`) : null, // a refusal names what is in the way by it
         c.reverted_by ? h("span", { class: "pill none" }, "undone") : null),

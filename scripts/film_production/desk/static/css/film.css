@@ -17,7 +17,7 @@
 .fl-start { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 /* ---------------------------------------------------------------- the strip */
-.fs { padding: 0 24px 10px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.fs { padding: 0 24px 10px; background: var(--bg); border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .fs.slim { padding: 6px 24px; }
 .fs-scroll { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .fs-inner { position: relative; min-width: 100%; --pps: 0px; }
@@ -74,14 +74,12 @@
 
 /* ---------------------------------------------------------------- the work area: the whole film */
 .fl-work { max-width: 1180px; }
-.fl-sec { padding: 16px 0 20px; border-top: 1px solid var(--line); }
-.fl-sec:first-child { border-top: 0; padding-top: 0; }
-.fl-sec-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
-.fl-sec-head h2 { font-size: 16px; font-weight: 600; }
-.fl-sec-head .count { color: var(--muted); font-size: 13px; }
+.fl-sec > .section-head + .fl-row { padding-top: 0; border-top: 0; }
+.wq > p { margin-bottom: 14px; }
 .fl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
 .fl-row:first-of-type { border-top: 0; }
 .fl-row-text { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wd-places { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 .fl-row-text b { font-weight: 600; }
 .fl-row-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 /* Waiting on you (#/waiting): the worlds' rows, and above them the answer to the last verdict */
@@ -94,10 +92,6 @@
 .od-steps { margin: 0 0 10px; padding-left: 22px; }
 .od-steps li { padding: 4px 0; }
 .wq > .section-title { margin-bottom: 14px; outline: none; }
-.wq-phone { margin-bottom: 18px; }
-.ph-code { font-family: var(--mono); font-size: 34px; letter-spacing: .08em; }
-.ph-url { font-family: var(--mono); font-size: 18px; overflow-wrap: anywhere; }
-.ph-row { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line-soft); }
 .rq > .section-title { margin-bottom: 6px; }
 .rq > p { margin: 0 0 20px; }
 .wq-said { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; padding: 10px 14px; background: var(--raised); border-radius: var(--radius-s); }
@@ -167,13 +161,14 @@
 .wd-wait { color: var(--you); font-weight: 600; font-size: 13px; }
 .wd-about { max-width: 80ch; }
 .wd-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.wd-texts { margin: 0; color: var(--muted); }
-.wd-film .fs.slim { padding: 4px 0 0; border-bottom: 0; }
+.wd-film .fs.slim { padding: 4px 0 0; border-bottom: 0; background: transparent; }
 .wd-note { margin-bottom: 8px; }
 /* a film's jobs on the world's spend */
 .wd-spend { border-collapse: collapse; margin-top: 4px; }
 .wd-spend th, .wd-spend td { padding: 3px 20px 3px 0; text-align: left; font-weight: 400; }
 .wd-spend th { color: var(--faint); }
 .wd-spend a { color: var(--text); }
+.wd-models { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 20px; }
+.wd-model { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); }
 .wd-sub { margin-top: 20px; font-size: 13px; }
 .fl-notices { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }

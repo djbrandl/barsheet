@@ -37,7 +37,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fp import FileLock  # noqa: E402  (the ledger's cross-process lock, here on a lock file beside the log)
+from fp import FileLock  # noqa: E402  (the ledger's cross-process lock, here on a lock file beside the log; fp finds core)
+from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
+
 LABELS = ("performance", "action", "test")
 RESOLUTIONS = ("480p", "720p", "1080p")
 # Seedance 2.5, 16:9, dollars per second. fal: pipelines/film/references/research/2026-10-31-fal-seedance25-api.md.
@@ -51,9 +53,7 @@ FAL_GUIDE_FACTOR = 0.6
 DEFAULT_MODEL = "seedance-2.5"
 NOTE_AT_TAKES = 5
 CAP_TAKES = 7
-# job.json's route -> the log's. No other has rates on file: the runner's "replicate" makes Kling, not the Seedance above
-LOG_ROUTE = {"fal-seedance": "fal"}
-DRAFT_RES = "480p"  # what a job.json that names no resolution asks for
+LOG_ROUTE = {"fal-seedance": "fal", "replicate": "replicate"}  # job.json's route -> the log's; no other has rates on file
 TEXT_FIELDS = ("changed", "win", "fail", "verdict")
 LIST_FIELDS = ("facts", "flags", "assets")
 
@@ -107,7 +107,7 @@ def asked(spec: dict) -> dict:
     """What a job.json asks its runner for: {route, seconds (None: no number), res, guide: seconds of guide video}."""
     inp = spec.get("inputs") if isinstance(spec.get("inputs"), dict) else {}
     seconds, videos = real_num(inp.get("duration")), inp.get("reference_videos")
-    return {"route": spec.get("route"), "seconds": seconds, "res": inp.get("resolution") or DRAFT_RES,
+    return {"route": spec.get("route"), "seconds": seconds, "res": inp.get("resolution") or "480p",
             "guide": (seconds or 0.0) if isinstance(videos, list) and videos else 0.0}
 
 
@@ -135,8 +135,7 @@ def price_on_file(spec: dict) -> tuple[float | None, str | None]:
 
 
 # --------------------------------------------------------------------------- the log
-def log_path(proj: Path) -> Path:
-    return proj / "takes" / "log.jsonl"
+log_path = money_.log_path
 
 
 class log_lock:
@@ -157,18 +156,10 @@ class log_lock:
 
 
 def read_log(proj: Path) -> list[dict]:
-    path = log_path(proj)
-    if not path.exists():
-        return []
-    entries = []
-    for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not line.strip():
-            continue
-        try:
-            entries.append(json.loads(line))
-        except json.JSONDecodeError as e:
-            raise UserError(f"{path}: line {i} is not JSON ({e.msg})")
-    return entries
+    log = money_.read_log(proj)
+    if log.bad:
+        raise UserError(log.bad)
+    return list(log.entries)
 
 
 def job_entries(entries: list[dict], job: str) -> list[dict]:
@@ -221,38 +212,22 @@ def cap_for(entries: list[dict], job: str) -> float | None:
 
 
 def spent(entries: list[dict]) -> float:
-    return sum(float(e.get("usd") or 0) for e in entries)
+    return money_.paid(entries)[0]
 
 
-def ledger_takes(proj: Path, job: str) -> dict[int, float | None]:
-    """Take number -> charge for the takes the production ledger holds on a job. A take registered there was paid for
-    whether or not it was ever logged here, so the check before the next take counts it."""
+def ledger_of(proj: Path) -> dict:
+    """The production ledger, for what its takes cost; one without a scene when there is none."""
     path = proj / "production.json"
     if not path.exists():
-        return {}
+        return {"scenes": []}
     try:
-        ledger = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        money_.of_world({"costs": [], **data}, [])  # it has the shape a ledger has
+        return data
     except json.JSONDecodeError as e:
         raise UserError(f"{path} is not JSON ({e.msg})")
-    out: dict[int, float | None] = {}
-    for scene in (ledger.get("scenes") if isinstance(ledger, dict) else None) or []:
-        for j in scene.get("jobs") or []:
-            if j.get("id") != job:
-                continue
-            for tk in j.get("takes") or []:
-                if isinstance(tk.get("n"), int):
-                    usd = tk.get("usd")
-                    out[tk["n"]] = float(usd) if isinstance(usd, (int, float)) else None
-    return out
-
-
-def on_record(proj: Path, entries: list[dict], job: str) -> tuple[list[dict], dict[int, float | None], float]:
-    """What the cap check counts for a job: its logged takes (entries: the merged log), the takes only the ledger holds
-    with their charge, and the dollars of both."""
-    mine = job_entries(logged(entries), job)
-    in_log = {e.get("take") for e in mine}
-    only_ledger = {n: usd for n, usd in ledger_takes(proj, job).items() if n not in in_log}
-    return mine, only_ledger, spent(mine) + sum(usd or 0 for usd in only_ledger.values())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise UserError(f"{path} does not read as a ledger")
 
 
 def entry_line(e: dict) -> str:
@@ -431,7 +406,7 @@ def cmd_plan(a) -> int:
         problems.append("the plan has no generations")
     cap = plan.get("cap_usd")
     if not isinstance(cap, (int, float)) or cap <= 0:
-        problems.append("cap_usd is missing: the director approves a dollar cap with the plan")
+        problems.append("cap_usd is missing: the director sets a dollar cap with the plan")
     seen, total, rows = set(), 0.0, []
     for i, g in enumerate(gens, 1):
         gid = str(g.get("id") or f"#{i}")
@@ -495,10 +470,15 @@ def cmd_check(a) -> int:
             print(f"REFUSED: the rates on file cannot price this take ({e}); give the runner's price with "
                   "--price-usd X.")
             return 1
-    mine, only_ledger, done = on_record(proj, entries, a.job)
-    count = len(mine) + len(only_ledger)
-    unpriced = sorted(n for n, usd in only_ledger.items() if usd is None)
-    where = f"{len(mine)} logged" + (f", {len(only_ledger)} in the ledger only" if only_ledger else "")
+    ledger = ledger_of(proj)
+    rows = money_.against_cap(ledger, money_.read(ledger, proj), a.job)  # what was asked for and never arrived costs too
+    sent = [r for r in rows if r["where"] not in ("log", "ledger")]
+    count = len(rows) - len([r for r in sent if r["where"] != "here"])  # the takes in hand
+    done = money_.cap_total(rows)
+    unpriced = sorted((r["take"] for r in rows if r["usd"] is None), key=lambda n: (not isinstance(n, int), str(n).zfill(6)))
+    only_ledger = sum(r["where"] == "ledger" for r in rows)
+    where = (f"{sum(r['where'] == 'log' for r in rows)} logged" + (f", {only_ledger} in the ledger only" if only_ledger else "")
+             + (f", {len(sent)} paid for and not in the ledger" if sent else ""))
     nxt_text = "not priced here" if unrated else money(nxt)
     print(f"{a.job}: {count} take(s) on record ({where}), {money(done)} spent; the next take is {nxt_text} "
           f"({a.seconds:g} s {a.res}" + (f", {a.guide:g} s guide" if a.guide else "")
@@ -630,7 +610,7 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("check", help="refuse a take past the dollar cap, the take cap or an untested asset")
     p.add_argument("project")
     p.add_argument("--job", required=True)
-    p.add_argument("--cap-usd", type=positive, help="the dollar cap the director approved (default: the recorded cap)")
+    p.add_argument("--cap-usd", type=positive, help="the director's dollar cap (default: the recorded cap)")
     p.add_argument("--price-usd", type=positive, help="the runner's dry-run price of the next take (default: the rates here)")
     p.add_argument("--cap-and-spend-only", action="store_true",
                    help="check the cap, the spend and the take count only; the take is not priced (the desk's "

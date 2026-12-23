@@ -23,7 +23,7 @@ Puts a scene's spoken lines into the ledger ready to be voiced, and writes the b
 
 ## Outputs
 
-- Lines in the ledger; a registered song brief, pending.
+- Lines in the ledger; a registered song brief.
 
 ## Check
 

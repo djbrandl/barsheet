@@ -5,10 +5,12 @@
     python pipelines/film/tools/seedance_http.py <job folder> --resume <id>      # no new charge: poll and download an existing request
     add --route fal-seedance|fal-kling|wavespeed|replicate   # override the job's route; a job with no route is refused
     add --lint-override "<reason>"                           # --go on a Seedance route whose prompt fails the lint
-    add --confirmed '{"usd": 2.84, "files": {...}}'          # --go sends only these files (sha1) at this price: the desk's
+    add --confirmed '{"usd": 2.84, "mark": {...}}'           # --go sends only what this marks (fp.run_mark), at this price: the desk's
+    add --not-made N                                         # --go after take N got no answer: you looked, and it was not made
+    add --take N                                             # --resume with an id read off the provider's page, for take N
 
-Every route has the same shape: pre-flight -> upload -> submit once -> save the id to take_N.json -> poll ->
-download -> ffprobe -> register the take in the project ledger (production.json above the job folder; the job id is
+Every route has the same shape: pre-flight -> upload -> write to take_N.json what is asked for -> submit once -> add the
+request's id to it -> poll -> download -> ffprobe -> register the take in the project ledger (production.json above the job folder; the job id is
 the folder name; a request the provider failed is registered as take_N.json with an unconfirmed price; dry runs write
 nothing). prompt.txt is written once in Replicate's tag style (@image_1, @video_1, @audio_1) and converted
 per route when sent; a route with no audio input drops the "@audio_1 = ..." line and the audio files. Paths in
@@ -22,32 +24,29 @@ create-voice or the model. Replicate's Kling wrapper rejected a Files-API video 
 .mov. Got no extension"; not billed). WaveSpeed is built and dry-runs, but nothing key-dependent was exercised.
 Never run --go without the user's go-ahead for that specific spend."""
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import json
-import math
 import os
 import re
 import shutil
 import subprocess
 import sys
+import stat
 import tempfile
 import time
-from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[3]
-HERE = Path(__file__).resolve().parent
-UA = "Mozilla/5.0"  # Replicate's API answered 403 to urllib's default agent (2026-10-31)
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+from film_production.core import base, files as files_, requests_store as store, sends  # noqa: E402
+from film_production.core.sends import KINDS, MB, ROUTES, NoAnswer, NotMade  # noqa: E402
 ASPECTS = {"16:9", "9:16", "1:1", "21:9"}
 KNOWN_INPUTS = {"prompt_file", "duration", "resolution", "aspect_ratio", "reference_images", "reference_videos",
                 "reference_audios", "keep_original_sound", "generate_audio", "draft"}
-MB = 1_000_000  # decimal MB: the stricter reading of every size limit
 POLL_S, REPORT_S, TIMEOUT_S = 5, 15, 60 * 60
-MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".mp4": "video/mp4",
-        ".mov": "video/quicktime", ".mp3": "audio/mpeg", ".wav": "audio/wav"}
-KINDS = ("image", "video", "audio")
 # source prompts use Replicate-Kling tags (@image_1) or Seedance tags ([Image1]); every route converts from either
 SRC_TAG = re.compile(r"@(image|video|audio)_(\d+)|\[(Image|Video|Audio)(\d+)\]")
 ANY_TAG = re.compile(r"@(?:[Ii]mage|[Vv]ideo|[Aa]udio|[Vv]oice|[Ee]lement)\w*|\[(?:[Ii]mage|[Vv]ideo|[Aa]udio|[Vv]oice)\w*\]")
@@ -69,16 +68,26 @@ def fps(rate):
     return float(num) / float(den or 1) if float(den or 1) else 0.0
 
 
+def job_files(job_dir, inp):
+    """The files job.json names (files.job_files), held to the world the job lies in."""
+    return files_.job_files(base.world_of(job_dir) or job_dir, job_dir, inp)
+
+
 def load(job_dir):
-    """(job.json, its inputs, the prompt, the media, the sha1 of the job.json and the prompt as read): each file is read
-    once, so what is checked is what is sent."""
-    raw = (job_dir / "job.json").read_bytes()
-    job = json.loads(raw.decode("utf-8"))
+    """(job.json, its inputs, the prompt, the media, {"prompt": the sha1 of the prompt as read}): each file is read once,
+    so what is checked is what is sent."""
+    job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
     inp = job["inputs"]
-    words = (job_dir / inp["prompt_file"]).read_bytes()
+    try:
+        named = job_files(job_dir, inp)
+        words = files_.words(named["prompt"])
+    except files_.Outside:
+        sys.exit("NOT READY: the prompt that job.json names lies outside this world. Nothing was read or sent.")
+    except files_.NotAPath as e:
+        sys.exit(f"NOT READY: {e}. Nothing was read or sent.")
     prompt = words.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
-    media = {k: [(job_dir / p).resolve() for p in inp.get(f"reference_{k}s", [])] for k in KINDS}
-    return job, inp, prompt, media, {"job.json": hashlib.sha1(raw).hexdigest(), "prompt": hashlib.sha1(words).hexdigest()}
+    media = {k: [x.file for name, x in named.items() if name.startswith(k + " ")] for k in KINDS}
+    return job, inp, prompt, media, {"prompt": hashlib.sha1(words).hexdigest()}
 
 
 def private_copy(media, folder, read):
@@ -90,76 +99,90 @@ def private_copy(media, folder, read):
             dst = Path(folder) / f"{k}_{i}" / p.name
             if p.is_file():
                 dst.parent.mkdir()
-                shutil.copyfile(p, dst)
+                files_.copy_new(p, dst)
                 read[f"{k} {i}"] = hashlib.sha1(dst.read_bytes()).hexdigest()
             copies[k].append(dst)
             origin[dst] = p
     return copies, origin, read
 
 
+def held(media, read):
+    """The sha1 each private copy was checked with: only those bytes are uploaded (sends.piece)."""
+    return {p: read.get(f"{k} {i}") for k in KINDS for i, p in enumerate(media[k], 1)}
+
+
+COPIES = "barsheet_send_"  # the folders in the temp folder that hold a run's private copies
+COPIES_MARK = b"barsheet: the private copies of one paid run\n"  # what `held` in such a folder says
+
+
+def ours(folder):
+    """Whether `folder` is one that a run made for its copies. A link or a junction is not, nor is one without the mark."""
+    there, held = os.lstat(folder), os.lstat(folder / "held")
+    if any(getattr(st, "st_file_attributes", 0) & 0x400 for st in (there, held)):  # FILE_ATTRIBUTE_REPARSE_POINT
+        return False
+    return stat.S_ISDIR(there.st_mode) and stat.S_ISREG(held.st_mode) and (folder / "held").read_bytes() == COPIES_MARK
+
+
+@contextlib.contextmanager
+def copies_folder():
+    """A new folder for a run's private copies, held (its `held` file is locked) while the run needs it. Those of runs
+    that were killed are removed first. Nothing about removing one decides how a run ends."""
+    fp = None
+    with contextlib.suppress(Exception):  # without the ledger tool nothing is sent; a dry run goes on
+        fp = load_fp()
+        for old in Path(tempfile.gettempdir()).glob(COPIES + "*"):
+            with contextlib.suppress(OSError):
+                if not ours(old) or time.time() - old.stat().st_mtime < 60:  # just made: another run's, not held yet
+                    continue  # (one that is held cannot be read on Windows: an OSError)
+                lock = fp.FileLock(old / "held")
+                if lock.acquire(0):
+                    lock.release()
+                    shutil.rmtree(old, ignore_errors=True)
+    folder = Path(tempfile.mkdtemp(prefix=COPIES))
+    held = None
+    with contextlib.suppress(Exception):
+        held = fp.FileLock(folder / "held")
+        held.path.write_bytes(COPIES_MARK)
+        held.acquire(0)
+    try:
+        yield folder
+    finally:
+        with contextlib.suppress(Exception):
+            held.release()
+        shutil.rmtree(folder, ignore_errors=True)  # a scanner that holds a copy: the next run removes it
+
+
 def confirmed_text(text):
-    """--confirmed: {"usd": the price that was confirmed, "files": {name as in `read`: sha1}}."""
+    """--confirmed: {"usd": the price that was confirmed, "mark": fp.run_mark of what was shown with it}."""
     try:
         c = json.loads(text)
-        return {"cents": round(float(c["usd"]) * 100), "files": dict(c["files"])}
+        return {"cents": round(float(c["usd"]) * 100), "mark": dict(c["mark"])}
     except (ValueError, TypeError, KeyError, OverflowError):
-        raise argparse.ArgumentTypeError("not a confirmed price and its files")
+        raise argparse.ArgumentTypeError("not a confirmed price and what it was for")
 
 
-def read_key(env, path):
-    if os.environ.get(env, "").strip():
-        return os.environ[env].strip(), f"env {env}"
-    if path.exists() and path.read_text(encoding="utf-8").strip():
-        return path.read_text(encoding="utf-8").strip(), path.name
-    return None, None
+def sent_files(job_dir, inp, own, read):
+    """What a run sends, by name: {"prompt", "image 1", ...: (the job's own file, the sha1 of the bytes sent)}."""
+    return {"prompt": (job_files(job_dir, inp)["prompt"].file, read["prompt"]),
+            **{f"{k} {i}": (p, read.get(f"{k} {i}")) for k in KINDS for i, p in enumerate(own[k], 1)}}
 
 
-def rjson(r):
-    try:
-        return r.json()
-    except ValueError:
-        return {"message": r.text[:300]}
-
-
-def sha256(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def check_files(said, read):
-    """Ends the run, before anything is uploaded, when the files read are not the confirmed ones. said None: a run from
-    the terminal, with nothing confirmed beside it."""
-    other = said and sorted(k for k in {*read, *said["files"]} if read.get(k) != said["files"].get(k))
+def check_mark(said, job_dir, route, job, files):
+    """Ends the run, before anything is uploaded, when what was read is not what the press was shown. said None: a run
+    from the terminal, with nothing confirmed beside it."""
+    if not said:
+        return
+    now = load_fp().run_mark(job_dir, route, job, files)
+    other = sorted(k for k in {*now, *said["mark"]} if now.get(k) != said["mark"].get(k))
     if other:
         sys.exit(f"NOT SENT: the job changed after its price was confirmed ({', '.join(other)}). Nothing was uploaded or "
-                 f"billed. Prepare the take again.")
+                 f"billed. Start the take again.")
 
 
 def check_price(said, usd):
     if said and (usd is None or round(usd * 100) != said["cents"]):
         sys.exit(f"NOT SENT: this take costs {'an unknown price' if usd is None else f'${usd:.2f}'} and "
-                 f"${said['cents'] / 100:.2f} was confirmed. Nothing was uploaded or billed. Prepare the take again.")
-
-
-def cached_upload(route, path, job_dir, do_upload, original=None):
-    """Reuse an upload of the same bytes on the same route while the host still keeps it. original: where `path`, a copy,
-    came from."""
-    if route.cache_days <= 0:
-        url = do_upload()
-        print(f"  uploaded {path.name} -> {url}")
-        return url
-    cache_file = job_dir / f"{route.cache_name}_uploads.json"
-    cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}
-    digest = sha256(path)
-    hit = cache.get(digest)
-    if hit and time.time() - hit["uploaded_epoch"] < route.cache_days * 86400:
-        return hit["url"]
-    url = do_upload()
-    cache[digest] = {"file": os.path.relpath(original or path, job_dir).replace("\\", "/"), "size": path.stat().st_size,
-                     "url": url, "uploaded_epoch": time.time(),
-                     "uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-    cache_file.write_text(json.dumps(cache, indent=2), encoding="utf-8")
-    print(f"  uploaded {path.name} -> {url}")
-    return url
+                 f"${said['cents'] / 100:.2f} was confirmed. Nothing was uploaded or billed. Start the take again.")
 
 
 def load_lint():
@@ -178,22 +201,22 @@ def load_fp():
     return fp
 
 
-def ledger_gate(job_dir, videos):
-    """(ok, line): fp.run_gate, the stage gate for --go (the scene's blockout approved, this job's clip cut from it and
-    sent). A ledger tool that does not load refuses --go: nothing has been spent yet."""
+def ledger_gate(job_dir):
+    """(ok, line): fp.run_gate, whether the job can run (its files are there, its prompt has words, its package is the
+    job's); what is missing before it is in the line. A ledger tool that does not load refuses --go: nothing has
+    been spent yet."""
     try:
-        return load_fp().run_gate(job_dir, videos)
+        return load_fp().run_gate(job_dir)
     except Exception as e:  # report, do not crash the dry run; --go waits
         return False, f"ledger: {type(e).__name__}: {e}; --go waits until the ledger reads"
 
 
-def ledger_take(job_dir, path, rec, route, error=None):
+def ledger_take(r, path, route, error=None):
     """Register the take with scripts/film_production/fp.py (record_take): usd = the run's price estimate, unless the
     provider failed the request (usd unknown until the dashboard confirms). Printed, never raised: the take is paid."""
     try:
-        msg = load_fp().record_take(job_dir, path, usd=None if error else rec.get("price_estimate_usd"),
-                             request_id=rec.get("prediction_id"), route=route.name, lint=rec.get("prompt_lint"),
-                             error=error)
+        msg = load_fp().record_take(r.folder, path, usd=None if error else r.usd, request_id=r.id, route=route,
+                                    lint=r.record.get("prompt_lint"), error=error)
     except Exception as e:  # a broken ledger module must not lose a paid take; the file is on disk either way
         msg = f"ledger: {type(e).__name__}: {e}; take not registered (fp take ... add {path})"
     print("  " + msg)
@@ -214,21 +237,27 @@ def convert_prompt(prompt, route):
     return text, sample, leftovers
 
 
-def next_take(job_dir):
-    nums = [int(m.group(1)) for f in job_dir.glob("take_*.*") if (m := re.fullmatch(r"take_(\d+)\.(mp4|json)", f.name))]
-    return max(nums, default=0) + 1
-
-
-def take_for(job_dir, pid):
-    for f in job_dir.glob("take_*.json"):
-        m = re.fullmatch(r"take_(\d+)\.json", f.name)
-        if m and json.loads(f.read_text(encoding="utf-8")).get("prediction_id") == pid:
-            return int(m.group(1)), json.loads(f.read_text(encoding="utf-8"))
-    return next_take(job_dir), None
-
-
-def write_record(path, rec):
-    path.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+def take_for(job_dir, pid, take=None):
+    """(the request `pid` calls for, whether it is open): the one whose record holds that id; for an id read off the provider's
+    page, the one here that is open (store.which_open; take: the one it was said to be); else (None, False)."""
+    try:
+        rows = store.of_job(job_dir, away={})
+        if r := store.by_id(rows, pid):
+            return r, False
+        for x in rows:
+            if x.state == store.DAMAGED:
+                print(f"  note: {x.said}")
+        fp = load_fp()
+        if held := fp.request_held(job_dir, pid):
+            sys.exit(f"NOT FETCHED: {held}")
+        if take is None:  # an open one can name it already
+            take = next((x.take for x in rows if x.open and x.seen_id == pid), None)
+        n = store.which_open(job_dir, take)
+        return (None, False) if n is None else (store.one(job_dir, n), True)
+    except base.UserError as e:
+        sys.exit(f"NOT FETCHED: {str(e).replace('--asked N', '--take N')}")
+    except Exception as e:  # the ledger does not read
+        sys.exit(f"NOT FETCHED: the requests of this job could not be read ({type(e).__name__})")
 
 
 # ---------------------------------------------------------------- pre-flight (shared, route-parameterised)
@@ -285,7 +314,7 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
               f"{codec} {size / MB:.1f} MB {w}x{h} aspect {w / max(h, 1):.2f}")
 
     video_durs, video_has_audio = [], []
-    lo_v = getattr(route, "video_min", 1)  # Seedance takes a job with no guide video (the ledger's gate holds finals)
+    lo_v = getattr(route, "video_min", 1)  # Seedance takes a job with no guide video (the ledger says so beside a final)
     check(f"{lo_v}-{route.video_max} reference videos", lo_v <= len(videos) <= route.video_max, f"{len(videos)} videos")
     for i, p in enumerate(videos, 1):
         t = route.tag("video", i)
@@ -400,84 +429,181 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
           + (f"${usd:.2f}" if usd is not None else "unknown (no rate for this resolution)") + note)
     problems = [label + (f" ({detail})" if detail else "") for label, ok, detail in checks if not ok]
     return problems, {"text": text, "usd": usd, "keep": keep, "images": images, "videos": videos, "audios": audios,
-                      "video_durs": video_durs, "lint": lint_res, "lint_ok": lint_res is None or lint_res["ok"]}
+                      "video_durs": video_durs, "origin": origin or {}, "lint": lint_res, "lint_ok": lint_res is None or lint_res["ok"]}
 
 
 # ---------------------------------------------------------------- run (shared)
 
 def send(route, job_dir, args, job, inp, prompt, media, read, rq, s, key):
-    """Everything up to the one paid submission: (N, the record take_N.json holds). Refuses before any upload when the
+    """Everything up to the one paid submission: the request (store.PaidRequest). Refuses before any upload when the
     files or the price are not the ones that were confirmed."""
+    no_open_request(job_dir, args.not_made)
     package = job_dir / "package.json"
     package = package.read_bytes() if package.is_file() else None  # it only names what is sent (fp.sent_facts)
-    with tempfile.TemporaryDirectory(prefix="barsheet_send_") as folder:
+    with copies_folder() as folder:
         own, (media, origin, read) = media, private_copy(media, folder, read)
-        check_files(args.confirmed, read)
+        files = sent_files(job_dir, inp, own, read)
+        check_mark(args.confirmed, job_dir, route.name, job, files)
         problems, ctx = preflight(route, job, inp, prompt, media, job_dir, origin)
-        gate_ok, gate_line = ledger_gate(job_dir, own["video"])
+        gate_ok, gate_line = ledger_gate(job_dir)
         print("  " + gate_line)
-        if not gate_ok:  # the ladder's gate: no take before the approved blockout's clip; nothing uploaded or billed
+        if not gate_ok:  # the run cannot be what it says; nothing uploaded or billed
             problems.append(gate_line)
         if problems:
             sys.exit("NOT READY:\n  " + "\n  ".join(problems))
         check_price(args.confirmed, ctx["usd"])
         lint_override = (args.lint_override or "").strip() or None
-        if not ctx["lint_ok"] and not lint_override:  # the lint is the stage gate; refuse before any upload or charge
+        if not ctx["lint_ok"] and not lint_override:  # refuse before any upload or charge
             sys.exit("LINT FAILED: the prompt does not pass the seedance-prompt-writing lint (failure lines above). "
                      "--go is refused; nothing was uploaded or billed. Fix the prompt, or pass "
                      "--lint-override \"<reason>\" (a non-empty reason, written into take_N.json).")
         prompt_lint = None if ctx["lint"] is None else {
             "ok": ctx["lint"]["ok"], "override": None if ctx["lint"]["ok"] else lint_override,
             "failures": ctx["lint"]["failures"]}
-        kept = sent_record(job_dir, job, inp, own, read, package)
-        urls = {str(p): cached_upload(route, p, job_dir, lambda p=p: route.upload(rq, s, key, p), origin[p])
+        kept = sent_record(job_dir, job, {k: f for k, f in files.items() if k == "prompt" or route.audio
+                                          or not k.startswith("audio ")}, package)
+        ctx = {**ctx, "origin": origin, "held": held(media, read)}
+        urls = {str(p): sends.upload(route, p, ctx, job_dir, lambda x: route.upload(rq, s, key, x))
                 for k in route.body_kinds for p in ctx[f"{k}s"]}
         prep = route.prepare(rq, s, key, ctx, job_dir) if route.prepare else {}  # e.g. fal's voice id
         body = route.build(ctx, inp, urls, job, prep)
         q = route.quote(rq, s, key, body, ctx)
         if q:
             print("  " + q)
-        n = next_take(job_dir)
-        extra = route.submit(rq, s, key, body, job)  # exactly once; exits on any doubt, never retries
-        pid = extra["prediction_id"]
-        write_record(job_dir / f"take_{n}.json", {"route": route.name, **extra, "sent": kept,  # the id first, before anything else
-                                                   **({"prompt_lint": prompt_lint} if prompt_lint else {})})
-        print(f"  request {pid} submitted -> take_{n}.json (resume with --resume {pid})")
-        rec = {"route": route.name, **extra, "sent": kept, "inputs": {k: v for k, v in body.items() if k != "prompt"},
-               "local_files": {os.path.relpath(origin[Path(k)], job_dir).replace("\\", "/"): v for k, v in urls.items()},
-               "prompt_file": inp["prompt_file"], "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
-               "sent_prompt_sha256": hashlib.sha256(ctx["text"].encode("utf-8")).hexdigest(),
-               "prompt_words": len(ctx["text"].split()), "prompt_chars": len(ctx["text"]),
-               "price_estimate_usd": ctx["usd"], "quote": q, **({"prepared": prep} if prep else {}),
-               **({"prompt_lint": prompt_lint} if prompt_lint else {})}
-        write_record(job_dir / f"take_{n}.json", rec)
-        return n, rec
+        with asking(job_dir):  # written before it is asked for: whatever happens now, it is known
+            r = store.ask(job_dir, route.name, f"{inp['duration']} s at {inp['resolution']}", ctx["usd"], kept)
+
+            def submit():
+                extra = route.submit(rq, s, key, body, job)  # exactly once; exits on any doubt, never retries
+                return store.id_of(extra), extra
+            r = answered(r, submit, {"prompt_lint": prompt_lint} if prompt_lint else {},
+                         "request {pid} submitted -> take_{n}.json (resume with --resume {pid})")
+        return moved(r, store.keep(r, {
+            "inputs": {k: v for k, v in body.items() if k != "prompt"},
+            "local_files": {os.path.relpath(origin[Path(k)], job_dir).replace("\\", "/"): v for k, v in urls.items()},
+            "prompt_file": inp.get("prompt_file") or "prompt.txt", "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+            "sent_prompt_sha256": hashlib.sha256(ctx["text"].encode("utf-8")).hexdigest(),
+            "prompt_words": len(ctx["text"].split()), "prompt_chars": len(ctx["text"]),
+            "quote": q, **({"prepared": prep} if prep else {})}))
 
 
-def sent_record(job_dir, job, inp, own, read, package):
-    """What take_N.json keeps of what is sent (fp.sent_record), for whoever registers the take; None: no ledger tool."""
+def answered(r, submit, more, said):
+    """The request `r` goes out, once, and what is known of it afterwards is in its record. submit(): (its id, what else the
+    provider told); said: the line for the run's log."""
     try:
-        files = {"prompt": [((job_dir / inp["prompt_file"]).resolve(), read["prompt"])],
-                 **{k: [(p, read.get(f"{k} {i}")) for i, p in enumerate(own[k], 1)] for k in KINDS}}
-        return load_fp().sent_record(job_dir, job, files, package)
-    except Exception as e:
-        print(f"  ledger: {type(e).__name__}: what is sent could not be kept for the take's record")
-        return None
+        pid, extra = submit()
+    except NotMade as e:
+        left = unwritten(lambda: store.refuse(r))
+        raise NotMade(f"{e}\n  note: the record of take {r.take} could not be removed ({left})") if left else e
+    except NoAnswer as e:
+        left = unwritten(lambda: moved(r, store.lose(r, e.pid)))
+        raise NoAnswer(f"{e}\n  note: its id {e.pid} could not be written to take {r.take} ({left})") if left else e
+    try:
+        r = moved(r, store.answer(r, pid, {**extra, **more}))  # the id first, before anything else
+    finally:  # into the run's log whatever became of the record; an output that is closed costs neither
+        with contextlib.suppress(OSError, ValueError):
+            print("  " + said.format(pid=pid, n=r.take), flush=True)
+    return r
 
 
-def run(route, job_dir, args, job, inp, prompt, media, read):
+def moved(was, r):
+    """`r`, what a step made of the request `was`. When its file was held by another program it is kept under another number
+    by now; the desk goes by this line."""
+    if r.take != was.take:
+        with contextlib.suppress(OSError, ValueError):
+            print(f"  the record of this request is take_{r.take}.json from here on", flush=True)
+    return r
+
+
+@contextlib.contextmanager
+def only_its_kind():
+    """A connection that fails ends the run with the kind of the error alone: its text can hold the key or a signed address."""
     import requests
-    key, _ = read_key(route.key_env, route.key_file)
+    try:
+        yield
+    except requests.RequestException as e:
+        sys.exit(f"STOPPED: the connection to the provider failed ({type(e).__name__}). A request that was submitted is not lost: "
+                 f"--resume <its request id> fetches it, no new charge.")
+
+
+def unwritten(step):
+    """Why a step after the provider's word could not be written, or None: it never hides that word."""
+    try:
+        step()
+    except Exception as e:
+        return str(e) if isinstance(e, base.UserError) else type(e).__name__
+
+
+@contextlib.contextmanager
+def asking(job_dir):
+    """Held (store.send_lock) from before the paid request goes out until its answer is written: everyone else sees that this
+    run still waits, two runs never ask at once, and the system lets go of it when the run is killed."""
+    lock = store.send_lock(job_dir)
+    if not store.got(lock, 2):
+        sys.exit("NOT SENT: another run of this job still waits for the provider's answer. Nothing was billed.")
+    try:
+        no_open_request(job_dir, mine=True)  # one may have been asked for while this run checked and uploaded
+        yield
+    finally:
+        lock.release()
+
+
+def no_open_request(job_dir, not_made=None, mine=False):
+    """Ends a new --go while an earlier request of this job is open: it may have been charged. not_made: the take whose
+    request the director looked up and found was not made. mine: the caller holds asking()."""
+    try:
+        if not_made is not None:
+            try:
+                store.clear(job_dir, not_made)
+            except store.StepRefused as e:
+                sys.exit(f"NOT SENT: {e} Nothing was uploaded or billed.")
+        still = store.open_of(job_dir, waits=False if mine else None)
+        if any(r.state == store.WHOSE for r in still):
+            raise base.Unreadable
+    except Exception as e:
+        sys.exit(f"NOT SENT: the earlier requests of this job could not be read ({type(e).__name__}). Nothing was uploaded "
+                 f"or billed.")
+    if still:
+        r = still[0]
+        there = r.comfy or f"If it is there: --resume <its request id> --take {r.take}, no new charge."
+        how = {store.UNCLEAR: f" {there} If it was not made: --go --not-made {r.take}",
+               store.DAMAGED: f" If it was not made: --go --not-made {r.take}, which sets the damaged record aside"}
+        sys.exit(f"NOT SENT: {r.said}{how.get(r.state, '')}")
+
+
+def sent_record(job_dir, job, files, package):
+    """What take_N.json keeps of what is sent (fp.sent_record), for whoever registers the take. While the ledger does not
+    read, the bare facts (`unread`): fp.sent_of tells them when it does."""
+    kept = None
+    with contextlib.suppress(Exception):
+        kept = load_fp().sent_record(job_dir, job, files, package)
+    if kept:
+        return kept
+    print("  ledger: it does not read at this moment: what is sent is kept beside the request and told when it does")
+    return {"grade": None, "made_with": None, "unread": {
+        "spec": job, "package": package.decode("utf-8", "replace") if package else None,
+        "files": {k: [os.path.relpath(f, job_dir).replace("\\", "/") if f.drive == job_dir.drive else str(f), sha]
+                  for k, (f, sha) in files.items()}}}
+
+
+def run(route, job_dir, args, loaded=(), found=None):
+    """loaded: what a new run sends, as load() read it; found: with --resume, take_for's answer."""
+    import requests
+    key, _ = sends.read_key(route.key_env, route.key_file)
     if not key:
         sys.exit(f"no {route.name} key ({route.key_env} or {route.key_file.name})")
     s = requests.Session()
+    opened = False  # an id read off the provider's page, for a request that is open here: not its own until it is answered for
     if args.resume:
-        n, rec = take_for(job_dir, args.resume)
-        rec = rec if rec and route.can_poll(rec) else {**(rec or {}), **route.rec_for_id(args.resume, job)}
+        r, opened = found  # r None: no record here has this id
+        rec = r.record if r else {}
+        if not rec or opened or not route.can_poll(rec):
+            rec = {**rec, "route": route.name, **route.rec_for_id(args.resume)}
     else:
-        n, rec = send(route, job_dir, args, job, inp, prompt, media, read, requests, s, key)
+        r = send(route, job_dir, args, *loaded, requests, s, key)
+        rec = r.record
 
-    pid = rec["prediction_id"]
+    pid = store.id_of(rec)
     t0, last, backoff = time.time(), 0.0, 2
     while True:
         if time.time() - t0 > TIMEOUT_S:
@@ -487,14 +613,28 @@ def run(route, job_dir, args, job, inp, prompt, media, read):
             state, info = route.fetch(requests, s, key, rec)
         except requests.RequestException as e:
             state, info = "retry", type(e).__name__
+        if opened and state != "retry":
+            said = re.search(r"HTTP \d{3}\b", info) if state == "stop" else \
+                re.search(r"HTTP 404\b", str(info[0])) if state == "failed" else None
+            if state == "stop" or said:  # not known there, or not given: the take stays open
+                sys.exit(f"NOT FETCHED: the provider gave no take for the request {pid}{f' ({said[0]})' if said else ''}. Look at the id on its "
+                         f"own page. Take {r.take} stays as it is.")
+            try:
+                n, r = r.take, store.find(job_dir, r.take, pid)
+            except base.UserError as e:
+                sys.exit(f"NOT FETCHED: {e}")
+            if r is None:
+                sys.exit(f"NOT FETCHED: the request of take {n} is not open any more. Look again.")
+            opened = False
+        if state in ("done", "failed"):  # with the address it was fetched at
+            r = store.adopt(job_dir, rec) if r is None else r if rec == r.record else moved(r, store.keep(r, rec))
         if state == "done":
             url, data = info
             break
         if state == "failed":
             status, error, data = info
-            rec.update({"status": status, "error": error, "final": data})
-            write_record(job_dir / f"take_{n}.json", rec)
-            ledger_take(job_dir, job_dir / f"take_{n}.json", rec, route, error=f"{status}: {str(error)[:300]}")
+            r = moved(r, store.fail(r, status, error, data))
+            ledger_take(r, r.file, route.name, error=f"{status}: {str(error)[:300]}")
             sys.exit(f"request {pid} {status}: {error}")
         if state == "stop":
             sys.exit(f"poll stopped: {info}; the job may still be running; resume with --resume {pid}")
@@ -509,504 +649,27 @@ def run(route, job_dir, args, job, inp, prompt, media, read):
             print(f"  {info}  {time.time() - t0:.0f} s")
         time.sleep(POLL_S)
 
-    rec.update({"status": "completed", "final": data, "output_url": url})
-    write_record(job_dir / f"take_{n}.json", rec)  # a failed download can be retried with --resume
-    dst = job_dir / f"take_{n}.mp4"
-    part = dst.with_suffix(".mp4.part")
-    with requests.get(url, headers={"User-Agent": UA}, stream=True, timeout=600) as r:  # no key to the CDN
-        r.raise_for_status()
-        with part.open("wb") as fh:
-            for chunk in r.iter_content(1 << 20):
-                fh.write(chunk)
-    part.replace(dst)
-    info = probe(dst) or {}
+    bring(r, url, data, lambda part: sends.download(requests, url, part), route.name, t0)
+
+
+def bring(r, url, final, download, route, t0):
+    """The video of a request whose provider is done with it: fetched whole, looked at, put in its place and registered."""
+    r = moved(r, store.done(r, url, final))  # a failed download can be retried with --resume
+    part = r.video.with_suffix(".mp4.part")
+    download(part)
+    info = probe(part) or {}
     v = next((st for st in info.get("streams", []) if st.get("codec_type") == "video"), {})
     aus = [st for st in info.get("streams", []) if st.get("codec_type") == "audio"]
     res = {"duration_s": float(info.get("format", {}).get("duration", 0)), "width": v.get("width"),
            "height": v.get("height"), "fps": fps(v.get("r_frame_rate", "0/1")),
            "audio_streams": [f"{a['codec_name']} {a.get('channels', '?')}ch" for a in aus]}
-    rec["result"] = res
-    write_record(job_dir / f"take_{n}.json", rec)
+    r = moved(r, store.keep(r, {"result": res}))  # the last word of the record: its number is the video's
+    r = store.fetch(r, part)
+    dst = r.video
     print(f"done in {time.time() - t0:.0f} s -> {dst}")
     print(f"  {res['duration_s']:.2f} s  {res['width']}x{res['height']}  {res['fps']:g} fps  "
           f"audio: {', '.join(res['audio_streams']) or 'none'}")
-    ledger_take(job_dir, dst, rec, route)
-
-
-def transient(r):
-    return r.status_code in (429, 500, 502, 503, 504)
-
-
-# Kling 4.0 reference limits (Replicate schema, Kling guide, fal x-fal blocks); Seedance on fal overrides them
-KLING_MEDIA = dict(video_s=(3, 30.05), video_total=30.05, video_px=(700, 4553), image_rules=True, prompt_warn=None,
-                   output_note=lambda inp: "", gen_audio=False)
-
-
-# ---------------------------------------------------------------- Replicate (kwaivgi/kling-v4.0, schema 2026-10-31)
-
-RP_API = "https://api.replicate.com/v1"
-
-
-def rp_upload(rq, s, key, p):
-    with p.open("rb") as fh:  # Replicate's documented form: one "content" part with filename and type
-        r = s.post(f"{RP_API}/files", headers={"Authorization": f"Bearer {key}", "User-Agent": UA},
-                   files={"content": (p.name, fh, MIME[p.suffix.lower()])}, timeout=600)
-    if r.status_code not in (200, 201):
-        sys.exit(f"upload failed for {p.name}: HTTP {r.status_code} {r.text[:300]} (nothing billed)")
-    return r.json()["urls"]["get"]
-
-
-def rp_build(ctx, inp, urls, job, prep=None):
-    return {"prompt": ctx["text"], "duration": inp["duration"], "resolution": inp["resolution"],
-            "aspect_ratio": inp["aspect_ratio"], "reference_images": [urls[str(p)] for p in ctx["images"]],
-            "reference_videos": [urls[str(p)] for p in ctx["videos"]]}
-
-
-def rp_submit(rq, s, key, body, job):
-    auth = {"Authorization": f"Bearer {key}", "User-Agent": UA}
-    r = s.post(f"{RP_API}/predictions", headers=auth, json={"version": job["version"], "input": body}, timeout=120)
-    if r.status_code in (404, 422) and "version" in r.text.lower():
-        # official models may refuse a pinned version id; a 4xx here created nothing, so this is not a resubmit
-        print(f"  version route refused (HTTP {r.status_code}); using the model route")
-        r = s.post(f"{RP_API}/models/{job['model']}/predictions", headers=auth, json={"input": body}, timeout=120)
-    if r.status_code not in (200, 201):
-        sys.exit(f"could not create the prediction: HTTP {r.status_code} {r.text[:500]} (nothing billed)")
-    pred = r.json()
-    return {"prediction_id": pred["id"], "poll_url": pred.get("urls", {}).get("get", f"{RP_API}/predictions/{pred['id']}"),
-            "model": job["model"], "version": pred.get("version", job["version"]), "status": pred.get("status")}
-
-
-def rp_fetch(rq, s, key, rec):
-    r = s.get(rec["poll_url"], headers={"Authorization": f"Bearer {key}", "User-Agent": UA}, timeout=60)
-    if transient(r):
-        return "retry", f"HTTP {r.status_code}"
-    if r.status_code != 200:
-        return "stop", f"HTTP {r.status_code} {r.text[:200]}"
-    pred = r.json()
-    st = pred.get("status")
-    if st == "succeeded":
-        out = pred.get("output")
-        out = out[0] if isinstance(out, list) and out else out
-        if out:
-            return "done", (out, {k: pred.get(k) for k in ("metrics", "created_at", "started_at", "completed_at")})
-        return "failed", (st, "no output", pred)
-    if st in ("failed", "canceled"):
-        return "failed", (st, pred.get("error"), {"logs_tail": (pred.get("logs") or "")[-2000:]})
-    return "pending", st
-
-
-REPLICATE = SimpleNamespace(
-    **KLING_MEDIA, name="replicate", cache_name="replicate", model="kwaivgi/kling-v4.0", image_max=10, video_max=5,
-    durations=range(3, 31), durations_label="3-30 s", key_env="REPLICATE_API_TOKEN",
-    key_file=HERE / "replicate_token.txt",
-    label=lambda job: f"{job['model']} @ {job.get('version', '?')[:12]}",
-    job_checks=lambda job: [("Replicate version id", bool(re.fullmatch(r"[0-9a-f]{64}", job.get("version", ""))),
-                             job.get("version", ""))],
-    tag=lambda kind, n: f"@{kind}_{n}", tag_re=re.compile(r"@(image|video)_(\d+)"), kind_of=lambda m: m.group(1),
-    audio=False, audio_max=0, audio_s=(0, 0), keep_sound=None, max_files=15, video_mb=300,
-    prompt_cap=26000, prompt_note="", cache_days=0,  # Files-API uploads are not reused across runs
-    price=lambda inp, durs: (inp["duration"] + max(min(round(sum(durs)), 30), inp["duration"]),
-                             min(round(sum(durs)), 30), {"720p": 0.094, "1080p": 0.141}.get(inp["resolution"])),
-    upload=rp_upload, build=rp_build, quote=lambda rq, s, key, body, ctx: None, submit=rp_submit, fetch=rp_fetch,
-    can_poll=lambda rec: "poll_url" in rec,
-    rec_for_id=lambda pid, job: {"prediction_id": pid, "poll_url": f"{RP_API}/predictions/{pid}"},
-    dry_quote=None, body_kinds=("image", "video"), prepare=None, extra_cost=None, fps_range=(24, 1e9),
-)
-
-
-# ---------------------------------------------------------------- WaveSpeed (_archive/tasks/research_wavespeed_kling4_api_2026-10-31.md)
-# Built and dry-running; nothing key-dependent exercised. Not the default route since 2026-10-31 (user moved to fal).
-
-WS_API = "https://api.wavespeed.ai/api/v3"
-WS_MODEL = "kwaivgi/kling-v4.0/reference-to-video"
-
-
-def ws_upload(rq, s, key, path):
-    """Ticket + PUT (no Authorization on the pre-signed URL), legacy multipart fallback under 100 MB."""
-    auth = {"Authorization": f"Bearer {key}", "User-Agent": UA}
-    size, mime, why = path.stat().st_size, MIME[path.suffix.lower()], ""
-    try:
-        r = s.post(f"{WS_API}/media/uploads", headers=auth,
-                   json={"filename": path.name, "size": size, "content_type": mime}, timeout=60)
-        body = rjson(r)
-        if r.status_code == 200 and body.get("code") == 200:
-            d = body["data"]
-            up = d["upload"]
-            with path.open("rb") as fh:
-                pr = rq.request(up.get("method", "PUT"), up["url"], data=fh, headers=up.get("headers") or {}, timeout=900)
-            if 200 <= pr.status_code < 300:
-                return d["download_url"]
-            why = f"PUT HTTP {pr.status_code}"
-        else:
-            why = f"ticket HTTP {r.status_code} {body.get('message', '')}"
-    except (rq.RequestException, KeyError) as e:
-        why = type(e).__name__
-    if size >= 100 * MB:
-        sys.exit(f"upload of {path.name} failed ({why}) and it is too big for the legacy upload")
-    print(f"  upload ticket failed for {path.name} ({why}); using the legacy upload")
-    with path.open("rb") as fh:
-        r = s.post(f"{WS_API}/media/upload/binary", headers=auth, files={"file": (path.name, fh, mime)}, timeout=900)
-    body = rjson(r)
-    if r.status_code != 200 or body.get("code") != 200:
-        sys.exit(f"upload of {path.name} failed: HTTP {r.status_code} {body.get('message', '')} (nothing billed)")
-    return body["data"]["download_url"]
-
-
-def ws_build(ctx, inp, urls, job, prep=None):
-    body = {"prompt": ctx["text"]}
-    for k in KINDS:
-        if ctx[f"{k}s"]:
-            body[f"{k}s"] = [urls[str(p)] for p in ctx[f"{k}s"]]
-    body.update({"keep_original_sound": ctx["keep"], "resolution": inp["resolution"], "duration": inp["duration"],
-                 "aspect_ratio": inp["aspect_ratio"]})
-    return body
-
-
-def ws_quote(rq, s, key, body, ctx):
-    r = s.post(f"{WS_API}/model/price", headers={"Authorization": f"Bearer {key}", "User-Agent": UA},
-               json={"model_id": WS_MODEL, "inputs": body}, timeout=60)
-    b = rjson(r)
-    if r.status_code == 200 and b.get("code") == 200:
-        return f"WaveSpeed quote: {json.dumps(b.get('data'))}"
-    return f"WaveSpeed quote failed: HTTP {r.status_code} code {b.get('code')} {b.get('message', '')}"
-
-
-def ws_dry_quote(route, rq, s, key, job_dir, inp, ctx):
-    print("  quote: uploading the reference video so WaveSpeed can measure it (free, kept 7 days, reused by --go)")
-    urls = {str(p): cached_upload(route, p, job_dir, lambda p=p: ws_upload(rq, s, key, p)) for p in ctx["videos"]}
-    body = ws_build({**ctx, "images": [], "audios": []}, inp, urls, None)  # images and audio are not priced
-    return ws_quote(rq, s, key, body, ctx) + "  (computed above: list price, before any promotion)"
-
-
-def ws_submit(rq, s, key, body, job):
-    try:
-        r = s.post(f"{WS_API}/{WS_MODEL}", headers={"Authorization": f"Bearer {key}", "User-Agent": UA},
-                   json=body, timeout=120)
-    except rq.RequestException as e:
-        sys.exit(f"submit outcome unknown ({type(e).__name__}): the task may exist and be billed. Do NOT resubmit; "
-                 f"check the recent tasks at wavespeed.ai first.")
-    b = rjson(r)
-    if r.status_code != 200 or b.get("code") != 200 or not (b.get("data") or {}).get("id"):
-        msg = str(b.get("message", ""))
-        if 400 <= r.status_code < 500 and re.search(r"prompt", msg, re.I) and \
-                re.search(r"length|long|char|exceed|too|max", msg, re.I):
-            sys.exit(f"WaveSpeed rejected the prompt length (HTTP {r.status_code}): {msg}\nNot retried: trim by hand.")
-        unsure = "" if 400 <= r.status_code < 500 else " The task may still exist; check recent tasks before any resubmit."
-        sys.exit(f"submit refused: HTTP {r.status_code} code {b.get('code')} {msg}.{unsure}")
-    d = b["data"]
-    return {"prediction_id": d["id"], "model_id": WS_MODEL, "status": d.get("status"), "created_at": d.get("created_at")}
-
-
-def ws_fetch(rq, s, key, rec):
-    r = s.get(f"{WS_API}/predictions/{rec['prediction_id']}/result",
-              headers={"Authorization": f"Bearer {key}", "User-Agent": UA}, timeout=60)
-    if transient(r):
-        return "retry", f"HTTP {r.status_code}"
-    if r.status_code != 200:
-        return "stop", f"HTTP {r.status_code} {rjson(r).get('message', '')}"
-    d = rjson(r).get("data") or {}
-    st = d.get("status")
-    if st == "completed":
-        if d.get("outputs"):
-            return "done", (d["outputs"][0], {k: d.get(k) for k in ("timings", "has_nsfw_contents", "created_at")})
-        return "failed", (st, "no output", d)
-    if st in ("failed", "cancelled", "timeout", "deleted"):
-        return "failed", (st, d.get("error"), d)
-    return "pending", st
-
-
-def ws_price(inp, durs):  # the page's formula: each clip floored at 3 s, total capped at 30, rounded up
-    d, res = inp["duration"], inp["resolution"]
-    v = math.ceil(min(sum(min(max(x, 3), 30) for x in durs), 30)) if durs else 0
-    rate_us = ({"720p": 94000, "1080p": 141000} if v else {"720p": 157000, "1080p": 235000}).get(res)
-    return (d + max(d, v) if v else d), v, (rate_us / 1e6 if rate_us else None)
-
-
-WAVESPEED = SimpleNamespace(
-    **KLING_MEDIA, name="wavespeed", cache_name="wavespeed", model="kwaivgi/kling-v4.0", image_max=10, video_max=5,
-    durations=range(3, 31), durations_label="3-30 s", key_env="WAVESPEED_API_KEY", key_file=HERE / "wavespeed_token.txt",
-    label=lambda job: WS_MODEL, job_checks=lambda job: [],
-    tag=lambda kind, n: f"@{kind.capitalize()}{n}", tag_re=re.compile(r"@(Image|Video|Audio)(\d+)"),
-    kind_of=lambda m: m.group(1).lower(),
-    audio=True, audio_max=3, audio_s=(5, 30), keep_sound="keep_original_sound", max_files=15, video_mb=200,
-    prompt_cap=None, prompt_note="WaveSpeed limit unverified: fal 26,000, some wrappers 2,500; sent as-is",
-    cache_days=6, price=ws_price, upload=ws_upload, build=ws_build, quote=ws_quote, submit=ws_submit, fetch=ws_fetch,
-    can_poll=lambda rec: "prediction_id" in rec, rec_for_id=lambda pid, job: {"prediction_id": pid},
-    dry_quote=ws_dry_quote, body_kinds=KINDS, prepare=None, extra_cost=None, fps_range=(24, 1e9),
-)
-
-
-# ---------------------------------------------------------------- fal (_archive/tasks/research_fal_kling4_api_2026-10-31.md)
-
-FAL_QUEUE = "https://queue.fal.run"
-FAL_MODEL = "kling/v4/reference-to-video"  # the listed endpoint, not the unlisted fal-ai/kling-video/... duplicate
-FAL_VOICE_MODEL = "fal-ai/kling-video/create-voice"
-FAL_VOICE_USD = 0.007
-FAL_VOICE_CACHE = "fal_voice.json"
-FAL_SINGLE_UPLOAD_MB = 100  # single-request CDN upload; fal allows 300 MB videos, but multipart is not built here
-FAL_TAG = {"image": "Image", "video": "Video", "audio": "Voice"}  # the voice clip becomes voice_ids -> @Voice1
-_fal_cdn = {}
-
-
-def fal_auth(key):
-    return {"Authorization": f"Key {key}", "User-Agent": UA}
-
-
-def fal_upload(rq, s, key, path):
-    """fal CDN v3: token, then raw bytes with X-Fal-File-Name -> access_url; GCS initiate + PUT as the fallback."""
-    mime, why, url = MIME[path.suffix.lower()], "", None
-    try:
-        if "token" not in _fal_cdn:
-            r = s.post("https://rest.fal.ai/storage/auth/token?storage_type=fal-cdn-v3",
-                       headers={**fal_auth(key), "Content-Type": "application/json"}, json={}, timeout=60)
-            if r.status_code != 200:
-                raise ValueError(f"token HTTP {r.status_code} {r.text[:200]}")
-            _fal_cdn.update(r.json())
-        with path.open("rb") as fh:
-            r = s.post("https://v3.fal.media/files/upload", data=fh, timeout=900,
-                       headers={"Authorization": f"{_fal_cdn.get('token_type', 'Bearer')} {_fal_cdn['token']}",
-                                "Content-Type": mime, "X-Fal-File-Name": path.name, "User-Agent": UA})
-        if r.status_code in (200, 201) and rjson(r).get("access_url"):
-            url = r.json()["access_url"]
-        else:
-            why = f"CDN upload HTTP {r.status_code} {r.text[:200]}"
-    except (rq.RequestException, ValueError, KeyError) as e:
-        why = why or f"{type(e).__name__}: {e}"[:200]
-    if url is None:
-        print(f"  fal CDN upload failed for {path.name} ({why}); using the GCS upload")
-        r = s.post("https://rest.fal.ai/storage/upload/initiate?storage_type=gcs", headers=fal_auth(key),
-                   json={"file_name": path.name, "content_type": mime}, timeout=60)
-        b = rjson(r)
-        if r.status_code != 200 or not b.get("upload_url"):
-            sys.exit(f"upload of {path.name} failed: HTTP {r.status_code} {str(b)[:300]} (nothing billed)")
-        with path.open("rb") as fh:
-            pr = rq.put(b["upload_url"], data=fh, headers={"Content-Type": mime}, timeout=900)
-        if not 200 <= pr.status_code < 300:
-            sys.exit(f"upload of {path.name} failed: PUT HTTP {pr.status_code} (nothing billed)")
-        url = b["file_url"]
-    if not url.split("?")[0].lower().endswith(path.suffix.lower()):  # the Replicate take_1 failure, caught early
-        sys.exit(f"fal returned {url} for {path.name}: the {path.suffix} extension was lost (nothing billed)")
-    return url
-
-
-def fal_voice_state(job_dir, clip):
-    cache_file = job_dir / FAL_VOICE_CACHE
-    cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}
-    return cache_file, cache, cache.get(sha256(clip)) or {}
-
-
-def fal_extra_cost(job_dir, audios, usd):
-    if not audios:
-        return ""
-    _, _, st = fal_voice_state(job_dir, audios[0])
-    if st.get("voice_id"):
-        print(f"  voice    cached {st['voice_id']} (created {st.get('created_at', '?')}): no create-voice charge")
-        return ""
-    print(f"  voice    will be created (${FAL_VOICE_USD}) from {audios[0].name} on --go")
-    return f" (+ ${FAL_VOICE_USD} voice) ≈ ${usd + FAL_VOICE_USD:.2f}"
-
-
-def fal_queue_wait(rq, s, key, status_url, response_url, what, limit_s):
-    """Poll a fal queue request to COMPLETED and return the result body (exits on a model error)."""
-    t0 = time.time()
-    while time.time() - t0 < limit_s:
-        r = s.get(status_url, headers=fal_auth(key), timeout=60)
-        if r.status_code in (200, 202) and rjson(r).get("status") == "COMPLETED":
-            st = rjson(r)
-            if st.get("error"):
-                sys.exit(f"{what} failed: {st.get('error_type')} {st['error']}")
-            res = s.get(response_url, headers=fal_auth(key), timeout=60)
-            if res.status_code != 200:
-                sys.exit(f"{what} failed: HTTP {res.status_code} {res.text[:300]}")
-            return res.json()
-        if r.status_code not in (200, 202) and not transient(r):
-            sys.exit(f"{what}: status HTTP {r.status_code} {r.text[:200]}")
-        time.sleep(3)
-    sys.exit(f"{what} not finished after {limit_s} s; rerun to keep waiting on the same request")
-
-
-def fal_prepare(rq, s, key, ctx, job_dir):
-    """Bronson's voice id: reuse the cached id for this exact clip, else run create-voice once ($0.007)."""
-    if not ctx["audios"]:
-        return {}
-    clip = ctx["audios"][0]
-    cache_file, cache, st = fal_voice_state(job_dir, clip)
-    if st.get("voice_id"):
-        print(f"  voice    reusing {st['voice_id']}")
-        return {"voice_ids": [st["voice_id"]], "voice_clip": clip.name}
-    digest = sha256(clip)
-    if not st.get("request_id"):  # submit once; a crash after this point resumes the same request on the next run
-        clip_url = cached_upload(FAL, clip, job_dir, lambda: fal_upload(rq, s, key, clip))
-        try:
-            r = s.post(f"{FAL_QUEUE}/{FAL_VOICE_MODEL}", headers=fal_auth(key), json={"voice_url": clip_url}, timeout=120)
-        except rq.RequestException as e:
-            sys.exit(f"create-voice outcome unknown ({type(e).__name__}); check the fal dashboard before rerunning")
-        b = rjson(r)
-        if r.status_code != 200 or not b.get("request_id"):
-            sys.exit(f"create-voice refused: HTTP {r.status_code} {str(b)[:300]}")
-        st = {"clip": os.path.relpath(clip, job_dir).replace("\\", "/"), "clip_url": clip_url,
-              "request_id": b["request_id"], "status_url": b["status_url"], "response_url": b["response_url"],
-              "requested_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-        cache[digest] = st
-        cache_file.write_text(json.dumps(cache, indent=2), encoding="utf-8")
-        print(f"  create-voice {b['request_id']} submitted (${FAL_VOICE_USD})")
-    res = fal_queue_wait(rq, s, key, st["status_url"], st["response_url"], "create-voice", 600)
-    if not res.get("voice_id"):
-        sys.exit(f"create-voice returned no voice_id: {str(res)[:300]}")
-    st.update({"voice_id": res["voice_id"], "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
-    cache[digest] = st
-    cache_file.write_text(json.dumps(cache, indent=2), encoding="utf-8")
-    print(f"  voice    created {res['voice_id']} -> {FAL_VOICE_CACHE}")
-    return {"voice_ids": [res["voice_id"]], "voice_clip": clip.name}
-
-
-def fal_build(ctx, inp, urls, job, prep=None):
-    body = {"prompt": ctx["text"], "duration": inp["duration"], "resolution": inp["resolution"],
-            "aspect_ratio": inp["aspect_ratio"], "image_urls": [urls[str(p)] for p in ctx["images"]],
-            "video_urls": [urls[str(p)] for p in ctx["videos"]]}
-    if (prep or {}).get("voice_ids"):
-        body["voice_ids"] = prep["voice_ids"]
-    return body
-
-
-def fal_submit(rq, s, key, body, job, endpoint=FAL_MODEL):
-    try:
-        r = s.post(f"{FAL_QUEUE}/{endpoint}", headers=fal_auth(key), json=body, timeout=120)
-    except rq.RequestException as e:
-        sys.exit(f"submit outcome unknown ({type(e).__name__}): the request may be queued and billed. Do NOT "
-                 f"resubmit; check the requests list on the fal dashboard first.")
-    b = rjson(r)
-    if r.status_code != 200 or not b.get("request_id"):
-        detail = b.get("detail", b.get("message", ""))
-        msg = json.dumps(detail)[:600] if not isinstance(detail, str) else detail[:600]
-        if 400 <= r.status_code < 500 and re.search(r"prompt", msg, re.I) and \
-                re.search(r"length|long|char|exceed|too|max|26000", msg, re.I):
-            sys.exit(f"fal rejected the prompt length (HTTP {r.status_code}): {msg}\nNot retried: trim by hand.")
-        unsure = "" if 400 <= r.status_code < 500 else " It may still be queued; check the fal dashboard before any resubmit."
-        sys.exit(f"submit refused: HTTP {r.status_code} {msg}.{unsure}")
-    return {"prediction_id": b["request_id"], "endpoint": endpoint, "status_url": b["status_url"],
-            "response_url": b["response_url"], "cancel_url": b.get("cancel_url"), "status": b.get("status")}
-
-
-def fal_fetch(rq, s, key, rec):
-    r = s.get(rec["status_url"], headers=fal_auth(key), timeout=60)
-    if transient(r):
-        return "retry", f"HTTP {r.status_code}"
-    if r.status_code not in (200, 202):
-        return "stop", f"status HTTP {r.status_code} {r.text[:200]}"
-    st = rjson(r)
-    if st.get("status") != "COMPLETED":
-        qp = st.get("queue_position")
-        return "pending", f"{st.get('status')}" + (f" (queue position {qp})" if qp is not None else "")
-    if st.get("error"):
-        return "failed", ("error", f"{st.get('error_type')}: {st['error']}", st)
-    res = s.get(rec["response_url"], headers=fal_auth(key), timeout=60)
-    if transient(res):
-        return "retry", f"result HTTP {res.status_code}"
-    body = rjson(res)
-    url = ((body.get("video") or {}) if isinstance(body, dict) else {}).get("url")
-    if res.status_code != 200 or not url:
-        return "failed", (f"HTTP {res.status_code}", json.dumps(body.get("detail", body))[:600], body)
-    return "done", (url, {"video": body["video"], "metrics": st.get("metrics"),
-                          **{k: body[k] for k in ("seed", "draft_id") if k in body}})
-
-
-def fal_price(inp, durs):  # model page: input + output seconds, minimum 2x the output
-    d, res = inp["duration"], inp["resolution"]
-    v = min(round(sum(durs)), 30)
-    if v:
-        return max(v + d, 2 * d), v, {"720p": 0.094, "1080p": 0.141}.get(res)
-    return d, 0, {"720p": 0.157, "1080p": 0.235}.get(res)
-
-
-def fal_dry_quote(route, rq, s, key, job_dir, inp, ctx):
-    """Upload (free, cached for --go) so the final URLs are shown. Never calls create-voice or the model."""
-    kinds = [k for k in ("image", "video") if ctx[f"{k}s"]]
-    print("  uploads  (fal CDN, free, reused by --go)")
-    for k in kinds:
-        for i, p in enumerate(ctx[f"{k}s"], 1):
-            url = cached_upload(route, p, job_dir, lambda p=p: fal_upload(rq, s, key, p))
-            print(f"    {route.tag(k, i):<9} {url}")
-    return "fal price: fal publishes no price endpoint for this model; the Billed line above is the estimate"
-
-
-FAL = SimpleNamespace(
-    **KLING_MEDIA, name="fal-kling", cache_name="fal", model="kwaivgi/kling-v4.0", image_max=10, video_max=5,
-    durations=range(3, 31), durations_label="3-30 s", key_env="FAL_KEY", key_file=HERE / "fal_token.txt",
-    label=lambda job: f"{FAL_QUEUE}/{FAL_MODEL}", job_checks=lambda job: [],
-    tag=lambda kind, n: f"@{FAL_TAG[kind]}{n}",
-    tag_re=re.compile(r"@(Image|Video|Voice)(\d+)"),
-    kind_of=lambda m: {"Image": "image", "Video": "video", "Voice": "audio"}[m.group(1)],
-    audio=True, audio_max=3, audio_s=(5, 30), keep_sound=None, max_files=15, video_mb=FAL_SINGLE_UPLOAD_MB,
-    prompt_cap=26000, prompt_note="", cache_days=6,  # fal CDN keeps files at least 7 days
-    price=fal_price, upload=fal_upload, build=fal_build, quote=lambda rq, s, key, body, ctx: None,
-    submit=fal_submit, fetch=fal_fetch,
-    can_poll=lambda rec: "status_url" in rec and "response_url" in rec,
-    # fal_client builds queue URLs from owner/alias only (kling/v4); used only when take_N.json is missing
-    rec_for_id=lambda pid, job: {"prediction_id": pid, "status_url": f"{FAL_QUEUE}/kling/v4/requests/{pid}/status",
-                                 "response_url": f"{FAL_QUEUE}/kling/v4/requests/{pid}"},
-    dry_quote=fal_dry_quote, body_kinds=("image", "video"), prepare=fal_prepare, extra_cost=fal_extra_cost,
-    fps_range=(23.9, 60.05),
-)
-
-
-# ---------------------------------------------------------------- fal Seedance 2.5 (pipelines/film/references/research/2026-10-31-fal-seedance25-api.md)
-
-FAL_SEEDANCE_MODEL = "bytedance/seedance-2.5/us/reference-to-video"  # public; the global id is unlisted
-
-
-def seedance_build(ctx, inp, urls, job, prep=None):
-    body = {"prompt": ctx["text"], "task": "reference", "image_urls": [urls[str(p)] for p in ctx["images"]]}
-    if ctx["videos"]:  # a job with no guide video sends none, as a job with no sound sends no audio_urls
-        body["video_urls"] = [urls[str(p)] for p in ctx["videos"]]
-    if ctx["audios"]:
-        body["audio_urls"] = [urls[str(p)] for p in ctx["audios"]]
-    body.update({"resolution": inp["resolution"], "duration": str(inp["duration"]),  # an enum STRING on fal
-                 "aspect_ratio": inp["aspect_ratio"], "generate_audio": bool(inp.get("generate_audio", True))})
-    if inp.get("draft"):
-        body["draft"] = True   # fal overrides resolution to 480p and returns a draft_id
-    return body
-
-
-def seedance_price(inp, durs):  # model page: x0.6 with video inputs, charged on input + output seconds
-    d, res = inp["duration"], inp["resolution"]
-    v = round(sum(durs))
-    if v:
-        return v + d, v, {"480p": 0.1323, "720p": 0.2838, "1080p": 0.6984}.get(res)
-    return d, 0, {"480p": 0.2205, "720p": 0.4730, "1080p": 1.164}.get(res)
-
-
-def seedance_note(inp):
-    gen = str(bool(inp.get("generate_audio", True))).lower()
-    return (f', duration sent as "{inp["duration"]}", task reference, generate_audio {gen}'
-            + (", DRAFT (480p preview, draft_id kept; the draft's own rate is unverified, 480p assumed)"
-               if inp.get("draft") else ""))
-
-
-FAL_SEEDANCE = SimpleNamespace(
-    name="fal-seedance", cache_name="fal", model="seedance-2.5", image_max=30, video_min=0, video_max=10,
-    durations=range(4, 31), durations_label="4-30 s, sent as a string", key_env="FAL_KEY",
-    key_file=HERE / "fal_token.txt", label=lambda job: f"{FAL_QUEUE}/{FAL_SEEDANCE_MODEL}", job_checks=lambda job: [],
-    tag=lambda kind, n: f"@{kind.capitalize()}{n}", tag_re=re.compile(r"@(Image|Video|Audio)(\d+)"),
-    kind_of=lambda m: m.group(1).lower(),
-    audio=True, audio_max=10, audio_s=(1.8, 30.2), keep_sound=None, max_files=50,
-    video_mb=FAL_SINGLE_UPLOAD_MB, video_s=(1.8, 30.2), video_total=30.2, video_px=(300, 6000), image_rules=False,
-    prompt_cap=None, prompt_warn=15000, prompt_note="no published cap; 15,000 is an unverified third-party figure",
-    output_note=seedance_note, gen_audio=True, cache_days=6, price=seedance_price, upload=fal_upload,
-    bare_labels=True, lint=True,
-    build=seedance_build, quote=lambda rq, s, key, body, ctx: None,
-    submit=lambda rq, s, key, body, job: fal_submit(rq, s, key, body, job, FAL_SEEDANCE_MODEL), fetch=fal_fetch,
-    can_poll=lambda rec: "status_url" in rec and "response_url" in rec,
-    # owner/alias rule (bytedance/seedance-2.5); used only when take_N.json is missing
-    rec_for_id=lambda pid, job: {"prediction_id": pid,
-                                 "status_url": f"{FAL_QUEUE}/bytedance/seedance-2.5/requests/{pid}/status",
-                                 "response_url": f"{FAL_QUEUE}/bytedance/seedance-2.5/requests/{pid}"},
-    dry_quote=fal_dry_quote, body_kinds=KINDS, prepare=None, extra_cost=None, fps_range=(24, 60),
-)
-
-
-ROUTES = {"fal-seedance": FAL_SEEDANCE, "fal-kling": FAL, "fal": FAL, "wavespeed": WAVESPEED,
-          "replicate": REPLICATE}  # "fal" = fal-kling's old name
+    ledger_take(r, dst, route)
 
 
 def main():
@@ -1019,33 +682,60 @@ def main():
     ap.add_argument("--lint-override", metavar="REASON",
                     help="with --go: run although the prompt lint failed; the reason is written into take_N.json")
     ap.add_argument("--confirmed", metavar="JSON", type=confirmed_text,
-                    help="with --go: the price that was confirmed and the sha1 of each file; anything else is not sent")
+                    help="with --go: the price that was confirmed and the mark of what it was for; anything else is not sent")
+    ap.add_argument("--not-made", metavar="N", type=int,
+                    help="with --go: you looked at the provider's page, and the request of take N that got no answer was not made")
+    ap.add_argument("--take", metavar="N", type=int,
+                    help="with --resume: the id is that of take N, which got no answer")
     args = ap.parse_args()
     if args.go and "FILM_DESK_PANEL" in os.environ:  # set at all, even to nothing
         sys.exit("refused: a paid run cannot be started from the desk's Claude panel. The director starts it.")
     job_dir = Path(args.job).resolve() if Path(args.job).is_absolute() else (Path.cwd() / args.job).resolve()
-    if not (job_dir / "job.json").exists():
+    if not (job_dir / "job.json").exists() and not store.numbers(job_dir):
         job_dir = (ROOT / args.job).resolve()
-    job, inp, prompt, media, read = load(job_dir)
-    name = args.route or job.get("route")
+    found, loaded = None, ()
+    if args.resume:  # the request's own record says where it went; the job may name another route by now, or nothing
+        found = take_for(job_dir, args.resume, args.take)
+        if found[0] and found[0].comfy:
+            sys.exit(f"NOT FETCHED: {found[0].comfy}")
+        name = (found[0].record.get("route") if found[0] else None) or args.route
+        if not name:
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                name = json.loads((job_dir / "job.json").read_text(encoding="utf-8")).get("route")
+    else:
+        loaded = job, inp, prompt, media, read = load(job_dir)
+        name = args.route or job.get("route")
+    if name and not isinstance(name, str):
+        sys.exit(f"NOT READY: the {'record of this request' if args.resume else 'job.json'} does not name its route in "
+                 f"words, so nothing was asked of any provider.")
     if name not in ROUTES:
-        sys.exit(f'NOT READY: job.json names {"no route" if not name else "an unknown route " + repr(name)}; set "route" '
+        sys.exit(f'NOT READY: {"no record of this request, and " if args.resume else ""}job.json names '
+                 f'{"no route" if not name else "an unknown route " + repr(name)}; set "route" '
                  f'("fal-seedance" for Seedance 2.5) or pass --route. Known: {", ".join(sorted(ROUTES))}')
     route = ROUTES[name]
     if args.go or args.resume:
-        run(route, job_dir, args, job, inp, prompt, media, read)
+        with only_its_kind():
+            run(route, job_dir, args, loaded, found)
         return
-    problems, ctx = preflight(route, job, inp, prompt, media, job_dir)
-    gate_ok, gate_line = ledger_gate(job_dir, ctx["videos"])
+    with copies_folder() as folder:  # what is checked and uploaded is one private copy, as when it is sent
+        media, origin, read = private_copy(media, folder, read)
+        dry_run(route, job_dir, job, inp, prompt, media, origin, read)
+
+
+def dry_run(route, job_dir, job, inp, prompt, media, origin, read):
+    problems, ctx = preflight(route, job, inp, prompt, media, job_dir, origin)
+    ctx["held"] = held(media, read)
+    gate_ok, gate_line = ledger_gate(job_dir)
     print("  " + gate_line + ("" if gate_ok else " (--go will be refused)"))  # informational on a dry run
-    key, src = read_key(route.key_env, route.key_file)
+    key, src = sends.read_key(route.key_env, route.key_file)
     print(f"  key      " + (f"{route.name} key found ({src}, value not shown)" if key else f"no {route.name} key yet"))
     if problems:
         sys.exit("NOT READY:\n  " + "\n  ".join(problems))
     if route.dry_quote:
         if key:
             import requests
-            print("  " + route.dry_quote(route, requests, requests.Session(), key, job_dir, inp, ctx))
+            with only_its_kind():
+                print("  " + route.dry_quote(route, requests, requests.Session(), key, job_dir, inp, ctx))
         else:
             print(f"  {route.name} quote: skipped, no {route.name} key yet")
     print("dry run OK - no job submitted" + ("" if ctx.get("lint_ok", True) else

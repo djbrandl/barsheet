@@ -20,7 +20,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 from film_production import fp  # noqa: E402
-from test_film_desk import build_alpha, touch, waive  # noqa: E402
+from test_film_desk import build_alpha, touch  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("film_desk_fp_mcp", REPO / "scripts/film_production/desk/fp_mcp.py")
 mcp = importlib.util.module_from_spec(_spec)
@@ -52,8 +52,8 @@ def world(tmp_path):
     return cfg, platform, alpha, projects, inbox
 
 
-def call(cfg, tool, args):
-    return mcp.call(cfg, tool, {"args": args})
+def call(cfg, tool, args, words=None):
+    return mcp.call(cfg, tool, {"args": args, **({} if words is None else {"text": words})})
 
 
 def refused(cfg, tool, args) -> str:
@@ -64,15 +64,15 @@ def refused(cfg, tool, args) -> str:
 
 # --------------------------------------------------------------------------- the director's acts
 @pytest.mark.parametrize("args", [
-    ["review", "alpha", "s01", "stills", "v1", "approve"],
-    ["review", "alpha", "s01", "stills", "v1", "reject", "--note", "no"],
+    ["review", "alpha", "s01", "stills", "v1", "keep"],
+    ["review", "alpha", "s01", "stills", "v1", "unkeep"],
+    ["review", "alpha", "s01", "stills", "v1", "use", "--note", "no"],
     ["take", "alpha", "j_a", "1", "approve"],
     ["take", "alpha", "j_a", "1", "reject"],
     ["take", "alpha", "j_a", "add", "jobs/j_a/take_1.mp4", "--verdict", "approved"],
     ["adopt", "alpha", "s01", "stills", "stills/s01/v001", "--verdict", "approved"],
     ["job", "alpha", "s01", "grade", "j_a", "final"],
     ["project", "alpha", "set", "--bin-days", "1"],
-    ["job", "alpha", "s01", "grade", "j_a", "draft", "--as-is", "my words"],
     ["job", "alpha", "s01", "grade", "j_a", "draft"],
     ["job", "alpha", "s01", "grade", "j_old", "final"],
     ["job", "alpha", "s01", "add", "j_new", "--grade", "final"],
@@ -82,7 +82,10 @@ def refused(cfg, tool, args) -> str:
     ["flag", "alpha", "set", "F001", "--state=ignored"],
     ["gate", "alpha", "previs", "pass"],
     ["film", "alpha", "set", "f01", "--budget", "50"],
+    ["film", "alpha", "set", "f01", "--review-arrivals", "on"], ["film", "alpha", "set", "f01", "--review-arrivals=off"],
     ["film", "alpha", "add", "--title", "More", "--budget="],
+    ["project", "alpha", "set", "--model", "idea=gemini"],
+    ["project", "alpha", "set", "--title", "T", "--model=idea="],
     ["gate", "alpha", "previs", "fail", "--evidence", "x"],
     ["gate", "alpha", "previs", "pending"],
     ["gate", "alpha", "finish", "pass", "--film", "f01", "--evidence", "notes.md"],
@@ -93,6 +96,12 @@ def refused(cfg, tool, args) -> str:
     ["ref", "alpha", "state", "r001", "locked"],
     ["lock", "alpha", "state", "K001", "locked"],
     ["revert", "alpha", "3"],
+    ["project", "alpha", "set", "--campaign-file", "notes.md"],
+    ["project", "alpha", "set", "--campaign-file="],
+    ["session", "alpha", "settle", "n001", "--accept", "c01"],
+    ["session", "alpha", "write", "n001", "--seen", "x"],
+    ["session", "alpha", "strike", "n001", "--seen", "x"],
+    ["session", "alpha", "remove", "n001"],
 ])
 def test_the_directors_acts_are_refused_before_anything_runs(world, monkeypatch, args):
     cfg, platform, alpha, *_ = world
@@ -340,6 +349,33 @@ def test_a_thing_the_director_locked_is_not_changed_by_a_turn_at_either_layer(wo
     assert r.returncode == 3 and "director's to do on the desk" in r.stderr
 
 
+def test_a_turn_hands_in_what_it_drafts_from_session_notes_and_settles_nothing(world, monkeypatch, tmp_path):
+    cfg, _, alpha, *_ = world
+    camp = touch(tmp_path / "outside/campaign.md", "# Campaign\n")
+    assert fp.main(["project", str(alpha), "set", "--campaign-file", str(camp)]) in (0, None)
+    assert "outside the project" in refused(cfg, "fp", ["session", "alpha", "add", "--title", "T", "--file", str(camp)])
+    touch(alpha / "pasted.txt", "They crossed the marsh.")
+    found = "## Film: Salt\nStrength: strong\nWhy: It gives back what it took.\nAbout: The marsh.\n"
+    for args, words in ((["add", "--title", "Night one", "--file", "pasted.txt"], None), (["candidates", "n001", "-"], found),
+                        (["campaign", "n001"], None)):
+        text, err = call(cfg, "fp", ["session", "alpha", *args], words)
+        assert not err and str(camp) not in text and camp.as_posix() not in text, text
+    touch(alpha / "sessions/n001/campaign_001.md", "# Campaign\n\nThe marsh.\n")
+    text, err = call(cfg, "fp", ["session", "alpha", "propose", "n001"])
+    assert not err, text
+    text, err = call(cfg, "fp", ["session", "alpha", "list", "--json"])
+    (s,) = json.loads(text)
+    before = (alpha / "production.json").read_bytes()
+    monkeypatch.setattr(mcp, "director_act", lambda a: None)                         # fp's panel refusal (exit 3)
+    for args in (["settle", "n001", "--accept", "c01"], ["write", "n001", "--seen", s["campaign"]["mark"]],
+                 ["strike", "n001", "--seen", s["campaign"]["mark"]], ["remove", "n001"]):
+        text, err = call(cfg, "fp", ["session", "alpha", *args])
+        assert err and "director's to do on the desk" in text, text
+    text, err = call(cfg, "fp", ["project", "alpha", "set", "--campaign-file="])
+    assert err and "setting the campaign file" in text
+    assert (alpha / "production.json").read_bytes() == before and camp.read_text() == "# Campaign\n"
+
+
 def test_a_turn_saves_and_opens_no_archive(world, monkeypatch):
     cfg, _, alpha, projects, _ = world
     touch(alpha / "a.zip", "x")
@@ -349,13 +385,12 @@ def test_a_turn_saves_and_opens_no_archive(world, monkeypatch):
     assert not (projects.parent / "backups").exists()
 
 
-def test_a_turn_cannot_loosen_a_finals_gate_by_grading_it_draft(world, monkeypatch):
+def test_a_turn_does_not_change_a_finals_grade(world, monkeypatch):
     cfg, _, alpha, *_ = world
     led = json.loads((alpha / "production.json").read_text(encoding="utf-8"))
     jb = led["scenes"][0]["jobs"][0]
     jb["grade"] = "final"
     (alpha / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
-    waive(alpha, "j_a", "run it")
     touch(alpha / "jobs/j_a/prompt.txt", "A door opens. The turn rewrote this.\n")     # the turn's own file edit
     before = (alpha / "production.json").read_bytes()
     with monkeypatch.context() as m:                                                 # fp_mcp's own check
@@ -366,12 +401,12 @@ def test_a_turn_cannot_loosen_a_finals_gate_by_grading_it_draft(world, monkeypat
     text, err = call(cfg, "fp", ["job", "alpha", "s01", "add", "j_a", "--grade", "draft"])  # add cannot change it
     assert err, text
     jb = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]
-    assert jb["grade"] == "final" and jb["waiver"]["words"] == "run it"
+    assert jb["grade"] == "final"
     monkeypatch.setattr(mcp, "director_act", lambda a: None)                         # fp's panel refusal (exit 3)
     text, err = call(cfg, "fp", ["job", "alpha", "s01", "grade", "j_a", "draft"])
     assert err and "director's to do on the desk" in text, text                      # waits on fp.py (model-fix)
     jb = json.loads((alpha / "production.json").read_text(encoding="utf-8"))["scenes"][0]["jobs"][0]
-    assert jb["grade"] == "final" and jb["waiver"]["words"] == "run it"
+    assert jb["grade"] == "final"
 
 
 def test_a_turn_runs_the_reshapes_commands(world):
@@ -386,13 +421,17 @@ def test_a_turn_runs_the_reshapes_commands(world):
                   "--prompt", "a long hall at dusk"],
                  ["ref", "alpha", "fill", "r001", "refs/stray.png", "--surface", "Google's app", "--uses", "2"],
                  ["ref", "alpha", "state", "r001", "tested", "--evidence", "j_a/1"],
+                 ["ref", "alpha", "want", "--kind", "image", "--about", "the hall", "--route", "krea2"],
+                 ["ref", "alpha", "set", "r002", "--fields", json.dumps({"camera": "Eye level, wide shot: a hall.", "light": "a lamp"})],
+                 ["ref", "alpha", "check", "r002"],
                  ["ready", "alpha"]):
         text, err = call(cfg, "fp", args)
         assert not err, (args, text)
     led = json.loads((alpha / "production.json").read_text(encoding="utf-8"))
     assert [f["title"] for f in led["films"]][-1] == "The Second Film"
     assert fp.state_of(led["bible"]["cast"]["Zed"]) == "tested" and fp.state_of(led["locks"][0]) == "tested"
-    (r1,) = fp.library_of(led)
+    r1, r2 = fp.library_of(led)
+    assert r2["prompt"] == "Eye level, wide shot: a hall. a lamp."
     assert (r1["path"], r1.get("route"), fp.state_of(r1)) == ("refs/stray.png", "nano-banana-3", "tested")
     said = refused(cfg, "fp", ["take", "alpha", "j_a", "2", "reject", "--symptom", "identity"])  # a verdict
     assert said.startswith("That is the director's to do on the desk: recording a take's verdict.")
@@ -421,6 +460,15 @@ def test_a_turn_reads_and_sets_background_even_when_it_looks_like_a_path(world):
                  ["project", "alpha", "set", "--background-file", "my_token.txt"],
                  ["lock", "alpha", "add", "--kind", "other", "--title", "x", "--file", "my_token.txt"]):
         assert "key or a secret" in refused(cfg, "fp", args), args
+    # no picture, video, sound, Blender file or document is one by its name (a document is looked into: fp.holds_a_key)
+    for name in ("color_key.png", "hall_key.png", "chroma key.blend", "color_key.json", "The Secret.md", "secret_door.png", "token_spin.mp4", "api_key.wav"):
+        mcp.check_path(cfg, f"refs/{name}")
+    for name in ("secrets_prod.json", "falkey.txt", "key.json", "elevenlabs.key", ".env.local"):
+        with pytest.raises(mcp.Refused, match="key or a secret"):
+            mcp.check_path(cfg, f"refs/{name}")
+    (alpha / "The Secret.md").write_text("r8_" + "aB3d" * 9, encoding="utf-8")  # made up
+    with pytest.raises(mcp.Refused, match="holds what reads as a key"):
+        mcp.check_path(cfg, "The Secret.md")
     text, _ = call(cfg, "fp", ["background", "alpha", "--film", "f01"])
     assert "sk-not-for-a-turn" not in text
     # the longest background still comes back whole, as text and as JSON with every character escaped
@@ -597,7 +645,7 @@ def test_a_long_text_is_shown_in_parts_and_its_base_only_after_the_last(world):
 
 @pytest.mark.parametrize("scope", [["project", "story", "--film", "f01"], ["project", "story", "--film=f01"],
                                    ["film:f01", "story"]])
-def test_a_turn_neither_removes_nor_edits_a_judged_version_however_the_film_is_named(world, scope):
+def test_a_turn_neither_removes_a_version_nor_writes_over_a_kept_one_however_the_film_is_named(world, scope):
     cfg, _, alpha, *_ = world
     f = touch(alpha / "story/story_v001.md", "one\n")
     assert fp.main(["art", str(alpha), "film:f01", "story", "add", str(f)]) in (0, None)
@@ -606,10 +654,9 @@ def test_a_turn_neither_removes_nor_edits_a_judged_version_however_the_film_is_n
     for which in ("v1", "older", "all"):
         assert refused(cfg, "fp", ["art", "alpha", where, kind, "remove", which, *film]).startswith(
             "That is the director's to do on the desk: ")
-    for verdict, said in (("approve", "editing an approved version"), ("reject", "editing a rejected version")):
-        assert fp.main(["review", str(alpha), "film:f01", "story", "v1", verdict]) in (0, None)
-        text = refused(cfg, "fp", ["art", "alpha", where, kind, "amend", "v1", "new.md", *film])
-        assert "the director's to do on the desk" in text and said in text
+    assert fp.main(["review", str(alpha), "film:f01", "story", "v1", "keep"]) in (0, None)
+    text = refused(cfg, "fp", ["art", "alpha", where, kind, "amend", "v1", "new.md", *film])
+    assert "the director's to do on the desk" in text and "writing over a version they kept" in text
     assert f.read_text(encoding="utf-8") == "one\n"
 
 

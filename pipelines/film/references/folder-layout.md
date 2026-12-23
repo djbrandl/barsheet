@@ -1,12 +1,11 @@
-# The stage ladder: per stage, what goes in, the work, the files that come out, the gate, the audit, the fp commands
+# The stage ladder: per stage, what goes in, the work, the files that come out, the audit, the fp commands
 
 Order: **setup -> beats -> plan -> inspiration images (stills) -> pre-vis (full track only) -> blockout -> look refs ->
 prompt -> take -> final**. These are the tools under the director's seven steps (`pipelines/film/overview.md`): storyboard = stages 1-3,
 assets = 4-6, shots = 7-8, pick = 9; idea and script come before the ladder and the cut after it. The numbers here
 are ladder positions; `fp status` prints the director's step numbers.
-Every stage ends with an `fp` command and a director verdict, and one stage is one turn; `fp next` says where the project
-stands. The ledger refuses to register a stage's version while an earlier rung of the scene's ladder is unmet; the only
-override is `--out-of-order "<the director's words>"` (`fp adopt` is exempt). Nothing below spends money or GPU time
+Every stage ends with an `fp` command: what it registers is the version in use, and the next stage follows from it.
+`fp next` says where the project stands. Any stage may be worked at any time; what is missing is said, not refused. Nothing below spends money or GPU time
 without the director's go for that step. The stage skills own the method; this page owns the order, the hand-offs and the
 ledger. Reasoning: `_archive/tasks/research_previs_process_2026-11-01.md` (sections 3 and 6a).
 
@@ -19,10 +18,10 @@ other command runs from the repo root and spells the path out: `projects/<p>/...
 |---|---|---|
 | the story and the script, one file per version | `story/story_vNNN.md`, `story/script_vNNN.md` | `pipelines/film/01-premise/story.md` |
 | beats list, one file per version | `scenes/<sid>/beats_vNNN.md` | cinematic-director stage 1 |
-| Director's Plan, a NEW file per version: the approved beats copied in, stage 2 sections added; the registered beats file is never edited | `scenes/<sid>/plan_vNNN.md` | cinematic-director stage 2 |
+| Director's Plan, a NEW file per version: the beats copied in, stage 2 sections added; the registered beats file is never edited | `scenes/<sid>/plan_vNNN.md` | cinematic-director stage 2 |
 | cast file (heights, colours, legend words) | `cast.json` (project-wide) | setup; read by blender-previs and blender-blockout |
 | set files | `scenes/<sid>/set.json` (pre-vis) and the blockout's set file beside it | blender-previs, blender-blockout |
-| shot stills, one version folder: the approved panels and boards (`<shot id>_*.png`), optional `CONTACT_*.jpg`, optional `SHOTLIST.md` | `stills/<sid>/vNNN/` | `scripts/film_production/render_recipes.py`, from the recipes in `user/default/workflows/recipes/projects/<p>/` |
+| shot stills, one version folder: the panels and boards (`<shot id>_*.png`), optional `CONTACT_*.jpg`, optional `SHOTLIST.md` | `stills/<sid>/vNNN/` | `scripts/film_production/render_recipes.py`, from the recipes in `user/default/workflows/recipes/projects/<p>/` |
 | pre-vis version folder | `previs/<sid>/vNNN/` | blender-previs (`previs_run.py --out`) |
 | blockout files | `blockout/<sid>/guide_vNNN.mp4`, `guide_env_vNNN.mp4`, `guide_labeled_vNNN.mp4`, `handoff_vNNN.md`, `cutlist_vNNN.json`, `audit_vNNN.json`, `stills_vNNN/`, `contact_vNNN.png`, `blockout_vNNN.blend` | blender-blockout (`blockout_run.py --out blockout/<sid>`) |
 | review site (regenerated with the version, never hand-edited) | `previs/<sid>/vNNN/review/`; `blockout/<sid>/review/` (the newest version) | the stage runner, via `scripts/film_production/review_site/build_site.py` |
@@ -31,8 +30,9 @@ other command runs from the repo root and spells the path out: `projects/<p>/...
 | refs (look refs), one folder per version | e.g. `refs/<sid>/vNNN/`: `plate_<shot>.png` per shot, one character figure per image, voice clips | `krea/krea2_blockout_plate.json` (plates), the character-sheet renders, Voicebox |
 | a job | `jobs/<jid>/`: `prompt.txt` (v1, then `prompt_vN.txt`), `package.json` (compiled from the ledger: `fp package`), `job.json` (seedance), `take_N.mp4`, `take_N.json` | the prompt stage, `fp package`, the target's runner |
 | a take review | `jobs/<jid>/review_N/` | `scripts/film_production/side_by_side.py` |
+| a picture made by hand: its prompt and numbered copies of its references, replaced at each press | `by_hand/<rNNN>/` | `fp ref <p> prepare`, from the desk's press |
 | the take log: what changed per take and why it worked or failed (appended, never rewritten) | `takes/log.jsonl` | `scripts/film_production/takes.py` |
-| a reviewer's report on a take, video or picture (facts only; registered with `fp report`) | `reviews/<item>_<UTC stamp>.md`, its run log beside it | `scripts/film_production/review_run.py` |
+| a reviewer's report on a take, video or picture (facts only; registered with `fp report`) | `reviews/<item>_<UTC stamp>.md`, its run log and the facts it lists (`.flags.json`) beside it | `scripts/film_production/review_run.py` |
 | a discussion with Claude about one item, kept by the desk | `discussions/<kind>__<item>-<hash>.jsonl`; `project.jsonl` is the general one | the desk (`pipelines/film/references/desk.md`) |
 | a paid take started from the desk: the runner's output, the run in progress, and the label and change of a take sent but not yet fetched | `takes/runs/<jid>_take<N>_<stamp>.log`; `going.json` with its kept `going.lock` beside it; `kept_<jid>_take<N>.json` (goes once the take is fetched) | the desk (`pipelines/film/references/desk.md`) |
 | a local render, a review or a voice run started from the desk | `takes/runs/<jid>_local_<stamp>.log`, `review_<stamp>.log`, `<sid>_desk_voice_<stamp>.log`; `review.json`, `voice.json`, each with its kept `.lock` (the run in progress; a local render shares `going.json`) | the desk |
@@ -40,6 +40,7 @@ other command runs from the repo root and spells the path out: `projects/<p>/...
 | the brief for music the director makes by hand | `story/song_vNNN.md` | the desk, through `fp art <p> project song add` |
 | a shot's board pictures; a scene's placed sound (song, voice, effects) | `boards/<file>`, `audio/<file>` | the desk, through `fp art <shot> board add` and `fp audio add` |
 | a world as one archive; the ledger as it was before each removal, with the files the removal deletes | outside the project: `backups/<p>/archives/`, `backups/<p>/removed/` beside `projects/` | `fp archive`; `fp.py` on every removal |
+| a game session's notes; the campaign file as it was, and the copy with the change | `sessions/<nid>/notes.md`; `was_NNN.md`; `campaign_NNN.md` | the desk and a turn, through `fp session` |
 | the write locks of the ledger and the take log (kept, never deleted) | `production.json.lock`, `takes/log.jsonl.lock` | `fp.py`, `takes.py` |
 
 The job folder's name IS the ledger job id: the runners find the ledger by walking up from the job folder and register

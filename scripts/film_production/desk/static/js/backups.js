@@ -7,7 +7,7 @@ import { refusalView } from "./form.js";
 import { openUndo } from "./activity.js";
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const WHO = { director: "You", claude: "Claude" };
+const WHO = { director: "You", claude: "Claude", gemini: "Gemini" };
 const SHOWN = 5; // removals listed before "Show all"
 const saving = new Set(); // worlds whose archive this page asked for and has no answer on yet
 const said = new Map(); // world -> why its last archive was refused
@@ -43,7 +43,7 @@ export function backupBody(ctx) {
     const busy = saving.has(project) || d.saving;
     const removed = arr(d.removed);
     add(clear(el),
-      h("p", { class: "small muted wd-note" }, `One file with this world's folder in it${now ? `: ${files(now.files)}, ${fmt.bytes(now.bytes)} when this page was opened` : ""}. It is kept in the platform's folder, under ${d.folder}, which holds ${d.bytes ? fmt.bytes(d.bytes) : "nothing"} now. For a second disk, copy it from there.`),
+      h("p", { class: "small muted wd-note" }, `One file with this world's folder in it${now ? `: ${files(now.files)}, ${fmt.bytes(now.bytes)} when this page was opened` : ""}. It is kept in the platform's folder, under ${d.folder}, which holds ${d.bytes ? fmt.bytes(d.bytes) : "nothing"} now. For a second disk, copy it from there. An archive holds everything in the world, its session notes too: keep it as private as they are.`),
       h("div", { class: "row wrap" },
         button(busy ? "Saving the archive..." : "Save an archive", { kind: "small primary", disabled: busy, onClick: () => run(d) }),
         busy ? h("span", { class: "small muted" }, spinner(), " You can go on working; a run or a conversation in this world waits.") : null),

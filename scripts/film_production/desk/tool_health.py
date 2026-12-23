@@ -4,7 +4,8 @@ there, and what cannot run now.
 Nothing here starts a tool, opens a key file or sends a request that could cost anything. A key is
 looked for by name only. A service on the internet gets one bare connection, opened and closed: no key, no request. ComfyUI is asked for
 its queue (GET /queue, h3_run's own read). Claude Code, the Gemini reviewer, ffmpeg and Blender are looked for on this PC
-and never run, so a sign-in is not something this can tell. What each tool is wired to is RunManager's own answer, the
+and never run, so a sign-in is not something this can tell. The file of Gemini's tool, which replaces itself, is compared with
+the ones the desk was checked with. What is known of Gemini's quota is read off past runs' logs. What each tool is wired to is RunManager's own answer, the
 one the top bar shows.
 """
 from __future__ import annotations
@@ -13,6 +14,7 @@ import importlib
 import importlib.util
 import logging
 import os
+import re
 import shutil
 import socket
 import sys
@@ -22,12 +24,15 @@ import urllib.parse
 from pathlib import Path
 
 import comfy_canvas
+import runs
 
 HERE = Path(__file__).resolve().parent
 FP_DIR = HERE.parent
 ROOT = FP_DIR.parents[1]
 if str(FP_DIR) not in sys.path:
     sys.path.insert(0, str(FP_DIR))
+import gemini_tool  # noqa: E402
+import review_run  # noqa: E402
 
 log = logging.getLogger("film-desk.health")
 
@@ -188,18 +193,53 @@ def comfyui(app) -> dict:
         blocked = stops("a single H3 render", gone(studio), away) + stops("a chained H3 render", gone(chain), away)
     else:
         blocked = stops("a local H3 render", away)
-    return row("comfyui", "ComfyUI", "Local H3 renders on this PC's GPU", paid.local_kind(),
+    blocked += stops("a picture on this PC (Krea 2)", gone(home / "scripts/digital_double/common.py"), away)
+    return row("comfyui", "ComfyUI", "Local H3 renders and Krea 2 pictures on this PC's GPU", paid.local_kind(),
                answer(ok, f"{url}, {st['running']} running, {st['pending']} waiting" if ok else url), blocked=blocked)
 
 
+REFUSALS = ("quota", "turned", "signin", "credits")
+REVIEW_LOG = re.compile(r"review_(\d{8}T\d{6})_\w+\.log")
+
+
+def plan_meter(root: Path) -> dict:
+    """What the desk can say of the plan. What is left is not asked for (`agy usage` asks Google), so: the last time each kind of refusal was met,
+    newest first, [{kind: quota | turned | signin | credits, at, world, item, words: the tool's own, since: how many gave their
+    report after it}], and how many gave one in all. A refusal other than a used-up plan is left out once a review went through.
+    Read off the desk's own run logs, whose names hold when each began (UTC); one that is also in a world opened from an
+    archive counts once."""
+    logs = {f.name: f for f in sorted(Path(root).glob("*/takes/runs/review_*.log"), reverse=True) if REVIEW_LOG.fullmatch(f.name)}
+    refusals, since = {}, 0
+    for name in sorted(logs, reverse=True):
+        f, t = logs[name], REVIEW_LOG.fullmatch(name)[1]
+        try:
+            lines = [x.strip() for x in f.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
+        except OSError:
+            continue
+        end, line = runs.tool_end_review(lines)
+        if end in REFUSALS and end not in refusals and (end == "quota" or not since):
+            item = next((x.partition(": ")[2].partition(": ")[2] for x in lines if x.startswith("item: ")), "")
+            at = f"{t[:4]}-{t[4:6]}-{t[6:11]}:{t[11:13]}:{t[13:]}Z"
+            said = re.search(r'\("(.*)"\)', line or "")
+            refusals[end] = {"kind": end, "at": at, "world": f.parents[2].name, "item": item, "words": said[1] if said else "",
+                             "since": since}
+        since += end in ("done", "unregistered")
+    return {"refusals": list(refusals.values()), "through": since}
+
+
 def gemini(app) -> dict:
+    turns = importlib.import_module("gemini_turn")
     wired = app.paid.reviewer_kind()
     ok = wired != "none"
-    return row("gemini", "Gemini reviewer", "Reviews of pictures and video", wired,
-               here(ok, "Google is not asked; whether it is signed in shows only when a review runs"
-                    if wired == "live" else ""),
+    held = gemini_tool.not_now()
+    program = review_run.find_tool(app.paid.reviewer_tool or os.environ.get("FILM_REVIEW_TOOL")) if ok else None
+    return {"build": gemini_tool.new_build(program), "plan": plan_meter(app.root)} | row(
+               "gemini", "Gemini reviewer", "Reviews of pictures and video; answers in a conversation", wired,
+               here(ok, "Google is not asked; whether it is signed in shows only when a review runs. "
+                        + ("A read-only turn passed its check on this PC" if turns.proven(app.paid) else
+                           "That a conversation turn is read only is not yet proven on this PC") if wired == "live" else ""),
                said("none", "none needed", "it uses the plan's login"),
-               stops("a review with Gemini", None if ok else "The agy program was not found on this PC."))
+               stops("a review with Gemini", None if ok else "The agy program was not found on this PC.", held and f"{held}."))
 
 
 def elevenlabs(app) -> dict:

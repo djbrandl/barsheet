@@ -194,7 +194,7 @@ def test_a_variant_takes_it_along(w):
     assert [s.get("continuity") for s in load(w.p)["scenes"]] == [{"time": "dusk"}, None, None] * 2
 
 
-def test_the_desk_shows_the_contradiction_and_takes_the_reason(pdesk, monkeypatch):
+def test_the_desk_shows_the_contradiction_and_takes_the_reason(pdesk):
     d = pdesk
     ok(d, {"op": "scene.add", "sid": "s91", "name": "Later", "order": 90, "film": "f01"})
     ok(d, {"op": "scene.add", "sid": "s92", "name": "Last", "order": 91, "film": "f01"})
@@ -216,10 +216,6 @@ def test_the_desk_shows_the_contradiction_and_takes_the_reason(pdesk, monkeypatc
     assert {x["key"] for x in view()["clashes"]} == {"Mara/wardrobe"}
     assert "is not in the project" in op_refused(d, {"op": "continuity.set", "sid": "s92", "cast": "Nobody", "props": "x"})
 
-    def busy():
-        raise type(d.app).__init__.__globals__["HttpError"](409, "A turn is running.")
-    monkeypatch.setattr(d.app, "refuse_during_turn", busy)
-    assert put(d, {"op": "continuity.set", "sid": "s92", "cast": "Mara", "wardrobe_why": "x"})[0] == 409
     ok(d, {"op": "continuity.set", "sid": "s92", "cast": "Mara", "props": "lamp"})
 
 

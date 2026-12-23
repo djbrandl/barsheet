@@ -10,8 +10,9 @@
 
 import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, setThreadLookup, paintDiscussButtons, openFile } from "./ui.js";
+import { icon } from "./icons.js";
 import { setRamifyStarter } from "./form.js";
-import { STEPS, STEP_LABELS, stepHref, spendHref, QUEUE_HREF } from "./nav.js";
+import { STEPS, STEP_LABELS, stepHref, spendHref, runningHref, QUEUE_HREF } from "./nav.js";
 import { bindKeys } from "./keys.js";
 import { openJump } from "./jump.js";
 import { openUndo } from "./activity.js";
@@ -66,7 +67,8 @@ const state = {
   params: [],
   view: null, // the mounted view module
   focus: null,
-  run: false, // a paid take is going for the open world (from the rev poll)
+  run: false, // a render is going for the open world (from the rev poll)
+  still: false, // and what it makes is a picture for the library, not a take
 };
 let panel = null;
 let routeSeq = 0;
@@ -92,7 +94,7 @@ function parseHash() {
   if (parts[0] === "health") return { project: null, film: null, tab: "health", params: [] };
   if (parts[0] !== "p" || !parts[1]) return { project: null, film: null, tab: "board", params: [] };
   const project = parts[1];
-  if (parts.length === 2 || (parts.length === 3 && ["spend", "sources", "out-of-date"].includes(parts[2]))) return { project, film: null, tab: "world", params: parts.slice(2) };
+  if (parts.length === 2 || (parts.length === 3 && ["spend", "sessions", "models", "contradictions", "sources", "out-of-date"].includes(parts[2]))) return { project, film: null, tab: "world", params: parts.slice(2) };
   if (parts[2] !== "f") return { project, legacy: { tab: parts[2], params: parts.slice(3) } };
   if (!parts[3]) return { project, legacy: { tab: "enter", params: [] } };
   const step = parts[4] || "";
@@ -197,6 +199,7 @@ function ctx() {
     askClaude,
     discuss,
     ramify,
+    checkWorld: (done) => panel.checkWorld(done),
     threads: threadList,
     threadInfo,
   };
@@ -280,7 +283,7 @@ async function route() {
     state.project = r.project;
     state.film = null;
     state.data = null;
-    state.run = false;
+    state.run = state.still = false;
     panel.setProject(space);
     refreshThreads().catch(() => {}); // the lookups answer only for the open world, so old counts never show
   }
@@ -378,14 +381,14 @@ function askClaude(text, { send = false } = {}) {
 /**
  * Open the dock on one item's thread. key: "project" or "<kind>:<id>"; label: the item in words (the head shows the
  * server's label once the thread loads); mode: ask | review | revise | do (omitted: the thread keeps its mode);
- * text: prefill the box; send: send `text` at once. A dialog or lightbox the button sat in is closed first, as
+ * text: prefill the box; send: send `text` at once. -> whether it goes to Claude, now or behind a running turn. A dialog or lightbox the button sat in is closed first, as
  * cancelled, so the dock can take focus.
  */
 function discuss(key, label, { mode, text, send = false } = {}) {
-  if (!state.space) return;
+  if (!state.space) return false;
   closeOverlays();
   setDock(true);
-  panel.discuss(key, label, { mode, text, send });
+  return panel.discuss(key, label, { mode, text, send });
 }
 
 // ----------------------------------------------------------------------------- data
@@ -396,7 +399,7 @@ async function refreshProjects() {
   return state.projects;
 }
 
-/** The worlds read again on a slow beat, so a verdict that comes to wait in any world is counted on every page. */
+/** The worlds read again on a slow beat, so what comes to wait in any world is counted on every page. */
 let worldsSeq = 0; // a slow read gives way to one a page asked for meanwhile
 async function pollWorlds() {
   if (document.hidden) return;
@@ -408,13 +411,6 @@ async function pollWorlds() {
     return; // the server is away; the next thing the director does will say so
   }
   if (state.tab === "waiting") await updateView(); // it redraws only when its rows changed
-  if (state.health && state.health.phone) { // it can turn itself off
-    const now = await api.health().catch(() => null);
-    if (now && (!now.phone || now.phone_alert !== state.health.phone_alert)) {
-      state.health = now;
-      renderTop();
-    }
-  }
   const sig = (d) => JSON.stringify([d && d.queued, ((d && d.projects) || []).map((p) => [p.name, p.title, p.waiting, p.updated, p.error])]);
   if (seq !== worldsSeq || sig(fresh) === sig(state.projects) || topMenus.some((m) => m.open)) return;
   state.projects = fresh;
@@ -458,10 +454,11 @@ async function poll() {
   polling = true;
   try {
     const name = state.project;
-    const { rev, run } = await api.rev(name);
+    const { rev, run, still } = await api.rev(name);
     if (name !== state.project) return;
-    if (Boolean(run) !== state.run) {
+    if (Boolean(run) !== state.run || Boolean(still) !== state.still) {
       state.run = Boolean(run);
+      state.still = Boolean(still);
       renderTop();
       // a run started or ended without a ledger write: the strip's lamps read the run again
       state.runChanged = true;
@@ -643,8 +640,9 @@ function stepNav() {
       title: words.join(", "),
       attrs: { "aria-label": words.join(", "), ...(here ? { "aria-current": "page" } : {}) },
     },
-    STATE_MARKS.includes(s) ? h("span", { class: `top-step-mark ${s}`, attrs: { "aria-hidden": "true" } }) : null,
+    icon(key),
     STEP_LABELS[key],
+    STATE_MARKS.includes(s) ? h("span", { class: `top-step-mark ${s}`, attrs: { "aria-hidden": "true" } }) : null,
     waiting ? h("span", { class: "top-step-wait", attrs: { "aria-hidden": "true" } }, String(waiting)) : null);
   };
   return h("nav", { class: "top-nav", attrs: { "aria-label": "Steps of the film" } }, ["film", ...STEPS].map(link));
@@ -653,7 +651,7 @@ function stepNav() {
 /** The way to Waiting on you, on every page. Its count is of every world, so it is a plain figure: a filled one is a step's. */
 function waitingLink() {
   const n = ((state.projects && state.projects.projects) || []).reduce((sum, p) => sum + (p.waiting || 0), 0);
-  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Every verdict that waits on you, in every world", attrs: { "aria-label": n ? `Waiting on you, in every world: ${n}` : "Waiting on you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
+  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Takes to pick and runs that failed, in every world", attrs: { "aria-label": n ? `Waiting on you, in every world: ${n}` : "Waiting on you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
     "Waiting on you", n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
 }
 
@@ -670,7 +668,7 @@ function renderTop() {
   const unpriced = ff && ff.spend ? ff.spend.unpriced : d && d.spend ? d.spend.unpriced : 0;
   const space = state.project || state.tab === "platform";
   const open = narrow.matches ? document.body.classList.contains("sheet-open") : !document.body.classList.contains("dock-closed");
-  dockToggle = space ? button(narrow.matches ? "Claude" : open ? "Hide Claude" : "Claude", { kind: "ghost small", onClick: () => setDock(!open) }) : null;
+  dockToggle = space ? button(narrow.matches || !open ? "Chat" : "Hide chat", { kind: "ghost small", onClick: () => setDock(!open) }) : null;
   if (dockToggle) {
     dockToggle.setAttribute("aria-expanded", open ? "true" : "false");
     dockToggle.setAttribute("aria-controls", "dock");
@@ -683,12 +681,10 @@ function renderTop() {
     d && state.film ? stepNav() : null,
     h("div", { class: "top-right" },
       panel ? panel.away : null,
-      d && state.run ? h("a", { class: "top-running", href: stepHref(d.name, state.film, state.film ? "shots" : "") }, "a take is rendering") : null,
+      d && state.run ? h("a", { class: "top-running", href: runningHref(d.name, state.film, d.films, state.still) }, "a render is going") : null,
       d ? h("a", { class: "top-spend", href: spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced. ` : ""}Open the world's spend`,
         attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}` } : {}, on: { click: showSpend } }, // no address changes when it is open already
         h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,
-      // while it is on it takes the place of the tool lines (the world menu and Health hold them)
-      state.health && state.health.phone ? h("a", { class: "top-phone", href: "#/waiting", title: state.health.phone_alert ? "Another device tried a paired phone's key and was refused. Look under Review from your phone." : "Paired phones can watch and rule the takes that wait. Turn it off under Review from your phone." }, state.health.phone_alert ? h("b", { class: "red" }, "phone: look") : "phone review on") : null,
       toolLines(),
       waitingLink(),
       h("a", { class: "top-platform", href: "#/health", title: "What each tool is wired to, what answers, what a key is missing for", attrs: state.tab === "health" ? { "aria-current": "page" } : {} }, "Health"),

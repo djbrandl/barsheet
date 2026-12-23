@@ -22,7 +22,10 @@ function edit(ctx, title, form) {
   const ramify = ramifyToggle();
   const body = h("div", { class: "fm-dialog" });
   const m = modal({ title, body, wide: true, foot: [ramify.el] });
-  withDialogRamify(ramify, () => body.appendChild(fieldForm({ project: ctx.project, op: "continuity.set", ...form, onSaved: () => { m.close(); ctx.refreshAll().catch(() => {}); } }).el));
+  withDialogRamify(ramify, () => body.appendChild(fieldForm({ project: ctx.project, op: "continuity.set", ...form, onSaved: (res) => {
+    if (!res.unsaved) m.close();
+    ctx.refreshAll().catch(() => {});
+  } }).el));
   const first = body.querySelector("input:not([type=checkbox]), select");
   if (first) first.focus();
 }

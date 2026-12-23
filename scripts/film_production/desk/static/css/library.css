@@ -24,6 +24,8 @@
 /* ---------------------------------------------------------------- pictures, versions and the inbox */
 .lib-refgrid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 .lib-ref { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.lib-acts { gap: 4px; } /* a card's presses stay one row at its narrowest: words without their icons */
+.lib-acts > .btn > svg { display: none; }
 .src-line { display: flex; flex-direction: column; gap: 6px; }
 .src-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
 .src-thumbs .thumb { width: 96px; font-size: 11px; }
@@ -51,6 +53,31 @@
 .as-lede { max-width: 80ch; margin: -4px 0 12px; }
 .as-sub { font-size: 14px; font-weight: 600; }
 .as-gap { margin-top: 18px; }
+.as-pages { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 18px; border-bottom: 1px solid var(--line-soft); }
+.as-pages a { padding: 6px 0; color: var(--muted); border-bottom: 2px solid transparent; }
+.as-pages a:hover { color: var(--text); }
+.as-pages a.on { color: var(--text); border-bottom-color: var(--text); }
+.as-made { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.as-lookuse { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 14px; }
+.as-lookuse .select { min-width: 14rem; }
+.as-choices { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.as-lib .as-choices { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.as-choice { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.as-choice-thumb img { object-fit: contain; }
+.as-parent { align-items: flex-start; }
+.as-parent .thumb { width: 110px; flex: none; }
+.as-made .field { max-width: 26rem; margin-bottom: 10px; }
+.lk-stack { display: flex; flex-direction: column; gap: 8px; }
+.lk-stack .as-recipes { max-height: 260px; margin-top: 0; }
+.lk-row { display: grid; grid-template-columns: minmax(0, 1.4fr) 6rem minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 4px 0; }
+.lk-name { overflow-wrap: anywhere; min-width: 0; }
+.lk-name span { min-width: 0; }
+.as-item-head .more-list { left: auto; right: 0; } /* its button is at the page's right edge */
+.lk-note { grid-column: 1 / -1; }
+.as-recipes { display: flex; flex-direction: column; max-height: 55vh; overflow: auto; margin-top: 10px; }
+.as-recipe { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.as-recipe .btn { flex: none; }
+.as-madewords { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 80ch; }
 .as-marked { outline: 2px solid var(--you); outline-offset: 3px; }
 
 /* readiness: one aligned row per shot */
@@ -58,7 +85,7 @@
 .as-ready-scenehead { gap: 4px 12px; margin-bottom: 6px; }
 .as-scene-needs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 6px; }
 .as-ready { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
-.as-ready-row { display: grid; grid-template-columns: 8rem minmax(9rem, 14rem) 8rem minmax(0, 1fr); gap: 4px 16px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); align-items: start; }
+.as-ready-row { display: grid; grid-template-columns: 7rem minmax(8rem, 12rem) 12rem minmax(0, 1fr); gap: 4px 16px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); align-items: start; }
 .as-ready-headrow { padding: 6px 0; }
 .as-ready-shot { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .as-ready-row a:hover { text-decoration: underline; }
@@ -66,8 +93,9 @@
 .as-need { font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
 .as-need a, .as-need > span { display: inline; }
 .as-need-word { margin-left: 5px; color: var(--faint); }
-.as-need.missing, .as-need.missing .as-need-word { color: var(--stop); }
-.as-need.caution .as-need-word { color: var(--you); }
+/* missing is not refused: it is worth a look, so amber; red stays for what failed */
+.as-need.missing .as-need-word { color: var(--you); }
+.as-need.caution .as-need-word { color: var(--muted); }
 .as-need.none { color: var(--faint); }
 @container (max-width: 760px) {
   .as-ready-row { grid-template-columns: 7rem minmax(0, 1fr); }
@@ -76,18 +104,24 @@
 }
 
 /* states, locks, wanted, voices, guides: aligned rows divided by rules */
+.as-changed { margin-top: 2px; }
 .as-state { display: flex; flex-direction: column; gap: 2px; }
 .as-state .select { width: auto; min-width: 7rem; }
 .as-state .row { gap: 8px; }
 .as-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .as-item { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); min-width: 0; }
 .as-item-head { gap: 4px 12px; }
+.as-fold { display: flex; align-items: baseline; gap: 8px; min-width: 0; max-width: 60ch; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.as-fold::before { content: "\25B8"; color: var(--muted); flex: none; }
+.as-fold[aria-expanded="true"]::before { content: "\25BE"; }
 .as-kind { font-size: 12px; color: var(--muted); }
 .as-words { margin: 0; padding: 0; font-size: 14px; max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .as-words::before { content: "\201C"; color: var(--faint); }
 .as-words::after { content: "\201D"; color: var(--faint); }
 .as-prompt { margin: 0; padding: 10px 12px; background: var(--raised); border-radius: var(--radius-s); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 90ch; }
 .as-fill { display: grid; grid-template-columns: minmax(8rem, 14rem) 9rem minmax(0, 1fr); gap: 10px; align-items: end; }
+.as-elsewhere > summary { cursor: pointer; color: var(--muted); }
+.as-elsewhere > .as-made { margin-top: 8px; }
 .as-drop { margin: 0; padding: 10px; }
 .as-voice { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .as-voice audio { height: 30px; max-width: 260px; }

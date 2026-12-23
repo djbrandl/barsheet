@@ -1,6 +1,7 @@
 // barsheet: DOM helpers and the shared components. Nothing here ever turns data into HTML: text goes in as text.
 
 import { api, ApiError } from "./api.js";
+import { face, titled } from "./icons.js";
 
 /**
  * Build an element. attrs: {class, dataset: {}, on: {event: fn}, style: {}, attrs: {raw attributes}, ...properties}.
@@ -70,11 +71,11 @@ const RUNG_TASK = {
   refs: "make the character figures, location plates and voices",
   prompt: "set up the scene's jobs and write each prompt",
   draft: "price the job with a dry run, then run it on your go",
-  final: "every take of a job is rejected: apply the fix, then run again on your go",
-  finish: "assemble and polish the approved takes",
+  final: "no take of a job is picked: apply the fix, then run again on your go",
+  finish: "assemble and polish the picked takes",
 };
 
-/** The next step as the director reads it. A review waiting on the director is already plain words. */
+/** The next step as the director reads it. A take waiting to be picked is already plain words. */
 export function nextTask(next) {
   if (!next) return "";
   if (next.waiting_on_director || !next.step) return next.what || "";
@@ -123,13 +124,11 @@ export function pill(state, text) {
 }
 
 /**
- * The versions of one thing as a dropdown beside its name, in the order given: "v3 · waiting on you · current".
- * `chosen` is the version shown, `current` the one the ledger holds as current; onPick(v) on a change.
+ * The versions of one thing as a dropdown beside its name, in the order given: "v3 · kept · in use".
+ * `chosen` is the version shown, `current` the one in use; onPick(v) on a change.
  */
 export function versionSelect(versions, chosen, current, label, onPick) {
-  // only the current version can be ruled on: an older one left without a verdict was never reviewed
-  const verdict = (x) => (x.verdict === "pending" ? (x.v === current ? "waiting on you" : "not reviewed") : x.verdict || "no verdict");
-  const words = (x) => [x.v, verdict(x), x.v === current ? "current" : ""].filter(Boolean).join(" · ");
+  const words = (x) => [x.v, x.mark, x.v === current ? "in use" : ""].filter(Boolean).join(" · ");
   const sel = h("select", { class: "select ver-select", attrs: { "aria-label": label } }, versions.map((x) => h("option", { value: x.v }, words(x))));
   sel.value = chosen;
   sel.addEventListener("change", () => onPick(sel.value));
@@ -152,7 +151,8 @@ export function moreMenu(what, items) {
   more.addEventListener("toggle", () => {
     document[more.open ? "addEventListener" : "removeEventListener"]("mousedown", outside);
     list.classList.remove("end");
-    if (more.open && list.getBoundingClientRect().right > document.documentElement.clientWidth) list.classList.add("end");
+    const page = more.closest("#view") || document.documentElement; // it cuts off what stands out of it
+    if (more.open && list.getBoundingClientRect().right > page.getBoundingClientRect().right) list.classList.add("end");
   });
   more.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !more.open) return;
@@ -165,13 +165,13 @@ export function moreMenu(what, items) {
 
 /** A job's grade. No stored grade reads as the model reads it: final, made before drafts existed. */
 export function gradePill(grade) {
-  const el = pill(!grade || grade === "final" ? "approved" : "none", grade || "final");
+  const el = pill("none", grade || "final");
   if (!grade) el.title = "made before drafts existed";
   return el;
 }
 
 export function button(label, { kind = "", onClick, title, disabled, small } = {}) {
-  return h("button", { class: `btn ${kind}${small ? " small" : ""}`.trim(), type: "button", title, disabled, on: onClick ? { click: onClick } : {} }, label);
+  return h("button", { class: `btn ${kind}${small ? " small" : ""}`.trim(), type: "button", title, disabled, on: onClick ? { click: onClick } : {} }, face(label));
 }
 
 // ----------------------------------------------------------------------------- discussions
@@ -208,7 +208,7 @@ export function discussButton(ctx, key, label, { mode, text, send, kind = "small
   const b = h("button", {
     class: `btn ${kind} discuss-btn`.trim(), type: "button", dataset: { thread: key, label },
     on: { click: () => ctx.discuss(key, label, { mode, text, send }) },
-  }, "Discuss");
+  }, face("Discuss"));
   paintDiscuss(b);
   return b;
 }
@@ -236,7 +236,7 @@ export function section(title, options, ...children) {
   const { count, actions } = options || {};
   return h("div", { class: "section" },
     h("div", { class: "section-head" },
-      h("h2", { class: "section-title" }, title),
+      h("h2", { class: "section-title" }, titled(title)),
       count !== undefined && count !== null ? h("span", { class: "count" }, count) : null,
       actions ? h("div", { class: "row right" }, actions) : null),
     children);
@@ -327,7 +327,9 @@ function trapTab(e, root) {
 /**
  * modal({title, body, actions: [{label, kind, onClick(close)}], foot: [nodes], wide, onClose}) -> {close, el, buttons}
  * (`buttons` are the action buttons, in order; `foot` nodes sit at the footer's start, before them).
- * Escape and a click on the backdrop close it. An action without onClick just closes.
+ * Escape and a click on the backdrop close it. An action without onClick just closes. With words typed in it that are not
+ * saved (a box's defaultValue is what is saved, as in keys.js), Escape, Close and the backdrop ask once first; a box
+ * marked data-asks or data-kept loses nothing.
  */
 export function modal({ title, body, actions = [], foot: footNodes = [], wide = false, onClose } = {}) {
   let closed = false;
@@ -341,11 +343,16 @@ export function modal({ title, body, actions = [], foot: footNodes = [], wide = 
     if (onClose) onClose();
     if (previous && previous.isConnected && previous.focus) previous.focus();
   };
+  const typed = new Set();
+  const leave = async () => {
+    const words = [...typed].some((el) => el.isConnected && el.value.trim() !== el.defaultValue.trim());
+    if (!words || await confirmDialog({ title: "Close without saving?", text: "What you typed here is not saved.", confirmLabel: "Close without saving", kind: "reject" })) close();
+  };
   const onKey = (e) => {
     if (overlays().lastElementChild !== backdrop) return; // only the top overlay answers the keyboard
     if (e.key === "Escape") {
       e.stopPropagation();
-      close();
+      leave();
     } else if (e.key === "Tab") trapTab(e, box);
   };
   const buttons = actions.map((a) => button(a.label, { kind: a.kind || "", onClick: () => (a.onClick ? a.onClick(close) : close()) }));
@@ -353,10 +360,11 @@ export function modal({ title, body, actions = [], foot: footNodes = [], wide = 
   const foot = buttons.length || extra.length ? h("div", { class: "modal-foot" }, extra, extra.length ? h("span", { class: "spacer" }) : null, buttons) : null;
   const box = h("div", { class: `modal${wide ? " wide" : ""}`, attrs: { role: "dialog", "aria-modal": "true" } },
     h("div", { class: "modal-head" }, h("span", { class: "truncate" }, title || ""), h("span", { class: "spacer" }),
-      button("Close", { kind: "ghost small", onClick: close })),
+      button("Close", { kind: "ghost small", onClick: leave })),
     h("div", { class: "modal-body" }, body),
     foot);
-  const backdrop = h("div", { class: "backdrop", on: { mousedown: (e) => { if (e.target === backdrop) close(); } } }, box);
+  const backdrop = h("div", { class: "backdrop", on: { mousedown: (e) => { if (e.target === backdrop) leave(); } } }, box);
+  box.addEventListener("input", (e) => { if (e.target.matches("textarea, input[type=text], input[type=number]") && !e.target.matches("[data-asks], [data-kept]")) typed.add(e.target); });
   overlays().appendChild(backdrop);
   openOverlays.add(close);
   document.addEventListener("keydown", onKey, true);
@@ -397,7 +405,7 @@ export function promptDialog({ title = "", text = "", label = "", required = fal
     const control = multiline
       ? h("textarea", { class: "textarea", rows: 4, placeholder })
       : h("input", { class: "input", type, placeholder });
-    control.value = initial;
+    control.value = control.defaultValue = initial;
     const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
     const submit = async (close) => {
       if (busy) return;

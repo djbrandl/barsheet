@@ -6,6 +6,8 @@ import { api } from "./api.js";
 import { h, add, clear, fmt, pill, gradePill, button, spinner, errorText, reader, mediaThumb, openFile } from "./ui.js";
 import { opAction, runOp } from "./form.js";
 import { modelCards, shortName, h3Works } from "./jobmodels.js";
+import { answerWords, factRows, withFacts, withoutWords } from "./facts.js";
+import { stepHref } from "./nav.js";
 import { promptCheck } from "./promptcheck.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -21,7 +23,7 @@ const refreshAll = (ctx) => (ctx.refreshAll ? ctx.refreshAll() : ctx.refreshProj
  */
 export function packagePanel(ctx, jid, out) {
   // the facts are repainted; the Write package action stays put, so its result and the keyboard focus survive a reread
-  const body = h("div", {}, h("div", { class: "muted small" }, spinner(), " Reading the job..."));
+  const body = h("div", {}, h("div", { class: "muted small" }, spinner(), " Compiling the package..."));
   const write = opAction({
     project: ctx.project, label: "Write package", kind: "small primary", body: { op: "package.write", job: jid },
     onDone: async () => { await refreshAll(ctx).catch(() => {}); await reload(); },
@@ -41,12 +43,12 @@ export function packagePanel(ctx, jid, out) {
     if (aiming) return;
     aiming = true;
     const res = await runOp(ctx.project, { op: "job.set", scene, id: jid, ...m.set }, {
-      host: out, says: () => [h("div", {}, `Aimed at ${shortName(m)}.`), m.uses ? h("div", { class: "small muted" }, h3Works(m)) : null],
+      host: out, view: () => h("div", { class: "fm-result", attrs: { role: "status" } }, h("div", {}, `Aimed at ${shortName(m)}.`), m.uses ? h("div", { class: "small muted" }, h3Works(m)) : null),
     });
     aiming = false;
     out.scrollIntoView({ block: "nearest" });
     if (res) await refreshAll(ctx).catch(() => {});
-    await reload(); // after a refusal too: what stood against it (a run that is going) is read again
+    await reload();
   };
 
   function paint(d) {
@@ -58,8 +60,8 @@ export function packagePanel(ctx, jid, out) {
     const problems = arr(d.problems);
     const written = d.written || {};
     const writtenText = !written.exists ? "not written yet"
-      : written.stale === true ? "out of date: the job changed since it was written"
-        : written.stale === false ? "up to date" : "written; could not be compared with the job";
+      : written.stale === true ? "written; out of date with the model"
+        : written.stale === false ? "written; agrees with the model" : "written; could not be compared";
     const promptBox = d.prompt
       ? h("details", { class: "pk-prompt", open: promptOpen.v, on: { toggle: (e) => { promptOpen.v = e.currentTarget.open; } } },
           h("summary", { class: "small" }, `Prompt ${d.prompt.v}${d.prompt.text ? ` (${d.prompt.text.length} characters)` : ""}`),
@@ -71,11 +73,9 @@ export function packagePanel(ctx, jid, out) {
       d.package_error ? h("div", { class: "hint red" }, d.package_error) : null,
       facts([
         ["Target", (arr(d.models).find((m) => m.now) || {}).label || job.target || "not set"],
-        // the model treats a job with no stored grade as final (it was made before drafts existed)
-        ["Grade", h("span", {}, gradePill(job.grade),
-          job.waiver ? h("span", { class: "small muted" }, ` made final as it stands, ${fmt.date(job.waiver.date)}`) : null)],
+        ["Meant as", gradePill(job.grade)], // a job with no stored grade was made before drafts existed: final
         ["Length", pkg && pkg.duration_s !== undefined && pkg.duration_s !== null ? `${pkg.duration_s} s` : job.duration_s ? `${job.duration_s} s` : "not set"],
-        ["H3", job.h3 ? [d.h3_works ? `works ${d.h3_works}` : "", job.h3.width && job.h3.height ? `${job.h3.width}x${job.h3.height}` : "", job.h3.final ? "final quality" : "", job.h3.continuity && job.h3.continuity !== "none" ? `continuity ${job.h3.continuity}` : ""].filter(Boolean).join(" · ") : null],
+        ["H3", job.h3 ? [job.h3.mode, job.h3.width && job.h3.height ? `${job.h3.width}x${job.h3.height}` : "", job.h3.final ? "final" : "", job.h3.continuity ? `continuity ${job.h3.continuity}` : ""].filter(Boolean).join(" · ") : null],
         ["Written package", writtenText],
       ]),
       modelCards(d.models, modelOpen, (m) => aim(d.scene, m)),
@@ -89,7 +89,7 @@ export function packagePanel(ctx, jid, out) {
               r.about ? h("div", { class: "small muted" }, r.about) : null)))
         : h("p", { class: "small faint" }, "This job sends no library entries."),
       h("div", { class: "fm-sub" }, `Problems (${problems.length})`),
-      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, "No problem found."),
+      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, "Nothing stands in its way."),
       arr(d.real_notices).map((x) => h("p", { class: "small amber" }, `Notice: ${x}`)),
       promptCheck(d.prompt_check, checkOpen));
   }
@@ -112,8 +112,12 @@ export function packagePanel(ctx, jid, out) {
 }
 
 // ----------------------------------------------------------------------------- reports
-/** The reports registered on an item: by, model, date, file changed since, not verified; the text read as text. */
-export function reportsBlock(ctx, key, { title = "Reports" } = {}) {
+/**
+ * The reports registered on an item: by, model, date, file changed since, not verified; the text read as text. The newest
+ * one that lists facts shows them, and any with a flag still open (seek: their times go to that place in the player), then the open ones that reviews of
+ * other items filed here (a shot's, from its takes). none: what is said when there is no report.
+ */
+export function reportsBlock(ctx, key, { title = "Reports", seek = null, none = "" } = {}) {
   const host = h("div", { class: "pk-reports" });
   let seq = 0;
   let lastSig = "";
@@ -128,11 +132,25 @@ export function reportsBlock(ctx, key, { title = "Reports" } = {}) {
     }
     if (mine !== seq) return;
     const reports = arr(d.reports);
-    const sig = JSON.stringify(reports);
+    const here = arr(d.flags).filter((f) => f.state === "open" || f.state === "task");
+    const shown = withFacts(reports);
+    const sig = JSON.stringify([reports, here]);
     if (sig === lastSig) return;
     lastSig = sig;
     clear(host);
-    if (!reports.length) return;
+    if (here.length) {
+      add(host,
+        h("div", { class: "fm-sub" }, `What Gemini lists in reviews of its takes, guides and cut (${here.length})`),
+        factRows(here, { lead: (f) => {
+          const m = /^take:([^/]+)\/(\d+)$/.exec(f.of || "");
+          if (/^film:/.test(f.of || "")) return h("a", { class: "small", href: stepHref(ctx.project, f.of.slice(5), "cut") }, "the whole cut");
+          return m ? h("a", { class: "small", href: `${stepHref(ctx.project, ctx.film, "pick", m[1])}/${m[2]}` }, `take ${m[2]} of ${m[1]}`) : h("span", { class: "small muted" }, String(f.of || "").replace(/^rung:/, ""));
+        } }));
+    }
+    if (!reports.length) {
+      if (none) add(host, h("p", { class: "small muted" }, none));
+      return;
+    }
     add(host,
       h("div", { class: "fm-sub" }, `${title} (${reports.length})`),
       h("ul", { class: "pk-replist" }, reports.map((r) =>
@@ -140,11 +158,15 @@ export function reportsBlock(ctx, key, { title = "Reports" } = {}) {
           h("span", { class: "small" }, `${r.by === "gemini" ? "Gemini" : r.by === "claude" ? "Claude" : r.by || "unknown"}'s report`),
           r.model ? h("span", { class: "small muted" }, r.model) : null,
           r.date ? h("span", { class: "small muted" }, fmt.datetime(r.date) || r.date) : null,
+          r.arrival ? h("span", { class: "small muted" }, "sent by the film's review on arrival") : null,
           r.stale ? pill("stale", "file changed since") : null,
           r.verified ? null : pill("none", "not verified as having read the file"),
+          withoutWords(r.unread) ? h("span", { class: "small amber", title: "The reviewer did not confirm opening it" }, withoutWords(r.unread)) : null,
           r.file && r.file.exists && r.file.text_url
             ? button("Read", { small: true, onClick: () => reader({ title: `${r.id}: ${r.path || ""}`, textUrl: r.file.text_url }) })
-            : h("span", { class: "small faint" }, "the report file is not on disk")))));
+            : h("span", { class: "small faint" }, "the report file is not on disk"),
+          answerWords(r) ? h("span", { class: "small muted" }, answerWords(r)) : null,
+          shown.includes(r) && arr(r.flags).length ? factRows(r.flags, { seek }) : null))));
   }
   reload();
   return { el: host, reload };

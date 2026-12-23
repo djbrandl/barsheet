@@ -89,8 +89,13 @@ def said(rows: list[dict], kind: str, runner: str, size: str | None) -> str:
         return NONE
     last = mine[-1]
     if len(mine) == 1:
-        return f"{NONE} like this; the one other ({last['size']}) took {words(last['seconds'])}"
-    return f"{NONE} like this; {len(mine)} others took {_span(mine)}, the last ({last['size']}) {words(last['seconds'])}"
+        return f"none of this size yet; the one before ({last['size']}) took {words(last['seconds'])}"
+    return f"none of this size yet; {len(mine)} others took {_span(mine)}"
+
+
+def longest(rows: list[dict], kind: str, runner: str, size: str) -> float | None:
+    """The most seconds a run of exactly this kind and size took; None when there was none."""
+    return max((r["seconds"] for r in rows if (r["kind"], r["runner"], r["size"]) == (kind, runner, size)), default=None)
 
 
 def last_said(rows: list[dict], kind: str, runner: str, size: str, noun: str, keep: int = 5) -> str:

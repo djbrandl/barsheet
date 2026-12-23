@@ -14,7 +14,7 @@
 /* ---------------------------------------------------------------- monitor */
 /* The picture is capped at 42vh (its width follows the film's aspect, set inline) and centred on a neutral ground, so
    the head, the picture, the transport and the first lanes fit in one screen at 900 px of window height. */
-.tl-stage { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 10px 6px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.tl-stage { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 10px 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); }
 .tl-monitor { position: relative; width: 100%; max-height: 42vh; aspect-ratio: 16 / 9; background: #0c0d0e; border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; }
 .tl-video, .tl-still { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: contain; visibility: hidden; }
 .tl-video.on, .tl-still.on { visibility: visible; }
@@ -104,5 +104,5 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .tl-upline { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 12px; align-items: center; }
 .tl-inbox { gap: 6px; }
 .tl-inbox-item { display: grid; grid-template-columns: minmax(0, 1fr) 70px minmax(160px, 260px) max-content; gap: 12px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line-soft); }
-.tl-finish-form { gap: 10px; margin-top: 12px; max-width: 640px; }
-.tl-finish-form .select { max-width: 100%; }
+.tl-times { margin-bottom: 10px; }
+.tl-times th, .tl-times td { vertical-align: middle; }

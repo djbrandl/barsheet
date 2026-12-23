@@ -1,5 +1,6 @@
 // barsheet: the world page (#/p/<world>). The world's films as rows, each with its small strip, its step, its seconds,
-// its spend and what waits; New film; the spend, dollar by dollar (#/p/<world>/spend); the world's settings; its cast, places, locks and library counted by state;
+// its spend and what waits; New film; its session notes (#/p/<world>/sessions, sessions.js); the spend, dollar by dollar (#/p/<world>/spend);
+// who answers each step (#/p/<world>/models); the contradictions between its texts (#/p/<world>/contradictions); the world's settings; its cast, places, locks and library counted by state;
 // what is out of date in every film and in the world's own things (#/p/<world>/out-of-date); its flags; its learnings. Also the film forms (new film, a film's
 // settings and its removal), opened from here, from the film menu and from a film's strip.
 
@@ -11,10 +12,14 @@ import { openProjectFacts } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
+import { sessionsBody, openSessionAdd } from "../sessions.js";
+import { whoAnswersSec } from "./models.js";
+import { consistencyBody } from "./consistency.js";
+import { ARRIVALS_FIELD } from "../arrivals.js";
 import { outOfDateSec } from "../outofdate.js";
 import { sourcesBody } from "../sources.js";
 import { variantOf, variantForm, filmMade } from "../forks.js";
-import { sec, flagRow, learningRow, learnComposer, itemFilm, textRowHref } from "./film.js";
+import { sec, flagsSection, learningRow, learnComposer, itemFilm } from "./film.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, strips, busy, learn, seq}
@@ -27,9 +32,10 @@ const FILM_FIELDS = (adding) => [
   { key: "length", label: "Target length (seconds)", kind: "num", clearable: !adding, hint: adding ? "Empty: the world's format length." : "Empty clears it.", says: ["length"] },
   { key: "budget", label: BUDGET, kind: "num", clearable: !adding, hint: `What you mean to spend on this film. The desk says when a take goes over it; only a job's cap refuses one.${adding ? "" : " Empty clears it."}`, says: ["budget"] },
   { key: "order", label: "Order among the films", kind: "int", says: ["order"] },
+  ...(adding ? [] : [ARRIVALS_FIELD]),
 ];
 
-const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", budget: f.budget_usd ?? "", order: f.order ?? "" });
+const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", budget: f.budget_usd ?? "", order: f.order ?? "", review_arrivals: !!f.review_arrivals });
 
 /** A dialog holding one film form, with the dialog's one "Review ramifications" box in its footer; `field`: the label
     of the field to start on. */
@@ -121,7 +127,6 @@ function filmRow(L, f) {
   const strip = buildStrip(lay, { slim: true, onPick: (st) => L.ctx.navigate(stepHref(L.project, f.id, "film", st.select)) });
   L.strips.push(strip);
   const href = stepHref(L.project, f.id);
-  const texts = waiting.filter((w) => !w.scene && !w.take && TEXT_NAMES[w.rung]);
   // planned: the sum of the film's scenes' planned_s, as its strip lays them out
   const target = f.target_length_s ? `${f.target_length_s} s target` : "";
   const secs = lay.planned !== null ? [`${lay.planned} s planned`, target].filter(Boolean).join(" of ") : ["no length yet", target].filter(Boolean).join("; ");
@@ -141,22 +146,7 @@ function filmRow(L, f) {
       h("span", { class: "muted" }, `${sids.length} ${sids.length === 1 ? "scene" : "scenes"}`),
       h("span", { class: "muted" }, `${spentWords(f)} spent`),
       f.finish && f.finish.state ? h("span", {}, `finish ${f.finish.state}`) : null),
-    texts.length ? h("p", { class: "small wd-texts" }, "Waiting on you: ", texts.map((w, i) => [i ? ", " : "", textLink(L, w, f.id)])) : null,
     strip.el);
-}
-
-const TEXT_NAMES = { story: "the idea", script: "the script", song: "the song brief" };
-
-/** A waiting idea, script or song brief as a link to its page (the song opens on a film's Idea). */
-function textLink(L, w, fid) {
-  return h("a", { href: textRowHref(L.project, w, fid) }, `${TEXT_NAMES[w.rung]}${w.review && w.review.v ? ` ${w.review.v}` : ""}`);
-}
-
-/** The world's own waiting text (the song brief, film null): one line under the title. */
-function worldWaiting(L, films) {
-  const song = arr(L.data.waiting).filter((w) => !w.film && !w.scene && !w.take && TEXT_NAMES[w.rung]);
-  if (!song.length || !films.length) return null;
-  return h("p", { class: "small wd-texts" }, "Waiting on you: ", song.map((w, i) => [i ? ", " : "", textLink(L, w, films[0].id)]));
 }
 
 function worldFacts(L) {
@@ -170,6 +160,7 @@ function worldFacts(L) {
       row("Aspect", f.aspect), row("Frames per second", f.fps), row("Default target length", f.target_length_s ? `${f.target_length_s} s` : null),
       row("Tempo", f.bpm ? `${f.bpm} bpm` : null), row("Metre", f.meter), row("Bar", f.bar_s ? `${f.bar_s} s` : null),
       row("Route", [r.video ? `video ${r.video}${r.platform ? ` via ${r.platform}` : ""}` : "", r.stills ? `stills ${r.stills}` : "", r.previs ? `pre-vis ${r.previs}` : ""].filter(Boolean).join(", ")),
+      row("Campaign file", d.campaign_file),
       row("Removed things", d.bin_days ? `kept ${d.bin_days} ${d.bin_days === 1 ? "day" : "days"}` : d.bin_days === 0 ? "kept for good" : "kept: the set time cannot be read")));
 }
 
@@ -182,10 +173,10 @@ export const showSpend = () => { if (live && live.spendEl) live.spendEl.scrollIn
 const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const RUN_KINDS = { paid: ["paid take"], check: ["price check"], local: ["local render"], review: ["Gemini review"], voice: ["voice run"], fetch: ["fetched result"], turn: ["conversation turn"] };
 const runWords = (runs) => Object.entries(RUN_KINDS).filter(([k]) => runs && runs[k]).map(([k, w]) => `${count(runs[k].n, ...w)}, ${runs[k].took}`).join("; ");
-const OUTSIDE = { sent: "sent, not fetched yet", here: "arrived, not in the ledger yet", log: "in the take log only" };
+const OUTSIDE = { sent: "sent, not fetched yet", asked: "no answer: it may have been charged", here: "arrived, not in the ledger yet", log: "in the take log only", unread: "cannot be read, so its cost is not known" };
 /** Takes paid for that the ledger does not hold, each on its own line. */
 const outsideRows = (rows) => arr(rows).map((r) => h("span", { class: "small" },
-  `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${r.job} take ${r.take}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));
+  `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${r.job}${r.take === null ? "" : ` take ${r.take}`}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));
 
 /** Every dollar of the world: each film against its budget with its jobs, the takes the ledger does not hold, the costs
     that belong to no film's job, and what the desk's timed runs took. The parts add up to the total. */
@@ -248,14 +239,10 @@ function worldAttention(L) {
   const model = L.extra.model;
   if (!aff || !model) return h("p", { class: "small faint" }, "Out of date, flags and learnings could not be read.");
   const mine = (x) => itemFilm(x.item, L.data, model) === null;
-  const flags = arr(aff.flags).filter(mine);
-  const open = flags.filter((f) => f.state === "open");
-  const tasks = flags.filter((f) => f.state === "task");
   const learnings = [...arr(model.learnings)].sort((a, b) => (a.state === "open" ? 0 : 1) - (b.state === "open" ? 0 : 1));
   return [
     L.staleEl = outOfDateSec(L),
-    sec("Flags", open.length + tasks.length, null,
-      open.length || tasks.length ? [...open.map((f) => flagRow(L, f, false)), ...tasks.map((f) => flagRow(L, f, true))] : h("p", { class: "muted" }, "No open flags on the world's own things.")),
+    flagsSection(L, arr(aff.flags).filter(mine), "No open flags on the world's own things."),
     sec("Learnings", learnings.length, null,
       learnings.length ? learnings.map((x) => learningRow(L, x)) : h("p", { class: "muted" }, "No learnings in this world yet."),
       learnComposer(L)),
@@ -269,24 +256,29 @@ function draw(L) {
   const films = [...arr(d.films)].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const top = L.el.scrollTop;
   const spend = L.spendEl = spendSec(L);
+  const notes = sec("Session notes", null, [button("Add session notes", { small: true, onClick: () => openSessionAdd(L.ctx) })], L.sessions.el);
+  const models = whoAnswersSec(L);
+  const contradictions = sec("Contradictions", null, null, L.check.el);
   const sources = sourcesSec(L, films);
   clear(L.el).appendChild(h("div", { class: "fl-work wd" },
     h("div", { class: "wd-head" },
       h("h1", { class: "wd-title" }, d.title || d.name),
-      d.format_line ? h("p", { class: "small faint" }, d.format_line) : null,
-      worldWaiting(L, films)),
+      d.format_line ? h("p", { class: "small faint" }, d.format_line) : null),
     sec("Films", films.length, [button("New film", { kind: "primary small", onClick: () => openFilmAdd(L.ctx) })],
       films.length ? h("div", { class: "wd-films" }, films.map((f) => filmRow(L, f))) : h("p", { class: "muted" }, "No films in this world yet.")),
+    notes,
     spend,
     backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
     assetCounts(L),
     sources,
+    contradictions,
     worldAttention(L),
+    models,
     worldFacts(L),
     sec("Backup", null, null, L.backup.el)));
   L.el.scrollTop = top;
-  const at = arr(L.ctx.params)[0] || ""; // #/p/<world>/spend, /sources, /out-of-date
-  if (L.at !== at && at) ({ spend, sources, "out-of-date": L.staleEl }[at] || L.el).scrollIntoView({ block: "start" });
+  const at = arr(L.ctx.params)[0] || ""; // #/p/<world>/spend, /sessions, /models, /contradictions, /sources, /out-of-date
+  if (L.at !== at && at) ({ spend, sessions: notes, models, contradictions, sources, "out-of-date": L.staleEl }[at] || L.el).scrollIntoView({ block: "start" });
   L.at = at;
 }
 
@@ -301,7 +293,7 @@ async function load(L) {
   ]);
   if (live !== L || mine !== L.seq) return;
   L.extra = { model, takes, run, aff, spend };
-  // learningRow and flagRow read L.film.model and L.film.aff
+  // learningRow and the flag rows read L.film.model and L.film.aff
   L.film = { model, aff, d: L.data };
   draw(L);
 }
@@ -310,6 +302,8 @@ export default {
   async mount(el, ctx) {
     const L = { el, ctx, project: ctx.project, data: ctx.data, extra: { model: null, takes: null, run: null, aff: null, spend: null }, at: "", openJobs: new Set(), film: { model: null, aff: null }, strips: [], busy: false, learn: null, seq: 0 };
     L.backup = backupBody(() => L.ctx);
+    L.sessions = sessionsBody(() => L.ctx);
+    L.check = consistencyBody(() => L.ctx);
     live = L;
     el.appendChild(h("div", { class: "muted" }, spinner(), " Reading the world..."));
     try {
@@ -324,6 +318,8 @@ export default {
     L.ctx = ctx;
     L.data = ctx.data;
     L.backup.reload(); // the change may have removed something
+    L.sessions.reload();
+    L.check.reload();
     try {
       await load(L);
     } catch {
@@ -331,7 +327,10 @@ export default {
     }
   },
   unmount() {
-    if (live) for (const s of live.strips) s.stop();
+    if (live) {
+      for (const s of live.strips) s.stop();
+      live.check.stop();
+    }
     live = null;
   },
 };

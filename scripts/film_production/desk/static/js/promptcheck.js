@@ -45,5 +45,5 @@ export function promptCheck(check, open) {
   };
   return [fold("all", h("span", { class: "fm-sub" }, `Prompt check (${check.broken || "none"} broken in ${check.v})`),
     group("laws", "Your prompt laws. Notices: nothing is refused for these.", check.rows.filter((r) => !r.gate)),
-    group("gate", "The Seedance grammar. A paid take is refused while one of these is broken.", check.rows.filter((r) => r.gate)))];
+    group("gate", "The Seedance grammar. What is broken stands beside Start; it refuses nothing.", check.rows.filter((r) => r.gate)))];
 }

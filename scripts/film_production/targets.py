@@ -26,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, prompt_lint  # noqa: E402
+from film_production.core import cut, files as files_  # noqa: E402
 
 PACKAGE = "package.json"
 PACKAGE_SCHEMA = "film_package/v1"
@@ -63,6 +64,7 @@ GEIRU = "the Geiru chain canvases, map/h3/geiru.md, started with the suite's Cha
 
 # --- the fal Seedance route, read from pipelines/film/tools/seedance_http.py FAL_SEEDANCE (never imported or run)
 SEEDANCE_ROUTE = "fal-seedance"
+KLING_ROUTES = ("fal-kling", "fal", "wavespeed", "replicate")  # the runner's other routes (its ROUTES; a test holds them)
 SEEDANCE_MODEL = "seedance-2.5"
 SEEDANCE_FAL_MODEL = "bytedance/seedance-2.5/us/reference-to-video"
 SEEDANCE_DURATIONS = range(4, 31)
@@ -234,14 +236,14 @@ def hand_file(L, job: dict) -> dict | None:
     written = read_job_json(L, job)
     if written is None or not by_hand(written):
         return None
-    takes = fp.take_log()
+    takes = fp.sibling("takes")
     inputs = written.get("inputs")
     lists = inputs if isinstance(inputs, dict) else {}
     files = [(k, (job_dir(L, job) / x).resolve()) for k in SEEDANCE_MAX
              for x in (lists.get(f"reference_{k}s") if isinstance(lists.get(f"reference_{k}s"), list) else [])
              if isinstance(x, str) and x.strip()]
     return {**takes.asked(written), "reads": isinstance(inputs, dict), "files": files,
-            "usd": takes.price_on_file(written)[0]}
+            "usd": takes.price_on_file(written)[0] if written.get("route") == SEEDANCE_ROUTE else None}
 
 
 # --------------------------------------------------------------------------- shared parts
@@ -254,15 +256,15 @@ def prompt_part(L, sc: dict, job: dict, problems: list[str]) -> dict | None:
                         f"(fp art {L.cli} {jid} prompt add {fp.words_hint(f'jobs/{jid}/prompt.txt')})")
         return None
     f = fp.abs_path(L, cur["path"])
-    part = {"path": cur["path"], "v": cur.get("v"), "verdict": cur.get("verdict"), "sha1": None}
+    part = {"path": cur["path"], "v": cur.get("v"), "sha1": None}
+    if outside := fp.outside_prompt(L, job):
+        problems.append(outside)
+        return part
     if not f.is_file():
-        problems.append(f"prompt {cur.get('v')} is missing on disk: {cur['path']}")
+        problems.append(f"prompt {cur.get('v')} is missing on disk: {cur['path']}. Write a new version")
         return part
     part["sha1"] = sha_of(L, f)
-    if cur.get("sha1") and part["sha1"] != cur["sha1"]:
-        problems.append(f"prompt {cur.get('v')} ({cur['path']}) changed on disk since it was registered: register the "
-                        f"file as a new version (fp art {L.cli} {jid} prompt add {cur['path']})")
-    return part
+    return part  # a file edited since it was saved is sent as it is now; fp.send_facts says so
 
 
 def ref_entries(L, job: dict, problems: list[str]) -> list[dict]:
@@ -314,7 +316,7 @@ def clip_video(L, job: dict, problems: list[str]) -> dict | None:
         return g
     g["sha1"] = sha_of(L, f)
     if clip.get("path") and clip.get("sha1") and clip["sha1"] != g["sha1"]:
-        problems.append(f"the job clip {stored} changed since the job was made: cut a new job from the blockout")
+        problems.append(f"the job clip {stored} changed since the job was added: cut a new job from the blockout")
     return g
 
 
@@ -394,19 +396,12 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
             "price": seedance_price(inputs["duration"], bool(videos)) if isinstance(inputs["duration"], int) else None,
             "written_by": WRITTEN_BY, "package": PACKAGE}
     pkg["job_json"] = {"path": rel_to(Path(L.dir), jj), "by": "model", "spec": spec,
-                       "note": "model-driven: fp package --write writes it from the ledger"}
+                       "note": "model-driven: written from the ledger"}
 
 
 # --------------------------------------------------------------------------- h3
 def find_take_ref(data, ref: str) -> bool:
-    jid, sep, n = str(ref).partition("/")
-    if not sep or not n.isdigit():
-        return False
-    for sc in data.get("scenes") or []:
-        for jb in sc.get("jobs") or []:
-            if jb.get("id") == jid:
-                return any(t.get("n") == int(n) for t in jb.get("takes") or [])
-    return False
+    return cut.take_ref(data, ref) is not None
 
 
 BLOCK = re.compile(r"^\s*\[(header|footer|segment\s+(\d+))\]\s*$", re.I)
@@ -440,11 +435,8 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
     pipelines/long-take/procedure.md's spec rules check it, so the runner never refuses what compiled clean."""
     jid, sid = job["id"], sc["id"]
     setp, segp = f"fp job {L.cli} {sid} set {jid}", f"fp job {L.cli} {sid} segment {jid}"
-    h3 = job.get("h3")
+    h3 = job.get("h3") or {}  # nothing set: the runner's defaults
     cont = pkg["continuity"]
-    if h3 is None:
-        problems.append(f"this job is not set up as a chain yet ({setp} --continuity chain)")
-        return
     for e in refs:
         problems.append(f"a chained take sends only its segments' panels: {e['id']} would not be sent, remove it "
                         f"(fp job {L.cli} {sid} ref {jid} remove {e['id']})")
@@ -506,7 +498,7 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
     text, blocks = "", {}
     if pkg.get("prompt") and pkg["prompt"].get("sha1"):
         try:
-            text = fp.abs_path(L, pkg["prompt"]["path"]).read_text(encoding="utf-8")
+            text = files_.text(files_.named(L.dir, pkg["prompt"]["path"]))
         except (OSError, UnicodeDecodeError):
             problems.append(f"the prompt {pkg['prompt']['path']} does not read as UTF-8 text")
         blocks, bp = prompt_blocks(text)
@@ -553,6 +545,14 @@ def compile_chain(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems:
                  "duration_s": job.get("duration_s"), "args": [], "runner": LT_RUNNER}
 
 
+def mode_from(refs: list[dict]) -> str:
+    """The mode of a job that names none, from the pictures it sends: there is one that takes them."""
+    roles = {e["role"] for e in refs}
+    if "first" in roles or "last" in roles:
+        return "fl2v" if "last" in roles else "i2v"
+    return "ref2v" if roles & set(PICTURE_ROLES) else "t2v"
+
+
 def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
     jid, sid = job["id"], sc["id"]
     setp = f"fp job {L.cli} {sid} set {jid}"
@@ -585,10 +585,8 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             problems.append(f"{e['id']} is a panel, which only a chained take uses, one for each segment "
                             f"(fp job {L.cli} {sid} segment {jid} add --panel {e['id']}): change what it is used as, or "
                             f"remove it")
-    if h3 is None:
-        problems.append(f"H3 has not been told how to use this job's pictures: {ways} ({setp} --h3-mode {'|'.join(H3_MODES)})")
-        return
-    mode = h3.get("mode")
+    h3 = h3 or {}
+    mode = h3.get("mode") or mode_from(refs)
     w = h3.get("width") or H3_SIZE[0]
     h = h3.get("height") or H3_SIZE[1]
     final = bool(h3.get("final"))
@@ -690,13 +688,12 @@ def hand_problems(L, job: dict, hand: dict) -> list[str]:
     where = f"jobs/{job['id']}/job.json"
     if not hand["reads"]:
         return [f"{where} was written by hand and does not read, so what a take would send cannot be told"]
-    out, count, routes = [], {k: sum(kind == k for kind, _ in hand["files"]) for k in SEEDANCE_MAX}, list(fp.take_log().LOG_ROUTE)
-    made = fp.OTHER_MODELS.get(fp.route_model(hand["route"]))
-    if made:
-        out.append(f"{where} names the route {hand['route']}, which makes the take with {made}, not Seedance")
-    elif hand["route"] not in routes:
+    out, count = [], {k: sum(kind == k for kind, _ in hand["files"]) for k in SEEDANCE_MAX}
+    if hand["route"] in KLING_ROUTES:
+        out.append(f"{where} names the route {hand['route']}, which makes the take with Kling 4.0, not Seedance")
+    elif hand["route"] != SEEDANCE_ROUTE:
         out.append(f"{where} names {'the route ' + str(hand['route']) if hand['route'] else 'no route'}: Seedance runs over "
-                   f"{' or '.join(routes)}")
+                   f"{SEEDANCE_ROUTE}")
     if not count["image"]:
         out.append(f"{where} names no picture: Seedance needs at least one")
     out += [f"Seedance takes at most {mx} {FILE_WORDS[k]}s: {where} names {count[k]}"
@@ -750,16 +747,16 @@ def sent_prompt(L, job: dict, inputs: dict, text: str | None, v: str | None) -> 
     """(the text of the prompt file a hand-written job.json names, how to call it): the current version when it is that
     file, else the file by its path in the project (text None: it does not read, or lies outside the project)."""
     named = inputs.get("prompt_file")
-    f = (job_dir(L, job) / (named if isinstance(named, str) and named else "prompt.txt")).resolve()
-    cur, root = fp.current(fp.slot("job", job, "prompt")), Path(L.dir).resolve()
-    if cur and f == fp.abs_path(L, cur["path"]).resolve():
+    at = files_.named(L.dir, named if isinstance(named, str) and named else "prompt.txt", job_dir(L, job))
+    cur = fp.current(fp.slot("job", job, "prompt"))
+    if cur and at.file == files_.named(L.dir, cur["path"]).file:
         return text, v
-    if not f.is_relative_to(root):
-        return None, "the file job.json names, outside the project"
     try:
-        return f.read_text(encoding="utf-8"), rel_to(root, f)
+        return files_.text(at), at.stored
+    except files_.Outside:
+        return None, "the file job.json names, outside the project"
     except (OSError, ValueError):
-        return None, rel_to(root, f)
+        return None, at.stored
 
 
 def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
@@ -838,17 +835,9 @@ def compile(L, sc: dict, job: dict) -> tuple[dict, list[str]]:  # noqa: A001 (th
     return pkg, problems
 
 
-def aim(sc: dict, job: dict, target: str) -> tuple[dict, dict]:
-    """The job as `fp job set --target` would leave it, and the fields that set takes. A job's first H3 settings need a
-    mode: the one its references ask for."""
-    change = {"target": target}
-    aimed = {**job, "target": target, "route": fp.aimed_route(job, target)}
-    if target == "h3" and not job.get("h3"):
-        roles = {r.get("role") for r in job.get("refs") or []}
-        change["h3_mode"] = ("fl2v" if "last" in roles else "i2v" if "first" in roles
-                             else "ref2v" if roles & set(PICTURE_ROLES) else "t2v")
-        aimed["h3"] = fp.h3_block(sc, change["h3_mode"])
-    return aimed, change
+def aim(job: dict, target: str) -> dict:
+    """The job as `fp job set --target` leaves it."""
+    return {**job, "target": target, "route": fp.aimed_route(job, target)}
 
 
 def plain(L, sentence: str) -> str:
@@ -860,11 +849,11 @@ def plain(L, sentence: str) -> str:
 def money_said(L, job: dict, label: str, usd: float | None) -> list[str]:
     """What stands against paying for a take of this job at `usd`: its cap (as the cap check counts) and its film's
     budget. One sentence each; [] when neither is passed."""
-    takes, out, money = fp.take_log(), [], fp.money
+    takes, out, money = fp.sibling("takes"), [], fp.money
     try:
-        raw = takes.read_log(Path(L.dir))
-        cap = takes.cap_for(raw, job["id"])
-        spent = takes.on_record(Path(L.dir), takes.merged(raw), job["id"])[2]
+        cap = takes.cap_for(takes.read_log(Path(L.dir)), job["id"])
+        fp.off_ledger(L)  # reads what is paid for beside the ledger, once
+        spent = fp.money_.cap_total(fp.money_.against_cap(L.data, L.outside, job["id"]))
         past = fp.over_by(spent + (usd or 0), cap)
         if past:
             out.append(f"A {label} take goes {money(past)} above the job's cap of {money(cap)} ({money(spent)} spent)."
@@ -890,31 +879,19 @@ def count_said(n: int, shared: int) -> str:
     return f"{n} problem{'s' if n > 1 else ''}{alike}."
 
 
-def prompt_refusals(check: dict | None) -> list[str]:
-    """The prompt's broken rules a paid take is refused for, one sentence each."""
-    return [f"prompt {check['v']} would be refused for a paid take: {r['hits'][0]['says']}, line {r['hits'][0]['line']}"
-            for r in (check or {}).get("rows") or [] if r["gate"] and r["state"] == "broken"]
-
-
 def fits(L, sc: dict, job: dict, package: dict | None = None) -> list[dict]:
     """The one job against every model of TARGETS, nothing written: {target, label, kind, now: the job is aimed at it,
-    set: the fields that aim it there (None when now), cannot: what stands against a take on this model alone, shared: what
+    set: the field that aims it there (None when now), cannot: what stands against a take on this model alone, shared: what
     stands against one on every model alike (the same list on each), problems: both, in the order the page lists them, said:
     their count in a sentence, leaves: what it is not sent, usd: a paid take's price (None: no price from here), prompt:
-    {v, broken} or None, note: a hand-written job.json is what runs, money: what is over its cap or budget, wait: why the
-    job cannot be aimed now, uses: how H3 will use the job's pictures, when the aim is what sets it, can: the model's
-    capabilities}. package: the job's compile, when the caller has it: the files it read are not read again."""
+    {v, broken} or None, note: a hand-written job.json is what runs, money: what is over its cap or budget, uses: how H3
+    will use the job's pictures, when the job does not say it itself, can: the model's capabilities}. package: the job's compile,
+    when the caller has it: the files it read are not read again."""
     L = copy.copy(L)
     L.hashed = {fp.abs_path(L, x["path"]): x["sha1"] for x in package_files(package or {}) if x.get("path") and x.get("sha1")}
     cur, out, hand = job_target(job), [], hand_file(L, job)
-    try:  # said only of an aim that changes the model fp knows the job by, as the command counts it
-        fp.check_aim(L, job["id"])
-        wait = None
-    except fp.UserError as e:
-        wait = str(e).splitlines()[0]
     for t, row in TARGETS.items():
-        aimed, change = (job, None) if t == cur else aim(sc, job, t)
-        moves = bool(change) and fp.job_model(aimed) != fp.job_model(job)
+        aimed = job if t == cur else aim(job, t)
         file = hand if t == "seedance" else None  # what a run of it reads in place of the job's own fields
         d = aimed.get("duration_s") if not file else fp.num(file["seconds"]) if file["seconds"] is not None else None
         # a file that does not read has no length to judge: hand_problems says so, once
@@ -922,14 +899,15 @@ def fits(L, sc: dict, job: dict, package: dict | None = None) -> list[dict]:
         check = prompt_check(L, aimed, pkg)
         spec = (pkg.get("job_json") or {}).get("spec") or {}
         usd = file["usd"] if file else spec["price"]["usd"] if spec.get("price") and d in SEEDANCE_DURATIONS else None
-        out.append({"target": t, "label": row["label"], "kind": row["kind"], "now": t == cur, "set": change,
-                    "cannot": problems + (hand_problems(L, job, file) if file else []) + prompt_refusals(check),
+        out.append({"target": t, "label": row["label"], "kind": row["kind"], "now": t == cur, "set": None if t == cur else {"target": t},
+                    "cannot": problems + (hand_problems(L, job, file) if file else []),
                     "leaves": ADAPTERS[t][1](L, job, hand), "usd": usd,
                     "prompt": check and {"v": check["v"], "broken": check["broken"]},
                     "note": f"This job's job.json was written by hand: a take sends what that file says ({hand_asks(file)})."
                     if file and file["reads"] else None,
                     "money": money_said(L, job, row["label"].split(" (")[0], usd) if row["kind"] == "paid" else [],
-                    "wait": wait if moves else None, "uses": H3_MODES.get((change or {}).get("h3_mode")), "can": row["can"]})
+                    "uses": None if (aimed.get("h3") or {}).get("mode") else H3_MODES.get((pkg["h3"] or {}).get("mode")),
+                    "can": row["can"]})
     alike = [p for p in out[0]["cannot"] if all(p in m["cannot"] for m in out)]
     for m in out:
         m["cannot"] = [plain(L, p) for p in m["cannot"] if p not in alike]
@@ -953,7 +931,7 @@ def fits_lines(models: list[dict]) -> list[str]:
         cost = ("no charge" if m["kind"] == "local" else "no price from here" if m["usd"] is None
                 else f"about ${m['usd']:.2f} a take")
         out.append(f"{m['target']}: {m['label']}, {cost}" + (" (the job is aimed at it)" if m["now"] else ""))
-        out += [f"  {m['said']}"] + [f"  {x}" for x in (m["note"], *m["money"], m["wait"]) if x]
+        out += [f"  {m['said']}"] + [f"  {x}" for x in (m["note"], *m["money"]) if x]
         out += [f"  cannot: {p}" for p in m["cannot"]] + [f"  not sent: {x}" for x in m["leaves"]]
         if m["prompt"] and m["prompt"]["broken"]:
             out.append(f"  prompt {m['prompt']['v']}: {m['prompt']['broken']} rules broken for this model")
@@ -964,9 +942,7 @@ def fits_lines(models: list[dict]) -> list[str]:
 def write_json(path: Path, obj: dict) -> None:
     """Written beside, then swapped whole (contract law 7)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    files_.swap_in(path, files_.as_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n"))
 
 
 def write_package(L, sc: dict, job: dict) -> tuple[list[str], list[str]]:
@@ -980,8 +956,8 @@ def write_package(L, sc: dict, job: dict) -> tuple[list[str], list[str]]:
     jj = pkg.get("job_json")
     write_jj = bool(pkg["target"] == "seedance" and jj and jj["by"] == "model" and not problems)
     if jj and jj["by"] == "model" and problems:
-        jj["note"] = ("not written: the package has problems; a job.json already in the job folder is from an earlier "
-                      "fp package --write")
+        jj["note"] = ("not written: the package has problems; a job.json already in the job folder is from an "
+                      "earlier write")
     paths = []
     write_json(jdir / PACKAGE, pkg)
     paths.append(fp.posix(jdir / PACKAGE))

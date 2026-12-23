@@ -124,9 +124,13 @@ def test_a_library_design(w):
     assert "Its prompt is not changed" in w.no("ref", "set", "r002", "--prompt", "a glass helmet", turn=True)
     w.ok("ref", "remove", "r002")
     w.ok("ref", "want", "--kind", "image", "--about", "real reference: the lamp", "--real", GAME, turn=True)
+    assert "takes words only" in w.no("ref", "set", "r004", "--prompt", "the lamp, as in the game", "--route", "krea2")
     w.ok("ref", "set", "r004", "--prompt", "the lamp, as in the game")
     assert "Its prompt is not changed" in w.no("ref", "fill", "r004", "refs/other.png", "--prompt", "a glass lamp", turn=True)
     w.ok("ref", "fill", "r004", "refs/other.png", turn=True)
+    w.ok("ref", "want", "--kind", "image", "--about", "the lamp", "--route", "krea2", "--prompt", "the lamp, as in the game")
+    w.ok("ref", "set", "r005", "--real", GAME)  # marked after its route was chosen: its nine fields are held like its prompt
+    assert "Its prompt is not changed" in w.no("ref", "set", "r005", "--fields", '{"light": "a glass lamp"}', turn=True)
 
 
 def test_a_turn_fills_what_is_empty_from_the_source_pictures_and_never_replaces_it(w):
@@ -278,28 +282,6 @@ def test_the_desk_marks_shows_and_refuses(pdesk):
     ok(d, {"op": "cast.set", "name": "Wren", "about": "a diver in a brass helmet"})  # the director, by hand
     ok(d, {"op": "cast.set", "name": "Wren", "real_refs": []})
     ok(d, {"op": "cast.set", "name": "Wren", "real": ""})
-
-
-def test_while_a_turn_runs_the_page_does_not_change_a_real_design(pdesk, monkeypatch):
-    d = pdesk
-    ok(d, {"op": "cast.set", "name": "Wren", "about": "a diver", "real": GAME})
-    ok(d, {"op": "cast.set", "name": "Ana", "about": "a sailor"})
-    ok(d, {"op": "lock.add", "kind": "behaviour", "owner": "Wren", "text": "slow steps"})
-    sid = d.app.load("beta")[0].data["scenes"][0]["id"]
-
-    def busy():
-        raise type(d.app).__init__.__globals__["HttpError"](409, "A turn is running.")
-    monkeypatch.setattr(d.app, "refuse_during_turn", busy)
-    for body in ({"op": "cast.set", "name": "Wren", "about": "x"}, {"op": "cast.set", "name": "Wren", "real": ""},
-                 {"op": "cast.remove", "name": "Wren"}, {"op": "cast.set", "name": "Wren", "lora": "x"},
-                 {"op": "cast.set", "name": "Bell", "about": "a ringer", "real": GAME},
-                 {"op": "cast.set", "name": "Ana", "real": GAME},
-                 {"op": "lock.add", "kind": "behaviour", "owner": "Wren", "text": "glides"}, {"op": "lock.remove", "id": "K001"},
-                 {"op": "continuity.set", "sid": sid, "cast": "Wren", "wardrobe": "a cape"}):
-        assert put(d, body)[0] == 409, body
-    ok(d, {"op": "continuity.set", "sid": sid, "cast": "Ana", "wardrobe": "a cape"})
-    ok(d, {"op": "cast.set", "name": "Wren", "colour": "teal"})
-    ok(d, {"op": "cast.set", "name": "Ana", "about": "a sailor with one glove"})
 
 
 def test_a_turn_is_told_the_source_and_its_pictures(pdesk):

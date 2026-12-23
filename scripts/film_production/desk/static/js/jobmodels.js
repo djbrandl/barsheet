@@ -1,14 +1,13 @@
 // barsheet: the job against every video model, from GET job's models (targets.fits), folded to one line in the Package: what
 // the job is aimed at, how many problems it has on each model (the aimed one's are the Problems list), and what is over its
-// cap or budget. Opened: what every model
-// refuses alike, then a card per model. Aiming the job is one press, the job form's own Target field. The server says all of
-// it; nothing is judged here.
+// cap or budget. Opened: what every model refuses alike, then a card per model. Aiming the job is one press, the job form's
+// own Target field. The server says all of it; nothing is judged here.
 
 import { h, fmt, pill, button } from "./ui.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 export const shortName = (m) => m.label.replace(/ \(.*$/, "");
-/** How H3 will use the job's pictures, when aiming the job at it is what sets that. */
+/** How H3 will use the job's pictures, when the job does not say it itself. */
 export const h3Works = (m) => `H3 works ${m.uses}, going by the job's references. The job's form changes that.`;
 const list = (rows, cls) => h("ul", { class: "pk-problems" }, rows.map((x) => h("li", { class: cls }, x)));
 
@@ -25,7 +24,6 @@ function promptLine(p) {
 function aimPart(m, aim) {
   return h("div", { class: "md-aim" },
     button("Aim the job at it", { small: true, title: `Make ${m.label} this job's target. Nothing is sent or run.`, onClick: () => aim(m) }),
-    m.wait ? h("div", { class: "small amber" }, m.wait) : null,
     m.uses ? h("div", { class: "small faint" }, h3Works(m)) : null);
 }
 
