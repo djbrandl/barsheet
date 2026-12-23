@@ -10,7 +10,7 @@ export const MODELS = ["", "fable", "opus", "sonnet", "haiku", GEMINI];
 const KIND_STEP = {
   story: "idea", song: "idea", script: "script", line: "script",
   scene: "storyboard", shot: "storyboard",
-  cast: "assets", location: "assets", library: "assets", ref: "assets",
+  cast: "assets", location: "assets", library: "assets", ref: "assets", look: "assets",
   job: "shots", take: "pick", timeline: "cut", audio: "cut",
 };
 // a part of a scene, a shot, a job or a film: rung:s01/beats, film:f01/script
