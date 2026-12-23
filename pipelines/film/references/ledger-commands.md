@@ -91,13 +91,13 @@ fp art <p> <scope> <kind> remove <vN>|older|all [--expect v1,v2] [--film F]
 fp review <p> <scope> <kind> <vN> keep|unkeep|use [--note "..."] [--t SEC]   # the director's, each optional
     # keep: a mark for a version they like; use: go back to an earlier version (or forward again)
 fp note <p> <scope> [<kind> <vN> | take <N>] --text "..." [--t SEC] [--by director|claude]
-fp job <p> <sid> add <jid> --duration S [--shots a,b] [--target seedance|h3] [--route R] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N] [--pictures JSON]   # a new job sends the sheets and plates of its shots' cast and places; --pictures '[{"cast": NAME}, {"location": NAME}]': only those
+fp job <p> <sid> add <jid> --duration S [--shots a,b] [--target seedance|h3] [--route R] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N] [--pictures JSON]   # a new job sends the sheets and plates of its shots' cast and places and the style's example pictures; --pictures '[{"cast": NAME}, {"location": NAME}]': only those
     # a draft unless --grade final; --route defaults from the target (h3-local, else
     #   fal-seedance); --clip: the slice_jobs clip, blockout version from jobs.json beside it, --blockout overrides
 fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R] [--video P] [--images N] [--audio N]
     [--h3-mode t2v|i2v|fl2v|ref2v|""] [--h3-size WxH] [--h3-final on|off] [--continuity none|context|chain]
     [--context-from JID/N|none] [--frames-per-segment N] [--steps N]   # h3 settings need target h3; no --h3-mode, or "": it follows from the pictures
-fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear   # --at: anchors only
+fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear | fill   # --at: anchors only; fill: the pictures of its shots' cast, places and style it does not send yet
 fp job <p> <sid> ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|""] [--pos k]   # one entry; --role when it has several
 fp job <p> <sid> grade <jid> draft|final              # a label: what its takes are meant for
 fp job <p> <sid> segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel rNNN] [--seed N] | remove <k> | clear

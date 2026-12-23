@@ -908,8 +908,8 @@ function picturesOf(data, sc, shots) {
   const of = arr(sc && sc.shots).filter((x) => shots.includes(x.id));
   const row = (what, name, file) => (file && file.exists ? [{ what, name, file }] : []);
   return [
-    ...[...new Set(of.flatMap((x) => arr(x.cast)))].flatMap((n) => row("cast", n, (castEntry(data, n) || {}).sheet_file)),
-    ...[...new Set(of.map((x) => x.location).filter(Boolean))].flatMap((n) => row("location", n, (placeEntry(data, n) || {}).plate_file)),
+    ...[...new Set(of.flatMap((x) => arr(x.shows.cast)))].flatMap((n) => row("cast", n, (castEntry(data, n) || {}).sheet_file)),
+    ...[...new Set(of.map((x) => x.shows.location).filter(Boolean))].flatMap((n) => row("location", n, (placeEntry(data, n) || {}).plate_file)),
   ];
 }
 

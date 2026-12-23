@@ -290,11 +290,11 @@ def fill(fp, L, entry, before: str | None = None) -> str:
         return f"; {name} is locked, so the {key} is not changed"
     if fp.picture_there(L, one.get(key)) and not (before and one[key] == before):
         return f"; {name} has another {key}, which stays"
-    was = {k: v for k, v in one.items() if before or k != key}
+    was, old = {k: v for k, v in one.items() if before or k != key}, one.get(key)
     one[key] = entry["path"]
     fp.mark_picture(L, one, key)
     fp.check_real_kept(L.data, kind, name, was, one)
-    return f"; it is {name}'s {key}"
+    return f"; it is {name}'s {key}" + fp.casting.arrived(fp, L, kind, name, old)
 
 
 # ----------------------------------------------------------------------------- candidates

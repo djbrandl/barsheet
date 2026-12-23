@@ -167,6 +167,12 @@ A job's Package has one line, "Models": what the job is aimed at, and how many p
 - The price is the one in the hand-written file, else the rate on file, with a guide video counted as long as the take; the check prices the real one.
 - One home: `scripts/film_production/targets.py`. A model is a row of `TARGETS` with its capabilities, an adapter in `ADAPTERS`, and its name in `fp.TARGETS`; no page names one. A turn reads the same with `fp package <p> <jid> --models`.
 
+## Shots: the pictures a job sends
+
+- **They come by themselves.** Importing a plan gives each shot the cast and place the plan names for it (what the director set or cleared stays). A new job sends the sheet of each cast member, the plate of each place and the example pictures of the style in use; a sheet or plate that comes later joins the jobs whose shots show it, and a new one takes the old one's place there. A job with a picked take is left as it is, and so is a picture the director took off a job.
+- **What is missing is said beside Start**: a picture the job does not send, and for H3 a picture its prompt never names (Seedance's prompt check says that itself). The first button there then mends it: it adds the pictures and has Claude name each in a new version of the prompt. The start stands behind it and still works.
+- One home: `scripts/film_production/casting.py`.
+
 ## Shots: the prompt check
 
 A job's Package ends with its current prompt against the director's prompt laws, as a checklist folded to one line with the count of broken ones; it opens on a click. A law is kept, broken or not judged; one that is only a word list says "none found", which is not "kept". A broken law names each line that breaks it, with the words there; something missing names the line it should follow. Nothing asks for it: it is read again with the page. With a hand-written `job.json` the file it names is checked, the one the runner sends; a prompt whose file is gone says so.

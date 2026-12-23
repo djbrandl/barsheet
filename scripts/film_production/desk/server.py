@@ -1661,6 +1661,7 @@ FIELD_OPS = {
     "job.ref.remove": _job_op("ref", "{id}", "remove", "{ref}", args=(
         Arg("ref", "id", required=True), Arg("role", "choice", "--role", choices=fp.REF_ROLES))),
     "job.ref.clear": _job_op("ref", "{id}", "clear"),
+    "job.ref.fill": _job_op("ref", "{id}", "fill"),  # the pictures of its shots it does not send yet
     "job.grade": _job_op("grade", "{id}", "{grade}", args=(
         Arg("grade", "choice", required=True, choices=fp.GRADES),)),
     "job.segment.add": _job_op("segment", "{id}", "add", args=(*SEG_FIELDS, Arg("pos", "int", "--pos", lo=1,
@@ -2990,7 +2991,7 @@ class App:
                     "film": sc.get("film"), "grade": fp.job_grade(jb),
                     "price_route": price_route(jb.get("route")), "target": jb.get("target"),
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
-                    "real_notices": fp.real_notices(L.data, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
+                    "real_notices": fp.real_notices(L.data, jb), "pictures": fp.casting.gaps(fp, L, sc, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
                     "guide": self.file_obj(name, base, clip), "continuity": continuity, "carries_on": self.carries_on(L, jb),
                     "prompt": self.menu_view(name, base, fp.slot("job", jb, "prompt")),
                     "cap": {"usd": float(cap["usd"]), "date": cap.get("date")} if cap else None,
@@ -3985,7 +3986,7 @@ class App:
         reg = fp.load_targets()
         scenes = []
         for sc in self.scenes_of(L, film):
-            jobs = []
+            jobs, who = [], fp.casting.who_in(fp, L, sc)
             for jb in sc["jobs"]:
                 jobs.append({"id": jb["id"], "target": jb.get("target"), "grade": fp.job_grade(jb),
                              "duration": jb.get("duration_s"), "shots": jb.get("shots") or [],
@@ -3994,7 +3995,8 @@ class App:
             shots = [{"id": sh["id"], **{k: sh.get(k) for k in ("range_s", "beats", "beat", "size", "lens", "height",
                                                                 "angle", "move", "intent", "location", "action",
                                                                 "cut_out")},
-                      "cast": sh.get("cast") or [], "keyframe": bool(sh.get("keyframe_candidate"))} for sh in sc["shots"]]
+                      "cast": sh.get("cast") or [], "shows": {"cast": who[sh["id"]][0], "location": who[sh["id"]][1]},
+                      "keyframe": bool(sh.get("keyframe_candidate"))} for sh in sc["shots"]]
             scenes.append({"sid": sc["id"], "film": sc.get("film"), "name": sc.get("name"), "purpose": sc.get("purpose"),
                            "order": sc.get("order"),
                            "track": fp.track(sc), "motion": fp.motion(sc), "shots": shots, "jobs": jobs,

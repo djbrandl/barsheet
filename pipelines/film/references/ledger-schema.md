@@ -21,7 +21,7 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
      "shots": [
         {"id": "s01_sh010", "range_s": [0, 4], "beats": "1-2", "size": "wide", "lens": 35, "height": "eye 1.5m",
          "move": "HOLD", "intent": "neutral", "cut_out": "as he plants a boot: hard cut", "beat": null, "angle": null,
-         "location": null, "cast": [], "action": null, "keyframe_candidate": false,
+         "location": null, "cast": [], "who_by": {"cast": "plan|director"}, "action": null, "keyframe_candidate": false,
          "artifacts": {"board": {"current": null, "versions": []}, "paint": {"current": null, "versions": []}},
          "status": "new"}],
      "jobs": [
@@ -76,6 +76,7 @@ per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may
 "waiver": {"words": "<the director's>", "date": "...", "unmet": ["refs"]} or null,
 "refs": [{"ref": "r001", "role": "character|location|look|prop|first|last|anchor|panel|guide|voice|music|sound",
           "at_s": null}],
+"without": ["cast:Ann"],  # only when there are any: the pictures left out by hand (cast:, location: or style:), not put back by themselves
 "h3": {"mode": "t2v|i2v|fl2v|ref2v", "width": 1280, "height": 720, "final": false, "continuity": "none|context|chain",
        "context_from": "j1/2 or null", "segments": [{"panel": "r004", "seed": 7}], "frames_per_segment": 209,
        "steps": 20} or null

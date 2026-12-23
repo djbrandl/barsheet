@@ -1234,6 +1234,7 @@ def missing_before(L: Ledger, sc: dict, job: dict) -> list[str]:
         out.append(f"the scene {sc.get('name') or sc['id']} has no {RUNG_WORDS[r]} yet")
     if said := chosen(slot("job", job, "prompt"))[1]:
         out.append(f"this job's prompt: {said}")
+    out += casting.gaps(sys.modules[__name__], L, sc, job)["lines"]
     if not job.get("shots"):
         out.append("this job names no shots, so its take has no place in the cut")
     if track(sc) == "direct":
@@ -1883,13 +1884,13 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                     scene_needs += voice_needs(sc, ln)
                 else:
                     by_shot.setdefault(hit, []).append(ln)
-            shots_out = []
+            shots_out, who = [], casting.who_in(sys.modules[__name__], L, sc)
             for sh in sc["shots"]:
                 if only is not None and sh["id"] not in only:
                     continue
-                needs = []
+                needs, (shown, loc) = [], who[sh["id"]]
                 speakers = {ln.get("who") for ln in by_shot.get(sh["id"], [])}
-                for n in sh.get("cast") or []:
+                for n in shown:
                     e = cast_book.get(n)
                     note = ("not in the cast" if e is None else "no sheet" if not e.get("sheet") else
                             e["sheet"] if picture_there(L, e.get("sheet")) else f"sheet file missing: {e['sheet']}")
@@ -1898,7 +1899,6 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                     needs.append(lock_need(f"cast:{n}:behaviour", "cast", f"{n}'s behaviour lock", "behaviour", n))
                     if n in speakers:
                         needs.append(lock_need(f"cast:{n}:voice", "cast", f"{n}'s voice lock", "voice", n, "voice lock"))
-                loc = sh.get("location")
                 if loc:
                     e = places.get(loc)
                     note = ("not a place of this world" if e is None else "no plate" if not e.get("plate") else
@@ -1938,14 +1938,14 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                                            f"{len(segs)} panel(s)"))
                 for x in library_of(data):
                     if x.get("wanted") and (sid in links(x, "scenes")
-                                            or set(links(x, "cast")) & set(sh.get("cast") or [])
+                                            or set(links(x, "cast")) & set(shown)
                                             or (loc and loc in links(x, "locations"))):
                         needs.append(_need(f"wanted:{x['id']}", "wanted", x.get("about") or x["id"], False,
                                            state_of(x), "picture" if x.get("kind") == "image" else None,
                                            f"wanted {x.get('kind')}" + (f", route {x['route']}" if x.get("route") else "")))
                 cur = current(slot("job", jb, "prompt")) if jb else None
                 notices = (lock_notices(L, jb) + same_failure_notices_job(jb)) if jb else []
-                notices += real_designs.missing(data, sh.get("cast") or [], [loc] if loc else [],
+                notices += real_designs.missing(data, shown, [loc] if loc else [],
                                                 [r.get("ref") for r in (jb or {}).get("refs") or []])
                 p_need = _need(f"prompt:{jb['id'] if jb else sh['id']}", "prompt", "the prompt", cur, None, None,
                                "no job holds this shot" if jb is None else
@@ -2023,6 +2023,7 @@ real_designs = sibling("real_designs")
 forks = sibling("forks")
 continuity = sibling("continuity")
 pictures = sibling("pictures")
+casting = sibling("casting")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -2547,11 +2548,11 @@ def _fill_picture(L: Ledger, a, entries: dict, what: str, key: str) -> int:
     f = need_file(L, a.value)
     if ref_kind(f) != "image":
         raise refusal(f"The {key} of {a.name} is a picture; {f.name} is {ref_kind(f)}.")
-    was = {k: v for k, v in entry.items() if k != key}  # one that is named here is not there
+    was, before = {k: v for k, v in entry.items() if k != key}, entry.get(key)  # one that is named here is not there
     entry[key] = store_path(L, f)
     mark_picture(L, entry, key)
     check_real_kept(L.data, what, a.name, was, entry)
-    more = with_entry(L, what, a.name)
+    more = with_entry(L, what, a.name) + casting.arrived(sys.modules[__name__], L, what, a.name, before)
     L.save(f"{what} {a.name} {key} filled: {entry[key]}{more}")
     print(f"{what} {a.name} [{state_of(entry)}]: " + entry_fields(entry) + more)
     return 0
@@ -2627,8 +2628,10 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
     check_real_kept(L.data, what, a.name, entries.get(a.name), entry)
     if what == "location":
         check_plate(L, a.name, entry, entries.get(a.name), f"fp location {L.cli} {a.op} {a.name} --about T | --plate P")
+    before = (entries.get(a.name) or {}).get(path_keys[0])
     entries[a.name] = entry
-    more = with_entry(L, what, a.name) if getattr(a, path_keys[0]) else ""
+    more = with_entry(L, what, a.name) + casting.arrived(sys.modules[__name__], L, what, a.name, before) \
+        if getattr(a, path_keys[0]) else ""
     L.save(f"{what} {a.name} " + ("updated" if existed else "added") + more)
     print(f"{what} {a.name} [{state_of(entry)}]: " + (entry_fields(entry) or "(no fields)") + more)
     return 0
@@ -3403,8 +3406,12 @@ def cmd_shots(a):
             note = f"shotlist import: {store_path(L, src)}" if not sl["versions"] else "re-import: board file changed"
             new_version(L, sl, boards[r["nn"]], note=note)
             registered += 1
-    L.save(f"shots import {sc['id']}: {created} new, {updated} updated, {registered} boards registered "
-           f"from {store_path(L, src)}")
+    me = sys.modules[__name__]
+    casting.write_down(me, L, sc)
+    sent = [f"{jb['id']} sends {', '.join(came)} too" for jb in sc["jobs"]
+            if not cut.all_picked(jb) and (came := casting.attach(me, L, sc, jb))]
+    L.save("; ".join([f"shots import {sc['id']}: {created} new, {updated} updated, {registered} boards registered "
+                      f"from {store_path(L, src)}", *sent]))
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
     print(f"{sc['id']}: {created} shots new, {updated} updated, {registered} boards registered")
@@ -3459,6 +3466,8 @@ def cmd_shot(a):
     if a.cast is not None:
         shot["cast"] = name_list(a.cast)
         changed.append("cast")
+    if by := [k for k in casting.KEYS if getattr(a, k) is not None]:
+        casting.set_by_hand(shot, *by)
     if a.keyframe is not None:
         shot["keyframe_candidate"] = a.keyframe == "on"
         changed.append("keyframe")
@@ -3860,7 +3869,7 @@ def clip_blockout(L: Ledger, sc: dict, clip: Path) -> str:
 
 JOB_USAGE = ("fp job <p> <sid> add <jid> ... | set <jid> ... | ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | "
              "ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|\"\"] [--pos k] | "
-             "ref <jid> remove <rNNN> [--role R] | ref <jid> clear | grade <jid> draft|final | "
+             "ref <jid> remove <rNNN> [--role R] | ref <jid> clear | ref <jid> fill | grade <jid> draft|final | "
              "segment <jid> add --panel rNNN [--seed N] [--pos k] | segment <jid> set <k> [--panel rNNN] [--seed N] | "
              "segment <jid> remove <k> | segment <jid> clear")
 JOB_SET_FLAGS = ("shots", "duration", "target", "route", "video", "images", "audio", "h3_mode", "h3_size", "h3_final",
@@ -3983,7 +3992,12 @@ def _add_job(L: Ledger, a, sc: dict):
                "refs": [], "h3": None, "prompt": empty_slot(),
                "inputs": {"video": None, "images": 0, "audio": 0}, "takes": []}
         sc["jobs"].append(job)
+        job["shots"] = shots
         job["refs"], notices = first_refs(L, sc, shots, target, a.pictures)
+        if a.pictures is not None:  # what was left unticked is not put back
+            job["without"] = [casting.key(*x) for x in casting.unsent(sys.modules[__name__], L, sc, job)]
+            if not job["without"]:
+                del job["without"]
     # an upsert's changed target or length is logged as a set, so the send facts can say it changed
     moved = [] if created else ([f"target {target}"] if target != job.get("target") else []) + \
         ([f"duration {num(duration)} s"] if duration != job.get("duration_s") else [])
@@ -4015,12 +4029,10 @@ def picture_limit(sc: dict, target: str, reg=None) -> int | None:
 
 
 def first_refs(L: Ledger, sc: dict, shots: list[str], target: str, given: str | None) -> tuple[list[dict], list[str]]:
-    """What a new job sends: (its refs, notices). The sheets, then the plates, of its shots' cast and places, or those of
-    them that are given ([{"cast": NAME}, {"location": NAME}] as JSON), as many as its model takes."""
-    of = [sh for sh in sc["shots"] if sh["id"] in shots]
-    named = [("cast", x) for sh in of for x in sh.get("cast") or []] + [("location", sh["location"]) for sh in of if sh.get("location")]
-    there = [(what, x) for what, x in dict.fromkeys(named)
-             if picture_there(L, ((L.data["bible"].get(OWNED[what][0]) or {}).get(x) or {}).get(OWNED[what][1]))]
+    """What a new job sends: (its refs, notices). The sheets, then the plates, of its shots' cast and places, then the
+    example pictures of the style in use; or, of the cast and places, those that are given ([{"cast": NAME}, {"location": NAME}] as JSON), as many as its model takes."""
+    me = sys.modules[__name__]
+    there = casting.subjects(me, L, sc, shots)
     if given is not None:
         try:
             want = [next(iter(x.items())) for x in json.loads(given)]
@@ -4029,16 +4041,9 @@ def first_refs(L: Ledger, sc: dict, shots: list[str], target: str, given: str | 
         odd = [x for x in want if x not in there]
         if odd:
             raise refusal(f"{odd[0][1]} has no picture in the shots of this job. Look again.")
-        there = [x for x in there if x in want]
-    limit, refs, left = picture_limit(sc, target), [], []
-    for what, x in there:
-        if limit is not None and len(refs) >= limit:
-            left.append(x)
-            continue
-        entry, _ = owned_entry(L, what, x)
-        ref = entry and {"ref": entry["id"], "role": OWNED[what][2], "at_s": None}
-        if ref and ref not in refs:
-            refs.append(ref)
+        there = [x for x in there if x in want or x[0] == "style"]
+    limit, refs = picture_limit(sc, target), []
+    _, left = casting.add(me, L, sc, target, refs, there)
     return refs, [f"The model takes {limit or 'no'} reference picture{'' if limit == 1 else 's'} for this job, so these are "
                   f"not sent: {', '.join(left)}."] if left else []
 
@@ -4055,6 +4060,8 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
     if a.shots is not None:
         job["shots"] = job_shots(sc, job["id"], a.shots)
         changed.append(f"shots {','.join(job['shots']) or '-'}")
+        if came := casting.attach(sys.modules[__name__], L, sc, job):
+            changed.append(f"it sends {', '.join(came)} too")
     if a.duration is not None:
         if a.duration <= 0:
             raise refusal("The job's length must be above 0 s.")
@@ -4170,14 +4177,27 @@ def filled_ref(data, rid: str, how: str | None = None) -> dict:
 
 def _job_ref(L: Ledger, a, sc: dict, job: dict):
     """fp job ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | set <rNNN> [--role R] [--new-role R2] [--at SEC|""]
-    [--pos k] | remove <rNNN> [--role R] | clear: the library entries the job sends, in order. An entry is one
+    [--pos k] | remove <rNNN> [--role R] | clear | fill: the library entries the job sends, in order (fill: those of its
+    shots' cast, places and style it does not send yet). An entry is one
     reference in one role; a reference may be sent in several roles."""
     jid = job["id"]
     refs = job.setdefault("refs", [])
     sub = a.rest[0] if a.rest else None
+    me = sys.modules[__name__]
+    if sub == "fill" and len(a.rest) == 1:
+        casting.write_down(me, L, sc)
+        came = casting.attach(me, L, sc, job)
+        if not came:
+            print(f"job {jid} sends every picture of its shots already"
+                  + (f", but for those left out by hand: {', '.join(job['without'])}" if job.get("without") else ""))
+            return 0
+        L.save(f"job {jid} sends {', '.join(came)} too")
+        print(f"job {jid} sends {', '.join(came)} too: name each in the prompt")
+        return 0
     if sub == "clear" and len(a.rest) == 1:
-        n = len(refs)
+        n, was = len(refs), [r.get("ref") for r in refs]
         job["refs"] = []
+        casting.left_out(me, L, sc, job, was)
         L.save(f"job {jid} refs cleared ({n})")
         print(f"job {jid} refs cleared ({n})")
         return 0
@@ -4216,6 +4236,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
             hit = the_entry()
             job["refs"] = [r for r in refs if r is not hit]
             done = f"job {jid} ref {rid} as {a.role} removed"
+        casting.left_out(me, L, sc, job, [rid])
         L.save(done)
         print(done)
         return 0
@@ -4255,6 +4276,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
     if not 1 <= pos <= len(refs) + 1:
         raise refusal(f"The position is 1 to {len(refs) + 1}.")
     refs.insert(pos - 1, item)
+    casting.left_out(me, L, sc, job)
     done = (f"job {jid} ref {rid} ({entry.get('kind')}) added as {a.role}"
             + (f" at {num(at)} s" if at is not None else "") + f", position {pos} of {len(refs)}")
     L.save(done)
@@ -7870,7 +7892,8 @@ def cmd_package(a):
     for p in problems:
         print(f"problem: {p}")
     try:
-        checked = [] if a.write else targets.prompt_notices(targets.prompt_check(L, job, package))
+        checked = [] if a.write else [*casting.gaps(sys.modules[__name__], L, sc, job)["lines"],
+                                      *targets.prompt_notices(targets.prompt_check(L, job, package))]
     except Exception:  # the check is a notice: its own failure never takes the package down
         checked = ["The prompt could not be checked against the prompt laws."]
     for x in lock_notices(L, job) + same_failure_notices_job(job) + real_notices(L.data, job) + checked:

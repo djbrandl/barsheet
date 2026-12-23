@@ -201,7 +201,7 @@ function quoteView(kind, q) {
  * runPanel(ctx, {kind: local|voice|still, item: job id | scene id | library id, lines?, label?}) ->
  * {el, stop()}. Nothing runs until the director presses Start. `press` (a still): the panel was opened by the press that
  * makes it, so it starts when the server says one press is enough (one_press in desk/runs.py). `against()` (a local take): what
- * the job itself has against a run, listed beside Start with the rest. `done(run)`: called in place
+ * the job itself has against a run, listed beside Start with the rest; `fix()`: the press that mends one of them, or null. `done(run)`: called in place
  * of the last lines when the run that goes here made all it was asked for.
  */
 export function runPanel(ctx, it) {
@@ -306,12 +306,14 @@ export function runPanel(ctx, it) {
 
   function confirmRow() {
     if (S.phase === "starting") return h("div", { class: "muted small", attrs: { role: "status" } }, spinner(), " Starting...");
-    const go = button(K.go(S.quote), { kind: "primary run-go", onClick: () => start() });
+    const fix = it.fix ? it.fix() : null; // what mends a notice comes first, and the start stands behind it
+    const go = button(fix ? `${K.go(S.quote)} as it is` : K.go(S.quote), { kind: fix ? "run-go" : "primary run-go", onClick: () => start() });
     go.dataset.rn = "start";
     const moved = arr(S.quote.changed);
     return h("div", { class: "rn-confirm" },
       moved.length ? h("div", { class: "rn-line amber", attrs: { role: "alert" } }, `Nothing was started, because this is not what was shown: ${moved.join("; ")}. Above is what it is now.`) : null,
       missingView([...new Set([...(it.kind === "local" ? many(S.quote.problems) : []), ...arr(S.quote.notices), ...(it.against ? it.against() : [])].map(String))]),
+      fix,
       h("div", { class: "row wrap" }, go));
   }
 

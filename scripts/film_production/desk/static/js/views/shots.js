@@ -116,6 +116,23 @@ export function noticesView(job) {
   return lines.length ? h("div", { class: "banner amber rev-notices", attrs: { role: "status" } }, lines.map((l) => h("div", {}, l))) : null;
 }
 
+/** The press that ties a job to its pictures, when it does not send some of its shots' pictures or its prompt does not name
+    them; null when nothing is missing. It adds the pictures, then Claude writes a prompt that names each. */
+function picturesFix(job) {
+  const { unsent = [], unnamed = [] } = job.pictures || {};
+  if (!unsent.length && !unnamed.length) return null;
+  const go = async () => {
+    b.disabled = true;
+    if (unsent.length && !(await runOp(S.project, { op: "job.ref.fill", scene: job.scene, id: job.id }, { host: out }))) { b.disabled = false; return; }
+    if (job.prompt && job.prompt.v) S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: namesMessage(job.id) });
+    if (S) await afterWrite(S.project);
+  };
+  const b = button(job.prompt && job.prompt.v ? (unsent.length ? "Send the pictures and have Claude name them in the prompt" : "Have Claude name the pictures in the prompt") : "Send the pictures", { kind: "primary", onClick: go });
+  const out = h("div", { class: "fm-out" });
+  return h("div", { class: "col rev-pictures" }, h("div", { class: "row wrap" }, b), out);
+}
+const namesMessage = (id) => `Write a new version of the prompt of job ${id} that names every picture the job sends by its label and says what each is for, as step 5 of the routine scenes-to-prompt gives it. Keep the rest of the prompt. Start nothing.`;
+
 // ----------------------------------------------------------------------------- mount / update / unmount
 export default {
   async mount(el, ctx) {
@@ -300,7 +317,7 @@ function renderDetail() {
     return;
   }
   const { job } = sel;
-  const runSig = JSON.stringify(runOf(job));
+  const runSig = JSON.stringify([runOf(job), runOf(job).kind === "local" ? job.pictures : null]); // a local render that sends other pictures is checked again
   if (S.jobKey !== job.id || S.pane.runSig !== runSig) buildJobPane(job, runSig);
   const P = S.pane;
   const rev = S.ctx.data ? S.ctx.data.rev : null;
@@ -310,7 +327,7 @@ function renderDetail() {
     if (S.tk) S.tk.facts = null; // the ledger moved: what the take would send is read again
   }
   // the job's own facts moved (a grade or prompt written here): the server is asked again whether and how it runs
-  const jobKey = JSON.stringify([job.grade, job.run, job.prompt, job.guide && job.guide.name, job.takes.length]);
+  const jobKey = JSON.stringify([job.grade, job.run, job.prompt, job.pictures, job.guide && job.guide.name, job.takes.length]);
   if (jobKey !== P.jobFacts) {
     if (P.jobFacts !== undefined && S.tk) S.tk.facts = null;
     P.jobFacts = jobKey;
@@ -361,7 +378,7 @@ function buildJobPane(job, runSig) {
 
   const run = [];
   if (kind === "local") {
-    P.local = runPanel(S.ctx, { kind: "local", item: job.id, label: `job ${job.id}`, against: () => against((S && S.data.jobs.find((j) => j.id === job.id)) || job) });
+    P.local = runPanel(S.ctx, { kind: "local", item: job.id, label: `job ${job.id}`, fix: () => picturesFix(job), against: () => against((S && S.data.jobs.find((j) => j.id === job.id)) || job) });
     run.push(h("div", { class: "rev-new" }, h("h3", { class: "rev-new-title" }, "Local render"), P.local.el));
   } else if (kind === "paid") {
     run.push(...paidSection(job, P));
@@ -1113,10 +1130,11 @@ function idleView(job, rs, elsewhereLine, open) {
       h("p", { class: "small muted" }, "A paid take starts only under a cap of yours, and this job has none yet."),
       h("div", { class: "row wrap" }, button("Set cap", { kind: "primary", onClick: () => setCap(job) })));
   }
+  const mend = job.pictures && (job.pictures.unsent.length || job.pictures.unnamed.length); // its press comes first
   return h("div", { class: "col" }, missingBeside(f, job), elsewhereLine,
     paidRow(f.budget, f.usd === null
       ? askButton(f, rs)
-      : button(`Start the paid take: ${money(f.usd)}`, { kind: "primary danger rev-spend", disabled: rs.elsewhere, onClick: () => doPrepare(f.usd) })),
+      : button(`Start the paid take: ${money(f.usd)}`, { kind: `${mend ? "" : "primary "}danger rev-spend`, disabled: rs.elsewhere, onClick: () => doPrepare(f.usd) })),
     h("p", { class: "small muted" }, f.usd === null
       ? "There is no price on file. Asking for it charges nothing."
       : `It starts at ${money(f.usd)} or less, and is charged then. If ${routeWords(f.route)} asks more, nothing starts and you see the price.`));
@@ -1161,7 +1179,8 @@ function sendFactsView(job) {
 function missingBeside(f, job) {
   const p = f.sends && f.sends.prompt;
   return [missingView([...new Set([...(f.notices || []), ...(f.lock_notices || []), ...against(job)].map(String))]),
-    p && p.matches_registered === false ? h("div", { class: "row wrap" }, newPromptButton(job, "Save the file as a new prompt version")) : null];
+    p && p.matches_registered === false ? h("div", { class: "row wrap" }, newPromptButton(job, "Save the file as a new prompt version")) : null,
+    picturesFix(job)];
 }
 
 /** The rest of a take's facts (`f`: the check-facts, or the live quote), under Details. */
