@@ -144,7 +144,10 @@ def test_a_sheet_that_came_meanwhile_and_a_locked_member_are_not_touched(env):
     png(env.p / "refs" / "a.png")
     assert fp_run(env.p, "cast", "set", "Ada", "--sheet", "refs/a.png") == 0
     edit(env.p, lambda d: d["bible"]["locations"]["Hall"].update(state="locked"))
-    assert env.run("r001", "--go")[0] == 0 and env.run("r002", "--go")[0] == 0
+    said = [env.run(rid, "--go") for rid in ("r001", "r002")]
+    assert [code for code, _ in said] == [0, 0]
+    ends = [next(x for x in out.splitlines() if x.startswith("end: ")) for _, out in said]
+    assert "stays" in ends[0] and "Hall is locked, so the plate is not changed" in ends[1] and not any("'s sheet is made" in x or "'s plate is made" in x for x in ends)
     led = ledger(env.p)
     assert led["bible"]["cast"]["Ada"]["sheet"] == "refs/a.png" and not led["bible"]["locations"]["Hall"].get("plate")
     assert not any(x.get("wanted") for x in led["library"])
@@ -240,6 +243,61 @@ def test_a_press_starts_only_what_the_card_showed(pdesk, page):  # noqa: F811
 
 
 @NODE
+def test_a_press_after_the_picture_was_undone_makes_it_again_and_says_so_when_it_is_done(page):
+    """The run on record ended before the press, and its picture went back since."""
+    got = page("""
+      const { openRun } = await import('./js/runs.js');
+      document.body.appendChild(Object.assign(document.createElement('div'), { id: 'overlays' }));
+      const sent = [], told = [];
+      let run = { key: 'library:r001', state: 'done', started: 'a', outcome: 'It is made.' };
+      serve([['/model', {}], ['/still/prepare', (b) => { sent.push('prepare'); return { quote: 'q', entry: b.id, one_press: true, problems: [], check: [], settings: {}, look: {} }; }],
+        ['/still/start', () => { sent.push('start'); run = { ...run, started: 'b', state: 'running' }; return { run }; }],
+        ['/run', () => ({ still: { run, busy: null } })]]);
+      openRun({ project: 'beta', refreshAll: async () => {}, refreshProject: async () => {} }, { kind: 'still', item: 'r001', press: true, told: (r) => told.push(r.outcome) });
+      await settle(80);
+      const before = [document.querySelectorAll('.modal').length, told.length];
+      run = { ...run, state: 'done' };
+      await new Promise((r) => setTimeout(r, 4500));
+      out({ sent, before, told, left: document.querySelectorAll('.modal').length });
+    """)
+    assert got == {"sent": ["prepare", "start"], "before": [1, 0], "told": ["It is made."], "left": 0}
+
+
+@NODE
+@pytest.mark.parametrize("route, runs_here", [("krea2", True), ("nano-banana-3", False)])
+def test_new_look_asks_what_is_different_and_goes_on_by_the_route(sheet, page, route, runs_here):
+    app = server.App(sheet.projects)
+    assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat", "--route", route) == 0
+    model = app.model("alpha")
+    mark = next(x for x in model["library"] if x["id"] == "r002").get("mark")
+    got = page("""
+      const { openNewLook } = await import('./js/making.js');
+      document.body.appendChild(Object.assign(document.createElement('div'), { id: 'overlays' }));
+      document.body.appendChild(Object.assign(document.createElement('div'), { id: 'toasts' }));
+      const sent = [], went = [];
+      const note = (k) => (b) => { sent.push([k, b]); return k === 'set' ? { ok: true, lines: ['library r002 wanted: a new look'], change: { item: 'library:r002', fields: [] }, affected: [], check: [] }
+        : k === 'hand' ? { opened: true, references: ['x'] } : { quote: 'q', entry: b.id, one_press: true, problems: [], check: [], settings: {}, look: {} }; };
+      serve([['/set', note('set')], ['/still/prepare', note('prepare')], ['/still/start', (b) => { sent.push(['start', b]); return { run: { key: 'library:r002', state: 'running' } }; }],
+        ['/hand/prepare', note('hand')], ['/run', { still: { run: null, busy: null } }], ['/model', DATA.model], ['/refs', {}], ['/assets', {}]]);
+      const ctx = { project: 'alpha', navigate: (x) => went.push(x), refreshAll: async () => {}, refreshProject: async () => {} };
+      openNewLook(ctx, 'cast:Ada', "Ada's sheet", { path: 'refs/ada.png', exists: false }, { href: (a, b) => b });
+      await settle(80);
+      const box = document.querySelector('.modal');
+      const [change, how] = [box.querySelector('textarea'), box.querySelector('select')];
+      change.value = 'a red raincoat'; change.fire('input');
+      how.value = DATA.route; how.fire('input'); how.fire('change');
+      find(box, 'Make it').click();
+      await settle(150);
+      out({ sent, went });
+    """, {"model": model, "route": route})
+    assert got["sent"][0] == ["set", {"op": "cast.newlook", "name": "Ada", "seen": "refs/ada.png", "change": "a red raincoat", **({} if runs_here else {"route": route})}]
+    if runs_here:
+        assert got["sent"][1:] == [["prepare", {"id": "r002", "mark": mark}], ["start", {"quote": "q", "confirm": "r002"}]] and got["went"] == []
+    else:
+        assert [k for k, _ in got["sent"][1:]] == ["hand"] and got["went"] == ["library:r002"]
+
+
+@NODE
 def test_one_row_and_one_count_for_a_sheet_that_is_wanted_twice_over(pdesk, page):  # noqa: F811
     d = pdesk
     ok(d, {"op": "cast.set", "name": "Mara", "about": "sixty, grey plait"})
@@ -282,10 +340,10 @@ def test_the_one_kept_fills_the_entry_and_the_sheet_and_another_can_take_its_pla
     assert fp_run(four.p, "picture", "keep", "r001", "c02") == 0
     led = ledger(four.p)
     e, ada = led["library"][0], led["bible"]["cast"]["Ada"]
-    assert e["path"] == e["candidates"][1]["path"] == ada["sheet"] and not e.get("wanted") and e["kept"] == "c02"
+    assert e["path"] == e["candidates"][1]["path"] == ada["sheet"] and not e.get("wanted") and fp.pictures.in_use(e) == "c02"
     assert e["made_with"]["recipe"]["sampler"]["seed"] == 11
     assert "is c02 already" in no(capsys, four.p, "picture", "keep", "r001", "c02")
-    assert "Use another one instead first" in no(capsys, four.p, "picture", "reject", "r001", "c02")
+    assert "Use another one instead first" in no(capsys, four.p, "picture", "remove", "r001", "c02")
     assert fp_run(four.p, "picture", "keep", "r001", "c03") == 0
     led = ledger(four.p)
     assert led["library"][0]["path"] == led["bible"]["cast"]["Ada"]["sheet"] == led["library"][0]["candidates"][2]["path"]
@@ -304,12 +362,12 @@ def test_a_sheet_chosen_elsewhere_stays_when_another_is_used(four):
     assert ledger(four.p)["bible"]["cast"]["Ada"]["sheet"] == "refs/a.png"
 
 
-def test_a_rejected_one_is_put_back_and_its_file_never_goes(four):
-    assert fp_run(four.p, "picture", "reject", "r001", "c01") == 0
+def test_a_removed_one_is_put_back_and_its_file_never_goes(four):
+    assert fp_run(four.p, "picture", "remove", "r001", "c01") == 0
     e = entry(four.p)
-    assert e["candidates"][0]["rejected"] and (four.p / e["candidates"][0]["path"]).is_file()
+    assert e["candidates"][0]["removed"] and (four.p / e["candidates"][0]["path"]).is_file()
     assert fp_run(four.p, "picture", "restore", "r001", "c01") == 0
-    assert "rejected" not in entry(four.p)["candidates"][0]
+    assert "removed" not in entry(four.p)["candidates"][0]
 
 
 def test_a_picture_that_was_no_candidate_is_kept_when_one_takes_its_place(four):
@@ -317,7 +375,7 @@ def test_a_picture_that_was_no_candidate_is_kept_when_one_takes_its_place(four):
     assert fp_run(four.p, "ref", "fill", "r001", "refs/mine.png") == 0
     assert fp_run(four.p, "picture", "keep", "r001", "c01") == 0
     e = entry(four.p)
-    assert e["candidates"][-1]["path"] == "refs/mine.png" and e["candidates"][-1]["id"] == "c05" and e["kept"] == "c01"
+    assert e["candidates"][-1]["path"] == "refs/mine.png" and e["candidates"][-1]["id"] == "c05" and fp.pictures.in_use(e) == "c01"
 
 
 def test_more_like_one_starts_from_its_picture(four):
@@ -367,7 +425,7 @@ def test_a_failure_part_way_keeps_what_is_made(env):
 
 def test_a_turn_does_not_choose(four, monkeypatch, capsys):
     monkeypatch.setenv("FILM_DESK_PANEL", "1")
-    for op in ("keep", "reject", "restore"):
+    for op in ("keep", "remove", "restore"):
         assert "choosing between the pictures" in no(capsys, four.p, "picture", op, "r001", "c01")
 
 
@@ -496,23 +554,33 @@ def sheet(env):
 def test_a_new_look_is_an_entry_that_names_its_parent_and_the_locked_sheet_stays(sheet):
     was = ledger(sheet.p)["bible"]["cast"]["Ada"]
     assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
-    e = entry(sheet.p)
-    assert e["parent"] == {"of": "cast:Ada", "path": "refs/ada.png", "change": "a red raincoat"}
+    own, e = ledger(sheet.p)["library"]  # the sheet was not in the library: it is now, as "Add to library" puts it there
+    assert (own["path"], own["tags"], own["cast"], own["about"]) == ("refs/ada.png", ["character"], ["Ada"], was["about"])
+    assert e["parent"] == {"of": "library:r001", "path": "refs/ada.png", "change": "a red raincoat", "sheet_of": "Ada"}
     assert e["prompt"].startswith("a red raincoat. Keep everything") and e["cast"] == ["Ada"] and "fills" not in e
-    row = server.App(sheet.projects).assets("alpha")["library"][0]
+    row = next(x for x in server.App(sheet.projects).assets("alpha")["library"] if x["id"] == "r002")
     assert row["parent"]["file"]["exists"] and row["look_now"]["source"] == "edit" and row["write"] is None
-    code, out = sheet.run("r001", "--go")
+    code, out = sheet.run("r002", "--go")
     assert code == 0, out
-    m = entry(sheet.p)["made_with"]
-    assert m["edit"] == {"of": "cast:Ada", "path": "refs/ada.png"} and m["references"] == ["refs/ada.png"]
+    m = entry(sheet.p, "r002")["made_with"]
+    assert m["edit"] == {"of": "library:r001", "path": "refs/ada.png"} and m["references"] == ["refs/ada.png"]
     assert [x["path"] for x in m["recipe"]["loras"]] == [EDIT] and m["recipe"]["size"] == {"width": 640, "height": 960}
     by = {n["class_type"]: n["inputs"] for n in sheet.comfy.graphs[0].values()}
     assert "CLIPTextEncode" not in by and by["Krea2EditGroundedEncode"]["grounding_px"] == 768
     assert Path(by["VHS_LoadImagePath"]["image"]) == (sheet.p / "refs" / "ada.png").resolve()
     assert by["Krea2EditModelPatch"]["ref_boost"] == 4 and by["KSampler"]["model"][0] in sheet.comfy.graphs[0]
     assert ledger(sheet.p)["bible"]["cast"]["Ada"] == was
-    row = server.App(sheet.projects).assets("alpha")["library"][0]
-    assert row["parent"]["of"] == "cast:Ada" and row["made"]["edit"]
+    row = next(x for x in server.App(sheet.projects).assets("alpha")["library"] if x["id"] == "r002")
+    assert row["parent"]["sheet_of"] == "Ada" and row["made"]["edit"]
+
+
+def test_new_looks_of_one_sheet_share_its_library_entry(sheet):
+    assert fp_run(sheet.p, "ref", "add", "refs/ada.png", "--tags", "sheet") == 0
+    assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
+    assert fp_run(sheet.p, "picture", "new", "library:r001", "--change", "hood up") == 0
+    lib = ledger(sheet.p)["library"]
+    assert [x["id"] for x in lib] == ["r001", "r002", "r003"] and lib[1]["cast"] == lib[2]["cast"] == ["Ada"]
+    assert [(x["parent"]["of"], x["parent"]["sheet_of"]) for x in lib[1:]] == [("library:r001", "Ada")] * 2
 
 
 def test_what_a_new_look_needs(sheet, capsys):
@@ -529,31 +597,33 @@ def test_what_a_new_look_needs(sheet, capsys):
 def test_an_edit_that_cannot_run_here_says_so_and_names_the_other_way(sheet):
     assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
     sheet.comfy.picture_nodes = ("VHS_LoadImagePath", "VAEEncode")
-    code, out = sheet.run("r001", "--go")
-    assert code == 3 and "Making it by hand works without it" in out and entry(sheet.p)["wanted"] and not sheet.comfy.graphs
+    code, out = sheet.run("r002", "--go")
+    assert code == 3 and "Making it by hand works without it" in out and entry(sheet.p, "r002")["wanted"] and not sheet.comfy.graphs
     (sheet.p / "refs" / "ada.png").unlink()
-    code, out = sheet.run("r001")
+    code, out = sheet.run("r002")
     assert "is not there any more" in out
     server.App(sheet.projects).assets("alpha")
 
 
 def test_by_hand_the_parent_picture_goes_first(sheet):
     assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat", "--route", "nano-banana-3") == 0
-    assert entry(sheet.p)["prompt"].startswith("The first attached picture is the one to change.")
-    assert fp_run(sheet.p, "ref", "prepare", "r001") == 0
-    got = json.loads((sheet.p / fp.HAND_DIR / "r001" / fp.HAND_LIST).read_text(encoding="utf-8"))
+    assert entry(sheet.p, "r002")["prompt"].startswith("The first attached picture is the one to change.")
+    assert fp_run(sheet.p, "ref", "prepare", "r002") == 0
+    got = json.loads((sheet.p / fp.HAND_DIR / "r002" / fp.HAND_LIST).read_text(encoding="utf-8"))
     assert [x["path"] for x in got["references"]] == ["refs/ada.png"]
 
 
 def test_another_of_an_edit_starts_from_the_same_picture_and_has_no_look_to_give(sheet, capsys):
     assert fp_run(sheet.p, "picture", "new", "cast:Ada", "--change", "a red raincoat") == 0
-    assert sheet.run("r001", "--go")[0] == 0
-    assert fp_run(sheet.p, "ref", "another", "r001") == 0
-    e = entry(sheet.p, "r002")
+    assert sheet.run("r002", "--go")[0] == 0
+    assert fp_run(sheet.p, "ref", "another", "r002") == 0
+    e = entry(sheet.p, "r003")
     assert e["parent"]["path"] == "refs/ada.png" and e["wanted"]
-    assert sheet.run("r002", "--n", "2", "--go")[0] == 0 and entry(sheet.p, "r002")["candidates"][0]["made_with"]["edit"]
-    assert "no look of its own" in no(capsys, sheet.p, "ref", "same-look", "r001", "--about", "a mill")
-    assert "no look" in no(capsys, sheet.p, "look", "add", "--of", "r001")
+    lib = {x["id"]: x for x in server.App(sheet.projects).assets("alpha")["library"]}
+    assert lib["r002"]["made"]["mark"] == lib["r003"]["mark"]  # what the press on the first one shows is what is made
+    assert sheet.run("r003", "--n", "2", "--go")[0] == 0 and entry(sheet.p, "r003")["candidates"][0]["made_with"]["edit"]
+    assert "no look of its own" in no(capsys, sheet.p, "ref", "same-look", "r002", "--about", "a mill")
+    assert "no look" in no(capsys, sheet.p, "look", "add", "--of", "r002")
 
 
 def test_a_new_look_of_a_library_picture_of_a_real_design_keeps_its_source(sheet):
@@ -570,12 +640,12 @@ def test_the_presses_of_the_page(sheet):
     res = app.field_set("alpha", {"op": "location.want", "name": "Hall"})
     assert res["lines"][0].startswith("library r001 wanted: ") and res["change"]["item"] == "location:Hall"
     res = app.field_set("alpha", {"op": "cast.newlook", "name": "Ada", "change": "a red raincoat", "route": "krea2"})
-    assert res["change"]["item"] == "library:r002"
-    assert sheet.run("r002", "--go")[0] == 0
-    res = app.field_set("alpha", {"op": "ref.newlook", "id": "r002", "change": "hood up", "route": "nano-banana-3"})
-    assert res["change"]["item"] == "library:r003" and entry(sheet.p, "r003")["parent"]["of"] == "library:r002"
-    app.field_set("alpha", {"op": "picture.make", "id": "r003", "route": "krea2"})
-    assert sheet.run("r003", "--n", "2", "--go")[0] == 0
-    for op in ("reject", "restore", "keep"):
-        assert app.field_set("alpha", {"op": f"picture.{op}", "id": "r003", "pick": "c02"})["change"]["item"] == "library:r003"
-    assert entry(sheet.p, "r003")["kept"] == "c02"
+    assert res["change"]["item"] == "library:r003"
+    assert sheet.run("r003", "--go")[0] == 0
+    res = app.field_set("alpha", {"op": "ref.newlook", "id": "r003", "change": "hood up", "route": "nano-banana-3"})
+    assert res["change"]["item"] == "library:r004" and entry(sheet.p, "r004")["parent"]["of"] == "library:r003"
+    app.field_set("alpha", {"op": "picture.make", "id": "r004", "route": "krea2"})
+    assert sheet.run("r004", "--n", "2", "--go")[0] == 0
+    for op in ("remove", "restore", "keep"):
+        assert app.field_set("alpha", {"op": f"picture.{op}", "id": "r004", "pick": "c02"})["change"]["item"] == "library:r004"
+    assert fp.pictures.in_use(entry(sheet.p, "r004")) == "c02"

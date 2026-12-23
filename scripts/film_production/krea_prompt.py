@@ -7,6 +7,7 @@ The nine fields are the guide's slots in its order, with hair apart from skin, a
 Stdlib only."""
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -37,7 +38,12 @@ _CUES = {k: re.compile(r"\b(?:" + v + r")\b", re.IGNORECASE) for k, v in {
     "capture": r"photographic style|photograph(?:y|ic)?|photo style|style is|the style|aesthetic|the image (?:has|is|features)|film grain|grain|"
                r"digital (?:capture|photo\w*|illustration|painting)|shot on|illustration|painting|rendered|quality",
 }.items()}
-_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[\"'(A-Z0-9])")
+_SENTENCE = re.compile(r"""(?<=[.!?])\s+(?=["'“‘(\[A-Z0-9])""")
+_COMMA = re.compile(r"(?<!\d),|,(?!\d)")  # not the one in 1,000
+_SHORT = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|Prof|Sr|Jr|vs|Lt|Col|Capt|Sgt|Gen|Rev|Mt|e\.g|i\.e|approx|ca)|(?:^|[\s.])[A-Z])\.$")
+# what stands between a pair of marks is never cut; an apostrophe inside a word is no mark
+_WHOLE = re.compile(r"""\"[^\"]*\"|“[^”]*”|‘[^’]*(?:’(?=\w)[^’]*)*’|(?<!\w)'[^']*(?:'(?=\w)[^']*)*'(?!\w)""")
+_BRACKETS = re.compile(r"\([^()\[\]{}]*\)|\[[^()\[\]{}]*\]|\{[^()\[\]{}]*\}")
 _WHO = re.compile(r"\b(?:\d{1,2} ?yo|wom[ae]n|m[ae]n|girls?|boys?|person|people|child(?:ren)?|figures?|crowd|couple|she|he|they)\b", re.I)
 
 _DIRECTION = re.compile(r"\b(?:left|right|above|below|behind|overhead|front|side|sides|beside|back|from|through|under|"
@@ -66,23 +72,49 @@ def text_of(x) -> dict:
     return {k: x[k].strip() for k in FIELDS if isinstance(x, dict) and isinstance(x.get(k), str) and x[k].strip()}
 
 
+def text_mark(prompt: str) -> str:
+    """A prompt as a short mark: whether the one that was read is still the one on record."""
+    return hashlib.sha1(prompt.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _parts(text: str, at: re.Pattern) -> list[str]:
+    """A text cut where `at` finds a place for it, never inside quotes or brackets nor after Mr. or an initial."""
+    held = _WHOLE.sub(lambda m: "\0" * len(m[0]), text)  # the same length, so a place in one is the place in the other
+    while (more := _BRACKETS.sub(lambda m: "\0" * len(m[0]), held)) != held:
+        held = more
+    out, start = [], 0
+    for m in at.finditer(text):
+        before = text[:m.start()]
+        if "\0" in held[m.start():m.end()] or (at is _SENTENCE and (
+                _SHORT.search(before) or (before.endswith(" No.") and text[m.end()].isdigit()))):
+            continue
+        out.append(text[start:m.start()].strip())
+        start = m.end()
+    return [x for x in [*out, text[start:].strip()] if x]
+
+
+def _cut(text: str) -> tuple[list[str], str]:
+    """(its sentences, " "), or for a single line of phrases (them, ", ")."""
+    text = " ".join(text.split())
+    parts = _parts(text, _SENTENCE)
+    phrases = _parts(text, _COMMA) if len(parts) == 1 else []
+    return (phrases, ", ") if len(phrases) > 1 else (parts, " ")
+
+
 def join(fields: dict) -> str:
     """The nine fields as the one paragraph that is sent, in the guide's order; an empty one leaves nothing."""
     out = []
     for text in text_of(fields).values():
         text = " ".join(text.split())
-        out.append(text if re.search(r"""[.!?]["')]?$""", text) else text.rstrip(",;: ") + ".")
+        out.append(text if re.search(r"""[.!?]["')”’]?$""", text) else text.rstrip(",;: ") + ".")
     return " ".join(out)
 
 
 def split(prompt: str) -> dict:
     """A prompt written as one text, as the nine fields: a sentence goes where its first telling word belongs, one with none
     stays with the sentence before it, the first is the camera's. A single line of phrases is taken phrase by phrase. No
-    word is dropped."""
-    text = " ".join((prompt or "").split())
-    parts, glue = [x for x in _SENTENCE.split(text) if x], " "
-    if len(parts) == 1 and "," in text:
-        parts, glue = [x.strip() for x in text.split(",") if x.strip()], ", "
+    word is dropped or changed inside a sentence or phrase; they stand in the guide's order, not the prompt's."""
+    parts, glue = _cut(prompt or "")
     out, at = {k: [] for k in FIELDS}, "camera"
     for i, part in enumerate(parts):
         found = sorted((m.start(), FIELDS.index(k), k) for k, cue in _CUES.items() if (m := cue.search(part)))
@@ -106,28 +138,63 @@ OPENS = {"cast": {"camera": "A full-body shot at eye level, one figure, whole an
          "location": {"camera": "A wide shot at eye level of the place, with nobody in it"}}
 
 
-def prefill(entry: dict, cast: dict, places: dict, locks: list) -> dict:
-    """The nine fields for an entry with no prompt, from what the world has written: what the picture shows, its cast and
-    places in their own words, and the light locked for a place. Nothing is made up; what is not written stays empty."""
+def _place_words(about: str) -> tuple[list[str], list[str]]:
+    """A place's own words as (background, light): its first part names the place; a later one goes to the light when that is
+    the first thing it speaks of. The parts are its sentences, or the phrases of a single one."""
+    parts, glue = _cut(about)
+    back, light = parts[:1], []
+    for part in parts[1:]:
+        lit, seen = _CUES["light"].search(part), _CUES["background"].search(part)
+        (light if lit and (not seen or lit.start() < seen.start()) else back).append(part)
+    return ([", ".join(back)], [", ".join(light)] if light else []) if glue == ", " else (back, light)
+
+
+def prefill(entry: dict, cast: dict, places: dict, locks: list, scenes: list = ()) -> dict:
+    """The nine fields for an entry with no prompt, from what the world has written and nothing else: what the picture shows;
+    (a sheet or plate opens as OPENS says); its cast and places in their own words, those it is tagged with and those its description names (with no place, the one
+    its scenes are all in); what its scenes say of the time of day, the props and what each cast member wears and carries,
+    where they agree; the light locked for the place and the world's lens. What is not written stays empty. scenes: the
+    continuity.view of each, with its `places`."""
+    def text(x):
+        return x.strip() if isinstance(x, str) else ""
+
     def about(x):
-        return x["about"].strip() if isinstance(x, dict) and isinstance(x.get("about"), str) else ""
+        return text(x.get("about")) if isinstance(x, dict) else ""
+
+    def meant(key, known):
+        tagged = [x for x in entry[key] if isinstance(x, str)] if isinstance(entry.get(key), list) else []
+        return tagged + [n for n in known if n not in tagged and re.search(rf"(?<!\w){re.escape(n)}(?!\w)", about(entry), re.I)]
+
+    def agreed(values):
+        values = [x for x in values if x]
+        return values[0][0].upper() + values[0][1:] if len({" ".join(x.casefold().split()).strip(" .") for x in values}) == 1 else ""
 
     out = {k: [] for k in FIELDS}
-    opens = OPENS.get(str(entry.get("fills") or "").partition(":")[0], {})
-    if opens:  # a sheet or plate: its own description says whose it is, which no camera sees
-        for k, text in opens.items():
-            out[k].append(text)
-    elif about(entry):
-        out["camera"].append(about(entry))
-    for name in entry.get("cast") or []:
-        for k, text in split(about(cast.get(name))).items():
-            if text:
-                out[k].append(f"{name}: {text}" if k == "camera" and not opens else text)
-    for name in entry.get("locations") or []:
-        if about(places.get(name)):
-            out["background"].append(about(places[name]))
-        out["light"] += [k["text"].strip() for k in locks if isinstance(k, dict) and k.get("kind") == "light"
-                         and k.get("owner") == name and isinstance(k.get("text"), str) and k["text"].strip()]
+    kind, _, whose = str(entry.get("fills") or "").partition(":")
+    opens = OPENS.get(kind)  # a sheet or plate: its description says whose it is, which no camera sees
+    for k, words in (opens or split(about(entry))).items():
+        out[k] += [words] if words else []
+    who, where = ([whose] if kind == "cast" else [], [whose] if kind == "location" else []) if opens else (
+        meant("cast", cast), meant("locations", places))
+    if not where and len(there := set().union(*(v["places"] for v in scenes))) == 1:
+        where = list(there)
+    for name in who:
+        own = {f: agreed(v["cast"].get(name, {}).get(f) for v in scenes) for f in ("wardrobe", "props", "injuries")}
+        words = split(about(cast.get(name)))
+        words["clothing"] = own["wardrobe"] or words["clothing"]  # what they wear in this scene stands for what they mostly wear
+        for k, x in words.items():
+            more = {"arms": own["props"] and f"With {own['props'][0].lower()}{own['props'][1:]}", "skin": own["injuries"]}.get(k)
+            out[k] += [f"{name}: {y}" if k == "camera" and not opens or len(who) > 1 else y for y in (x, more) if y]
+    for name in where:
+        back, light = _place_words(about(places.get(name)))
+        out["background"] += back
+        out["light"] += light + [text(k.get("text")) for k in locks if isinstance(k, dict) and k.get("kind") == "light"
+                                 and k.get("owner") == name and text(k.get("text"))]
+    if props := agreed(v["scene_props"] for v in scenes):
+        out["background"].append(props)
+    if time := agreed(v["time"] for v in scenes):
+        out["light"].insert(0, f"It is {time[0].lower()}{time[1:]}")
+    out["capture"] += [text(k.get("text")) for k in locks if isinstance(k, dict) and k.get("kind") == "lens" and text(k.get("text"))]
     return {k: " ".join(x if x[-1] in ".!?" or x is v[-1] else x + "." for x in v) for k, v in out.items()}
 
 
@@ -166,7 +233,7 @@ def check(fields: dict, someone: bool = False, recipe: dict | None = None) -> li
             say(k, f"'{m[0]}' names nothing a camera sees. Say what is there.")
         if "8score" in text.lower():
             say(k, "The 8score line is a watermark of the recipes the order came from. Leave it out.")
-        if len(_SENTENCE.split(text)) > (4 if k == "skin" else 2):
+        if len(_parts(text, _SENTENCE)) > (4 if k == "skin" else 2):
             say(k, "It is longer than the guide's one or two sentences.", True)
         if re.search(r"\bsilhouettes?\b", text, re.I):
             say(k, "Words alone do not make a silhouette: the face still gets lit.", True)
@@ -199,4 +266,9 @@ def guide(home: Path) -> dict:
         lines = _guide[str(f)][1]
     except (OSError, ValueError):
         return {}
-    return {k: " ".join(lines[str(n)].replace("*", "").replace("`", "") for n in SLOTS[k]) for k in FIELDS} if lines else {}
+    if not lines:
+        return {}
+    out = {k: " ".join(lines[str(n)].replace("*", "").replace("`", "") for n in SLOTS[k]) for k in FIELDS}
+    if m := re.match(r"(hair[^,;]*)[,;] *(?:and )?then (.+)", out["skin"], re.I):  # one slot of the guide, two fields here
+        out["hair"], out["skin"] = m[1].rstrip(".") + ".", m[2][0].upper() + m[2][1:]
+    return out

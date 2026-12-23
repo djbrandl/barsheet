@@ -2,6 +2,7 @@
 
 import { api } from "./api.js";
 import { h, add, clear, button, errorText } from "./ui.js";
+import { relabel } from "./icons.js";
 import { fieldForm, runOp } from "./form.js";
 import { formDialog, removeAction, vocab } from "./forms.js";
 
@@ -37,7 +38,7 @@ function loraStack(onInput) {
   let timer = 0;
   const change = (i, part) => { rows = rows.map((x, n) => (n === i ? { ...x, ...part } : x)); onInput(); };
   const paint = () => {
-    for (const [path, b] of adds) b.textContent = rows.some((r) => r.path === path) ? "In the stack" : "Add";
+    for (const [path, b] of adds) relabel(b, rows.some((r) => r.path === path) ? "In the stack" : "Add");
     clear(list);
     if (!rows.length) list.appendChild(h("div", { class: "small faint" }, "no LoRA"));
     rows.forEach((x, i) => {
@@ -110,6 +111,8 @@ function lookFields(data, found, own) {
 const lookValues = (k) => ({ ...k.settings, title: k.title, build: buildOf(k), loras: arr((k.recipe || {}).loras).filter((x) => x && x.path).map(loraRow) });
 const buildOf = (k) => ((k.recipe || {}).model || {}).unet || "";
 
+const own = (res) => ({ ...res, affected: [] }); // nothing that is made or written depends on a look: the notice names none
+
 let opening = false;
 
 /** Edit a look (look.set) or remove it (look.remove). */
@@ -121,16 +124,12 @@ export async function openLookForm(ctx, id) {
   return formDialog(ctx, `Look ${id}`, {
     build: (data, again, close, added) => {
       const k = lookEntry(data, id);
-      let build = k && buildOf(k);
       if (!k) return { el: h("p", { class: "red" }, `There is no look ${id}.`) };
-      const used = h("p", { class: "small muted as-lede" });
-      const sayUsed = (x) => { used.textContent = arr(x.used_by).length ? `Chosen for ${x.used_by.join(", ")}: what is changed here holds for every picture made there from now on. Pictures already made keep what they were made with.` : "Not chosen anywhere yet."; };
-      sayUsed(k);
-      const form = fieldForm({ project: ctx.project, op: "look.set", fixed: { id }, fields: lookFields(data, found, () => build), values: lookValues(k), model: data.model, onSaved: again });
+      const used = h("p", { class: "small muted as-lede" }, arr(k.used_by).length ? `Chosen for ${k.used_by.join(", ")}: what is changed here holds for every picture made there from now on. Pictures already made keep what they were made with.` : "Not chosen anywhere yet.");
+      const form = fieldForm({ project: ctx.project, op: "look.set", fixed: { id }, fields: lookFields(data, found, () => buildOf(k)), values: lookValues(k), model: data.model, onSaved: async (res) => { added(own(res)); await ctx.refreshAll().catch(() => {}); } });
       return {
         el: h("div", {}, used, form.el,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this look", { op: "look.remove", id }, `Remove the look ${id}? Pictures made with it keep their own copy of its settings.`, (res) => added(res)))),
-        refresh: (d) => { const x = lookEntry(d, id); if (x) { build = buildOf(x); sayUsed(x); form.refresh(lookValues(x)); } },
+          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove this look", { op: "look.remove", id }, `Remove the look ${id}? Pictures made with it keep their own copy of its settings.`, (res) => added(own(res), { said: `The look ${id} is removed.` })))),
       };
     },
   });

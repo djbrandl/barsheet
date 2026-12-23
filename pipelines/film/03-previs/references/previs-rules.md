@@ -121,7 +121,7 @@ writes it (skill **director-stage**, `scripts/blender/stage_lib.py`); it may als
 ```
 python scripts/film_production/fp.py art <project> <sid> previs add projects/<p>/previs/<sid>/vNNN --note "<what changed>"
 python scripts/film_production/fp.py note <project> <sid> previs v<N> --text "<note>" --t <seconds into the animatic>
-python scripts/film_production/fp.py review <project> <sid> previs v<N> approve|reject --note "<verdict>"
+python scripts/film_production/fp.py review <project> <sid> previs v<N> keep|use --note "<their words>"
 ```
 
 A folder holding `match_frame.json` records the still on its ledger version (`inputs.reference_image`), stored like

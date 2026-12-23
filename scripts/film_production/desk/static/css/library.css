@@ -83,7 +83,7 @@
 .as-ready-scenehead { gap: 4px 12px; margin-bottom: 6px; }
 .as-scene-needs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 6px; }
 .as-ready { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
-.as-ready-row { display: grid; grid-template-columns: 8rem minmax(9rem, 14rem) 8rem minmax(0, 1fr); gap: 4px 16px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); align-items: start; }
+.as-ready-row { display: grid; grid-template-columns: 7rem minmax(8rem, 12rem) 12rem minmax(0, 1fr); gap: 4px 16px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); align-items: start; }
 .as-ready-headrow { padding: 6px 0; }
 .as-ready-shot { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .as-ready-row a:hover { text-decoration: underline; }
@@ -91,8 +91,9 @@
 .as-need { font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
 .as-need a, .as-need > span { display: inline; }
 .as-need-word { margin-left: 5px; color: var(--faint); }
-.as-need.missing, .as-need.missing .as-need-word { color: var(--stop); }
-.as-need.caution .as-need-word { color: var(--you); }
+/* missing is not refused: it is worth a look, so amber; red stays for what failed */
+.as-need.missing .as-need-word { color: var(--you); }
+.as-need.caution .as-need-word { color: var(--muted); }
 .as-need.none { color: var(--faint); }
 @container (max-width: 760px) {
   .as-ready-row { grid-template-columns: 7rem minmax(0, 1fr); }
@@ -101,6 +102,7 @@
 }
 
 /* states, locks, wanted, voices, guides: aligned rows divided by rules */
+.as-changed { margin-top: 2px; }
 .as-state { display: flex; flex-direction: column; gap: 2px; }
 .as-state .select { width: auto; min-width: 7rem; }
 .as-state .row { gap: 8px; }
@@ -116,6 +118,8 @@
 .as-words::after { content: "\201D"; color: var(--faint); }
 .as-prompt { margin: 0; padding: 10px 12px; background: var(--raised); border-radius: var(--radius-s); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 90ch; }
 .as-fill { display: grid; grid-template-columns: minmax(8rem, 14rem) 9rem minmax(0, 1fr); gap: 10px; align-items: end; }
+.as-elsewhere > summary { cursor: pointer; color: var(--muted); }
+.as-elsewhere > .as-made { margin-top: 8px; }
 .as-drop { margin: 0; padding: 10px; }
 .as-voice { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .as-voice audio { height: 30px; max-width: 260px; }

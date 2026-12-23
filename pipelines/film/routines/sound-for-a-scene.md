@@ -18,12 +18,12 @@ Puts a scene's spoken lines into the ledger ready to be voiced, and writes the b
 1. `fp status <p>`; `fp line <p> <sid> list`.
 2. Ask the one question. A voice comes from the list the desk keeps (Fetch my voices is the director's click).
 3. Per dialogue line of the script not yet in the ledger: `fp line <p> <sid> add --who <Name> --text "<the line, as written>" [--at SEC]`. Never reword a line; a change is the director's.
-4. Music: write the song brief (style line, lyrics or "instrumental", target length, where the hits must fall, taken from the plan's shot times) and register it: `fp art <p> project song add <file.md>`. The director makes the track and drops it in.
+4. Music: write the song brief (style line, lyrics or "instrumental", target length, where the hits must fall, taken from the plan's shot times) and register it: `fp art <p> project song add -`, with the whole text as the call's `text` (fp names and writes the file). The director makes the track and drops it in.
 5. Report: lines added, characters to be spoken, anyone without a voice, `fp affected <p>`. Name the button (Speak these lines); start nothing: a voice run spends the director's ElevenLabs characters.
 
 ## Outputs
 
-- Lines in the ledger; a registered song brief, pending.
+- Lines in the ledger; a registered song brief.
 
 ## Check
 

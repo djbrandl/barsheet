@@ -6,11 +6,12 @@
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, pill, button, section, field, emptyState, spinner, toast, attempt, promptDialog, errorText, isTyping, discussButton } from "../ui.js";
+import { relabel } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { reportsBlock } from "../panels.js";
 import { reviewButton } from "../runs.js";
 import { stepHref } from "../nav.js";
-import { approveTake, rejectTake, verdictNotices, routeView } from "../verdicts.js";
+import { approveTake, rejectTake, undoVerdict, verdictNotices, routeView } from "../verdicts.js";
 import { ruleItem, ruleKey } from "../keys.js";
 import { verdictClass, verdictWords, patch, parseItem, jobHref, jobsList, listedJobs, noticesView, countLine } from "./shots.js";
 
@@ -214,9 +215,9 @@ function renderList() {
   const { jobs, tests } = S.data;
   const sel = S.sel;
   const selKey = sel.kind === "job" ? `job:${sel.job.id}` : sel.kind === "test" ? `test:${sel.log.job}:${sel.log.take}` : "";
-  if (sel.kind === "job" && !sel.job.on_ladder && sel.job.grade !== "draft") S.openHist.add(sel.job.scene);
+  if (sel.kind === "job" && !sel.job.on_ladder) S.openHist.add(sel.job.scene);
   const withTakes = jobs.filter((j) => j.takes.length || (sel.kind === "job" && sel.job.id === j.id));
-  const sig = JSON.stringify([selKey, withTakes.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.history, j.spend && j.spend.usd, j.same_failure, j.takes.map((t) => [t.n, t.verdict])]), tests.map((t) => [t.job, t.take, t.passed])]);
+  const sig = JSON.stringify([selKey, withTakes.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.history, j.replaces, j.spend && j.spend.usd, j.same_failure, j.takes.map((t) => [t.n, t.verdict])]), tests.map((t) => [t.job, t.take, t.passed])]);
   patch(S.listEl, sig, () => {
     const noTakes = jobs.length - jobs.filter((j) => j.takes.length).length;
     return h("div", {},
@@ -279,7 +280,7 @@ function renderDetail() {
   const { job, take } = sel;
   if (S.jobKey !== job.id) buildJobPane(job);
   const P = S.pane;
-  patch(P.head, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.grade, job.prompt && [job.prompt.v, job.prompt.verdict]]), () => jobHeadView(job));
+  patch(P.head, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.replaces, job.grade, job.prompt && job.prompt.v]), () => jobHeadView(job));
   patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices, job.real_notices]), () => noticesView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countLine(job, S.data.caps));
   patch(P.strip, JSON.stringify([job.takes.map((t) => [t.n, t.verdict]), take && take.n]), () => stripView(job, take));
@@ -311,15 +312,15 @@ function jobHeadView(job) {
   return h("div", { class: "rev-facts" },
     h("div", { class: "row wrap" },
       h("h2", { class: "rev-job-title" }, job.id),
-      job.on_ladder || job.grade === "draft" ? null : pill("history", "history"),
+      job.on_ladder ? null : pill("history", "history"),
       job.scene_name ? h("span", { class: "muted" }, job.scene_name) : null,
       h("span", { class: "muted small" }, job.grade || "final"),
-      p ? h("span", { class: "muted small" }, `prompt ${p.v}, ${verdictWords(p.verdict)}`) : h("span", { class: "muted small" }, "no prompt"),
+      p ? h("span", { class: "muted small" }, `prompt ${p.v}`) : h("span", { class: "muted small" }, "no prompt"),
       h("span", { class: "spacer" }),
       h("a", { class: "btn small", href: jobHref(S.ctx, "shots", job) }, "The job on Shots"),
       activityButton(S.ctx, `job:${job.id}`, `the job ${job.id}`),
       discussButton(S.ctx, `job:${job.id}`, `the job ${job.id}`)),
-    job.history && job.grade !== "draft" ? h("p", { class: "muted small" }, job.history) : null);
+    job.replaces || job.history ? h("p", { class: "muted small" }, job.replaces ? `It ${job.replaces}.` : job.history) : null);
 }
 
 function testView(log) {
@@ -404,7 +405,7 @@ function buildReview(job, take) {
       fps: S.fps,
       onTick: (t) => {
         const label = `Note at ${fmt.tc(t)}`;
-        if (R.noteBtn && R.noteBtn.textContent !== label) R.noteBtn.textContent = label;
+        if (R.noteBtn) relabel(R.noteBtn, label);
       },
     });
     playerNode = h("div", {},
@@ -422,7 +423,6 @@ function buildReview(job, take) {
 
   add(clear(P.review),
     R.head,
-    R.said,
     R.route,
     reportsBlock(S.ctx, takeThread(jobId, n)).el,
     take.file && take.file.exists ? h("div", { class: "row wrap" }, reviewButton(S.ctx, takeThread(jobId, n), `take ${n} of ${jobId}`)) : null,
@@ -439,7 +439,8 @@ function buildReview(job, take) {
         R.notes,
         ruleItem(h("div", { class: "row wrap rev-verdict" },
           ruleKey(button("Approve", { kind: "approve", onClick: () => approve(job, take) }), "approve"),
-          ruleKey(button("Reject", { kind: "reject", onClick: () => reject(job, take) }), "reject")), `${jobId}/${n}`, `Take ${n} of ${jobId}`))),
+          ruleKey(button("Reject", { kind: "reject", onClick: () => reject(job, take) }), "reject")), `${jobId}/${n}`, `Take ${n} of ${jobId}`),
+        R.said)),
     h("div", { class: "row wrap rev-ask" },
       button("Ask Claude for notes on the next take", { disabled: !claudeFound, title: claudeFound ? undefined : CLAUDE_MISSING, onClick: () => S.ctx.discuss(takeThread(jobId, n), takeLabel(jobId, n), { mode: "do", text: `Write the notes for the next take of ${jobId} from my WIN and FAIL on take ${n}: one or two fixes, the one variable to change.` }) })));
 }
@@ -455,7 +456,7 @@ function takeHeadView(job, take) {
     take.date ? h("span", { class: "muted" }, fmt.date(take.date)) : null,
     h("span", { class: "muted" }, fmt.money(take.usd)),
     f && f.name ? h("span", { class: "faint small truncate", title: f.path || "" }, `${f.name}${f.bytes ? `, ${fmt.bytes(f.bytes)}` : ""}`) : null,
-    take.request_id ? h("span", { class: "faint small mono truncate", title: "request id" }, take.request_id) : null,
+    take.request_id ? h("span", { class: "faint small mono truncate", title: `request id ${take.request_id}` }, take.request_id) : null,
     h("span", { class: "spacer" }),
     activityButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)),
     discussButton(S.ctx, takeThread(job.id, take.n), takeLabel(job.id, take.n)));
@@ -556,10 +557,12 @@ async function addNote(job, take) {
   await afterWrite(project);
 }
 
-/** The verdict's answer, kept above the review until the take changes: its own line, then each notice fp printed. */
+/** The verdict's answer, kept under the buttons until the take changes: its own line, then each notice fp printed. */
 function showVerdict(res) {
   if (!S || !S.rev || !res) return;
-  add(clear(S.rev.said), res.line ? h("div", { class: "rev-line" }, res.line) : null, verdictNotices(res));
+  const project = S.project;
+  const said = S.rev.said;
+  add(clear(said), res.line ? h("div", { class: "rev-line row wrap" }, res.line.replace(/^take \S+\/(\d+) (\w+)$/, "Take $1 is $2."), undoVerdict(project, res, async () => { clear(said); await afterWrite(project); })) : null, verdictNotices(res));
 }
 
 async function decide(ask) {
@@ -664,7 +667,7 @@ function buildPlayer({ takeUrl, guideUrl, fps, onTick }) {
     soundOptions.forEach(([id], i) => soundBtns[i].setAttribute("aria-pressed", String(id === sound)));
     loopBtn.setAttribute("aria-pressed", String(take.loop));
     loopBtn.textContent = take.loop ? "Loop: on" : "Loop: off";
-    playBtn.textContent = take.paused ? "Play" : "Pause";
+    relabel(playBtn, take.paused ? "Play" : "Pause");
   };
 
   // ---- sync

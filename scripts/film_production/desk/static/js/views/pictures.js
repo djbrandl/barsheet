@@ -4,13 +4,14 @@
 
 import { api } from "../api.js";
 import { h, add, clear, button, moreMenu, discussButton, field, emptyState, errorText, modal, spinner } from "../ui.js";
+import { titled } from "../icons.js";
 import { activityButton } from "../activity.js";
 import { ROUTE_WORDS, openSameLook, openKreaPrompt } from "../forms.js";
 import { runOp } from "../form.js";
 import { lookWords, checkRows } from "../runs.js";
 import { draftButton, askDraft } from "../routines.js";
 import { openLookForm, lookMenu } from "../looks.js";
-import { makePresses, handOnly } from "../making.js";
+import { makePresses, handOnly, start } from "../making.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const PAGE = /^(pictures|section:(wanted|looks|library)|(wanted|look):.+)$/;
@@ -52,15 +53,20 @@ export function madeBlock(ctx, e, { href, model, more = [] }) {
   const m = e.made;
   if (!m) return null;
   const out = h("div", { class: "fm-out" });
+  const here = (m.by_run || m.route === "krea2") && !!m.prompt && !e.by_hand_only; // this PC can make the next one
   let busy = false;
   const another = async () => {
     if (busy) return;
     busy = true;
-    const res = await runOp(ctx.project, { op: "ref.another", id: e.id }, { host: out, model });
+    const res = await runOp(ctx.project, { op: "ref.another", id: e.id }, { host: out, model, view: () => null });
     busy = false;
     if (!res) return;
     await ctx.refreshAll().catch(() => {});
-    if (res.change && res.change.item) ctx.navigate(href("assets", res.change.item));
+    const item = res.change && res.change.item;
+    const show = () => { if (item) ctx.navigate(href("assets", item)); };
+    if (!item || !here) return show();
+    const from = location.hash; // the press makes it too; closed, the page goes to it, unless they went elsewhere
+    start(ctx, item.replace("library:", ""), e.about || "", m.mark, { closed: () => { if (location.hash === from) show(); } });
   };
   const own = m.by_run && !m.edit; // an edit has the edit route's settings: no look to carry over
   const rows = [
@@ -75,6 +81,7 @@ export function madeBlock(ctx, e, { href, model, more = [] }) {
     m.by_run ? ["ComfyUI", m.graph && e.file && e.file.url
       ? [h("a", { href: e.file.url, download: e.file.name }, "The file"), " holds its graph: drop it on ComfyUI's canvas to open it."]
       : "the file holds no graph, so ComfyUI cannot open it as a workflow"] : null,
+    m.changed ? ["note", m.by_hand ? "The prompt was changed after it was laid out. This is the one that was laid out." : "The prompt was changed while the picture was made. This is the one it was made with."] : null,
     e.surface ? ["made on", e.surface] : null,
     e.uses === null || e.uses === undefined ? null : ["generations", String(e.uses)],
     e.like ? ["asked for", h("a", { href: href("assets", `library:${e.like}`) }, `after ${e.like}`)] : null,
@@ -83,11 +90,11 @@ export function madeBlock(ctx, e, { href, model, more = [] }) {
     h("div", { class: "fm-sub" }, "What made it"),
     h("dl", { class: "kv small" }, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
     h("div", { class: "row wrap" },
-      button("Another like this", { small: true, title: m.by_run ? "Adds a wanted picture with the same words and look; nothing is made yet"
-        : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. Its look was not recorded, so the look is the one chosen now. Nothing is made yet`, onClick: () => another() }),
-      button("Same look, different subject", { small: true, disabled: !own, title: own ? "Adds a wanted picture with this look and your subject" : m.edit ? "It was made from another picture, so it has no look of its own" : "Its look was not recorded", onClick: () => openSameLook(ctx, e) }),
+      button("Another like this", { small: true, title: m.by_run ? "Makes one more with the same words and look and a new seed"
+        : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. It has no look on record, so the look is the one chosen now${here ? "" : ". Nothing is made yet"}`, onClick: () => another() }),
+      own ? button("Same look, different subject", { small: true, title: "Adds a wanted picture with this look and your subject", onClick: () => openSameLook(ctx, e, (item) => ctx.navigate(href("assets", item))) }) : null,
       moreMenu(e.id, [...more, own ? ["Save its look", () => saveLook(ctx, { of: e.id }, { href, model, out })] : null]),
-      m.by_run ? null : h("span", { class: "small faint" }, "Its look was not recorded.")),
+      m.by_run ? null : h("span", { class: "small faint" }, m.by_hand ? "Made by hand, so it has no look." : "Its look was not recorded.")),
     out);
 }
 
@@ -179,7 +186,7 @@ export function looksSection(ctx, looks, use, { href, model }) {
   const out = h("div", { class: "fm-out" });
   const menu = (label, now, blank, body) => field(label, lookMenu(ctx, { looks, now, blank, label, body, out, model }));
   return h("div", { class: "section", dataset: { item: "section:looks" } },
-    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, "Looks"), h("span", { class: "count" }, looks.length),
+    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, titled("Looks")), h("span", { class: "count" }, looks.length),
       h("div", { class: "row right" }, button("New look", { small: true, title: "Starts from the Krea guide's settings", onClick: () => saveLook(ctx, { title: "New look" }, { href, model, out }) }),
         button("Open a recipe as a look", { small: true, onClick: () => openRecipes(ctx, model, href) }))),
     h("p", { class: "small muted as-lede" }, "A look is a saved recipe for pictures made on this PC: the Krea build, the LoRAs with their strengths, the sampler settings, the size. It has no prompt and no seed; those belong to each picture. A film may have its own in place of the world's, and a wanted picture its own in place of both."),

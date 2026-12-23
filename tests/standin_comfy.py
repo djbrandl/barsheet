@@ -137,6 +137,9 @@ class StillComfy:
         self.posts, self.stopped, self.on_specs = [], set(), lambda: None
         self.running, self.pending, self.graphs, self.done_at = [], [], [], {}
         self.picture_nodes = PICTURE_NODES  # the parts a render that starts from a picture needs; () : not installed
+        self.ids = []  # of each graph, as it was sent with it
+        self.lose_answer = False  # /prompt takes the job and answers 500
+        self.mute = 0  # how many asks for a job's record get a 500
         self.others = []  # (when, id, its record): jobs ComfyUI ran that no desk sent
         owner = self
 
@@ -153,6 +156,9 @@ class StillComfy:
                 if u.path == "/view":
                     n = int(parse_qs(u.query)["filename"][0].split("_")[1])
                     return self.answer(owner.picture(n), "image/png")
+                if u.path.startswith("/history/") and owner.mute:
+                    owner.mute -= 1
+                    return self.answer(b"{}", code=500)
                 out = owner.newest() if self.path == "/history?max_items=1" else owner.get(u.path)
                 return self.answer(json.dumps(out if out is not None else {}).encode(), code=200 if out is not None else 404)
 
@@ -165,9 +171,10 @@ class StillComfy:
                     return self.answer(b"")
                 if self.path != "/prompt":
                     return self.answer(b"{}", code=404)
+                owner.ids.append(body.get("prompt_id") or f"p{len(owner.ids) + 1}")
                 owner.graphs.append(body["prompt"])
                 owner.done_at[len(owner.graphs)] = time.monotonic() + owner.seconds
-                return self.answer(json.dumps({"prompt_id": f"p{len(owner.graphs)}"}).encode())
+                return self.answer(json.dumps({"prompt_id": owner.ids[-1]}).encode(), code=500 if owner.lose_answer else 200)
 
             def log_message(self, *a):
                 pass
@@ -179,7 +186,7 @@ class StillComfy:
 
     def get(self, path: str):
         if path == "/queue":
-            going = [[n, f"p{n}", {}, {}, []] for n, t in self.done_at.items() if t > time.monotonic() and f"p{n}" not in self.stopped]
+            going = [[n, self.ids[n - 1], {}, {}, []] for n, t in self.done_at.items() if t > time.monotonic() and self.ids[n - 1] not in self.stopped]
             return {"queue_running": self.running + going, "queue_pending": self.pending}
         if path == "/system_stats":
             return {"system": {"comfyui_version": "stand-in"}}
@@ -193,17 +200,20 @@ class StillComfy:
                      "ModelSamplingAuraFlow": {"shift": ["FLOAT", {}]}}
             return {cls: {"input": {"required": lists[cls]}}} if cls in lists else {}
         if path.startswith("/history/"):
-            n = int(path.rsplit("/", 1)[1][1:])
-            if f"p{n}" in self.stopped:
-                return {f"p{n}": {"status": {"status_str": "error", "completed": False, "messages": [
-                    ["execution_interrupted", {"prompt_id": f"p{n}"}]]}, "outputs": {}}}
+            pid = path.rsplit("/", 1)[1]
+            if pid not in self.ids:
+                return {}
+            n = self.ids.index(pid) + 1
+            if pid in self.stopped:
+                return {pid: {"status": {"status_str": "error", "completed": False, "messages": [
+                    ["execution_interrupted", {"prompt_id": pid}]]}, "outputs": {}}}
             if self.done_at.get(n, float("inf")) > time.monotonic():
                 return {}
             if self.mode == "error":
-                return {f"p{n}": {"status": {"status_str": "error", "completed": False, "messages": [
+                return {pid: {"status": {"status_str": "error", "completed": False, "messages": [
                     ["execution_error", {"exception_message": "out of memory in secret_node"}]]}, "outputs": {}}}
             save = next(k for k, v in self.graphs[n - 1].items() if v["class_type"] == "SaveImage")
-            return {f"p{n}": {"status": {"status_str": "success", "completed": True}, "outputs": {
+            return {pid: {"status": {"status_str": "success", "completed": True}, "outputs": {
                 save: {"images": [{"filename": f"still_{n}_.png", "subfolder": "render_recipes", "type": "output"}]}}}}
         return None
 
@@ -224,7 +234,7 @@ class StillComfy:
     def newest(self) -> dict:
         """The last job that ended, whoever sent it, as GET /history?max_items=1 gives it."""
         now = time.monotonic()
-        mine = [(t, f"p{n}", {"prompt": [n, f"p{n}", self.graphs[n - 1], {"client_id": "a-desk"}, []]}) for n, t in self.done_at.items() if t <= now]
+        mine = [(t, self.ids[n - 1], {"prompt": [n, self.ids[n - 1], self.graphs[n - 1], {"client_id": "a-desk"}, []]}) for n, t in self.done_at.items() if t <= now]
         return {pid: job for _, pid, job in sorted([*mine, *self.others], key=lambda x: x[0])[-1:]}
 
     def canvas_ran(self, pid: str = "canvas", job: object = None) -> None:

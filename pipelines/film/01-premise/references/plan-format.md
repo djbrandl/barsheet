@@ -2,20 +2,20 @@
 
 Two files per scene, both in `projects/<p>/scenes/<sid>/`, each a registered ledger version that is never edited:
 - `beats_vNNN.md` (stage 1): the header without `Track:`, `## Structure` and `## Beats`. Checked with `--beats-only`.
-- `plan_vNNN.md` (stage 2): a separate file that copies the approved header, `## Structure` and `## Beats` verbatim, then
+- `plan_vNNN.md` (stage 2): a separate file that copies the header, `## Structure` and `## Beats` verbatim, then
   adds `Track:`, `## Shots`, `## Floor plan`, `## Runtime`, `## Shot notes` and `## Ledger and checks`. Because the beats
-  travel inside it, the check runs on the plan file alone. Changing a beat means a new beats version, approved again,
+  travel inside it, the check runs on the plan file alone. Changing a beat means a new beats version,
   then a new plan version.
 
 Section headings are exactly these (case-insensitive, two `#`). A full valid plan file: `example-tavern.md`.
 
 ```
-python scripts/film_production/beats_check.py plan_vNNN.md --approved beats_vNNN.md   # stage 2: everything below
+python scripts/film_production/beats_check.py plan_vNNN.md --against beats_vNNN.md   # stage 2: everything below
 python scripts/film_production/beats_check.py --beats-only beats_vNNN.md              # stage 1: header, Structure, Beats only
 ```
-`--approved <beats_vNNN.md>` (optional, normal for stage 2) also compares the plan's `## Beats` list with the approved
+`--against <beats_vNNN.md>` (optional, normal for stage 2) also compares the plan's `## Beats` list with that
 file's: same count, same numbers, same text after whitespace is normalised. It fails naming the first differing beat
-(`beat 7 differs from the approved file: plan has ..., approved has ...`), or the first extra beat when the counts differ.
+(`beat 7 differs from the beats file: plan has ..., the file has ...`), or the first extra beat when the counts differ.
 Without the flag the check cannot know the copy is faithful.
 Exit 0 pass, 1 plan problems (one `FAIL` line each), 2 file unreadable. On a pass it prints shots, beats, total seconds,
 seconds per beat, any `WARN`, and the cut list (`id start end dur`, cumulative seconds) that blender-previs and
@@ -33,7 +33,7 @@ Blocking: <screen sides, depth planes, heights, eyelines; "never swap sides">
 ```
 - `Location:` is required (in `beats_vNNN.md` too, since the plan copies the header; `Locations:` reads the same): the places the scene plays in, comma-separated,
   so no comma inside a name; the same name twice counts once. It is what the quick-track one-location rule reads.
-- `Track:` is required in `plan_vNNN.md` and absent from `beats_vNNN.md`; the director approves it with the plan. `full` = plan -> director's pre-vis (stills + animatic) -> blockout. `quick` = plan -> blockout
+- `Track:` is required in `plan_vNNN.md` and absent from `beats_vNNN.md`; it is the scene's track while the plan is in use. `full` = plan -> director's pre-vis (stills + animatic) -> blockout. `quick` = plan -> blockout
   directly, allowed only when the scene is at most 15 s, at most 4 shots, one location, and the director chooses it. The
   check enforces the seconds, shot and one-location limits. `direct` = plan -> references -> prompt, with no stills,
   pre-vis or blockout; the check skips only the floor plan for it (the staging the pre-vis and blockout build from).

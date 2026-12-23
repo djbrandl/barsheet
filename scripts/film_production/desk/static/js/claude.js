@@ -9,6 +9,7 @@
 
 import { api } from "./api.js";
 import { h, clear, button, spinner, errorText, fmt, modal, toast } from "./ui.js";
+import { icon, relabel } from "./icons.js";
 import { itemLabel, ramifyToggle } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
@@ -39,7 +40,7 @@ const STOP_MS = 5000; // a stopped turn's stream that has not ended by then is c
 const MODES = [
   ["ask", "Ask", "Answers. Changes nothing."],
   ["review", "Review", "Reports facts against the plan and the rules. Changes nothing."],
-  ["revise", "Revise", "Makes a new version for your verdict, or proposes the change for you to accept."],
+  ["revise", "Revise", "Makes a new version, or proposes the change for you to accept."],
   ["do", "Do", "May take the free steps."],
 ];
 const MODE_TAG = { ask: "Ask", review: "Review", revise: "Revise", do: "Do", apply: "Apply", decline: "Do not apply", ramify: "Ramifications" };
@@ -370,7 +371,7 @@ export function mountPanel(el, shell) {
   const quick = h("div", { class: "rev-cl-quick" }, quickBtns);
   const root = h("div", { class: "rev-cl", hidden: true },
     h("div", { class: "rev-cl-head" },
-      h("h2", { class: "rev-cl-title" }, "Claude"),
+      h("h2", { class: "rev-cl-title" }, icon("claude"), "Claude"),
       threadLabel,
       h("span", { class: "spacer" }),
       threadsBtn,
@@ -606,7 +607,7 @@ export function mountPanel(el, shell) {
     box.placeholder = `${plat ? "Ask the platform specialist" : general ? "Ask Claude about this world" : `Ask Claude about ${t.label}`}  ( / to write here)`;
     const r = runningT(t.project);
     const full = going || (!!r && !!next.of(t.project));
-    sendBtn.textContent = r || going ? "Send next" : "Send";
+    relabel(sendBtn, r || going ? "Send next" : "Send");
     sendBtn.disabled = !found || full || !!(r && r.stopping);
     sendBtn.title = !found ? MISSING : full ? "One next message is held already: edit it, or remove it." : r ? "Held until the running turn ends, then sent" : "";
     newBtn.disabled = !found || busyHere || t.busy;
@@ -805,7 +806,10 @@ export function mountPanel(el, shell) {
   }
 
   /** Hold what he typed or pressed behind the running turn; false when a message is held already. */
-  const holdNext = (t, text) => next.hold(t.project, { t, text, typed: true, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t) });
+  const holdNext = (t, text, typed = true) => next.hold(t.project, { t, text, typed, overOffer: !t.running && !!(t.proposal || t.learning), ...asked(t) });
+
+  /** Whether exactly this message runs in project `p` now, or is held to go next. */
+  const withClaude = (p, text) => [runningT(p), next.of(p)].some((x) => x && (x.asked || x.text) === text);
 
   /** How a message of `t` is asked, as chosen now: the mode, the model and the page he looks at. */
   const asked = (t) => ({ mode: t.mode, model: modelSel.value, focus: t.project === project && !isPlat(t.project) ? focus : null });
@@ -1027,6 +1031,7 @@ export function mountPanel(el, shell) {
     if (how.focus) body.focus = how.focus;
 
     t.running = true;
+    t.asked = message;
     t.status = statusLine(t);
     t.stopping = false;
     t.ctrl = new AbortController();
@@ -1444,10 +1449,11 @@ export function mountPanel(el, shell) {
     if (mode && MODES.some(([m]) => m === mode)) t.mode = mode;
     updateControls();
     if (typeof text === "string" && text) {
+      if (sendNow && withClaude(t.project, text)) return void toast("Claude has that already: it runs now, or goes next.", "info"); // a second press
       if (sendNow && claudeFound() && !t.busy && !goingNext(t.project)) {
         const r = runningT(t.project);
         if (!r) return void send(text);
-        if (!r.stopping && holdNext(t, text)) return;
+        if (!r.stopping && holdNext(t, text, false)) return;
       }
       putText(text);
       return;

@@ -5,10 +5,11 @@ The place is `backups/<world>/` beside the `projects` folder (for a world kept a
 inside the world (pipelines/film/rules.md):
 
   removed/<when>_<change>/    one per save that took something out: removed.json (when, who, what, its files),
-                              production.json as it was before, files/ with the files the removal deletes
+                              production.json as it was before, files/ with the files the removal deletes; for an edit in
+                              place ("edit": true) only the file as it was. Emptied after a time the world sets (take)
   archives/<world>_<when>.zip the world's whole folder under its name, and MANIFEST beside it
 
-keep, kept and drop are the store of removed things. A removal that leaves its files on disk copies the ledger and names
+keep, kept, due, take, give_back and drop are the store of removed things; an archive is never emptied. A removal that leaves its files on disk copies the ledger and names
 the files; one that deletes files says so (Ledger.save(deletes=...)) and they are copied first."""
 from __future__ import annotations
 
@@ -21,13 +22,16 @@ import time
 import uuid
 import zipfile
 import zlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+
+from film_production.core import files as files_
 
 PLACE = "backups"
 MANIFEST = "barsheet_archive.json"
 FACTS = "removed.json"
+OURS = re.compile(r"\d{4}-\d\d-\d\d_\d{6}_\d{5,}(-\d+)?")  # the folder of one save's copies, as keep() names it
 LEDGER = "production.json"
 PART = ".part-"  # a copy being written; it gets its name when it is whole
 OPENING = ".opening-"  # the same for an archive being unpacked beside the worlds
@@ -113,15 +117,17 @@ def _tree(folder: Path, is_key, onerror=_raise):
 # --------------------------------------------------------------------------- what was removed
 def keep(world: Path, files: list[tuple[str, Path, bool]], facts: dict, is_key) -> Path:
     """Before a removal: copy the ledger as it is on disk, name the files of what goes ((path as the ledger has it, where
-    it is, whether the removal deletes it)) and copy those it deletes; the folder they are in. Raises OSError when a copy
-    cannot be made: then nothing may be removed."""
+    it is, whether the removal deletes it)) and copy those it deletes; the folder they are in. An edit in place (facts
+    say edit) writes over its files and takes nothing out, so the ledger is not copied. Raises OSError when a copy
+    cannot be made: then nothing may be removed or written over."""
     folder = home(world) / "removed"
     folder.mkdir(parents=True, exist_ok=True)
     _sweep(folder, PART)
     tmp = folder / f"{PART}{uuid.uuid4().hex}"
     tmp.mkdir()
     try:
-        shutil.copy2(Path(world) / LEDGER, tmp / LEDGER)
+        if not facts.get("edit"):
+            shutil.copy2(Path(world) / LEDGER, tmp / LEDGER)
         rows = []
         for i, (stored, f, deleted) in enumerate(files, 1):
             why = "it was not there any more" if not f.exists() else KEY_WHY if deleted and is_key(f.name) else None
@@ -145,7 +151,7 @@ def keep(world: Path, files: list[tuple[str, Path, bool]], facts: dict, is_key) 
         (tmp / FACTS).write_text(json.dumps({**facts, "files": rows, "bytes": size}, indent=2, ensure_ascii=False) + "\n",
                                  encoding="utf-8")
         out = _free_name(folder, f"{_when()}_{facts['n']:05d}")
-        os.rename(tmp, out)
+        files_.move_new(tmp, out)
         return out
     except BaseException:
         drop(tmp)
@@ -162,11 +168,64 @@ def kept(world: Path) -> list[dict]:
         try:
             facts = json.loads((d / FACTS).read_text(encoding="utf-8"))
             out.append({"at": facts["at"], "by": facts["by"], "n": facts["n"], "said": list(facts["said"]),
-                        "files": list(facts["files"]), "bytes": int(facts["bytes"]), "id": d.name})
+                        "files": list(facts["files"]), "bytes": int(facts["bytes"]), "id": d.name,
+                        "edit": facts.get("edit") is True})
         except (OSError, ValueError, KeyError, TypeError):
             out.append({"at": None, "by": None, "n": None, "said": ["What was kept here cannot be read."], "files": [],
-                        "bytes": 0, "id": d.name})
+                        "bytes": 0, "id": d.name, "edit": False})
     return out
+
+
+def goes(name: str, days: int, since: str | None = None) -> datetime | None:
+    """When a kept folder is emptied: `days` after the date in its name, or after `since` (UTC, when the world last changed
+    its keep time) when that is later, so a shorter time takes nothing at once. None for a name keep() did not give."""
+    if not OURS.fullmatch(name):
+        return None
+    try:
+        made = datetime.strptime(name[:17], "%Y-%m-%d_%H%M%S")
+        if since:
+            made = max(made, datetime.fromisoformat(since.replace("Z", "+00:00")).astimezone().replace(tzinfo=None))
+        return made + timedelta(days=days)
+    except (ValueError, TypeError, AttributeError, OverflowError):
+        return None
+
+
+def due(world: Path, days: int, since: str | None = None) -> list[dict]:
+    """The rows of kept() whose copy was made more than `days` days ago (goes), oldest first. Never an archive."""
+    now = datetime.now()
+    return [r for r in reversed(kept(world)) if (when := goes(r["id"], days, since)) and when < now]
+
+
+def _put_in(folder: Path, row: dict) -> list[str]:
+    """The files in a kept folder that keep() did not put there: they go with it, so they are named."""
+    ours = [FACTS, LEDGER, *(f["kept"] for f in row["files"] if f.get("kept"))]
+    try:
+        found = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+    except OSError:
+        return []
+    return [x for x in found if not any(x == o or x.startswith(o + "/") for o in ours)]
+
+
+def take(world: Path, days: int, since: str | None = None) -> list[tuple[dict, Path, Path]]:
+    """Set aside what is due, so it is listed no more: [(its row, where it was, where it is)], for the caller to drop or
+    to give back. What cannot be moved now is left for the next time."""
+    folder, out = home(world) / "removed", []
+    for r in due(world, days, since):
+        d, gone = folder / r["id"], folder / f"{PART}{uuid.uuid4().hex}"
+        try:
+            os.rename(d, gone)
+        except OSError:
+            continue
+        out.append(({**r, "put_in": _put_in(gone, r)}, d, gone))
+    return out
+
+
+def give_back(taken: list[tuple[dict, Path, Path]]) -> None:
+    for _, d, gone in taken:
+        try:
+            files_.move_new(gone, d)
+        except OSError:
+            continue
 
 
 def drop(folder: Path) -> None:

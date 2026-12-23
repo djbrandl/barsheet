@@ -212,7 +212,7 @@ class Client:
 def quick(monkeypatch):
     sys.path.insert(0, str(TOOLS))
     from film_production import still_run
-    for name in ("POLL_S", "CLOSED_S", "STOP_WAIT_S"):
+    for name in ("POLL_S", "CLOSED_S", "STOP_WAIT_S", "MUTE_S"):
         monkeypatch.setattr(still_run, name, 0)
     return still_run
 
@@ -238,6 +238,69 @@ def test_a_stop_takes_only_its_own_job_out_of_comfyui(quick, tmp_path, queue, po
     stop.touch()
     c = Client(*[queue] * 6)
     assert quick.follow(c, "p1", stop)[1] == "stopped" and c.posts == posts
+
+
+def test_a_job_that_began_just_as_it_was_stopped_is_stopped_too(quick, tmp_path):
+    stop = tmp_path / "x.stop"
+    stop.touch()
+    waits, runs_ = {"queue_running": [OTHER], "queue_pending": [OURS]}, {"queue_running": [OURS]}
+    c = Client(waits, runs_, runs_, runs_)
+    quick.STOP_WAIT_S = 60
+    assert quick.follow(c, "p1", stop)[1] == "stopped"
+    assert c.posts == [("/queue", {"delete": ["p1"]}), ("/interrupt", {"prompt_id": "p1"})]
+
+
+class Mute(Client):
+    """Its queue answers; a job's record is a 500 for the first `n` asks."""
+    n = 0
+
+    def _get(self, path):
+        if path != "/queue" and self.n:
+            self.n -= 1
+            raise RuntimeError("GET -> 500")
+        return super()._get(path)
+
+
+def test_a_job_the_queue_still_holds_is_waited_for_whatever_else_is_answered(quick, monkeypatch):
+    c = Mute(*[{"queue_running": [OURS]}] * 6, record={"status": {}})
+    c.n = 5
+    assert quick.follow(c, "p1", None) == ({"status": {}}, None, None)
+    monkeypatch.setattr(quick, "MUTE_S", 60)  # it just ended, and its record cannot be read for a moment
+    c = Mute({"queue_running": [OURS]}, record={"status": {}})
+    c.n = 9
+    assert quick.follow(c, "p1", None) == ({"status": {}}, None, None)
+
+
+def test_a_picture_is_registered_when_comfyuis_answers_were_lost(env):
+    env.comfy.lose_answer, env.comfy.mute, env.comfy.seconds = True, 4, 2
+    code, out = env.run("--go", "--seed=5")
+    assert code == 0 and f"looking for the job {env.comfy.ids[0]}" in out and entry(env.p)["path"] == "refs/r001_5.png"
+
+
+def test_a_job_that_was_not_taken_fails_at_once(quick):
+    class No:
+        def __init__(self, e): self.e = e
+        def _post(self, path, body):
+            if isinstance(self.e, Exception):
+                raise self.e
+            return self.e
+    import urllib.error
+    for e in (RuntimeError("POST /prompt -> 400: no"), urllib.error.URLError(ConnectionRefusedError()), {"error": "x"}, {}):
+        with pytest.raises((RuntimeError, OSError)):
+            quick.send(No(e), {})
+    assert quick.send(No({"prompt_id": "its own"}), {}) == "its own"
+    assert len(quick.send(No(RuntimeError("POST /prompt -> 500: late")), {})) == 36 and len(quick.send(No(TimeoutError()), {})) == 36
+
+
+def test_a_prompt_changed_during_a_render_is_said(env, capsys):
+    env.comfy.seconds = 2
+    p = going(env, "--seed=3")
+    patch(env.p, prompt="other words")
+    out = p.communicate(timeout=60)[0]
+    assert p.returncode == 0 and "its prompt was changed while it was made" in out
+    view = fp.looks.made_view(entry(env.p))
+    assert view["changed"] is True and view["prompt"].startswith("a long hall")
+    assert fp_run(env.p, "ref", "another", "r001") == 0 and entry(env.p, "r002")["prompt"].startswith("a long hall")
 
 
 def test_a_queue_that_filled_since_the_check_is_refused(env):
@@ -378,8 +441,10 @@ def test_a_canvas_job_that_ran_since_the_check_stops_the_start(desk):
 
 def test_one_press_is_enough_only_when_nothing_is_lost_and_it_is_not_known_to_be_long(desk):
     def ask(rid="r001"):
-        return desk.mgr.still_prepare("alpha", rid, desk.mgr.still_prepare("alpha", rid)["mark"])["one_press"]
-    assert ask() is True  # no picture like it was made yet: that is no reason to stop
+        L = fp.Ledger(str(desk.p)).load()
+        x = fp.find_ref(L.data, rid)
+        return desk.mgr.still_prepare("alpha", rid, fp.looks.mark(fp.looks.resolve(L.data, x), x["prompt"]))["one_press"]
+    assert ask() is True  # no picture like it was made yet: nothing says it is long
     q = desk.mgr.still_prepare("alpha", "r001")
     desk.mgr.still_start("alpha", q["quote"], "r001")
     assert tool_done(desk.mgr, "alpha", "still")["state"] == "done"
@@ -398,6 +463,22 @@ def test_one_press_is_enough_only_when_nothing_is_lost_and_it_is_not_known_to_be
     desk.mgr.comfy = "http://127.0.0.1:9"  # it does not answer
     q = desk.mgr.still_prepare("alpha", "r002")
     assert q["one_press"] is False and "does not answer" in q["problems"][0]
+
+
+def test_a_press_makes_at_once_only_what_its_card_showed(desk):
+    q = desk.mgr.still_prepare("alpha", "r001")
+    desk.mgr.still_start("alpha", q["quote"], "r001")
+    assert tool_done(desk.mgr, "alpha", "still")["state"] == "done"
+    shown = fp.looks.made_view(entry(desk.p))["mark"]  # what "Another like this" on it makes
+    assert fp_run(desk.p, "ref", "another", "r001") == 0
+    ask = lambda mark: {k: desk.mgr.still_prepare("alpha", "r002", mark)[k] for k in ("one_press", "changed")}  # noqa: E731
+    assert ask(shown) == {"one_press": True, "changed": False}
+    assert ask(None) == {"one_press": False, "changed": False} and ask(["x"])["one_press"] is False  # nothing says what was shown
+    patch(desk.p, "r002", prompt="other words")
+    assert ask(shown) == {"one_press": False, "changed": True}
+    like = entry(desk.p, "r002")["like"]
+    patch(desk.p, "r002", prompt="a long hall,\none warm lamp", like={**like, "recipe": recipe()})  # another look, the same words
+    assert ask(shown) == {"one_press": False, "changed": True}
 
 
 def test_the_desk_says_how_a_failed_picture_ended(desk):
@@ -426,7 +507,7 @@ def test_the_desk_stops_the_picture_it_makes_and_only_that(desk):
     assert desk.mgr.still_stop("alpha", "r001") == {"ok": True}
     run = tool_done(desk.mgr, "alpha", "still")
     assert (run["state"], run["outcome"]) == ("stopped", "The picture was stopped; nothing changed.")
-    assert desk.comfy.posts == [("/interrupt", {"prompt_id": "p1"})] and entry(desk.p)["wanted"] is True
+    assert desk.comfy.posts == [("/interrupt", {"prompt_id": desk.comfy.ids[0]})] and entry(desk.p)["wanted"] is True
     assert not list((desk.p / "takes/runs").glob("*.stop")) and not desk.mgr.busy()
 
 

@@ -13,6 +13,8 @@ import json
 import re
 from pathlib import Path
 
+from film_production.core import files as files_
+
 SCHEMA = "comfyui_recipe/v1"
 ROUTE = "krea2"  # the library route these recipes render on: this PC's ComfyUI
 # The Krea 2 guide's Turbo settings (_shared/models/krea under comfy_home): what applies where no look is chosen.
@@ -61,6 +63,7 @@ _read: dict[str, tuple] = {}  # {recipe file: (its time and size, the recipe)}, 
 
 def _recipe(f: Path):
     """A recipe file's content when it is a Krea recipe; None for anything else."""
+    mark = None
     try:
         st = f.stat()
         mark = (st.st_mtime_ns, st.st_size)
@@ -69,6 +72,9 @@ def _recipe(f: Path):
             krea = isinstance(data, dict) and data.get("model_family") == GUIDE["model_family"]
             _read[str(f)] = (mark, data if krea else None)
         return _read[str(f)][1]
+    except RecursionError:  # nested too deep to read
+        _read[str(f)] = (mark, None)
+        return None
     except (OSError, ValueError):
         return None
 
@@ -95,9 +101,8 @@ def find_recipes(home: Path, words: str, limit: int = FOUND_MAX) -> dict:
 
 def read_recipe(home: Path, name: str) -> dict:
     """One recipe by its name in the workspace's recipe folder. ValueError: a sentence for the director."""
-    root = (Path(home) / RECIPES).resolve()
-    f = (root / (name.strip().replace("\\", "/").removesuffix(".json") + ".json")).resolve()
-    if not f.is_relative_to(root) or not f.is_file():
+    f = files_.resolve_inside(Path(home) / RECIPES, name.strip().replace("\\", "/").removesuffix(".json") + ".json")
+    if f is None or not f.is_file():
         raise ValueError(f"There is no recipe '{name}' in the ComfyUI workspace.")
     r = _recipe(f)
     if r is None:
@@ -107,6 +112,11 @@ def read_recipe(home: Path, name: str) -> dict:
 
 def _number(v, lo=-1e9, hi=1e9, whole=False) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi and (not whole or v == int(v))
+
+
+def _writable(text: str) -> bool:
+    """Whether a text can be written to a file: a JSON file may hold half of a character pair."""
+    return not re.search("[\ud800-\udfff]", text)
 
 
 def _name(v) -> bool:
@@ -152,6 +162,8 @@ def from_recipe(recipe: dict) -> tuple[dict, list[str]]:
     negative = as_dict(recipe.get("prompts")).get("negative")
     if not isinstance(negative, (str, type(None))):
         raise ValueError("The recipe's negative prompt is not text but comes from another node, so it cannot be a look.")
+    if not _writable(negative or ""):
+        raise ValueError("The recipe's negative prompt holds a broken character, so it cannot be a look.")
     out["prompts"]["negative"] = negative or ""
     strange += [f"prompts {k}" for k in as_dict(recipe.get("prompts")) if k not in out["prompts"]]
     given = recipe.get("loras")
@@ -169,6 +181,9 @@ def from_recipe(recipe: dict) -> tuple[dict, list[str]]:
             notes.append(f"The LoRA {name} is in the recipe twice. The later one"
                          + (f", at {x['strength']}," if _number(x.get("strength")) else "") + " is left out.")
             continue
+        if _number(x.get("strength_clip")) and _number(x.get("strength")) and x["strength_clip"] != x["strength"]:
+            notes.append(f"The LoRA {name} has its own strength for the text encoder, {x['strength_clip']}. It is kept with the look but "
+                         "not sent: pictures made here use its one strength.")
         if x.get("curve"):
             notes.append(f"The strength curve of the LoRA {name} is left out; its one strength is used.")
         new = {"path": x["path"], "strength": x.get("strength"), "on": x.get("on") is True}
@@ -179,14 +194,14 @@ def from_recipe(recipe: dict) -> tuple[dict, list[str]]:
             notes.append(f"The strength of the LoRA {name} is not a number from -100 to 100, so it is 1.")
         if "strength_clip" in x and (x["strength_clip"] is None or _number(x["strength_clip"], -100, 100)):
             new["strength_clip"] = x["strength_clip"]
-        if isinstance(x.get("trigger"), str) and len(x["trigger"]) <= TRIGGER_MAX:
+        if isinstance(x.get("trigger"), str) and len(x["trigger"]) <= TRIGGER_MAX and _writable(x["trigger"]):
             new["trigger"] = x["trigger"]
         elif x.get("trigger") is not None:
-            notes.append(f"The trigger words of the LoRA {name} are no short text, so they are left out.")
+            notes.append(f"The trigger words of the LoRA {name} are no short text that can be read, so they are left out.")
         new.update({k: x[k] for k in ("sha256", "autov2") if _name(x.get(k))})
         strange += [f"LoRA {k}" for k in x if k not in LORA_KEYS and k != "curve"]
         out["loras"].append({k: new[k] for k in LORA_KEYS if k in new})
-    strange = list(dict.fromkeys(" ".join(x.split())[:60] for x in strange))
+    strange = list(dict.fromkeys(" ".join(x.encode("utf-8", "replace").decode().split())[:60] for x in strange))
     if strange:
         notes.append("Left out, because a look has no such setting: " + ", ".join(strange[:10])
                      + (f" and {len(strange) - 10} more" if len(strange) > 10 else "") + ".")
@@ -347,11 +362,26 @@ def made_with(entry) -> dict:
 
 
 def film_of(data: dict, entry: dict) -> dict | None:
-    """The film a picture is for: the one all its scenes are in, or the world's only film."""
+    """The film a picture is for: the one all its scenes are in, or the world's only film. A film and its variants count as
+    one: the picture is the film's that the others were made from, so making a variant changes no picture's look."""
     films = {f["id"]: f for f in data.get("films") or []}
-    named = entry.get("scenes") or []
+    named = entry.get("scenes") if isinstance(entry.get("scenes"), list) else []
     ids = {sc.get("film") for sc in data["scenes"] if sc["id"] in named} if named else set(films)
-    return films.get(next(iter(ids))) if len(ids) == 1 else None
+
+    def line(fid) -> list:
+        """The film and those it was made from, the nearest first; one in between may be gone from the world."""
+        out, next_ = [], [fid]
+        while next_:
+            fid = next_.pop(0)
+            if fid in out:
+                continue
+            out.append(fid)
+            was = as_dict(as_dict(films.get(fid)).get("forked_from"))
+            next_ += [x for x in (was.get("film"), *(was.get("films") if isinstance(was.get("films"), list) else [])) if isinstance(x, str)]
+        return out
+
+    lines = [line(fid) for fid in ids]
+    return next((films[fid] for fid in (lines or [[]])[0] if fid in films and all(fid in x for x in lines)), None)
 
 
 def resolve(data: dict, entry: dict) -> dict:
@@ -433,18 +463,20 @@ def made_view(entry: dict) -> dict:
     if not made and hand.get("by") == "hand":  # as the desk laid it out; what was sent is the director's
         refs = hand.get("references")
         return {"by_run": False, "by_hand": True, "prompt": hand.get("prompt") or None, "look": None, "seed": None,
-                "route": hand.get("route") or None, "references": refs if isinstance(refs, list) else None, "settings": None}
+                "route": hand.get("route") or None, "references": refs if isinstance(refs, list) else None, "settings": None, "changed": hand.get("changed") is True}
     if not made:
         return {"by_run": False, "prompt": entry.get("prompt") or None, "look": None, "seed": None,
                 "route": entry.get("route") or None, "references": None, "settings": None}
     recipe, refs = made["recipe"], made.get("references")
+    words = next((x for x in (made.get("prompt"), entry.get("prompt")) if isinstance(x, str) and x), "")
     look = as_dict(made.get("look"))
     return {"by_run": True, "prompt": as_dict(recipe.get("prompts")).get("positive") or None,
             "negative": negative_of(recipe) or None,
             "look": {k: look.get(k) for k in ("id", "title", "source", "of")} if look else None,
             "seed": as_dict(recipe.get("sampler")).get("seed"), "route": made.get("route") or entry.get("route") or None,
             "references": refs if isinstance(refs, list) else None, "settings": facts(recipe), "edit": bool(made.get("edit")),
-            "start": as_dict(made.get("start")).get("of"), "graph": made.get("graph") is True}
+            "start": as_dict(made.get("start")).get("of"), "graph": made.get("graph") is True, "changed": made.get("changed") is True,
+            "mark": mark(resolve({}, {"like": like_of(entry)}), words)}  # of "another like this"
 
 
 def like_of(entry: dict) -> dict:

@@ -424,3 +424,52 @@ def test_the_trigger_words_of_what_is_on_come_first_and_once(prompt, sent):
             {"path": "x", "strength": 1, "on": True, "trigger": "Grainy Film"},
             {"path": ZOOM, "strength": 1, "on": False, "trigger": "zoomed"}, {"path": "y", "strength": 1, "on": True, "trigger": 7}]
     assert looks.sent(recipe(loras=rows), prompt, 1)["prompts"]["positive"] == sent
+
+
+def test_one_odd_recipe_file_does_not_stop_the_search(pdesk, home):  # noqa: F811
+    root = home / looks.RECIPES / "krea"
+    deep = json.dumps(recipe(notes="HERE")).replace('"HERE"', "[" * 200000 + "]" * 200000)
+    (root / "deep.json").write_text(deep, encoding="utf-8")
+    (root / "half.json").write_text(json.dumps(recipe(prompts={"positive": "", "negative": "bad \ud800"})), encoding="utf-8")
+    (root / "keys.json").write_text(json.dumps(recipe(**{"odd\ud800": 1})), encoding="utf-8")
+    code, got = pdesk.get("/api/recipes?q=krea")[:2]
+    rows = {r["name"]: r for r in got["recipes"]}
+    assert code == 200 and set(rows) == {"krea/bare", "krea/lighthouse", "krea/half", "krea/keys"}
+    assert rows["krea/half"]["settings"] is None and "broken character" in rows["krea/half"]["why"]
+    assert "krea/deep" in refused(pdesk, {"op": "look.add", "recipe": "krea/deep"})
+    assert "broken character" in refused(pdesk, {"op": "look.add", "recipe": "krea/half"})
+    assert any("no such setting: odd" in x for x in ok(pdesk, {"op": "look.add", "recipe": "krea/keys"})["lines"])
+
+
+def test_a_strength_for_the_text_encoder_is_said_not_to_be_sent():
+    row_ = {"path": INK, "strength": 0.8, "on": True}
+    assert any("not sent" in x and "0.3" in x for x in looks.from_recipe(recipe(loras=[{**row_, "strength_clip": 0.3}]))[1])
+    assert looks.from_recipe(recipe(loras=[{**row_, "strength_clip": 0.8}]))[1] == []
+
+
+def test_a_variant_changes_no_pictures_look(pdesk, home):  # noqa: F811
+    d, p = pdesk, str(pdesk.projects / "beta")
+    ids = [f["id"] for f in d.ledger("beta")["films"]]
+    assert len(ids) == 1
+    ok(d, {"op": "look.add", "title": "dusk"})
+    ok(d, {"op": "look.use", "id": "LK001", "film": ids[0]})
+    new = lambda **more: ok(d, {"op": "ref.want", "kind": "image", "about": "a car", "route": "krea2", **more})["change"]["item"].split(":")[1]  # noqa: E731
+    free, tied = new(), new(scenes=[d.ledger("beta")["scenes"][0]["id"]])
+    now_ = lambda rid: (row(d, rid)["look_now"]["id"], row(d, rid)["look_now"]["of"])  # noqa: E731
+    assert now_(free) == now_(tied) == ("LK001", ids[0])
+    assert fp.main(["film", p, "fork", ids[0]]) == 0
+    v1 = d.ledger("beta")["films"][-1]["id"]
+    assert fp.main(["film", p, "fork", v1]) == 0
+    v2 = d.ledger("beta")["films"][-1]["id"]
+    ok(d, {"op": "look.add", "title": "noon"})
+    ok(d, {"op": "look.use", "id": "LK002", "film": v1})
+    assert now_(free) == now_(tied) == ("LK001", ids[0])
+    of = lambda fid: next(s["id"] for s in d.ledger("beta")["scenes"] if s["film"] == fid)  # noqa: E731
+    assert now_(new(scenes=[of(v1)])) == ("LK002", v1)       # the film it is made in
+    assert now_(new(scenes=[of(v1), of(v2)])) == ("LK002", v1)  # the one the other was made from
+    both = new(scenes=[of(ids[0]), of(v2)])
+    assert now_(both) == now_(free) == ("LK001", ids[0])
+    assert fp.main(["film", p, "remove", v1]) == 0           # the one in between goes: the line to the first stays
+    assert now_(both) == now_(free) == ("LK001", ids[0])
+    ok(d, {"op": "film.add", "title": "Another film"})
+    assert now_(free) == (None, None) and now_(tied) == ("LK001", ids[0])  # two films: neither is meant

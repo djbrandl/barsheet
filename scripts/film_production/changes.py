@@ -13,7 +13,7 @@ import copy
 
 MISSING = object()  # no value at all, which is not the value None
 ORDER = "(order)"
-NOT_RECORDED = ("updated", "log", "bar_s", "removed_max")  # follow from the rest, or only ever go up (as *_seq does)
+NOT_RECORDED = ("updated", "log", "bar_s", "removed_max", "bin_since")  # follow from the rest, or only ever go up (as *_seq does)
 NAMED = (("bible", "cast"), ("bible", "locations"), ("gates",))  # held by name: their keys are names, never fields
 # what later work stands on: put back only while it is still as the change left it
 STANDING = ("current", "verdict", "state", "grade")
@@ -133,7 +133,8 @@ def _put_back(data, c: dict) -> None:
         return
     if not diff(now, before, tuple(path)):
         return
-    if diff(now, after, tuple(path)) and (k in STANDING or not all(_plain(x) for x in (now, before, after))):
+    standing = k in STANDING or (k == "sha1" and path[-3:-2] == ["versions"])  # a version's words, edited in place
+    if diff(now, after, tuple(path)) and (standing or not all(_plain(x) for x in (now, before, after))):
         raise ChangedSince(path)
     if isinstance(box, dict):
         if before is MISSING:

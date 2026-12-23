@@ -5,6 +5,7 @@ const camel = (s) => s.replace(/-(\w)/g, (_, c) => c.toUpperCase());
 class Node {
   constructor() { this.childNodes = []; this.parentNode = null; this.on = {}; }
   get firstChild() { return this.childNodes[0] || null; }
+  get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
   get parentElement() { return this.parentNode; }
   get isConnected() { return this === document.body || !!(this.parentNode && this.parentNode.isConnected); }
   appendChild(c) { c.remove(); this.childNodes.push(c); c.parentNode = this; return c; }
@@ -12,6 +13,7 @@ class Node {
   removeChild(c) { this.childNodes.splice(this.childNodes.indexOf(c), 1); c.parentNode = null; return c; }
   remove() { if (this.parentNode) this.parentNode.removeChild(this); }
   replaceWith(c) { const p = this.parentNode; c.remove(); p.childNodes.splice(p.childNodes.indexOf(this), 1, c); c.parentNode = p; this.parentNode = null; }
+  replaceChildren(...all) { this.textContent = ""; this.append(...all); }
   contains(c) { return !!c && (c === this || this.contains(c.parentNode)); }
   addEventListener(name, fn) { (this.on[name] ||= new Set()).add(fn); }
   removeEventListener(name, fn) { if (this.on[name]) this.on[name].delete(fn); }
@@ -21,8 +23,10 @@ class Node {
   set textContent(t) { for (const c of [...this.childNodes]) c.remove(); if (t !== "") this.appendChild(document.createTextNode(String(t))); }
 }
 
+Node.TEXT_NODE = 3;
+
 class Text extends Node {
-  constructor(t) { super(); this.data = t; }
+  constructor(t) { super(); this.data = t; this.nodeType = Node.TEXT_NODE; }
   get textContent() { return this.data; }
 }
 
@@ -85,7 +89,7 @@ globalThis.place = () => ({ top: 0, bottom: 10, left: 0, right: 100 });
 globalThis.Node = Node;
 globalThis.IntersectionObserver = Watcher;
 globalThis.ResizeObserver = Watcher;
-globalThis.document = Object.assign(new Node(), { createElement: (t) => new Element(t), createTextNode: (t) => new Text(t), activeElement: null });
+globalThis.document = Object.assign(new Node(), { createElement: (t) => new Element(t), createElementNS: (ns, t) => new Element(t), createTextNode: (t) => new Text(t), activeElement: null });
 document.body = new Element("body");
 document.documentElement = document.body;
 document.querySelector = (s) => document.body.querySelector(s);

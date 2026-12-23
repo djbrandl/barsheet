@@ -57,7 +57,7 @@ export const api = {
   /** Every tool looked at now: {tools: [{id, name, use, wired, reach, key, blocked: [{work, why}]}]}. */
   healthTools: () => request("GET", "/api/health/tools"),
   projects: () => request("GET", "/api/projects"),
-  /** Every verdict waiting on the director: {worlds: [{name, title, films, items, error}]}. */
+  /** Takes to pick and runs that failed or are not fetched: {worlds: [{name, title, films, items, error}]}. */
   waiting: () => request("GET", "/api/waiting"),
   /** {going: [...], rows: [...], unread, broken, total}: the run queue of every world (desk/run_queue.py view). */
   queue: () => request("GET", "/api/queue"),
@@ -120,6 +120,7 @@ export const api = {
   /** body: {quote, confirm_usd, label, changed?} */
   runStart: (p, body) => request("POST", pUrl(p, "/run/start"), body),
   /** body: {job, request_id}; fetches a result already paid for. */
+  runNotMade: (p, body) => request("POST", pUrl(p, "/run/not-made"), body),
   runResume: (p, body) => request("POST", pUrl(p, "/run/resume"), body),
   /** params: {seconds, res, guide, runs, route} */
   price: (params) => request("GET", "/api/price?" + query(params)),
@@ -154,18 +155,20 @@ export const api = {
   symptoms: () => request("GET", "/api/symptoms"),
   /** {film, scope, story: {versions, current, text}, script: {...}, song: {...}} */
   story: (p, film) => request("GET", pUrl(p, "/story" + filmQuery(film))),
+  /** Two versions of a text side by side: {versions, current, a, b, rows}. */
+  compare: (p, { scope, kind, a, b }) => request("GET", pUrl(p, "/compare?" + query({ scope, kind, a, b }))),
   /** One job: {job, scene, package, problems, package_error, written, prompt, refs, takes}. */
   job: (p, id) => request("GET", pUrl(p, "/job?" + query({ id }))),
   /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */
   affected: (p) => request("GET", pUrl(p, "/affected")),
-  /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s, idea_waits}|null}], world}: what is out of date and what follows. */
+  /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s}|null}], world}: what is out of date and what follows. */
   outOfDate: (p, film) => request("GET", pUrl(p, "/out-of-date") + filmQuery(film)),
   /** The reports registered on an item: {reports: [{id, by, model, date, path, stale, verified, file}]}. */
   reviews: (p, key) => request("GET", pUrl(p, "/reviews?" + query({ key }))),
-  /** An item's changes, newest first: {changes: [{n, at, by, events, fields, elsewhere, reverted_by, stays}], older, next}. */
+  /** An item's changes, newest first: {changes: [{n, at, by, events, fields, elsewhere, reverts, reverted_by, stays}], older, next}. */
   activity: (p, item, before) => request("GET", pUrl(p, "/activity?" + query({ item, before }))),
-  /** What reverting change `n` would put back: {n, refused, seen, fields}. */
-  revertPreview: (p, n) => request("GET", pUrl(p, "/activity/preview?" + query({ n }))),
+  /** What undoing change `n` ("last": the newest that stands, of `item` or the world) would put back: {n, at, by, events, refused, seen, fields, texts, notices}; n null: none. */
+  revertPreview: (p, n, item = null) => request("GET", pUrl(p, "/activity/preview?" + query({ n, item }))),
   /** A project text file as text: {text, truncated}. */
   projectText: (p, path) => request("GET", pUrl(p, "/text?" + query({ path }))),
   /** The film platform: {inbox, capabilities}. */
@@ -258,7 +261,7 @@ export const api = {
   builds: () => request("GET", "/api/builds"),
   /** The Krea LoRAs on this PC whose folder and name hold the words: {loras: [row], more, there}. */
   loras: (words) => request("GET", `/api/loras?q=${encodeURIComponent(words)}`),
-  /** One wanted picture on this PC (Krea 2): prepare {id}, start {quote, confirm: id}, stop {id}. */
+  /** One wanted picture on this PC (Krea 2): prepare {id, mark: the assets read's, of what the card showed}, start {quote, confirm: id}, stop {id}. */
   stillPrepare: (p, body) => request("POST", pUrl(p, "/still/prepare"), body),
   stillStart: (p, body) => request("POST", pUrl(p, "/still/start"), body),
   /** Lay out the prompt and the references of a picture made by hand {id, prompt: the words copied} and open their folder: {folder, opened, references}. */

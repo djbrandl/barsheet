@@ -9,9 +9,8 @@ steps are done; f02 with neither, so they are skipped), locks in each state, a w
 route nano-banana-3, two rejected takes sharing a symptom, a draft job with no guide video, a budget and two costs,
 a test only the take log holds, a request of j_d sent and not fetched, a cast member with no picture, two wanted pictures
 on the Krea 2 route (one with no prompt); project h3demo (the target tests' fixture) for the local render; project doors,
-whose new idea leaves every text after it out of date. The stand-in ComfyUI says its last job was the canvas's. Verdicts
-wait in both: in alpha a take, a board, stills, texts of its
-films and the song; in h3demo a prompt.
+whose new idea leaves every text after it out of date. The stand-in ComfyUI says its last job was the canvas's. In alpha
+a take waits to be picked, and a paid run of j_old was refused by the provider.
 """
 from __future__ import annotations
 
@@ -97,12 +96,11 @@ def seed_alpha(tfd, tfr, projects: Path) -> Path:
     led["scenes"][0]["jobs"][0]["takes"][1]["symptoms"] = ["camera"]
     (alpha / "production.json").write_text(json.dumps(led, indent=2), encoding="utf-8")
     run("take", "j_a", "1", "reject", "--symptom", "camera", "--symptom", "identity")
-    # j_a runnable on the stand-in runner (a waiver, as the tests do), and a draft job with no guide video
+    # j_a runnable on the stand-in runner, and a draft job with no guide video
     tfd.touch(alpha / "jobs/j_a/job.json", json.dumps({
         "route": "fal-seedance", "price": {"usd": 1.32},
         "inputs": {"prompt_file": "prompt.txt", "duration": 5, "resolution": "480p", "reference_videos": ["clip.mp4"]}}))
     tfd.edit_ledger_job(alpha, "j_a", sha1=fp.file_sha1(alpha / "jobs/j_a/prompt.txt"))
-    tfd.waive(alpha, "j_a", "scratch desk")
     tfr.add_no_guide_job(alpha, "j_d", "draft")
     tfd.touch(alpha / "jobs/j_d/take_1.json", json.dumps({"route": "fal-seedance", "prediction_id": "fake-0123456789ab",
                                                           "price_estimate_usd": 1.1}))
@@ -122,8 +120,10 @@ def seed_alpha(tfd, tfr, projects: Path) -> Path:
                     "--at", "4"]) in (0, None)
     tfd.touch(alpha / "refs/_inbox/finished_track.wav", wav)
     from test_targets import png
-    # verdicts that wait: a third take of j_a, a board, the second film's beats, the song brief
+    # what waits: a third take of j_a to pick, and a run of j_old the provider refused (a record and no video)
+    run("take", "j_old", "add", tfd.touch(alpha / "jobs/j_old/take_1.json", json.dumps({"error": "refused"})), "--usd", "0")
     run("take", "j_a", "add", tfd.touch(alpha / "jobs/j_a/take_3.mp4", bytes(range(256)) * 3), "--usd", "0.5")
+    # texts and pictures, each in use as it is written: a board, the second film's beats, the song brief
     run("art", "sh005", "board", "add", tfd.touch(alpha / "boards/sh005_v001.png", png(64, 36)))
     run("art", "s02", "beats", "add", tfd.touch(alpha / "beats_s02.md", "1. The door is still open.\n"))
     run("art", "project", "song", "add", tfd.touch(alpha / "song_v001.md", "# Song\n\nslow, brushed drums\n"))

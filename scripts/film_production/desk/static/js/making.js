@@ -3,15 +3,16 @@
 // (scripts/film_production/pictures.py); assets.js and views/pictures.js show these blocks in their rows.
 
 import { api } from "./api.js";
-import { h, add, clear, button, moreMenu, field, toast, modal, mediaThumb, openFile, errorText } from "./ui.js";
-import { runOp } from "./form.js";
+import { h, clear, button, moreMenu, toast, mediaThumb, openFile, errorText } from "./ui.js";
+import { runOp, fieldForm } from "./form.js";
+import { formDialog } from "./forms.js";
 import { openRun } from "./runs.js";
 import { toastUndo } from "./activity.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const MANY = 4;
 const ONE = "Makes it now, on this PC. You can stop it while it runs.";
-const SOME = `Makes ${MANY} different ones, one after another. Keep the one you like.`;
+const SEVERAL = `Make ${MANY} to choose from`; // one after another; they keep the one they like
 const HAND = "nano-banana-3"; // the route of a picture made by hand in Google's app
 const num = (id) => `no. ${parseInt(String(id).slice(1), 10)}`; // c02 as the page says it
 const itemOf = (res) => ((res && res.change && res.change.item) || "").replace(/^library:/, "");
@@ -40,15 +41,12 @@ async function openByHand(ctx, id, prompt) {
   }
 }
 
-/** The number of an item's last change, for its Undo; null when it cannot be read. */
-const lastChange = (ctx, item) => api.activity(ctx.project, item).then((r) => (arr(r.changes)[0] || {}).n || null, () => null);
-
 /** Every press that makes pictures on this PC. `mark`: the server's mark of what the page showed of it; when it would make
     something else by now, what that is is shown first. The dialog closes by itself when all is made, and a line says so. */
-const start = (ctx, id, label, mark, more = {}) => openRun(ctx, { kind: "still", item: id, press: true, label, mark, ...more,
-  told: async (run) => {
-    const n = run.n ? null : await lastChange(ctx, `library:${id}`); // one of several is undone by not keeping it
-    toastUndo(ctx, run.outcome, n);
+export const start = (ctx, id, label, mark, more = {}) => openRun(ctx, { kind: "still", item: id, press: true, label, mark, ...more,
+  told: (run) => {
+    if (run.n) toast(run.outcome, "ok"); // one of several is undone by not keeping it
+    else toastUndo(ctx, run.outcome, `library:${id}`, label);
     ctx.refreshAll().catch(() => {});
   } });
 
@@ -87,7 +85,7 @@ export function makeMissing(ctx, kind, x, { model, out, href }) {
   if (m.by_hand) return h("div", { class: "row wrap" }, button("Make it by hand", { small: true, kind: "small primary", title: `${x.name} is a real design: the prompt is copied and a folder opens with its source pictures. Nothing is sent`, onClick: press() }));
   return h("div", { class: "row wrap" },
     button("Make it", { small: true, kind: "small primary", title: `${ONE} It becomes ${x.name}'s ${what}.`, onClick: press({}) }),
-    button(`Make ${MANY} to choose from`, { small: true, title: `${SOME} That one becomes ${x.name}'s ${what}.`, onClick: press({ n: MANY }) }));
+    moreMenu(`${x.name}'s ${what}`, [[SEVERAL, press({ n: MANY })]]));
 }
 
 /** The words a missing sheet or plate would be made from, folded. */
@@ -114,10 +112,10 @@ export function makePresses(ctx, e, { out, model }) {
     if (ok) start(ctx, e.id, e.about || e.id, e.mark, more);
     if (ok && !(e.prompt && e.route === "krea2")) ctx.refreshAll().catch(() => {});
   };
-  const none = "Nothing is written about it yet";
+  const some = arr(e.candidates).some((c) => !c.removed); // then the next press is to keep one of them
   return h("div", { class: "row wrap" },
-    button("Make it on this PC", { small: true, kind: "small primary", disabled: !words, title: words ? ONE : none, onClick: press() }),
-    button(`Make ${MANY} to choose from`, { small: true, disabled: !words, title: words ? SOME : none, onClick: press({ n: MANY }) }));
+    button("Make it on this PC", { small: true, kind: some ? "small" : "small primary", disabled: !words, title: words ? ONE : "Nothing is written about it yet", onClick: press() }),
+    words ? moreMenu(e.id, [[some ? `Make ${MANY} more to choose from` : SEVERAL, press({ n: MANY })]]) : null);
 }
 
 /** The by-hand press for an entry without a prompt: the words it copies are written on it first. */
@@ -165,24 +163,25 @@ export function handOnly(ctx, e, { out, model }) {
     } })));
 }
 
-/** The new looks made from a picture (`of`: cast:Mara, library:r005), by their change. */
-export function newLooks(library, of, { href }) {
-  const rows = arr(library).filter((e) => e.parent && e.parent.of === of);
+/** The new looks made from a picture, by their change; `from(parent)`: whether one comes from it. */
+export function newLooks(library, from, { href }) {
+  const rows = arr(library).filter((e) => e.parent && from(e.parent));
   return rows.length ? h("p", { class: "small" }, h("span", { class: "muted" }, rows.length === 1 ? "New look: " : "New looks: "),
     rows.map((e, i) => [i ? "; " : "", h("a", { href: href("assets", `library:${e.id}`) }, e.parent.change || e.id), e.wanted ? h("span", { class: "muted" }, " (not made yet)") : null])) : null;
 }
 
 /** On a cast member's or place's card: the other pictures that were made for its sheet or plate, when there are. */
-export function othersFor(library, key, file, { href }) {
-  const e = arr(library).find((x) => !x.wanted && x.fills === key && file && x.path === file.path);
-  const n = e ? arr(e.candidates).filter((c) => !c.rejected && !c.kept).length : 0;
+export function othersFor(library, file, { href }) {
+  const e = arr(library).find((x) => !x.wanted && file && x.path === file.path);
+  const n = e ? arr(e.candidates).filter((c) => !c.removed && !c.in_use).length : 0;
   return n && !e.stays ? h("p", { class: "small" }, h("a", { href: href("assets", `library:${e.id}`) }, `${n} ${n === 1 ? "other" : "others"} to choose from`)) : null;
 }
 
-/** For the picture of a new look: the press that makes it the sheet of the cast member it was made from. */
-function useAsSheet(ctx, e, name, { out, model }) {
+/** For the picture of a new look: the press that makes it the sheet of the cast member whose sheet it came from. */
+function useAsSheet(ctx, e, { out, model }) {
   const p = e.parent;
-  if (e.wanted || p.gone || !e.file || !e.file.exists) return null;
+  const name = p.sheet_of;
+  if (!name || e.wanted || p.gone || !e.file || !e.file.exists) return null;
   if (p.in_use) return h("div", { class: "small muted" }, `It is ${name}'s sheet now.`);
   if (p.locked) return h("div", { class: "small muted" }, `${name} is locked, so the sheet stays as it is.`);
   let busy = false;
@@ -192,7 +191,7 @@ function useAsSheet(ctx, e, name, { out, model }) {
     const res = await runOp(ctx.project, { op: "cast.set", name, sheet: e.path }, { host: out, model });
     busy = false;
     if (!res) return;
-    toastUndo(ctx, `${name}'s sheet is this picture now.`, await lastChange(ctx, `cast:${name}`));
+    toastUndo(ctx, `${name}'s sheet is this picture now.`, `cast:${name}`, name);
     await ctx.refreshAll().catch(() => {});
   } });
 }
@@ -203,12 +202,11 @@ export function madeFor(ctx, e, { href, model }) {
   const [kind, name] = e.fills ? [e.fills.slice(0, e.fills.indexOf(":")), e.fills.slice(e.fills.indexOf(":") + 1)] : [];
   const what = kind === "cast" ? "sheet" : "plate";
   const p = e.parent;
-  const [pk, pn] = p && p.of ? [p.of.slice(0, p.of.indexOf(":")), p.of.slice(p.of.indexOf(":") + 1)] : [];
   return [
     e.wanted && name ? h("p", { class: "small muted" }, e.taken ? `${name} has a ${what} already, so this one goes to the library only.` : `It becomes ${name}'s ${what}.`) : null,
     p ? h("div", { class: "row as-parent" },
       p.file && p.file.exists ? mediaThumb(p.file, { onClick: () => openFile(p.file) }) : null,
-      h("div", { class: "small" }, h("div", {}, h("span", { class: "muted" }, "A new look from "), h("a", { href: href("assets", p.of) }, pk === "cast" ? `${pn}'s sheet` : pn)), h("div", {}, p.change || ""), pk === "cast" ? useAsSheet(ctx, e, pn, { out, model }) : null, out)) : null];
+      h("div", { class: "small" }, h("div", {}, h("span", { class: "muted" }, "A new look from "), h("a", { href: href("assets", p.of) }, p.sheet_of ? `${p.sheet_of}'s sheet` : String(p.of).replace("library:", ""))), h("div", {}, p.change || ""), useAsSheet(ctx, e, { out, model }), out)) : null];
 }
 
 /** The pictures made to choose from: side by side on a wanted entry, folded on one that has its picture. */
@@ -224,75 +222,64 @@ export function choices(ctx, e, { model, discuss }) {
     const res = await runOp(ctx.project, { op: `picture.${op}`, id: e.id, pick: c.id }, { host: out, model });
     busy = false;
     if (!res) return;
-    if (op === "keep") toastUndo(ctx, `${num(c.id).replace("no", "No")} is in use now.`, await lastChange(ctx, `library:${e.id}`));
+    toastUndo(ctx, `${num(c.id).replace("no", "No")} is ${{ keep: "in use now", remove: "removed; its file stays", restore: "back" }[op]}.`, `library:${e.id}`, e.about || e.id);
     await ctx.refreshAll().catch(() => {});
   };
   const cell = (c, rows) => {
     const there = !!c.file && c.file.exists;
-    const presses = c.kept ? [h("span", { class: "pill" }, "In use")]
+    const presses = c.in_use ? [h("span", { class: "pill" }, "In use")]
       : e.stays ? []
-      : c.rejected ? [button("Put back", { small: true, onClick: act("restore", c) })]
-      : [button(e.wanted ? "Keep" : "Use this one instead", { small: true, kind: e.wanted ? "small primary" : "small", disabled: !there, onClick: act("keep", c) }),
-        button("Reject", { small: true, title: "Folds it away; its file stays", onClick: act("reject", c) }),
-        e.wanted && c.like ? button("More like this", { small: true, disabled: !there, title: `Makes ${MANY} that keep part of this picture and paint the rest again, with the same words`, onClick: () => start(ctx, e.id, `more like ${num(c.id)}`, c.mark, { n: MANY, like: c.id }) }) : null];
+      : c.removed ? [button("Put back", { small: true, onClick: act("restore", c) })]
+      : [button(e.wanted ? "Keep" : "Use this one instead", { small: true, disabled: !there, onClick: act("keep", c) }),
+        moreMenu(num(c.id), [
+          e.wanted && c.like && there ? ["More like this", () => start(ctx, e.id, `more like ${num(c.id)}`, c.mark, { n: MANY, like: c.id })] : null,
+          ["Remove", act("remove", c)]])];
     return h("div", { class: "as-choice", dataset: { pick: c.id } },
       mediaThumb(c.file || { exists: false, kind: "image", name: c.id }, { shape: "as-choice-thumb", onClick: there ? () => openFile(c.file, ctx.project, files(rows), { discuss }) : undefined }),
       h("div", { class: "small", title: c.seed === null || c.seed === undefined ? "" : `seed ${c.seed}` }, num(c.id).replace("no", "No"), c.label ? `: ${c.label}` : "", c.from ? h("span", { class: "muted" }, `, made from ${num(c.from)}`) : null),
       h("div", { class: "row wrap" }, presses));
   };
   const grid = (rows) => h("div", { class: "as-choices" }, rows.map((c) => cell(c, rows)));
-  const open = all.filter((c) => !c.rejected || c.kept).sort((a, b) => !!b.kept - !!a.kept); // the one in use first
-  const others = open.filter((c) => !c.kept).length;
-  const off = all.filter((c) => c.rejected && !c.kept);
+  const open = all.filter((c) => !c.removed || c.in_use).sort((a, b) => !!b.in_use - !!a.in_use); // the one in use first
+  const others = open.filter((c) => !c.in_use).length;
+  const off = all.filter((c) => c.removed && !c.in_use);
   const folded = (words, rows) => (rows.length ? h("details", {}, h("summary", { class: "small" }, `${words} (${rows.length})`), grid(rows)) : null);
   return h("div", { class: "as-made" },
-    e.wanted ? [h("div", { class: "fm-sub" }, `To choose from (${open.length})`), open.length ? grid(open) : h("p", { class: "small faint" }, "All are rejected."), folded("Rejected", off)]
+    e.wanted ? [h("div", { class: "fm-sub" }, `To choose from (${open.length})`), open.length ? grid(open) : h("p", { class: "small faint" }, "All are removed."), folded("Removed", off)]
       : [e.stays ? h("p", { class: "small muted" }, `A take of ${e.stays} was made with this picture, so it stays. "Another like this" makes a new one.`) : null,
-        others || off.length ? h("details", {}, h("summary", { class: "small" }, others ? `${others} ${others === 1 ? "other" : "others"} ${e.stays ? "made with it" : "to choose from"}` : `Rejected (${off.length})`), grid([...open, ...off])) : null],
+        others || off.length ? h("details", {}, h("summary", { class: "small" }, others ? `${others} ${others === 1 ? "other" : "others"} ${e.stays ? "made with it" : "to choose from"}` : `Removed (${off.length})`), grid([...open, ...off])) : null],
     out);
 }
 
-/** Ask for a new look of a cast member's sheet (`of` cast:Ada) or a library picture (library:r005). */
-export function openNewLook(ctx, of, label, file, { href, model }) {
+/** Ask for a new look of a cast member's sheet (`of` cast:Ada) or a library picture (library:r005): it is wanted, linked to
+ * the picture it comes from, and the same press makes it. */
+export function openNewLook(ctx, of, label, file, { href }) {
   const cast = of.startsWith("cast:");
-  const words = h("textarea", { class: "input", rows: 3, attrs: { placeholder: "a grey wool coat, hood up", maxlength: "1500" } });
-  const route = h("select", { class: "select" }, [["krea2", "On this PC"], [HAND, "By hand, in Google's app (Nano Banana 3)"]].map(([r, w]) => h("option", { value: r }, w)));
-  const out = h("div", { class: "fm-out" });
-  let busy = false;
-  if (ctx.dialogOpened) ctx.dialogOpened();
-  const go = (make) => async () => {
-    if (busy) return;
-    busy = true;
-    const [change, by] = [words.value, route.value];
-    const res = await runOp(ctx.project, { op: cast ? "cast.newlook" : "ref.newlook", [cast ? "name" : "id"]: of.slice(of.indexOf(":") + 1), change, route: by, seen: file && file.path }, { host: out, model });
-    busy = false;
-    if (!res) return;
-    const id = madeOf(res.lines) || itemOf(res);
-    if (words.value !== change || route.value !== by) { // typed on while it was saved: that stays here, unsaved, and nothing starts
-      add(clear(out), h("div", { class: "small amber", attrs: { role: "status" } }, `${id} is added with "${change}". What you typed since is not in it: press again to add that as another one.`));
-      ctx.refreshAll().catch(() => {});
-      return;
-    }
-    m.close();
-    await ctx.refreshAll().catch(() => {});
-    const to = href("assets", `library:${id}`);
-    const model2 = make ? await api.model(ctx.project).catch(() => null) : null;
-    const e = arr(model2 && model2.library).find((x) => x.id === id);
-    const mine = e && e.route === by && e.parent && e.parent.change === change; // still the change that was typed here
-    if (make && by === "krea2") return void start(ctx, id, `a new look from ${label}`, mine ? e.mark : "", { closed: thenTo(ctx, to) });
-    ctx.navigate(to);
-    if (mine) await openByHand(ctx, id, e.prompt || "");
-  };
-  const m = modal({
-    title: `New look from ${label}`,
-    body: [
-      h("div", { class: "row as-parent" }, file && file.exists ? mediaThumb(file) : null,
-        h("p", { class: "small muted" }, "This picture stays as it is. The new look is a picture of its own.")),
-      field("What is different", words, "Only what changes. The rest is to stay the same."),
-      field("Made", route, "By hand: the prompt is copied and a folder opens with the picture. Nothing is sent."),
-      out],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Only add it to Wanted", onClick: go(false) }, { label: "Make it", kind: "primary", onClick: go(true) }],
-    onClose: () => { if (ctx.dialogClosed) ctx.dialogClosed(); },
+  return formDialog(ctx, `New look from ${label}`, {
+    ramify: false, // a new entry, which nothing uses yet
+    build: (data, again, close, added) => {
+      const form = fieldForm({
+        project: ctx.project, op: cast ? "cast.newlook" : "ref.newlook", saveLabel: "Make it", model: data.model,
+        fixed: { [cast ? "name" : "id"]: of.slice(of.indexOf(":") + 1), ...(file && file.path ? { seen: file.path } : {}) },
+        fields: [
+          { key: "change", label: "What is different", kind: "area", rows: 3, required: true, hint: "Only what changes, as \"a grey wool coat, hood up\". The rest is to stay the same." },
+          { key: "route", label: "Made", kind: "select", options: [["krea2", "On this PC"], [HAND, "By hand, in Google's app (Nano Banana 3)"]], hint: "By hand: the prompt is copied and a folder opens with the picture. Nothing is sent." }],
+        values: { change: "", route: "krea2" },
+        onSaved: async (res, sent) => {
+          added({ ...res, affected: [] }, { said: "The new look is in Wanted." });
+          const id = madeOf(res.lines) || itemOf(res);
+          const to = href("assets", `library:${id}`);
+          await ctx.refreshAll().catch(() => {});
+          const now = await api.model(ctx.project).catch(() => null);
+          const e = arr(now && now.library).find((x) => x.id === id);
+          const mine = !!e && !!e.parent && e.parent.change === sent.change.trim(); // still the change that was typed here
+          if (!sent.route || sent.route === "krea2") return void start(ctx, id, `a new look from ${label}`, mine ? e.mark : "", { closed: thenTo(ctx, to) });
+          ctx.navigate(to);
+          if (mine) await openByHand(ctx, id, e.prompt || "");
+        },
+      });
+      return { el: h("div", {}, h("div", { class: "row as-parent" }, file && file.exists ? mediaThumb(file) : null,
+        h("p", { class: "small muted" }, "This picture stays as it is. The new look is a picture of its own.")), form.el) };
+    },
   });
-  words.focus();
 }

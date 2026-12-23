@@ -44,181 +44,32 @@ import hashlib
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
 import time
 import unicodedata
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp  # noqa: E402
+from film_production.core import files  # noqa: E402
+from film_production.core.sends import (OUTPUT_FORMAT, VOICE_API as DEFAULT_API, Failed, Refused, check_api, speak,  # noqa: E402
+                                        voice_call)
 
 EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_UNREGISTERED = 0, 1, 2, 3, 4, 5
-DEFAULT_API = "https://api.elevenlabs.io"
 # The endpoint's own default model (text-to-speech/convert); the models page names it the most stable on long-form.
 DEFAULT_MODEL = "eleven_multilingual_v2"
-OUTPUT_FORMAT = "mp3_44100_128"  # the endpoint's default, named explicitly; any plan may use it
 DEFAULT_TIMEOUT_S = 120.0
 KEY_FILE = fp.ROOT / "pipelines" / "film" / "tools" / "elevenlabs_key.txt"
 VOICES_FILE = fp.ROOT / "pipelines" / "film" / "tools" / "elevenlabs_voices.json"
 VOICE_DIR = "audio/voice"
 RUNS_DIR = "takes/runs"
 MODEL_RE = re.compile(r"[a-z0-9_]{1,64}")
-CODE_RE = re.compile(r"[a-z0-9_]{1,64}")
-QUOTA_CODES = {"quota_exceeded", "insufficient_credits"}
-MAX_AUDIO_BYTES = 64 * 1024 * 1024
-MAX_JSON_BYTES = 8 * 1024 * 1024
-MAX_ERROR_BYTES = 64 * 1024
 MAX_VOICE_PAGES = 50
 LABEL_WORDS = 8
 FP_TIMEOUT_S = 120
 PANEL_REFUSAL = "a paid voice run cannot be started from the desk's Claude panel. The director starts it."
-
-
-class Refused(Exception):
-    """Nothing was sent: exit 3, message only."""
-
-
-class Failed(Exception):
-    """A request did not give what was asked: exit 4. The message is ours; status and code go to the log."""
-
-    def __init__(self, sentence: str, status=None, code: str = "none"):
-        super().__init__(sentence)
-        self.status, self.code = status, code
-
-
-# --------------------------------------------------------------------------- the address
-API_HOST = "api.elevenlabs.io"
-LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
-
-
-def check_api(url: str) -> str:
-    """The key goes to exactly two kinds of address: https://api.elevenlabs.io (default port, no path), or this PC
-    (127.0.0.1, ::1, localhost; http or https, any port: the stand-in in tests). Anything else is refused before the
-    key file is touched."""
-    bad = Refused(f"--api must be {DEFAULT_API} or an address on this PC (127.0.0.1, ::1, localhost): {url!r}")
-    try:
-        u = urllib.parse.urlsplit(url.strip())
-        host, port = (u.hostname or "").lower(), u.port
-    except ValueError:
-        raise bad from None
-    if (u.scheme not in ("http", "https") or u.username or u.password or u.query or u.fragment
-            or u.path not in ("", "/")):
-        raise bad
-    if host in LOOPBACK_HOSTS:
-        return url.strip().rstrip("/")
-    if u.scheme == "https" and host == API_HOST and port in (None, 443):
-        return DEFAULT_API
-    raise bad
-
-
-def is_loopback(api: str) -> bool:
-    return (urllib.parse.urlsplit(api).hostname or "").lower() in LOOPBACK_HOSTS
-
-
-# --------------------------------------------------------------------------- the one place the key is read
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect would carry the key header to wherever it points: it is a failure instead."""
-
-    def redirect_request(self, req, fp_, code, msg, headers, newurl):  # noqa: D102
-        return None
-
-
-def _opener(api: str):
-    handlers = [_NoRedirect()]
-    if is_loopback(api):
-        handlers.append(urllib.request.ProxyHandler({}))
-    return urllib.request.build_opener(*handlers)
-
-
-def provider_code(body: bytes) -> str:
-    """The provider's short error code (detail.code, else the legacy detail.status), or "none". Nothing else of the
-    body is kept."""
-    try:
-        obj = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return "none"
-    d = obj.get("detail") if isinstance(obj, dict) else None
-    if isinstance(d, dict):
-        for k in ("code", "status"):
-            v = d.get(k)
-            if isinstance(v, str) and CODE_RE.fullmatch(v):
-                return v
-    return "none"
-
-
-def trouble(status, code: str) -> str:
-    if code in QUOTA_CODES or status == 402:
-        return "the account has no characters left for this request"
-    if status == 401:
-        return "ElevenLabs did not accept the key (401)"
-    if status == 429:
-        return "ElevenLabs is limiting requests or busy right now (429); try again later"
-    if isinstance(status, int) and status >= 500:
-        return f"ElevenLabs had a server error ({status})"
-    if isinstance(status, int) and 300 <= status < 400:
-        return f"ElevenLabs answered with a redirect ({status}), which is not followed"
-    return f"ElevenLabs refused the request (HTTP {status})"
-
-
-def call(api: str, key_file: Path, method: str, path: str, query: dict | None = None, body: dict | None = None,
-         accept: str = "application/json", timeout: float = DEFAULT_TIMEOUT_S, limit: int = MAX_JSON_BYTES):
-    """One request; returns (status, content type, bytes). The key is read here, at the moment of the call, and
-    goes only into the request header. Raises Failed with one sentence of ours."""
-    try:
-        key = key_file.read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeDecodeError):
-        raise Refused(f"the key file {fp.posix(key_file)} could not be read") from None
-    if not key:
-        raise Refused(f"the key file {fp.posix(key_file)} is empty")
-    url = api + path + (("?" + urllib.parse.urlencode(query)) if query else "")
-    headers = {"xi-api-key": key, "Accept": accept}
-    data = None
-    if body is not None:
-        data = json.dumps(body).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    del key, headers
-    try:
-        with _opener(api).open(req, timeout=timeout) as r:
-            raw = r.read(limit + 1)
-            status, ctype = r.status, r.headers.get("Content-Type") or ""
-    except urllib.error.HTTPError as e:
-        try:
-            code = provider_code(e.read(MAX_ERROR_BYTES))
-        except (OSError, socket.timeout):
-            code = "none"
-        status = e.code
-        raise Failed(trouble(status, code), status, code) from None
-    except (socket.timeout, TimeoutError):
-        raise Failed(f"ElevenLabs did not answer within {fp.num(timeout)} s", None, "timeout") from None
-    except (urllib.error.URLError, OSError, ValueError):
-        raise Failed("ElevenLabs could not be reached", None, "unreachable") from None
-    finally:
-        req = None  # noqa: F841  (the request object holds the header; drop it now)
-    if len(raw) > limit:
-        raise Failed("the answer was larger than this runner accepts", status, "too_large")
-    return status, ctype, raw
-
-
-def is_mp3(data: bytes, ctype: str) -> bool:
-    if ctype.split(";")[0].strip().lower().startswith(("application/json", "text/")):
-        return False
-    return data[:3] == b"ID3" or (len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0)
-
-
-def speak(api: str, key_file: Path, voice: str, text: str, model: str, timeout: float) -> bytes:
-    status, ctype, data = call(api, key_file, "POST", f"/v1/text-to-speech/{urllib.parse.quote(voice, safe='')}",
-                               {"output_format": OUTPUT_FORMAT}, {"text": text, "model_id": model},
-                               accept="audio/mpeg", timeout=timeout, limit=MAX_AUDIO_BYTES)
-    if not data or not is_mp3(data, ctype):
-        raise Failed("the answer was not audio", status, "not_audio")
-    return data
 
 
 # --------------------------------------------------------------------------- the plan (no network)
@@ -292,66 +143,6 @@ def plan(L, sc: dict, named: list[str] | None, model: str, voices: dict) -> dict
 # --------------------------------------------------------------------------- files written by --go
 def stamp() -> str:
     return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-
-
-def reserve(folder: Path, base: str, ext: str) -> Path:
-    """A new file name in folder, created empty and exclusively: base.ext, else base_1.ext, ..."""
-    folder.mkdir(parents=True, exist_ok=True)
-    k = 0
-    while True:
-        p = folder / (f"{base}{ext}" if k == 0 else f"{base}_{k}{ext}")
-        try:
-            os.close(os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            return p
-        except FileExistsError:
-            k += 1
-
-
-def place_audio(folder: Path, base: str, ext: str, data: bytes) -> Path:
-    """Write data under a temp name in folder, then give it its final name (base.ext, else base_1.ext, ...) with
-    os.link, which fails rather than overwrite. A file with the final name exists only when it holds all of data; on
-    any failure the temp file goes and nothing is left behind."""
-    folder.mkdir(parents=True, exist_ok=True)
-    tmp = reserve(folder, f".{base}_{os.getpid()}", ext + ".tmp")
-    try:
-        with open(tmp, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-        k = 0
-        while True:
-            p = folder / (f"{base}{ext}" if k == 0 else f"{base}_{k}{ext}")
-            try:
-                os.link(tmp, p)
-                return p
-            except FileExistsError:
-                k += 1
-    finally:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-
-
-def write_json_beside(path: Path, obj) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
-
-
-class RunLog:
-    """takes/runs/voice_<sid>_<stamp>_<pid>.log: a new name per run, rewritten beside and swapped whole per line."""
-
-    def __init__(self, proj: Path, sid: str):
-        self.path = reserve(proj / RUNS_DIR, f"voice_{sid}_{stamp()}_{os.getpid()}", ".log")
-        self.lines: list[str] = []
-
-    def add(self, line: str) -> None:
-        self.lines.append(f"{fp.now()} {line}".rstrip("\n"))
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text("\n".join(self.lines) + "\n", encoding="utf-8")
-        os.replace(tmp, self.path)
 
 
 def tool_cmd(path: str) -> list[str]:
@@ -458,34 +249,38 @@ def run_scene(argv) -> int:
 
 
 def speak_lines(L, sc, a, api: str, key_file: Path, items: list[dict], p: dict) -> int:
-    log = RunLog(L.dir, sc["id"])
-    log.add(f"start: {L.data.get('project')} {sc['id']}, {len(items)} line(s), {p['chars']} characters, model "
+    log = files.RunLog(L.dir / RUNS_DIR, f"voice_{sc['id']}_{stamp()}_{os.getpid()}")
+
+    def say(line: str) -> None:
+        log.add(f"{fp.now()} {line}")
+
+    say(f"start: {L.data.get('project')} {sc['id']}, {len(items)} line(s), {p['chars']} characters, model "
             f"{a.model}, {OUTPUT_FORMAT}, {api}, expect {p['hash']}")
     made = 0
     for it in items:
-        log.add(f"{it['id']} request: voice {it['voice_id']}, {it['chars']} characters")
+        say(f"{it['id']} request: voice {it['voice_id']}, {it['chars']} characters")
         try:
             audio = speak(api, key_file, it["voice_id"], it["text"], a.model, a.timeout)
         except Refused as e:
-            log.add(f"{it['id']} refused before the request: {e}")
+            say(f"{it['id']} refused before the request: {e}")
             if not made:
                 raise
             print(f"failed: {it['id']}: {e}; {made} of {len(items)} line(s) made before it stay; "
                   f"log {fp.posix(log.path)}")
             return EXIT_FAILED
         except Failed as e:
-            log.add(f"{it['id']} failed: HTTP {e.status if e.status is not None else 'none'}, code {e.code}")
+            say(f"{it['id']} failed: HTTP {e.status if e.status is not None else 'none'}, code {e.code}")
             print(f"failed: {it['id']}: {e}; {made} of {len(items)} line(s) made before it stay; "
                   f"log {fp.posix(log.path)}")
             return EXIT_FAILED
         try:
-            f = place_audio(L.dir / VOICE_DIR, f"{sc['id']}_{it['id']}_{stamp()}", ".mp3", audio)
+            f = files.new_named(L.dir / VOICE_DIR, f"{sc['id']}_{it['id']}_{stamp()}", ".mp3", audio)
         except OSError:
-            log.add(f"{it['id']} failed: HTTP 200, {len(audio)} bytes; the file could not be written")
+            say(f"{it['id']} failed: HTTP 200, {len(audio)} bytes; the file could not be written")
             print(f"failed: {it['id']}: the audio came back but could not be written in "
                   f"{fp.posix(L.dir / VOICE_DIR)}; log {fp.posix(log.path)}")
             return EXIT_FAILED
-        log.add(f"{it['id']} HTTP 200, {len(audio)} bytes -> {fp.store_path(L, f)}")
+        say(f"{it['id']} HTTP 200, {len(audio)} bytes -> {fp.store_path(L, f)}")
         reg = fp_add(a.fp, L.dir, sc["id"], f, it, a.model)
         try:
             r = subprocess.run(reg, cwd=str(fp.ROOT), capture_output=True, text=True, encoding="utf-8",
@@ -493,14 +288,14 @@ def speak_lines(L, sc, a, api: str, key_file: Path, items: list[dict], p: dict) 
             rcode, rout = r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
         except (OSError, subprocess.TimeoutExpired):
             rcode, rout = None, "fp could not be run or did not finish"
-        log.add(f"{it['id']} fp exit {rcode}: {rout}")
+        say(f"{it['id']} fp exit {rcode}: {rout}")
         if rcode != 0:
             print(f"made but not registered: {it['id']} is in {fp.posix(f)}; register it with "
                   + subprocess.list2cmdline(reg) + f"; log {fp.posix(log.path)}")
             return EXIT_UNREGISTERED
         made += 1
         print(f"{it['id']}: {fp.posix(f)}; " + (rout.splitlines()[-1] if rout else "registered"))
-    log.add(f"done: {made} line(s) made and registered")
+    say(f"done: {made} line(s) made and registered")
     print(f"done: {made} line(s), {p['chars']} characters; log {fp.posix(log.path)}")
     return EXIT_OK
 
@@ -530,7 +325,7 @@ def run_voices(argv) -> int:
         found, token = [], None
         for _ in range(MAX_VOICE_PAGES):
             q = {"page_size": 100, **({"next_page_token": token} if token else {})}
-            _, _, raw = call(api, key_file, "GET", "/v2/voices", q, timeout=a.timeout)
+            _, _, raw = voice_call(api, key_file, "GET", "/v2/voices", q, timeout=a.timeout)
             page = json.loads(raw.decode("utf-8"))
             for v in page.get("voices") or []:
                 if isinstance(v, dict) and isinstance(v.get("voice_id"), str) and fp.VOICE_ID_RE.fullmatch(v["voice_id"]):
@@ -538,7 +333,7 @@ def run_voices(argv) -> int:
             token = page.get("next_page_token") if page.get("has_more") else None
             if not token:
                 break
-        _, _, raw = call(api, key_file, "GET", "/v1/user/subscription", timeout=a.timeout)
+        _, _, raw = voice_call(api, key_file, "GET", "/v1/user/subscription", timeout=a.timeout)
         sub = json.loads(raw.decode("utf-8"))
         used, limit = int(sub.get("character_count")), int(sub.get("character_limit"))
     except Failed as e:
@@ -553,7 +348,8 @@ def run_voices(argv) -> int:
     obj = {"fetched": fp.now(), "voices": found,
            "characters": {"used": used, "limit": limit, "left": max(0, limit - used), "reset": reset_iso,
                           "tier": clean(sub.get("tier") or "", 40)}}
-    write_json_beside(out, obj)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    files.swap_in(out, files.as_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n"))
     print(f"voices: {len(found)}")
     for v in found:
         print(f"  {v['voice_id']}  {v['name']}")

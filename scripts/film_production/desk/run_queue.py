@@ -6,19 +6,20 @@ keeps only {id, world, job, at, run, ended}: what a job costs, how long such run
 from the ledger and the job's files each time it is shown, so a price never goes stale here.
 
 runs.py says when a run starts and ends (RunManager.on_start, on_end). A row leaves when its run gave its take, and stays
-with the reason when it did not. Stdlib only.
+with the reason when it did not; a run that failed without having been queued gets its row then, so that no failure is
+lost (failed(), what waits on the director). Stdlib only.
 """
 from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import secrets
 from pathlib import Path
 
 import fp
 import runs as film_runs
+from film_production.core import cut, files
 
 log = logging.getLogger("film-desk.queue")
 
@@ -30,6 +31,7 @@ ID_RE = re.compile(r"[0-9a-f]{16}")
 QUEUED = ("paid", "local")  # the runs that share the one render slot
 NOT_SEEN = "The run ended and no desk saw how. The job's takes say what came of it."
 NO_TAKE = "The run ended without its take. The job's Run section on Shots has its lines."
+NO_ANSWER = "The request got no answer: it may have been charged. The job's Run section on Shots says where to look."
 TO_FETCH = "The take did not arrive. Its request was sent: fetch it on Shots, no new charge."
 
 
@@ -75,12 +77,10 @@ class RunQueue:
         try:
             rows, _, broken = self.read()
             if broken:  # kept aside, never written over
-                fp._retry(lambda: os.replace(self.path, self.path.with_name("queue.unreadable.json")), 5.0)
+                files.place(self.path, self.path.with_name("queue.unreadable.json"))
             new, answer = fn(rows)
             if new != rows or broken:
-                tmp = self.path.with_name(f"queue.{secrets.token_hex(4)}.tmp")
-                tmp.write_text(json.dumps({"entries": new}, indent=1), encoding="utf-8")
-                fp._retry(lambda: os.replace(tmp, self.path), 10.0)
+                files.swap_in(self.path, files.as_text(json.dumps({"entries": new}, indent=1)))
             return answer
         finally:
             lock.release()
@@ -139,10 +139,28 @@ class RunQueue:
         kind = run.get("kind") or run.get("phase")
         if kind == "resume" and run["state"] == "done":  # the take that did not arrive has been fetched
             self._mark(lambda x: None if x["ended"] and (x["world"], x["job"]) == (run["project"], run["job"]) else x)
+        elif kind in QUEUED and run["state"] == "done":
+            self._mark(lambda x: None if x["run"] == run["id"] else x)
         elif kind in QUEUED:
-            said = run.get("outcome") or (TO_FETCH if run.get("resume_id") else NO_TAKE)
-            self._mark(lambda x: x if x["run"] != run["id"] else None if run["state"] == "done"
-                       else {**x, "ended": {"said": said, "at": film_runs.utc()}})
+            self._change(lambda rows: self._failed(rows, run))
+
+    @staticmethod
+    def _failed(rows: list[dict], run: dict):
+        said = {"said": run.get("outcome") or (TO_FETCH if run.get("resume_id") else
+                                            NO_ANSWER if run.get("unanswered") else NO_TAKE), "at": film_runs.utc()}
+        if any((x["world"], x["job"]) == (run["project"], run["job"]) for x in rows):
+            return [{**x, "ended": said} if x["run"] == run["id"] else x for x in rows], None
+        row = {"id": secrets.token_hex(8), "world": run["project"], "job": run["job"], "at": run["started"], "run": run["id"],
+               "ended": said}
+        return [*rows, row], None  # past MAX too: that is how many jobs may be queued, and no failure is lost
+
+    def failed(self, world: str) -> list[dict]:
+        """The runs of a world that gave no take, until the director clears the row or the job runs again."""
+        return [x for x in self.read()[0] if x["world"] == world and x["ended"]]
+
+    def clear_failed(self, world: str, job: str) -> None:
+        """The row of a job's failed run goes: the director answered it elsewhere."""
+        self._mark(lambda x: None if x["ended"] and (x["world"], x["job"]) == (world, job) else x)
 
     def _mark(self, fn) -> None:
         if self.path.exists():  # most runs are of no row
@@ -162,10 +180,10 @@ def going_now(app) -> list[dict]:
 
 def in_flight(L: fp.Ledger, run: dict) -> tuple[str | None, bool]:
     """(the film of a paid run that is going, whether its take or its request is on record, so in what is spent)."""
-    sc, jb = next(((s, j) for s in L.data["scenes"] for j in s["jobs"] if j["id"] == run["what"]), ({}, {"takes": []}))
-    sent = (any(t.get("n") == run["take"] for t in jb["takes"])
+    sc, jb = cut.job_of(L.data, run["what"])
+    sent = (bool(jb and cut.take_of(jb, run["take"]))
             or any(r["job"] == run["what"] and r["take"] in (run["take"], run["file_n"]) for r in fp.off_ledger(L)))
-    return sc.get("film"), sent
+    return (sc or {}).get("film"), sent
 
 
 def view(app) -> dict:
@@ -181,7 +199,7 @@ def view(app) -> dict:
         if all(x["ended"] or x["run"] is None or x["run"] in live for x in entries):
             break
     slot = next((g for g in going if g["kind"] in ("paid", "local", "still", "fetch", None)), None)
-    turn = any(g["kind"] == "turn" for g in going)
+    turns = {g["world"] for g in going if g["kind"] == "turn"}
     saving = {g["world"] for g in going if g["kind"] == "archive"}
     ledgers, titles, ahead, rows = {}, {}, {}, []  # ahead: {(world, film): dollars that will be spent before a row}
 
@@ -233,7 +251,7 @@ def view(app) -> dict:
         except Exception:  # one odd value of a ledger stays with its row
             log.exception("the job %s of %s could not be read for the run queue", x["job"], x["world"])
             row["cannot"] = "the desk could not read this job, or its film's money"
-        row["blocked"] = ("Claude is working in a conversation: a check waits until that ends." if turn else
+        row["blocked"] = ("Claude is working in this world: a check waits until that ends." if row["world"] in turns else
                           f"A run is going for {slot.get('what') or 'another job'}: one paid take or render at a time."
                           if slot else fp.ARCHIVING if row["world"] in saving else None)
         rows.append(row)
