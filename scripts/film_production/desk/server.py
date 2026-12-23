@@ -576,7 +576,7 @@ class Turn:
         elif kind in ("tool", "denied"):
             names = self.tools if kind == "tool" else self.denied
             if len(names) < MAX_TOOL_NAMES:
-                names.append(str(ev.get("name") or "tool")[:80])
+                names.append(str(ev.get("name") or "tool")[:200])
         elif kind == "done":
             self.ended = "done" if ev.get("ok") else "error"
 
@@ -2272,6 +2272,8 @@ class App:
             facts["finish_file"] = self.file_obj(name, base, said) if file and file.is_file() else None
             facts["background"] = fp.background_of(f)  # the whole text, for the film's page and its form
             facts["notes"] = f.get("notes") or []
+            if f.get("from_notes"):
+                facts["from_notes"] = f["from_notes"]  # the fields whose words came from session notes
             for kind in fp.FILM_KINDS:  # whether there is something to draft the next step from
                 facts[f"has_{kind}"] = bool(fp.current(fp.slot("film", f, kind)))
             out.append(facts)
@@ -3863,7 +3865,7 @@ class App:
                                                                 "cut_out")},
                       "cast": sh.get("cast") or [], "keyframe": bool(sh.get("keyframe_candidate"))} for sh in sc["shots"]]
             scenes.append({"sid": sc["id"], "film": sc.get("film"), "name": sc.get("name"), "purpose": sc.get("purpose"),
-                           "order": sc.get("order"),
+                           "order": sc.get("order"), **({"from_notes": sc["from_notes"]} if sc.get("from_notes") else {}),
                            "track": fp.track(sc), "motion": fp.motion(sc), "shots": shots, "jobs": jobs,
                            "lines": [{**ln, "voice": fp.line_voice(data, ln)} for ln in sc.get("lines") or []],
                            "audio": [{"id": x.get("id"), "kind": x.get("kind"), "label": x.get("label"),

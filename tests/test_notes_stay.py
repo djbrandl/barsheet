@@ -278,3 +278,11 @@ def test_no_review_request_holds_any_of_it(env, capsys, key, extra):
     code, out = run(env, key, *extra, "--go", capsys=capsys)
     sent = json.dumps([(c["args"], c["files"]) for c in env.calls()])
     assert sent != "[]" and "low water" not in sent and "ferryman" not in sent.lower() and "find the ferry" not in sent
+
+
+def test_the_page_says_under_a_field_that_it_came_from_the_notes_and_the_reply_keeps_the_whole_sentence(d):
+    film = next(f for f in d.get("/api/projects/alpha?film=f02")[1]["films"] if f["id"] == "f02")
+    scene = next(s for s in d.get("/api/projects/alpha/model?film=f02")[1]["scenes"] if s["sid"] == d.scene)
+    assert sorted(film["from_notes"]) == ["about", "background", "title"] and sorted(scene["from_notes"]) == ["name", "purpose"]
+    ask(d, "how long is it?", focus={"film": "f02"})
+    assert [x for x in thread(d)["turns"][-1]["tools"] if x.endswith("the id stands for the name")]

@@ -365,7 +365,7 @@ function filmFactsSec(L) {
 function filmBackgroundSec(L) {
   const f = arr(L.film.d.films).find((x) => x.id === L.fid) || {};
   const notes = arr(f.notes);
-  return [backgroundSec(L.ctx, { title: `Background: ${f.title || L.fid}`, text: f.background, empty: "Nothing yet. Backstory and context for this film.", op: "film.set", fixed: { fid: L.fid } }),
+  return [backgroundSec(L.ctx, { title: `Background: ${f.title || L.fid}`, text: f.background, empty: "Nothing yet. Backstory and context for this film.", op: "film.set", fixed: { fid: L.fid }, from_notes: f.from_notes }),
     notes.length ? sec("Notes", notes.length, null, notes.map((n) => h("p", { class: "fl-note" }, n.text))) : null];
 }
 

@@ -146,7 +146,7 @@ function removeAction(ctx, label, body, what, shown) {
 }
 
 // ----------------------------------------------------------------------------- scene
-const sceneValues = (sc) => ({ name: sc.name, purpose: sc.purpose, order: sc.order, track: sc.track, motion: sc.motion && sc.motion.mode, motion_note: sc.motion && sc.motion.note, film: sc.film || "" });
+const sceneValues = (sc) => ({ name: sc.name, purpose: sc.purpose, order: sc.order, track: sc.track, motion: sc.motion && sc.motion.mode, motion_note: sc.motion && sc.motion.note, film: sc.film || "", from_notes: sc.from_notes });
 const filmOptions = (data) => arr(data.model.films).map((f) => [f.id, f.title ? `${f.id} ${f.title}` : f.id]);
 
 function sceneFields(data, adding) {

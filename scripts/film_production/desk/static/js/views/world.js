@@ -35,7 +35,7 @@ const FILM_FIELDS = (adding) => [
   ...(adding ? [] : [ARRIVALS_FIELD]),
 ];
 
-const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", budget: f.budget_usd ?? "", order: f.order ?? "", review_arrivals: !!f.review_arrivals });
+const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length: f.target_length_s ?? "", budget: f.budget_usd ?? "", order: f.order ?? "", review_arrivals: !!f.review_arrivals, from_notes: f.from_notes });
 
 /** A dialog holding one film form, with the dialog's one "Review ramifications" box in its footer; `field`: the label
     of the field to start on. */
@@ -97,10 +97,10 @@ export function openFilmSettings(ctx, fid, field = null) {
 
 // ----------------------------------------------------------------------------- background
 /** The free-text background of the world or of a film: the words as written and the dialog that edits them. */
-export function backgroundSec(ctx, { title, text, empty, op, fixed = {} }) {
+export function backgroundSec(ctx, { title, text, empty, op, fixed = {}, from_notes }) {
   const edit = () => filmDialog(title, () => fieldForm({
     project: ctx.project, op, fixed, fields: [{ key: "background", label: "Background", kind: "area", rows: 16, hint: "Backstory, context, anything Claude should know before writing. Empty clears it." }],
-    values: { background: text || "" }, onSaved: () => ctx.refreshAll().catch(() => {}),
+    values: { background: text || "", from_notes }, onSaved: () => ctx.refreshAll().catch(() => {}),
   }).el);
   return sec("Background", null, [button("Edit background", { small: true, onClick: edit })],
     text ? h("p", { class: "fl-background" }, text) : h("p", { class: "muted" }, empty));

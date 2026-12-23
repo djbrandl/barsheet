@@ -2102,7 +2102,8 @@ def test_a_turn_runs_restricted_with_file_tools_its_own_tool_server_and_its_own_
     assert proj.startswith("//") and ":" not in proj
     assert {"mcp__desk__fp", "mcp__desk__learnings", "mcp__desk__beats_check"} <= set(perms["allow"])
     edits = [r for r in perms["allow"] if r.startswith("Edit(")]
-    assert edits == [f"Edit({proj}notes.md)", f"Edit({proj}notes/**/*.md)"]  # no text version, whichever, whenever it came
+    assert edits == [f"Edit({proj}notes.md)", f"Edit({proj}notes/**/*.md)",
+                     f"Edit({proj}sessions/*/campaign_*.md)"]  # no text version, whichever, whenever it came
     assert edits and all(r.startswith(f"Edit({proj}") for r in edits)                  # only its own project
     for rule in ("production.json", "takes/**", "reviews/**", "discussions/**", "jobs/**/package.json", "**/*.lock"):
         assert f"Edit({proj}{rule})" in perms["deny"]

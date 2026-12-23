@@ -362,7 +362,7 @@ function buildControl(spec, onInput) {
  * fieldForm({project, op, fixed, fields, values, title, saveLabel, model, onSaved, extra})
  * fields: [{key, label, kind: text|area|int|num|select|bool|checks|list|range, options?, hint?, required?, rows?,
  *           boxText?, clearable? (int, num: empty clears), empty?, says? (lower-case words a refusal names the field by)}]
- * values: the server's values by key. `fixed`: the op's identifying args (sid, scene, id, name...).
+ * values: the server's values by key, and `from_notes`: the keys whose words came from session notes, which their fields say. `fixed`: the op's identifying args (sid, scene, id, name...).
  * Resolves nothing; returns {el, refresh(values), dirty(), focus()}.
  * A field marked `required` is always sent (an add); the rest only when changed.
  */
@@ -395,7 +395,8 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
         }
       });
     }
-    rows.set(spec.key, { spec, ctl, problem });
+    const origin = h("div", { class: "small muted" });
+    rows.set(spec.key, { spec, ctl, problem, origin });
     if (spec.onPick) {
       // a pick may fill other fields (a voice fills its name); a field the director typed in is left as it is
       ctl.el.addEventListener("change", () => {
@@ -407,7 +408,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
       });
     }
     body.appendChild(h("div", { class: `fm-row${spec.kind === "area" || spec.kind === "checks" ? " wide" : ""}` },
-      field(spec.label + (spec.required ? " (needed)" : ""), ctl.el, spec.hint), problem));
+      field(spec.label + (spec.required ? " (needed)" : ""), ctl.el, spec.hint), origin, problem));
   }
 
   /** The row whose field a refusal names: "<key> must ...", or its fp flag "--<key>". */
@@ -453,7 +454,8 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
     if (res) {
       // what was sent is now the server's value: the form is clean until the re-read says otherwise
       for (const k of keys) {
-        const { ctl } = rows.get(k);
+        const { ctl, origin } = rows.get(k);
+        origin.textContent = "";
         ctl.set(server[k] = ctl.get());
       }
       if (onSaved) await onSaved(res);
@@ -475,6 +477,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
         r.ctl.set(keep);
       }
       server[r.spec.key] = v;
+      r.origin.textContent = (next.from_notes || []).includes(r.spec.key) ? "From your session notes: stays off Google until you write it yourself." : "";
     }
     sync();
   }
