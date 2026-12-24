@@ -159,3 +159,31 @@ def test_beats_that_would_leave_a_part_of_the_structure_empty_are_refused():
 
 def test_windows_line_ends_are_read():
     assert found(STORY.replace("\n", "\r\n")) == found(STORY)
+
+
+def test_a_mark_that_says_what_was_added_is_one_and_a_line_about_the_mark_is_not():
+    text = ("From story v1. A line marked `[added]` is not in the story.\n\nHis arms hang. `[added: the arms]`\n\n"
+            "MIRA: My turn. `[added]`\n\nShe waits. [added: how long]\n")
+    assert found(text) == [(3, "added", "His arms hang.", 0), (5, "added", "MIRA: My turn.", 0), (7, "added", "She waits.", 0)]
+    assert assumed.settle(text, "script", set(), {5}).count("My turn") == 0
+
+
+def test_an_added_item_says_where_it_ends():
+    assert [(x["line"], x["end"]) for x in assumed.find(STORY)][:3] == [(3, 3), (8, 8), (9, 10)]
+
+
+def test_a_beat_over_two_lines_is_changed_whole_and_words_in_brackets_are_words():
+    text = "## Beats\n1. The door [creaking] opens and\n   she looks up. [added]\n2. Night.\n"
+    assert [(n, w) for n, _, _, w in assumed.beat_lines(text, beats_check)] == [(1, "The door [creaking] opens and she looks up. [added]"), (2, "Night.")]
+    assert assumed.reword(text, 1, "The door opens.", beats_check) == "## Beats\n1. The door opens.\n2. Night.\n"
+
+
+def test_one_beat_gets_new_words_and_keeps_its_tags():
+    text = "Conceit (echo): each move is answered\n\n## Structure\n1. not a beat\n\n## Beats\n1. A lamp.\n2. A knock. [added] [echo: a bark]\n\nCount: 2 beats\n"
+    now = assumed.reword(text, 2, "  Three\nknocks. ", beats_check)
+    assert now == text.replace("2. A knock. [added] [echo: a bark]", "2. Three knocks. [echo: a bark]")
+    assert assumed.reword(text, 1, "Two lamps.", beats_check).splitlines()[3] == "1. not a beat"
+    with pytest.raises(ValueError, match="needs words"):
+        assumed.reword(text, 1, " ", beats_check)
+    with pytest.raises(ValueError, match="no beat 3"):
+        assumed.reword(text, 3, "x", beats_check)

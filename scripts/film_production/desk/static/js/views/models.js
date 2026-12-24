@@ -1,4 +1,4 @@
-// barsheet: "Who answers", a section of the world page (#/p/<world>/models): the model that answers a conversation about each
+// barsheet: "Who writes each step", a section of the world page (#/p/<world>/models): the model that answers a conversation about each
 // of the seven steps first. A choice is saved as it is made.
 
 import { api } from "../api.js";
@@ -34,7 +34,7 @@ export function whoAnswersSec(L) {
     return h("label", { class: "wd-model" }, h("span", {}, STEP_LABELS[step]), pick);
   };
   const others = STEPS.filter((x) => set[x]).length;
-  return foldSec(L, "Who answers", others ? `${others} of ${STEPS.length} steps chosen` : `${modelName("")} on every step`, null,
+  return foldSec(L, "Who writes each step", others ? `${others} of ${STEPS.length} steps chosen` : `${modelName("")} on every step`, null,
     h("p", { class: "small muted wd-note" }, "The model a conversation about each step starts with. A model you choose in a conversation holds for this world in this browser, over these. Gemini takes Ask and Check; Revise and Do stay with Claude."),
     h("p", { class: "small muted wd-note" }, `Each message Gemini answers sends to Google, as text: the house rules and the pipeline's rules, the ledger's facts (every scene of the film, every cast member and place, the locks, the open flags), the backgrounds you wrote, the film's idea and script (every film's when none is open), the scene's beats, plan, prompts and spoken lines, the song brief, the newest review, and the conversation's last turns. The conversation lists them by name before you send. ${ALLOWANCE}`),
     found && !gemini.proven ? h("p", { class: "small amber wd-note" }, UNPROVEN) : null,

@@ -12,7 +12,7 @@ import { openRun } from "../runs.js";
 import { GOES_ON } from "../arrivals.js";
 import { stepHref } from "../nav.js";
 import { approveTake, rejectTake, routeHref, routeWords } from "../verdicts.js";
-import { setBar, note, noteTurn, undoButton } from "../bar.js";
+import { setBar, note, undoButton } from "../bar.js";
 import { onPath } from "../path.js";
 import { redraw, props, nameHead, links, chipList, plainHead, columns } from "../thing.js";
 import { titleOf, inWords, say } from "../names.js";
@@ -366,7 +366,8 @@ function rightView(job, take, m) {
       chipList(`${arr(w ? w.shots : job.shots).length} shots`, arr(w ? w.shots : job.shots).map((id) => [titleOf(`shot:${id}`), `${hrefOf("storyboard", job.scene)}/${enc(id)}`])),
       pictures, prompt && prompt.file ? [`Its prompt, ${w.prompt}`, () => openFile(prompt.file, S.project), !job.prompt ? "The run has none in use now" : w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
         : take.own_prompt ? ["Its own prompt", () => openFile(take.own_prompt, S.project), "As it was changed in ComfyUI"] : null],
-    [verdictClass(take.verdict) === "approved" ? ["The cut", hrefOf("cut")] : null])];
+    [verdictClass(take.verdict) === "approved" ? ["The cut", hrefOf("cut")] : null]),
+    takesOfShots(S.data.jobs, job).length > 1 ? h("p", {}, h("a", { class: "btn small", href: compareHref(S.ctx, job) }, "Compare it with the other takes")) : null];
   if (isTurned(key)) return h("div", {}, head, wrongView(job, take));
   const mine = arr(take.notes).filter((n) => n.by !== "claude");
   const theirs = arr(take.notes).filter((n) => n.by === "claude");
@@ -374,7 +375,7 @@ function rightView(job, take, m) {
   const f = take.file;
   return h("div", {}, head,
     props(S.ctx, key, [
-      { key: "model", label: "Made by", node: h("div", { class: "props-say" }, w && w.own ? ["Your own video", fmt.date(take.date), take.usd ? fmt.money(take.usd) : ""] : [MODELS[target] || target, w && w.by_hand ? "by hand in ComfyUI" : "", fmt.date(take.date), take.usd ? fmt.money(take.usd) : "free"].filter(Boolean).join(", ")) },
+      { key: "model", label: "Made by", node: h("div", { class: "props-say" }, w && w.own ? ["Your own video", fmt.date(take.date), take.usd ? fmt.money(take.usd) : ""].filter(Boolean).join(", ") : [MODELS[target] || target, w && w.by_hand ? "by hand in ComfyUI" : "", fmt.date(take.date), take.usd ? fmt.money(take.usd) : "free"].filter(Boolean).join(", ")) },
       arr(take.symptoms).length ? { key: "wrong", label: "Wrong with it", node: h("div", { class: "props-say" }, take.symptoms.map(wrongWords).join(", ")) } : null,
       routes(job, take).length ? { key: "route", label: "Fix it in", node: h("div", { class: "row wrap" }, routes(job, take)) } : null]),
     h("h2", {}, "Your notes"),
@@ -472,7 +473,6 @@ async function setAside(job, take, again) {
     text ? `In my words: "${text}"` : "",
     "Change only what mends that and keep the rest word for word. When the cause is a picture, a shot or a length and not the words, say which one and what to do about it. Start nothing."].filter(Boolean).join("\n") });
   ctx.navigate(jobHref(ctx, "shots", job));
-  setTimeout(() => noteTurn("Claude is rewriting the prompt with what you said. What it changes is marked here when it is done; nothing is started."), 0);
   return undefined;
 }
 
@@ -504,7 +504,6 @@ function renderBar(job, take) {
           : { state: `${String(take.verdict)}.`, main: next || run, others: [pin, use] };
   const f = take.file;
   setBar({ ...spec, what: titleOf(key), more: [
-    takesOfShots(S.data.jobs, job).length > 1 ? ["Compare takes side by side", () => S.ctx.navigate(compareHref(S.ctx, job))] : null,
     f && f.exists ? ["Ask Gemini what it sees", () => openRun(S.ctx, { kind: "review", item: key, label: titleOf(key) })] : null,
     ["Use my own video", ownOther(job).onClick],
     is === "rejected" ? ["Go again with something fixed", () => turnDown(job, take)] : null,

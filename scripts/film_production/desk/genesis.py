@@ -10,6 +10,11 @@ from film_production.core import cut
 NO_IDEA = "Write in a line what the film is about first: everything else is built from that."
 
 
+def asked(x: dict) -> bool:
+    """Whether a library entry is a picture the film was said to need; one begun for a single shot (its storyboard) is not."""
+    return bool(x.get("wanted")) and "storyboard" not in (x.get("tags") or [])
+
+
 def steps(L: fp.Ledger, film: dict) -> list[dict]:
     data, fid, out = L.data, film["id"], []
 
@@ -29,7 +34,7 @@ def steps(L: fp.Ledger, film: dict) -> list[dict]:
     open_ = [sc for sc in scenes if not prompted(sc)]
     name = lambda sc: sc.get("name") or sc["id"]
     if (open_ or not scenes) and not (data["bible"].get("cast") or data["bible"].get("locations")
-                                      or any(x.get("wanted") for x in fp.library_of(data))):
+                                      or any(asked(x) for x in fp.library_of(data))):
         add("assets-from-script", fid, "the cast, places and pictures it needs", "assets")
     planned = lambda sc: has("scene", sc, "plan") or bool(sc["shots"])
     for sc in open_:
@@ -47,9 +52,9 @@ def message(step: dict) -> str:
     return f"Draft the routine {step['routine']} for {step['id']}."
 
 
-def view(L: fp.Ledger, film: dict) -> dict:
-    """{next: {message, what, step} | None, left: [what], more: whether scenes not written yet will add to it, cannot}."""
-    todo = steps(L, film)
+def view(L: fp.Ledger, film: dict, to: str | None = None) -> dict:
+    """to "storyboard": without the runs and their prompts. {next: {message, what, step} | None, left: [what], more: whether scenes not written yet will add to it, cannot}."""
+    todo = [s for s in steps(L, film) if to != "storyboard" or s["step"] != "shots"]
     first = todo[0] if todo else None
     return {"next": {"message": message(first), "what": first["what"], "step": first["step"]} if first and not first["cannot"] else None,
             "left": [s["what"] for s in todo], "more": bool(todo) and not fp.film_scenes(L.data, film),

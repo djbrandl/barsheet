@@ -151,8 +151,8 @@ GET  /api/projects/<p>/job?id=      {job, scene, package, problems, package_erro
                                     prompt_check (targets.prompt_check: {v, rows, broken, gone?}; {} with no prompt, null when
                                     it could not be run)}
 GET  /api/projects/<p>/affected     {film, affected (fp affected [--film]), flags (the world's), by_item: {key: {affected, flags}}}
-GET  /api/projects/<p>/genesis?film=  {next: {message, what, step} | null, left: [what], more, cannot} (desk/genesis.py): what the
-                                    film still lacks up to its first prompts; next.message as a do turn writes the first of it
+GET  /api/projects/<p>/genesis?film=[&to=storyboard]  {next: {message, what, step} | null, left: [what], more, cannot} (desk/genesis.py): what the
+                                    film still lacks up to its first prompts, or up to its storyboard; next.message as a do turn writes the first of it
 GET  /api/projects/<p>/out-of-date?film=  {films: [{id, title, entries (fp affected's), steps, held, settle (desk/redraft.py), press: {message, n, of,
                                     limit_s} | null}], world: fp affected's entries of no film}: press.message as a do turn in the
                                     world's conversation redrafts the first n of the of steps that can be
@@ -335,12 +335,13 @@ PLATFORM_TEXT_GLOBS = ("**/*.md",)  # under pipelines/film-platform only: the pl
 PLATFORM_HOME = "pipelines/film-platform"
 # the folders a turn may read besides its own (restricted mode confines the file tools to the working directories,
 # cwd plus --add-dir): documentation only, named one by one. Never the workspace root, pipelines/film itself (it holds
-# tools/ with the key files), scripts/, user/, custom_nodes/ or .claude/.
+# tools/ with the key files), scripts/, user/, custom_nodes/ or .claude/, but for the one guide H3 prompts are written by.
+H3_GUIDE = ".claude/skills/h3-prompt-writing"
 DOC_DIRS = (*(f"pipelines/film/{d}" for d in ("00-setup", "01-premise", "02-inspiration-images", "03-previs",
                                               "04-character-sheets", "05-location-sheets", "06-seedance", "07-h3-local", "08-happywan",
                                               "references", "routines")),
-            PLATFORM_HOME, "_shared/models", "_shared/house-rules")
-COMFY_DOC_DIRS = ("_shared/models",)  # the model notes live in the ComfyUI workspace (fp.COMFY_HOME), read from there
+            PLATFORM_HOME, "_shared/models", "_shared/house-rules", H3_GUIDE)
+COMFY_DOC_DIRS = ("_shared/models", H3_GUIDE)  # the model notes and the H3 prompt guide live in the ComfyUI workspace (fp.COMFY_HOME), read from there
 PROJECT_EDIT_DENY = ("production.json", "**/*.lock", "takes/**", "reviews/**", "discussions/**",
                      "jobs/**/package.json")
 WORKSPACE_EDIT_DENY = ("scripts/**", ".claude/**", "pipelines/film/tools/**", "pipelines/film-platform/discussions/**")
@@ -400,7 +401,8 @@ PANEL_PROMPT = (
     "ledger tool, args as its command line), learnings and beats_check, plus reading files and editing the project's "
     "notes. Your working folder is the project's folder; you can read it and the documentation folders only "
     "(pipelines/film/<stage>/, references/, routines/, pipelines/film-platform/, _shared/models/, "
-    "_shared/house-rules/), and a workspace path named here is under {ws}/ (_shared/models/ is under {models}/). When state matters, start from the fp tool with args status {name}. Picking takes, keeping a version or going back to one, "
+    "_shared/house-rules/), and a workspace path named here is under {ws}/ (_shared/models/ and the skill h3-prompt-writing, "
+    "whose file is .claude/skills/h3-prompt-writing/SKILL.md, are under {models}/). When state matters, start from the fp tool with args status {name}. Picking takes, keeping a version or going back to one, "
     "changing a job's grade, rulings and every render, upload, review, voice run and spend are the director's on the desk: hand a run over "
     "with READY lines and the desk turns each into the button the director presses. " + OBJECTS_RULE + HOUSE_RULES)
 # added to PANEL_PROMPT for a second opinion from Claude, whose turn gets no tool server and no Edit or Write
@@ -482,15 +484,24 @@ DO_STYLE = ("Reply style for this turn: (1) a first line in bold that says back,
             "(2) act, through the fp tool and the project's notes only; (3) report what was made or changed and "
             "where it is, any cost, what is now out of date, and what you added on your own and why; state a weak spot "
             "as a fact (a problem the checks found, a rule not met), never as an opinion of quality; (4) at most one question, only when a "
-            "choice is the director's, with the recommended answer and its reason. Act on a loose request when one "
+            "choice is the director's, asked last: a line that is exactly QUESTION, the question on the next line in one sentence, "
+            "then two to four short answers, each on a line that begins with a dash, the recommended one first. The page makes "
+            "each a button. Act on a loose request when one "
             "reading is clearly the likeliest and state that reading in the first line; ask first only when the "
             "readings would produce different work.")
+PLAIN_RULE = ("The director sees pages, never the tool: name no command, option, code field, file path, version code or routine in "
+              "what you write to them. Say it as the page does: Wrote the prompt. Size 960 x 544, draft.")
+BUILD_RULE = ("This text is one of several written one after the other on one press, and nobody waits at the page for this one. Settle "
+              "what is open yourself, mark each thing you settled in the text as added, and say in the reply which one matters "
+              "most. Ask a QUESTION only when a wrong guess would throw away the texts that come after this one.")
 READY_RULE = ("Never start a render, an upload, a review or a voice run yourself. When one is the next step, end the "
               "reply with one line per run that is exactly READY kind key: kind review with the item key (a take, "
               "rung, shot, library entry, cast member or location), local or paid with job:JID, voice with scene:SID. "
               "The desk turns each line into the button the director presses.")
 READY_RE = re.compile(r"READY (review|local|paid|voice) (\S.{0,398})")
 READY_KINDS = ("review", "local", "paid", "voice")
+QUESTION_LINE = "QUESTION"
+MAX_ANSWERS = 4
 ACTION_RE = re.compile(r"[-*\s]*ACTION `?((?:story|script|song|project)|[a-z]+:[^:`]{1,120})`?: (\S.{0,600})")  # a review's suggestion
 MAX_ACTIONS = 8
 EDIT_RE = re.compile(r"^[-*\s]*SUGGEST: ?(\S[^\n]{0,600})\n+OLD[ \t]*\n(.*?)\n[ \t]*NEW[ \t]*\n(.*?)\n?[ \t]*END[ \t]*$", re.M | re.S)  # a prompt review's suggestion
@@ -515,7 +526,7 @@ MAX_ROUTINES = 200
 SIGNED_OUT = "signed_out"  # why a turn of Claude's ended: its sign-in on this PC is over
 TURN_EXTRAS = {"why": lambda x: x == SIGNED_OUT, "changes": lambda v: isinstance(v, list), "changed": lambda v: isinstance(v, bool),
                "flags": lambda v: isinstance(v, list), "affected": lambda v: v is None or isinstance(v, int),
-               "ready": lambda v: isinstance(v, list), "actions": lambda v: isinstance(v, list), "edits": lambda v: isinstance(v, dict)}
+               "question": lambda v: isinstance(v, dict), "ready": lambda v: isinstance(v, list), "actions": lambda v: isinstance(v, list), "edits": lambda v: isinstance(v, dict)}
 TURN_RUNNING = "Claude is still working in this world. Wait until it ends, or press Stop, then do this again."
 # What waits while Claude works in the same world: what costs money or uploads a file, and a cap, so that what goes out
 # is what was shown, not a text Claude is writing at that moment. A turn cannot reach these routes itself: it has no
@@ -759,6 +770,24 @@ def thread_state(lines, keep: int = MAX_SHOWN) -> SimpleNamespace:
     return SimpleNamespace(head=head, turns=turns, count=count, earlier=total - len(turns), session=session,
                            proposal=proposal, last=last, learning=learning, last_turn=last_turn, opinions=opinions,
                            since=since if any(x["role"] != "director" for x in since) else [])
+
+
+def question_of(text) -> dict | None:
+    """What a reply asks the director at its end, {text, answers}: the line after one that is exactly QUESTION, and the short
+    answers under it, each behind a dash. None when it asks nothing, or in another form (it is then only in the reply)."""
+    if not isinstance(text, str):
+        return None
+    rows = [ln.strip() for ln in text.splitlines()]
+    at = max((i for i, ln in enumerate(rows) if ln.strip("*:# ") == QUESTION_LINE), default=None)
+    rest = [ln for ln in rows[at + 1:] if ln] if at is not None else []
+    if not rest or rest[0].startswith("- "):
+        return None
+    answers = []
+    for ln in rest[1:]:
+        if not ln.startswith("- "):
+            break
+        answers.append(ln[2:].strip().strip("*").strip()[:200])
+    return {"text": rest[0].strip("*").strip()[:600], "answers": [a for a in answers if a][:MAX_ANSWERS]}
 
 
 def proposed_learning(x: dict) -> str | None:
@@ -1778,6 +1807,9 @@ FIELD_OPS = {
                            Arg("kind", "choice", required=True, choices=("story", "script", "beats")),
                            Arg("v", "version", required=True), Arg("base", "id", required=True),
                            Arg("accept", "lines"), Arg("strike", "lines")), _text_item, run="text_settle"),
+    "beat.set": Op((), (Arg("scope", "key", required=True, limit=120), Arg("kind", "choice", required=True, choices=("beats",)),
+                        Arg("v", "version", required=True), Arg("base", "id", required=True),
+                        Arg("n", "int", required=True, lo=1, hi=999), _text("text", "--text", 600, required=True)), _text_item, run="beat_set"),
     "text.remove": Op((), (Arg("scope", "key", required=True, limit=120),
                            Arg("kind", "choice", required=True, choices=PROJECT_TEXT),
                            Arg("v", "key", required=True, limit=20),
@@ -2313,7 +2345,9 @@ class App:
         return {"name": name, "title": data.get("title"), "updated": data.get("updated"),
                 "format_line": fp.format_line(data), "scenes": len(data["scenes"]),
                 "next": parse_next(fp.next_step(L), L.data), "waiting": waiting,
-                "spend_usd": fp.world_spend(L)["total"], "takes": counts, "thumb": self.thumb(L, name, base)}
+                "spend_usd": fp.world_spend(L)["total"], "takes": counts, "thumb": self.thumb(L, name, base),
+                "films": len(data.get("films") or []),
+                "face": next((x for x in (self.face(L, name, base, f) for f in fp.films_in_order(data)) if x), None)}
 
     def thumb(self, L: fp.Ledger, name: str, base: Path) -> str | None:
         """The first image (by name) in the stills in use of the first scene that has some."""
@@ -2331,6 +2365,22 @@ class App:
                 return obj["url"] if obj else None
         return None
 
+    def face(self, L: fp.Ledger, name: str, base: Path, film: dict) -> dict | None:
+        """The picture a film is known by, {url, kind}: a take in its cut, else its newest take, a shot's own picture, a still,
+        or whom and where it shows. None until it has one."""
+        scenes = fp.film_scenes(L.data, film)
+        take = cut.shown_take(scenes)
+        shots = [sh for sc in scenes for sh in sc["shots"]]
+        bible = L.data["bible"]
+        shown = [((bible.get(book) or {}).get(n) or {}).get(key) for sh in shots for book, key, names in (
+            ("cast", "sheet", sh.get("cast") or []), ("locations", "plate", [sh.get("location")])) for n in names if n]
+        boards = [(fp.current(fp.slot("shot", sh, "board")) or {}).get("path") for sh in shots]
+        for path in (take and take.get("path"), *boards, *shown):
+            obj = self.file_obj(name, base, path) if path else None
+            if obj and obj.get("exists") and obj.get("url") and obj.get("kind") in ("image", "video"):
+                return {"url": obj["url"], "kind": obj["kind"]}
+        return None
+
     # ---- one project
     def version_view(self, name: str, base: Path, entry: dict) -> dict:
         return {"v": entry.get("v"), "mark": fp.mark_of(entry), "date": entry.get("date"), **({"for": entry["for"]} if entry.get("for") else {}),
@@ -2345,7 +2395,7 @@ class App:
                 "versions": [self.version_view(name, base, x) for x in reversed(sl["versions"])]} if cur else None
 
     def rung_view(self, L: fp.Ledger, name: str, base: Path, sc: dict, rung: str) -> dict:
-        met = fp.rung_met(sc, rung)
+        met = fp.rung_met(sc, rung, L.data["bible"])
         base_row = {"rung": rung, "step": fp.step(rung), "met": met, "detail": None, "current": None}
         if rung in fp.KINDS["scene"]:
             sl = fp.slot("scene", sc, rung)
@@ -2418,7 +2468,7 @@ class App:
         for film in films:
             here = fp.step_key(fp.film_step(L, film))
             # the next work can be at a later step than an unfinished one (a draft take to judge): that one is not done
-            past = min((fp.STEP_NAMES.index(fp.step_key(fp.scene_step(sc))) for sc in fp.film_scenes(data, film)),
+            past = min((fp.STEP_NAMES.index(fp.step_key(fp.scene_step(sc, L.data["bible"]))) for sc in fp.film_scenes(data, film)),
                        default=0)
             texts = {fp.step_key(fp.step(kind)): bool(fp.slot("film", film, kind)["versions"]) for kind in fp.FILM_KINDS}
             waits = Counter(fp.step_key(w["step"]) for w in waiting if w["film"] == film["id"])
@@ -2450,6 +2500,8 @@ class App:
             facts["finish_file"] = self.file_obj(name, base, said) if file and file.is_file() else None
             facts["background"] = fp.background_of(f)  # the whole text, for the film's page and its form
             facts["notes"] = f.get("notes") or []
+            facts["face"] = self.face(L, name, base, f)
+            facts["next"] = fp.next_work(L, f)[0]  # the rung its next work is on (None: every step is done)
             for kind in fp.FILM_KINDS:  # whether there is something to draft the next step from
                 facts[f"has_{kind}"] = bool(fp.current(fp.slot("film", f, kind)))
             out.append(facts)
@@ -2476,7 +2528,7 @@ class App:
                                        for t in jb["takes"]]})
             scenes.append({"id": sc["id"], "film": sc.get("film"), "name": sc.get("name"),
                            "purpose": sc.get("purpose"), "track": fp.track(sc),
-                           "status": sc.get("status", "setup"), "step": fp.scene_step(sc),
+                           "status": sc.get("status", "setup"), "step": fp.scene_step(sc, L.data["bible"]),
                            "planned_s": fp.scene_planned_s(L, sc),
                            "ladder": [self.rung_view(L, name, base, sc, r) for r in fp.ladder(sc)],
                            "shots": len(sc["shots"]), "jobs": jobs, "laid": laid,
@@ -2493,6 +2545,7 @@ class App:
                 "next": parse_next(fp.next_step(L, film), L.data),
                 "next_new": {**parse_next(fp.next_step(L, film, picks=False), L.data), "raw": None},  # beside the takes to pick
                 "build": genesis.view(L, film) if film else None,
+                "board": genesis.view(L, film, "storyboard") if film else None,  # the same, up to the storyboard
                 "gates": [{"name": k, "state": g.get("state"), "date": g.get("date"), "evidence": g.get("evidence")}
                           for k, g in data["gates"].items() if isinstance(g, dict)],
                 "film": film["id"] if film else None, "films": self.films_view(L, name, base, every),
@@ -2705,15 +2758,14 @@ class App:
         try:
             bc = beats_check()
             plan = bc.load_plan(text, beats_only=True)
-            con = bc.conceit("\n".join(plan.head))
-            tag_re = re.compile(r"\s*\[\s*(added|" + (re.escape(con["key"]) if con else "(?!)") + r")\s*(?::\s*([^\]]*?))?\s*\]",
-                                re.I)
+            tag_re = assumed.beat_tags(text, bc)
             out["assumed"] = assumed.find(text)
-            for n, line in plan.beats:
+            added = {x["line"] for x in out["assumed"] if x["is"] == "added"}
+            for n, start, _, line in assumed.beat_lines(text, bc):
                 tags = [f"{m.group(1).lower()}: {m.group(2)}" if m.group(2) else m.group(1).lower()
                         for m in tag_re.finditer(line)]
                 out["beats"].append({"n": n, "text": " ".join(tag_re.sub("", line).split()), "tags": tags,
-                                     "shots": []})
+                                     "added": start + 1 if start + 1 in added else None, "shots": []})
             out["structure"] = self.parse_structure(bc, plan.sections.get("structure", []))
         except Exception:
             log.exception("could not read the beats file %s", cur.get("path"))
@@ -2760,7 +2812,7 @@ class App:
 
         shot_id = led["id"] if led else f"{sc['id']}_{row['nn']}"
         short = shot_id[len(sc["id"]) + 1:] if shot_id.startswith(sc["id"] + "_") else shot_id
-        beats = pick("beats")
+        beats = "" if (led or {}).get("beats") == "" else pick("beats")  # "": its beats were taken out, whatever the plan says
         if isinstance(beats, str):
             beats = beats_check().parse_beat_spec(beats)
         rng = pick("range_s")
@@ -2827,7 +2879,7 @@ class App:
                 if n in by_n:
                     by_n[n]["shots"].append(f["id"])
         out = {"id": sc["id"], "name": sc.get("name"), "purpose": sc.get("purpose"), "track": fp.track(sc),
-               "step": fp.scene_step(sc), "rungs": {k: ver(k) for k in SCENE_RUNGS},
+               "step": fp.scene_step(sc, L.data["bible"]), "rungs": {k: ver(k) for k in SCENE_RUNGS},
                "contact": self.file_obj(name, base, str(contact)) if contact else None,
                "structure": beats["structure"], "beats": beats["beats"], "shots": shots, "history": history,
                "facts": [{"key": k, "label": label, "value": one.words(k), "by": one.by(k)} for k, label, _ in one.PROPS if k != "name"],
@@ -3611,7 +3663,7 @@ class App:
                   for k in dict.fromkeys([*before, *after]) if before.get(k, "") != after.get(k, "")]
         change = {"id": "c" + uuid.uuid4().hex[:12], "item": key, "fields": fields}
         was, now = ([x["n"] for x in one.data["log"] if isinstance(x, dict) and type(x.get("n")) is int] for one in (before_l, after_l))
-        made = [n for n in now if n > max(was, default=0)]
+        made = sorted({n for n in now if n > max(was, default=0)})  # one save can log several lines under its number
         made = made[0] if len(made) == 1 else None  # its number in Activity; none when another program saved in between
         with self.change_lock:
             self.changes.setdefault(name, deque(maxlen=MAX_CHANGES)).append({**change, "op": op_name, "at": stamp(), "words": words})
@@ -3623,7 +3675,7 @@ class App:
 
     def words_in_use(self, name: str, base: Path, L: fp.Ledger, op_name: str, v: dict) -> str:
         """The words of the text a save writes, as the version in use holds them; "" for a save of anything else."""
-        if op_name not in ("text.new", "text.amend", "text.settle"):
+        if op_name not in ("text.new", "text.amend", "text.settle", "beat.set"):
             return ""
         entry = fp.current(self.text_slot(name, L, v["kind"], v["scope"])[2])
         return (self.read_project_text(base, entry.get("path"))[0] if entry else None) or ""
@@ -3724,14 +3776,31 @@ class App:
         if text is None:
             raise bad(f"{entry['v']} cannot be changed: {why}.")
         accept, strike = set(v.get("accept") or ()), set(v.get("strike") or ())
+        beats = assumed.beat_lines(text, beats_check()) if kind == "beats" else []
         try:
             text = assumed.settle(text, kind, accept, strike, beats_check() if kind == "beats" else None)
         except ValueError as exc:  # assumed.py's own sentences
             raise bad(str(exc))
         if kind != "beats":
             return self.text_amend(name, base, L, {**v, "text": text})
-        said = ", ".join(f"{len(x)} {word}" for x, word in ((accept, "accepted"), (strike, "struck")) if x)
-        return self.text_new(name, base, L, {**v, "text": text, "note": f"From {entry['v']}: {said}", "parent": entry["v"]})
+        said = ", ".join(f"{len(x)} {word}" for x, word in ((accept, "kept"), (strike, "taken out")) if x)
+        gone = ",".join(str(n) for n, start, _, _ in beats if start + 1 in strike)
+        return self.text_new(name, base, L, {**v, "text": text, "note": f"From {entry['v']}: {said}", "parent": entry["v"], "gone": gone})
+
+    def beat_set(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        """Change the words of one beat: the list with that line changed is its next version. The line's own tags stay, but
+        not the mark of what Claude added: the words are the director's now."""
+        entry = fp.current(fp.slot("scene", fp.find_scene(L.data, v["scope"]), "beats"))
+        if entry is None or entry["v"] != v["v"] or fp.words_mark(base, entry) != v["base"]:
+            raise bad(fp.CHANGED_SINCE)
+        text, why = self.read_project_text(base, entry.get("path"))
+        if text is None:
+            raise bad(f"{entry['v']} cannot be changed: {why}.")
+        try:
+            text = assumed.reword(text, int(v["n"]), v["text"], beats_check())
+        except ValueError as exc:  # assumed.py's own sentences
+            raise bad(str(exc))
+        return self.text_new(name, base, L, {**v, "text": text, "note": f"Beat {v['n']} changed", "parent": entry["v"]})
 
     def session_add(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """Session notes as pasted: the text goes to fp in a temp file, which it copies to the notes' own place."""
@@ -3814,6 +3883,7 @@ class App:
                 else ["art", str(base), scope, kind, "add", str(dest)])
         args += [f"--note={v['note']}"] if v.get("note") else []
         args += [f"--parent={v['parent']}"] if v.get("parent") else []
+        args += [f"--gone={v['gone']}"] if v.get("gone") else []
         try:
             return self.run_checked(name, "fp.py", args)
         except BaseException:
@@ -4658,12 +4728,12 @@ class App:
         n = bisect.bisect_left(range(1, len(made) + 1), True, key=lambda k: command_chars(line(*first(k))) > COMMAND_MAX)
         return first(n) if n else ("", [])
 
-    def genesis_view(self, name: str, fid: str | None = None) -> dict:
+    def genesis_view(self, name: str, fid: str | None = None, to: str | None = None) -> dict:
         L, _ = self.load(name)
         film = self.film_of(L, name, fid)
         if film is None:
             raise bad("Name the film.")
-        return genesis.view(L, film)
+        return genesis.view(L, film, to)
 
     def out_of_date(self, name: str, fid: str | None = None) -> dict:
         L, _ = self.load(name)
@@ -5392,7 +5462,7 @@ class App:
             rungs.append(f"{r} {q(' '.join((cur['v'], cur['mark'])).strip())}" if cur else f"{r} {rv['detail'] or 'none'}")
         return (f"Scene {sc['id']}" + (f" {sc['name']}" if sc.get("name") else ""),
                 [f"scene {q(sc['id'])} named {q(sc.get('name') or '')}", f"purpose {q(sc.get('purpose') or '')}",
-                 f"track {q(fp.track(sc))}, {fp.scene_step(sc)}", "rungs: " + ", ".join(rungs),
+                 f"track {q(fp.track(sc))}, {fp.scene_step(sc, L.data['bible'])}", "rungs: " + ", ".join(rungs),
                  f"{plural(len(sc['shots']), 'shot')}, {plural(len(sc['jobs']), 'job')}, "
                  f"{plural(len(sc.get('audio') or []), 'sound')}", *self.continuity_lines(L, sc)])
 
@@ -5712,6 +5782,8 @@ class App:
             rules += " " + READY_RULE
         if mode == "do":
             rules += " " + DO_STYLE
+        if name != PLATFORM:
+            rules += " " + PLAIN_RULE
         return rules
 
     def visual(self, L: fp.Ledger, base: Path, item: Item) -> bool:
@@ -6188,6 +6260,8 @@ class App:
                 "earlier": st.earlier, "proposal": st.proposal,
                 "learning": {"text": st.learning} if st.learning else None, "contracts": item.contracts,
                 "times": self.turn_times(),
+                "question": question_of(st.last_turn.get("text"))
+                if st.last_turn and st.last_turn.get("role") == "claude" and st.last_turn.get("ended") == "done" and st.turns[-1] is st.last_turn else None,
                 "ready": self.ready_of(name, st.last_turn.get("text"))
                 if st.last_turn and st.last_turn.get("role") == "claude" and st.last_turn.get("ended") == "done" else []}
 
@@ -6234,7 +6308,8 @@ class App:
         """fn(what a redraft is told, or "") -> all a turn's prompt says after the panel's own words and the documents."""
         review = self.review_line(name, item) if mode == "review" and name != PLATFORM else ""
         before = [self.last_run_line(name, item) if name != PLATFORM and item.kind in ("project", "job") else "",
-                  self.routine_line(name, message) if mode == "do" else ""]
+                  self.routine_line(name, message) if mode == "do" else "",
+                  BUILD_RULE if mode == "do" and focus.get("build") is True else ""]
         background = self.background_line(name, item, focus) if name != PLATFORM else ""
         if reply:  # a second opinion
             return lambda redo: thread_prompt(item, "", f"{OPINION_CLAUDE} {OPINION_LINE}", "", "", background)
@@ -6429,7 +6504,7 @@ def draft_filled(data: dict, routine: str, what: str, ident: str) -> str | None:
             return "are scenes" if fp.film_scenes(data, film) else None
         if routine == "assets-from-script":
             bible = data["bible"]
-            wanted = any(x.get("wanted") for x in fp.library_of(data))
+            wanted = any(genesis.asked(x) for x in fp.library_of(data))
             return "is a list of cast, places or pictures" if bible.get("cast") or bible.get("locations") or wanted else None
         return None
     sc = fp.find_scene(data, ident)
@@ -6819,7 +6894,7 @@ def make_handler(app: App):
                      "affected": lambda: app.affected_view(name, film),
                      "spend": lambda: app.spend_view(name), "sessions": lambda: app.sessions_view(name),
                      "out-of-date": lambda: app.out_of_date(name, film),
-                     "genesis": lambda: app.genesis_view(name, film),
+                     "genesis": lambda: app.genesis_view(name, film, (q.get("to") or [None])[0]),
                      "consistency": lambda: app.consistency_view(name),
                      "gemini-sends": lambda: app.gemini_sends(name, *((q.get(k) or [""])[0] for k in ("key", "film", "of"))),
                      "backups": lambda: app.world_backups(name, "measure" in q), "edit-list": lambda: app.edit_list(name, film),
@@ -7016,13 +7091,15 @@ def make_handler(app: App):
                 except Exception:
                     log.exception("could not read the READY lines of a turn in %s", name)
                     events[-1]["ready"] = []
+                if turn.mode == "do" and events[-1].get("ok") is not False and (asks := question_of(turn.text)):
+                    events[-1]["question"] = asks
                 if turn.mode == "ramify":
                     events[-1]["actions"] = app.actions_of(name, turn.text)
                 elif turn.mode == "polish":
                     events[-1]["edits"] = app.edits_of(turn)
             if turn.watch is None:
                 if events and events[-1].get("type") == "done":
-                    turn.extras = {k: events[-1][k] for k in ("ready", "actions", "edits", "check") if k in events[-1]}
+                    turn.extras = {k: events[-1][k] for k in ("question", "ready", "actions", "edits", "check") if k in events[-1]}
                 return
             try:
                 if events and events[-1].get("type") == "done":

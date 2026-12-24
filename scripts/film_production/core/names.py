@@ -1,14 +1,13 @@
 """What each thing of a world is called on the page: its place in the order and its name, never its code. A shot, a run and a
 take have a name of their own (`name`), written first by a model and changed by the director; without one they are called
 after what they hold: a shot after what happens in it, a run after the shots it makes, a take after what the director said
-of it."""
+of it, or else the shots that are in it."""
 from __future__ import annotations
 
 import re
 
 WORDS = 7
 LOOSE = set("a an the and or but as at by for from in into of on onto over to up with his her their its he she it they that which while so".split())  # no word to end on
-MODELS = {"h3": "H3 on this PC", "seedance": "Seedance", "happywan": "HappyWan", "own": "Your own video"}
 KINDS = {"scene": "Scene", "shot": "Shot", "job": "Run", "take": "Take", "line": "Line"}
 
 
@@ -17,6 +16,8 @@ def short(text, words: int = WORDS) -> str:
     s = re.sub(r"\[[^\]]*\]", "", " ".join(str(text or "").split())).strip().strip("\"\u201c\u201d'")
     s = re.sub(r"^[^:.,;\"\u201c]{1,30}:\s+", "", s)
     s = re.sub(r"^(?:in )?slow motion[,.:]?\s+", "", s, flags=re.I)
+    s = re.sub(r", screen[ -](?:left|right),|,?(?: (?:to|from|at|on|in))?(?: the)? screen[ -](?:left|right)\b", "", s, flags=re.I)  # where in the frame is no name either
+    s = re.sub(r"^((?:the|a|an) \S+), (?=\S+ \S)", r"\1 ", s, flags=re.I)  # "The man, on the floor": who alone is no name
     s = re.split(r"[.,;:!?](?:\s|[\"\u201d]|$)|[\"\u201c\u201d]|\s[-\u2013\u2014]\s|\s\(", s, maxsplit=1)[0].strip()
     said = s.split()
     if len(said) > words:
@@ -60,11 +61,13 @@ def run_name(jb: dict, order: dict, said: dict) -> str:
     return said[mine[0]] if len(mine) == 1 else _spans([order[x] for x in mine])
 
 
-def take_name(t: dict) -> str:
+def take_name(t: dict, order: dict, said: dict) -> str:
+    """What the director said of it first; until then the shots that are in it."""
     for n in t.get("notes") or []:
         if isinstance(n, dict) and n.get("by") in (None, "director") and (name := short(n.get("text"))):
             return name
-    return MODELS.get(t.get("target"), "")
+    held = [x["id"] for x in (t.get("made_with") or {}).get("shots") or [] if isinstance(x, dict) and x.get("id") in order]
+    return run_name({"shots": held}, order, said) if held else ""
 
 
 def book(data: dict) -> dict:
@@ -91,7 +94,7 @@ def book(data: dict) -> dict:
         for i, jb in enumerate(sc.get("jobs") or [], 1):
             put(f"job:{jb['id']}", i, jb, run_name(jb, order, said), sid)
             for t in jb.get("takes") or []:
-                put(f"take:{jb['id']}/{t.get('n')}", t.get("n"), t, take_name(t), sid)
+                put(f"take:{jb['id']}/{t.get('n')}", t.get("n"), t, take_name(t, order, said) or run_name(jb, order, said), sid)
         for i, ln in enumerate(sc.get("lines") or [], 1):
             out[f"line:{sid}/{ln['id']}"] = {"n": i, "name": short(ln.get("text")), "own": True, "scene": sid}
         spoken = {ln["id"]: short(ln.get("text")) for ln in sc.get("lines") or []}
@@ -101,15 +104,22 @@ def book(data: dict) -> dict:
             out[f"audio:{sid}/{x['id']}"] = {"n": None, "name": f"Voice: {of}" if of else str(x.get("label") or x.get("title") or file or x.get("kind") or "Sound"),
                                              "own": True, "scene": sid}
     used: dict = {}
+    shots = {shot_mark(k[5:]): x["name"] for k, x in out.items() if k.startswith("shot:")}
     for e in data.get("library") or []:
         who = [x for k in ("cast", "locations") for x in (e.get(k) if isinstance(e.get(k), list) else []) if isinstance(x, str)]
         change = (e.get("parent") or {}).get("change") if isinstance(e.get("parent"), dict) else None
-        name = short(change) or (", ".join(who) + "'s picture" if who and isinstance(e.get("cast"), list) and e["cast"] else ", ".join(who)) or short(e.get("about")) or "Picture"
+        of = next((shots[t] for t in e.get("tags") or [] if t in shots), None)  # made for one shot: called after it
+        name = short(change) or (f"Picture of {of}" if of else "") or (", ".join(who) + "'s picture" if who and isinstance(e.get("cast"), list) and e["cast"] else ", ".join(who)) or short(e.get("about")) or "Picture"
         used[name] = n = used.get(name, 0) + 1
         out[f"library:{e['id']}"] = {"n": None, "name": name if n == 1 else f"{name}, {n}", "own": False, "scene": None}
     for k in data.get("locks") or []:
         out[f"lock:{k['id']}"] = {"n": None, "name": str(k.get("title") or f"{k.get('owner') or ''} {k.get('kind') or 'words'}".strip()), "own": True, "scene": None}
     return out
+
+
+def shot_mark(sid: str) -> str:
+    """The tag of a picture that is made for a shot (the desk's newshot.js writes it)."""
+    return ("shot-" + re.sub(r"[^a-z0-9]+", "-", sid.lower()))[:32]
 
 
 def call(names: dict, key: str) -> str:

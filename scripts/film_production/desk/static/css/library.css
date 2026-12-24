@@ -1,25 +1,11 @@
-/* barsheet desk: the board and the Assets step. Classes are prefixed lib- (shared) and as- (Assets). Tokens come from base.css. */
+/* barsheet desk: the Assets step. Classes are prefixed lib- (shared) and as- (Assets). Tokens come from base.css. */
 
 /* ---------------------------------------------------------------- shared bits */
-.lib-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .lib-plain { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .lib-fold { margin-top: 10px; }
 .lib-fold > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 0; }
 .lib-fold > summary:hover { color: var(--text); }
 .lib-hidden { display: none; }
-
-/* ---------------------------------------------------------------- board */
-.lib-board-head { margin-bottom: 14px; }
-.lib-cards { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-.lib-card { display: flex; flex-direction: column; gap: 10px; color: inherit; min-width: 0; }
-.lib-card-error { border-color: var(--red-line); }
-.lib-card-thumb { cursor: inherit; }
-.lib-card-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.lib-card-step { font-size: 13px; }
-.lib-card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-.lib-tks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.lib-tk { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
-.lib-fields3 { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 /* ---------------------------------------------------------------- pictures, versions and the inbox */
 /* a card's presses stay one row at its narrowest: words without their icons */

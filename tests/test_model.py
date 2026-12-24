@@ -161,5 +161,21 @@ def test_a_film_is_built_from_its_idea_in_order_and_never_over_what_is_there(p):
 def test_a_scene_with_shots_needs_no_beats_and_one_with_a_prompt_needs_nothing(made):
     mine = [r for r, i in left(made) if i == "s09"]
     assert mine == ["scenes-to-prompt"]
+    L = fp.Ledger(str(made)).load()
+    whole, board = (genesis.view(L, L.data["films"][0], to) for to in (None, "storyboard"))
+    assert any(x.startswith("the prompt of") for x in whole["left"]) and not any(x.startswith("the prompt of") for x in board["left"])
     prompt(made, "Shot 1")
     assert not [r for r, i in left(made) if i == "s09"]
+
+
+def test_a_picture_begun_for_one_shot_does_not_stand_for_the_cast_list(tmp_path):
+    assert not genesis.asked({"wanted": True, "tags": ["storyboard", "shot-s01-sh010"]})
+    assert genesis.asked({"wanted": True, "tags": ["character"]}) and not genesis.asked({"tags": ["character"]})
+
+
+def test_a_scene_is_past_its_pictures_when_everyone_in_it_has_one():
+    sc = {"id": "s01", "track": "direct", "artifacts": {}, "jobs": [], "shots": [{"id": "s01_01", "cast": ["Ada"], "location": "Hall"}]}
+    bible = {"cast": {"Ada": {"sheet": "a.png"}}, "locations": {"Hall": {}}}
+    assert not fp.pictured(sc, bible) and not fp.pictured({**sc, "shots": [{"id": "s01_01"}]}, bible)
+    bible["locations"]["Hall"]["plate"] = "h.png"
+    assert fp.pictured(sc, bible) and fp.rung_met(sc, "refs", bible)

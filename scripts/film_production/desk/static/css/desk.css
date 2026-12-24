@@ -6,13 +6,21 @@
 #dock { grid-row: 2 / 4; }
 #head { grid-column: auto; flex: none; }
 #path { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 7px; min-height: 32px; padding: 3px 24px; border-bottom: 1px solid var(--line-soft); font-size: 13px; color: var(--muted); }
-#path[hidden], #bar[hidden], #note[hidden] { display: none; }
+#path[hidden], #bar[hidden], #note[hidden], #work[hidden] { display: none; }
 #path a { padding: 2px 3px; border-radius: 3px; }
 #path a:hover { color: var(--text); background: var(--hover); }
 #path b { color: var(--text); font-weight: 600; }
 #path .sep { color: var(--faint); }
 
 #note { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 7px 24px; border-top: 1px solid var(--line); background: var(--head); }
+/* Claude at work, on the page itself */
+#work { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 9px 24px; border-bottom: 1px solid var(--line); background: var(--raised); }
+#work.asks { border-bottom-color: var(--accent); }
+.work-words { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.work-time { font-variant-numeric: tabular-nums; color: var(--muted); }
+.work-answers { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.work-answers .btn { white-space: normal; text-align: left; }
+@media (min-width: 1100px) { .rev-cl-status.here, .rev-cl-statuses.here { display: none; } }
 .note-words { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
 #bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 10px 24px; min-height: 57px; border-top: 1px solid var(--line); background: var(--side); }
 .bar-state { flex: 1 1 200px; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
@@ -120,7 +128,7 @@ del.old { color: var(--faint); }
   .cols, .cols.c2, .cols.c3, .cols.cl { display: block; height: auto; }
   .col-p { overflow: visible; }
   .col-p + .col-p { border-left: 0; border-top: 1px solid var(--line-soft); }
-  #path, #note, #bar { padding-left: 14px; padding-right: 14px; }
+  #path, #note, #bar, #work { padding-left: 14px; padding-right: 14px; }
 }
 
 .rev-cl-about { align-self: flex-start; margin: 8px 14px 0; padding: 3px 9px; background: var(--raised); border: 1px solid var(--line-soft); border-radius: 4px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }

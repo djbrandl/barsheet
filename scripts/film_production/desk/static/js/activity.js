@@ -7,6 +7,7 @@ import { h, add, clear, fmt, button, modal, spinner, emptyState, errorText, toas
 import { refusalView } from "./form.js";
 import { textRows } from "./compare.js";
 import { afterSave, note } from "./bar.js";
+import { told } from "./names.js";
 
 const WHO = { director: "You", claude: "Claude", gemini: "Gemini" };
 /** A value in words; a time the ledger holds (UTC) in the desk's own way. */
@@ -21,6 +22,9 @@ function fieldList(fields) {
       h("span", { class: "rev-cl-arrow", attrs: { "aria-label": "becomes" } }, "→"),
       h("span", { class: "rev-cl-after" }, val(f.after))))));
 }
+
+/** A line of the record as the page says it: things by name, without the file a version lies in. */
+const plain = (e) => told(String(e).replace(/: (?:[\w.-]+\/)+[\w.-]+(?= \(|$)/, "").replace(/ registered\b/, " is in use"));
 
 const refusal = (rows) => h("div", { class: "fm-refusal", attrs: { role: "alert" } },
   h("div", { class: "hint red" }, rows[0]),
@@ -74,7 +78,7 @@ export async function openUndo(ctx, { n = "last", item, label }) {
   add(clear(body),
     p.passed ? h("p", { class: "small muted" }, `Passed over, change ${p.passed.n} (${p.passed.events.join("; ")}): ${p.passed.why}`) : null,
     p.at ? h("div", { class: "row wrap" }, h("strong", {}, WHO[p.by] || "Not recorded"), h("span", { class: "small muted" }, fmt.datetime(p.at))) : null,
-    (p.events || []).map((e) => h("div", { class: "act-said" }, e)),
+    (p.events || []).map((e) => h("div", { class: "act-said" }, plain(e))),
     place);
   if (p.refused) {
     add(place, refusal(p.refused), h("p", { class: "small muted" }, "The changes before it are in Activity."), h("div", { class: "row" }, list));
@@ -138,7 +142,7 @@ function openActivity(ctx, key, label) {
         h("span", { class: "small muted" }, fmt.datetime(c.at)),
         known ? h("span", { class: "small faint" }, `change ${c.n}`) : null, // a refusal names what is in the way by it
         c.reverted_by ? h("span", { class: "pill none" }, "undone") : null),
-      c.events.map((e) => h("div", { class: "act-said" }, e)),
+      c.events.map((e) => h("div", { class: "act-said" }, plain(e))),
       c.fields.length ? fieldList(c.fields) : null,
       c.elsewhere ? h("div", { class: "small faint" }, `The same change also touched ${c.elsewhere} ${c.elsewhere === 1 ? "thing" : "things"} outside this.`) : null,
       place);

@@ -1,7 +1,7 @@
 """What a first draft assumed: the lines it marked [added] and the questions it left open, each to accept or strike.
 Pure: it reads no file and no ledger. The marks are the first-draft routines' own (pipelines/film/01-premise/story.md).
 
-find(text) -> [{"line", "is": added | question, "text", "under"}]: line is the item's first line (from 1), text all that
+find(text) -> [{"line", "end", "is": added | question, "text", "under"}]: line and end are its first and last line (from 1), text all that
 a strike takes, under how many lines stand under it and stay when it goes (a scene's lines, a list item's own list).
 settle(text, kind, accept, strike) -> the text with those items settled, or a ValueError with a plain sentence. An
 accepted line loses its mark; an accepted question stays and is marked [left open]; a struck one goes, alone, and the
@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import re
 
-MARK = re.compile(r"[ \t]*\[added\]", re.I)
+MARK = re.compile(r"[ \t]*(`?)\[added(?::[^\]\n]*)?\]\1", re.I)  # [added], or [added: what of it]
+TELLS = re.compile(r"\b(?:marked|mark|with|is|means?)\s+`?\[added", re.I)  # the draft's own word on what the mark means
 LEFT = "[left open]"
 HEADING = re.compile(r"^(#{1,6})\s+\S")
 ITEM = re.compile(r"^(\s*)(?:[-*+]|(\d+)([.)]))\s+(?=\S)")
@@ -141,7 +142,7 @@ def _found(lines: list[str], units: list[_Unit]) -> list[tuple[int, str, bool]]:
             said = _words(lines, u, k in inline)
             if LEFT not in own.lower() and said and not NONE.match(said):
                 out.append((k, "question", k in inline))
-        elif MARK.search(own):
+        elif MARK.search(own) and not TELLS.search(own):
             out.append((k, "added", False))
     return out
 
@@ -152,8 +153,41 @@ def find(text: str) -> list[dict]:
     out = []
     for k, what, inline in _found(lines, units):
         under = units[k + 1:_under(units, k, lines)]
-        out.append({"line": units[k].start + 1, "is": what, "text": _words(lines, units[k], inline), "under": len(under)})
+        out.append({"line": units[k].start + 1, "is": what, "end": units[k].end, "text": _words(lines, units[k], inline), "under": len(under)})
     return out
+
+
+def beat_lines(text: str, beats_check) -> list[tuple[int, int, int, str]]:
+    """The numbered beats under ## Beats: [(its number, its first line and the line after its last, from 0; its words with
+    their tags, a beat wrapped over several lines as one)]. A numbered line anywhere else is no beat."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    out, inside = [], False
+    for u in _units(lines):
+        if head := re.match(r"^##\s+(.+?)\s*$", lines[u.start]):
+            inside = head[1].lower() == "beats"
+        elif inside and (m := beats_check.BEAT_LINE.match(lines[u.start])):
+            out.append((int(m[1]), u.start, u.end, " ".join(" ".join([m[2], *lines[u.start + 1:u.end]]).split())))
+    return out
+
+
+def beat_tags(text: str, beats_check) -> re.Pattern:
+    """What of a beat's line is a tag and not its words: [added] and the tag of the list's own conceit."""
+    con = beats_check.conceit("\n".join(beats_check.load_plan(text, beats_only=True).head))
+    return re.compile(r"\s*\[\s*(added|" + (re.escape(con["key"]) if con else "(?!)") + r")\s*(?::\s*([^\]]*?))?\s*\]", re.I)
+
+
+def reword(text: str, n: int, said: str, beats_check) -> str:
+    """A beats list with the words of beat n changed, all its lines; the tags it has stay, the [added] mark does not."""
+    said, lines = " ".join(said.split()), text.replace("\r\n", "\n").split("\n")
+    if not said:
+        raise ValueError("A beat needs words. To take it out, press Take it out.")
+    for num, start, end, was in beat_lines(text, beats_check):
+        if num == n:
+            tags = [m[0].strip() for m in beat_tags(text, beats_check).finditer(was) if m[1].lower() != "added"]
+            head = lines[start][:beats_check.BEAT_LINE.match(lines[start]).start(2)].rstrip()
+            lines[start:end] = [" ".join([head, said, *(t for t in tags if t not in said)])]
+            return "\n".join(lines)
+    raise ValueError(f"There is no beat {n} in the list as it is now. Look again.")
 
 
 def settle(text: str, kind: str, accept: set[int], strike: set[int], beats_check=None) -> str:

@@ -30,8 +30,19 @@ export function draftButton(ctx, name, id, words, small = true) {
 }
 
 /** What that button sends. */
-export function askDraft(ctx, name, id) {
-  if (ctx && ctx.discuss) ctx.discuss("project", "The world's conversation", { mode: "do", text: `Draft the routine ${name} for ${id}.`, send: true });
+export function askDraft(ctx, name, id, { stay = false } = {}) {
+  if (ctx && ctx.discuss) ctx.discuss("project", "The world's conversation", { mode: "do", text: `Draft the routine ${name} for ${id}.`, send: true, stay });
+}
+
+/** One press for every text between the idea and a storyboard with its cast, for the open film; null when they are there, or one alone is left. */
+export function boardPress(ctx, label = "Take it to the storyboard") {
+  const d = ctx.data || {};
+  const b = d.board;
+  if (!b || !b.next || (b.left.length < 2 && !b.more)) return null;
+  if (ctx.builds()) return { label: "Claude is on it", icon: "claude", disabled: true };
+  const film = (d.films || []).find((f) => f.id === d.film) || {};
+  return { label, icon: "claude", title: `Claude writes, one after the other: ${b.left.join(", ")}${b.more ? ", then each scene's beats and shots" : ""}. Each page fills as it goes, and Stop works at any point. No picture or video is started.`,
+    onClick: (e) => { if (e) e.currentTarget.disabled = true; ctx.buildRest(d.film, film.title || "The film", "storyboard"); } };
 }
 
 /** The list of routines (title and its "Asks first" line); `choose(name)` is called with the one picked. */

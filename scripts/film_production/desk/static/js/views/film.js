@@ -10,9 +10,9 @@ import { activityItem } from "../activity.js";
 import { itemHref, itemLabel, threadOf, runOp } from "../form.js";
 import { factTime, factKind, factCaution, withoutWords } from "../facts.js";
 import { arrivalsLine } from "../arrivals.js";
-import { askDraft } from "../routines.js";
+import { askDraft, boardPress } from "../routines.js";
 import { outOfDateSec } from "../outofdate.js";
-import { loadFilm, lastFilm, layFilm } from "../filmstrip.js";
+import { loadFilm, lastFilm, plannedOf } from "../filmdata.js";
 import { openSceneAdd } from "../forms.js";
 import { stepHref, STEP_LABELS } from "../nav.js";
 import { lastSeen } from "../place.js";
@@ -234,7 +234,7 @@ function nextDraft(L, n) {
   return (it && it()) || null;
 }
 
-const NEXT = { story: "write the idea", script: "write the script", beats: "say what happens", plan: "plan the shots", stills: "see each shot as a picture", refs: "give the cast, the places and the voices their pictures and sounds", prompt: "set up the run and its prompt", draft: "start the run", final: "go again with what was wrong", finish: "put the picked takes together" };
+export const NEXT = { story: "write the idea", script: "write the script", beats: "say what happens", plan: "plan the shots", stills: "see each shot as a picture", refs: "give the cast, the places and the voices their pictures and sounds", prompt: "set up the run and its prompt", draft: "start the run", final: "go again with what was wrong", finish: "put the picked takes together" };
 
 /** What comes next: {say (a sentence), href, main (the bar's press), others}. */
 function nextOf(L) {
@@ -258,6 +258,8 @@ function nextOf(L) {
   const place = STEP_LABELS[String(n.step).split(" ").pop()] || "it";
   const words = `${NEXT[n.rung] || nextTask(n)}${n.scene ? ` for ${titleOf(`scene:${n.scene}`)}` : ""}`;
   const go = { label: `Open ${place}`, href };
+  const all = ["story", "script", "beats", "plan"].includes(n.rung) ? boardPress(L.ctx) : null;
+  if (all) return { say: words, href, main: all, others: [{ ...go, label: `Write it on ${place}` }], more: draft ? [[draft[2].replace(/^Draft/, "Draft only"), () => askDraft(L.ctx, draft[0], draft[1])]] : [] };
   return draft ? { say: words, href, main: { label: draft[2], icon: "claude", title: "Claude writes a first draft; what it writes is then the one in use", onClick: () => askDraft(L.ctx, draft[0], draft[1]) }, others: [{ ...go, label: `Write it on ${place}` }] } : { say: words, href, main: go };
 }
 
@@ -327,7 +329,7 @@ function sceneTable(L) {
     const waits = takes.filter((t) => t.verdict === "pending").length;
     const beats = arr((board.get(s.id) || {}).beats).length;
     const last = takes.find((t) => t.verdict === "pending") || takes[takes.length - 1];
-    const cut = arr(s.laid).length;
+    const cut = takes.filter((t) => t.verdict === "approved").length; // one for each run, the picked one
     return h("tr", {}, h("td", {}, h("a", { href: at("storyboard", s.id) }, titleOf(`scene:${s.id}`))),
       cell(beats || "", at("storyboard", s.id)), cell(s.shots || "", at("storyboard", s.id)),
       cell(jobs.length || "", jobs[0] && at("shots", jobs[0].id)),
@@ -404,14 +406,14 @@ function draw(L) {
         flags.length ? flagsSection(L, flags, "") : null,
         arr(f.notes).length ? [h("h2", {}, "Notes"), f.notes.map((n) => h("p", {}, n.text))] : null));
   });
-  const lay = layFilm(L.film);
-  const over = f.target_length_s && lay.planned ? Math.round((lay.planned - f.target_length_s) * 10) / 10 : 0;
+  const planned = plannedOf(d);
+  const over = f.target_length_s && planned ? Math.round((planned - f.target_length_s) * 10) / 10 : 0;
   const add = () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(stepHref(L.project, L.fid, "storyboard", sid)));
   const build = buildPress(L);
   setBar({
-    state: [lay.planned ? `${lay.planned} s${over ? `, ${Math.abs(over)} s ${over > 0 ? "over" : "under"} the length you set` : ""}` : "No length yet", plural(arr(d.scenes).length, "scene")].join(", "),
-    main: next.main, others: [build, ...arr(next.others)].filter(Boolean).slice(0, 2), what: "this film",
-    more: [["Add a scene", add], ["All its settings, or remove it", () => openFilmSettings(L.ctx, L.fid)], activityItem(L.ctx, `film:${L.fid}`, "this film")],
+    state: [planned ? `${planned} s${over ? `, ${Math.abs(over)} s ${over > 0 ? "over" : "under"} the length you set` : ""}` : "No length yet", plural(arr(d.scenes).length, "scene")].join(", "),
+    main: next.main, others: arr(next.others), what: "this film",
+    more: [...arr(next.more), build ? [build.label, build.onClick] : null, ["Add a scene", add], ["All its settings, or remove it", () => openFilmSettings(L.ctx, L.fid)], activityItem(L.ctx, `film:${L.fid}`, "this film")],
   });
 }
 

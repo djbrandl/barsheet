@@ -42,7 +42,8 @@ const KIND_ORDER = { song: 0, voice: 1, sfx: 2 };
 const KINDS = [["song", "Song"], ["voice", "Voice line"], ["sfx", "Sound effect"]];
 const SOURCES = [["cut", "The picked takes"], ["newest", "The newest takes"], ["guide", "The guide"], ["animatic", "The animatic"]];
 const NOT_PLAYED = "this file could not be played";
-const NOTHING = "nothing for this span";
+const NOTHING = "Nothing here yet";
+const SHORT_S = 0.1; // a file that ends this much before its place does leaves a gap that is shown
 
 const WAVES = new Map(); // "<url>|<bytes>" -> Promise<{dur, pps, peaks} | null>; decoded once per file, kept across visits
 
@@ -185,7 +186,29 @@ function normalize(raw) {
  * {start, end, kind: "video" | "still" | "none", url, mediaAt, label}. The takes come laid by the server, piece by piece
  * in order, each with its place in its file; the guide and the animatic run on scene time.
  */
-function buildSegments(D, mode) {
+/** The takes as `mode` plays them, in order and none over another: {start, end, in, job, take, waits, last}. In the cut a take that
+    waits to be picked stands where none is picked. lens: Map file url -> seconds, of the files that were read. */
+function takesLaid(D, mode, lens) {
+  const has = (p) => p.take && playable(p.take.file, "video");
+  const laid = (mode === "cut" ? D.cut : D.newest).filter(has).map((p) => ({ ...p, waits: verdictClass(p.take.verdict) === "pending" }));
+  if (mode === "cut") {
+    for (const p of D.newest.filter(has)) {
+      if (verdictClass(p.take.verdict) !== "pending") continue;
+      let free = [[p.start, p.end]];
+      for (const x of laid) free = free.flatMap(([a, b]) => [[a, Math.min(b, x.start)], [Math.max(a, x.end), b]]).filter(([a, b]) => b - a > 1e-3);
+      for (const [a, b] of free) laid.push({ ...p, start: a, end: b, in: p.in + (a - p.start), waits: true });
+    }
+  }
+  return laid.sort((a, b) => a.start - b.start).map((p) => {
+    const long = lens.get(p.take.file.url);
+    return { ...p, last: long > 0 ? Math.max(p.start, Math.min(p.end, p.start + long - p.in)) : p.end };
+  });
+}
+
+/** Where a take's file ends before its place on the scene does: [{job, n, start, end}]. */
+const gapsOf = (D, mode, lens) => (mode === "cut" || mode === "newest" ? takesLaid(D, mode, lens).filter((p) => p.end - p.last > SHORT_S).map((p) => ({ job: p.job, n: p.take.n, start: p.last, end: p.end })) : []);
+
+function buildSegments(D, mode, lens) {
   const L = D.length;
   if (!(L > 0)) return [];
   const guide = D.guide && playable(D.guide.file, "video") ? D.guide : null;
@@ -220,13 +243,14 @@ function buildSegments(D, mode) {
 
   let c = 0;
   if (fromTakes) {
-    for (const p of mode === "cut" ? D.cut : D.newest) {
-      if (!p.take || !playable(p.take.file, "video")) continue;
+    for (const p of takesLaid(D, mode, lens)) {
       const s = Math.max(p.start, c);
       const e = Math.min(p.end, L);
       if (e - s <= 1e-3) continue;
       fill(c, s);
-      push({ start: s, end: e, kind: "video", url: p.take.file.url, mediaAt: p.in + (s - p.start), label: `${titleOf(`take:${p.job}/${p.take.n}`)}${verdictClass(p.take.verdict) === "pending" ? ", not picked yet" : ""}` });
+      const over = e - p.last > SHORT_S ? clamp(p.last, s, e) : e;
+      push({ start: s, end: over, kind: "video", url: p.take.file.url, mediaAt: p.in + (s - p.start), label: `${titleOf(`take:${p.job}/${p.take.n}`)}${p.waits ? ", not picked yet" : ""}` });
+      if (over < e) push({ start: over, end: e, kind: "none", url: null, mediaAt: 0, label: `${titleOf(`take:${p.job}/${p.take.n}`)} is over: it is ${round(e - over, 1)} s shorter than its shots` });
       c = e;
     }
   }
@@ -366,7 +390,6 @@ function sync(mine, force) {
       red = true;
     } else {
       drive(v, target, playing, force);
-      if (Number.isFinite(v.duration) && v.duration > 0 && target >= v.duration - END_PAD_S) nowText += ", past its end";
     }
     shown = v;
     // park the other element on the next piece of video so the cut is a swap
@@ -391,7 +414,8 @@ function sync(mine, force) {
         red = true;
       }
     } else {
-      msg = NOTHING;
+      msg = seg ? seg.label : NOTHING;
+      nowText = "";
     }
     // park an element on the next piece of video, unless one already holds it
     const next = seg ? nextVideoAfter(E.segs, seg) : null;
@@ -515,11 +539,36 @@ function setSource(mine, mode) {
     E.p0 = performance.now();
   }
   mine.source = mode;
-  E.segs = buildSegments(mine.D, mode);
+  E.segs = buildSegments(mine.D, mode, mine.lens);
   E.mediaSig = JSON.stringify(E.segs);
   sync(mine, true);
+  renderRows(mine);
   paint(mine);
   reflect(mine);
+}
+
+/** How long each take's file is, read once from the file: where one ends early, the gap is laid. */
+function readLengths(mine) {
+  for (const p of [...mine.D.cut, ...mine.D.newest]) {
+    const url = p.take && playable(p.take.file, "video") ? p.take.file.url : null;
+    if (!url || mine.lens.has(url)) continue;
+    mine.lens.set(url, 0);
+    const v = h("video", { preload: "metadata", muted: true });
+    v.addEventListener("loadedmetadata", () => {
+      const s = v.duration;
+      v.removeAttribute("src");
+      v.load();
+      if (T !== mine || !mine.D || !Number.isFinite(s)) return;
+      mine.lens.set(url, s);
+      mine.eng.segs = buildSegments(mine.D, mine.source, mine.lens);
+      mine.eng.mediaSig = JSON.stringify(mine.eng.segs);
+      renderRows(mine);
+      renderFacts(mine);
+      if (!mine.eng.playing) sync(mine, true);
+      paint(mine);
+    }, { once: true });
+    v.src = url;
+  }
 }
 
 function barBeat(D, t) {
@@ -547,7 +596,7 @@ function paint(mine) {
   setText(els.tc, fmt.tc(t));
   setText(els.barBeat, barBeat(D, t));
   relabel(els.momentBtn, `Tell Claude about ${fmt.tc(t)}`);
-  setText(els.now, E.nowText || NOTHING);
+  setText(els.now, E.nowText);
   setText(els.msg, E.msg || "");
   els.msg.classList.toggle("red", !!E.msgRed);
   const x = LABEL_W + t * mine.zoom;
@@ -789,7 +838,7 @@ function newState(el, ctx) {
   };
   return {
     root: el, ctx, project: ctx.project, film: ctx.film, D: null, seq: 0, built: false, dead: false,
-    source: "cut", zoom: null, selected: null, holds: new Map(), drag: null, rowsPending: false,
+    lens: new Map(), source: "cut", zoom: null, selected: null, holds: new Map(), drag: null, rowsPending: false,
     focusKey: null, uploading: false, report: [], inbox: null, inboxSeq: 0, kindSeq: 0,
     els: {},
     eng: {
@@ -850,7 +899,8 @@ function apply(mine, D) {
   E.t = Math.min(E.t, D.length);
   if (E.playing && !(D.length > 0)) halt(mine, 0);
 
-  const segs = buildSegments(D, mine.source);
+  const segs = buildSegments(D, mine.source, mine.lens);
+  readLengths(mine);
   const sig = JSON.stringify(segs);
   if (sig !== E.mediaSig) {
     // the media changed: a file that failed before gets one more try
@@ -1024,7 +1074,7 @@ function renderFacts(mine) {
   const scene = titleOf(`scene:${D.scene.id}`);
   const name = !now ? null : now.kind === "audio" ? now.x.label || "Sound" : now.kind === "shot" ? titleOf(`shot:${now.id}`) : now.x.take ? titleOf(`take:${now.id}/${now.x.take.n}`) : titleOf(`job:${now.id}`);
   onPath([["Cut", hashTo(mine.project, "cut")], [scene, now ? hashTo(mine.project, "cut", D.scene.id) : null], now ? [name] : null]);
-  redraw(mine.els.facts, [mine.selected, now ? [now.x, D.shots.length] : [D.scene, D.jobs, D.shots.length, D.said, D.notes, D.audio.map((a) => [a.id, a.label, a.kind, a.at, a.mute])]], () => {
+  redraw(mine.els.facts, [mine.selected, now ? [now.x, D.shots.length] : [D.scene, D.jobs, D.shots.length, D.said, D.notes, gapsOf(D, mine.source, mine.lens), D.audio.map((a) => [a.id, a.label, a.kind, a.at, a.mute])]], () => {
     const back = now ? button("Back to the scene", { small: true, kind: "ghost", onClick: () => select(mine, mine.selected) }) : null;
     return [h("div", { class: "tl-facts-head" }, plainHead(name || scene), back),
       !now ? sceneFacts(mine) : now.kind === "audio" ? soundFacts(mine, now.x) : now.kind === "shot" ? shotFacts(mine, now.x) : takeFacts(mine, now.x)];
@@ -1041,6 +1091,7 @@ function sceneFacts(mine) {
     links([...takes.map(([key, to]) => [titleOf(key), to]), ...sounds], [["The film's edit list", () => mine.els.editList.scrollIntoView({ block: "nearest" })]]),
     D.shots.length ? null : h("p", { class: "muted" }, "This scene has no shots yet. The cut starts from them."),
     without.length ? h("p", {}, `${without.length === 1 ? `${titleOf(`job:${without[0].id}`)} has` : `${without.length} runs have`} no take in the cut yet. `, without.some((j) => j.counts.pending) ? h("a", { class: "chip", href: hashTo(mine.project, "pick", without.find((j) => j.counts.pending).id) }, "Pick one") : null) : null,
+    gapsOf(D, mine.source, mine.lens).map((g) => h("p", {}, `${titleOf(`take:${g.job}/${g.n}`)} ends ${round(g.end - g.start, 1)} s before its shots do. The picture is empty from ${fmt.tc(g.start)}.`)),
     D.said.map((x) => h("p", { class: "muted" }, say(x))),
     h("h2", {}, "Add a sound"), mine.els.sound,
     D.notes.length ? [h("h2", {}, "Notes"), D.notes.map((n) => h("div", { class: "st-note" }, button(fmt.tc(n.t), { small: true, kind: "ghost", title: "Go to this moment", onClick: () => seek(mine, n.t) }), " ", say(n.text)))] : null,
@@ -1156,7 +1207,7 @@ function renderBar(mine) {
     await mine.ctx.refreshAll().catch(() => {});
   };
   setBar({
-    state: done ? `The film is finished${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}.` : `Scene ${at} of ${D.scenes.length}, ${round(D.length, 1)} s${picked ? "" : ", no picked take yet"}`,
+    state: done ? `The film is finished${f.finish.date ? `, ${fmt.date(f.finish.date)}` : ""}.` : `Scene ${at} of ${D.scenes.length}, ${round(D.length, 1)} s${picked ? "" : D.newest.some((p) => p.take) ? ". Its newest take plays; none is picked yet" : ", no take yet"}`,
     main: { label: "Save the edit list", icon: "download", title: "The film's cut as a text file an editing program opens. Nothing is rendered.", onClick: () => saveEditList(mine) },
     others: [{ label: "Add a sound", icon: "add", onClick: () => mine.els.pickSound.click() }, done ? null : { label: "The film is finished", icon: "finish", onClick: finish("pass", "The film is finished.") }], what: "the cut",
     more: [moment, mine.watch.item, done ? ["It is not finished after all", finish("pending", "The film is open again.")] : null, activityItem(mine.ctx, `timeline:${D.scene.id}`, `the cut of ${scene}`)],
@@ -1195,7 +1246,6 @@ function renderHead(mine) {
   const D = mine.D;
   const els = mine.els;
   els.monitor.style.aspectRatio = String(D.ratio);
-  els.monitor.style.width = `min(100%, calc(var(--tl-h) * ${D.ratio.toFixed(4)}))`;
   setText(els.length, `of ${fmt.tc(D.length)}`);
 }
 
@@ -1236,7 +1286,7 @@ function rowsSig(mine) {
     D.shots.map((s) => [s.id, s.short, s.start, s.end, s.size, s.lens, s.move, s.thumb && s.thumb.url]),
     D.jobs.map((j) => [j.id, j.start, j.end, j.take && [j.take.n, j.take.verdict], j.newest && [j.newest.n, j.newest.verdict], j.counts]),
     D.audio.map((a) => [a.id, a.kind, a.label, a.file && a.file.name]),
-    D.notes,
+    D.notes, gapsOf(D, mine.source, mine.lens),
   ]);
 }
 
@@ -1333,9 +1383,9 @@ function rowsView(mine) {
           title: `${titleOf(key)}. ${name}`,
           on: { click: () => select(mine, key) },
         },
-          h("span", { class: "truncate" }, name),
+          h("span", { class: "truncate" }, name, !j.take && j.counts.pending ? h("span", { class: "you" }, ", not picked yet") : null),
           h("span", { class: "faint truncate" }, `${titleOf(key)}, ${counts}`));
-      }))
+      }), gapsOf(D, mine.source, mine.lens).map((g) => h("div", { class: "tl-block tl-gap", style: place(g.start, g.end), title: `${titleOf(`take:${g.job}/${g.n}`)} ends here, ${round(g.end - g.start, 1)} s before its shots do` }, h("span", { class: "truncate" }, `${round(g.end - g.start, 1)} s short`))))
     : track(h("span", { class: "tl-lane-empty" }, "No runs yet")), "tl-takes"));
 
   // sound, song first, then voice, then sfx

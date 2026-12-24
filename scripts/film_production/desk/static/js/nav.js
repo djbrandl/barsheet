@@ -26,7 +26,7 @@ export const pieceHref = (world, film, key) => stepHref(world, film, String(key)
 /** The world's spend: the Spend section of its page. */
 export const spendHref = (world) => `${stepHref(world)}/spend`;
 
-/** The world's default model per step: the Who answers section of its page. */
+/** The world's default model per step: Who writes each step, on its page. */
 export const modelsHref = (world) => `${stepHref(world)}/models`;
 
 /** Where "a render is going" leads: a still to Pictures (of the first film when none is open), a take to Runs. */

@@ -32,12 +32,28 @@ def test_everything_has_its_place_and_a_name():
     assert said["shot:s01_sh020"] == "Shot 2. Her gaze travels up to him"
     assert said["shot:s01_sh030"] == "Shot 3. The snap" and b["shot:s01_sh030"]["own"] and not b["shot:s01_sh010"]["own"]
     assert [said[f"job:j{n}"] for n in (1, 2, 3, 4)] == ["Run 1. The whole scene", "Run 2. Shots 2 and 3", "Run 3. The snap", "Run 4. No shots yet"]
-    assert [said[f"take:j1/{n}"] for n in (1, 2, 3)] == ["Take 1. Tape is around her neck", "Take 2. HappyWan", "Take 3. The one"]
+    assert [said[f"take:j1/{n}"] for n in (1, 2, 3)] == ["Take 1. Tape is around her neck", "Take 2. The whole scene", "Take 3. The one"]
     assert said["line:s01/l01"] == "Line 1. Let's begin"
     assert (said["audio:s01/a01"], said["audio:s01/a02"]) == ("hum_v2", "Voice: Let's begin")
     assert (said["library:r1"], said["library:r2"], said["library:r3"]) == ("Ann's picture", "Ann's picture, 2", "the hall")
     assert said["lock:K1"] == "Ann look"
     assert names.call(b, "job:gone") == "gone"
+
+
+def test_a_take_is_called_after_the_shots_in_it_and_a_shots_picture_after_the_shot():
+    w = world()
+    w["scenes"][0]["jobs"][0]["takes"][1]["made_with"] = {"shots": [{"id": "s01_sh030"}]}  # the run held one shot then
+    w["library"].append({"id": "r4", "tags": ["storyboard", names.shot_mark("s01_sh030")], "about": "x"})
+    b = names.book(w)
+    assert names.call(b, "take:j1/2") == "Take 2. The snap"
+    assert names.call(b, "library:r4") == "Picture of The snap"
+
+
+def test_a_name_goes_past_who_does_it():
+    assert names.short("The man, on the carpet, lays his cards") == "The man on the carpet"
+    assert names.short("The man, sure of himself.").startswith("The man sure")
+    assert names.short("The man, screen left, lays his cards face up") == "The man lays his cards face up"
+    assert names.short("The man's hand comes in from screen left, takes the queen") == "The man's hand comes in"
 
 
 def test_a_name_is_kept_and_leaves_nothing_behind(tmp_path, monkeypatch):

@@ -8,11 +8,11 @@ import { h, add, clear, fmt, button, errorText, refusalWords, toast, attempt, sp
 import { richText } from "../markdown.js";
 import { activityItem, toastUndo, undoItem } from "../activity.js";
 import { compareItem } from "../compare.js";
-import { assumedCard } from "../assumed.js";
+import { assumedCard, markAdded, fillAdded } from "../assumed.js";
 import { keepItem, useButton } from "../verdicts.js";
 import { stepHref, STEP_LABELS } from "../nav.js";
 import { runOp } from "../form.js";
-import { askDraft } from "../routines.js";
+import { askDraft, boardPress } from "../routines.js";
 import { clipItem, clipLine, openClipIdea } from "../clipidea.js";
 import { setBar, afterSave } from "../bar.js";
 import { onPath } from "../path.js";
@@ -100,6 +100,9 @@ function chainOf(L, kind) {
   return links([], [["Every film of this world", stepHref(L.project, null)]]);
 }
 
+/** What Claude added to the version in use, for assumed.js. */
+const addedIn = (L, kind, version) => ({ scope: scopeOf(L, kind), kind, v: version.v, seen: version.seen, items: arr(blockOf(L, kind).assumed), what: WORDS[kind][1], onDone: () => after(L) });
+
 function facts(L, kind, version) {
   const [, words] = WORDS[kind];
   const block = blockOf(L, kind);
@@ -109,13 +112,11 @@ function facts(L, kind, version) {
     version ? props(L.ctx, threadOf(L, kind), [
       row("Version", versions.length > 1 ? versionSelect([...versions].reverse(), version.v, block.current, `Versions of ${words}`, (picked) => { L.chosen[kind] = picked; draw(L); }) : "The first one"),
       version.date ? row("Written", fmt.datetime(version.date)) : null,
-      version.note ? row("Why", say(version.note)) : null,
+      version.note && !/^from \w+ v\d+$/.test(version.note) ? row("Why", say(version.note)) : null, // that one is said by Made from
       ...arr(version.notes).map((n) => row("Note", say(n.text || "")))]) : null,
     version && block.said ? h("p", { class: "muted" }, say(`${block.said}.`)) : null,
     kind === "story" ? clipLine(L.ctx, versions) : null,
-    version && version.v === block.current
-      ? assumedCard(L.ctx, { scope: scopeOf(L, kind), kind, v: version.v, seen: version.seen, items: block.assumed, what: words, onDone: () => after(L) })
-      : null,
+    version && version.v === block.current ? assumedCard(L.ctx, addedIn(L, kind, version)) : null,
     kind === "story" && L.songBox ? [h("h2", {}, "The song"), L.songBox,
       h("p", {}, h("a", { class: "chip", href: stepHref(L.project, L.film, "idea", "song") }, blockOf(L, "song").current ? "Song brief" : "Write the song brief"))] : null,
     kind === "song" ? h("p", { class: "muted" }, "What the music should be, for you to make by hand: style, lyrics or instrumental, length, where the hits fall. Every film of the world shares it.") : null,
@@ -125,7 +126,6 @@ function facts(L, kind, version) {
 /** Nothing written yet: what can start it. */
 function emptyWords(L, kind) {
   if (kind === "script" && !blockOf(L, "story").current) return "The idea comes first. Write it on the Idea page, or write the script here straight away.";
-  if (kind === "story") return hasBasis(L) ? "Claude can draft it from what you wrote about the film, or write it yourself." : "Write a few lines: who, where, and what changes. Or start from a clip.";
   if (kind === "script") return "Claude can draft it from the idea, or write it yourself.";
   return "Nothing is written yet.";
 }
@@ -135,19 +135,27 @@ function draw(L) {
   const kind = L.kind;
   const [label, words] = WORDS[kind];
   const block = blockOf(L, kind);
-  L.edit = typed.get(editKey(L, kind)) || null;
   const v = chosenOf(L, kind);
   const version = arr(block.versions).find((x) => x.v === v) || null;
+  const key = editKey(L, kind);
+  if (kind === "story" && !version && !typed.has(key)) typed.set(key, { v: null, base: null, over: false, start: "", text: "", note: "", first: true }); // the first idea: its box is open from the start
+  else if (version && typed.has(key) && typed.get(key).first && !typed.get(key).text.trim()) typed.delete(key); // Claude wrote one meanwhile
+  else if (version && typed.has(key) && typed.get(key).first) Object.assign(typed.get(key), { first: false, v: version.v, base: version.seen }); // and words are in the box: they would be a version beside it
+  L.edit = typed.get(key) || null;
   onPath([[WORDS[L.kinds[0]][0], stepHref(L.project, L.film, STEP_OF[L.kinds[0]])], kind === L.kinds[0] ? null : [label]]);
   L.ctx.setFocus({ view: STEP_OF[L.kinds[0]], label: words, thread: arr(block.versions).length ? threadOf(L, kind) : null });
-  redraw(L.main, [kind, v, !!L.edit, L.edit ? null : block, hasBasis(L), L.edit ? null : arr(L.ctx.data && L.ctx.data.scenes).map((s) => [s.id, s.name]), !!blockOf(L, "script").current, !!blockOf(L, "song").current], () => {
+  redraw(L.main, [kind, v, !!L.edit, L.edit ? null : block, L.edit && L.edit.first, hasBasis(L), L.edit ? null : arr(L.ctx.data && L.ctx.data.scenes).map((s) => [s.id, s.name]), !!blockOf(L, "script").current, !!blockOf(L, "song").current], () => {
     const text = h("div", { class: "st-text" });
     const left = L.edit ? editor(L, kind) : h("div", {}, version ? text : h("div", { class: "st-none" }, h("p", {}, `No ${words.replace(/^the /, "")} yet.`), h("p", { class: "muted" }, emptyWords(L, kind))));
     if (version && !L.edit) {
       text.appendChild(h("div", { class: "muted" }, spinner(), " Reading..."));
       textOf(L, kind, version).then((said) => {
         if (!text.isConnected) return;
-        if (typeof said === "string") richText(text, said);
+        if (typeof said === "string") {
+          const of = version.v === block.current ? addedIn(L, kind, version) : { items: [] };
+          richText(text, markAdded(kind === "script" ? said.replace(/^(#+[ \t]*)s0*(\d+)\b[.:]?/gim, "$1Scene $2.") : said, of.items)); // a heading's code is said as its number
+          fillAdded(L.ctx, text, of);
+        }
         else clear(text).appendChild(h("p", { class: "red" }, "The file could not be read."));
       });
     }
@@ -170,6 +178,12 @@ function nextStep(L, kind) {
     : { label: `Next: ${draft[0].toLowerCase()}${draft.slice(1)}`, icon: "claude", title: "Claude writes a first draft; what it writes is then the one in use", onClick: () => askDraft(L.ctx, routine, film) };
 }
 
+/** The one step after this text by itself, as a row of More. */
+function justNext(L, kind) {
+  const n = nextStep(L, kind);
+  return n.href ? [n.label, () => L.ctx.navigate(n.href)] : [n.label.replace("Next: draft", "Draft only"), n.onClick];
+}
+
 function readBar(L, kind, version) {
   const [, words] = WORDS[kind];
   const block = blockOf(L, kind);
@@ -178,18 +192,18 @@ function readBar(L, kind, version) {
   const write = { label: version ? "Edit" : "Write it", icon: "edit", onClick: () => edit(L, kind, version) };
   const claude = { label: "Ask Claude to change it", icon: "claude", onClick: () => L.ctx.discuss(threadOf(L, kind), words, { mode: "do", text: `Change ${words}: ` }) };
   if (!version) {
-    const draft = kind === "story" && hasBasis(L) ? "story-from-idea" : kind === "script" && blockOf(L, "story").current ? "script-from-story" : null;
-    const clip = kind === "story" ? { label: "Start from a clip", title: "Gemini reads the clip as a story, then Claude writes an idea from it: shows what is uploaded first", onClick: () => openClipIdea(L.ctx) } : null;
-    return setBar({ state: `No ${words.replace(/^the /, "")} yet.`, what: words, others: draft ? [clip, write] : [clip],
-      main: draft ? { label: `Draft ${words}`, icon: "claude", onClick: () => askDraft(L.ctx, draft, L.data.film) } : write, more: [undoItem(L.ctx, threadOf(L, kind), words)] });
+    const draft = kind === "script" && blockOf(L, "story").current ? { label: `Draft ${words}`, icon: "claude", onClick: () => askDraft(L.ctx, "script-from-story", L.data.film) } : null;
+    const all = draft && boardPress(L.ctx);
+    return setBar({ state: `No ${words.replace(/^the /, "")} yet.`, what: words, others: draft ? [all ? draft : null, write] : [],
+      main: all || draft || write, more: [undoItem(L.ctx, threadOf(L, kind), words)] });
   }
   const inUse = version.v === block.current;
   const use = inUse ? null : useButton(L.project, at, version, () => after(L));
   if (use) { use.classList.remove("small"); use.classList.add("primary"); }
   setBar({
     state: inUse ? "This is the version in use." : `An earlier version. Version ${vnum(block.current)} is in use.`,
-    main: inUse ? (kind === "song" ? null : nextStep(L, kind)) : use, others: inUse ? [claude, write] : [write], what: words,
-    more: [keepItem(L.project, at, version, () => after(L)),
+    main: inUse ? (kind === "song" ? null : boardPress(L.ctx) || nextStep(L, kind)) : use, others: inUse ? [claude, write] : [write], what: words,
+    more: [inUse && kind !== "song" && boardPress(L.ctx) ? justNext(L, kind) : null, keepItem(L.project, at, version, () => after(L)),
       compareItem(L.ctx, { scope: scopeOf(L, kind), kind, what: words, count: versions.length, v: version.v }),
       kind === "story" ? clipItem(L.ctx, "Start again from a clip") : null,
       undoItem(L.ctx, threadOf(L, kind), words), activityItem(L.ctx, threadOf(L, kind), words),
@@ -223,11 +237,11 @@ async function edit(L, kind, version) {
 function editor(L, kind) {
   const e = L.edit;
   const [, words] = WORDS[kind];
-  const area = h("textarea", { class: "textarea st-edit", attrs: { "aria-label": `The text of ${words}` }, on: { input: () => { e.text = area.value; } } });
+  const area = h("textarea", { class: "textarea st-edit", placeholder: e.first ? "What is it about? Who, where, and what changes. A few lines will do." : "", attrs: { "aria-label": `The text of ${words}` }, on: { input: () => { e.text = area.value; } } });
   area.value = e.text;
   const why = h("input", { class: "input", type: "text", placeholder: "Why you changed it (optional)", attrs: { "aria-label": "Why you changed it (optional)" }, on: { input: () => { e.note = why.value; } } });
   why.value = e.note;
-  return h("div", { class: "st-editor" }, area, why, L.out = h("div", { class: "fm-out" }));
+  return h("div", { class: "st-editor" }, area, e.v ? why : null, L.out = h("div", { class: "fm-out" }));
 }
 
 function editBar(L, kind) {
@@ -235,6 +249,12 @@ function editBar(L, kind) {
   const block = blockOf(L, kind);
   const fresh = { label: "Save as a new version", onClick: () => save(L, kind, false) };
   const over = { label: "Save", icon: "check", onClick: () => save(L, kind, true) };
+  if (e.first) {
+    return setBar({ state: hasBasis(L) ? "Write it here, or let Claude draft it from what you wrote about the film." : "Write it here, or start from a clip.", main: { ...fresh, label: "Save the idea", icon: "check" }, what: "the idea",
+      others: [{ label: "Start from a clip", title: "Gemini reads the clip as a story, then Claude writes an idea from it: shows what is uploaded first", onClick: () => openClipIdea(L.ctx) },
+        hasBasis(L) ? { label: "Have Claude draft it", icon: "claude", onClick: () => askDraft(L.ctx, "story-from-idea", L.data.film) } : null].filter(Boolean),
+      more: [undoItem(L.ctx, threadOf(L, kind), "the idea")] });
+  }
   setBar({
     state: !e.v ? "Saving writes the first version." : e.over ? `You are changing version ${vnum(e.v)}.` : `Saving writes a new version; version ${vnum(e.v)} stays.`,
     main: e.over ? over : { ...fresh, label: e.v ? fresh.label : "Save", icon: "check" }, what: "saving",

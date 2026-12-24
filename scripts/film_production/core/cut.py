@@ -77,6 +77,13 @@ def picked_take(jb: dict) -> dict | None:
     return max(all_picked(jb), key=lambda t: t.get("n") or 0, default=None)
 
 
+def shown_take(scenes: list[dict]) -> dict | None:
+    """The take a film is shown by: the first scene's pick that is there, else the newest take with a video."""
+    jobs = [jb for sc in scenes for jb in sc["jobs"]]
+    return next((t for jb in jobs if (t := picked_take(jb))), None) \
+        or next((t for jb in reversed(jobs) for t in reversed(jb["takes"]) if t.get("path") and not no_video(t)), None)
+
+
 def no_video(t: dict) -> bool:
     """A take that is only the record of a paid request that failed: there is nothing to pick."""
     return str(t.get("path") or "").lower().endswith(".json")

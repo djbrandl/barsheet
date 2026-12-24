@@ -14,7 +14,7 @@ import { stepHref, QUEUE_HREF } from "../nav.js";
 import { carrierOf, sceneOfShot } from "../place.js";
 import { continuityLines } from "../continuity.js";
 import { askDraft } from "../routines.js";
-import { setBar, afterSave, note, noteTurn, briefMessage, fillMessage, catchUp } from "../bar.js";
+import { setBar, afterSave, note, briefMessage, fillMessage, catchUp } from "../bar.js";
 import { onPath } from "../path.js";
 import { redraw, props, madeBy, whoKey, nameHead, links, chipList, plainHead, columns } from "../thing.js";
 import { openByHand } from "../byhand.js";
@@ -22,7 +22,7 @@ import { ownVideo, openOwnVideo } from "../ownvideo.js";
 import { loraStack, sendLoras } from "../looks.js";
 import { tipsOf, setTips, dropTips, onTips } from "../tips.js";
 import { titleOf, shortTitle, inWords, known, say } from "../names.js";
-import { loadFilm } from "../filmstrip.js";
+import { loadFilm } from "../filmdata.js";
 import { MODELS } from "../words.js";
 
 const RESOLUTIONS = ["480p", "720p", "1080p"];
@@ -115,7 +115,6 @@ export function awaitRewrite(project, job) {
 function rewrite(job) {
   awaitRewrite(S.project, job);
   S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: (job.prompt && job.prompt.v ? briefMessage : fillMessage)(job.id, job.target) });
-  noteTurn(`Claude is ${job.prompt && job.prompt.v ? "rewriting" : "writing"} the prompt. It is shown here when it is done; nothing is started.`);
 }
 
 /** The press that ties a run to its brief: {label, first, onClick}, when it does not send some of its shots' pictures, or its
@@ -761,6 +760,7 @@ function barOf(job) {
       : { state: "It waits for your video.", main: put };
   }
   if (typed(P)) return { sig: `typed ${!P.area.value.trim()}`, state: P.area.value.trim() ? "You changed the prompt." : "You emptied the prompt. Claude can write a new one once it is cleared.", main: { label: P.area.value.trim() ? "Save the prompt" : "Clear the prompt", onClick: savePrompt }, others: [{ label: "Drop my changes", onClick: () => { P.area.value = P.area.defaultValue; TYPED.delete(typedKey(job)); renderBar(); paintTips(); } }] };
+  if (S.ctx.writesPrompt(job)) return { sig: "writing", state: `Claude is ${job.prompt && job.prompt.v ? "rewriting" : "writing"} its prompt. It can start when that is done.`, main: { label: "Start", icon: "start", disabled: true }, others: [ownOther(job)] };
   if (!job.prompt || !job.prompt.v) return { state: "A run needs a prompt.", main: { label: "Have Claude write the prompt", icon: "claude", onClick: () => rewrite(job) }, others: [ownOther(job)] };
   const why = runOf(job).why_not;
   if (!P.kind) return { state: why ? say(String(why).replace(/\.?$/, "."), job.scene) : "This run cannot start; the desk gave no reason.", main: null, others: [ownOther(job)] };
@@ -769,13 +769,13 @@ function barOf(job) {
 
 const ownOther = (job) => ({ label: "Use my own video", key: "own", title: "A video made anywhere becomes this run's next take", onClick: () => openOwnVideo(S.ctx, job, () => finishRun()) });
 
-/** The director's own video goes into any run that is not being made now; what does not fit in the bar is in More, the queue first. */
+/** The director's own video goes into any run that is not being made now, beside Start and at most the one press that mends
+    something first; everything else is in More. */
 function withOwn(job, b) {
   if (b.going) return b;
-  const all = [...arr(b.others), ...arr(b.over)];
-  const queue = all.filter((x) => x.key === "queue");
-  const row = [...all.filter((x) => x.key !== "queue"), ownOther(job), ...queue];
-  return { ...b, others: row.slice(0, 3), over: row.slice(3) };
+  const all = arr(b.others);
+  const mends = all.filter((x) => !["queue", "by-hand", "again"].includes(x.key));
+  return { ...b, others: [...mends.slice(0, 1), ownOther(job)], over: [...mends.slice(1), ...all.filter((x) => !mends.includes(x))] };
 }
 
 const queueOther = (job) => {
@@ -787,9 +787,7 @@ const queueOther = (job) => {
 /** A run on this PC can be made by hand in ComfyUI at any moment. */
 function withHand(job, b) {
   const hand = { label: "Make it in ComfyUI", key: "by-hand", icon: "settings", title: "Change the workflow and run it there, then bring the video back", onClick: () => openByHand(S.ctx, job, () => finishRun()) };
-  const others = arr(b.others);
-  const all = [...others.filter((x) => x.key !== "queue"), hand, ...others.filter((x) => x.key === "queue")];
-  return { ...b, others: all };
+  return { ...b, others: [...arr(b.others), hand] };
 }
 
 /** Start, with what mends a missing thing before it or beside it. */
@@ -799,7 +797,7 @@ function startBar(job, state, go, mend, rs) {
   let main = go;
   if (mend && mend.first) { main = mend; others.push({ ...go, label: `${go.label} as it is` }); }
   else if (mend) others.push(mend);
-  else if (behind) others.push({ label: behind.seconds ? "Bring it up to date" : "Rewrite the prompt", title: behind.seconds ? `Makes it ${behind.seconds} s long, and has Claude rewrite the prompt for that` : undefined, icon: "claude", onClick: () => { awaitRewrite(S.project, job); catchUp(S.ctx, [{ key: thread(job), seconds: behind.seconds, target: job.target }]); noteTurn("Claude is rewriting the prompt. It is shown here when it is done; nothing is started."); } });
+  else if (behind) others.push({ label: behind.seconds ? "Bring it up to date" : "Rewrite the prompt", title: behind.seconds ? `Makes it ${behind.seconds} s long, and has Claude rewrite the prompt for that` : undefined, icon: "claude", onClick: () => { awaitRewrite(S.project, job); catchUp(S.ctx, [{ key: thread(job), seconds: behind.seconds, target: job.target }]); } });
   if (others.length < 2) others.push(queueOther(job));
   return { state: rs || (behind ? behind.words : state), main, others };
 }
@@ -830,7 +828,7 @@ function paidBar(job) {
   const rs = runState(job.id);
   const phase = phaseOf(tk, rs);
   const f = tk.facts && tk.facts.data;
-  const again = { label: "Check again", onClick: () => { tk.refused = null; tk.facts = null; renderTake(); } };
+  const again = { label: "Check again", key: "again", onClick: () => { tk.refused = null; tk.facts = null; renderTake(); } };
   const setIt = { label: "Set a cap", onClick: () => setCap(job) };
   const start = (usd, onClick, off = false) => ({ label: `Start, ${money(usd)}`, icon: "start", kind: "rev-spend", disabled: off, onClick });
   const over = (b) => (b && b.over ? [budgetOver(b)] : []);
@@ -886,7 +884,7 @@ function renderBar() {
   if (!job || !S.pane) return;
   const b = barOf(job);
   const others = arr(b.others);
-  const sig = JSON.stringify([job.id, b.sig, typeof b.state === "string" ? b.state : "", b.main && [b.main.label, b.main.href, !!b.main.disabled], others.map((x) => [x.label, x.href, !!x.disabled]), job.takes.length, job.prompt && job.prompt.v]);
+  const sig = JSON.stringify([job.id, b.sig, typeof b.state === "string" ? b.state : "", b.main && [b.main.label, b.main.href, !!b.main.disabled], others.map((x) => [x.label, x.href, !!x.disabled]), arr(b.over).map((x) => [x.label, x.href]), job.takes.length, job.prompt && job.prompt.v]);
   if (sig === S.barSig) return;
   S.barSig = sig;
   const key = thread(job);

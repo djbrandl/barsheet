@@ -1,6 +1,6 @@
 // barsheet: the foot of every page. The bar holds what can be done with the thing that is open: one main press, at most
 // two others, and More; it never scrolls away. Over it one line says what the last save caused, with its Undo and the one
-// press that brings the rest up to date; it stays until the next save or until it is closed.
+// press that brings the rest up to date; it stays until the next save, until they go to another page, or until it is closed.
 
 import { h, add, clear, button, errorText, toast, moreMenu } from "./ui.js";
 import { icon, face } from "./icons.js";
@@ -109,21 +109,9 @@ export function undoButton(ctx, n, done) {
 export function note(words, acts = []) {
   const el = strip();
   clear(el);
-  delete el.dataset.turn;
   el.hidden = !words;
   if (!words) return;
   add(el, h("div", { class: "note-words" }, words), acts, button("Close", { kind: "ghost small note-close", onClick: () => note(null) }));
-}
-
-/** A line that holds only while Claude works; when its turn ends (turnEnded) it says so. */
-export function noteTurn(words) {
-  note(words);
-  strip().dataset.turn = "going";
-}
-
-export function turnEnded(halted) {
-  const el = strip();
-  if (el && el.dataset.turn) note(halted ? "Claude stopped before it was done. The chat says why." : "Claude is done. The chat says what it changed.");
 }
 
 /** After a save: `said` ("Saved."), what it caused, Undo, and Claude's look at what else follows. `review`: that look begins at once. */
@@ -139,7 +127,7 @@ export function afterSave(ctx, res, said = "Saved.", { review = false, after } =
   const n = res.change && res.change.n;
   const busy = (fn) => async (e) => { const b = e.currentTarget; b.disabled = true; try { await fn(); } catch (err) { toast(errorText(err), "error"); } b.disabled = false; };
   const acts = [];
-  if (runs.length) acts.push(button(`Have Claude rewrite ${runs.length === 1 ? "it" : "them"}`, { small: true, onClick: busy(async () => { await catchUp(ctx, runs); noteTurn("Claude is rewriting it. Nothing is started."); }) }));
+  if (runs.length) acts.push(button(`Have Claude rewrite ${runs.length === 1 ? "it" : "them"}`, { small: true, onClick: busy(async () => { note(null); await catchUp(ctx, runs); }) }));
   else if (rest.length && ctx.project) acts.push(h("a", { class: "btn small", href: `#/p/${encodeURIComponent(ctx.project)}/out-of-date` }, "See them"));
   if (n) acts.push(button("Undo", { small: true, onClick: busy(async () => { if (await undo(ctx, n) && after) after(); }) }));
   if (res.change && review) toast(startReview(res.change));

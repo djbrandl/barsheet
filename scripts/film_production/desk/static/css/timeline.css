@@ -3,28 +3,28 @@
 
 /* Nothing here may move the page on its own: every text that changes while playing has a fixed width and does not
    wrap (so no row reflows), and the view is never used as a scroll anchor. */
-.tl-view { --tl-h: 40vh; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; overflow-anchor: none; font-variant-numeric: tabular-nums; }
+.tl-view { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; overflow-anchor: none; font-variant-numeric: tabular-nums; }
 .tl-hidden { display: none; }
 
 .tl-top { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr); min-height: 0; }
 .tl-top > .col-p + .col-p { border-left: 1px solid var(--line); }
-.tl-watch { display: flex; flex-direction: column; gap: 10px; }
+.tl-watch { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.tl-watch > .row { flex: none; }
 .tl-low { min-width: 0; padding: 8px 20px 12px; border-top: 1px solid var(--line); }
 .tl-zoom { justify-content: flex-end; margin-bottom: 6px; }
 .tl-facts-head { display: flex; align-items: baseline; gap: 10px; }
 .tl-facts-head > h1 { flex: 1; min-width: 0; }
 
 /* ---------------------------------------------------------------- monitor */
-/* The picture is capped at --tl-h (its width follows the film's aspect, set inline) and centred on a neutral ground, so
-   the head, the picture, the transport and the first lanes fit in one screen at 900 px of window height. */
-.tl-stage { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 10px 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); }
-.tl-monitor { position: relative; width: 100%; max-height: var(--tl-h); aspect-ratio: 16 / 9; background: #0c0d0e; border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; }
+/* The picture takes the height that is left (its aspect is the film's, set inline), so Play and the lanes are always in view. */
+.tl-stage { flex: 1 1 0; min-height: 150px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 10px 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); }
+.tl-monitor { position: relative; flex: 1 1 0; min-height: 0; max-width: 100%; aspect-ratio: 16 / 9; background: #0c0d0e; border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; }
 .tl-video, .tl-still { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: contain; visibility: hidden; }
 .tl-video.on, .tl-still.on { visibility: visible; }
 .tl-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--muted); font-size: 14px; text-align: center; pointer-events: none; }
 .tl-msg:empty { display: none; }
 .tl-msg.red { color: var(--red); }
-.tl-now { font-size: 13px; color: var(--muted); height: 19px; max-width: 100%; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-now { flex: none; font-size: 13px; color: var(--muted); height: 19px; max-width: 100%; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------------------------------------------------------------- transport and options */
 .tl-transport, .tl-opts { gap: 8px 12px; }
@@ -37,7 +37,7 @@
 .tl-seg .btn[aria-pressed="true"], .tl-opts > .btn[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
 
 /* ---------------------------------------------------------------- lanes */
-.tl-lanes { position: relative; overflow: auto; max-height: 34vh; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.tl-lanes { position: relative; overflow: auto; max-height: 30vh; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
 .tl-rows { position: relative; width: max-content; min-width: 100%; }
 .tl-body { display: flex; flex-direction: column; }
 .tl-row { display: flex; border-bottom: 1px solid var(--line-soft); }
@@ -69,6 +69,7 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .tl-takes .tl-track { height: 42px; }
 /* a take's state: a full 1px border in the state colour and a faint tint of it, never a stripe */
 .tl-take.pending { border-color: var(--amber-line); background: var(--amber-bg); }
+.tl-gap { justify-content: center; align-items: center; border-style: dashed; background: var(--bg); color: var(--you); pointer-events: none; }
 .tl-take.none { border-color: var(--grey-line); }
 
 .tl-audio-row .tl-track { height: 50px; }
@@ -106,4 +107,4 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .tl-times th, .tl-times td { vertical-align: middle; }
 .tl-inbox-item audio { grid-column: 1 / -1; width: 100%; height: 32px; }
 .tl-block.selected { border-color: var(--text); box-shadow: 0 0 0 1px var(--text) inset; }
-@media (max-width: 760px) { .tl-view, .tl-top { display: block; } }
+@media (max-width: 760px) { .tl-view, .tl-top { display: block; } .tl-monitor { flex: none; width: 100%; } }

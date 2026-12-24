@@ -25,7 +25,8 @@ import { pictureName } from "./shots.js";
 import { setBar, note, undoButton } from "../bar.js";
 import { onPath } from "../path.js";
 import { redraw, props, whoKey, plainHead, links, chip, chipList, columns } from "../thing.js";
-import { titleOf, numberOf, known, setNames, say } from "../names.js";
+import { ofShot } from "../newshot.js";
+import { titleOf, nameOf, numberOf, known, setNames, say } from "../names.js";
 
 const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
 const ACCEPT_BY_KIND = { image: ".png,.jpg,.jpeg,.webp", video: ".mp4,.webm,.mov,.m4v", audio: ".wav,.mp3,.flac,.ogg,.m4a" };
@@ -1157,11 +1158,11 @@ function libraryView(e) {
   L.parts.push(() => reports.reload());
   L.state = stateControl({ op: "ref.state", fixed: { id: e.id }, state: e.state, log: e.state_log, label: "It", quiet: true });
   const runs = arr(e.used_by).map((id) => (known(`job:${id}`) ? [inScene(`job:${id}`), href("shots", id)] : null));
-  const head = plainHead(e.wanted ? (e.parent && e.parent.change) || e.about || "A picture to make" : pictureName(e));
+  const head = plainHead(e.wanted ? nameOf(`library:${e.id}`, "A picture to make") : pictureName(e));
   return [left, h("div", {}, head, links(chips, runs),
     props(L.ctx, `library:${e.id}`, [
       { key: "about", label: "What it shows", kind: "area", value: e.about, by: (e.made_by || {}).about, body: (v) => ({ op: "ref.set", id: e.id, about: v }) },
-      { key: "tags", label: "Kind", kind: "text", value: arr(e.tags).join(", "), body: (v) => ({ op: "ref.set", id: e.id, tags: v.split(",").map((s) => s.trim()).filter(Boolean) }) }]),
+      { key: "tags", label: "Kind", kind: "text", value: arr(e.tags).filter((t) => !ofShot(t)).join(", "), body: (v) => ({ op: "ref.set", id: e.id, tags: [...v.split(",").map((s) => s.trim()).filter(Boolean), ...arr(e.tags).filter(ofShot)] }) }]),
     sourceLine(e, L.data.assets.library, L.project),
     madeFor(formCtx(), e, { href, model }), newLooks(L.data.assets.library, (p) => p.of === `library:${e.id}`, { href }),
     e.wanted ? h("div", { class: "as-made as-gap" }, wantedBody(e, model)) : e.made ? h("details", { class: "fold-p" }, h("summary", {}, "How it was made"), madeBlock(formCtx(), e, { href, model })) : null,

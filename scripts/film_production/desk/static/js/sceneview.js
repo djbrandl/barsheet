@@ -1,5 +1,6 @@
 // barsheet: one scene, on one clock: its beats, the shots that show them, the runs that make the shots, and the takes
 // that came. It stands on top of Storyboard, Runs and Pick, the same on each; the page under it is what is worked on.
+// Cut has its scenes alone.
 // What is chosen (a shot, or a job with its shots) is lit through every row. What is missing is a hole in its row, and
 // pressing the hole is the way to fill it. Runs and Takes come in when the scene has some.
 
@@ -222,8 +223,9 @@ export function sceneView(o) {
     h("div", { class: "sv-bar" },
       h("nav", { class: "sv-tabs", attrs: { "aria-label": "Scenes" } }, o.scenes.map(tab),
         h("button", { type: "button", class: "sv-tab add", dataset: { key: "sv:add" }, on: { click: () => o.onAddScene() } }, "+ Scene")),
-      V.loose.length ? note(`${V.loose.length} ${V.loose.length === 1 ? "beat has" : "beats have"} no shot yet`, () => o.onLoose(), "sv:loose") : null,
-      V.earlier ? note(o.earlier ? "Hide earlier runs" : `${V.earlier} earlier ${V.earlier === 1 ? "run" : "runs"}`, () => o.onEarlier(), "sv:earlier") : null,
+      o.step !== "cut" && V.loose.length ? note(`${V.loose.length} ${V.loose.length === 1 ? "beat has" : "beats have"} no shot yet`, () => o.onLoose(), "sv:loose") : null,
+      o.step !== "cut" && V.earlier ? note(o.earlier ? "Hide earlier runs" : `${V.earlier} earlier ${V.earlier === 1 ? "run" : "runs"}`, () => o.onEarlier(), "sv:earlier") : null,
       h("span", { class: "spacer" }), o.end || null));
+  if (o.step === "cut") return el; // Cut has these rows on its own clock
   return add(el, h("div", { class: "sv-scroll" }, h("div", { class: "sv-rows", style: { minWidth: `${72 + Math.max(V.shots.length, 1) * 64}px` } }, rows)));
 }

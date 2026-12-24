@@ -1,17 +1,19 @@
-// barsheet: the world page (#/p/<world>). The world's films as rows, each with its small strip, its step, its seconds,
-// its spend and what waits; New film; its session notes (#/p/<world>/sessions, sessions.js); the spend, dollar by dollar (#/p/<world>/spend);
-// who answers each step (#/p/<world>/models); the contradictions between its texts (#/p/<world>/contradictions); the world's settings; its cast, places, locks and library counted by state;
-// what is out of date in every film and in the world's own things (#/p/<world>/out-of-date); its flags; its learnings. The films, what
-// is out of date, the flags and the background are open; the rest is folded, each with its one fact, and opens at its address. Also the film forms (new film, a film's
-// settings and its removal), opened from here, from the film menu and from a film's strip.
+// barsheet: the world page (#/p/<world>): its films, each by its picture, with what waits or comes next; under them what a
+// change left behind, when something is; and Settings, each folded with its one fact: the background (what Claude reads
+// before it writes), session notes (/sessions), what the films share, real games and worlds (/sources), the contradictions
+// between its texts (/contradictions), what was learned, who writes each step (/models), the money (/spend), the world's
+// name, shape and tools, and its backup. An address opens its own. Also the film forms (new film, a film's settings and
+// its removal), opened from here, from the film menu and from a film's page.
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, modal, spinner, errorText, moreMenu, toast } from "../ui.js";
-import { activityItem, toastUndo } from "../activity.js";
+import { activityItem, toastUndo, openUndo } from "../activity.js";
 import { fieldForm, opAction, saveNotices } from "../form.js";
 import { openProjectFacts } from "../forms.js";
-import { stepHref, pieceHref } from "../nav.js";
-import { layFilm, buildStrip } from "../filmstrip.js";
+import { stepHref } from "../nav.js";
+import { setBar } from "../bar.js";
+import { onPath } from "../path.js";
+import { facePicture, standsAt } from "./board.js";
 import { backupBody } from "../backups.js";
 import { sessionsBody, openSessionAdd } from "../sessions.js";
 import { whoAnswersSec } from "./models.js";
@@ -24,7 +26,7 @@ import { sec, foldSec, flagsSection, learningRow, learnComposer, itemFilm } from
 import { inWords } from "../names.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
-let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, strips, busy, learn, seq}
+let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, busy, learn, seq}
 
 // ----------------------------------------------------------------------------- the film forms
 const BUDGET = "Budget (dollars)";
@@ -50,16 +52,16 @@ function filmDialog(title, build, field = null) {
   return m;
 }
 
-/** New film (film.add): its title, about, target length and order. The new film's strip opens after the save. */
+/** A new film asks for its title alone, and opens on its idea; the rest is on its own page. */
 export function openFilmAdd(ctx) {
   let form = null;
   return filmDialog("New film", (m) => (form = fieldForm({
-    project: ctx.project, op: "film.add", fields: FILM_FIELDS(true), values: { title: "", about: "", length: "", budget: "", order: "" }, saveLabel: "Add the film",
+    project: ctx.project, op: "film.add", fields: FILM_FIELDS(true).filter((f) => f.key === "title"), values: { title: "" }, saveLabel: "Add the film", review: false,
     onSaved: async (res) => {
       const said = arr(res && res.change && res.change.fields).map((f) => /^film (\S+)\./.exec(f.field || "")).find(Boolean);
       const here = form.el.isConnected;
       if (here) m.close();
-      await filmMade(ctx, said && said[1], here, said ? `Film ${said[1]} is made.` : "The film is made.");
+      await filmMade(ctx, said && said[1], here, "The film is made.", "idea");
     },
   })).el);
 }
@@ -91,14 +93,15 @@ export function openFilmSettings(ctx, fid, field = null) {
 }
 
 // ----------------------------------------------------------------------------- background
-/** The free-text background of the world or of a film: the words as written and the dialog that edits them. */
-export function backgroundSec(ctx, { title, text, empty, op, fixed = {} }) {
-  const edit = () => filmDialog(title, () => fieldForm({
-    project: ctx.project, op, fixed, fields: [{ key: "background", label: "Background", kind: "area", rows: 16, hint: "Backstory, context, anything Claude should know before writing. Empty clears it." }],
-    values: { background: text || "" }, onSaved: () => ctx.refreshAll().catch(() => {}),
+/** What Claude should know before it writes for any film here; changed in a dialog. */
+function backgroundFold(L) {
+  const text = L.data.background || "";
+  const edit = () => filmDialog("Background of the world", () => fieldForm({
+    project: L.project, op: "project.set", fields: [{ key: "background", label: "Background", kind: "area", rows: 16, hint: "Backstory, context, anything Claude should know before writing. Empty clears it." }],
+    values: { background: text }, onSaved: () => L.ctx.refreshAll().catch(() => {}),
   }).el);
-  return sec("Background", null, [button("Edit background", { small: true, onClick: edit })],
-    text ? h("p", { class: "fl-background" }, text) : h("p", { class: "muted" }, empty));
+  return foldSec(L, "Background", text ? "Claude reads it before it writes" : "nothing yet", [button(text ? "Edit" : "Write it", { small: true, onClick: edit })],
+    text ? h("p", { class: "fl-background" }, text) : h("p", { class: "muted" }, "Backstory and context every film in this world should know."));
 }
 
 // ----------------------------------------------------------------------------- the page
@@ -112,43 +115,18 @@ function countsWords(byState) {
   return `${n}: ${parts.join(", ")}`;
 }
 
-/** One film as a row: its small strip, then its title, step, seconds, spend and what waits. */
-function filmRow(L, f) {
-  const d = L.data;
-  const sids = arr(f.scenes);
-  const waiting = arr(d.waiting).filter((w) => w.film === f.id);
-  const fd = { ...d, scenes: arr(d.scenes).filter((s) => sids.includes(s.id)), waiting };
-  const lay = layFilm({ d: fd, film: f.id, board: null, ...L.extra });
-  const strip = buildStrip(lay, { slim: true, onPick: (st) => L.ctx.navigate(pieceHref(L.project, f.id, st.select)) });
-  L.strips.push(strip);
-  const href = stepHref(L.project, f.id);
-  // planned: the sum of the film's scenes' planned_s, as its strip lays them out
-  const target = f.target_length_s ? `${f.target_length_s} s target` : "";
-  const secs = lay.planned !== null ? [`${lay.planned} s planned`, target].filter(Boolean).join(" of ") : ["no length yet", target].filter(Boolean).join("; ");
-  return h("div", { class: "wd-film" },
-    h("div", { class: "wd-film-head" },
-      h("a", { class: "wd-film-title", href }, f.title || f.id),
-      f.forked_from ? h("span", { class: "small muted" }, variantOf(L.project, f)) : null,
-      f.waiting ? h("span", { class: "wd-wait" }, `${f.waiting} ${f.waiting === 1 ? "waits" : "wait"} on you`) : null,
-      h("span", { class: "spacer" }),
-      button("Settings", { small: true, title: `Settings of ${f.title || f.id}`, onClick: () => openFilmSettings(L.ctx, f.id) }),
-      h("a", { class: "btn small", href }, "Open")),
-    f.about ? h("p", { class: "small muted wd-about" }, f.about) : null,
-    h("div", { class: "wd-facts small" },
-      h("span", {}, f.step ? fmt.step(f.step) : "no step"),
-      h("span", { class: "muted" }, secs),
-      h("span", { class: "muted" }, `${sids.length} ${sids.length === 1 ? "scene" : "scenes"}`),
-      h("span", { class: "muted" }, `${spentWords(f)} spent`),
-      f.finish && f.finish.state ? h("span", {}, `finish ${f.finish.state}`) : null),
-    strip.el);
-}
+/** One film by its picture, with what waits or comes next; its settings are on its own page. */
+const filmCard = (L, f) => h("a", { class: "face-card", href: stepHref(L.project, f.id) }, facePicture(f.face),
+  h("div", { class: "face-title" }, f.title || f.id),
+  standsAt(f.waiting, { step: f.next, rung: f.next }),
+  h("div", { class: "small faint" }, [count(arr(f.scenes).length, "scene"), f.spend && f.spend.total ? `${spentWords(f)} spent` : "", f.forked_from ? `a variant of ${f.forked_from.title}` : ""].filter(Boolean).join(", ")));
 
 function worldFacts(L) {
   const d = L.data;
   const f = d.format || {};
   const r = d.route || {};
   const row = (k, v) => [h("dt", {}, k), h("dd", {}, v === null || v === undefined || v === "" ? h("span", { class: "faint" }, "not set") : String(v))];
-  return foldSec(L, "World settings", d.format_line || "not set", [button("Edit", { small: true, onClick: () => openProjectFacts(L.ctx) }), moreMenu("this world", [activityItem(L.ctx, "project", d.title || d.name)])],
+  return foldSec(L, "Name, shape and tools", String(d.format_line || "").split(" | ")[0].replace(/^format /, "") || "not set", [button("Edit", { small: true, onClick: () => openProjectFacts(L.ctx) }), moreMenu("this world", [activityItem(L.ctx, "project", d.title || d.name)])],
     h("dl", { class: "fl-facts" },
       row("Title", d.title), row("Folder", d.name),
       row("Aspect", f.aspect), row("Frames per second", f.fps), row("Default target length", f.target_length_s ? `${f.target_length_s} s` : null),
@@ -176,7 +154,7 @@ const outsideRows = (rows) => arr(rows).map((r) => h("span", { class: "small" },
     that belong to no film's job, and what the desk's timed runs took. The parts add up to the total. */
 function spendSec(L) {
   const S = L.extra.spend;
-  if (!S) return foldSec(L, "Spend", "could not be read", null, h("p", { class: "small faint" }, "The spend could not be read."));
+  if (!S) return foldSec(L, "Money spent", "could not be read", null, h("p", { class: "small faint" }, "The spend could not be read."));
   const jobRows = (jobs, fid) => h("table", { class: "wd-spend" },
     h("thead", {}, h("tr", {}, ["Run", "Takes", "Spent", "Cap"].map((x) => h("th", { attrs: { scope: "col" } }, x)))),
     h("tbody", {}, jobs.map((j) => {
@@ -201,7 +179,7 @@ function spendSec(L) {
       h("div", { class: "fl-row-acts" }, button(f.budget_usd ? "Change the budget" : "Set a budget", { small: true, title: `Budget of ${f.title || f.id}`, onClick: () => openFilmSettings(L.ctx, f.id, BUDGET) })));
   };
   const [real, standIn] = [runWords(S.runs && S.runs.real), runWords(S.runs && S.runs.stand_in)];
-  return foldSec(L, "Spend", fmt.money(S.total), null,
+  return foldSec(L, "Money spent", fmt.money(S.total), null,
     h("p", {}, h("b", {}, fmt.money(S.total)), ` in this world: ${fmt.money(S.takes)} in takes, ${fmt.money(S.costs)} in other costs${S.outside_usd ? `, ${fmt.money(S.outside_usd)} in takes the ledger does not hold` : ""}${S.unpriced ? `; ${count(S.unpriced, "take")} not priced` : ""}.`),
     arr(S.films).map(filmRowOf),
     arr(S.removed).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Films that were removed"),
@@ -219,7 +197,7 @@ function assetCounts(L) {
   const films = arr(L.data.films);
   const first = films.length ? [...films].sort((x, y) => (x.order ?? 0) - (y.order ?? 0))[0].id : null;
   const n = (by) => Object.values(by || {}).reduce((x, y) => x + (Number(y) || 0), 0);
-  return foldSec(L, "Assets", `${n(a.cast)} cast, ${count(n(a.places), "place")}, ${n(a.library)} pictures and files`, first ? [h("a", { class: "btn small", href: stepHref(L.project, first, "assets") }, "Open Assets")] : null,
+  return foldSec(L, "People, places and pictures", `${n(a.cast)} cast, ${count(n(a.places), "place")}, ${n(a.library)} pictures and files`, first ? [h("a", { class: "btn small", href: stepHref(L.project, first, "assets") }, "Open Assets")] : null,
     h("p", { class: "small muted wd-note" }, "Every film of this world shares these."),
     h("dl", { class: "fl-facts" },
       [["Cast", a.cast], ["Places", a.places], ["Words kept the same", a.locks], ["Pictures and files", a.library]].map(([k, v]) => [h("dt", {}, k), h("dd", {}, countsWords(v))])));
@@ -231,33 +209,28 @@ function sourcesSec(L, films) {
   return foldSec(L, "Real games and worlds", String(n), null, el);
 }
 
-/** What is open under the films: out of date and flags. The learnings fold with the rest. */
+/** Under the films, only when there is some: what a change left behind, and the flags on the world's own things. */
 function worldAttention(L) {
   const aff = L.extra.aff;
   const model = L.extra.model;
-  if (!aff || !model) return h("p", { class: "small faint" }, "Out of date, flags and learnings could not be read.");
-  const mine = (x) => itemFilm(x.item, L.data, model) === null;
-  return [
-    L.staleEl = outOfDateSec(L),
-    flagsSection(L, arr(aff.flags).filter(mine), "No open flags on the world's own things."),
-  ];
+  if (!aff || !model) return h("p", { class: "small faint" }, "What is out of date and what is flagged could not be read.");
+  const flags = arr(aff.flags).filter((x) => itemFilm(x.item, L.data, model) === null);
+  return [L.staleEl = outOfDateSec(L), flags.some((f) => ["open", "task"].includes(f.state)) ? flagsSection(L, flags, "") : null];
 }
 
 function learningsSec(L) {
   if (!L.extra.model) return null; // the open part says that they could not be read
   const learnings = [...arr(L.extra.model.learnings)].sort((a, b) => (a.state === "open" ? 0 : 1) - (b.state === "open" ? 0 : 1));
   const open = learnings.filter((x) => (x.state || "open") === "open").length;
-  return foldSec(L, "Learnings", `${learnings.length}${open ? `, ${open} open` : ""}`, null,
+  return foldSec(L, "What was learned", open ? `${open} to keep or drop${learnings.length > open ? `, ${learnings.length} in all` : ""}` : learnings.length || "nothing yet", null,
     learnings.length ? learnings.map((x) => learningRow(L, x)) : h("p", { class: "muted" }, "No learnings in this world yet."),
     learnComposer(L));
 }
 
 // #/p/<world>/<address> -> the fold it opens
-const AT = { spend: "Spend", sessions: "Session notes", models: "Who answers", contradictions: "Contradictions", sources: "Real games and worlds" };
+const AT = { spend: "Money spent", sessions: "Session notes", models: "Who writes each step", contradictions: "Contradictions", sources: "Real games and worlds" };
 
 function draw(L) {
-  for (const s of L.strips) s.stop();
-  L.strips = [];
   const d = L.data;
   const films = [...arr(d.films)].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const top = L.el.scrollTop;
@@ -269,20 +242,22 @@ function draw(L) {
   const contradictions = foldSec(L, "Contradictions", L.check.fact, null, L.check.el);
   const sources = sourcesSec(L, films);
   clear(L.el).appendChild(h("div", { class: "fl-work wd" },
-    h("div", { class: "wd-head" }, h("h1", { class: "wd-title" }, d.title || d.name)),
-    sec("Films", films.length, [button("New film", { kind: "primary small", onClick: () => openFilmAdd(L.ctx) })],
-      films.length ? h("div", { class: "wd-films" }, films.map((f) => filmRow(L, f))) : h("p", { class: "muted" }, "No films in this world yet.")),
+    h("h1", {}, d.title || d.name),
+    films.length ? h("div", { class: "face-grid" }, films.map((f) => filmCard(L, f))) : h("p", { class: "muted" }, "No films in this world yet."),
     worldAttention(L),
-    backgroundSec(L.ctx, { title: "World background", text: d.background, empty: "Nothing yet. Backstory and context every film in this world should know.", op: "project.set" }),
+    h("h2", {}, "Settings"),
+    backgroundFold(L),
     notes,
-    spend,
     assetCounts(L),
     sources,
     contradictions,
     learningsSec(L),
     models,
+    spend,
     worldFacts(L),
     foldSec(L, "Backup", L.backup.fact, null, L.backup.el)));
+  setBar({ state: count(films.length, "film"), what: "this world", main: { label: "New film", icon: "add", onClick: () => openFilmAdd(L.ctx) },
+    more: [["Undo a change", () => openUndo(L.ctx, { item: "project", label: d.title || d.name })], activityItem(L.ctx, "project", d.title || d.name)] });
   L.el.scrollTop = top;
   if (L.at !== at && at) ({ spend, sessions: notes, models, contradictions, sources, "out-of-date": L.staleEl }[at] || L.el).scrollIntoView({ block: "start" });
   L.at = at;
@@ -306,7 +281,7 @@ async function load(L) {
 
 export default {
   async mount(el, ctx) {
-    const L = { el, ctx, project: ctx.project, data: ctx.data, extra: { model: null, takes: null, run: null, aff: null, spend: null }, at: "", openJobs: new Set(), folds: new Set(), film: { model: null, aff: null }, strips: [], busy: false, learn: null, seq: 0 };
+    const L = { el, ctx, project: ctx.project, data: ctx.data, extra: { model: null, takes: null, run: null, aff: null, spend: null }, at: "", openJobs: new Set(), folds: new Set(), film: { model: null, aff: null }, busy: false, learn: null, seq: 0 };
     L.backup = backupBody(() => L.ctx);
     L.sessions = sessionsBody(() => L.ctx);
     L.check = consistencyBody(() => L.ctx);
@@ -334,8 +309,7 @@ export default {
   },
   unmount() {
     if (live) {
-      for (const s of live.strips) s.stop();
-      live.check.stop();
+        live.check.stop();
     }
     live = null;
   },

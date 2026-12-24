@@ -2176,7 +2176,8 @@ def test_a_turn_runs_restricted_with_file_tools_its_own_tool_server_and_its_own_
     assert desk.app.turn_cwd("alpha") == desk.alpha.resolve()
     added = cmd[cmd.index("--add-dir") + 1:cmd.index("--append-system-prompt")]
     docs = [str(d) for d in desk.app.turn_dirs("alpha")]
-    assert all(d.startswith(str(server.ROOT)) or d == str(fp.COMFY_HOME / "_shared" / "models") for d in docs)
+    outside = {str(fp.COMFY_HOME / "_shared" / "models"), str(fp.COMFY_HOME / ".claude" / "skills" / "h3-prompt-writing")}
+    assert all(d.startswith(str(server.ROOT)) or d in outside for d in docs)  # of ComfyUI's folder these two, no other
     assert added == docs and f"{server.ROOT}\\pipelines\\film\\references" in added
     for never in ("", "pipelines/film", "pipelines/film/tools", "scripts", "user", "custom_nodes", ".claude"):
         assert str((server.ROOT / never).resolve()) not in added and str(server.ROOT) not in added
@@ -3580,7 +3581,7 @@ def prompt_in(events) -> str:
 
 def test_do_turns_get_the_reply_style_and_do_and_review_turns_the_ready_rule(cpdesk):
     d = cpdesk
-    for text in (server.DO_STYLE, server.READY_RULE):
+    for text in (server.DO_STYLE, server.READY_RULE, server.BUILD_RULE):
         assert server.safe_words(text, 4000) == text                          # survives the panel prompt's filter
     do = prompt_in(d.sse({"project": "beta", "message": "x"})[1])
     assert server.DO_STYLE in do and server.READY_RULE in do and do.index("Desk rules") < do.index("Reply style")
@@ -3590,6 +3591,8 @@ def test_do_turns_get_the_reply_style_and_do_and_review_turns_the_ready_rule(cpd
     assert server.READY_RULE not in ask and server.DO_STYLE not in ask
     plat = prompt_in(d.sse({"thread": "platform", "message": "x"})[1])
     assert server.DO_STYLE in plat and server.READY_RULE not in plat
+    built = prompt_in(d.sse({"project": "beta", "message": "x", "focus": {"build": True}})[1])
+    assert server.BUILD_RULE in built and server.BUILD_RULE not in do and server.BUILD_RULE not in review
 
 
 def test_ready_lines_that_validate_reach_the_done_event_and_the_thread(cpdesk):
@@ -5067,6 +5070,79 @@ def test_what_a_beats_draft_assumed_becomes_a_new_version(pdesk):
     assert now["rungs"]["beats"]["v"] == "v3" and len(now["beats"]) == 10
     assert [x["text"] for x in now["assumed"]] == [x["text"] for x in was["assumed"][1:-1]]
     assert (d.projects / "beta/scenes/s01/beats_v002.md").read_text(encoding="utf-8") == text
+
+
+def test_a_beat_is_changed_where_it_stands_and_the_shots_keep_their_beats(pdesk):
+    d = pdesk
+    text = "## Beats\n1. A lamp.\n2. A knock. [added]\n3. A dog.\n4. Morning.\n\nCount: 4 beats\n"
+    ok(d, {"op": "text.new", "scope": "s01", "kind": "beats", "text": text})
+    path = d.projects / "beta/production.json"
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    shots = next(sc for sc in ledger["scenes"] if sc["id"] == "s01")["shots"]
+    for sh, beats in zip(shots, ("1-2", "3-4")):
+        sh["beats"] = beats
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    scene = lambda: d.get("/api/projects/beta/storyboard")[1]["scenes"][0]
+    spans = lambda: [x.get("beats") for x in next(sc for sc in json.loads(path.read_text(encoding="utf-8"))["scenes"] if sc["id"] == "s01")["shots"]][:2]
+    was = scene()
+    assert [x["added"] for x in was["beats"]] == [None, 3, None, None]
+    beats = was["rungs"]["beats"]
+    at = {"scope": "s01", "kind": "beats", "v": beats["v"], "base": beats["seen"]}
+    out = ok(d, {"op": "beat.set", **at, "n": 4, "text": "Noon."})
+    assert out["change"]["n"] and scene()["beats"][3]["text"] == "Noon."
+    assert refused(d, {"op": "beat.set", **at, "n": 1, "text": "x"}) == fp.CHANGED_SINCE
+    beats = scene()["rungs"]["beats"]
+    out = ok(d, {"op": "text.settle", "scope": "s01", "kind": "beats", "v": beats["v"], "base": beats["seen"], "accept": [], "strike": [3]})
+    assert out["change"]["n"]  # one save, several lines of the record, one Undo
+    assert [x["text"] for x in scene()["beats"]] == ["A lamp.", "A dog.", "Noon."] and spans() == ["1", "2-3"]
+    ok(d, {"op": "change.revert", "n": out["change"]["n"], "seen": d.get(f"/api/projects/beta/activity/preview?n={out['change']['n']}")[1]["seen"]})
+    assert spans() == ["1-2", "3-4"]
+
+
+def test_only_a_line_under_beats_is_a_beat_and_a_shot_left_with_none_shows_none(pdesk):
+    d = pdesk
+    text = ("Tone: dry. [added]\n\n## Beats\n1. A lamp that is\n   lit. [added]\n2. A knock. [added]\n3. A dog.\n\nCount: 3 beats\n\n"
+            "## Open questions\n1. Who knocks?\n2. Which dog?\n")
+    ok(d, {"op": "text.new", "scope": "s01", "kind": "beats", "text": text})
+    path = d.projects / "beta/production.json"
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    for sh, beats in zip(next(sc for sc in ledger["scenes"] if sc["id"] == "s01")["shots"], ("2", "3")):
+        sh["beats"] = beats
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    scene = lambda: d.get("/api/projects/beta/storyboard")[1]["scenes"][0]
+    spans = lambda: [x.get("beats") for x in next(sc for sc in json.loads(path.read_text(encoding="utf-8"))["scenes"] if sc["id"] == "s01")["shots"]][:2]
+
+    def strike(line):
+        b = scene()["rungs"]["beats"]
+        ok(d, {"op": "text.settle", "scope": "s01", "kind": "beats", "v": b["v"], "base": b["seen"], "accept": [], "strike": [line]})
+        return b["v"]
+    first = scene()["beats"]
+    assert [(x["text"], x["added"]) for x in first] == [("A lamp that is lit.", 4), ("A knock.", 6), ("A dog.", None)]
+    whole = strike(12)  # the first open question: no beat went
+    assert spans() == ["2", "3"] and [x["text"] for x in scene()["beats"]] == [x["text"] for x in first]
+    whole = strike(6)
+    assert spans() == ["", "2"]
+    shown = {x["id"]: x["beats"] for x in scene()["shots"]}
+    assert [] in shown.values() and [2] in shown.values()  # not the number the plan had for it
+    now = scene()["rungs"]["beats"]["v"]
+    fp_run = lambda v: subprocess.run([sys.executable, str(FP_PY), "review", str(d.projects / "beta"), "s01", "beats", v, "use"], capture_output=True, text=True)
+    assert fp_run(whole).returncode == 0 and spans() == ["2", "3"]  # back to the list that has it
+    assert fp_run(now).returncode == 0 and spans() == ["", "2"]
+
+
+def test_a_question_is_read_off_the_end_of_a_reply():
+    q = server.question_of
+    assert q("Done.\n\nQUESTION\nWho wins?\n- She does\n- **He does**\n\nREADY local job:j1") == {"text": "Who wins?", "answers": ["She does", "He does"]}
+    assert q("Done.") is None and q(None) is None and q("QUESTION\n- She does") is None
+    assert q("**QUESTION**\nHow long?") == {"text": "How long?", "answers": []}
+
+
+def test_a_film_is_known_by_its_picture(pdesk):
+    d = pdesk
+    films = d.get("/api/projects/beta")[1]["films"]
+    row = next(p for p in d.get("/api/projects")[1]["projects"] if p["name"] == "beta")
+    assert row["films"] == len(films) and row["face"] == films[0]["face"]
+    assert films[0]["face"] is None or films[0]["face"]["kind"] in ("image", "video")
 
 
 def test_a_save_is_refused_when_the_file_was_written_over_and_the_page_sees_it(pdesk):

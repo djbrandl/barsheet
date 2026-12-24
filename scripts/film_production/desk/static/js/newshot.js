@@ -2,11 +2,12 @@
 // the scene's time. It opens at once, and what it is is said there. Its picture is made on this PC, or is the director's own file.
 
 import { api } from "./api.js";
-import { toast, errorText } from "./ui.js";
+import { h, toast, errorText, modal, overlayOpen } from "./ui.js";
 import { afterSave, note } from "./bar.js";
 import { stepHref } from "./nav.js";
 import { openRun } from "./runs.js";
-import { titleOf } from "./names.js";
+import { askDraft } from "./routines.js";
+import { titleOf, setNames } from "./names.js";
 import { sizeWords } from "./words.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -28,42 +29,91 @@ export async function addShot(ctx, scene, where = {}, beat = null) {
   }
 }
 
+/** Whether a tag is the mark of the shot a picture is made for, not a word of the director's. */
+export const ofShot = (tag) => /^shot-/.test(tag);
 const tagOf = (shot) => `shot-${shot.id.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32);
 
 /** The wanted picture that was begun for a shot and is not made yet, of the world's library. */
 const begun = (library, shot) => arr(library).find((e) => e.wanted && arr(e.tags).includes(tagOf(shot))) || null;
 
-/** What a shot's picture shows, in words, from its own properties. */
+/** What a shot's picture shows, from its own properties. */
 const looksLike = (shot) => [[sizeWords(shot.size), shot.lens ? `${shot.lens} mm` : "", shot.height ? `camera ${shot.height}` : ""].filter(Boolean).join(", "), shot.action, shot.staging].filter(Boolean).join(". ").replace(/\.\./g, ".");
 
-/** Make a shot's picture on this PC from what the shot says; when it is there it is the shot's own. */
+/** And who and where it is, as the world describes them: what the prompt starts from. */
+function firstWords(shot, model) {
+  const said = (book, names) => arr(names).map((n) => arr(book).find((x) => x.name === n)).filter((x) => x && x.about).map((x) => `${x.name}: ${x.about}`);
+  return [looksLike(shot), ...said(model.cast, shot.cast), ...said(model.locations, shot.location ? [shot.location] : [])].filter(Boolean).map((x) => x.trim().replace(/([^.!?])$/, "$1.")).join("\n");
+}
+
+/** Make a shot's picture on this PC: its prompt is shown and can be typed over, or Claude fills in what it leaves out.
+    Nothing is kept of it until one of those is pressed; when the picture is there it is the shot's own. */
 export async function makePicture(ctx, scene, shot) {
-  const about = looksLike(shot);
+  let model;
   try {
-    const model = await api.model(ctx.project, ctx.film);
-    let e = begun(model.library, shot);
-    if (e && e.about !== about) { // the shot was changed since: its words are written again
-      await api.set(ctx.project, { op: "ref.set", id: e.id, about, prompt: "", cast: shot.cast, locations: shot.location ? [shot.location] : [] });
-      e = { ...e, prompt: "" };
-    }
-    if (!e) {
-      const res = await api.set(ctx.project, { op: "ref.want", kind: "image", about, tags: ["storyboard", tagOf(shot)], cast: shot.cast, ...(shot.location ? { locations: [shot.location] } : {}), scenes: [scene.id], route: "krea2" });
-      e = { id: String(res.change.item).replace(/^library:/, "") };
-    }
-    if (!e.prompt) await api.set(ctx.project, { op: "picture.make", id: e.id });
-    openRun(ctx, { kind: "still", item: e.id, press: true, label: titleOf(`shot:${shot.id}`), title: "Make its picture", told: async () => {
-      try {
-        const now = arr((await api.model(ctx.project, ctx.film)).library).find((x) => x.id === e.id);
-        if (now && now.path) await api.boardAdd(ctx.project, { shot: shot.id, file: now.path });
-        note("The picture is made. It is this shot's now.");
-      } catch (err) {
-        toast(errorText(err), "error");
-      }
-      ctx.refreshAll().catch(() => {});
-    } });
+    model = await api.model(ctx.project, ctx.film);
   } catch (e) {
-    toast(errorText(e), "error");
+    return void toast(errorText(e), "error");
   }
+  const about = looksLike(shot);
+  let e = begun(model.library, shot);
+  const start = e && e.about === about && e.prompt ? e.prompt : firstWords(shot, model); // begun before the shot was changed: from the start
+  const area = h("textarea", { class: "textarea", rows: 11, attrs: { "aria-label": "What the picture shows" } });
+  area.value = start;
+  const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
+
+  /** The picture as an entry with this prompt; its id. */
+  async function kept() {
+    const words = area.value.trim();
+    if (!words) throw new Error("Say what the picture shows.");
+    const who = { cast: shot.cast, locations: shot.location ? [shot.location] : [] };
+    if (!e) {
+      const res = await api.set(ctx.project, { op: "ref.want", kind: "image", about, prompt: words, tags: ["storyboard", tagOf(shot)], ...who, scenes: [scene.id], route: "krea2" });
+      setNames(res.names);
+      e = { id: String(res.change.item).replace(/^library:/, ""), about, prompt: words };
+    } else if (e.about !== about || e.prompt !== words) {
+      await api.set(ctx.project, { op: "ref.set", id: e.id, about, prompt: words, ...who });
+      e = { ...e, about, prompt: words };
+    }
+    return e.id;
+  }
+  const press = (go) => async () => {
+    problem.textContent = "";
+    try {
+      const id = await kept();
+      m.close();
+      go(id);
+    } catch (err) {
+      problem.textContent = errorText(err);
+    }
+  };
+  const make = press((id) => openRun(ctx, { kind: "still", item: id, press: true, label: titleOf(`shot:${shot.id}`), title: "Make its picture", told: async () => {
+    try {
+      const now = arr((await api.model(ctx.project, ctx.film)).library).find((x) => x.id === id);
+      if (now && now.path) await api.boardAdd(ctx.project, { shot: shot.id, file: now.path });
+      note("The picture is made. It is this shot's now.");
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+    ctx.refreshAll().catch(() => {});
+  } }));
+  const fill = press((id) => {
+    const from = location.hash;
+    const was = e.prompt;
+    const again = async (tries) => { // back to the prompt when Claude has written it, if they are still here
+      const now = arr((await api.model(ctx.project, ctx.film).catch(() => ({}))).library).find((x) => x.id === id);
+      if (location.hash !== from || overlayOpen()) return;
+      if (now && now.prompt !== was) makePicture(ctx, scene, shot);
+      else if (tries) ctx.afterTurn(() => again(tries - 1)); // another turn ended first
+    };
+    ctx.afterTurn(() => again(2));
+    askDraft(ctx, "krea-prompt", id, { stay: true });
+  });
+  const m = modal({ title: `Make the picture of ${titleOf(`shot:${shot.id}`)}`, wide: true,
+    body: [h("p", { class: "muted" }, "This is what it is made from. Change anything, or have Claude fill in what is not said, such as the light, the clothes and the background."), area, problem],
+    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Have Claude fill the gaps", onClick: () => fill() }, { label: "Make it", kind: "primary", onClick: () => make() }] });
+  area.focus();
+  area.setSelectionRange(0, 0);
+  area.scrollTop = 0;
 }
 
 /** A file of the director's as a shot's picture. */

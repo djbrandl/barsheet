@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast } from "./ui.js";
 import { fieldForm, opAction, runOp, reviewButton, withoutReview, refusalView } from "./form.js";
-import { afterSave, note, noteTurn, fillMessage } from "./bar.js";
+import { afterSave, note, fillMessage } from "./bar.js";
 import { toastUndo } from "./activity.js";
 import { sourceFields } from "./sources.js";
 import { titleOf, shortTitle } from "./names.js";
@@ -433,7 +433,7 @@ function libFields(data, { made = true, id = null } = {}) {
 
 /** Edit a library entry (ref.set) or remove it (ref.remove: the entry goes, the file stays). */
 export function openLibraryForm(ctx, id) {
-  return formDialog(ctx, `Library entry ${id}`, {
+  return formDialog(ctx, titleOf(`library:${id}`), {
     build: (data, again, close, added) => {
       const e = libEntry(data, id);
       if (!e) return { el: h("p", { class: "red" }, `${id} is not in the library.`) };
@@ -442,9 +442,9 @@ export function openLibraryForm(ctx, id) {
         el: h("div", {},
           h("div", { class: "row wrap fm-libhead" },
             e.wanted ? h("div", { class: "thumb placeholder" }, `wanted ${e.kind}`) : mediaThumb({ exists: !!e.url || e.kind === "text", url: e.url, kind: e.kind, name: e.path }),
-            h("div", {}, h("div", { class: "mono small" }, e.wanted ? "no file yet" : e.path), h("div", { class: "small muted" }, [e.kind, arr(e.used_by).length ? `used by ${arr(e.used_by).join(", ")}` : "used by no job"].join(" · ")))),
+            h("div", {}, h("div", { class: "mono small" }, e.wanted ? "no file yet" : e.path), h("div", { class: "small muted" }, [e.kind, arr(e.used_by).length ? `used by ${arr(e.used_by).map((x) => titleOf(`job:${x}`)).join(", ")}` : "in no run yet"].join(" · ")))),
           form.el,
-          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove from the library", { op: "ref.remove", id }, (res) => added(res, { said: `${id} is removed from the library.` })))),
+          h("div", { class: "fm-danger" }, removeAction(ctx, "Remove from the library", { op: "ref.remove", id }, (res) => added(res, { said: "It is taken out of the library. Its file stays." })))),
         refresh: (d) => { const x = libEntry(d, id); if (x) form.refresh(x); },
       };
     },
@@ -954,7 +954,8 @@ export function openJobAdd(ctx, scene, onAdded, only) {
             : h("span", { class: "small faint" }, at.shots.length ? "The cast and places of these shots have no picture yet." : "Tick a shot: the pictures of its cast and places come with it."),
           over.length ? h("div", { class: "small amber" }, limit() ? `The model takes ${limit()} ${limit() === 1 ? "picture" : "pictures"}, so these are not sent: ${over.map((p) => p.name).join(", ")}.` : `A chained take sends its own pictures only, so these are not sent: ${over.map((p) => p.name).join(", ")}.`) : null);
       };
-      const start = () => { at.shots = only && at.scene === scene ? only : free(); at.out = new Set(); paintShots(); paintPictures(); };
+      const start = () => { const left = free(); at.shots = only && at.scene === scene && !only.some((id) => left.includes(id)) ? only : left; // every shot without a run yet, unless it was asked for ones that have one
+        at.out = new Set(); paintShots(); paintPictures(); };
       start();
       const own = (el, send) => ({ kind: "own", always: true, control: () => ({ el, get: () => null, set: () => {}, focus: () => {} }), send: () => ({ value: send() }) });
       const fill = h("input", { type: "checkbox", checked: true });
@@ -977,7 +978,6 @@ export function openJobAdd(ctx, scene, onAdded, only) {
           await refreshAll(ctx).catch(() => {});
           if (jid && fill.checked && at.target !== "own") {
             ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: fillMessage(jid, at.target) });
-            noteTurn("Claude is writing its prompt and choosing its settings. Nothing is started.");
           }
         },
       });

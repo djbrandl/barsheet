@@ -16,11 +16,11 @@ export function variantOf(project, film) {
  * What a new film's answer does: open it, while the director is still where they pressed. here: whether they are (the
  * form is still on the page). Who went elsewhere, or closed the form, stays there and gets a line with the link.
  */
-export async function filmMade(ctx, fid, here, words) {
+export async function filmMade(ctx, fid, here, words, step) {
   const at = location.hash;
   if (here) toast(words, "ok");
   await ctx.refreshAll().catch(() => {});
-  if (here && fid && location.hash === at) return ctx.navigate(stepHref(ctx.project, fid));
+  if (here && fid && location.hash === at) return ctx.navigate(stepHref(ctx.project, fid, step));
   if (fid) toast(h("span", {}, `${words} `, h("a", { href: stepHref(ctx.project, fid) }, "Open it")), "ok", 15000);
   else if (!here) toast(words, "ok");
   return null;
@@ -37,7 +37,7 @@ export function variantForm(ctx, film, close, settings) {
       const on = form.el.isConnected;
       const stay = on && settings.dirty();
       if (on && !stay) close();
-      await filmMade(ctx, said && said[1], on && !stay, `${said ? `Film ${said[1]}` : "The variant"} is made${stay ? "; your unsaved settings are still here" : ""}.`);
+      await filmMade(ctx, said && said[1], on && !stay, `The variant is made${stay ? "; your unsaved settings are still here" : ""}.`);
     },
   });
   return h("div", { class: "fm-variant" },

@@ -4,7 +4,7 @@
 
 import { h } from "./ui.js";
 
-const INLINE = /(`[^`\n]+`|\*\*[^\n]+?\*\*|(?<![\w*])\*[^\s*](?:[^*\n]*[^\s*])?\*(?![\w*])|\[added(?::[^\]\n]*)?\])/;
+const INLINE = /(`[^`\n]+`|\*\*[^\n]+?\*\*|(?<![\w*])\*[^\s*](?:[^*\n]*[^\s*])?\*(?![\w*])|\[added(?:@\d+|:[^\]\n]*)?\])/;
 
 /** Inline `code`, **bold**, *italic* and a draft's [added] mark to nodes; everything else stays literal text. */
 let words = null; // while a reply is drawn: how its plain text and a code in it are said (names.js)
@@ -20,6 +20,7 @@ function inline(text) {
     }
     else if (/^\*\*[^\n]+\*\*$/.test(part)) out.push(h("strong", {}, inline(part.slice(2, -2))));
     else if (/^\*[^*\n]+\*$/.test(part)) out.push(h("em", {}, inline(part.slice(1, -1))));
+    else if (/^\[added@\d+\]$/.test(part)) out.push(h("span", { class: "md-added", dataset: { line: part.slice(7, -1) } })); // assumed.js puts its words and its press here
     else if (/^\[added(?::[^\]\n]*)?\]$/.test(part)) out.push(h("span", { class: "md-added", title: "Claude added this" }, part));
     else out.push(words ? words(part) : part);
   }

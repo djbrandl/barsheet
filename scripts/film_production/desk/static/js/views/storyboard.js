@@ -6,21 +6,21 @@
 import { api } from "../api.js";
 import { h, clear, fmt, button, errorText, attempt, openFile, lightbox, spinner, moreMenu } from "../ui.js";
 import { activityItem, undoItem } from "../activity.js";
-import { assumedCard } from "../assumed.js";
+import { assumedCard, takeOut } from "../assumed.js";
 import { versionMenu } from "../verdicts.js";
 import { openSceneAdd, openTextForm, openFlagAdd, openJobAdd } from "../forms.js";
 import { reportsBlock } from "../panels.js";
 import { reviewItem } from "../runs.js";
-import { askDraft } from "../routines.js";
+import { askDraft, boardPress } from "../routines.js";
 import { stepHref } from "../nav.js";
 import { continuityBlock } from "../continuity.js";
 import { setBar, afterSave, note } from "../bar.js";
 import { onPath } from "../path.js";
-import { redraw, props, whoKey, nameHead, links, chipList, columns } from "../thing.js";
+import { redraw, control, props, whoKey, nameHead, links, chipList, columns } from "../thing.js";
 import { titleOf, inWords } from "../names.js";
 import { addShot, makePicture, ownPicture, chooseFile, PICTURES } from "../newshot.js";
 import { SIZES, LENSES, HEIGHTS, MOVES } from "../words.js";
-import { lastFilm } from "../filmstrip.js";
+import { lastFilm } from "../filmdata.js";
 import { frameOf } from "../sceneview.js";
 
 const enc = encodeURIComponent;
@@ -70,7 +70,9 @@ function paintNone(L) {
   redraw(L.box, ["none", from], () => columns(h("div", {}, h("h1", { class: "th-name plain" }, "No scenes yet"),
     h("p", { class: "muted" }, from ? "A scene holds the beats, the shots that show them, and the runs that make them. Claude can cut the script into scenes, or you add one." : "A scene holds the beats and the shots that show them. Write the script first, or add a scene and begin there."))));
   const add = { label: "Add a scene", icon: "add", onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(at(L, sid))) };
-  setBar(from ? { main: { label: "Have Claude draft the scenes", icon: "claude", onClick: () => askDraft(L.ctx, "script-to-scenes", L.film) }, others: [add] } : { main: add, others: [{ label: "Go to the script", href: go(L, "script") }] });
+  const draft = { label: "Have Claude draft the scenes", icon: "claude", onClick: () => askDraft(L.ctx, "script-to-scenes", L.film) };
+  const all = boardPress(L.ctx, "Have Claude write the storyboard");
+  setBar(from || all ? { main: all || draft, others: [add], more: all && from ? [["Draft only the scenes", draft.onClick]] : [] } : { main: add, others: [{ label: "Go to the script", href: go(L, "script") }] });
 }
 
 // ----------------------------------------------------------------------------- a shot
@@ -226,6 +228,8 @@ function dropsPicture(L, el, shot) {
 }
 
 // ----------------------------------------------------------------------------- the scene itself
+const addedIn = (L, sc) => ({ scope: sc.id, kind: "beats", v: sc.rungs.beats.v, seen: sc.rungs.beats.seen, items: arr(sc.assumed), marked: sc.beats.filter((b) => b.added).length, what: "the beats", onDone: () => again(L) });
+
 function beatsTable(L, sc) {
   const shotsOf = (n) => sc.shots.filter((s) => arr(s.beats).includes(n));
   const link = (s) => h("div", {}, h("a", { href: at(L, sc.id, s.id) }, titleOf(`shot:${s.id}`)));
@@ -234,7 +238,10 @@ function beatsTable(L, sc) {
   return [sc.beats.length ? h("h2", {}, "Its beats, and the shot that shows each") : null,
     sc.beats.length ? h("table", { class: "rows st-beats" }, h("tbody", {}, sc.beats.map((b) => {
       const s = shotsOf(b.n);
-      return h("tr", {}, h("td", { class: "st-n" }, `${b.n}.`), h("td", {}, b.text || ""), h("td", {}, s.length ? s.map(link)
+      const v = sc.rungs.beats;
+      const words = v ? control(L.ctx, { key: `beat${b.n}`, item: `scene:${sc.id}`, label: `Beat ${b.n}`, kind: "area", value: b.text || "", said: `Beat ${b.n} is changed.`,
+        body: (text) => ({ op: "beat.set", scope: sc.id, kind: "beats", v: v.v, base: v.seen, n: b.n, text }) }) : b.text || "";
+      return h("tr", {}, h("td", { class: "st-n" }, `${b.n}.`), h("td", {}, words, b.added ? takeOut(L.ctx, addedIn(L, sc), { line: b.added }) : null), h("td", {}, s.length ? s.map(link)
         : button("Add a shot for it", { small: true, onClick: () => addShot(L.ctx, sc, {}, b.n) })));
     }))) : null,
     loose.length ? [h("h2", {}, sc.beats.length ? "Shots that show no beat" : "Its shots"), h("table", { class: "rows" }, h("tbody", {}, loose.map((s) => h("tr", {}, h("td", {}, link(s)), h("td", { class: "muted" }, s.action || "")))))] : null];
@@ -273,7 +280,7 @@ function paintScene(L, sc) {
     h("div", {}, beatsTable(L, sc),
       sc.beats_problem ? h("p", { class: "small muted" }, `The beats could not be read: ${sc.beats_problem}`) : null,
       sc.plan_problem ? h("p", { class: "small muted" }, `The plan could not be read: ${sc.plan_problem}`) : null,
-      sc.rungs.beats ? assumedCard(L.ctx, { scope: sc.id, kind: "beats", v: sc.rungs.beats.v, seen: sc.rungs.beats.seen, items: arr(sc.assumed), what: "the beats", onDone: () => again(L) }) : null,
+      sc.rungs.beats ? assumedCard(L.ctx, addedIn(L, sc)) : null,
       sc.history.length ? fold(L, `old:${sc.id}`, `${sc.history.length} earlier ${sc.history.length === 1 ? "shot" : "shots"}`, h("div", { class: "row wrap" }, sc.history.map((s) => h("a", { class: "chip", href: at(L, sc.id, s.id) }, s.short || s.id, s.action ? `: ${s.action.slice(0, 50)}` : "")))) : null),
     h("div", {},
       nameHead(L.ctx, key, (name) => ({ op: "scene.set", sid: sc.id, name })),
@@ -296,11 +303,14 @@ function paintScene(L, sc) {
     main = draft("Have Claude draft the run", "scenes-to-prompt");
     others = [add, { label: "Add a run", icon: "shots", onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shots", jid)), bare.map((s) => s.id)) }];
   } else main = { label: "Next: Runs", icon: "forward", href: go(L, "shots", `scene:${sc.id}`) };
+  const all = main.icon === "claude" && !sc.shots.length ? boardPress(L.ctx, "Have Claude finish the storyboard") : null;
+  const only = all && [main.label.replace("Have Claude", "Have Claude only"), main.onClick];
+  if (all) main = all;
   const place = L.scenes.indexOf(sc);
   const order = (to) => () => write(L, { op: "scene.set", sid: sc.id, order: to.order }, "Moved."); // the tool puts the others behind it
   setBar({
     state: sc.shots.length ? `${sc.shots.length} ${sc.shots.length === 1 ? "shot" : "shots"}, ${num(span)} s` : "", main, others, what: titleOf(key),
-    more: [
+    more: [only,
       ["Ask Claude to change it", () => L.ctx.discuss(key, titleOf(key), { mode: "do", text: "Change this scene: " })],
       sc.contact && sc.contact.exists ? ["Open the contact sheet", () => openFile(sc.contact, L.project)] : null,
       ["Write a reminder about it", () => openFlagAdd(L.ctx, key)],

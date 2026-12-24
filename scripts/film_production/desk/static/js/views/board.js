@@ -3,10 +3,11 @@
 
 import { api } from "../api.js";
 import { openArchive } from "../backups.js";
-import { h, add, clear, fmt, pill, button, emptyState, field, modal, errorText, toast, nextTask, missingText } from "../ui.js";
-
-const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const ASPECT_RE = /^\d+:\d+$/;
+import { h, add, clear, fmt, field, modal, errorText, toast } from "../ui.js";
+import { setBar } from "../bar.js";
+import { onPath } from "../path.js";
+import { stepHref } from "../nav.js";
+import { NEXT } from "./film.js";
 
 let live = null; // {el, ctx, others: open state of the "other folders" fold}
 
@@ -15,52 +16,31 @@ function projectHref(name) {
   return `#/p/${encodeURIComponent(name)}/f`;
 }
 
-function takesLine(t) {
-  if (!t || !t.total) return h("span", { class: "faint" }, "no takes yet");
-  const part = (n, state, word) => (n ? h("span", { class: "lib-tk" }, h("span", { class: `dot ${state}` }), `${n} ${word}`) : null);
-  return h("span", { class: "lib-tks" },
-    h("span", { class: "muted" }, `${t.total} ${t.total === 1 ? "take" : "takes"}`),
-    part(t.approved, "approved", "approved"),
-    part(t.rejected, "rejected", "rejected"),
-    part(t.pending, "pending", "to pick"));
+/** The picture a world or a film is known by, or its place while there is none. `face`: {url, kind}. */
+export function facePicture(face, words = "No picture yet") {
+  const box = h("div", { class: "face" });
+  const none = () => { box.classList.add("none"); clear(box).append(words); };
+  if (!face) none();
+  else add(box, face.kind === "video" ? h("video", { src: `${face.url}#t=1`, preload: "metadata", muted: true, tabindex: "-1", attrs: { "aria-hidden": "true" }, on: { error: none } }) : h("img", { src: face.url, alt: "", loading: "lazy", on: { error: none } }));
+  return box;
 }
 
-function thumbFor(p) {
-  if (!p.thumb) return h("div", { class: "thumb placeholder lib-card-thumb" }, "no picture yet");
-  const name = String(p.thumb).split("?")[0].split("/").pop() || "";
-  const box = h("div", { class: "thumb lib-card-thumb" });
-  const failed = () => {
-    box.classList.add("placeholder");
-    clear(box).appendChild(document.createTextNode(missingText({ name }, true)));
-  };
-  return add(box, h("img", { src: p.thumb, alt: "", loading: "lazy", on: { error: failed } }));
+/** What waits in it for the director, else what comes next. */
+export function standsAt(waiting, next) {
+  if (waiting) return h("div", { class: "you" }, `${waiting} ${waiting === 1 ? "thing waits" : "things wait"} for you`);
+  const words = next && next.step ? NEXT[next.rung] || "" : "";
+  return h("div", { class: "muted" }, next && !next.step ? "Every step is done" : words ? `Next: ${words}` : "");
 }
 
 function projectCard(p) {
   if (p.error) {
-    return h("div", { class: "card lib-card lib-card-error" },
-      h("div", { class: "lib-card-body" },
-        h("div", { class: "card-title truncate" }, p.title || p.name),
-        h("div", { class: "mono muted small truncate" }, p.name),
-        h("div", { class: "banner red small" }, p.error),
-        h("div", { class: "small faint" }, "This world cannot be opened until its ledger loads.")));
+    return h("div", { class: "face-card" }, facePicture(null, "It cannot be opened"),
+      h("div", { class: "face-title" }, p.title || p.name), h("div", { class: "red small" }, p.error));
   }
-  const next = p.next || null;
-  const stepText = next && next.step ? fmt.step(next.step) : "No step open";
-  const nextLine = next ? [next.where, nextTask(next)].filter(Boolean).join(" · ") : "";
-  return h("a", { class: `card link lib-card${p.waiting ? " waiting" : ""}`, href: projectHref(p.name) },
-    thumbFor(p),
-    h("div", { class: "lib-card-body" },
-      h("div", { class: "card-title truncate", title: p.title || p.name }, p.title || p.name),
-      h("div", { class: "mono muted small truncate" }, p.name),
-      h("div", { class: "lib-card-step" }, stepText),
-      nextLine ? h("div", { class: "small muted lib-clamp", title: nextLine }, nextLine) : null,
-      p.waiting ? h("div", {}, pill("pending", `waiting on you: ${p.waiting}`)) : null,
-      h("div", { class: "lib-card-facts small" },
-        h("span", { class: "muted" }, `${p.scenes ?? 0} ${p.scenes === 1 ? "scene" : "scenes"}`),
-        h("span", { class: "muted" }, `${fmt.money(p.spend_usd)} spent`),
-        takesLine(p.takes)),
-      h("div", { class: "small faint" }, [p.format_line, p.updated ? `updated ${fmt.date(p.updated)}` : ""].filter(Boolean).join(" · "))));
+  return h("a", { class: "face-card", href: projectHref(p.name) }, facePicture(p.face),
+    h("div", { class: "face-title" }, p.title || p.name),
+    standsAt(p.waiting, p.next),
+    h("div", { class: "small faint" }, [p.films > 1 ? `${p.films} films` : "", p.updated ? `last changed ${fmt.date(p.updated)}` : ""].filter(Boolean).join(", ")));
 }
 
 function othersFold(others) {
@@ -82,99 +62,55 @@ function draw() {
   const data = L.ctx.projects;
   clear(L.el);
   const list = (data && data.projects) || [];
-  L.el.appendChild(h("div", { class: "lib-board" },
-    h("div", { class: "row lib-board-head" },
-      h("span", { class: "muted" }, list.length ? `${list.length} ${list.length === 1 ? "world" : "worlds"}` : ""),
-      h("span", { class: "spacer" }),
-      button("Open an archive", { onClick: () => openArchive(L.ctx) }),
-      button("New world", { kind: "primary", onClick: () => newProject(L.ctx) })),
-    list.length
-      ? h("div", { class: "grid lib-cards" }, list.map(projectCard))
-      : emptyState("No worlds yet. Start one with New world."),
+  L.el.appendChild(h("div", { class: "fl-work faces" }, h("h1", {}, "Your worlds"),
+    list.length ? h("div", { class: "face-grid" }, list.map(projectCard)) : h("p", { class: "muted" }, "No worlds yet. A world holds the films that share its people and places."),
     othersFold(data && data.others)));
+  onPath([["All worlds"]]);
+  setBar({ state: list.length ? `${list.length} ${list.length === 1 ? "world" : "worlds"}` : "", main: { label: "New world", icon: "add", onClick: () => newProject(L.ctx) }, what: "the worlds",
+    more: [["Open an archive as a world", () => openArchive(L.ctx)]] });
   L.el.scrollTop = top;
 }
 
+/** A folder's name from a title: letters, digits and _, and none that is taken. */
+function folderFor(title, taken) {
+  const plain = title.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "world";
+  let name = plain;
+  for (let i = 2; taken.has(name); i++) name = `${plain}_${i}`;
+  return name;
+}
+
+/** A new world asks for its title alone; its first film has the same, and opens on its idea. */
 export function newProject(ctx) {
-  const name = h("input", { class: "input", type: "text", autocomplete: "off", attrs: { spellcheck: "false" }, placeholder: "zephyros_fury" });
-  const title = h("input", { class: "input", type: "text", autocomplete: "off", placeholder: "Zephyros Fury" });
-  const aspect = h("input", { class: "input", type: "text", value: "16:9", autocomplete: "off" });
-  const fps = h("input", { class: "input", type: "number", value: "24", min: "1", step: "1" });
-  const length = h("input", { class: "input", type: "number", min: "1", step: "any", placeholder: "optional" });
+  const title = h("input", { class: "input", type: "text", autocomplete: "off", placeholder: "What the world, or its first film, is called" });
   const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
   let busy = false;
-
   const submit = async () => {
-    if (busy) return;
-    const nm = name.value.trim();
     const ti = title.value.trim();
-    const asp = aspect.value.trim();
-    problem.textContent = "";
-    if (!NAME_RE.test(nm)) {
-      problem.textContent = "The folder name needs letters or digits to start, then only letters, digits, dot, dash and underscore.";
-      return name.focus();
-    }
+    if (busy) return;
     if (!ti) {
-      problem.textContent = "Give the world a title.";
+      problem.textContent = "Give it a title. You can change it later.";
       return title.focus();
     }
-    const body = { name: nm, title: ti };
-    if (asp) {
-      if (!ASPECT_RE.test(asp)) {
-        problem.textContent = "The aspect is two numbers with a colon, like 16:9.";
-        return aspect.focus();
-      }
-      body.aspect = asp;
-    }
-    if (fps.value.trim()) {
-      const f = Number(fps.value);
-      if (!Number.isInteger(f) || f <= 0) {
-        problem.textContent = "Frames per second must be a whole number above zero.";
-        return fps.focus();
-      }
-      body.fps = f;
-    }
-    if (length.value.trim()) {
-      const n = Number(length.value);
-      if (!Number.isFinite(n) || n <= 0) {
-        problem.textContent = "Length is a number of seconds above zero.";
-        return length.focus();
-      }
-      body.length = n;
-    }
     busy = true;
+    problem.textContent = "";
     try {
-      const res = await api.createProject(body);
+      const all = await api.projects();
+      const taken = new Set([...(all.projects || []), ...(all.others || [])].map((p) => String(p.name).toLowerCase()));
+      const res = await api.createProject({ name: folderFor(ti, taken), title: ti });
       m.close();
-      try {
-        await ctx.refreshProjects();
-      } catch {
-        // the project exists; the board catches up on the next refresh
-      }
-      toast(`Started ${ti}.`, "ok");
-      ctx.navigate(projectHref((res && res.name) || nm));
+      await ctx.refreshProjects().catch(() => {}); // the world is there; the list catches up
+      const film = ((await api.project(res.name)).films || [])[0];
+      ctx.navigate(film ? stepHref(res.name, film.id, "idea") : projectHref(res.name));
     } catch (e) {
       problem.textContent = errorText(e);
     } finally {
       busy = false;
     }
   };
-
-  const m = modal({
-    title: "New world",
-    body: [
-      field("Folder name", name, "Letters, digits, dot, dash and underscore. It names the folder under projects/. The world starts with one film of the same title."),
-      field("Title", title),
-      h("div", { class: "lib-fields3" }, field("Aspect", aspect), field("Frames per second", fps), field("Length in seconds", length)),
-      problem,
-    ],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Create world", kind: "primary", onClick: () => submit() }],
-  });
-  for (const input of [name, title, aspect, fps, length]) {
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") submit();
-    });
-  }
+  const m = modal({ title: "New world", body: [field("Title", title), h("p", { class: "small muted" }, "It is made for widescreen, 24 frames a second. The world's settings change that."), problem],
+    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Create", kind: "primary", onClick: () => submit() }] });
+  title.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+  title.focus();
 }
 
 export default {
@@ -182,7 +118,7 @@ export default {
     const L = { el, ctx, othersOpen: false };
     live = L;
     if (ctx.projects) draw();
-    else el.appendChild(h("div", { class: "muted" }, "Loading projects..."));
+    else el.appendChild(h("div", { class: "muted" }, "Reading your worlds..."));
     let fresh;
     try {
       fresh = await ctx.refreshProjects();

@@ -103,7 +103,7 @@ function archiveRow(ctx, a) {
 function keptWords(days) {
   const time = days ? `Each copy goes for good ${days} ${days === 1 ? "day" : "days"} after the removal, with the first change of the world from then on, and Activity says so`
     : days === 0 ? "The copies are kept for good" : "The set time cannot be read, so nothing is emptied";
-  return `${time}; the time is in World settings. Archives are never emptied.`;
+  return `${time}; the time is under Name, shape and tools. Archives are never emptied.`;
 }
 
 /** When a copy goes; one past its time goes with the world's next change, so it can still be put back. */

@@ -2852,6 +2852,8 @@ def test_the_film_line_and_the_next_line_name_the_same_step(capsys, proj):
     ok(capsys, "art", proj, "s01", "beats", "add", touch(proj / "beats.md"))
     ok(capsys, "plan", proj, "s01", "add", TAVERN)
     ok(capsys, "scene", proj, "track", "s01", "direct")
+    assert same_step(capsys, proj, "f01") == ["step 5/7 shots"]  # its run has a take: its pictures are behind it
+    ok(capsys, "job", proj, "s01", "add", "d2", "--route", "fal-seedance", "--shots", "sh010", "--duration", "5", "--grade", "draft")
     assert same_step(capsys, proj, "f01") == ["step 4/7 assets"]  # s01 comes first; s02 is still at the storyboard
     ok(capsys, "film", proj, "add", "--title", "Second")
     assert same_step(capsys, proj, "f01", "f02") == ["step 4/7 assets", "step 1/7 idea"]
@@ -3998,7 +4000,7 @@ def test_an_open_replacement_is_not_history(capsys, proj):
         {"id": "m", "shots": ["sh2"], "takes": []}, {"id": "n", "shots": ["s01_sh2", "sh3"], "takes": [{"n": 1, "verdict": "pending"}]}]}
     assert {jb["id"]: fp.replacing(sc, jb) for jb in sc["jobs"]} == {"o": [], "w": [], "m": ["sh2"], "n": ["sh2", "sh3"]}
     assert [jb["id"] for jb in fp.standing_jobs(sc)] == ["w", "m", "n"] and [jb["id"] for jb in fp.ladder_jobs(sc)] == ["w"]
-    assert fp.rung_met(sc, "final")  # the scene keeps its place at Pick and Cut
+    assert fp.rung_met(sc, "final", {})  # the scene keeps its place at Pick and Cut
     sc["jobs"][3]["takes"][0]["verdict"] = "approved"
     assert fp.replacing(sc, sc["jobs"][2]) == [] and [jb["id"] for jb in fp.ladder_jobs(sc)] == ["w", "n"]
 

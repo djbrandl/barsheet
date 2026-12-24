@@ -163,3 +163,12 @@ def test_a_line_whose_own_file_was_dropped_in_needs_no_voice(p):
     run("audio", p, "s01", "add", touch(p / "audio/b.wav", b"RIFF" + bytes(44)), "--kind", "voice", "--line", "l01")
     run("audio", p, "s01", "set", "a01", "--mute", "on")
     assert found(p, "missing", "stale-voice") == []
+
+
+def test_a_line_that_begins_with_a_name_of_the_scene_is_said_wherever_it_stands():
+    from film_production.core import spoken
+    text = ("## s01 Night\n\nPlace: The hall\nCast: Mira, The statue\nLength: 15 s\n\nThe torch: a cheap one.\n\nMIRA: My turn. `[added]`\n\n"
+            "The Statue (low): Never. [added: that it speaks]\n\nNED: is no one here.\n\n## s02 Day\n\nMIRA: Gone.\n\nADA: Good.\n")
+    assert spoken.lines_of(text, ["Ada"]) == {"s01": [{"who": "MIRA", "text": "My turn."}, {"who": "The Statue", "text": "Never."}],
+                                              "s02": [{"who": "Ada", "text": "Good."}]}
+    assert spoken.lines_of(text, ["Mira"])["s01"][0]["who"] == "Mira"

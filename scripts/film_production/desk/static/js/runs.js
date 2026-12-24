@@ -137,7 +137,8 @@ export function lookWords(look) {
 export function checkRows(rows) {
   const all = arr(rows);
   if (!all.length) return h("span", { class: "muted" }, "nothing in the prompt goes against it");
-  return h("div", {}, all.map((x) => h("div", { class: x.note ? "muted" : "amber" }, `${x.label}: ${x.says.slice(0, 1).toLowerCase()}${x.says.slice(1)}`)));
+  return h("details", {}, h("summary", {}, `It says nothing, or too little, of ${all.length} ${all.length === 1 ? "thing" : "things"} the guide asks for. It can be made all the same`),
+    all.map((x) => h("div", { class: "muted" }, `${x.label}: ${x.says.slice(0, 1).toLowerCase()}${x.says.slice(1)}`)));
 }
 
 function quoteView(kind, q) {

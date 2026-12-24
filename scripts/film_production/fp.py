@@ -13,6 +13,7 @@ import argparse
 import contextlib
 import copy
 import fnmatch
+import functools
 import hashlib
 import importlib.util
 import json
@@ -1185,10 +1186,20 @@ def has_words(job: dict) -> bool:
     return job.get("target") == OWN or in_use(slot("job", job, "prompt"))
 
 
-def rung_met(sc: dict, rung: str) -> bool:
+def pictured(sc: dict, bible: dict) -> bool:
+    """Whether the scene is past its pictures with no set of them registered: everyone and every place its shots show has
+    one in the world, or each of its runs has a take already."""
+    jobs = ladder_jobs(sc)
+    shown = [((bible.get(book) or {}).get(n) or {}).get(key) for sh in sc["shots"] for book, key, names in (
+        ("cast", "sheet", sh.get("cast") or []), ("locations", "plate", [sh["location"]] if sh.get("location") else [])) for n in names]
+    return bool(shown) and all(shown) or bool(jobs) and all(jb["takes"] for jb in jobs)
+
+
+def rung_met(sc: dict, rung: str, bible: dict) -> bool:
+    """Whether a rung of the scene is done; bible: the world's, whose cast and places hold the pictures the shots need."""
     jobs = ladder_jobs(sc)
     if rung in KINDS["scene"]:
-        return in_use(slot("scene", sc, rung))
+        return in_use(slot("scene", sc, rung)) or rung == "refs" and pictured(sc, bible)
     if rung == "prompt":
         return bool(jobs) and not shots_without_job(sc) and all(has_words(jb) for jb in jobs)
     if rung == "draft":
@@ -1205,7 +1216,7 @@ def derive_status(data) -> None:
                 sh["status"] = next((k for k in ("paint", "board") if in_use(slot("shot", sh, k))), "new")
             run = []  # the unbroken run of met rungs from beats, never the furthest rung touched
             for rung in ladder(sc):
-                if not rung_met(sc, rung):
+                if not rung_met(sc, rung, data["bible"]):
                     break
                 run.append(rung)
             sc["status"] = run[-1] if run else "setup"
@@ -1223,9 +1234,9 @@ def step_key(text: str) -> str:
     return text.rsplit(" ", 1)[-1]
 
 
-def scene_step(sc: dict) -> str:
+def scene_step(sc: dict, bible: dict) -> str:
     """The step the scene is on: its first unmet rung's (step 7/7 cut once every rung is met)."""
-    return step(next((r for r in ladder(sc) if not rung_met(sc, r)), "finish"))
+    return step(next((r for r in ladder(sc) if not rung_met(sc, r, bible)), "finish"))
 
 
 RUNG_WORDS = {"beats": "beats list", "plan": "plan", "stills": "stills", "previs": "pre-vis", "blockout": "blockout",
@@ -1316,7 +1327,7 @@ def _film_next(L: Ledger, film: dict) -> tuple[str, str] | None:
     p, data = L.cli, L.data
     scope, flag = film_scope(data, film), film_flag(data, film)
     scenes = film_scenes(data, film)
-    if not any(rung_met(sc, "beats") for sc in scenes):  # a film starts from its story and script
+    if not any(rung_met(sc, "beats", data["bible"]) for sc in scenes):  # a film starts from its story and script
         for kind, what in (("story", "the story in prose"), ("script", "the script, scene by scene")):
             if not slot("film", film, kind)["versions"]:
                 return (kind, f"{scope} {kind}: write {what} (markdown), then "
@@ -1340,33 +1351,34 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
     p = L.cli
     sid = sc["id"]
     jobs = ladder_jobs(sc)
+    met = lambda rung: rung_met(sc, rung, L.data["bible"])
 
     def say(rung, rest):
         return rung, f"{sid} {rung}{rest}"
 
-    if not rung_met(sc, "beats"):
+    if not met("beats"):
         return say("beats", f": /cinematic-director stage 1 (purpose card + beats), beats_check.py --beats-only, "
                             f"then fp art {p} {sid} beats add {words_hint('beats.md')}")
-    if not rung_met(sc, "plan"):
+    if not met("plan"):
         return say("plan", f": /cinematic-director stage 2 (shot table, floor plan, runtime, Track), "
                            f"beats_check.py, then fp plan {p} {sid} add {words_hint('plan.md')}")
-    if "stills" in ladder(sc) and not rung_met(sc, "stills"):
+    if "stills" in ladder(sc) and not met("stills"):
         return say("stills", f": shot stills and the location look rendered with Krea 2 from the plan "
                               f"(render_recipes.py --out stills/{sid}/vNNN), one note at a time with the director, "
                               f"then fp art {p} {sid} stills add stills/{sid}/vNNN")
-    if "previs" in ladder(sc) and not rung_met(sc, "previs"):
+    if "previs" in ladder(sc) and not met("previs"):
         return say("previs", f" (track full): /blender-previs from the stills then fp art {p} {sid} "
                               f"previs add <previs/{sid}/vNNN>; the director judges the contact sheet and "
                               f"animatic, notes with --t")
-    if "blockout" in ladder(sc) and not rung_met(sc, "blockout"):
+    if "blockout" in ladder(sc) and not met("blockout"):
         return say("blockout", f" (track {track(sc)}): /blender-blockout then fp art {p} {sid} blockout add "
                                 f"<blockout/{sid}/guide_vNNN.mp4>; the director watches the labelled copy with "
                                 f"the hand-off sheet")
-    if not rung_met(sc, "refs"):
+    if not met("refs"):
         return say("refs", f": character figures (one per image, white background, cast shadow) and one "
                            f"location plate per shot camera (krea/krea2_blockout_plate.json), voices, then "
                            f"fp art {p} {sid} refs add <refs folder>")
-    if not rung_met(sc, "prompt"):
+    if not met("prompt"):
         bare = shots_without_job(sc)
         cover = f" for {', '.join(bare)}" if bare else ""
         if (not jobs or bare) and track(sc) == "direct":
@@ -1385,14 +1397,14 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
                                   f"fp art {p} {missing[0]} prompt add {words_hint('prompt.txt')}")
         return say("prompt", f": /seedance-prompt-writing from the hand-off sheet, prompt_lint.py, then "
                               f"fp art {p} {missing[0]} prompt add {words_hint('prompt.txt')}")
-    if not rung_met(sc, "draft"):
+    if not met("draft"):
         jid, target = next((jb["id"], jb.get("target")) for jb in jobs if not jb["takes"])
         if target == OWN:
             return say("draft", f": {jid} takes the director's own video, which they add to it on the desk's Runs page")
         return say("draft", f": dry-run {jid} for the price line, run it on the user's go-word; the runner "
                             f"registers the take (by hand: fp take {p} {jid} add <take.mp4> --usd X "
                             f"--request-id ID)")
-    if not rung_met(sc, "final"):
+    if not met("final"):
         jid = next(jb["id"] for jb in jobs if not cut.picked_take(jb))
         return say("final", f": no take of {jid} is picked; apply the fix-ladder rung from the last "
                             f"rejection, then run it again on the user's go-word (the runner registers the take)")
@@ -1535,7 +1547,7 @@ def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
     data, out = L.data, []
     for sc in scenes:
         tr = sc.get("track") or "unset (full by default)"
-        out.append(f"{sc['id']} {sc.get('name', '')}  [{scene_step(sc)} | status {sc.get('status', 'setup')} | "
+        out.append(f"{sc['id']} {sc.get('name', '')}  [{scene_step(sc, data['bible'])} | status {sc.get('status', 'setup')} | "
                    f"track {tr}]")
         for kind in KINDS["scene"]:
             sl = slot("scene", sc, kind)
@@ -3048,12 +3060,75 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         entry["track"] = tr
     if kind == "plan":
         events += use_plan(L, obj, entry, raw, model.HAND if actor() == "director" and len(sl["versions"]) > 1 else model.AI)
+    if getattr(a, "gone", None):
+        events += beats_gone(obj, entry, a.gone)
     if kind == "prompt":  # what it was written from, so that a later change of any of it is known by name
         entry["brief"] = model.World(sys.modules[__name__], L).job(obj["id"]).to_brief().marks()
         entry["for"] = obj.get("target")
     save_or_drop(L, copy, *events, writes=[(entry["path"], raw)] if raw is not None else [])
     print(f"{oid(obj)} {kind} {entry['v']} registered, now in use: {entry['path']}" + (f"; track {tr}" if tr else "")
           + (f"; {ref_line(entry)}" if inputs else ""))
+
+
+def beats_gone(sc: dict, entry: dict, spec: str) -> list[str]:
+    """Beats were taken out of a scene's list, and the ones after them have new numbers: its shots point at the same beats
+    as before. entry: the version without them, which keeps what went (`out`), so that going back to the list before it
+    puts the numbers back. spec: the numbers they had. Returns the log events."""
+    gone = sibling("beats_check").parse_beat_spec(spec)
+    if not gone:
+        raise refusal(f"--gone names beats by their numbers (3 or 3,5-6), not {spec!r}.")
+    was = {sh["id"]: sh.get("beats") for sh in sc.get("shots") or []}
+    events = _beats_step(sc["shots"], gone)
+    entry["out"] = {"beats": gone, "shots": [{"id": sh["id"], "beats": sh["beats"], "beat": was[sh["id"]]}
+                                             for sh in sc["shots"] if sh.get("beats") != was[sh["id"]]]}
+    return events
+
+
+def _beats_step(shots: list[dict], gone: list[int], back: list[dict] | None = None) -> list[str]:
+    """Number the shots' beats for a list without the beats `gone`; with `back` (an entry's out.shots) for the list that
+    still has them. A shot left with none has "" (not a missing key, for which the plan's own number would stand)."""
+    bc, events = sibling("beats_check"), []
+    held = {x["id"]: x for x in back or []}
+    for sh in shots:
+        was, x = sh.get("beats"), held.get(sh["id"])
+        nums = bc.parse_beat_spec(str(was or "")) or []
+        if x and x["beats"] == was:
+            now = x["beat"]
+        elif not nums:
+            continue
+        elif back is None:
+            now = bc._spans([n - sum(g < n for g in gone) for n in nums if n not in gone])
+        else:
+            now = bc._spans([functools.reduce(lambda n, g: n + (g <= n), sorted(gone), n) for n in nums])
+        if now != was:
+            events.append(f"shot {sh['id']} shows beats {now or 'none'} (was {was or 'none'})")
+            sh["beats"] = now
+    return events
+
+
+def beats_moved(shots: list[dict], sl: dict, frm: str | None, to: str | None) -> list[str]:
+    """Another version of a scene's beats list is in use: number the shots' beats for it, over the beats taken out between
+    the two. Versions that do not come from one another keep the numbers as they are. Returns the log events."""
+    by = {x["v"]: x for x in sl["versions"]}
+
+    def line(v):
+        out = []
+        while v in by and v not in out:
+            out.append(v)
+            v = by[v].get("parent")
+        return out
+    up, down = line(frm), line(to)
+    meet = next((v for v in up if v in down), None)
+    if meet is None:
+        return []
+    events = []
+    for v in up[:up.index(meet)]:
+        if out := by[v].get("out"):
+            events += _beats_step(shots, out["beats"], out["shots"])
+    for v in reversed(down[:down.index(meet)]):
+        if out := by[v].get("out"):
+            events += _beats_step(shots, out["beats"])
+    return events
 
 
 def cmd_plan(a):
@@ -3070,6 +3145,8 @@ def cmd_art(a):
         raise refusal("A text file is named only when a version is edited in place.")
     if a.base is not None and a.op != "amend":
         raise refusal("The text a version held before is named only when it is edited in place.")
+    if a.gone is not None and not (a.op == "add" and a.kind == "beats"):
+        raise refusal("The beats taken out are named only when a beats list without them is added.")
     if a.expect is not None and a.op != "remove":
         raise refusal("The versions expected are named only when versions are removed.")
     if a.rest is not None and a.op != "show":
@@ -3698,7 +3775,14 @@ def cmd_review(a):
         sl["current"] = v
         said += f" (was {was or 'none'})"
         if a.kind == "plan":
+            had = {x["id"]: x.get("beats") for x in obj["shots"]}
             events = use_plan(L, obj, entry)
+            beats = slot("scene", obj, "beats")  # the plan's numbers are those of the list it was written from
+            of = [x["v"] for x in beats["versions"] if str(x.get("date") or "") <= str(entry.get("date") or "")]
+            if of:
+                events += beats_moved([x for x in obj["shots"] if x.get("beats") != had.get(x["id"])], beats, of[-1], beats.get("current"))
+        elif a.kind == "beats":
+            events = beats_moved(obj["shots"], sl, was, v)
     else:
         if a.act == "keep" and entry.get("verdict") == "approved":
             raise UserError(f"{oid(obj)} {a.kind} {v} is kept already")
@@ -8337,7 +8421,7 @@ def cmd_board(a):
            "## Scenes", ""]
     scenes = film_scenes(data, film) if film else scenes_in_order(data)
     out += md_table(["id", "name", "order", "step", "status", "track", *KINDS["scene"], "shots", "jobs"],
-                    [[sc["id"], sc.get("name"), sc.get("order"), scene_step(sc), sc.get("status"), track(sc),
+                    [[sc["id"], sc.get("name"), sc.get("order"), scene_step(sc, data["bible"]), sc.get("status"), track(sc),
                       *(vcell(slot("scene", sc, k)) for k in KINDS["scene"]), len(sc["shots"]), len(sc["jobs"])]
                      for sc in scenes]) if scenes else ["(no scenes)"]
     for sc in scenes:
@@ -8780,6 +8864,8 @@ def build_parser() -> Parser:
     s.add_argument("--rest", help="show, in a desk turn: the mark the part before ended with")
     s.add_argument("--base", help="amend: the sha1 of the version's file when it was read (show prints it); refused when it "
                                   "changed since, and required of a desk turn")
+    s.add_argument("--gone", help="add, beats: the numbers of the beats taken out of the list before it (3 or 3,5-6); its shots keep "
+                                  "pointing at the same beats")
     s.add_argument("--expect", help="remove: the versions that go, v1,v2; refused when they are not exactly these")
     s.add_argument("--note")
     s.add_argument("--parent")

@@ -1,60 +1,12 @@
-/* barsheet: a film's strip home (fl-*), the strip of a film (fs-*: big under the statement, slim under the top bar
-   on the other steps and in the world page's film rows) and the world page (wd-*). Pictures and the strip have square corners; colour is the lamps only. */
+/* barsheet: the lamps (fs-lamp), the film page's rows (fl-*), the worlds and films with their pictures (face*) and the
+   world page (wd-*). Pictures have square corners; colour is the lamps only. */
 
-/* ---------------------------------------------------------------- the strip */
-.fs { padding: 0 24px 10px; background: var(--bg); border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
-.fs.slim { padding: 6px 24px; }
-.fs-scroll { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
-.fs-inner { position: relative; min-width: 100%; --pps: 0px; }
-.fs-scenes { position: relative; height: 22px; font-size: 12px; color: var(--muted); }
-.fs-scene { position: absolute; top: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding-right: 8px; }
-.fs-scene b { color: var(--text); font-weight: 600; }
-.fs-scene { cursor: pointer; }
-.fs-scene:hover b { text-decoration: underline; text-underline-offset: 3px; }
-.fs-lane { position: relative; height: 128px; }
-.fs.slim .fs-lane { height: 40px; }
-.fs-st { position: absolute; top: 0; height: 100%; padding: 0; margin: 0; background: var(--raised); border: 1px solid var(--line); border-radius: 0; color: var(--text); text-align: left; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; font: inherit; transition: border-color var(--t) var(--ease), opacity var(--t) var(--ease); }
-.fs-st:hover { border-color: var(--grey); }
-.fs-st:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; z-index: 3; }
-.fs-st.sel { border-color: var(--text); outline: 1px solid var(--text); outline-offset: -2px; z-index: 2; }
-.fs-frames { display: flex; height: 84px; flex: none; overflow: hidden; background: #000; container-type: inline-size; }
-.fs.slim .fs-frames { height: 100%; }
-.fs-frame { flex: 1 1 0; min-width: 0; height: 100%; display: flex; }
-.fs-frame img, .fs-frame video { width: 100%; height: 100%; object-fit: cover; display: block; }
-/* a narrow stretch shows one frame of a clip, a middling one two, a wide one three */
-@container (max-width: 300px) { .fs-frame:nth-child(3) { display: none; } }
-@container (max-width: 180px) { .fs-frame:nth-child(2) { display: none; } }
-.fs-words { flex: 1; padding: 8px 10px; font-size: 13px; line-height: 1.35; color: var(--muted); background: var(--bg); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
-.fs.slim .fs-words { font-size: 12px; padding: 2px 6px; -webkit-line-clamp: 2; }
-.fs-missing { flex: 1; display: flex; align-items: center; justify-content: center; padding: 4px 8px; font-size: 12px; color: var(--muted); background: var(--bg); text-align: center; overflow-wrap: anywhere; }
-/* a draft: the word in its state line and a dashed top edge on its frames, never dimmed or tinted */
-.fs-st.draft .fs-frames { border-top: 2px dashed var(--muted); }
-/* past the target length: dimmed to about half */
-.fs-st.past .fs-frames, .fs-st.past .fs-cap, .fs-st.past .fs-state { opacity: .5; }
-.fs-cap { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px 0; font-size: 12px; min-width: 0; }
-.fs-cap b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.fs-cap i { font-style: normal; color: var(--faint); white-space: nowrap; }
-.fs-state { padding: 0 8px; font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fs-st.lamp-you .fs-state { color: var(--you); font-weight: 600; }
-.fs-st.lamp-ring .fs-state { color: var(--you); }
-.fs-st.lamp-machine .fs-state { color: var(--machine); font-weight: 600; }
-.fs-st.lamp-stop .fs-state { color: var(--stop); font-weight: 600; }
+/* ---------------------------------------------------------------- the lamps */
 .fs-lamp { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 0; flex: none; }
 .fs-lamp.you { background: var(--you); }
 .fs-lamp.ring { border: 2px solid var(--you); background: transparent; }
 .fs-lamp.machine { background: var(--machine); }
 .fs-lamp.stop { background: var(--stop); }
-.fs.slim .fs-lamp { position: absolute; top: 4px; right: 4px; margin: 0; width: 10px; height: 10px; box-shadow: 0 0 0 2px #000; }
-.fs-target { position: absolute; top: 14px; bottom: 22px; width: 0; border-left: 1px dashed var(--stop); z-index: 4; pointer-events: none; }
-.fs.slim .fs-target { top: 0; bottom: 0; }
-.fs-target span { position: absolute; top: -14px; right: 4px; font-size: 12px; font-weight: 600; color: var(--stop); white-space: nowrap; background: var(--bg); padding: 0 4px; }
-.fs-ruler { position: relative; height: 22px; margin-top: 4px; }
-.fs-tick { position: absolute; top: 0; height: 5px; border-left: 1px solid var(--line); font-size: 11px; color: var(--faint); padding: 7px 0 0 3px; line-height: 1; white-space: nowrap; }
-.fs-tick.major { height: 9px; border-left-color: var(--faint); }
-.fs-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 4px; }
-.fs-unit { font-size: 12px; color: var(--faint); }
-.fs-empty { padding: 12px 0; color: var(--muted); }
-.fs.slim .fs-empty { padding: 0; }
 
 /* ---------------------------------------------------------------- the work area: the whole film */
 .fl-work { max-width: 1180px; }
@@ -82,31 +34,20 @@
 /* ---------------------------------------------------------------- the work area: one piece */
 .fl-struck { text-decoration: line-through; color: var(--faint); }
 
-@media (max-width: 1099px) {
-  .fs { padding: 0 14px 10px; }
-  .fs.slim { padding: 6px 14px; }
-}
-/* a narrow stretch (under 96 px): frames and lamp only; its words show in a label above the lane on focus or hover */
-.fs-st.narrow .fs-cap { display: none; }
-.fs-st.narrow .fs-missing, .fs-st.narrow .fs-words { font-size: 0; padding: 0; }
-.fs-st.narrow .fs-state { font-size: 0; padding: 4px 8px; }
-.fs-st.narrow .fs-state .fs-lamp { margin: 0; }
-.fs-tip { position: absolute; top: 0; z-index: 5; max-width: 360px; padding: 2px 8px; font-size: 12px; line-height: 18px; color: var(--text); background: var(--raised); border: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.fs.slim .fs-tip { top: 2px; left: 2px; }
+/* ---------------------------------------------------------------- worlds and films, each by its picture */
+.faces > h1 { margin-bottom: 14px; }
+.face-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 24px 20px; }
+.face-card { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: inherit; }
+.face { aspect-ratio: 16 / 9; margin-bottom: 6px; background: #000; border: 1px solid var(--line); overflow: hidden; }
+.face img, .face video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.face.none { display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--faint); font-size: 13px; }
+a.face-card:hover .face { border-color: var(--text); }
+.face-title { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.face-card .you { color: var(--you); font-weight: 600; }
 
 /* ---------------------------------------------------------------- the world page */
-.wd-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 20px; }
-.wd-title { font-size: clamp(24px, 2.6vw, 34px); line-height: 1.1; font-weight: 650; letter-spacing: -0.02em; text-wrap: balance; }
-.wd-films { display: flex; flex-direction: column; }
-.wd-film { display: flex; flex-direction: column; gap: 6px; padding: 14px 0; border-top: 1px solid var(--line-soft); min-width: 0; }
-.wd-film:first-child { border-top: 0; padding-top: 4px; }
-.wd-film-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
-.wd-film-title { font-size: 16px; font-weight: 600; }
-.wd-film-title:hover { text-decoration: underline; text-underline-offset: 3px; }
-.wd-wait { color: var(--you); font-weight: 600; font-size: 13px; }
-.wd-about { max-width: 80ch; }
-.wd-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.wd-film .fs.slim { padding: 4px 0 0; border-bottom: 0; background: transparent; }
+.wd > h2, .wd > div > h2 { margin: 34px 0 6px; font-size: 16px; }
+.wd > h1 + .face-grid { margin-top: 14px; }
 .wd-note { margin-bottom: 8px; }
 /* a film's jobs on the world's spend */
 .wd-spend { border-collapse: collapse; margin-top: 4px; }

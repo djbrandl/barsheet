@@ -149,7 +149,7 @@ export default {
     live = L;
     L.list = h("div", {}, spinner());
     add(el, h("div", { class: "fl-work rq" },
-      h("h1", { class: "section-title" }, "Run queue"),
+      h("h1", { class: "section-title" }, "Runs waiting to start"),
       h("p", { class: "muted" }, "The takes and renders you mean to make next, from every world, in your order. Nothing here starts by itself: each keeps its own check, its price and your press. One runs at a time."),
       L.list));
     ctx.refreshProjects().catch(() => {});

@@ -19,7 +19,7 @@ import { GEMINI, READS, MODELS, ALLOWANCE, UNPROVEN, stepOf, answering, goesTo, 
 import { nextMessages, WHY } from "./nextmessage.js";
 import { renderRich } from "./markdown.js";
 import { known, titleOf, told } from "./names.js";
-import { turnEnded } from "./bar.js";
+import { showWork, askedFor, writesPrompt, changeRows, doneWords } from "./work.js";
 
 const FOLLOW_KEY = "film-desk.follow";
 const MODEL_KEY = "film-desk.model."; // + the world: the model the director picked there
@@ -60,6 +60,16 @@ const MODE_TAG = { ask: "Ask", review: "Check", revise: "Revise", apply: "Apply"
 const LEARN_ACTIONS = [["keep", "Keep for this world"], ["platform", "Send to the platform"], ["drop", "Drop"]];
 const APPLY_TEXT = "Apply the proposed change.";
 
+const BUILD_KEY = "film-desk.builds";
+function readBuilds() {
+  try {
+    const all = JSON.parse(sessionStorage.getItem(BUILD_KEY) || "[]");
+    return Array.isArray(all) ? all.filter((x) => Array.isArray(x) && x[1] && typeof x[1].film === "string").map(([p, b]) => [p, { ...b, again: true }]) : [];
+  } catch {
+    return [];
+  }
+}
+
 function store(op, key, value) {
   try {
     if (op === "get") return localStorage.getItem(key);
@@ -81,9 +91,10 @@ const clock = (ms) => {
 };
 
 function directorNode(text, mode) {
+  const plain = askedFor(text, mode);
   return h("div", { class: "rev-cl-msg user" },
     h("div", { class: "rev-cl-who" }, "You", MODE_TAG[mode] ? h("span", { class: "rev-cl-mode" }, MODE_TAG[mode]) : null),
-    h("div", { class: "rev-cl-text" }, told(text)));
+    h("div", { class: "rev-cl-text" }, plain ? plain[0] : told(text)));
 }
 
 /**
@@ -124,6 +135,9 @@ function whoNode(role, model, opinion) {
 /** A review's words without the lines its card shows; while it is still written, without any such line. */
 const withoutActions = (text, actions = null) => text.split("\n").filter((x) => !/^[-*\s]*ACTION(\s|$)/.test(x) || (actions && !actions.some((a) => a && x.includes(a.text)))).join("\n");
 
+/** The answer without the mark of its question, which stands on the page with a press for each answer. */
+const withoutMark = (text) => text.replace(/^[*\s]*QUESTION:?[*\s]*$/gm, "");
+
 /** A prompt review's words without its suggestions, which stand beside the prompt; while it is written, up to the first one. */
 const withoutEdits = (text) => text.split(/^[-*\s]*SUGGEST:/m)[0].trimEnd();
 
@@ -132,6 +146,7 @@ function storedReplyNode(turn, opinion = false) {
   let text = typeof turn.text === "string" ? turn.text : "";
   if (Array.isArray(turn.actions) && turn.actions.length) text = withoutActions(text, turn.actions);
   if (turn.edits) text = withoutEdits(text);
+  text = withoutMark(text);
   if (text.trim()) {
     const run = h("div", { class: "rev-cl-run" });
     renderRich(run, text, { blocks: [], words: told });
@@ -288,14 +303,25 @@ export function mountPanel(el, shell) {
       button("Remove", { kind: "small ghost", onClick: () => { next.take(project); focusBox(); } })));
 
   // a film Claude builds on, one text a turn: world -> {film, title, last (the message sent last), what, left}
-  const building = new Map();
+  // kept for this tab, so that a page loaded again goes on with it
+  const building = new Map(readBuilds());
+  let leaving = false;
+  const keepBuilds = () => {
+    if (leaving) return; // a turn cut off by the page going is not a stop
+    try { sessionStorage.setItem(BUILD_KEY, JSON.stringify([...building].map(([p, b]) => [p, { ...b, last: null }]))); } catch { /* no storage: a reload ends it */ }
+  };
+  const endBuild = (p) => {
+    if (!building.delete(p)) return;
+    keepBuilds();
+    if (!destroyed && p === project) shell.buildEnded(); // the page's main press was waiting for it
+  };
+  // a question closed without an answer stays closed when its conversation is read again
+  const closedKey = (t) => `film-desk.closed.${t.project}/${t.key}`;
+  const closeQuestion = (t) => { store("set", closedKey(t), t.question.text); t.question = null; };
+  window.addEventListener("pagehide", () => { leaving = true; });
+  const ends = new Map(); // world -> what the last turn there did, for its pages: {words, t, bad, read, href, go}; gone when they move on
   const reviews = new Map(); // world -> [{change} or {note}]: saves whose review waits for the running turn
   const carrying = new Map(); // world -> the message that carries out what a review suggested, waiting likewise
-  const buildText = h("div", { class: "rev-cl-next-text", attrs: { role: "status" } });
-  const buildBar = h("div", { class: "rev-cl-next", hidden: true, attrs: { role: "group", "aria-label": "Building the rest" } },
-    h("div", { class: "rev-cl-next-head small" }, "Building the rest"), buildText,
-    h("div", { class: "row wrap" }, button("Stop after this", { kind: "small", title: "What is being written now is finished; nothing more is started", onClick: () => { building.delete(project); updateControls(); } })));
-
   const applyBtn = button("Apply this change", { kind: "small primary", onClick: () => applyProposal() });
   const declineBtn = button("Do not apply", { kind: "small", onClick: () => declineProposal() });
   const proposalBar = h("div", { class: "rev-cl-proposal", hidden: true, attrs: { role: "group", "aria-label": "Proposed change" } },
@@ -341,7 +367,6 @@ export function mountPanel(el, shell) {
     proposalBar,
     learnBar,
     quick,
-    buildBar,
     nextBar,
     switchLine,
     about,
@@ -489,14 +514,15 @@ export function mountPanel(el, shell) {
   const unsentElsewhere = () => next.all().find((m) => m.why && m.t.project !== project) || null;
 
   function paintAway(running) {
-    const t = running[0] || null;
+    const t = running.find((x) => x.project !== project) || null; // the open world's is said on its page
     const m = t ? null : next.all().find((x) => x.why);
     awayTurn = t;
     awayTo = t || (m ? m.t : null);
     away.hidden = !awayTo || shell.panelShown();
     if (away.hidden) return;
     const at = whereabouts(awayTo);
-    const more = running.length > 1 ? ` (and ${running.length - 1} more)` : "";
+    const others = running.filter((x) => x.project !== project).length;
+    const more = others > 1 ? ` (and ${others - 1} more)` : "";
     const text = t ? `${t.status.who}${at ? ` in ${at}` : ""}: ${t.stopping ? "Stopping" : t.status.says}${more}` : `Next message not sent${at ? ` in ${at}` : ""}`;
     relabel(awayGo, text);
     awayGo.title = t ? `${text}. Open its conversation` : `${WHY[m.why]} Open its conversation`;
@@ -516,6 +542,7 @@ export function mountPanel(el, shell) {
       if (s.words.textContent !== text) s.words.textContent = text;
       s.time.textContent = clock(Date.now() - s.since);
       s.go.hidden = t === here;
+      s.el.classList.toggle("here", t.project === project); // the page says it too, where there is room for both
       s.stopBtn.disabled = t.stopping;
     });
     const unsent = unsentElsewhere();
@@ -523,6 +550,8 @@ export function mountPanel(el, shell) {
     const words = unsent ? `${whereabouts(unsent.t)}: the next message was not sent` : "";
     if (unsentWords.textContent !== words) unsentWords.textContent = words;
     statusHost.hidden = !running.length && !unsent;
+    statusHost.classList.toggle("here", !unsent && running.every((t) => t.project === project));
+    paintWork(running.find((t) => t.project === project));
     paintAway(running);
     if (running.length && !ticking) ticking = setInterval(paintStatus, 1000);
     if (!running.length && ticking) {
@@ -531,10 +560,34 @@ export function mountPanel(el, shell) {
     }
   }
 
+  /** What the page itself says of Claude: the running turn, else its question, else what the last one did. */
+  function paintWork(t) {
+    if (!project) return showWork(null);
+    if (t) {
+      const b = building.get(project);
+      const plain = askedFor(t.asked, t.askedMode);
+      const what = t.askedMode === CHECK ? "looking for contradictions in the world" : plain ? plain[1] : t.askedMode === OPINION ? "giving a second opinion" : "at work on what you asked";
+      return showWork({ is: "going", key: t.key, what: `${t.status.who} is ${what}.`, doing: t.stopping ? "" : t.status.says, then: b && b.left ? `Then ${b.left}.` : "", time: clock(Date.now() - t.status.since), stopping: t.stopping, onStop: () => stop(t) });
+    }
+    const q = [...transcripts.values()].find((x) => x.project === project && x.question);
+    if (q) {
+      const drop = () => { closeQuestion(q); endBuild(project); paintStatus(); };
+      return showWork({ is: "asks", key: q.key, text: q.question.text, answers: q.question.answers, onClose: drop,
+        onAnswer: (words) => {
+          if (q.busy || !canAnswer(modelFor(q, "do"))) return;
+          q.question = null;
+          if (building.has(project)) building.get(project).last = null; // the step that asked is still to be written
+          runTurn(q, words, "do", {}, asked(q, "do"));
+        },
+        onOwn: () => goTo(q) });
+    }
+    const e = ends.get(project);
+    if (!e) return showWork(null);
+    const acts = [e.href ? h("a", { class: "btn small", href: e.href }, e.go) : null, e.t && (e.read || !shell.panelShown()) ? button(e.read || "Read its answer", { small: true, onClick: () => { ends.delete(project); goTo(e.t); paintStatus(); } }) : null].filter(Boolean);
+    return showWork({ is: "ended", words: e.words, bad: e.bad, acts, onClose: () => { ends.delete(project); paintStatus(); } });
+  }
+
   function paintNext(t) {
-    const b = building.get(t.project);
-    buildBar.hidden = !b;
-    if (b) buildText.textContent = `${b.title}: ${b.what} now${b.left ? `, then ${b.left}` : ""}. No picture or video is started.`;
     const m = next.of(t.project);
     nextBar.hidden = !m;
     if (!m) return;
@@ -778,7 +831,7 @@ export function mountPanel(el, shell) {
         if (!isPlat(t.project) && Array.isArray(turn.changes)) {
           stored.add(i + 1);
           const box = h("div", { class: "rev-cl-changes" });
-          for (const c of turn.changes) if (c && typeof c === "object" && c.item) box.appendChild(changeCard(t, c));
+          drawChanges(box, turn.changes);
           if (!src && Array.isArray(turn.flags) && turn.flags.length) src = flagSource(t);
           doneSummary(t, turn, box, src);
           if (box.firstChild) t.msgs.appendChild(box);
@@ -858,6 +911,7 @@ export function mountPanel(el, shell) {
     if (seq !== t.loadSeq || t.running || destroyed) return null;
     if (data && typeof data.label === "string" && data.label) t.label = data.label;
     t.proposal = !!(data && data.proposal);
+    t.question = data && data.question && typeof data.question.text === "string" && data.question.text !== store("get", closedKey(t)) ? data.question : null;
     t.learning = data && data.learning && typeof data.learning.text === "string" && data.learning.text ? data.learning.text : null;
     t.times = data && data.times;
     t.loaded = true;
@@ -868,6 +922,11 @@ export function mountPanel(el, shell) {
       // a bar shown or hidden above the box resizes the list: land on its foot again
       t.stick = true;
       t.msgs.scrollTop = t.msgs.scrollHeight;
+    }
+    const b = building.get(t.project);
+    if (b && b.again && t.key === generalKey(t.project)) { // the page was loaded again meanwhile
+      b.again = false;
+      goOn(t.project);
     }
     return data;
   }
@@ -972,26 +1031,12 @@ export function mountPanel(el, shell) {
     updateControls();
   }
 
-  /** A change as a card: the item (its link), each field before (struck) and after. */
-  function changeCard(t, c) {
-    const fields = Array.isArray(c.fields) ? c.fields.filter((f) => f && typeof f === "object") : [];
-    const label = c.label || itemLabel(c.item);
-    const val = (v) => (v === "" || v === null || v === undefined ? "(empty)" : String(v));
-    return h("div", { class: "rev-cl-change", dataset: { item: c.item || "" } },
-      h("div", { class: "rev-cl-change-head" },
-        c.link
-          ? h("a", { class: "rev-cl-change-label", href: c.link, title: "Open the item" }, label)
-          : h("span", { class: "rev-cl-change-label" }, label),
-        ),
-      fields.length
-        ? h("ul", { class: "rev-cl-fields" }, fields.map((f) =>
-            h("li", {},
-              String(f.field).toLowerCase() === String(label).toLowerCase() ? null : h("span", { class: "rev-cl-field" }, f.field),
-              h("span", { class: "rev-cl-diff" },
-                h("del", { class: "rev-cl-before" }, val(f.before)),
-                h("span", { class: "rev-cl-arrow", attrs: { "aria-label": "becomes" } }, "\u2192"),
-                h("span", { class: "rev-cl-after" }, val(f.after))))))
-        : h("div", { class: "small faint" }, "no field differs"));
+  /** What a turn changed, a line for each kind of change: the thing (its link) and what was done to it, in words. */
+  function drawChanges(host, changes) {
+    for (const old of [...host.querySelectorAll(":scope > .rev-cl-change")]) old.remove();
+    host.prepend(...changeRows(changes).map((r) => h("div", { class: "rev-cl-change" },
+      r.names.map(([words, link], i) => [i ? ", " : "", link ? h("a", { class: "rev-cl-change-label", href: link, title: "Open it" }, words) : h("span", { class: "rev-cl-change-label" }, words)]),
+      h("span", {}, `: ${/^Wrote [^.]*\.$/.test(r.words) && r.kind !== "job" ? "written" : r.words[0].toLowerCase() + r.words.slice(1)}`.replace(/\.$/, "")))));
   }
 
   /** The flags a turn filed, each with Address, Make it a task and Ignore. */
@@ -1009,11 +1054,11 @@ export function mountPanel(el, shell) {
     for (const id of ids) {
       const f = flags.find((x) => x.id === id);
       if (!f) {
-        host.appendChild(h("div", { class: "small faint" }, `${id}: no longer open`));
+        host.appendChild(h("div", { class: "small faint" }, "A reminder that is no longer open"));
         continue;
       }
       if (f.state !== "open" && f.state !== "task") {
-        host.appendChild(h("div", { class: "small faint" }, h("span", { class: "mono" }, f.id), ` on ${itemLabel(f.item || "project")}: ${f.text || ""} (${f.state})`));
+        host.appendChild(h("div", { class: "small faint" }, `On ${told(itemLabel(f.item || "project"))}: ${told(f.text || "")} (${f.state})`));
         continue;
       }
       const item = f.item || "project";
@@ -1032,7 +1077,7 @@ export function mountPanel(el, shell) {
         }
       };
       const row = h("div", { class: "rev-cl-flag" },
-        h("div", { class: "small" }, h("span", { class: "mono" }, f.id), ` on ${label}: `, f.text || ""),
+        h("div", { class: "small" }, `On ${told(label)}: ${told(f.text || "")}`),
         f.cause ? h("div", { class: "small faint" }, f.cause) : null,
         h("div", { class: "row wrap" },
           button("Address", { kind: "small", onClick: () => discuss(item, label, { mode: "revise", text: f.text || "" }) }),
@@ -1041,7 +1086,7 @@ export function mountPanel(el, shell) {
             ? button("Ignore", {
                 kind: "small ghost",
                 onClick: async () => {
-                  const note = await promptNote(`Ignore ${f.id}`);
+                  const note = await promptNote("Ignore this reminder");
                   if (note !== null) set("ignored", note);
                 },
               })
@@ -1068,12 +1113,12 @@ export function mountPanel(el, shell) {
     }
     if (affected) {
       sum.appendChild(h("div", { class: "small" }, `${plural(affected, "entry is", "entries are")} newly out of date. `,
-        h("a", { href: `#/p/${encodeURIComponent(t.project)}/f` }, "See it on the strip")));
+        h("a", { href: `#/p/${encodeURIComponent(t.project)}/out-of-date` }, "See what")));
     } else if (affected === null && ev.changed) {
       sum.appendChild(h("div", { class: "small faint" }, "What is out of date could not be measured."));
     }
     if (flags.length) {
-      const fhost = h("div", { class: "rev-cl-flags" }, h("div", { class: "small" }, `${plural(flags.length, "flag", "flags")} filed`));
+      const fhost = h("div", { class: "rev-cl-flags" }, h("div", { class: "small" }, `${plural(flags.length, "reminder", "reminders")} written for you`));
       sum.appendChild(fhost);
       flagRows(t, flags, fhost, src);
     }
@@ -1124,9 +1169,10 @@ export function mountPanel(el, shell) {
     const changesBox = h("div", { class: "rev-cl-changes" });
     const extraRec = { at: null, node: changesBox };
     t.extras.push(extraRec);
-    const cards = new Map(); // item -> card
+    const made = new Map(); // item -> its change so far
     const navMark = shell.navMark ? shell.navMark() : 0;
-    let followed = false;
+    let followed = !!t.stay;
+    t.stay = false;
     let doneEv = null;
 
     const body = opinion
@@ -1141,11 +1187,15 @@ export function mountPanel(el, shell) {
 
     t.running = true;
     t.asked = message;
+    t.askedMode = mode;
+    t.question = null;
+    ends.delete(t.project);
     t.status = statusLine(t);
     t.status.who = who;
     t.stopping = false;
     t.ctrl = new AbortController();
     updateControls();
+    if (shell.turnBegan && t.project === project) shell.turnBegan(); // a page may wait for what is being written
 
     const onEvent = (ev) => {
       begun = true;
@@ -1169,7 +1219,7 @@ export function mountPanel(el, shell) {
             add(run.el);
           }
           run.text += ev.delta;
-          renderRich(run.el, mode === "ramify" ? withoutActions(run.text) : mode === "polish" ? withoutEdits(run.text) : run.text, run.state);
+          renderRich(run.el, mode === "ramify" ? withoutActions(run.text) : mode === "polish" ? withoutEdits(run.text) : withoutMark(run.text), run.state);
           follow(t);
           break;
         case "tool":
@@ -1183,14 +1233,9 @@ export function mountPanel(el, shell) {
           break;
         case "change": {
           if (!ev.item) break;
-          const card = changeCard(t, ev);
-          const old = cards.get(ev.item);
-          if (old) old.replaceWith(card);
-          else {
-            if (!changesBox.parentNode) addToList(t, changesBox);
-            changesBox.appendChild(card);
-          }
-          cards.set(ev.item, card);
+          made.set(ev.item, ev);
+          if (!changesBox.parentNode) addToList(t, changesBox);
+          drawChanges(changesBox, [...made.values()]);
           follow(t);
           // the screen behind follows: the item's view is refreshed, and the first change opens its item
           if (shell.changed) shell.changed();
@@ -1236,6 +1281,9 @@ export function mountPanel(el, shell) {
       }
     } finally {
       const halted = t.stopping ? "stopped" : !doneEv || doneEv.ok === false ? "error" : null;
+      const b = building.get(t.project);
+      const early = halted === "error" && !begun && !!b && !!how.focus && !!how.focus.build && (b.tries = (b.tries || 0) + 1) < 6; // the turn a reload cut off still ends
+      if (begun && b) b.tries = 0;
       t.running = false;
       t.ctrl = null;
       t.status.el.remove();
@@ -1246,11 +1294,21 @@ export function mountPanel(el, shell) {
       }
       if (!changesBox.firstChild) t.extras = t.extras.filter((x) => x !== extraRec);
       follow(t);
-      turnEnded(halted);
+      const q = doneEv && doneEv.question && typeof doneEv.question.text === "string" ? doneEv.question : null;
+      t.question = halted || opinion ? null : q;
+      if (t.question) store("remove", closedKey(t)); // asked anew, it may be the same words
+      if (!opinion && !isPlat(t.project)) {
+        const did = doneEv ? doneWords(doneEv.changes) : "";
+        ends.set(t.project, { t, bad: halted === "error", words: halted === "error" ? t.notice || errorWords(doneEv || {}) : `${who} ${halted ? "was stopped" : "is done"}.${did ? ` It ${did}${halted ? " before that" : ""}.` : ""}` });
+      }
       let drawn = null;
       if (!destroyed) {
         if (halted) next.halt(t.project, halted);
-        if (halted) building.delete(t.project);
+        if (halted && !early) endBuild(t.project);
+        if (early) {
+          b.last = null;
+          goOn(t.project);
+        }
         if (refused) giveBack(t, message, mode, how);
         updateControls();
         drawn = reread(t);
@@ -1269,10 +1327,9 @@ export function mountPanel(el, shell) {
       const actions = doneEv && mode === "ramify" && Array.isArray(doneEv.actions) ? doneEv.actions : [];
       if (halted) carrying.delete(t.project);
       else if (actions.length && store("get", CARRY_KEY) === "1") carrying.set(t.project, carryText(actions, true));
-      if (!destroyed && !halted && mode === "ramify" && (t !== cur() || !shell.panelShown() || overlayOpen())) {
-        toast([actions.length ? `The review suggests ${plural(actions.length, "thing", "things")} to do. ` : "The review found nothing to do. ",
-          overlayOpen() ? "It is in the conversation." : button("See it", { small: true, onClick: () => goTo(t) })], "ok", 12000); // a dialog may hold typed words
-      }
+      if (!halted && mode === "ramify" && ends.has(t.project)) Object.assign(ends.get(t.project), actions.length
+        ? { words: `Claude suggests ${plural(actions.length, "thing", "things")} to do about your change.`, read: "See them" } : { words: "Your change touches nothing else." });
+      if (!destroyed) paintStatus();
       if (drawn) drawn.then(() => onward(t.project, halted));
     }
   }
@@ -1281,10 +1338,10 @@ export function mountPanel(el, shell) {
    *  the step just asked for is still the next one: Claude did not write it. */
   async function buildOn(p) {
     const b = building.get(p);
-    if (!b || destroyed || projectRunning(p) || next.of(p)) return;
+    if (!b || destroyed || projectRunning(p) || next.of(p) || [...transcripts.values()].some((x) => x.project === p && x.question)) return;
     let d = null;
     try {
-      d = await api.genesis(p, b.film);
+      d = await api.genesis(p, b.film, b.to);
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -1292,23 +1349,33 @@ export function mountPanel(el, shell) {
     const t = getT(p, GENERAL);
     const stuck = d && d.next && d.next.message === b.last;
     if (!d || !d.next || stuck || !canAnswer(modelFor(t, "do"))) {
-      building.delete(p);
+      endBuild(p);
+      if (stuck) ends.set(p, { t, bad: true, words: `Claude did not write ${d.next.what}, so it stopped there.`, read: "See why" });
+      else if (d && !d.next) ends.set(p, d.cannot ? { bad: true, words: d.cannot } : b.to === "storyboard" ? { words: "The storyboard is written. Change what you like, then go on to the pictures.", href: stepHref(p, b.film, "storyboard"), go: "Open the storyboard" }
+        : { words: `${b.title} is written up to its prompts. Nothing is started.`, href: stepHref(p, b.film, "shots"), go: "Open the runs" });
       updateControls();
-      if (stuck) toast(`Claude did not write ${d.next.what}. Its last answer says why; the building stopped there.`, "info");
-      else if (d && !d.next) toast(d.cannot || `${b.title} is written up to its prompts. The next press is yours.`, "ok");
       return;
     }
     const rest = d.left.length - 1;
-    Object.assign(b, { last: d.next.message, what: d.next.what, left: rest ? `${d.left.slice(1, 3).join(", ")}${rest > 2 ? ` and ${rest - 2} more` : ""}` : "" });
-    runTurn(t, d.next.message, "do", {}, { ...asked(t, "do"), auto: true });
+    Object.assign(b, { last: d.next.message, left: rest ? `${d.left.slice(1, 3).join(", ")}${rest > 2 ? ` and ${rest - 2} more` : ""}` : "" });
+    const how = asked(t, "do");
+    runTurn(t, d.next.message, "do", {}, { ...how, focus: { ...how.focus, build: true }, auto: true });
   }
 
-  /** Have Claude write everything the film still lacks up to its first prompts, one text a turn. */
-  function buildRest(film, title) {
+  /** Go on with a film being built after a moment, and say so meanwhile. */
+  function goOn(p) {
+    ends.set(p, { words: `Claude goes on with ${building.get(p).title} in a moment.` });
+    paintStatus();
+    setTimeout(() => buildOn(p), 4000);
+  }
+
+  /** Have Claude write everything the film still lacks, one text a turn: up to its first prompts, or `to` "storyboard": without them. */
+  function buildRest(film, title, to = null) {
     if (destroyed || !project || isPlat(project)) return;
     if (building.has(project)) return void toast("It is being built already.", "info");
-    building.set(project, { film, title, last: null, what: "the first text", left: "" });
-    if (shell.setDock) shell.setDock(true);
+    for (const x of transcripts.values()) if (x.project === project && x.question) closeQuestion(x); // an old one does not hold this up
+    building.set(project, { film, title, to, last: null, left: "" });
+    keepBuilds();
     updateControls();
     if (projectRunning(project)) return void toast("It starts when the running turn ends.", "info");
     buildOn(project);
@@ -1351,7 +1418,6 @@ export function mountPanel(el, shell) {
     if (!claudeFound()) return `There is no review: ${MISSING}`;
     reviews.set(project, [...(reviews.get(project) || []), what]);
     if (projectRunning(project) || goingNext(project)) return "Claude reviews it when the running answer ends.";
-    if (shell.setDock) shell.setDock(true);
     if (cur() !== getT(project, GENERAL)) {
       leave();
       show(GENERAL);
@@ -1675,7 +1741,7 @@ export function mountPanel(el, shell) {
 
   /** Open a thread of the open project; select `mode`; prefill `text`, or send it with `send`: while a turn runs it is
    *  held as the next message, and with one held already it goes in the box. */
-  function discuss(key, label, { mode, text, send: sendNow = false } = {}) {
+  function discuss(key, label, { mode, text, send: sendNow = false, stay = false } = {}) {
     if (!project || typeof key !== "string" || !key) return false;
     if (isPlat(project)) key = PLATFORM_KEY; // the platform has one thread
     if (key !== (openKey.get(project) || generalKey(project)) || !cur()) {
@@ -1686,6 +1752,7 @@ export function mountPanel(el, shell) {
     }
     const t = cur();
     if (mode && MODES.some(([m]) => m === mode)) t.mode = mode;
+    t.stay = stay; // the page they are on goes on with it: the screen does not move to what the turn changes
     updateControls();
     if (typeof text === "string" && text) {
       if (sendNow && withClaude(t.project, text)) return void toast("That is asked already: it runs now, or goes next.", "info"); // a second press
@@ -1730,6 +1797,11 @@ export function mountPanel(el, shell) {
     reviewPrompt,
     checkWorld,
     buildRest,
+    builds: () => building.has(project),
+    /** Whether Claude writes the prompt of this run now, or is asked to next. */
+    writes: (job) => [runningT(project), next.of(project)].some((x) => x && writesPrompt(x.asked || x.text, job)),
+    /** They went to another page: what the last turn did has been said. */
+    moved: () => { if (ends.delete(project)) paintStatus(); },
     focusComposer: focusBox,
     threadsChanged,
     destroy() {

@@ -409,7 +409,9 @@ class Scene(Thing):
         bc = self.fp.sibling("beats_check")
         if self._beats is None:
             self._beats = {}
-            for kind in ("plan", "beats"):
+            # the later of the two texts: a beats list changed after the plan is the one its shots are numbered by
+            when = {k: str((self.fp.current(self.fp.slot("scene", self.row, k)) or {}).get("date") or "") for k in ("plan", "beats")}
+            for kind in sorted(when, key=lambda k: when[k], reverse=True):
                 if found := dict(bc.load_plan(self.text_of(kind), beats_only=True).beats):
                     self._beats = found
                     break

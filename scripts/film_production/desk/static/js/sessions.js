@@ -29,7 +29,7 @@ function notesAsk(ctx, s, what, sessions) {
 const askButton = (ctx, s, what, sessions, words, first = true) => button(words, { kind: first ? "primary" : "", small: true,
   title: "Claude drafts it without asking first; nothing is made or written until you press", onClick: () => notesAsk(ctx(), s, what, sessions) });
 
-/** The world's campaign file, in one field: the same setting as in World settings. */
+/** The world's campaign file, in one field: the same setting as under Name, shape and tools. */
 function setCampaignFile(ctx, now) {
   promptDialog({
     title: "Campaign file", label: "Campaign file", initial: now || "", placeholder: "C:\\Notes\\campaign.md", required: !now,
