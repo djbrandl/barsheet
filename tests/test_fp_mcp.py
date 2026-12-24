@@ -503,7 +503,7 @@ def test_a_redraft_turn_reads_and_registers_one_new_version_of_each_of_its_texts
                  ["adopt", "alpha", "s01", "stills", "stills/s01/v001"]):
         said, err = say(redraft, args, "x\n") if args[-1] == "-" else (refused(redraft, "fp", args), True)
         assert err and "one new version of each of its texts, nothing else: art alpha project song add -; " in said, (args, said)
-    assert "nothing else" in say(none, ["art", "alpha", "project", "song", "add", "-"], "x\n")[0]
+    assert "only reads the ledger" in say(none, ["art", "alpha", "project", "song", "add", "-"], "x\n")[0]
     assert (alpha / "production.json").read_bytes() == before and song.read_text(encoding="utf-8") == "one\n"
     for args in (["status", "alpha"], ["cast", "alpha", "list"], ["background", "alpha"], ["affected", "alpha"]):
         text, err = call(redraft, "fp", args)

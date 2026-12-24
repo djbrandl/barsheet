@@ -1,65 +1,42 @@
 // barsheet desk: the shared field form. Every Save is one `POST set` op carrying only the fields the director changed; a
 // refusal is shown beside the field it names (else under the Save); a re-read never replaces what was typed; beside
-// every Save sits "What does this touch?" (off by default, remembered in this browser; a dialog has one, in its footer). After a save a form of
-// one thing closes with a short notice (forms.js); one that stays open says so and lists what no longer agrees.
+// every Save sits "Save with agent review": the same save, after which Claude says what follows from it and suggests what to
+// do. After a save a form of one thing closes with a short notice (forms.js); one that stays open says so and lists what no
+// longer agrees.
 
 import { api } from "./api.js";
 import { h, add, clear, button, field, errorText } from "./ui.js";
 import { stepHref } from "./nav.js";
 
-const RAMIFY_KEY = "film-desk.ramify";
 const enc = encodeURIComponent;
 
-// ----------------------------------------------------------------------------- the ramify wish
-function ramifyStored() {
-  try {
-    return localStorage.getItem(RAMIFY_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
+// ----------------------------------------------------------------------------- the review after a save
+let without = false; // a dialog of something nothing follows from is being built
 
-// While a form dialog builds its forms, they share the dialog's one checkbox (in its footer) instead of making their own.
-let dialogRamify = null;
-
-/** Build a dialog's forms with `toggle` as the one "What does this touch?" checkbox every save in it reads. */
-export function withDialogRamify(toggle, build) {
-  const prev = dialogRamify;
-  dialogRamify = toggle;
+/** Build forms whose saves have no "with agent review" beside them: nothing else is made from what they save. */
+export function withoutReview(build) {
+  const prev = without;
+  without = true;
   try {
     return build();
   } finally {
-    dialogRamify = prev;
+    without = prev;
   }
 }
 
-/**
- * The "What does this touch?" checkbox: {el, checked()}; its state is remembered for every form in this browser. Inside
- * a form dialog it is the dialog's own checkbox: `el` is null (h() skips it) and `checked` reads the footer's box.
- */
-export function ramifyToggle() {
-  if (dialogRamify) return { el: null, checked: dialogRamify.checked };
-  const box = h("input", { type: "checkbox", checked: ramifyStored() });
-  box.addEventListener("change", () => {
-    try {
-      localStorage.setItem(RAMIFY_KEY, box.checked ? "1" : "0");
-    } catch {
-      // no storage: the choice holds for this form only
-    }
-  });
-  return {
-    el: h("label", { class: "fm-ramify small", title: "After the save, Claude checks what this change touches and files a flag for each problem it finds." }, box, " What does this touch?"),
-    checked: () => box.checked,
-  };
+/** The second button beside a Save: the same save, then the review. Null where a save has none (h() skips it). */
+export function reviewButton(label, onClick) {
+  return without ? null : button(`${label} with agent review`, { kind: "small", title: "Saves it, then Claude reads what it was made from and what was made from it, and suggests what to do", onClick });
 }
 
-// The shell's starter of a ramify turn (set by main.js): (change) -> "started" or a sentence saying why not.
-let ramifyStarter = null;
-
-/** main.js hands over how "What does this touch?" is started in the changed item's discussion. */
-export function setRamifyStarter(fn) {
-  ramifyStarter = typeof fn === "function" ? fn : null;
+// The shell's starter of a review (set by main.js): (change) -> what became of it, a sentence.
+let reviewStarter = null;
+export function setReviewStarter(fn) {
+  reviewStarter = typeof fn === "function" ? fn : null;
 }
+
+/** Start the review of a save's change; what became of it, a sentence. */
+export const startReview = (change) => (reviewStarter ? reviewStarter(change) : "The review could not be started from here.");
 
 // ----------------------------------------------------------------------------- item links
 /** The film named by the open address (#/p/<world>/f/<film>/...), or null. */
@@ -184,6 +161,8 @@ const AFFECTED_WORDS = {
   "changed-file": "file changed",
   length: "lengths disagree",
   "older-than": "older than what it follows",
+  "older-guide": "older than its plan",
+  apart: "not what the plan says",
   missing: "missing",
   continuity: "scenes clash",
 };
@@ -209,22 +188,19 @@ export function affectedList(project, affected, model, title) {
 }
 
 /**
- * Run one op: the ramify wish goes with it, the result is shown in `host`. Resolves the answer, or null on a
+ * Run one op, the result shown in `host`; `review`: Claude then reviews it (res.review: what became of that, a sentence).
+ * Resolves the answer, or null on a
  * refusal (its sentence shown in `host`, or beside the field `place(message)` returns). `view(project, res, model)`: what a
  * save shows, in place of the tool's lines and what no longer agrees; null for nothing.
  */
-export async function runOp(project, body, { host, ramify, model, place, view = resultView } = {}) {
-  const send = { ...body };
-  if (ramify && ramify.checked()) send.ramify = true;
+export async function runOp(project, body, { host, review, model, place, view = resultView } = {}) {
   if (host) clear(host);
   try {
-    const res = await api.set(project, send);
+    const res = await api.set(project, body);
     if (host) add(host, view(project, res, model));
-    if (res && res.change && res.change.ramify) {
-      // the box was ticked: Claude checks the change in the changed item's discussion
-      const said = ramifyStarter ? ramifyStarter(res.change) : "The check could not be started from here.";
-      if (host) add(host, h("div", { class: `small ${said === "started" ? "muted" : "amber"}` },
-        said === "started" ? `Claude is checking what it touches in the discussion of ${itemLabel(res.change.item, model)}.` : said));
+    if (review && res && res.change) {
+      res.review = startReview(res.change);
+      if (host) add(host, h("div", { class: "small muted" }, res.review));
     }
     return res;
   } catch (e) {
@@ -366,7 +342,7 @@ function buildControl(spec, onInput) {
 
 // ----------------------------------------------------------------------------- the form
 /**
- * fieldForm({project, op, fixed, fields, values, title, saveLabel, model, onSaved, extra})
+ * fieldForm({project, op, fixed, fields, values, title, saveLabel, model, onSaved, extra, review}); review false: no "with agent review".
  * fields: [{key, label, kind: text|area|int|num|select|bool|checks|list|range|own, options?, hint?, required?, rows?,
  *           boxText?, clearable? (int, num: empty clears), empty?, says? (lower-case words a refusal names the field by),
  *           own: control(onInput) -> {el, get, set, focus} and send(value) -> {value} or {error}}]
@@ -377,12 +353,11 @@ function buildControl(spec, onInput) {
  * stays in the form as an unsaved change, and res.unsaved says so: a form that closes on its save stays open then. An add
  * takes no typing while it is saved.
  */
-export function fieldForm({ project, op, fixed = {}, fields, values = {}, title, saveLabel = "Save", model, onSaved, extra }) {
+export function fieldForm({ project, op, fixed = {}, fields, values = {}, title, saveLabel = "Save", model, onSaved, extra, review = true }) {
   let server = {};
   const rows = new Map(); // key -> {spec, ctl, problem}
   const result = h("div", { class: "fm-out" });
   const status = h("span", { class: "small muted", attrs: { role: "status" } });
-  const ramify = ramifyToggle();
   let busy = false;
 
   const sure = (spec) => spec.required || spec.always;
@@ -391,7 +366,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
     const n = dirtyKeys().filter((k) => !sure(rows.get(k).spec)).length;
     status.textContent = n ? `${n} unsaved ${n === 1 ? "change" : "changes"}` : "";
     // aria-disabled, not disabled: a disabled button drops the keyboard focus to the page while the save runs
-    saveBtn.setAttribute("aria-disabled", busy ? "true" : "false");
+    for (const b of [saveBtn, reviewBtn]) if (b) b.setAttribute("aria-disabled", busy ? "true" : "false");
   };
 
   const body = h("div", { class: "fm-fields" });
@@ -444,7 +419,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
     return null;
   };
 
-  async function save() {
+  async function save(reviewed = false) {
     if (busy) return;
     for (const r of rows.values()) r.problem.textContent = "";
     clear(result);
@@ -471,7 +446,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
     const adds = fields.some((f) => f.required);
     const at = document.activeElement;
     if (adds) body.inert = inner.inert = true;
-    const res = await runOp(project, send, { host: result, ramify, model, place });
+    const res = await runOp(project, send, { host: result, review: reviewed, model, place });
     busy = false;
     if (adds) {
       body.inert = inner.inert = false;
@@ -491,6 +466,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
   }
 
   const saveBtn = button(saveLabel, { kind: "primary small", onClick: () => save() });
+  const reviewBtn = review ? reviewButton(saveLabel, () => save(true)) : null;
 
   /** Take the server's values; a field the director has changed and not saved keeps what was typed. */
   function refresh(next) {
@@ -514,7 +490,7 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
     body,
     fold,
     extra || null,
-    h("div", { class: "row wrap fm-foot" }, saveBtn, ramify.el, status),
+    h("div", { class: "row wrap fm-foot" }, saveBtn, reviewBtn, status),
     result);
   return {
     el,
@@ -527,10 +503,9 @@ export function fieldForm({ project, op, fixed = {}, fields, values = {}, title,
   };
 }
 
-/** A one-op action button (remove, grade, write package...) with its own ramify box and result line. */
+/** A one-op action button (remove, grade, write package...) with its own result line. */
 export function opAction({ project, label, kind = "small", body, confirm, model, onDone }) {
   const result = h("div", { class: "fm-out" });
-  const ramify = ramifyToggle();
   let busy = false;
   const btn = button(label, {
     kind,
@@ -541,11 +516,11 @@ export function opAction({ project, label, kind = "small", body, confirm, model,
       if (confirm && !(await confirm())) return;
       busy = true;
       btn.setAttribute("aria-disabled", "true"); // not disabled: that would drop the focus
-      const res = await runOp(project, b, { host: result, ramify, model });
+      const res = await runOp(project, b, { host: result, model });
       busy = false;
       btn.setAttribute("aria-disabled", "false");
       if (res && onDone) await onDone(res);
     },
   });
-  return { el: h("div", { class: "fm-action" }, h("div", { class: "row wrap" }, btn, ramify.el), result), button: btn, result };
+  return { el: h("div", { class: "fm-action" }, h("div", { class: "row wrap" }, btn), result), button: btn, result };
 }

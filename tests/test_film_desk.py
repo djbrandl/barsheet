@@ -945,7 +945,7 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
               ["board"], ["handoff"], ["package", "j_a", "--write"]]
     sub = next(a for a in fp.build_parser()._actions if isinstance(a.choices, dict))
     worded = {c for c in sub.choices if c in server.FP_READING or c in server.FP_WRITING}
-    assert worded == {c[0] for c in reads + writes} and set(sub.choices) - worded == {"init", "review", "gate", "revert", "archive",
+    assert worded == {c[0] for c in reads + writes} and set(sub.choices) - worded == {"init", "review", "gate", "revert", "archive", "still-right",
                                                                               "open-archive"}  # refused to a turn
 
     def tree() -> dict:
@@ -2770,7 +2770,7 @@ def ok(d, body, proj="beta") -> dict:
     assert status == 200, (body, out)
     more = {"check"} if body["op"] == "ref.set" and body.get("fields") else set()
     assert set(out) == {"ok", "lines", "rev", "change", "affected", *more} and out["ok"] is True
-    assert set(out["change"]) == {"id", "item", "fields", "ramify", "n"} and out["rev"] == d.app.rev(proj)
+    assert set(out["change"]) == {"id", "item", "fields", "n"} and out["rev"] == d.app.rev(proj)
     return out
 
 
@@ -2793,12 +2793,11 @@ def test_scene_shot_cast_and_location_ops_run_fp_and_report_the_change(pdesk):
     d = pdesk
     out = ok(d, {"op": "scene.add", "sid": "s02", "name": "Second", "purpose": "a door", "order": 2})
     assert out["change"]["item"] == "scene:s02" and fields(out)["name"] == ("", "Second")
-    assert out["change"]["ramify"] is False and isinstance(out["affected"], list)
+    assert isinstance(out["affected"], list)
     refused(d, {"op": "scene.set", "sid": "s09", "name": "x"})
-    out = ok(d, {"op": "scene.set", "sid": "s02", "track": "quick", "motion": "context", "motion_note": "hold",
-                 "ramify": True})
+    out = ok(d, {"op": "scene.set", "sid": "s02", "track": "quick", "motion": "context", "motion_note": "hold"})
     assert fields(out)["motion.mode"] == ("none", "context") and fields(out)["motion.note"] == ("", "hold")
-    assert out["change"]["ramify"] is True and d.app.find_change("beta", out["change"]["id"])["op"] == "scene.set"
+    assert d.app.find_change("beta", out["change"]["id"])["op"] == "scene.set"
     refused(d, {"op": "scene.remove", "sid": "s01"})                              # it holds versions
     out = ok(d, {"op": "shot.add", "scene": "s02", "id": "s02_sh010", "range": [0, 3], "size": "wide",
                  "cast": ["Ana"], "keyframe": True})
@@ -2925,7 +2924,7 @@ def test_set_refuses_bad_shapes_before_any_tool_runs(pdesk, monkeypatch):
                         ({"op": "scene.set", "sid": "s01", "colour": "red"}, "not colour"),
                         ({"op": "scene.set", "name": "x"}, "sid is required"),
                         ({"op": "scene.set", "sid": "-x", "name": "x"}, "sid must be an id"),
-                        ({"op": "scene.set", "sid": "s01", "ramify": "yes"}, "ramify must be true or false"),
+                        ({"op": "scene.set", "sid": "s01", "ramify": True}, "not ramify"),
                         ({"op": "scene.set", "sid": "s01", "order": 1.5}, "order must be a whole number"),
                         ({"op": "scene.set", "sid": "s01", "track": "slow"}, "track must be one of"),
                         ({"op": "scene.set", "sid": "s01", "name": "a\x07b"}, server.BAD_TEXT),
@@ -3434,24 +3433,24 @@ def test_the_platform_conversation_belongs_to_no_project(cpdesk):
     assert not (d.projects / "beta" / "discussions").exists()
 
 
-def test_a_ramify_turn_states_the_change_and_hands_over_the_mechanical_list(cpdesk):
+def test_a_review_after_a_save_states_the_change_and_hands_over_what_no_longer_agrees(cpdesk):
     d = cpdesk
-    status, out, _ = d.post("/api/projects/beta/set", {"op": "scene.set", "sid": "s01", "name": "New name",
-                                                         "ramify": True})
+    status, out, _ = d.post("/api/projects/beta/set", {"op": "scene.set", "sid": "s01", "name": "New name"})
     cid = out["change"]["id"]
-    bad_cases = (({"thread": "scene:s01", "mode": "ramify", "change": "c000"}, 409, "no longer kept"),
-                 ({"thread": "project", "mode": "ramify", "change": cid}, 409, "scene:s01"),
+    bad_cases = (({"thread": "scene:s01", "mode": "ramify", "changes": ["c000"]}, 409, "no longer kept"),
+                 ({"thread": "project", "mode": "ramify", "changes": []}, 400, "1 to 20"),
+                 ({"thread": "project", "mode": "ramify", "changes": cid}, 400, "1 to 20"),
                  ({"thread": "scene:s01", "mode": "ramify"}, 400, "change"),
-                 ({"thread": "scene:s01", "mode": "ramify", "change": cid, "note": "x"}, 400, "change"),
+                 ({"thread": "scene:s01", "mode": "ramify", "changes": [cid], "note": "x"}, 400, "change"),
                  ({"thread": "scene:s01", "mode": "ramify", "note": "x" * 301}, 400, "300"))
     for body, code, words in bad_cases:
         status, events = d.sse({"project": "beta", **body})
         assert status == code and words in events[0]["error"], body
-    status, events = d.sse({"project": "beta", "thread": "scene:s01", "mode": "ramify", "change": cid,
+    status, events = d.sse({"project": "beta", "thread": "project", "mode": "ramify", "changes": [cid],
                             "message": "ignored"})
     assert status == 200 and events[-1]["type"] == "done"
-    said = "What does this change touch? name: 'Two passengers' -> 'New name'"
-    director = thread_lines(d, "scene:s01", "beta")[-2]
+    said = "What follows from this change? Scene s01 (scene:s01): name: 'Two passengers' -> 'New name'"
+    director = thread_lines(d, "project", "beta")[-2]
     assert (director["role"], director["mode"], director["text"]) == ("director", "ramify", said)
     info = info_of(events)
     assert info["stdin"].startswith(said + "\n\nThe mechanical list from fp affected, ")
@@ -3459,10 +3458,30 @@ def test_a_ramify_turn_states_the_change_and_hands_over_the_mechanical_list(cpde
     prompt = info["argv"][info["argv"].index("--append-system-prompt") + 1]
     assert prompt.endswith(server.MODE_LINES["ramify"]) and server.App.rules_line("beta", "ramify") in prompt
     assert "PROPOSED LEARNING" not in prompt
+    assert events[-1]["actions"] == []                                     # the stand-in suggests nothing
+    mcp = json.loads(info["argv"][info["argv"].index("--mcp-config") + 1])["mcpServers"]
+    assert next(iter(mcp.values()))["args"][-1] == "--new-versions"          # none named: the turn only reads
     status, events = d.sse({"project": "beta", "thread": "shot:s01_sh010", "mode": "ramify", "note": "moved 'the' door"})
     assert status == 200
     assert thread_lines(d, "shot:s01_sh010", "beta")[-2]["text"] == \
-        "What does this change touch? 'moved  the  door'"
+        "What follows from this change? 'moved  the  door'"
+
+
+def test_the_action_lines_of_a_review_become_suggestions(cpdesk):
+    text = ("The door is gone.\nACTION shot:s01_sh010: Take the door out of its action.\n- ACTION `job:j_b`: Say it in the prompt: no door.\n"
+            "ACTION shot:nobody: Nothing of that name.\nACTION script:\nACTION shot:s01_sh010: Take the door out of its action.\n")
+    found = cpdesk.app.actions_of("beta", text)
+    assert [(x["key"], x["text"]) for x in found] == [("shot:s01_sh010", "Take the door out of its action."),
+                                                      ("job:j_b", "Say it in the prompt: no door.")]
+    many = "\n".join(f"ACTION scene:s01: thing {n}" for n in range(12))
+    assert len(cpdesk.app.actions_of("beta", many)) == server.MAX_ACTIONS and cpdesk.app.actions_of("beta", None) == []
+
+
+def test_a_review_of_a_text_save_is_told_the_words_that_changed():
+    said = server.words_changed("one\ntwo\nthree\n", "one\n2\nthree\n")
+    assert "-two" in said and "+2" in said and "---" not in said
+    assert server.words_changed("", "new") == "" == server.words_changed("same", "same")
+    assert server.words_changed("a", "b" * 9000).endswith("(cut here)")
 
 
 def test_a_turn_reports_what_it_changed_as_it_goes_and_when_it_ends(cpdesk, monkeypatch):
@@ -3734,18 +3753,19 @@ def test_the_run_options_reach_the_run_manager(tmp_path):
         app.shutdown()
 
 
-def test_a_saved_change_with_ramify_is_kept_for_a_ramify_turn_by_its_id(cpdesk):
+def test_saves_are_kept_and_reviewed_together_by_their_ids(cpdesk):
     d = cpdesk
+    status, first, _ = d.post("/api/projects/beta/set", {"op": "scene.set", "sid": "s01", "name": "New name"})
     status, out, _ = d.post("/api/projects/beta/set", {"op": "shot.set", "scene": "s01", "id": "s01_sh010",
-                                                         "size": "close", "ramify": True})
-    assert status == 200 and out["change"]["ramify"] is True and out["change"]["item"] == "shot:s01_sh010"
+                                                         "size": "close"})
+    assert status == 200 and out["change"]["item"] == "shot:s01_sh010"
     kept = d.app.find_change("beta", out["change"]["id"])
-    assert kept["ramify"] is True and kept["fields"] == out["change"]["fields"]
-    status, events = d.sse({"project": "beta", "thread": "shot:s01_sh010", "mode": "ramify",
-                            "change": out["change"]["id"]})
+    assert kept["fields"] == out["change"]["fields"]
+    status, events = d.sse({"project": "beta", "thread": "project", "mode": "ramify",
+                            "changes": [first["change"]["id"], out["change"]["id"]]})
     assert status == 200 and events[-1]["type"] == "done"
-    assert thread_lines(d, "shot:s01_sh010", "beta")[-2]["text"] == \
-        "What does this change touch? size: 'wide' -> 'close'"
+    said = thread_lines(d, "project", "beta")[-2]["text"]
+    assert "(scene:s01): name: 'Two passengers' -> 'New name'" in said and "(shot:s01_sh010): size: 'wide' -> 'close'" in said
 
 
 def test_a_library_file_is_not_listed_as_loose(pdesk):

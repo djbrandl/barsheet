@@ -312,6 +312,8 @@ def new_versions_only(cfg: Config, a) -> None:
             raise Refused(f"the new version of {' '.join(text_of(a))} is registered already, and this turn registers one of "
                           "each. If its text should change, name that in the report.")
         return
+    if not cfg.new_versions:
+        raise Refused("this turn only reads the ledger. Suggest the change instead, as an ACTION line at the end of the reply.")
     mine = "; ".join(f"art {cfg.project} {s} {k} add -" for s, k in cfg.new_versions)
     raise Refused(f"this turn reads the ledger and registers one new version of each of its texts, nothing else: {mine}.")
 
@@ -585,7 +587,7 @@ def main(argv=None) -> int:
     who.add_argument("--platform", action="store_true")
     ap.add_argument("--inbox")
     ap.add_argument("--new-versions", nargs="*", metavar="'SCOPE KIND'",
-                    help="a redraft turn: reads, and registers one new version of each of these only")
+                    help="a redraft turn: reads, and registers one new version of each of these only; none given: it only reads")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="fp-mcp %(levelname)s %(message)s", stream=sys.stderr)
     if a.project is not None and not fp.ID_RE.fullmatch(a.project):

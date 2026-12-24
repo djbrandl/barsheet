@@ -16,6 +16,7 @@ import fp
 import fp_mcp
 import redraft
 import server
+from test_film_production import QUICK_PLAN
 
 REPO = Path(__file__).resolve().parents[1]
 FP_PY = REPO / "scripts/film_production/fp.py"
@@ -251,6 +252,18 @@ def test_what_no_routine_makes_is_held_for_the_directors_press(d):
     assert [x["kind"] for x in f["settle"]] == ["changed-file"]
 
 
+def test_what_he_set_by_hand_under_the_plan_waits_with_a_press_for_the_plan_and_one_to_leave_it(d, monkeypatch):
+    p = d.doors
+    assert fp.main(["art", str(p), "s01", "plan", "add", str(touch(p / "scenes/s01/plan_v002.md", QUICK_PLAN))]) in (0, None)
+    status, out, _ = d.post("/api/projects/doors/set", {"op": "shot.set", "scene": "s01", "id": "s01_sh010", "size": "close"})
+    assert status == 200, out
+    (row,) = ood(d)["apart"]
+    assert row["scene"] == "s01" and row["why"] == ["sh010, size: close by your hand, medium in the plan"]
+    assert "sh010, size: close by your hand" in row["message"] and "Start nothing." in row["message"]
+    status, out, _ = d.post("/api/projects/doors/set", {"op": "still.right", "item": "scene:s01"})
+    assert status == 200 and ood(d)["apart"] == []
+
+
 def test_each_film_lists_its_own_and_the_world_the_rest(d):
     p = d.doors
     assert fp.main(["film", str(p), "add", "--title", "Later"]) in (0, None)
@@ -258,7 +271,9 @@ def test_each_film_lists_its_own_and_the_world_the_rest(d):
         new(p, "film:f02", kind, f"story/f02/{kind}_v001.md")
     led = d.ledger("doors")
     f02 = next(f for f in led["films"] if f["id"] == "f02")
-    f02["artifacts"]["script"]["versions"][0]["date"] = "2026-12-01T00:00:00Z"
+    old = f02["artifacts"]["script"]["versions"][0]  # from before a version said what it was made from
+    old["date"] = "2026-12-01T00:00:00Z"
+    del old["sources"]
     (p / "production.json").write_text(json.dumps(led), encoding="utf-8")
     assert ood(d)["steps"] == [] and [s["key"] for s in ood(d, "f02")["steps"]] == ["film:f02/script"]
     assert fp.main(["cast", str(p), "add", "Zed", "--sheet", str(touch(p / "refs/zed.png", b"one"))]) in (0, None)

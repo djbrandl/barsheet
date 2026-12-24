@@ -228,10 +228,10 @@ identity, place, look and voice at the cast, place and locks of the job's shots;
 `stale-package` (`fp.package_drift`: package.json against the whole compile bar `compiled`, `written_by`,
 `generated_by`; unparsable; or missing while the job has v4 takes); `changed-file` (`fp verify`, naming its users); `length` (a job against its shots' span, over 0.5 s; a scene's ladder jobs against the plan's
 runtime; a sound or timed note past the scene; a film's scenes over its target length (its own, else the format's),
-or under it once every scene has a plan); `older-than` (script before story, beats before script, plan before beats, the prompt of a ladder
-job before its plan; history jobs are left out); `missing` (a shot, a library entry or a chain panel a job names);
+or under it once every scene has a plan); `older-than` (script made from another story than the one in use, beats from another script, plan from other beats: by the `sources` each version keeps, else by date; the prompt of a ladder
+job before its plan; history jobs are left out); `older-guide` (pre-vis or blockout made from another plan); `apart` (a scene's or a shot's value set by hand that its plan says otherwise); `missing` (a shot, a library entry or a chain panel a job names);
 `stale-report`; `stale-voice` (ledger-sound.md); `continuity` (two scenes of a film that clash in time of day,
-wardrobe, props or injuries, with no reason given).
+wardrobe, props or injuries, with no reason given). Pictures made before what they show was changed are listed apart, as "worth a look". `fp still-right <p> <item>` (the director's) keeps an item as made from what is in use now; for `scene:<sid>` it leaves what was set by hand beside the plan.
 
 **Who changed what**: `fp history <p> [--item KEY] [--limit N] [--json]` lists the changes, newest first, of the world or of
 one item and what is inside it (KEY: an item key as above). `fp revert <p> <n> [--seen N]` puts back what change n

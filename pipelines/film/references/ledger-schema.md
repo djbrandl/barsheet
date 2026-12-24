@@ -136,7 +136,7 @@ Each film may hold `song`: `{path, label, sha1, bytes, seconds (null: not known)
 Spoken lines, cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
 
 A `story`, `script` or `song` version may hold `edited` (when its file was last edited in place, `fp art ... amend`) and
-`edited_by` (`claude|director`); the out-of-date checks use the later of `date` and `edited`. Removing versions
+`edited_by` (`claude|director`); `sources` holds what it was made from ({"script": {"v", "sha1"}}; a shot's picture {"shot": mark}), kept by every save (`core/sources.py`); the out-of-date checks compare it, and use the later of `date` and `edited` for a version without it. A sheet or plate has `drawn_from`, a mark of the description it was made for; a scene has `left_apart`, what the director left beside its plan. Removing versions
 (`fp art ... remove`) drops their entries and keeps their numbers in `removed_max`, as above (`edited` and `edited_by` were added with no
 schema bump).
 

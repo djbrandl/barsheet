@@ -3,7 +3,7 @@
 // the director corrects a value or says why it changes there. The same, to read beside a job's prompt, on Runs.
 
 import { h, button, modal } from "./ui.js";
-import { fieldForm, ramifyToggle, withDialogRamify } from "./form.js";
+import { fieldForm } from "./form.js";
 import { draftButton } from "./routines.js";
 
 const FIELDS = [["wardrobe", "Wardrobe"], ["props", "Props"], ["injuries", "Injuries"]];
@@ -19,13 +19,12 @@ function pair(key, label, value, why, before, { none, ...extra } = {}) {
 }
 
 function edit(ctx, title, form) {
-  const ramify = ramifyToggle();
   const body = h("div", { class: "fm-dialog" });
-  const m = modal({ title, body, wide: true, foot: [ramify.el] });
-  withDialogRamify(ramify, () => body.appendChild(fieldForm({ project: ctx.project, op: "continuity.set", ...form, onSaved: (res) => {
+  const m = modal({ title, body, wide: true });
+  body.appendChild(fieldForm({ project: ctx.project, op: "continuity.set", ...form, onSaved: (res) => {
     if (!res.unsaved) m.close();
     ctx.refreshAll().catch(() => {});
-  } }).el));
+  } }).el);
   const first = body.querySelector("input:not([type=checkbox]), select");
   if (first) first.focus();
 }

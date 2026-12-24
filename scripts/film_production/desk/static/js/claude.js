@@ -8,9 +8,9 @@
 // as the next one (nextmessage.js).
 
 import { api } from "./api.js";
-import { h, clear, button, spinner, errorText, fmt, modal, toast } from "./ui.js";
+import { h, clear, button, spinner, errorText, fmt, modal, toast, overlayOpen } from "./ui.js";
 import { icon, relabel } from "./icons.js";
-import { itemLabel, ramifyToggle } from "./form.js";
+import { itemHref, itemLabel } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
 import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
@@ -32,7 +32,8 @@ const PLATFORM_KEY = "platform";
 const PLATFORM_LABEL = "Film platform";
 const isPlat = (p) => p === PLATFORM_SPACE;
 const generalKey = (p) => (isPlat(p) ? PLATFORM_KEY : GENERAL);
-const NOTE_MAX = 300; // a ramify note's limit on the server
+const CARRY_KEY = "film-desk.review-carry"; // "1": what a review suggests is carried out by itself
+const REVIEW_MOST = 20; // saves one review takes in, as on the server
 const QUICK_PROMPTS = ["Where are we?", "What is the next step?"];
 // the one line of standing copy, in an empty conversation only
 const HINT_PROJECT = "Claude fills in the world and its films and hands you the button for any run. It never starts one.";
@@ -52,7 +53,7 @@ const MODES = [
   ["revise", "Revise", "Makes a new version, or proposes the change for you to accept."],
   ["do", "Do", "May take the free steps."],
 ];
-const MODE_TAG = { ask: "Ask", review: "Check", revise: "Revise", apply: "Apply", decline: "Do not apply", ramify: "What it touches", check: "Contradictions" };
+const MODE_TAG = { ask: "Ask", review: "Check", revise: "Revise", apply: "Apply", decline: "Do not apply", ramify: "Agent review", check: "Contradictions" };
 const LEARN_ACTIONS = [["keep", "Keep for this world"], ["platform", "Send to the platform"], ["drop", "Drop"]];
 const APPLY_TEXT = "Apply the proposed change.";
 
@@ -111,9 +112,13 @@ function whoNode(role, model, opinion) {
 }
 
 /** A stored reply: its text, the tools it used and was refused, and how it ended when that was not "done". */
+/** A review's words without the lines its card shows; while it is still written, without any such line. */
+const withoutActions = (text, actions = null) => text.split("\n").filter((x) => !/^[-*\s]*ACTION(\s|$)/.test(x) || (actions && !actions.some((a) => a && x.includes(a.text)))).join("\n");
+
 function storedReplyNode(turn, opinion = false) {
   const el = h("div", { class: `rev-cl-msg claude${opinion ? " opinion" : ""}` }, whoNode(turn.role, turn.model, opinion));
-  const text = typeof turn.text === "string" ? turn.text : "";
+  let text = typeof turn.text === "string" ? turn.text : "";
+  if (Array.isArray(turn.actions) && turn.actions.length) text = withoutActions(text, turn.actions);
   if (text.trim()) {
     const run = h("div", { class: "rev-cl-run" });
     renderRich(run, text, { blocks: [] });
@@ -137,18 +142,12 @@ function storedReplyNode(turn, opinion = false) {
   return el;
 }
 
-/** "field: 'before' -> 'after'; ..." for a change's fields, as the server words a ramify line. */
+/** "field: 'before' -> 'after'; ..." for a change's fields, as the server words a review's line. */
 function fieldsText(fields) {
   const list = Array.isArray(fields) ? fields.filter((f) => f && typeof f === "object") : [];
   if (!list.length) return "no field differs";
   const q = (v) => `'${String(v ?? "").replace(/['"]/g, "")}'`;
   return list.map((f) => `${f.field}: ${q(f.before)} -> ${q(f.after)}`).join("; ");
-}
-
-/** A ramify note for a change (1..300 characters). */
-function changeNote(label, fields) {
-  const text = `${label || "a change"}: ${fieldsText(fields)}`;
-  return text.length > NOTE_MAX ? `${text.slice(0, NOTE_MAX - 3)}...` : text;
 }
 
 // ----------------------------------------------------------------------------- the panel
@@ -202,8 +201,6 @@ export function mountPanel(el, shell) {
   const followBox = h("input", { type: "checkbox", checked: store("get", FOLLOW_KEY) !== "0" });
   followBox.addEventListener("change", () => store("set", FOLLOW_KEY, followBox.checked ? "1" : "0"));
   const followLabel = h("label", { class: "rev-cl-follow", title: "Open the item a turn changes first, unless you moved during the turn" }, followBox, " Follow");
-  // the same "What does this touch?" wish as the forms': after a turn that changed the model, review it
-  const ramify = ramifyToggle();
 
   const threadLabel = h("span", { class: "rev-cl-thread-name truncate" });
   const threadsBtn = button("Other conversations", { kind: "small ghost", onClick: () => { closeMore(); openThreadList(); } });
@@ -278,6 +275,8 @@ export function mountPanel(el, shell) {
 
   // a film Claude builds on, one text a turn: world -> {film, title, last (the message sent last), what, left}
   const building = new Map();
+  const reviews = new Map(); // world -> [{change} or {note}]: saves whose review waits for the running turn
+  const carrying = new Map(); // world -> the message that carries out what a review suggested, waiting likewise
   const buildText = h("div", { class: "rev-cl-next-text", attrs: { role: "status" } });
   const buildBar = h("div", { class: "rev-cl-next", hidden: true, attrs: { role: "group", "aria-label": "Building the rest" } },
     h("div", { class: "rev-cl-next-head small" }, "Building the rest"), buildText,
@@ -338,7 +337,7 @@ export function mountPanel(el, shell) {
       modeLine,
       unproven,
       sends.el,
-      h("span", { class: "rev-cl-opts" }, followLabel, ramify.el)));
+      h("span", { class: "rev-cl-opts" }, followLabel)));
   el.appendChild(root);
 
   // ---- the server, by space: a project's threads, or the platform's one thread
@@ -656,7 +655,6 @@ export function mountPanel(el, shell) {
     routinesBtn.hidden = plat;
     const going = goingNext(t.project);
     routinesBtn.disabled = !claudeFound() || busyHere || going;
-    ramify.el.hidden = plat;
     followLabel.hidden = plat;
     box.disabled = none;
     box.title = none ? MISSING : "";
@@ -764,6 +762,8 @@ export function mountPanel(el, shell) {
           doneSummary(t, turn, box, src);
           if (box.firstChild) t.msgs.appendChild(box);
         }
+        const card = Array.isArray(turn.actions) ? actionsCard(t, turn.actions, turns.slice(i + 1).filter((x) => x.role === "director").map((x) => String(x.text || ""))) : null;
+        if (card) t.msgs.appendChild(card);
         if (Array.isArray(turn.ready)) {
           anyReady = true;
           readyRow(t, turn.ready);
@@ -1059,7 +1059,7 @@ export function mountPanel(el, shell) {
   }
 
   /**
-   * One turn. `extra`: for mode "ramify", {change} or {note} (the server writes the director line; `message` is only
+   * One turn. `extra`: for mode "ramify" (the review after a save), {changes: ids} or {note} (the server writes the director line; `message` is only
    * what this page shows until the reread). `how`: {model, focus, typed, auto} as they were when it was asked; typed: he wrote
    * the message in the box; auto: the desk sends it by itself, so nothing he reads or writes may move; of, under: for a
    * second opinion, the reply it is about and that reply's node.
@@ -1147,7 +1147,7 @@ export function mountPanel(el, shell) {
             add(run.el);
           }
           run.text += ev.delta;
-          renderRich(run.el, run.text, run.state);
+          renderRich(run.el, mode === "ramify" ? withoutActions(run.text) : run.text, run.state);
           follow(t);
           break;
         case "tool":
@@ -1237,15 +1237,14 @@ export function mountPanel(el, shell) {
       } catch {
         // the shell is gone; nothing to tell
       }
-      // the panel's "What does this touch?" wish: a turn that changed the model is checked in the same thread
-      const changes = doneEv && Array.isArray(doneEv.changes) ? doneEv.changes : [];
-      if (!destroyed && !halted && doneEv.changed && changes.length && ["revise", "apply", "do"].includes(mode) && !isPlat(t.project) && ramify.checked()) {
-        const note = changeNote(changes.length === 1 ? changes[0].label : `${changes.length} changes`, changes.flatMap((c) => (Array.isArray(c.fields) ? c.fields : [])));
-        // the review belongs to this turn, so the next message goes after it
-        setTimeout(() => {
-          if (reviewIn(t, { note }) !== "started") next.next(t.project);
-        }, 0);
-      } else if (drawn && !halted) drawn.then(() => next.next(t.project)).then(() => buildOn(t.project));
+      const actions = doneEv && mode === "ramify" && Array.isArray(doneEv.actions) ? doneEv.actions : [];
+      if (halted) carrying.delete(t.project);
+      else if (actions.length && store("get", CARRY_KEY) === "1") carrying.set(t.project, carryText(actions, true));
+      if (!destroyed && !halted && mode === "ramify" && (t !== cur() || !shell.panelShown() || overlayOpen())) {
+        toast([actions.length ? `The review suggests ${plural(actions.length, "thing", "things")} to do. ` : "The review found nothing to do. ",
+          overlayOpen() ? "It is in the conversation." : button("See it", { small: true, onClick: () => goTo(t) })], "ok", 12000); // a dialog may hold typed words
+      }
+      if (drawn) drawn.then(() => onward(t.project, halted));
     }
   }
 
@@ -1286,23 +1285,90 @@ export function mountPanel(el, shell) {
     buildOn(project);
   }
 
-  /** The review he pressed for: opens the item's discussion, then runs there. -> "started", or why it did not start. */
-  function startRamify(item, label, what = {}) {
-    if (destroyed || !project || isPlat(project)) return "There is no project open.";
-    const no = noReview(project);
-    if (no) return no;
-    if (shell.setDock) shell.setDock(true);
-    if (item !== (openKey.get(project) || generalKey(project))) {
-      leave();
-      show(item, label || undefined);
-    }
-    return reviewIn(cur(), what, false);
+  /** What follows a turn in its world, one thing at a time: the held message, what a review suggested, the reviews saves asked
+   *  for meanwhile, the next text of a film being built. After a stop or an error only the reviews go on: they were asked for. */
+  async function onward(p, halted) {
+    if (!halted) await next.next(p);
+    if (destroyed || projectRunning(p)) return;
+    const text = carrying.get(p);
+    carrying.delete(p);
+    const t = getT(p, GENERAL);
+    if (text && canAnswer(modelFor(t, "do"))) return void runTurn(t, text, "do", {}, { ...asked(t, "do"), auto: true });
+    if (!startReviews(p) && !halted) buildOn(p);
   }
 
-  /** The review a ticked box asks for after a save: in the item's discussion, which is not opened. */
-  function ramifySaved(item, what) {
-    if (destroyed || !project || isPlat(project)) return "There is no project open.";
-    return reviewIn(getT(project, item, item === GENERAL ? undefined : itemLabel(item)), what);
+  /** Start one review of the saves that wait for it in world `p`; false when none waits. */
+  function startReviews(p) {
+    const list = reviews.get(p) || [];
+    if (!list.length || projectRunning(p) || !claudeFound()) return false;
+    const t = getT(p, GENERAL);
+    if (t.busy) return false;
+    const notes = list.findIndex((x) => x.note);
+    const now = notes === 0 ? list.splice(0, 1) : list.splice(0, Math.min(notes < 0 ? list.length : notes, REVIEW_MOST));
+    const words = now.map((x) => x.note || `${itemLabel(x.change.item)}: ${fieldsText(x.change.fields)}`).join("\n");
+    runTurn(t, `What follows from this change? ${words}`, "ramify", notes === 0 ? { note: now[0].note } : { changes: now.map((x) => x.change.id) }, { ...asked(t, "ramify"), auto: true });
+    return true;
+  }
+
+  /** The review of a save ({change}) or of what is out of date ({note}), in the world's conversation, which opens. While a
+   *  turn runs it waits, and the saves that wait are reviewed together. -> what became of it, a sentence. */
+  function review(what) {
+    if (destroyed || !project || isPlat(project)) return "There is no world open.";
+    if (!claudeFound()) return `There is no review: ${MISSING}`;
+    reviews.set(project, [...(reviews.get(project) || []), what]);
+    if (projectRunning(project) || goingNext(project)) return "Claude reviews it when the running answer ends.";
+    if (shell.setDock) shell.setDock(true);
+    if (cur() !== getT(project, GENERAL)) {
+      leave();
+      show(GENERAL);
+    }
+    return startReviews(project) ? "Claude is reviewing what follows from it." : "Claude reviews it when the conversation is free.";
+  }
+
+  /** The Do message that carries out suggestions: on his press they are his word; by itself what he set by hand stays. */
+  function carryText(actions, auto) {
+    const head = auto ? "Carry out what your review suggested. Where I set a value by hand, leave it and say what you would change:"
+      : "Do this, as your review suggested. I ask for it, also where I set the value by hand:";
+    return [head, ...actions.map((a) => `- ${a.key}: ${a.text}`)].join("\n");
+  }
+
+  function carryOut(t, actions) {
+    if (!canAnswer(modelFor(t, "do"))) return false;
+    const text = carryText(actions, false);
+    if (!t.busy && !projectRunning(t.project) && !goingNext(t.project)) {
+      runTurn(t, text, "do", {}, asked(t, "do"));
+      return true;
+    }
+    const had = carrying.get(t.project);
+    carrying.set(t.project, had ? [had, ...text.split("\n").slice(1)].join("\n") : text);
+    toast("It starts when the running answer ends.", "info");
+    return true;
+  }
+
+  /** What a review suggests: each with its press, one press for all that is left, and whether they go by themselves next time.
+   *  `later`: what the director said after it; a suggestion in there was asked for already. */
+  function actionsCard(t, list, later) {
+    const actions = list.filter((a) => a && typeof a === "object" && a.key && a.text);
+    if (!actions.length) return null;
+    let left = actions.filter((a) => !later.some((x) => x.includes(`${a.key}: ${a.text}`)));
+    const asks = new Map(); // a suggestion not asked for yet -> its press
+    const press = (some) => {
+      if (!carryOut(t, some)) return;
+      left = left.filter((a) => !some.includes(a));
+      for (const a of some) asks.get(a).replaceWith(h("span", { class: "small muted" }, "Asked for"));
+      if (all && left.length < 2) all.remove();
+      else if (all) relabel(all, `Do all ${left.length}`);
+    };
+    const all = left.length > 1 ? button(`Do all ${left.length}`, { kind: "primary small", onClick: () => press(left) }) : null;
+    for (const a of left) asks.set(a, button("Do it", { kind: "small", onClick: () => press([a]) }));
+    const by = h("input", { type: "checkbox", checked: store("get", CARRY_KEY) === "1" });
+    by.addEventListener("change", () => store("set", CARRY_KEY, by.checked ? "1" : "0"));
+    return h("div", { class: "rev-cl-actions", attrs: { role: "group", "aria-label": "What the review suggests" } },
+      h("div", { class: "rev-cl-actions-head" }, h("b", {}, "Suggested"), all),
+      h("ol", {}, actions.map((a) => h("li", {},
+        h("div", {}, h("a", { href: itemHref(t.project, a.key) }, a.label || itemLabel(a.key)), `: ${a.text}`),
+        asks.get(a) || h("span", { class: "small muted" }, "Asked for")))),
+      h("label", { class: "small", title: "What you set by hand stays, and no run is started" }, by, " Carry suggestions out by themselves after a review"));
   }
 
   /** The world consistency read: Gemini, in the world's general conversation, which is not opened. `done(refused)` once it has
@@ -1315,25 +1381,6 @@ export function mountPanel(el, shell) {
     const t = getT(project, GENERAL);
     if (t.busy || goingNext(project)) return "The conversation is busy. Try again in a moment.";
     runTurn(t, CHECK_TEXT, CHECK, {}, { model: GEMINI, choice: pickOf(project), focus: null, auto: true }).finally(() => done(t.notice));
-    return "started";
-  }
-
-  function noReview(p) {
-    if (!claudeFound()) return MISSING;
-    const r = runningT(p);
-    return r ? `${r.status.who} is answering in ${threadName(r)}; the check was not started.` : null;
-  }
-
-  /**
-   * What a change touches, asked in the conversation `t`: {change: id, fields} (a save's change) or {note}. By itself it
-   * opens nothing: the status line says where it runs. -> "started", or a sentence saying why it did not start.
-   */
-  function reviewIn(t, { change, fields, note }, auto = true) {
-    const no = destroyed ? "The page is closing." : noReview(t.project);
-    if (no) return no;
-    if (t.busy) return "The conversation is busy.";
-    const words = change ? fieldsText(fields) : `'${String(note || "").replace(/['"]/g, "")}'`;
-    runTurn(t, `What does this change touch? ${words}`, "ramify", change ? { change } : { note }, { ...asked(t, "ramify"), auto });
     return "started";
   }
 
@@ -1633,8 +1680,7 @@ export function mountPanel(el, shell) {
       if (cur()) updateControls(); // the general conversation is answered by the step on screen
     },
     discuss,
-    ramify: startRamify,
-    ramifySaved,
+    review,
     checkWorld,
     buildRest,
     focusComposer: focusBox,

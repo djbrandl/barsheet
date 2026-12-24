@@ -259,7 +259,7 @@ export function choices(ctx, e, { model }) {
 export function openNewLook(ctx, of, label, file, { href }) {
   const cast = of.startsWith("cast:");
   return formDialog(ctx, `New version of ${label}`, {
-    ramify: false, // a new entry, which nothing uses yet
+    review: false, // a new entry, which nothing uses yet
     build: (data, again, close, added) => {
       const form = fieldForm({
         project: ctx.project, op: cast ? "cast.newlook" : "ref.newlook", saveLabel: "Make it", model: data.model,

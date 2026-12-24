@@ -19,7 +19,6 @@
 .fm-fold > .fm-fields { margin-top: 10px; }
 .fm-nine { display: grid; gap: 10px; }
 .fm-foot { gap: 10px; align-items: center; }
-.fm-ramify { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); cursor: pointer; }
 .fm-check { gap: 6px; align-items: center; cursor: pointer; }
 .fm-checks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .fm-checkitem { display: inline-flex; align-items: center; gap: 2px; cursor: pointer; }
@@ -111,6 +110,9 @@
 .ln-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ln-row { padding: 8px 0; border-top: 1px solid var(--line-soft); }
 .ln-head { gap: 8px; align-items: center; }
+.ln-row.over { outline: 2px dashed var(--text); outline-offset: 2px; border-radius: var(--radius-s); }
+.ln-acts { gap: 8px; margin-top: 8px; }
+.ln-sound audio { height: 32px; width: 300px; }
 .ln-text { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ln-why { margin: 4px 0 0; padding-left: 16px; }
 .pf-top { align-items: center; gap: 10px; margin-bottom: 10px; }

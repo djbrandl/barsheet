@@ -1858,7 +1858,9 @@ def test_affected_lengths_dates_missing_and_reports(capsys, proj):
     ok(capsys, "art", proj, "project", "story", "add", touch(proj / "story.md"))
     ok(capsys, "art", proj, "project", "script", "add", touch(proj / "script.md"))
     d = ledger(proj)
-    d["films"][0]["artifacts"]["script"]["versions"][0]["date"] = "2026-01-01T00:00:00Z"
+    old = d["films"][0]["artifacts"]["script"]["versions"][0]
+    old["date"] = "2026-01-01T00:00:00Z"
+    old.pop("sources")  # one from before a version kept what it was made from goes by its date
     d["scenes"][0]["jobs"][0]["shots"].append("s01_gone")
     d["scenes"][0]["jobs"][0]["refs"].append({"ref": "r042", "role": "look", "at_s": None})
     (proj / "production.json").write_text(json.dumps(d, indent=2), encoding="utf-8")
@@ -2317,6 +2319,9 @@ def test_affected_dates_notes_runtime_and_target(capsys, proj):
     d["films"][0]["artifacts"]["script"]["versions"][0]["date"] = "2026-02-01T00:00:00Z"
     sc["artifacts"]["beats"]["versions"][0]["date"] = "2026-01-15T00:00:00Z"  # before the script
     sc["plan"]["versions"][0]["date"] = "2026-01-10T00:00:00Z"  # before the beats
+    for sl in (*d["films"][0]["artifacts"].values(), *sc["artifacts"].values(), sc["plan"]):
+        for x in sl["versions"]:
+            x.pop("sources", None)  # from before a version kept what it was made from: its date is all there is
     for jb in sc["jobs"]:
         jb["prompt"]["versions"][0]["date"] = "2026-01-05T00:00:00Z"  # before the plan
         jb["prompt"]["versions"][0].pop("brief")  # one from before a prompt said what it was written from

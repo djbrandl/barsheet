@@ -12,7 +12,7 @@ import { compareItem } from "../compare.js";
 import { assumedCard } from "../assumed.js";
 import { keepItem, useButton } from "../verdicts.js";
 import { stepHref } from "../nav.js";
-import { ramifyToggle, runOp } from "../form.js";
+import { reviewButton, runOp } from "../form.js";
 import { draftButton } from "../routines.js";
 import { clipButton, clipItem, clipLine } from "../clipidea.js";
 
@@ -212,10 +212,9 @@ async function edit(L, kind, version) {
   area.value = area.defaultValue = typeof start === "string" ? start : "";
   const note = h("input", { class: "input", type: "text", attrs: { "aria-label": "Note (optional)" } });
   const out = h("div", { class: "fm-out" });
-  const ramify = ramifyToggle();
   let busy = false;
   let m = null;
-  const save = async (amend) => {
+  const save = async (amend, review = false) => {
     if (busy) return;
     if (!area.value.trim()) return add(clear(out), h("div", { class: "hint red" }, "The text is empty."));
     busy = true;
@@ -224,12 +223,12 @@ async function edit(L, kind, version) {
     if (amend) Object.assign(body, { v: version.v, base: version.seen }); // refused when it changed since it was opened
     else if (version) body.parent = version.v;
     if (note.value.trim()) body.note = note.value.trim();
-    const res = await runOp(project, body, { host: out, ramify });
+    const res = await runOp(project, body, { host: out, review });
     busy = false;
     for (const b of m.buttons.slice(1)) b.disabled = false;
     if (res) {
       m.close();
-      toast(amend ? `${version.v} of ${words} is saved.` : `The new version of ${words} is the one in use.`, "ok");
+      toast([amend ? `${version.v} of ${words} is saved.` : `The new version of ${words} is the one in use.`, res.review || ""].join(" ").trim(), "ok", review ? 6000 : undefined);
       L.chosen[kind] = null; // show the one in use
       if (live === L) await after(L);
       return;
@@ -241,7 +240,7 @@ async function edit(L, kind, version) {
       add(out, h("p", { class: "small" }, `What you typed is still in the box. Save as a new version keeps it beside what ${version.v} holds now.`));
     }
   };
-  const actions = [{ label: "Cancel", kind: "ghost" }];
+  const actions = [{ label: "Cancel", kind: "ghost" }, { label: "Save with agent review", kind: "", title: "Saves it, then Claude reads what follows from it and suggests what to do", onClick: () => save(inPlace, true) }];
   if (!version) actions.push({ label: "Save", kind: "primary", onClick: () => save(false) });
   else actions.push({ label: "Save as a new version", kind: inPlace ? "" : "primary", onClick: () => save(false) });
   if (inPlace) actions.push({ label: "Save", kind: "primary", onClick: () => save(true) });
@@ -252,7 +251,6 @@ async function edit(L, kind, version) {
       h("p", { class: "small muted" }, about),
       area,
       h("div", { class: "field" }, h("label", {}, "Note (optional)"), note),
-      ramify.el,
       out,
     ],
     actions,

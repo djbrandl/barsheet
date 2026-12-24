@@ -35,7 +35,7 @@ A line has a **current sound** when a placed sound's `made_from` matches the lin
 ## What `fp affected` reports
 - `stale-voice` on `line:<sid>/<lNN>`: a sound made from an earlier text of the line (cause `text`), or spoken with
   another voice than the line's effective voice now (cause `voice`); one entry per cause.
-- `missing` on `line:<sid>/<lNN>`: the line's speaker has no voice (cause `voice <who>`); on `audio:<sid>/<aNN>`: the
+- `missing` on `line:<sid>/<lNN>`: the line's speaker has no voice (cause `voice <who>`) and no placed sound speaks the line as it is; on `audio:<sid>/<aNN>`: the
   sound was made from a line the scene no longer has (cause `line lNN`).
 
 ## The song brief

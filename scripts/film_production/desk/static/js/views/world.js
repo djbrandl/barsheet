@@ -8,7 +8,7 @@
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, modal, spinner, errorText, moreMenu, toast } from "../ui.js";
 import { activityItem, toastUndo } from "../activity.js";
-import { fieldForm, opAction, ramifyToggle, withDialogRamify, saveNotices } from "../form.js";
+import { fieldForm, opAction, saveNotices } from "../form.js";
 import { openProjectFacts } from "../forms.js";
 import { stepHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
@@ -41,10 +41,9 @@ const filmValues = (f) => ({ title: f.title || "", about: f.about || "", length:
 /** A dialog holding one film form, with the dialog's one "What does this touch?" box in its footer; `field`: the label
     of the field to start on. */
 function filmDialog(title, build, field = null) {
-  const ramify = ramifyToggle();
   const body = h("div", { class: "fm-dialog" });
-  const m = modal({ title, body, wide: true, foot: [ramify.el] });
-  withDialogRamify(ramify, () => add(body, build(m)));
+  const m = modal({ title, body, wide: true });
+  add(body, build(m));
   const first = (field && body.querySelector(`[aria-label="${field}"]`)) || body.querySelector("input:not([type=checkbox]), textarea");
   if (first) first.focus();
   return m;

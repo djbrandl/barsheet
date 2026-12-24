@@ -10,7 +10,7 @@ import { h, add, clear, fmt, button, moreMenu, promptDialog, attempt, toast, err
 import { richText } from "../markdown.js";
 import { face, titled } from "../icons.js";
 import { activityItem } from "../activity.js";
-import { itemHref, itemLabel, threadOf, ramifyToggle, runOp } from "../form.js";
+import { itemHref, itemLabel, threadOf, runOp } from "../form.js";
 import { factTime, factKind, factCaution, withoutWords } from "../facts.js";
 import { arrivalsLine } from "../arrivals.js";
 import { draftButton } from "../routines.js";
@@ -309,7 +309,6 @@ export function learnComposer(L) {
   const area = h("textarea", { class: "textarea", rows: 2, attrs: { "aria-label": "A learning, in your words" } });
   const platform = h("input", { type: "checkbox" });
   const out = h("div", { class: "fm-out" });
-  const ramify = ramifyToggle();
   let busy = false;
   const save = button("Note it", {
     kind: "primary small",
@@ -318,7 +317,7 @@ export function learnComposer(L) {
       const text = area.value.trim();
       if (!text) return void (clear(out).appendChild(h("div", { class: "hint red" }, "Write the learning first.")));
       busy = true;
-      const res = await runOp(L.project, { op: "learn.add", text, platform: platform.checked }, { host: out, ramify, model: L.film.model });
+      const res = await runOp(L.project, { op: "learn.add", text, platform: platform.checked }, { host: out, model: L.film.model });
       busy = false;
       if (res) {
         if (area.value.trim() === text) area.value = "";
@@ -330,7 +329,7 @@ export function learnComposer(L) {
   L.learn = h("div", { class: "field ov-learnform" },
     h("label", {}, "Note a learning"),
     area,
-    h("div", { class: "row wrap" }, save, h("label", { class: "small" }, platform, " Also send it to the platform's inbox"), ramify.el),
+    h("div", { class: "row wrap" }, save, h("label", { class: "small" }, platform, " Also send it to the platform's inbox")),
     out);
   return L.learn;
 }
@@ -339,8 +338,7 @@ export function reviewAll(L, affected) {
   const items = affected.map((x) => `${itemLabel(x.item, L.film.model)} ${x.kind || ""}`.trim());
   let note = `${affected.length} out of date: ${items.join("; ")}`;
   if (note.length > 300) note = `${note.slice(0, 297)}...`;
-  const said = L.ctx.ramify ? L.ctx.ramify("project", null, { note }) : "The check could not be started from here.";
-  if (said !== "started") toast(said, "info");
+  toast(L.ctx.review({ note }), "info");
 }
 
 /**

@@ -4,7 +4,7 @@
 
 import { api } from "./api.js";
 import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast } from "./ui.js";
-import { fieldForm, opAction, runOp, ramifyToggle, saveNotices, withDialogRamify, refusalView } from "./form.js";
+import { fieldForm, opAction, runOp, reviewButton, saveNotices, withoutReview, refusalView } from "./form.js";
 import { toastUndo } from "./activity.js";
 import { sourceFields } from "./sources.js";
 
@@ -65,18 +65,16 @@ function voicesBlock(again) {
 
 /**
  * Open a dialog that loads the model, builds its forms with `build(data, again)` -> {el, refresh?(data)} and re-reads
- * after every save that leaves it open (`again()`), telling the shell; `added(res)` closes it with a notice (saved). `ramify` false: no "What does this touch?" in it. Returns nothing; the dialog returns focus to what opened it.
+ * after every save that leaves it open (`again()`), telling the shell; `added(res)` closes it with a notice (saved). `review` false: no "with agent review" beside its saves. Returns nothing; the dialog returns focus to what opened it.
  */
-export function formDialog(ctx, title, { inbox = false, ramify: asks = true, build }) {
+export function formDialog(ctx, title, { inbox = false, review = true, build }) {
   const project = ctx.project;
   const body = h("div", { class: "fm-dialog" }, h("div", { class: "muted" }, spinner(), " Reading the model..."));
   let closed = false;
   let built = null;
   // a view that holds its redraws while a dialog is up passes `dialogOpened` / `dialogClosed` on the ctx
   if (ctx.dialogOpened) ctx.dialogOpened();
-  // one "What does this touch?" for the whole dialog, in its footer: every save in the dialog reads it
-  const ramify = asks ? ramifyToggle() : { el: null, checked: () => false };
-  const m = modal({ title, body, wide: true, foot: [ramify.el], onClose: () => { closed = true; if (ctx.dialogClosed) ctx.dialogClosed(); } });
+  const m = modal({ title, body, wide: true, onClose: () => { closed = true; if (ctx.dialogClosed) ctx.dialogClosed(); } });
   const again = async () => {
     try {
       const data = await loadAll(project, inbox);
@@ -90,7 +88,8 @@ export function formDialog(ctx, title, { inbox = false, ramify: asks = true, bui
   loadAll(project, inbox).then(
     (data) => {
       if (closed) return;
-      built = withDialogRamify(ramify, () => build(data, again, () => m.close(), (res, more) => saved(ctx, title, res, () => m.close(), more)));
+      const make = () => build(data, again, () => m.close(), (res, more) => saved(ctx, title, res, () => m.close(), more));
+      built = review ? make() : withoutReview(make);
       if (!built) return;
       clear(body).appendChild(built.el);
       const first = body.querySelector("input:not([type=checkbox]), textarea, select");
@@ -117,7 +116,7 @@ function saved(ctx, title, res, close, { said, go, after } = {}) {
   const notes = saveNotices(res);
   const words = [said || savedWords(title), ...notes,
     n ? `${n} ${n === 1 ? "thing does" : "things do"} not agree with the rest now: see Out of date.` : "",
-    res && res.change && res.change.ramify ? "Claude is checking what it touches." : ""].filter(Boolean).join(" ");
+    (res && res.review) || ""].filter(Boolean).join(" ");
   if (res && res.removed && res.change) toastUndo(ctx, words, { n: res.change.n });
   else toast(words, "ok", n || notes.length ? 9000 : 4000);
   if (after) after();
@@ -461,7 +460,7 @@ export function openLibraryForm(ctx, id) {
 export function openKreaPrompt(ctx, e) {
   const triggers = arr(e.look_now && e.look_now.settings && e.look_now.settings.triggers);
   return formDialog(ctx, `The prompt of ${e.id}, ${e.about || "a picture"}`, {
-    ramify: false, // it touches this one picture, which is not made yet
+    review: false, // it touches this one picture, which is not made yet
     build: (data, again, close, added) => {
       const guide = h("p", { class: "small muted" }, spinner(), " Reading the Krea guide...");
       const boxes = new Map();
@@ -554,7 +553,7 @@ export function openWantedAdd(ctx, preset = {}) {
 /** A wanted picture with the look of picture `e` and the subject written here (ref.samelook). */
 export function openSameLook(ctx, e, done) {
   return formDialog(ctx, `The look of ${e.id}, a different subject`, {
-    ramify: false, // a new entry, which nothing uses yet
+    review: false, // a new entry, which nothing uses yet
     build: (data, again, close, added) => {
       const fields = libFields(data, { made: false }).filter((f) => f.key !== "route");
       const first = (f) => (f.key === "about" ? { ...f, required: true, label: "What the new picture shows" } : f);
@@ -664,11 +663,10 @@ function h3Values(jb) {
 function gradeBlock(ctx, data, sc, jb, again) {
   const host = h("div", { class: "fm-block" });
   const facts = h("div", {});
-  // the result line and the ramify box live outside the repaint, so a save's lines stay after the re-read
+  // the result line lives outside the repaint, so a save's lines stay after the re-read
   const result = h("div", { class: "fm-out" });
-  const ramify = ramifyToggle();
   const go = async (body) => {
-    const res = await runOp(ctx.project, body, { host: result, ramify, model: data.model });
+    const res = await runOp(ctx.project, body, { host: result, model: data.model });
     if (res) await again();
   };
   add(host, h("h3", { class: "fm-title" }, "Grade"), facts, result);
@@ -679,8 +677,7 @@ function gradeBlock(ctx, data, sc, jb, again) {
       h("div", { class: "row wrap" },
         gradePill(job.grade),
         grades.includes("draft") && job.grade !== "draft" ? button("Make it a draft", { small: true, onClick: () => go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "draft" }) }) : null,
-        grades.includes("final") && job.grade !== "final" ? button("Make final", { small: true, onClick: () => go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "final" }) }) : null,
-        ramify.el));
+        grades.includes("final") && job.grade !== "final" ? button("Make final", { small: true, onClick: () => go({ op: "job.grade", scene: sc.sid, id: jb.id, grade: "final" }) }) : null));
   };
   paint(jb);
   return { el: host, refresh: (job) => paint(job) };
@@ -694,7 +691,6 @@ function refsBlock(ctx, data, sc, jb, again) {
   const at = h("input", { class: "input narrow", type: "number", step: "any", attrs: { "aria-label": "At, seconds (an anchor)" } });
   const pos = h("input", { class: "input narrow", type: "number", min: "1", step: "1", attrs: { "aria-label": "Position (empty: last)" } });
   const addOut = h("div", { class: "fm-out" });
-  const addRamify = ramifyToggle();
   let model = data.model;
   let job = jb;
   const fillPick = () => {
@@ -717,7 +713,7 @@ function refsBlock(ctx, data, sc, jb, again) {
       if (!/^\d+$/.test(pos.value.trim())) return add(addOut, h("div", { class: "hint red" }, "Position is a whole number."));
       body.pos = Number(pos.value);
     }
-    const res = await runOp(ctx.project, body, { host: addOut, ramify: addRamify, model });
+    const res = await runOp(ctx.project, body, { host: addOut, model });
     if (res) {
       at.value = "";
       pos.value = "";
@@ -774,7 +770,7 @@ function refsBlock(ctx, data, sc, jb, again) {
     h("p", { class: "small faint" }, "Up and Down change the order the entries are sent in; the role menu changes an entry's role."),
     list,
     listOut,
-    h("div", { class: "row wrap fm-addref" }, pick, role, at, pos, button("Add", { kind: "small primary", onClick: () => addRef() }), addRamify.el),
+    h("div", { class: "row wrap fm-addref" }, pick, role, at, pos, button("Add", { kind: "small primary", onClick: () => addRef() })),
     addOut,
     clearAll.el);
   return { el: host, refresh: (d, j) => { model = d.model; job = j; fillPick(); paint(); } };
@@ -1063,7 +1059,7 @@ export function openFlagAdd(ctx, item) {
   return formDialog(ctx, `Add a flag on ${item}`, {
     build: (data, again, close, added) => {
       const form = fieldForm({
-        project: ctx.project, op: "flag.add", fixed: { item }, saveLabel: "Add the flag", model: data.model,
+        project: ctx.project, op: "flag.add", fixed: { item }, saveLabel: "Add the flag", review: false, model: data.model,
         fields: [
           { key: "text", label: "What is wrong or worth a look", kind: "area", rows: 3, required: true },
           { key: "cause", label: "Cause", kind: "text", hint: "What it comes from, when you know." },
@@ -1133,37 +1129,34 @@ export function openTextForm(ctx, scope, kind, { textUrl = null, version = null,
       const area = h("textarea", { class: "textarea", rows: 16, id: `txt-${scope}-${kind}`, attrs: { spellcheck: "true" } });
       const note = h("input", { class: "input", type: "text", id: `txtnote-${scope}-${kind}` });
       const out = h("div", { class: "fm-out" });
-      const ramify = ramifyToggle();
       let busy = false;
       if (!textUrl) area.value = area.defaultValue = start;
       if (textUrl) {
         area.placeholder = "Reading the current version...";
         api.text(textUrl).then((r) => { if (!area.value) area.value = area.defaultValue = (r && r.text) || ""; area.placeholder = ""; }, (e) => { area.placeholder = ""; add(out, h("div", { class: "small amber" }, `The current text could not be read: ${errorText(e)}`)); });
       }
-      const save = button("Save as a new version", {
-        kind: "primary small",
-        onClick: async () => {
-          if (busy) return;
-          clear(out);
-          if (!area.value.trim()) return add(out, h("div", { class: "hint red", attrs: { role: "alert" } }, "Write the text first."));
-          if (kind === "beats" && start && area.value === start) return add(out, h("div", { class: "hint red", attrs: { role: "alert" } }, "Write your own words over the outline first."));
-          busy = true;
-          const body = { op: "text.new", scope, kind, text: area.value };
-          if (note.value.trim()) body.note = note.value.trim();
-          const res = await runOp(ctx.project, body, { host: out, ramify, model: data.model });
-          busy = false;
-          if (res) {
-            added(res, { said: `The ${what} ${kind === "beats" ? "are" : "is"} saved. This version is the one in use.` });
-            await refreshAll(ctx).catch(() => {});
-          }
-        },
-      });
+      const store = async (review) => {
+        if (busy) return;
+        clear(out);
+        if (!area.value.trim()) return add(out, h("div", { class: "hint red", attrs: { role: "alert" } }, "Write the text first."));
+        if (kind === "beats" && start && area.value === start) return add(out, h("div", { class: "hint red", attrs: { role: "alert" } }, "Write your own words over the outline first."));
+        busy = true;
+        const body = { op: "text.new", scope, kind, text: area.value };
+        if (note.value.trim()) body.note = note.value.trim();
+        const res = await runOp(ctx.project, body, { host: out, review, model: data.model });
+        busy = false;
+        if (res) {
+          added(res, { said: `The ${what} ${kind === "beats" ? "are" : "is"} saved. This version is the one in use.` });
+          await refreshAll(ctx).catch(() => {});
+        }
+      };
+      const save = button("Save as a new version", { kind: "primary small", onClick: () => store(false) });
       return {
         el: h("div", { class: "fm" },
           h("p", { class: "small muted" }, version ? `${textUrl ? `Starts from ${version}. ` : ""}Saving adds a version, which is then the one in use; the earlier ones stay.` : start ? "Write over the outline, or draft it another way: the headings are what the desk reads. Saving adds the first version." : "Saving adds the first version."),
           h("div", { class: "field" }, h("label", { htmlFor: area.id }, "Text"), area),
           h("div", { class: "field" }, h("label", { htmlFor: note.id }, "Note on this version"), note),
-          h("div", { class: "row wrap fm-foot" }, save, ramify.el),
+          h("div", { class: "row wrap fm-foot" }, save, reviewButton("Save", () => store(true))),
           out),
       };
     },

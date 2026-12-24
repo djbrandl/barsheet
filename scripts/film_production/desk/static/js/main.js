@@ -11,7 +11,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, openFile } from "./ui.js";
 import { icon } from "./icons.js";
-import { setRamifyStarter } from "./form.js";
+import { setReviewStarter } from "./form.js";
 import { STEPS, STEP_LABELS, stepHref, spendHref, runningHref, QUEUE_HREF } from "./nav.js";
 import { bindKeys } from "./keys.js";
 import { openJump } from "./jump.js";
@@ -203,7 +203,7 @@ function ctx() {
     setFocus,
     askClaude,
     discuss,
-    ramify,
+    review: (what) => panel.review(what),
     checkWorld: (done) => panel.checkWorld(done),
     buildRest: (film, title) => panel.buildRest(film, title),
     threads: threadList,
@@ -529,12 +529,6 @@ function changed() {
     if (state.project) refreshAll().catch(() => {});
     else if (state.space === PLATFORM_SPACE) Promise.resolve(updateView()).catch(() => {});
   }, 800);
-}
-
-/** What a change touches, asked in an item's discussion; resolves "started" or why it did not start. */
-function ramify(item, label, opts = {}) {
-  if (!state.project) return "There is no world open.";
-  return panel.ramify(item, label, opts);
 }
 
 // ----------------------------------------------------------------------------- shell rendering
@@ -988,8 +982,7 @@ async function start() {
   }
   mountDockEdge();
   panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, viewCtx: () => ctx() });
-  // a save made with "What does this touch?" ticked starts the check in the changed item's discussion, unopened
-  setRamifyStarter((change) => (change && change.item ? panel.ramifySaved(change.item, { change: change.id, fields: change.fields }) : "no change"));
+  setReviewStarter((change) => panel.review({ change })); // a save pressed with "agent review"
   bindKeys({ root: els.view, dock: els.dock, view: () => state.view, jump });
   // one key to the composer: "/" outside a field, or Ctrl+/ anywhere
   document.addEventListener("keydown", (e) => {

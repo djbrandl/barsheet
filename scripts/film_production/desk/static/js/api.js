@@ -110,6 +110,7 @@ export const api = {
   /** body: {film, file}: the film's finished song; file "" takes it off. */
   filmSong: (p, body) => request("POST", pUrl(p, "/song"), body),
   audioAdd: (p, body) => request("POST", pUrl(p, "/audio"), body),
+  // audioAdd's `line`: the spoken line a voice file says
   /** body: {scene, id, label?, at?, in?, gain?, mute?} */
   audioSet: (p, body) => request("POST", pUrl(p, "/audio/set"), body),
   audioRemove: (p, body) => request("POST", pUrl(p, "/audio/remove"), body),
@@ -166,7 +167,7 @@ export const api = {
   },
 
   // The model and its field saves (one route, one op per save).
-  /** body: {op, ...args, ramify?} -> {ok, lines, rev, change: {id, item, fields, ramify}, affected}. */
+  /** body: {op, ...args} -> {ok, lines, rev, change: {id, item, fields}, affected}. */
   set: (p, body) => request("POST", pUrl(p, "/set"), body),
   /** Everything a form needs, and the vocabularies: {scenes, cast, locations, library, learnings, flags, reports, vocab}. */
   model: (p, film) => request("GET", pUrl(p, "/model" + filmQuery(film))),

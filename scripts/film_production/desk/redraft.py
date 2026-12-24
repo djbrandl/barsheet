@@ -15,7 +15,8 @@ ROUTINES = {"script": "script-from-story", "beats": "beats-from-script", "plan":
             "prompt": "scenes-to-prompt"}
 A_TEXT = {"script": "a script", "beats": "beats", "plan": "a plan", "prompt": "a prompt"}
 GUIDES = {"stills": "stills", "previs": "pre-vis", "blockout": "blockout"}
-HOLD = {"stale-take": "take", "stale-package": "package", "stale-voice": "voice", "stale-report": "review"}
+HOLD = {"stale-take": "take", "stale-package": "package", "stale-voice": "voice", "stale-report": "review",
+        "older-guide": "guide"}
 
 
 def version(sl: dict) -> dict | None:
@@ -24,11 +25,12 @@ def version(sl: dict) -> dict | None:
 
 
 def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
-    """{steps, held, settle} of one film. found: fp affected's entries of it; has(routine): whether its file is there.
+    """{steps, apart, held, settle} of one film. found: fp affected's entries of it; has(routine): whether its file is there.
 
     A step: {key, kind, id, scene, label, current, since, follows, routine, can, why_not}. since: the version it is older
     than {what, v, date, kept}, or for a prompt {what: the parts of its brief that changed, changed: true}; follows: the label of the step above that it comes after, when only that one leaves it
-    behind. A held row: {key, act: take | package | voice | review | guide, label, why: [text], job}."""
+    behind. An apart row, what the director set by hand under a plan that says otherwise: {scene, label, why: [text], message:
+    what has Claude bring the plan to it}. A held row: {key, act: take | package | voice | review | guide, label, why: [text], job}."""
     data, steps, by, held = L.data, [], {}, {}
     older = {x["item"] for x in found if x["kind"] == "older-than"}
 
@@ -73,12 +75,16 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
     for s in steps:  # a prompt that knows what it was written from: what changed, by name
         if s["kind"] == "prompt" and briefs.get(s["key"]):
             s["since"] = {"what": briefs[s["key"]], "changed": True}
+    back = {x["item"] for x in found if x["kind"] == "older-than" and x["text"].endswith(" again")}
+    for s in steps:  # written from a version that was gone back from
+        if s["key"] in back:
+            s["since"]["back"] = True
     steps.sort(key=lambda s: order.index(s["kind"]))  # stable: scenes keep their order within a kind
 
     settle = []
     for x in found:
         act = HOLD.get(x["kind"])
-        if x["kind"] == "older-than":
+        if x["kind"] in ("older-than", "apart"):
             continue
         if act is None:
             settle.append(x)
@@ -87,6 +93,9 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
             hold(f"job:{jid}", act, f"a new take of {jid}", x["text"], jid)
         elif act == "package":
             hold(x["item"], act, f"the package of {x['item'].partition(':')[2]}", x["text"])
+        elif act == "guide":
+            sid, _, rung = x["item"].partition(":")[2].partition("/")
+            hold(x["item"], act, f"the {GUIDES[rung]} of {sid}", x["text"])
         else:
             ident = x["item"].partition(":")[2]
             hold(x["item"], act, f"the voice of line {ident.partition('/')[2]}" if act == "voice" else f"the review of {ident or 'the world'}",
@@ -104,7 +113,15 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
                      jb["id"])
             if ("prompt", jb["id"]) in by and (L.dir / "jobs" / jb["id"] / "package.json").is_file():
                 hold(f"job:{jb['id']}", "package", f"the package of {jb['id']}", "it was written from the prompt as it is now")
-    return {"steps": steps, "held": list(held.values()), "settle": settle}
+    apart = []
+    for sc in scenes:
+        said = [x for x in found if x["kind"] == "apart" and x["item"] == f"rung:{sc['id']}/plan"]
+        if said:
+            apart.append({"scene": sc["id"], "label": f"the plan of {sc.get('name') or sc['id']}", "why": [x["text"] for x in said],
+                          "message": f"Write the next version of the plan of {sc['id']} so that it says what I set by hand: "
+                          + "; ".join(x["text"] for x in said) + ". The scene and its shots hold my words (fp brief). Keep the rest of the plan "
+                          "as it is. Start nothing."})
+    return {"steps": steps, "apart": apart, "held": list(held.values()), "settle": settle}
 
 
 def message(film: dict) -> str:

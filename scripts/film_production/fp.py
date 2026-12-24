@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, cut, files as files_, model, requests_store  # noqa: E402
+from film_production.core import base, cut, files as files_, model, requests_store, sources, spoken  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -366,6 +366,8 @@ class Ledger:
         was = self._as_read() if self.text is not None else None
         keep_numbers(self.data, was)
         cut.keep_filmed(self.data, was, lambda sc, jb: _to_film(self, sc, jb))
+        if reverts is None:
+            sources.keep(self.data, was)
         if was is not None and bin_days(was) != bin_days(self.data):
             self.data["bin_since"] = stamp  # what is kept already gets the whole new time from here on (backups.goes)
         changed = changes.diff(was, self.data) if entries and was is not None else []
@@ -1874,7 +1876,7 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
     def voice_needs(sc, ln):
         v, who = line_voice(data, ln), ln.get("who")
         sound = any(sound_is_current(data, ln, x) for x in line_sounds(sc, ln["id"]))
-        return [_need(f"voice:{who}", "voice", f"{who}'s voice", v, None, None, v or "no voice"),
+        return [_need(f"voice:{who}", "voice", f"{who}'s voice", v or sound, None, None, v or ("its own file" if sound else "no voice")),
                 _need(f"line:{sc['id']}/{ln['id']}", "line", f"{who}: {ln['text'][:50]}", sound, None, None,
                       "a current sound" if sound else "no sound made from this text and voice")]
 
@@ -2382,7 +2384,7 @@ def _list_entries(entries: dict, empty: str) -> None:
 def entry_fields(e: dict) -> str:
     """A cast or place entry's fields as words; its state is shown on its own and its state log never."""
     return ", ".join(f"{k} {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in e.items()
-                     if v not in (None, "") and k not in ("state", "state_log", "made_by", "sheet_sha1", "plate_sha1"))
+                     if v not in (None, "") and k not in ("state", "state_log", "made_by", "sheet_sha1", "plate_sha1", "drawn_from"))
 
 
 # what being locked holds: these fields of the entry and its removal (None: every field)
@@ -5498,38 +5500,36 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
             add(PROJECT, "length", f"every scene is planned and they run {num(round(sum(lengths), 3))} s; "
                 f"{whose} target is {num(target)} s", "target length")
 
-    def date_of(sl):  # when the current version's words are from: registered, or edited in place later
-        c = current(sl)
-        return (max(c.get("date") or "", c.get("edited") or "") or None) if c else None
+    def older(sl, up, up_slot, what, one=True, the="the"):
+        """The sentence for a text that was not made from what is in use above it now; None when it was."""
+        if not (gone := sources.changed(sl, up, up_slot)):
+            return None
+        then, now_ = gone
+        be, are = ("was", "is") if one else ("were", "is")
+        if sources.back(then, now_):
+            return f"{what} {be} written from {up} {then['v']}; the {up} in use {'are' if up == 'beats' else are} {now_['v']} again"
+        if (now_.get("edited") or "") > (now_.get("date") or ""):
+            return f"{what} {be} written before {the} current {up} {'were' if up == 'beats' else 'was'} last edited"
+        return f"{what} {be} registered before {the} current {up}"
 
-    def edited_last(sl):  # the date date_of gives is an edit's
-        c = current(sl) or {}
-        return (c.get("edited") or "") > (c.get("date") or "")
-
-    scripts, script_edited = {}, {}
-    for f in films_in_order(data):
-        story_edited, script_edited[f["id"]] = (edited_last(slot("film", f, k)) for k in FILM_KINDS)
-        story, script = date_of(slot("film", f, "story")), date_of(slot("film", f, "script"))
-        scripts[f["id"]] = script
-        if story and script and script < story:  # older-than: built before what it is built from
-            add("script", "older-than", ("the current script was written before the current story was last edited"
-                                         if story_edited else
-                                         "the current script was registered before the current story")
-                + ("" if single else f" (film {f['id']})"), "story")
+    for f in films_in_order(data):  # older-than: made from something else than what is in use above it now
+        if said := older(slot("film", f, "script"), "story", slot("film", f, "story"), "the current script"):
+            add("script", "older-than", said + ("" if single else f" (film {f['id']})"), "story")
     for sc in scenes_in_order(data):
         sid = sc["id"]
-        script = scripts.get(sc.get("film"))
-        beats, plan = date_of(slot("scene", sc, "beats")), date_of(slot("scene", sc, "plan"))
-        if script and beats and beats < script:
-            add(f"rung:{sid}/beats", "older-than",
-                f"{sid}'s current beats were written before the current script was last edited"
-                if script_edited.get(sc.get("film")) else
-                f"{sid}'s current beats were registered before the current script", "script")
-        if beats and plan and plan < beats:
-            add(f"rung:{sid}/plan", "older-than", f"{sid}'s current plan was registered before its current beats",
-                "beats")
+        plan = max((c := current(slot("scene", sc, "plan")) or {}).get("date") or "", c.get("edited") or "") or None
+        if said := older(slot("scene", sc, "beats"), "script", sources.above(data, "beats", sc), f"{sid}'s current beats", one=False):
+            add(f"rung:{sid}/beats", "older-than", said, "script")
+        if said := older(slot("scene", sc, "plan"), "beats", slot("scene", sc, "beats"), f"{sid}'s current plan", the="its"):
+            add(f"rung:{sid}/plan", "older-than", said, "beats")
+        for kind in sources.GUIDES:  # one that does not say what it was made from is not judged
+            if (gone := sources.changed(slot("scene", sc, kind), "plan", slot("scene", sc, "plan"))) and gone[0]:
+                add(f"rung:{sid}/{kind}", "older-guide", f"{sid}'s {kind} {current(slot('scene', sc, kind))['v']} was made from plan "
+                    f"{gone[0]['v']}; the plan in use is {gone[1]['v']}" + (", edited since" if gone[0]["v"] == gone[1]["v"] else ""), "plan")
+        for r in sources.apart(sys.modules[__name__], L, sc):
+            add(f"rung:{sid}/plan", "apart", sources.apart_words(sc, r), f"{r['id']}.{r['key']}")
         for jb in standing_jobs(sc):
-            prompt = date_of(slot("job", jb, "prompt"))
+            prompt = max((c := current(slot("job", jb, "prompt")) or {}).get("date") or "", c.get("edited") or "") or None
             if isinstance((current(slot("job", jb, "prompt")) or {}).get("brief"), dict):  # it says what it was written from
                 if other := world.job(jb["id"]).behind():
                     add(f"job:{jb['id']}", "older-than", f"changed since job {jb['id']}'s current prompt was written: {', '.join(other)}",
@@ -5567,6 +5567,8 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
                 add(f"audio:{sid}/{x['id']}", "missing", f"sound {x['id']} was made from line {mf.get('line')}, which "
                     f"{sid} no longer has", f"line {mf.get('line')}")
                 continue
+            if x.get("mute") and any(sound_is_current(data, ln, y) for y in line_sounds(sc, ln["id"]) if y is not x):
+                continue  # it is silent, and another speaks the line as it is
             if mf.get("text_sha1") != text_sha1(ln["text"]):
                 add(f"line:{sid}/{ln['id']}", "stale-voice", f"sound {x['id']} was made from an earlier text of line "
                     f"{ln['id']}", "text")
@@ -5574,8 +5576,8 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
             if mf.get("voice_id") != now_voice:
                 add(f"line:{sid}/{ln['id']}", "stale-voice", f"sound {x['id']} of line {ln['id']} was spoken with "
                     f"voice {mf.get('voice_id') or 'none'}; the line's voice is {now_voice or 'none'} now", "voice")
-        for ln in lines.values():
-            if not line_voice(data, ln):
+        for ln in lines.values():  # one spoken outside the desk, its file dropped in, needs no voice here
+            if not line_voice(data, ln) and not any(sound_is_current(data, ln, x) for x in line_sounds(sc, ln["id"])):
                 who = ln.get("who")
                 add(f"line:{sid}/{ln['id']}", "missing", f"line {ln['id']}'s speaker {who} has no voice"
                     + ("" if who == NARRATOR or who in cast else f" ({who} is not in the cast)"), f"voice {who}")
@@ -5617,6 +5619,20 @@ def cmd_affected(a):
     for x in found:
         print(f"{x['kind']:<13} {x['item']}: {x['text']}")
     print(f"affected: {len(found)}")
+    for x in sources.pictures_behind(L.data) if not a.film else ():
+        print(f"worth a look  {x['item']}: {x['text']}")
+    return 0
+
+
+def cmd_still_right(a):
+    """fp still-right <item>: what is out of date still fits as it is: it is kept as made from what is in use now. For a scene:
+    what the director set by hand stays beside what the plan says."""
+    L = Ledger(a.project).load()
+    said = sources.still_right(sys.modules[__name__], L, check_item(L, a.item))
+    if said is None:
+        raise UserError(f"{a.item} has nothing that was made from something else")
+    L.save(f"still right as it is: {said}")
+    print(f"still right as it is: {said}")
     return 0
 
 
@@ -8552,6 +8568,10 @@ def build_parser() -> Parser:
     s.add_argument("item", help="a scene, shot or job id, or cast:<name>, location:<name>")
     s.add_argument("--json", action="store_true")
 
+    s = sub("still-right", cmd_still_right)
+    s.add_argument("item", help="script, film:<fid> (its script), rung:<sid>/<kind>, job:<jid> (its prompt), scene:<sid> (what was set "
+                                "by hand beside its plan), shot:<id>, cast:<name>, location:<name> (their pictures)")
+
     s = sub("made", cmd_made)
     s.add_argument("item", help="scene:<sid>, shot:<id>, job:<jid>, cast:<name>, location:<name>")
     s.add_argument("keys", nargs="?", help="the properties, comma-separated")
@@ -8756,6 +8776,8 @@ def panel_refusal(a) -> str | None:
         return f"making final job {a.jid} a draft"
     if a.cmd == "revert":  # it can put back a verdict, a lock or a grade as easily as a title
         return f"undoing change {a.n}"
+    if a.cmd == "still-right":
+        return f"saying that {a.item} is still right as it is"
     if a.cmd == "archive":
         return "saving an archive of the world"
     if a.cmd == "open-archive":

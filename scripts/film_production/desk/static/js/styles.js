@@ -141,7 +141,7 @@ function openNew(ctx, how, { model, dropBox }) {
 // ----------------------------------------------------------------------------- a style that is there
 function openStyleForm(ctx, id) {
   return formDialog(ctx, "Edit the style", {
-    ramify: false,
+    review: false,
     build: (data, again, close, added) => {
       const k = arr(data.model.styles).find((x) => x.id === id);
       if (!k) return { el: h("p", { class: "red" }, "This style is not there any more.") };
