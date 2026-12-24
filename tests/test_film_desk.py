@@ -1346,6 +1346,30 @@ def test_a_stalled_upload_is_dropped_and_leaves_no_temp_file_and_old_ones_are_sw
         d.close()
 
 
+def test_a_video_the_browser_stops_reading_is_let_go_without_an_error(tmp_path, caplog):
+    """A paused player reads a part and no more. That is no failure, and nothing of the desk's own goes out in the middle of the file."""
+    d = Desk(tmp_path, socket_timeout=1.0)
+    try:
+        touch(d.alpha / "jobs/j_a/long.mp4", b"v" * 40_000_000)
+        s = socket.create_connection(("127.0.0.1", d.port), timeout=15)
+        s.sendall(f"GET /media/alpha/jobs/j_a/long.mp4 HTTP/1.1\r\nHost: 127.0.0.1:{d.port}\r\n\r\n".encode())
+        got = s.recv(4096)
+        time.sleep(3)  # longer than the desk waits for a reader
+        try:
+            while more := s.recv(1 << 20):  # what was on its way, until the desk closes
+                got += more
+        except ConnectionError:
+            pass
+        s.close()
+        head, _, body = got.partition(b"\r\n\r\n")
+        assert b" 200 " in head and 0 < len(body) < 40_000_000 and body.count(b"v") == len(body)
+        assert [r for r in caplog.records if r.levelname == "ERROR"] == []
+        status, body, _ = d.get("/media/alpha/jobs/j_a/long.mp4", headers={"Range": "bytes=39999990-"})  # the rest, when it plays on
+        assert (status, len(body)) == (206, 10)
+    finally:
+        d.close()
+
+
 def test_a_message_that_cannot_be_encoded_never_takes_a_slot(claude_desk):
     d = claude_desk
     status, body, _ = d.post("/api/claude", raw=b'{"project":"alpha","message":"hi \\ud800"}', ctype="application/json")

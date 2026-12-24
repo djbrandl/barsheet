@@ -7292,7 +7292,11 @@ def make_handler(app: App):
                     chunk = fh.read(min(CHUNK, left))
                     if not chunk:
                         break
-                    self.wfile.write(chunk)
+                    try:
+                        self.wfile.write(chunk)
+                    except TimeoutError:  # a paused or buffered video: the browser reads no further, and asks for the rest when it needs it
+                        self.close_connection = True  # never an answer of our own in the middle of the file
+                        return
                     left -= len(chunk)
 
     return Handler
