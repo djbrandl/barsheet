@@ -1,7 +1,7 @@
 // barsheet: Pick (#/p/<world>/f/<film>/pick[/<job>[/<take n>] | scene:<id> | shot:<id>], or /pick/compare:<job>: compare.js).
 // The scene's rows above choose a take; the page is that take: the player, what it was made from, and the director's
-// notes. Use this take, Not this one and Note are in the bar. Not this one asks what is wrong beside the player, and "Go
-// again" carries it into the run's next prompt. The player is never built again while the take is the same.
+// notes. Use this take, Not this one and Note are in the bar. Not this one asks what is wrong beside the player, and "Have
+// Claude fix the prompt" carries it into the run's next prompt. The player is never built again while the take is the same.
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, field, spinner, toast, attempt, modal, errorText, isTyping, lightbox, openFile } from "../ui.js";
@@ -489,7 +489,7 @@ function renderBar(job, take) {
   S.barSig = sig;
   const run = { label: "Go to its run", href: jobHref(S.ctx, "shots", job) };
   if (turned) {
-    setBar({ state: is === "rejected" ? "Set aside already." : "", main: { label: "Go again with this fixed", icon: "claude", title: "Claude rewrites the prompt with what you say here. You start the run.", onClick: () => setAside(job, take, true) },
+    setBar({ state: is === "rejected" ? "Set aside already." : "", main: { label: "Have Claude fix the prompt", icon: "claude", title: "Claude rewrites the prompt with what you say here. You start the run.", onClick: () => setAside(job, take, true) },
       others: [{ label: "Back", kind: "ghost", onClick: () => { S.turning = null; render(); } }, { label: "Just set it aside", onClick: () => setAside(job, take, false) }] });
     return;
   }
@@ -506,7 +506,7 @@ function renderBar(job, take) {
   setBar({ ...spec, what: titleOf(key), more: [
     f && f.exists ? ["Ask Gemini what it sees", () => openRun(S.ctx, { kind: "review", item: key, label: titleOf(key) })] : null,
     ["Use my own video", ownOther(job).onClick],
-    is === "rejected" ? ["Go again with something fixed", () => turnDown(job, take)] : null,
+    is === "rejected" ? ["Have Claude fix the prompt", () => turnDown(job, take)] : null,
     f && f.exists && f.url ? ["Save the file", () => { const a = h("a", { href: f.url, download: f.name }); document.body.appendChild(a); a.click(); a.remove(); }] : null,
     ["Write what worked in the take log", () => openCall(job, take)],
     activityItem(S.ctx, key, titleOf(key))] });
