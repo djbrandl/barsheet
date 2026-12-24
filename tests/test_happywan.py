@@ -15,8 +15,9 @@ sys.path.insert(0, str(REPO / "tests"))
 from test_seedance_http import RUNNER, VIDEO, Answer, do, job_of  # noqa: E402
 from test_targets import add_job, build, comp, fp, has, held, load, png, save, targets, touch  # noqa: E402
 
-from film_production import happywan_lint, prompt_lint, takes  # noqa: E402
-from film_production.core import happywan  # noqa: E402
+from film_production import guide_lint, prompt_lint, takes  # noqa: E402
+from film_production.core.happywan import MODEL as happywan  # noqa: E402
+from film_production.core.paid import PAID  # noqa: E402
 
 HW = dict(target="happywan", route="happywan", h3=None)
 GOOD = """Image 1 is the Baker: keep her face, silver bob and white apron. Image 2 is the shop: keep its layout and light.
@@ -35,7 +36,7 @@ Rules: the same faces, clothes, counter and lamp in every shot.
 
 def broken(text, *sent, duration=12, music=False) -> dict:
     return {r["id"].removeprefix("happywan-"): [x["says"] for x in r["hits"]]
-            for r in happywan_lint.rows(text, *sent, duration=duration, music=music) if r["state"] == "broken"}
+            for r in guide_lint.rows("happywan", text, *sent, duration=duration, music=music) if r["state"] == "broken"}
 
 
 # --------------------------------------------------------------------------- the prompt check
@@ -87,15 +88,15 @@ def test_the_ways_a_shot_is_timed_are_read(text, times):
 
 # --------------------------------------------------------------------------- prices and quality
 def test_each_quality_has_its_price_and_a_guide_adds_its_seconds():
-    usd = {q: happywan.price(*happywan.QUALITIES[q], 10, 0)["usd"] for q in happywan.QUALITIES}
+    usd = {q: happywan.price(x.route, x.res, 10, 0)["usd"] for q, x in happywan.qualities.items()}
     assert usd == {"480p": 0.5, "720p": 1.0, "1080p": 2.0, "prime-480p": 0.68, "prime-720p": 1.4, "prime-1080p": 2.8}
     assert happywan.price("happywan", "480p", 10, 10)["usd"] == 1.0
-    for q, (route, res) in happywan.QUALITIES.items():  # one owner of the rates: the take log says the same
-        assert takes.price(10, res, 0, route) == pytest.approx(usd[q])
+    for q, x in happywan.qualities.items():  # one owner of the rates: the take log says the same
+        assert takes.price(10, x.res, 0, x.route) == pytest.approx(usd[q])
     with pytest.raises(takes.UserError):
         takes.price(46, "480p", 0, "happywan")
     assert (takes.rates_date("happywan"), takes.model_of("happywan-prime"), takes.model_of("fal")) == \
-        (happywan.RATES_DATE, "happywan-prime", takes.DEFAULT_MODEL)
+        (happywan.rates_date, "happywan-prime", takes.DEFAULT_MODEL)
 
 
 def test_a_job_is_aimed_at_happywan_and_its_quality_is_chosen(tmp_path, capsys):
@@ -209,8 +210,8 @@ def test_a_take_goes_to_replicate_once_and_is_registered(tmp_path, monkeypatch, 
     assert go() == "" and net.sent == net.uploads == []  # the check sends nothing
     assert go("--go", "--confirmed=" + json.dumps({"usd": job["price"]["usd"], "mark": mark})) == ""
     (url, body), = net.sent
-    route, res = happywan.QUALITIES[quality]
-    assert url == f"https://api.replicate.com/v1/models/{happywan.MODELS[route]}/predictions"
+    route, res = happywan.qualities[quality].route, happywan.qualities[quality].res
+    assert url == f"https://api.replicate.com/v1/models/{happywan.ways[route].model}/predictions"
     sent = body["input"]
     assert (sent["resolution"], sent["duration"], sent["generate_audio"]) == (res, 5, True)
     if refs:
@@ -252,8 +253,8 @@ def test_the_desk_starts_a_happywan_take_and_logs_it_at_its_own_rates(desk):
 
 
 def test_a_missing_key_is_said_beside_start_and_nothing_starts(desk, monkeypatch, tmp_path):
-    route = desk.runs.sends_.ROUTES["happywan"]
-    monkeypatch.setattr(route, "key_file", tmp_path / "replicate_token.txt")
+    provider = desk.runs.sends_.ROUTES["happywan"].provider
+    monkeypatch.setattr(provider, "key_file", tmp_path / "replicate_token.txt")
     desk.mgr.runner = "live"
     said = "Replicate's key is missing, and nothing starts without it: put it in pipelines/film/tools/replicate_token.txt"
     f = desk.mgr.check_facts("alpha", "j")
@@ -269,3 +270,20 @@ def test_another_models_file_is_never_started_as_happywan(desk):
     touch(desk.p / "jobs/j/job.json", json.dumps({**spec, "route": "fal-seedance"}))
     with pytest.raises(desk.runs.RunError):
         desk.mgr._job(desk.p, "j")
+
+
+@pytest.mark.parametrize("was", PAID)
+@pytest.mark.parametrize("now", PAID)
+def test_a_run_moved_to_another_paid_model_can_start_there(desk, was, now):
+    """The job.json of the model it had is written again when the run is opened; until then nothing is said to stand in its way."""
+    for t in (was, now):
+        if job_of(desk.p)["target"] != t:
+            assert do(desk.p, "job", "s01", "set", "j", "--target", t) == 0
+        if not job_of(desk.p)["prompt"]["current"]:  # each model has a prompt of its own
+            assert do(desk.p, "review", "j", "prompt", "v1", "use") == 0
+        if t == was:
+            assert do(desk.p, "package", "j", "--write") == 0
+    L = fp.Ledger(str(desk.p)).load()
+    assert desk.mgr.run_view(desk.p.resolve(), L, job_of(desk.p)) == {"kind": "paid", "route": PAID[now].route, "why_not": None}
+    r = desk.mgr.prepare("alpha", "j")
+    assert r["ok"] and json.loads((desk.p / "jobs/j/job.json").read_text(encoding="utf-8"))["route"] == PAID[now].route, r

@@ -601,7 +601,7 @@ def test_every_route_keeps_its_key_at_home(live):
         with pytest.raises(m.NoAnswer):
             m.ROUTES[r].submit(rq, s, "k", body, {"version": "v", "model": "m"})
         with pytest.raises(SystemExit):
-            m.ROUTES[r].upload(rq, s, "k", m.piece(live.picture))
+            m.ROUTES[r].provider.upload(rq, s, "k", m.piece(live.picture))
     m.ws_quote(rq, s, "k", body, {})
     assert len(calls) > 8 and all(follow is False for _, follow in calls)
 
@@ -762,9 +762,9 @@ def test_a_take_does_not_remember_a_sound_its_route_drops(live, monkeypatch):
     monkeypatch.setattr(live.mod, "preflight", lambda r, job, inp, prompt, media, *a: ([], {
         "text": prompt, "usd": 1.0, "keep": None, "images": media["image"], "videos": [], "audios": [], "lint": None, "lint_ok": True}))
     monkeypatch.setattr(live.mod, "ledger_gate", lambda *a: (True, "gate"))
-    monkeypatch.setattr(route, "upload", lambda rq, s, key, f: "https://cdn.test/" + f.name)
+    monkeypatch.setattr(route.provider, "upload", lambda rq, s, key, f: "https://cdn.test/" + f.name)
     monkeypatch.setattr(route, "submit", lambda *a: {"prediction_id": "k1", "poll_url": "https://api.test/k1"})
-    monkeypatch.setattr(route, "fetch", lambda *a: ("stop", "x"))
+    monkeypatch.setattr(route.provider, "fetch", lambda *a: ("stop", "x"))
     assert "resume with --resume k1" in live.go("--go")
     made = json.loads((live.jd / "take_1.json").read_text(encoding="utf-8"))["sent"]["made_with"]
     assert [r["id"] for r in made["refs"]] == ["r002"]

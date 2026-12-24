@@ -1708,7 +1708,7 @@ def test_direct_track_has_no_guide_rungs(capsys, proj):
     sc = scene(proj)
     assert fp.ladder(sc) == ("beats", "plan", "refs", "prompt", "draft", "final") and sc["status"] == "refs"
     line = next_line(capsys, proj)
-    assert line.startswith("NEXT: s01 prompt (track direct): fp job") and "--target seedance|happywan|h3" in line
+    assert line.startswith("NEXT: s01 prompt (track direct): fp job") and "--target seedance|happywan|magi|h3" in line
     out = ok(capsys, "job", proj, "s01", "add", "j1", "--shots", TAVERN_SHOTS, "--duration", "5", "--target", "h3",
              "--grade", "final")
     assert "job j1 added (final, h3)" in out

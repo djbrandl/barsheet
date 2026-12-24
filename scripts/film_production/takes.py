@@ -39,24 +39,18 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fp import FileLock, history  # noqa: E402  (the ledger's cross-process lock, here on a lock file beside the log; fp finds core)
-from film_production.core import happywan  # noqa: E402
+from film_production.core import paid  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LABELS = ("performance", "action", "test")
 RESOLUTIONS = ("480p", "720p", "1080p")
-# Seedance 2.5, 16:9, dollars per second. fal: pipelines/film/references/research/2026-10-31-fal-seedance25-api.md.
-# With a guide video fal bills guide seconds plus output seconds at 0.6 of the rate. Replicate: per output second.
-RATES = {
-    "fal": {"480p": 0.2205, "720p": 0.4730, "1080p": 1.164},
-    "replicate": {"480p": 0.4304, "720p": 0.9676},
-    **happywan.RATES,
-}
-RATES_DATE = "2026-10-31"
-FAL_GUIDE_FACTOR = 0.6
-DEFAULT_MODEL = "seedance-2.5"
+# dollars per second, by the log's route: each paid model's own (core/paid.py), and Seedance over Replicate, which old entries name
+RATES = {**{m.log_name(r): way.rates for m in paid.PAID.values() for r, way in m.ways.items()}, "replicate": {"480p": 0.4304, "720p": 0.9676}}
+DEFAULT = next(iter(paid.PAID.values()))  # a route nobody names is its
+RATES_DATE, DEFAULT_MODEL = DEFAULT.rates_date, DEFAULT.logged_as(DEFAULT.route)
 NOTE_AT_TAKES = 5
 CAP_TAKES = 7
-LOG_ROUTE = {"fal-seedance": "fal", "replicate": "replicate", **{r: r for r in happywan.MODELS}}  # job.json's route -> the log's; no other has rates on file
+LOG_ROUTE = {"replicate": "replicate", **{r: m.log_name(r) for m in paid.PAID.values() for r in m.ways}}  # job.json's route -> the log's; no other has rates on file
 TEXT_FIELDS = ("changed", "win", "fail", "verdict")
 LIST_FIELDS = ("facts", "flags", "assets")
 
@@ -66,12 +60,14 @@ class UserError(Exception):
 
 
 def rates_date(route: str) -> str:
-    return happywan.RATES_DATE if route in happywan.RATES else RATES_DATE
+    found = paid.by_log(route)
+    return found[0].rates_date if found else RATES_DATE
 
 
 def model_of(route: str) -> str:
     """The model a take of the route is made with, when nobody names one."""
-    return route if route in happywan.MODELS else DEFAULT_MODEL
+    found = paid.by_log(route)
+    return found[0].logged_as(found[1]) if found else DEFAULT_MODEL
 
 
 def now() -> str:
@@ -96,16 +92,14 @@ def price(seconds: float, res: str, guide: float = 0.0, route: str = "fal") -> f
         raise UserError(f"no {route} rate on file for {res} (known: {', '.join(RATES[route])})")
     if seconds <= 0 or guide < 0:
         raise UserError("seconds must be above 0 and guide seconds 0 or more")
-    if route == "fal" and not (4 <= seconds <= 30 and float(seconds).is_integer()):
-        raise UserError(f"fal renders 4 to 30 whole seconds; got {seconds:g}")
-    if route in happywan.MODELS and not (float(seconds).is_integer() and int(seconds) in happywan.DURATIONS):
-        raise UserError(f"HappyWan makes {happywan.DURATIONS[0]} to {happywan.DURATIONS[-1]} whole seconds; got {seconds:g}")
-    rate = RATES[route][res]
-    if route in happywan.MODELS:
-        return happywan.billed(route, seconds, guide) * rate
-    if route == "fal" and guide > 0:
-        return (seconds + guide) * rate * FAL_GUIDE_FACTOR
-    return seconds * rate
+    found = paid.by_log(route)
+    if not found:
+        return seconds * RATES[route][res]
+    m, way = found
+    if not (float(seconds).is_integer() and int(seconds) in m.durations):
+        raise UserError(f"{m.name} makes {m.durations[0]} to {m.durations[-1]} whole seconds; got {seconds:g}")
+    secs, rate = m.charge(way, res, seconds, guide)
+    return secs * rate
 
 
 def real_num(x) -> float | None:
@@ -120,11 +114,11 @@ def real_num(x) -> float | None:
 
 
 def asked(spec: dict) -> dict:
-    """What a job.json asks its runner for: {route, seconds (None: no number), res, guide: seconds of guide video}."""
+    """What a job.json asks its runner for: {route, seconds (None: no number), res, guide: the seconds of guide video that are charged}."""
     inp = spec.get("inputs") if isinstance(spec.get("inputs"), dict) else {}
-    seconds, videos = real_num(inp.get("duration")), inp.get("reference_videos")
+    seconds, videos, m = real_num(inp.get("duration")), inp.get("reference_videos"), paid.by_route(spec.get("route"))
     return {"route": spec.get("route"), "seconds": seconds, "res": inp.get("resolution") or "480p",
-            "guide": (seconds or 0.0) if isinstance(videos, list) and videos else 0.0}
+            "guide": (seconds or 0.0) if isinstance(videos, list) and videos and (m is None or m.guide_is_length) else 0.0}
 
 
 def a_price(x) -> float | None:

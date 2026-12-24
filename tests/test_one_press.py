@@ -288,7 +288,7 @@ def test_an_older_world_reads_as_it_was_and_is_not_written(drawn, capsys):
 def test_the_form_knows_what_a_new_job_can_send(pdesk):
     d = pdesk
     sc = d.get("/api/projects/beta/model")[1]["scenes"][0]
-    assert sc["pictures"]["seedance"] == fp.load_targets().SEEDANCE_MAX["image"] and "h3" in sc["pictures"]
+    assert sc["pictures"]["seedance"] == fp.load_targets().PICTURES_MAX["seedance"] and "h3" in sc["pictures"]
     assert all(j["by_hand"] is False for j in sc["jobs"])
     jid = sc["jobs"][0]["id"]
     touch(d.projects / f"beta/jobs/{jid}/job.json", json.dumps({"route": "fal-seedance", "inputs": {}}))

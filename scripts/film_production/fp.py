@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, clock, cut, files as files_, happywan, model, names as names_, requests_store, sources, spoken  # noqa: E402
+from film_production.core import base, clock, cut, files as files_, model, names as names_, paid, requests_store, sources, spoken  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -70,7 +70,7 @@ RUNG = {"beats": "beats", "plan": "plan", "stills": "stills", "previs": "previs"
 TRACKS = ("quick", "full", "direct")
 GUIDE_RUNGS = ("stills", "previs", "blockout")  # optional on the direct track, never required there
 MOTIONS = ("none", "context", "chain")  # what a local H3 run of the scene needs to hold continuity
-TARGETS = ("seedance", "happywan", "h3")  # the keys of the target registry (targets.py)
+TARGETS = (*paid.PAID, "h3")  # the keys of the target registry (targets.py)
 OWN = "own"  # a run whose takes are the director's own video files: no model, no prompt, nothing to start
 JOB_TARGETS = (*TARGETS, OWN)  # what a job can be aimed at
 GRADES = ("draft", "final")
@@ -650,7 +650,7 @@ def migrate(data) -> list[str]:
 def route_target(route) -> str | None:
     """A job's target from its provider route: one of TARGETS when the route names one, else None."""
     r = str(route or "").lower()
-    return OWN if r == OWN else next((t for t in ("h3", "seedance", "happywan") if t in r), None)
+    return OWN if r == OWN else next((t for t in ("h3", *paid.PAID) if t in r), None)
 
 
 def store_path(L: Ledger, p: Path) -> str:
@@ -1392,8 +1392,9 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
                                  f"then fp job {p} {sid} add <jid> --clip <clip.mp4> --shots ... --route ... "
                                  f"--duration S{cover}")
         missing = [jb["id"] for jb in jobs if not has_words(jb)]
-        if next(jb for jb in jobs if jb["id"] == missing[0]).get("target") == "happywan":
-            return say("prompt", f": /happywan-prompt-writing from fp brief {p} {missing[0]}, then "
+        m = paid.PAID.get(next(jb for jb in jobs if jb["id"] == missing[0]).get("target"))
+        if m and m.timed:
+            return say("prompt", f": /{m.skill} from fp brief {p} {missing[0]}, then "
                                   f"fp art {p} {missing[0]} prompt add {words_hint('prompt.txt')}")
         return say("prompt", f": /seedance-prompt-writing from the hand-off sheet, prompt_lint.py, then "
                               f"fp art {p} {missing[0]} prompt add {words_hint('prompt.txt')}")
@@ -4238,7 +4239,8 @@ def check_h3(job: dict, how: str | None = None) -> None:
 
 
 def default_route(target: str) -> str:
-    return {"h3": "h3-local", "happywan": "happywan", OWN: OWN}.get(target, "fal-seedance")
+    m = paid.PAID.get(target)
+    return m.route if m else {"h3": "h3-local", OWN: OWN}.get(target, "fal-seedance")
 
 
 def aimed_route(job: dict, target: str) -> str | None:
@@ -4286,7 +4288,7 @@ def set_sent(L: Ledger, a, job: dict, how: str) -> list[str]:
         return []
     can = load_targets().SETTINGS.get(job.get("target"))
     if can is None:
-        raise refusal(f"The {given[0]} is a setting of Seedance and HappyWan only.", how)
+        raise refusal(f"The {given[0]} is a setting of a paid model only: {paid.names('and', lambda m: m.name)}.", how)
     for k in given:
         if k != "sound" and (v := getattr(a, k)) not in can[k]:
             raise refusal(f"The {k} of a {job['target']} job is one of {', '.join(can[k])}: {v}.")
@@ -4400,7 +4402,7 @@ def _add_job(L: Ledger, a, sc: dict):
     if a.name is not None:
         job["name"] = a.name.strip() or None
         own(L, job, ["name"])
-    set_sent(L, a, job, f"fp job {L.cli} {sc['id']} set {a.jid} --target happywan")
+    set_sent(L, a, job, f"fp job {L.cli} {sc['id']} set {a.jid} --target {'|'.join(paid.PAID)}")
     inputs = job.setdefault("inputs", {})
     if clip:
         job["clip"] = clip
@@ -4485,7 +4487,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
             raise refusal("The route is empty.")
         job["route"] = a.route.strip()
         changed.append(f"route {job['route']}")
-    changed += set_sent(L, a, job, f"fp job {L.cli} SID set {job['id']} --target happywan")
+    changed += set_sent(L, a, job, f"fp job {L.cli} SID set {job['id']} --target {'|'.join(paid.PAID)}")
     inputs = job.setdefault("inputs", {})
     if a.video is not None:
         inputs["video"] = path_or_ref(L, a.video) if a.video else None
@@ -8967,8 +8969,8 @@ def build_parser() -> Parser:
     s.add_argument("--shots", help="optional on a draft")
     s.add_argument("--pictures", metavar="JSON", help="add: which cast sheets and plates of its shots a new job starts with, "
                                                       "[{\"cast\": NAME}, {\"location\": NAME}] (default: all)")
-    s.add_argument("--route", help="the provider route (default from the target: fal-seedance | h3-local | happywan)")
-    s.add_argument("--quality", help="a paid job's: HappyWan's size and version (default: 480p, a draft), Seedance's 720p or its 480p preview")
+    s.add_argument("--route", help="the provider route (default from the target: " + " | ".join([*(m.route for m in paid.PAID.values()), "h3-local"]) + ")")
+    s.add_argument("--quality", help="a paid job's: " + "; ".join(f"{m.name}'s {', '.join(m.qualities)} (default: {m.quality})" for m in paid.PAID.values()))
     s.add_argument("--aspect", metavar="W:H", help="a paid job's picture shape")
     s.add_argument("--sound", choices=["on", "off"], help="a paid job's: whether the model makes sound too (default: on)")
     s.add_argument("--duration", type=finite)

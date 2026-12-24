@@ -30,6 +30,10 @@ import re
 import sys
 from pathlib import Path
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from film_production.core.paid import PAID  # noqa: E402
+
 SECTIONS = ["Subject", "Action", "Camera", "Style", "Constraints"]
 GROUPS = ["Blockout fidelity and timing", "Reference fidelity", "Character and environmental continuity",
           "Audio and dialogue performance", "Final frame"]  # mechanic groups may sit between Reference fidelity and Final frame
@@ -659,8 +663,8 @@ def _blank_spoken(text):
 
 _T = r"(\d{1,2}:\d{2}(?:\.\d+)?|\d{1,3}(?:\.\d+)?)[ \t]*(s(?:ec(?:onds?|s)?)?\b)?"
 TAIL = r"(?:look|style|visual style|lighting|sound|audio|music|rules|locks?|consistency|continuity|constraints)"
-# a time range that opens a shot of a HappyWan prompt: "0-4s:", "00:00-00:04 Shot 1,", "Shot 3 (8-17.5s):", "Setup (0-3 s):"
-TIMED = re.compile(rf"(?:^[ \t>*_#-]*(?!{TAIL}\b)(?:\d{{1,2}}[ \t]+(?=\())?(?:[a-z][\w' -]{{0,30}}?[ \t]*)?[(\[:,]*[ \t]*|(?<=[.!?\"”)])[ \t]+)"
+# a time range that opens a shot of a timed prompt (HappyWan, MAGI-2): "0-4s:", "Shot 1 | 0-4 seconds | title", "00:00-00:04 Shot 1,", "Shot 3 (8-17.5s):", "Setup (0-3 s):"
+TIMED = re.compile(rf"(?:^[ \t>*_#-]*(?!{TAIL}\b)(?:\d{{1,2}}[ \t]+(?=\())?(?:[a-z][\w' -]{{0,30}}?[ \t]*)?[(\[:,|]*[ \t]*|(?<=[.!?\"”)])[ \t]+)"
                    rf"\**{_T}[ \t]*(?:[-–—]|to\b)[ \t]*{_T}[)\]*]*[ \t]*(?:[:|]|[-–—][ \t]|(?=(?:shot|beat)\b))", re.I | re.M)
 TAIL_LINE = re.compile(rf"^[ \t>*_#-]*{TAIL}\b[ \t*_]*(?::|[-–—]|$)", re.I | re.M)
 
@@ -731,7 +735,7 @@ class _Prompt:
             heads = list(re.finditer(r"^###(?!#)[^\n]*$", self.text[a:b], re.M))
             ends = [a + x.start() for x in heads[1:]] + [b]
             return [(f"phase {i}", a + x.end(), end, None, None) for i, (x, end) in enumerate(zip(heads, ends), 1)]
-        if self.target == "happywan":
+        if self.target in PAID and PAID[self.target].timed:
             timed = timed_shots(self.text)
             if timed:
                 return [(f"shot {i}", a, b, t0, t1) for i, (_, a, b, t0, t1) in enumerate(timed, 1)]
@@ -988,7 +992,7 @@ def laws(text, target=None, duration=None, music=False):
     prompt's own, around the place. read: the part of the law no text check can judge. listed: the law is only looked up
     in a list of words, so ok means none of them was found and not that the law is kept.
 
-    target: h3, seedance, happywan (its own rules are happywan_lint.py's) or None (only the laws that hold for any prompt); duration: the job's seconds (a chain's: one
+    target: h3, a paid model of core/paid.py (one whose prompt is timed has its own rules in guide_lint.py) or None (only the laws that hold for any prompt); duration: the job's seconds (a chain's: one
     segment's); music: the job sends a music reference, so a score was asked for. Notices only: lint() is the gate."""
     text = text.replace("\r\n", "\n")
     p = _Prompt(text, target, None if duration is None else float(duration))

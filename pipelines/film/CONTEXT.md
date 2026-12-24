@@ -15,6 +15,7 @@ An AI film or music video around one ledger (`projects/<name>/production.json`).
 | 6 Seedance prompt, take, finish | `pipelines/film/06-seedance/CONTEXT.md` |
 | 6 on local H3 | `pipelines/film/07-h3-local/CONTEXT.md` |
 | 6 on HappyWan | `pipelines/film/08-happywan/CONTEXT.md` |
+| 6 on MAGI-2 | `pipelines/film/09-magi/CONTEXT.md` |
 
 **Before writing or judging words, read their guide:** "Words and their guide" in `pipelines/film/references/craft/CONTEXT.md` names it.
 
@@ -22,6 +23,6 @@ When the step needs it, in `pipelines/film/references/`: `ledger.md`, `ledger-co
 
 - **Routines** by name: `pipelines/film/routines/CONTEXT.md`.
 - **Tools:** `scripts/film_production/`, `scripts/blender/`; paid runners: `pipelines/film/tools/`.
-- **A learning:** `fp learn <project> add --text "..."`; one that holds for every film adds `--platform` (`pipelines/film-platform/CONTEXT.md`).
+- **A learning:** `fp learn <project> add --text "..."`; one that holds for every film adds `--platform`.
 - **Done when:** the version is registered, and what I said of it is a note in my words (`fp note`); a session ends with `fp board` and `fp handoff`.
 - **Do NOT load:** another step's folder; `production.json`; older `HANDOFF_*.md`; anything about body motion.

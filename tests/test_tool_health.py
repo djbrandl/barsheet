@@ -6,7 +6,6 @@ stand-in for the one connection the page makes.
 from __future__ import annotations
 
 import builtins
-import importlib.util
 import io
 import json
 import socket
@@ -95,18 +94,12 @@ def paid_keys(monkeypatch, folder: Path, *there: str) -> None:
             touch(r["key"], "not a real key")
 
 
-def test_the_paid_routes_are_the_runners_own():
-    """Key names, key files and addresses are written out in tool_health.PAID: they must stay the runner's."""
-    spec = importlib.util.spec_from_file_location("seedance_http_read", server.LIVE_RUNNER)
-    http = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(http)
-    assert [r["route"] for r in health.PAID] == ["fal-seedance", "happywan"]  # the routes the desk starts takes on
-    hosts = {"fal": http.sends.FAL_QUEUE, "replicate": http.sends.RP_API}
+def test_the_paid_tools_are_the_providers_of_the_paid_models():
+    """One row for each provider a run can pay, with every model it makes; the runner reads the same table (sends.PROVIDERS)."""
+    assert [(r["id"], r["use"], r["host"]) for r in health.PAID] == [
+        ("fal", "Paid Seedance and MAGI-2 takes", "queue.fal.run"), ("replicate", "Paid HappyWan takes", "api.replicate.com")]
     for r in health.PAID:
-        route = http.ROUTES[r["route"]]
-        assert (r["env"], r["key"]) == (route.key_env, route.key_file)
         assert r["key"].parent == server.LIVE_RUNNER.parent and r["key"].match("*token*.txt")  # git ignores it there
-        assert hosts[r["id"]].split("/")[2] == r["host"]
 
 
 def test_stand_ins_are_named_and_contact_no_provider(make, comfy, tmp_path, monkeypatch):
@@ -138,7 +131,7 @@ def test_live_routes_say_which_key_is_missing_and_what_it_stops(make, comfy, tmp
     T = table(d)
     assert (T["fal"]["wired"], T["fal"]["key"]["state"]) == ("live", "no")
     assert T["fal"]["key"]["note"] == "fal_token.txt, or the variable FAL_KEY"
-    assert whys(T["fal"]) == {"a paid Seedance take": ["Its key is missing."]}
+    assert whys(T["fal"]) == {"a paid Seedance or MAGI-2 take": ["Its key is missing."]}
     assert (T["elevenlabs"]["wired"], T["elevenlabs"]["key"]["state"]) == ("none", "no")
     assert T["elevenlabs"]["key"]["note"] == "none.txt"
     assert whys(T["elevenlabs"]) == {"speaking a scene's lines": ["Its key is missing."]}
@@ -182,7 +175,7 @@ def test_what_does_not_answer_or_is_not_there_is_said(make, tmp_path, monkeypatc
     single = whys(T["comfyui"])["a single H3 render"]
     assert single[0].startswith("gone.py was not found")
     assert single[1] == f"ComfyUI does not answer at {away}. Start ComfyUI."
-    assert whys(T["fal"]) == {"a paid Seedance take": ["The paid runner is not set up on this desk.",
+    assert whys(T["fal"]) == {"a paid Seedance or MAGI-2 take": ["The paid runner is not set up on this desk.",
                                                        "queue.fal.run does not answer."]}
     assert whys(T["elevenlabs"]) == {"speaking a scene's lines": ["api.elevenlabs.io does not answer."]}
     assert T["claude"]["wired"] == T["gemini"]["wired"] == T["ffmpeg"]["wired"] == "none"
@@ -213,7 +206,7 @@ def test_a_connection_that_hangs_costs_only_its_own_answer(make, comfy, tmp_path
         hold.set()
     assert time.monotonic() - t0 < health.WAIT_S and len(asked) == 3
     assert T["fal"]["wired"] == "live" and T["fal"]["key"]["state"] == "no" and T["fal"]["reach"]["state"] == "no"
-    assert whys(T["fal"]) == {"a paid Seedance take": ["Its key is missing.", "queue.fal.run does not answer."]}
+    assert whys(T["fal"]) == {"a paid Seedance or MAGI-2 take": ["Its key is missing.", "queue.fal.run does not answer."]}
     assert whys(T["elevenlabs"])["speaking a scene's lines"][0] == "Its key is missing."
 
 

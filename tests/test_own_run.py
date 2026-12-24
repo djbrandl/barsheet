@@ -13,6 +13,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 from film_production import comfy_hand, fp, targets  # noqa: E402
+from film_production.core.seedance import MODEL  # noqa: E402
 from test_targets import SD, add_job, build, do, job_of, load, touch  # noqa: E402
 
 
@@ -119,7 +120,7 @@ def test_seedances_preview_shape_and_sound_are_sent_and_priced(p):
     got = compiled(p)[0]["job_json"]
     x = got["spec"]["inputs"]
     assert (x["resolution"], x["aspect_ratio"], x["generate_audio"], x["draft"]) == ("480p", "21:9", False, True)
-    assert targets.seedance_price(10, False, "480p")["usd"] < targets.seedance_price(10, False)["usd"]
+    assert MODEL.price("fal-seedance", "480p", 10)["usd"] < MODEL.price("fal-seedance", "720p", 10)["usd"]
 
 
 def test_h3s_steps_seed_and_loras_reach_the_renderer_and_a_missing_one_is_said(p, monkeypatch, tmp_path):

@@ -12,6 +12,8 @@ import hashlib
 import re
 from dataclasses import dataclass
 
+from .paid import PAID
+
 HAND, AI = "hand", "ai"
 OLD = {"plan": AI, "director": HAND}  # `who_by`, the shots' own mark before `made_by`
 NOTE = re.compile(r"^\s*\[\s*(sh\d{3,})\s*\|\s*([^\]]*)\]\s*(.*)$")
@@ -458,7 +460,6 @@ class Job(Thing):
     CALLED = ("name",)
     PROPS = (("name", "Name, in a few words", True), ("target", "Model", True), ("duration_s", "Length (s)", True))
     SETTINGS = ("quality", "aspect", "sound", "h3_mode", "h3_size", "h3_final", "steps", "h3_seed", "h3_loras")  # who set them is kept, and no prompt is written from them
-    LABELS = {"h3": "<Picture {}>", "seedance": "image_{}", "happywan": "Image {}"}
 
     def __init__(self, world: World, row: dict, path: tuple, scene: Scene):
         super().__init__(world, row, path)
@@ -480,15 +481,20 @@ class Job(Thing):
         """{sh010: where it starts in the job's file}."""
         return self.fp._to_film(self.L, self.scene.row, self.row).starts(self.scene.row)
 
+    def picture(self, n: int) -> str:
+        """What the prompt of the job's model calls its nth picture."""
+        t = self.row.get("target")
+        return PAID[t].file_name("image", n) if t in PAID else f"<Picture {n}>" if t == "h3" else f"picture {n}"
+
     def pictures(self) -> Part:
         lib = {e["id"]: e for e in self.fp.library_of(self.L.data)}
-        label, n, out = self.LABELS.get(self.row.get("target"), "picture {}"), 0, []
+        n, out = 0, []
         for r in self.row.get("refs") or []:
             e = lib.get(r.get("ref")) or {}
             of = ", ".join([*self.fp.links(e, "cast"), *self.fp.links(e, "locations")])
             if r.get("role") in self.fp.casting.PICTURES:
                 n += 1
-            name = label.format(n) if r.get("role") in self.fp.casting.PICTURES else str(r.get("role"))
+            name = self.picture(n) if r.get("role") in self.fp.casting.PICTURES else str(r.get("role"))
             out.append(Fact(str(r.get("ref")), name, " | ".join(x for x in (of, str(r.get("role")), str(e.get("about") or "")) if x)))
         return Part("pictures", "The pictures it sends, in this order", tuple(out), () if out else ("which pictures it sends",),
                     f"fp job {self.L.cli} {self.scene.id} ref {self.id} fill")
@@ -527,7 +533,7 @@ class Job(Thing):
         if not text or self.chained():
             return []
         said, out, shots, times = flat(text), [], self.shots, self.times()
-        timed = [x[3] for x in self.fp.sibling("prompt_lint").timed_shots(text)] if self.row.get("target") == "happywan" else []
+        timed = [x[3] for x in self.fp.sibling("prompt_lint").timed_shots(text)] if (m := PAID.get(self.row.get("target"))) and m.timed else []
         if len(shots) > 1:
             for i, s in enumerate(shots, 1):
                 at = times.get(s.short)

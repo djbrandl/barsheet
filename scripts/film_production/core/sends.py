@@ -1,5 +1,6 @@
 """What leaves this PC for money: the video providers (fal, WaveSpeed, Replicate) and the voice (ElevenLabs). Each one's address,
-where its key is kept and what a take costs there are written here and nowhere else, and no other program sends it anything.
+where its key where its key is kept and how it is asked are written here and nowhere else, and no other program sends it anything. What a model
+takes and costs is its own file's (paid_model.py).
 
 A key goes to its provider's own host only, and no redirect is followed with it: key_get() and key_post() for the video
 providers, voice_call() for the voice. What is uploaded is a Piece: the bytes that were read once and held to the sha1 that was confirmed, never a
@@ -23,9 +24,10 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
+from typing import Callable
 
-from . import files, happywan, requests_store as store
+from . import files, paid, requests_store as store
+from .paid_model import PaidModel
 
 KEYS = Path(__file__).resolve().parents[3] / "pipelines" / "film" / "tools"  # git ignores the key files there
 UA = "Mozilla/5.0"  # Replicate's API answered 403 to urllib's default agent (2026-10-31)
@@ -33,6 +35,7 @@ MB = 1_000_000  # decimal MB: the stricter reading of every size limit
 MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".mp4": "video/mp4",
         ".mov": "video/quicktime", ".mp3": "audio/mpeg", ".wav": "audio/wav"}
 KINDS = ("image", "video", "audio")
+UPLOAD_MB = 100  # in one request: fal and Replicate allow more, but only in parts, which is not built here
 
 
 # ---------------------------------------------------------------- what the provider said
@@ -160,14 +163,15 @@ def cached_upload(route, p, job_dir, do_upload, original=None):
     """Reuse an upload of the same bytes on the same route while the host still keeps it. p: the Piece that do_upload()
     uploads; original: the job's own file. An entry without `copied` was written before the bytes hashed were the bytes
     uploaded: its URL may hold others, and it is not used."""
-    if route.cache_days <= 0:
+    keeps = route.provider.cache_days
+    if keeps <= 0:
         url = do_upload()
         print(f"  uploaded {p.name} -> {url}")
         return url
-    cache_file = job_dir / f"{route.cache_name}_uploads.json"
+    cache_file = job_dir / f"{route.provider.id}_uploads.json"
     cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}
     hit = cache.get(p.sha256)
-    if hit and hit.get("copied") and time.time() - hit["uploaded_epoch"] < route.cache_days * 86400:
+    if hit and hit.get("copied") and time.time() - hit["uploaded_epoch"] < keeps * 86400:
         return hit["url"]
     url = do_upload()
     cache[p.sha256] = {"file": os.path.relpath(original or p.file, job_dir).replace("\\", "/"), "size": len(p.data),
@@ -197,9 +201,117 @@ def upload(route, file, ctx, job_dir, send):
     return cached_upload(route, p, job_dir, lambda: send(p), ctx.get("origin", {}).get(file))
 
 
-# Kling 4.0 reference limits (Replicate schema, Kling guide, fal x-fal blocks); Seedance on fal overrides them
-KLING_MEDIA = dict(video_s=(3, 30.05), video_total=30.05, video_px=(700, 4553), image_rules=True, prompt_warn=None,
-                   output_note=lambda inp: "", gen_audio=False)
+# ---------------------------------------------------------------- the contracts
+
+@dataclass
+class Provider:
+    """How one provider is spoken to, whatever model it runs there."""
+    id: str
+    name: str  # as the pages say it
+    api: str  # where the key goes, and nowhere else
+    key_env: str
+    key_file: Path
+    cache_days: int  # an uploaded file is used again for so long
+    upload: Callable  # (rq, s, key, piece) -> its address there
+    submit: Callable  # (rq, s, key, body, job, path, app) -> the record of the request
+    fetch: Callable  # (rq, s, key, record) -> done | failed | pending | retry | stop, and what of it
+    can_poll: Callable  # (record) -> whether it says where to ask
+    rec_for_id: Callable  # (request id, app) -> a record, for one that was lost
+    address: Callable  # (path) -> what the runner prints
+
+
+@dataclass
+class Route:
+    """One model over one provider, as the paid runner (pipelines/film/tools/seedance_http.py) reads it. The runner has no words of
+    any model or provider: what differs is a field here."""
+    name: str
+    provider: Provider
+    model: str
+    # what it takes
+    durations: range
+    durations_label: str
+    image_max: int
+    video_max: int
+    max_files: int
+    video_mb: float
+    video_s: tuple
+    video_total: float
+    video_px: tuple
+    fps_range: tuple
+    # how a prompt names a file
+    tag: Callable
+    tag_re: re.Pattern
+    kind_of: Callable
+    # the request
+    price: Callable  # (inputs, seconds of each video) -> (seconds charged, seconds of video among them, dollars a second)
+    label: Callable  # (job) -> where it goes
+    build: Callable  # (ctx, inputs, urls, job, prep) -> the body
+    submit: Callable  # (rq, s, key, body, job) -> the record
+    rec_for_id: Callable  # (request id) -> a record
+    image_min: int = 1
+    video_min: int = 1
+    resolutions: tuple = ("720p",)
+    aspects: tuple = ("16:9", "9:16", "1:1", "21:9")
+    image_exts: tuple = (".png", ".jpg", ".jpeg")
+    image_codecs: tuple = ("png", "mjpeg")
+    image_rules: bool = False  # Kling: min side 300 px, aspect 2:5-5:2
+    image_px: tuple | None = None
+    image_mp: float | None = None
+    guide_is_length: bool = True  # the videos together are as long as the take
+    audio: bool = True
+    audio_max: int = 0
+    audio_s: tuple = (0, 0)
+    audio_total: float | None = None
+    keep_sound: str | None = None
+    gen_audio: bool = False
+    body_kinds: tuple = KINDS
+    src_tag: re.Pattern | None = None  # None: the runner's own forms
+    bare_labels: bool = False
+    prompt_cap: int | None = None
+    prompt_warn: int | None = None
+    prompt_note: str = ""
+    lint: bool = False
+    drafts: bool = False  # it has the provider's own 480p preview
+    output_note: Callable = lambda inp: ""
+    job_checks: Callable = lambda job: []
+    quote: Callable = lambda rq, s, key, body, ctx: None
+    dry_quote: Callable | None = None
+    prepare: Callable | None = None
+    extra_cost: Callable | None = None
+
+
+def sends_files(job):
+    inp = job.get("inputs") or {}
+    return any(inp.get(f"reference_{k}s") for k in KINDS)
+
+
+def route_of(m: PaidModel, name: str) -> Route:
+    """The route of a paid model: everything of it is what the model and its provider say of themselves."""
+    way, x = m.ways[name], m.limits
+    provider = PROVIDERS[way.provider]
+
+    def price(inp, durs):
+        guide = round(sum(durs)) if m.guide_is_length else 0
+        secs, rate = m.charge(name, inp["resolution"], inp["duration"], guide)
+        return secs, guide, rate
+
+    return Route(
+        name=name, provider=provider, model=way.model, durations=m.durations, durations_label=f"{m.durations[0]}-{m.durations[-1]} s",
+        image_min=m.fewest_pictures, image_max=m.most["image"], video_min=0, video_max=m.most["video"], audio_max=m.most["audio"],
+        max_files=x.files or sum(m.most.values()), video_mb=UPLOAD_MB, video_s=x.clip_s, video_total=x.clips_s, video_px=x.clip_px,
+        fps_range=x.clip_fps, audio_s=x.sound_s, audio_total=x.sounds_s, image_px=x.image_px, image_mp=x.image_mp, image_exts=x.image_exts,
+        image_codecs=x.image_codecs, resolutions=tuple(dict.fromkeys(q.res for q in m.qualities.values() if not q.draft)), aspects=m.aspects,
+        guide_is_length=m.guide_is_length, gen_audio=True, tag=m.sent_name, tag_re=m.SENT, kind_of=lambda k: k.group(1).lower(), src_tag=m.NAMES,
+        bare_labels=m.bare_names, prompt_cap=m.prompt_max, prompt_warn=m.prompt_warn, prompt_note=m.prompt_note, lint=m.refuses_prompt,
+        drafts=any(q.draft for q in m.qualities.values()), output_note=m.output_note, price=price,
+        label=lambda job: provider.address(m.endpoint(name, sends_files(job))),
+        build=lambda ctx, inp, urls, job, prep=None: m.body(name, ctx["text"], inp, {k: [urls[str(p)] for p in ctx[f"{k}s"]] for k in KINDS}),
+        submit=lambda rq, s, key, body, job: provider.submit(rq, s, key, body, job, m.endpoint(name, sends_files(job)), way.app),
+        rec_for_id=lambda pid: provider.rec_for_id(pid, way.app), dry_quote=fal_dry_quote if m.uploads_on_check else None)
+
+
+# Kling 4.0's reference limits (Replicate schema, Kling guide, fal x-fal blocks)
+KLING_MEDIA = dict(video_s=(3, 30.05), video_total=30.05, video_px=(700, 4553), image_rules=True)
 
 
 # ---------------------------------------------------------------- Replicate (kwaivgi/kling-v4.0, schema 2026-10-31)
@@ -266,58 +378,6 @@ def rp_fetch(rq, s, key, rec):
     if st in ("failed", "canceled"):
         return "failed", (st, pred.get("error"), {"logs_tail": (pred.get("logs") or "")[-2000:]})
     return "pending", st
-
-
-REPLICATE = SimpleNamespace(
-    **KLING_MEDIA, name="replicate", cache_name="replicate", model="kwaivgi/kling-v4.0", image_max=10, video_max=5,
-    durations=range(3, 31), durations_label="3-30 s", key_env="REPLICATE_API_TOKEN",
-    key_file=KEYS / "replicate_token.txt",
-    label=lambda job: f"{job['model']} @ {job.get('version', '?')[:12]}",
-    job_checks=lambda job: [("Replicate version id", bool(re.fullmatch(r"[0-9a-f]{64}", job.get("version", ""))),
-                             job.get("version", ""))],
-    tag=lambda kind, n: f"@{kind}_{n}", tag_re=re.compile(r"@(image|video)_(\d+)"), kind_of=lambda m: m.group(1),
-    audio=False, audio_max=0, audio_s=(0, 0), keep_sound=None, max_files=15, video_mb=300,
-    prompt_cap=26000, prompt_note="", cache_days=0,  # Files-API uploads are not reused across runs
-    price=lambda inp, durs: (inp["duration"] + max(min(round(sum(durs)), 30), inp["duration"]),
-                             min(round(sum(durs)), 30), {"720p": 0.094, "1080p": 0.141}.get(inp["resolution"])),
-    upload=rp_upload, build=rp_build, quote=lambda rq, s, key, body, ctx: None, submit=rp_submit, fetch=rp_fetch,
-    can_poll=lambda rec: "poll_url" in rec,
-    rec_for_id=lambda pid: {"prediction_id": pid, "poll_url": f"{RP_API}/predictions/{in_path(pid)}"},
-    dry_quote=None, body_kinds=("image", "video"), prepare=None, extra_cost=None, fps_range=(24, 1e9),
-)
-
-
-# ---------------------------------------------------------------- HappyWan over Replicate (core/happywan.py has its numbers)
-
-def hw_build(ctx, inp, urls, job, prep=None):
-    body = {"prompt": ctx["text"], "duration": inp["duration"], "resolution": inp["resolution"], "aspect_ratio": inp["aspect_ratio"],
-            "generate_audio": bool(inp.get("generate_audio", True))}
-    files = {f"reference_{k}s": [urls[str(p)] for p in ctx[f"{k}s"]] for k in KINDS if ctx[f"{k}s"]}
-    return {**body, "task_type": "reference" if files else "auto", **files}
-
-
-def hw_price(route):
-    def price(inp, durs):
-        guide = round(sum(durs))
-        return happywan.billed(route, inp["duration"], guide), guide, happywan.RATES[route].get(inp["resolution"])
-    return price
-
-
-def hw_route(route):
-    model = happywan.MODELS[route]
-    return SimpleNamespace(
-        name=route, cache_name="replicate", model=model, image_min=0, image_max=happywan.MAX["image"], video_min=0,
-        video_max=happywan.MAX["video"], durations=happywan.DURATIONS, durations_label="2-45 s", key_env=REPLICATE.key_env,
-        key_file=REPLICATE.key_file, label=lambda job: f"{RP_API}/models/{model}", job_checks=lambda job: [],
-        resolutions=happywan.RESOLUTIONS, aspects=happywan.ASPECTS, image_exts=(".png", ".jpg", ".jpeg", ".webp"),
-        image_codecs=("png", "mjpeg", "webp"), src_tag=happywan.NAME,
-        tag=happywan.name, tag_re=re.compile(r"\b(Image|Video|Audio) (\d+)\b(?![:.]\d)"), kind_of=lambda m: m.group(1).lower(),
-        audio=True, audio_max=happywan.MAX["audio"], audio_s=happywan.CLIP_S, audio_total=happywan.CLIP_S[1], keep_sound=None,
-        max_files=sum(happywan.MAX.values()), video_mb=100, video_s=happywan.CLIP_S, video_total=happywan.CLIP_S[1] + 0.5,
-        video_px=(1, 10000), image_rules=False, prompt_cap=happywan.PROMPT_MAX, prompt_warn=None, prompt_note="",
-        output_note=lambda inp: "", gen_audio=True, cache_days=0, price=hw_price(route), upload=rp_upload, build=hw_build,
-        quote=lambda rq, s, key, body, ctx: None, submit=rp_submit, fetch=rp_fetch, can_poll=REPLICATE.can_poll,
-        rec_for_id=REPLICATE.rec_for_id, dry_quote=None, body_kinds=KINDS, prepare=None, extra_cost=None, fps_range=(1, 1e9))
 
 
 # ---------------------------------------------------------------- WaveSpeed (_archive/tasks/research_wavespeed_kling4_api_2026-10-31.md)
@@ -422,20 +482,6 @@ def ws_price(inp, durs):  # the page's formula: each clip floored at 3 s, total 
     return (d + max(d, v) if v else d), v, (rate_us / 1e6 if rate_us else None)
 
 
-WAVESPEED = SimpleNamespace(
-    **KLING_MEDIA, name="wavespeed", cache_name="wavespeed", model="kwaivgi/kling-v4.0", image_max=10, video_max=5,
-    durations=range(3, 31), durations_label="3-30 s", key_env="WAVESPEED_API_KEY", key_file=KEYS / "wavespeed_token.txt",
-    label=lambda job: WS_MODEL, job_checks=lambda job: [],
-    tag=lambda kind, n: f"@{kind.capitalize()}{n}", tag_re=re.compile(r"@(Image|Video|Audio)(\d+)"),
-    kind_of=lambda m: m.group(1).lower(),
-    audio=True, audio_max=3, audio_s=(5, 30), keep_sound="keep_original_sound", max_files=15, video_mb=200,
-    prompt_cap=None, prompt_note="WaveSpeed limit unverified: fal 26,000, some wrappers 2,500; sent as-is",
-    cache_days=6, price=ws_price, upload=ws_upload, build=ws_build, quote=ws_quote, submit=ws_submit, fetch=ws_fetch,
-    can_poll=lambda rec: "prediction_id" in rec, rec_for_id=lambda pid: {"prediction_id": pid},
-    dry_quote=ws_dry_quote, body_kinds=KINDS, prepare=None, extra_cost=None, fps_range=(24, 1e9),
-)
-
-
 # ---------------------------------------------------------------- fal (_archive/tasks/research_fal_kling4_api_2026-10-31.md)
 
 FAL_QUEUE = "https://queue.fal.run"
@@ -444,7 +490,6 @@ FAL_MODEL = "kling/v4/reference-to-video"  # the listed endpoint, not the unlist
 FAL_VOICE_MODEL = "fal-ai/kling-video/create-voice"
 FAL_VOICE_USD = 0.007
 FAL_VOICE_CACHE = "fal_voice.json"
-FAL_SINGLE_UPLOAD_MB = 100  # single-request CDN upload; fal allows 300 MB videos, but multipart is not built here
 FAL_TAG = {"image": "Image", "video": "Video", "audio": "Voice"}  # the voice clip becomes voice_ids -> @Voice1
 
 
@@ -638,81 +683,48 @@ def fal_dry_quote(route, rq, s, key, job_dir, inp, ctx):
     return "fal price: fal publishes no price endpoint for this model; the Billed line above is the estimate"
 
 
-FAL = SimpleNamespace(
-    **KLING_MEDIA, name="fal-kling", cache_name="fal", model="kwaivgi/kling-v4.0", image_max=10, video_max=5,
-    durations=range(3, 31), durations_label="3-30 s", key_env="FAL_KEY", key_file=KEYS / "fal_token.txt",
-    label=lambda job: f"{FAL_QUEUE}/{FAL_MODEL}", job_checks=lambda job: [],
-    tag=lambda kind, n: f"@{FAL_TAG[kind]}{n}",
-    tag_re=re.compile(r"@(Image|Video|Voice)(\d+)"),
-    kind_of=lambda m: {"Image": "image", "Video": "video", "Voice": "audio"}[m.group(1)],
-    audio=True, audio_max=3, audio_s=(5, 30), keep_sound=None, max_files=15, video_mb=FAL_SINGLE_UPLOAD_MB,
-    prompt_cap=26000, prompt_note="", cache_days=6,  # fal CDN keeps files at least 7 days
-    price=fal_price, upload=fal_upload, build=fal_build, quote=lambda rq, s, key, body, ctx: None,
-    submit=fal_submit, fetch=fal_fetch,
-    can_poll=lambda rec: "status_url" in rec and "response_url" in rec,
-    # fal_client builds queue URLs from owner/alias only (kling/v4); used only when take_N.json is missing
-    rec_for_id=lambda pid: {"prediction_id": pid, **fal_addresses({"request_id": pid}, "kling/v4")},
-    dry_quote=fal_dry_quote, body_kinds=("image", "video"), prepare=fal_prepare, extra_cost=fal_extra_cost,
-    fps_range=(23.9, 60.05),
-)
+PROVIDERS = {
+    "fal": Provider(
+        "fal", "fal", FAL_QUEUE, "FAL_KEY", KEYS / "fal_token.txt", cache_days=6, upload=fal_upload, submit=fal_submit, fetch=fal_fetch,  # its CDN keeps files at least 7 days
+        can_poll=lambda rec: "status_url" in rec and "response_url" in rec,
+        rec_for_id=lambda pid, app: {"prediction_id": pid, **fal_addresses({"request_id": pid}, app)}, address=lambda path: f"{FAL_QUEUE}/{path}"),
+    "replicate": Provider(
+        "replicate", "Replicate", RP_API, "REPLICATE_API_TOKEN", KEYS / "replicate_token.txt", cache_days=0, upload=rp_upload,  # its files are not used again across runs
+        submit=lambda rq, s, key, body, job, path, app: rp_submit(rq, s, key, body, job), fetch=rp_fetch, can_poll=lambda rec: "poll_url" in rec,
+        rec_for_id=lambda pid, app: {"prediction_id": pid, "poll_url": f"{RP_API}/predictions/{in_path(pid)}"},
+        address=lambda path: f"{RP_API}/models/{path}"),
+    "wavespeed": Provider(
+        "wavespeed", "WaveSpeed", WS_API, "WAVESPEED_API_KEY", KEYS / "wavespeed_token.txt", cache_days=6, upload=ws_upload,
+        submit=lambda rq, s, key, body, job, path, app: ws_submit(rq, s, key, body, job), fetch=ws_fetch, can_poll=lambda rec: "prediction_id" in rec,
+        rec_for_id=lambda pid, app: {"prediction_id": pid}, address=lambda path: path),
+}
 
+# ---------------------------------------------------------------- Kling 4.0: no job is aimed at it; its runner still fetches what was made
+KLING = dict(image_max=10, video_max=5, durations=range(3, 31), durations_label="3-30 s", max_files=15)
+REPLICATE = Route(
+    **KLING_MEDIA, **KLING, name="replicate", provider=PROVIDERS["replicate"], model="kwaivgi/kling-v4.0",
+    label=lambda job: f"{job['model']} @ {job.get('version', '?')[:12]}",
+    job_checks=lambda job: [("Replicate version id", bool(re.fullmatch(r"[0-9a-f]{64}", job.get("version", ""))), job.get("version", ""))],
+    tag=lambda kind, n: f"@{kind}_{n}", tag_re=re.compile(r"@(image|video)_(\d+)"), kind_of=lambda m: m.group(1), audio=False, video_mb=300,
+    prompt_cap=26000, price=lambda inp, durs: (inp["duration"] + max(min(round(sum(durs)), 30), inp["duration"]),
+                                               min(round(sum(durs)), 30), {"720p": 0.094, "1080p": 0.141}.get(inp["resolution"])),
+    build=rp_build, submit=rp_submit, rec_for_id=lambda pid: PROVIDERS["replicate"].rec_for_id(pid, ""), body_kinds=("image", "video"),
+    fps_range=(24, 1e9))
+WAVESPEED = Route(
+    **KLING_MEDIA, **KLING, name="wavespeed", provider=PROVIDERS["wavespeed"], model="kwaivgi/kling-v4.0", label=lambda job: WS_MODEL,
+    tag=lambda kind, n: f"@{kind.capitalize()}{n}", tag_re=re.compile(r"@(Image|Video|Audio)(\d+)"), kind_of=lambda m: m.group(1).lower(),
+    audio_max=3, audio_s=(5, 30), keep_sound="keep_original_sound", video_mb=200,
+    prompt_note="WaveSpeed limit unverified: fal 26,000, some wrappers 2,500; sent as-is", price=ws_price, build=ws_build, quote=ws_quote,
+    submit=ws_submit, rec_for_id=lambda pid: PROVIDERS["wavespeed"].rec_for_id(pid, ""), dry_quote=ws_dry_quote, fps_range=(24, 1e9))
+FAL = Route(
+    **KLING_MEDIA, **KLING, name="fal-kling", provider=PROVIDERS["fal"], model="kwaivgi/kling-v4.0", label=lambda job: f"{FAL_QUEUE}/{FAL_MODEL}",
+    tag=lambda kind, n: f"@{FAL_TAG[kind]}{n}", tag_re=re.compile(r"@(Image|Video|Voice)(\d+)"),
+    kind_of=lambda m: {"Image": "image", "Video": "video", "Voice": "audio"}[m.group(1)], audio_max=3, audio_s=(5, 30), video_mb=UPLOAD_MB,
+    prompt_cap=26000, price=fal_price, build=fal_build, submit=fal_submit, rec_for_id=lambda pid: PROVIDERS["fal"].rec_for_id(pid, "kling/v4"),
+    dry_quote=fal_dry_quote, body_kinds=("image", "video"), prepare=fal_prepare, extra_cost=fal_extra_cost, fps_range=(23.9, 60.05))
 
-# ---------------------------------------------------------------- fal Seedance 2.5 (pipelines/film/references/research/2026-10-31-fal-seedance25-api.md)
-
-FAL_SEEDANCE_MODEL = "bytedance/seedance-2.5/us/reference-to-video"  # public; the global id is unlisted
-
-
-def seedance_build(ctx, inp, urls, job, prep=None):
-    body = {"prompt": ctx["text"], "task": "reference", "image_urls": [urls[str(p)] for p in ctx["images"]]}
-    if ctx["videos"]:  # a job with no guide video sends none, as a job with no sound sends no audio_urls
-        body["video_urls"] = [urls[str(p)] for p in ctx["videos"]]
-    if ctx["audios"]:
-        body["audio_urls"] = [urls[str(p)] for p in ctx["audios"]]
-    body.update({"resolution": inp["resolution"], "duration": str(inp["duration"]),  # an enum STRING on fal
-                 "aspect_ratio": inp["aspect_ratio"], "generate_audio": bool(inp.get("generate_audio", True))})
-    if inp.get("draft"):
-        body["draft"] = True   # fal overrides resolution to 480p and returns a draft_id
-    return body
-
-
-def seedance_price(inp, durs):  # model page: x0.6 with video inputs, charged on input + output seconds
-    d, res = inp["duration"], inp["resolution"]
-    v = round(sum(durs))
-    if v:
-        return v + d, v, {"480p": 0.1323, "720p": 0.2838, "1080p": 0.6984}.get(res)
-    return d, 0, {"480p": 0.2205, "720p": 0.4730, "1080p": 1.164}.get(res)
-
-
-def seedance_note(inp):
-    gen = str(bool(inp.get("generate_audio", True))).lower()
-    return (f', duration sent as "{inp["duration"]}", task reference, generate_audio {gen}'
-            + (", DRAFT (480p preview, draft_id kept; the draft's own rate is unverified, 480p assumed)"
-               if inp.get("draft") else ""))
-
-
-FAL_SEEDANCE = SimpleNamespace(
-    name="fal-seedance", cache_name="fal", model="seedance-2.5", image_max=30, video_min=0, video_max=10,
-    durations=range(4, 31), durations_label="4-30 s, sent as a string", key_env="FAL_KEY",
-    key_file=KEYS / "fal_token.txt", label=lambda job: f"{FAL_QUEUE}/{FAL_SEEDANCE_MODEL}", job_checks=lambda job: [],
-    tag=lambda kind, n: f"@{kind.capitalize()}{n}", tag_re=re.compile(r"@(Image|Video|Audio)(\d+)"),
-    kind_of=lambda m: m.group(1).lower(),
-    audio=True, audio_max=10, audio_s=(1.8, 30.2), keep_sound=None, max_files=50,
-    video_mb=FAL_SINGLE_UPLOAD_MB, video_s=(1.8, 30.2), video_total=30.2, video_px=(300, 6000), image_rules=False,
-    prompt_cap=None, prompt_warn=15000, prompt_note="no published cap; 15,000 is an unverified third-party figure",
-    output_note=seedance_note, gen_audio=True, cache_days=6, price=seedance_price, upload=fal_upload,
-    bare_labels=True, lint=True,
-    build=seedance_build, quote=lambda rq, s, key, body, ctx: None,
-    submit=lambda rq, s, key, body, job: fal_submit(rq, s, key, body, job, FAL_SEEDANCE_MODEL, "bytedance/seedance-2.5"),
-    fetch=fal_fetch,
-    can_poll=lambda rec: "status_url" in rec and "response_url" in rec,
-    # owner/alias rule (bytedance/seedance-2.5); used only when take_N.json is missing
-    rec_for_id=lambda pid: {"prediction_id": pid, **fal_addresses({"request_id": pid}, "bytedance/seedance-2.5")},
-    dry_quote=fal_dry_quote, body_kinds=KINDS, prepare=None, extra_cost=None, fps_range=(24, 60),
-)
-
-
-ROUTES = {"fal-seedance": FAL_SEEDANCE, "fal-kling": FAL, "fal": FAL, "wavespeed": WAVESPEED,
-          "replicate": REPLICATE, **{r: hw_route(r) for r in happywan.MODELS}}  # "fal" = fal-kling's old name
+ROUTES = {**{r: route_of(m, r) for m in paid.PAID.values() for r in m.ways},
+          "fal-kling": FAL, "fal": FAL, "wavespeed": WAVESPEED, "replicate": REPLICATE}  # "fal" = fal-kling's old name
 
 
 # ---------------------------------------------------------------- ElevenLabs: the voice

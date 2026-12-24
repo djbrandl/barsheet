@@ -11,6 +11,7 @@ import { itemHref } from "./form.js";
 import { goesOn } from "./arrivals.js";
 import { reviewPanel } from "./reviewpanel.js";
 import { told, titleOf, inWords } from "./names.js";
+import { PAYS } from "./words.js";
 
 const POLL_MS = 2000;
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -107,9 +108,8 @@ export function missingView(notices) {
 export const quoteFacts = (rows) => h("dl", { class: "kv rn-facts" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
 export { listOr };
 
-const ROUTE_WORDS = { "fal-seedance": "fal", happywan: "Replicate", "happywan-prime": "Replicate", replicate: "Replicate", wavespeed: "WaveSpeed" };
 /** The provider a paid route goes to, by its name. */
-export const routeWords = (route) => ROUTE_WORDS[route] || route || "the provider";
+export const routeWords = (route) => PAYS[route] || route || "the provider";
 
 /** The Time row, the same on every press that runs long: what past runs like it took, or that there is none. */
 export const timeRow = (said, label = "Time") => (said ? [label, said] : null);

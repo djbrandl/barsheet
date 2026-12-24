@@ -1,6 +1,6 @@
 # HappyWan: the prompt
 
-How a prompt for HappyWan (and HappyWan Prime: the same model, faster) is written here. It makes 2 to 45 seconds with picture and sound in one pass, from words alone or with reference pictures, a guide clip and sounds. `scripts/film_production/happywan_lint.py` checks what of this a program can check.
+How a prompt for HappyWan (and HappyWan Prime: the same model, faster) is written here. It makes 2 to 45 seconds with picture and sound in one pass, from words alone or with reference pictures, a guide clip and sounds. `scripts/film_production/guide_lint.py` checks what of this a program can check.
 
 Sources, read 2026-12-23, in our own words: Higgsfield's guide (higgsfield.ai/blog/happy-wan-prompt-guide), Pika's guide (pika.art/learn/happywan-prompt-guide), the model's page on Replicate (replicate.com/alibaba/happywan), which is the one that runs it here. Where they differ, the last section says what we do. None of it is proven on a take of ours yet.
 

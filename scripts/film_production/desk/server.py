@@ -290,7 +290,7 @@ import genesis  # noqa: E402  (reads a loaded ledger)
 import redraft  # noqa: E402  (reads a loaded ledger)
 import run_queue  # noqa: E402  (keeps an order; starts nothing)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
-from film_production.core import cut, files as files_, guides, happywan, money as money_, names as names_  # noqa: E402
+from film_production.core import cut, files as files_, guides, money as money_, names as names_, paid, sends as sends_  # noqa: E402
 
 log = logging.getLogger("film-desk")
 
@@ -338,7 +338,7 @@ PLATFORM_HOME = "pipelines/film-platform"
 # tools/ with the key files), scripts/, user/, custom_nodes/ or .claude/, but for the guides of an H3 prompt and of an H3 take longer than one job.
 H3_GUIDE = guides.H3_SKILL
 DOC_DIRS = (*(f"pipelines/film/{d}" for d in ("00-setup", "01-premise", "02-inspiration-images", "03-previs",
-                                              "04-character-sheets", "05-location-sheets", "06-seedance", "07-h3-local", "08-happywan",
+                                              "04-character-sheets", "05-location-sheets", "07-h3-local", *(Path(m.stage).parent.name for m in paid.PAID.values()),
                                               "references", "routines")),
             PLATFORM_HOME, "_shared/models", "_shared/house-rules", H3_GUIDE, *guides.LONG_TAKE)
 COMFY_DOC_DIRS = ("_shared/models", H3_GUIDE, *guides.LONG_TAKE)  # the model notes and the H3 guides live in the ComfyUI workspace (fp.COMFY_HOME), read from there
@@ -1066,6 +1066,8 @@ def parse_next(raw: str, data: dict) -> dict:
 
 
 def price_route(route: str | None) -> str | None:
+    if m := paid.by_route(route):
+        return m.log_name(route)
     r = (route or "").lower()
     if "seedance" in r and "fal" in r:
         return "fal"
@@ -1075,8 +1077,9 @@ def price_route(route: str | None) -> str | None:
 
 
 def job_price_route(jb: dict) -> str | None:
-    """The rates a job's take is priced by: a HappyWan job's version is part of its quality."""
-    return happywan.QUALITIES[happywan.quality_of(jb)][0] if jb.get("target") == "happywan" else price_route(jb.get("route"))
+    """The rates a job's take is priced by: which way a model with several goes is its quality's to say."""
+    m, route = paid.PAID.get(jb.get("target")), jb.get("route")
+    return m.log_name(m.qualities[m.quality_of(jb)].route) if m and len(m.ways) > 1 else price_route(route)
 
 
 def made_with_view(t: dict) -> dict | None:
@@ -3225,7 +3228,7 @@ class App:
         if assets:
             args.append("--assets=" + ",".join(a.strip() for a in assets))
         model = (L.data.get("route") or {}).get("video")
-        if isinstance(model, str) and model and route not in happywan.MODELS:
+        if isinstance(model, str) and model and takes.model_of(route) == takes.DEFAULT_MODEL:  # the world's own is Seedance's
             args.append(f"--model={model}")
         if found:
             cur = fp.current(fp.slot("job", found[1], "prompt"))
@@ -6851,7 +6854,8 @@ def make_handler(app: App):
                                                    "proven": gemini_turn.proven(app.paid)},
                                         "rates_date": takes.RATES_DATE,
                                         "caps": {"takes": takes.CAP_TAKES, "note_at": takes.NOTE_AT_TAKES},
-                                        "models": MODELS, "runner": app.paid.runner, **app.paid.health()})
+                                        "models": MODELS, "makers": {t: m.name for t, m in paid.PAID.items()},  # the paid video models, and whom each route pays
+                                        "routes": {r: x.provider.name for r, x in sends_.ROUTES.items()}, "runner": app.paid.runner, **app.paid.health()})
             if path == "/api/health/tools":
                 return self._json(200, tool_health.tools(app))
             if path == "/api/projects":

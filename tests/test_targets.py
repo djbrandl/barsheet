@@ -17,6 +17,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
 from film_production import fp, targets  # noqa: E402
+from film_production.core.paid import PAID  # noqa: E402
 
 
 # --------------------------------------------------------------------------- fixtures
@@ -139,7 +140,7 @@ def proj(tmp_path):
 
 # --------------------------------------------------------------------------- registry
 def test_registry_shape():
-    assert set(targets.TARGETS) == {"seedance", "happywan", "h3"}
+    assert set(targets.TARGETS) == {"seedance", "happywan", "magi", "h3"}
     assert targets.TARGETS["seedance"]["kind"] == "paid" and targets.TARGETS["seedance"]["needs_guide"] is False
     assert targets.TARGETS["h3"]["kind"] == "local" and targets.TARGETS["h3"]["needs_guide"] is False
     assert targets.TARGETS["h3"]["max_single_s"] == 15
@@ -342,7 +343,7 @@ def test_seedance_with_no_guide_video_compiles_at_the_runners_no_video_price(pro
     assert problems == [] and pkg["guide"] is None
     spec = pkg["job_json"]["spec"]
     assert spec["inputs"]["reference_videos"] == []
-    assert spec["price"]["billed_seconds"] == 5 and spec["price"]["rate_per_s"] == targets.SEEDANCE_RATE_720P_NO_VIDEO
+    assert spec["price"]["billed_seconds"] == 5 and spec["price"]["rate_per_s"] == 0.4730
     assert spec["price"]["usd"] == round(5 * 0.4730, 2)
     paths, problems = wp(proj, "j1")
     assert problems == [] and (proj / "jobs/j1/job.json").is_file()
@@ -758,7 +759,7 @@ def test_a_hand_written_job_json_is_what_the_paid_card_describes(tmp_path):
     m = got["seedance"]
     assert m["note"] == "This job's job.json was written by hand: a take sends what that file says (12 s, 480p)."
     assert m["usd"] == fp.sibling("takes").price_on_file(json.loads((p / "jobs/j/job.json").read_text()))[0]
-    assert 0 < m["usd"] < targets.seedance_price(12)["usd"]  # 480p for 12 s, not the job's 30 s at 720p
+    assert 0 < m["usd"] < PAID["seedance"].price("fal-seedance", "720p", 12, 12)["usd"]  # 480p for 12 s, not the job's 30 s at 720p
     assert m["cannot"][0] == "jobs/j/voice.wav is missing on disk, and jobs/j/job.json sends it"
     leaves = got["h3"]["leaves"]
     assert got["h3"]["note"] is None and "what the job.json written by hand asks for (12 s, 480p): H3 works from the job's own length and references" in leaves

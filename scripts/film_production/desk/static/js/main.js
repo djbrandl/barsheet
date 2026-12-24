@@ -8,6 +8,7 @@
 // selection is film/<job:jid | scene:sid>). The older addresses (text, refs, story, takes, timeline, editor, film)
 // are sent on to their new homes.
 
+import { namePaid } from "./words.js";
 import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, openFile } from "./ui.js";
 import { icon } from "./icons.js";
@@ -997,6 +998,7 @@ async function start() {
   }
   try {
     state.health = await api.health();
+    namePaid(state.health);
   } catch (e) {
     clear(els.view).appendChild(h("div", { class: "banner red" }, errorText(e)));
     return;

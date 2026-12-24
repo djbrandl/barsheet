@@ -33,6 +33,7 @@ if str(FP_DIR) not in sys.path:
     sys.path.insert(0, str(FP_DIR))
 import gemini_tool  # noqa: E402
 import review_run  # noqa: E402
+from film_production.core import paid, sends  # noqa: E402  (its table of providers: nothing is sent from here)
 
 log = logging.getLogger("film-desk.health")
 
@@ -41,14 +42,20 @@ STAGE_OPEN = ROOT / "scripts" / "blender" / "stage_open.py"
 CONNECT_S = 5  # one bare connection, its name lookup and every address of the host together
 COMFY_S = 6  # ComfyUI's queue, the same way
 WAIT_S = 9  # every check together: longer than either, so a slow network never costs a row its other facts
-# The paid routes the desk starts takes on, as pipelines/film/tools/seedance_http.py has it (its ROUTES and addresses; a test
-# holds the two together). The runner is never imported here; its other routes are no tools of the desk, which refuses them.
-PAID = (
-    {"id": "fal", "route": "fal-seedance", "name": "fal", "use": "Paid Seedance takes", "work": "a paid Seedance take",
-     "env": "FAL_KEY", "key": TOOLS_DIR / "fal_token.txt", "host": "queue.fal.run"},
-    {"id": "replicate", "route": "happywan", "name": "Replicate", "use": "Paid HappyWan takes", "work": "a paid HappyWan take",
-     "env": "REPLICATE_API_TOKEN", "key": TOOLS_DIR / "replicate_token.txt", "host": "api.replicate.com"},
-)
+
+
+def paid_tools() -> tuple[dict, ...]:
+    """The providers the desk starts paid takes on, each with the models it runs. One that no paid model goes through is no tool of the desk."""
+    out = []
+    for p in sends.PROVIDERS.values():
+        makes = [m.name for m in paid.PAID.values() if any(w.provider == p.id for w in m.ways.values())]
+        if makes:
+            out.append({"id": p.id, "name": p.name, "use": f"Paid {' and '.join(makes)} takes", "work": f"a paid {' or '.join(makes)} take",
+                        "env": p.key_env, "key": p.key_file, "host": urllib.parse.urlsplit(p.api).hostname})
+    return tuple(out)
+
+
+PAID = paid_tools()
 
 
 # --------------------------------------------------------------------------- small facts

@@ -1,9 +1,11 @@
-"""Run one film job (Seedance 2.5, HappyWan; the Kling 4.0 routes stay in code, never as a default) over HTTP: fal, WaveSpeed or Replicate. No ComfyUI.
+"""Run one film job on a paid video model (Seedance 2.5, HappyWan, MAGI-2: core/paid.py has them; the Kling 4.0 routes stay in code, never
+as a default) over HTTP: fal, Replicate or WaveSpeed (sends.PROVIDERS). No ComfyUI. This file names no model and no provider: what
+differs between them is a field of their Route (sends.py).
 
     python pipelines/film/tools/seedance_http.py <job folder>                    # dry run: checks, inputs, price (+ the route's quote)
     python pipelines/film/tools/seedance_http.py <job folder> --go               # PAID: upload, submit ONCE, poll, save take_N.mp4
     python pipelines/film/tools/seedance_http.py <job folder> --resume <id>      # no new charge: poll and download an existing request
-    add --route fal-seedance|happywan|happywan-prime|fal-kling|wavespeed|replicate   # override the job's route; a job with no route is refused
+    add --route fal-seedance|happywan|happywan-prime|fal-magi|fal-kling|wavespeed|replicate   # override the job's route; a job with no route is refused
     add --lint-override "<reason>"                           # --go on a Seedance route whose prompt fails the lint
     add --confirmed '{"usd": 2.84, "mark": {...}}'           # --go sends only what this marks (fp.run_mark), at this price: the desk's
     add --not-made N                                         # --go after take N got no answer: you looked, and it was not made
@@ -41,9 +43,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, files as files_, requests_store as store, sends  # noqa: E402
+from film_production.core import base, files as files_, paid, requests_store as store, sends  # noqa: E402
 from film_production.core.sends import KINDS, MB, ROUTES, NoAnswer, NotMade  # noqa: E402
-ASPECTS = {"16:9", "9:16", "1:1", "21:9"}
 KNOWN_INPUTS = {"prompt_file", "duration", "resolution", "aspect_ratio", "reference_images", "reference_videos",
                 "reference_audios", "keep_original_sound", "generate_audio", "draft"}
 POLL_S, REPORT_S, TIMEOUT_S = 5, 15, 60 * 60
@@ -233,7 +234,7 @@ def convert_prompt(prompt, route):
         if new != m.group(0) and len(sample) < 3 and (m.group(0), new) not in sample:
             sample.append((m.group(0), new))
         return new
-    text = getattr(route, "src_tag", SRC_TAG).sub(sub, text)
+    text = (route.src_tag or SRC_TAG).sub(sub, text)
     leftovers = [t for t in ANY_TAG.findall(text) if not route.tag_re.fullmatch(t)]
     return text, sample, leftovers
 
@@ -290,16 +291,15 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
     check("only known inputs (no start/end image, no base/edit video)", set(inp) <= KNOWN_INPUTS,
           ", ".join(sorted(set(inp) - KNOWN_INPUTS)) or "ok")
     if inp.get("draft"):  # fal Seedance draft: a 480p preview with a draft_id, completable at 1080p within 14 days
-        check("draft only on fal Seedance", route.name == "fal-seedance", route.name)
+        check("draft only where the provider has one", route.drafts, route.name)
         check("draft resolution == 480p", inp["resolution"] == "480p", inp["resolution"])
     else:
-        sizes = getattr(route, "resolutions", ("720p",))
-        check(f"resolution == {' or '.join(sizes)}", inp["resolution"] in sizes, inp["resolution"])
-    check("aspect ratio allowed", inp["aspect_ratio"] in getattr(route, "aspects", ASPECTS), inp["aspect_ratio"])
+        check(f"resolution == {' or '.join(route.resolutions)}", inp["resolution"] in route.resolutions, inp["resolution"])
+    check("aspect ratio allowed", inp["aspect_ratio"] in route.aspects, inp["aspect_ratio"])
 
-    check(f"image count <= {route.image_max}", getattr(route, "image_min", 1) <= len(images) <= route.image_max,
+    check(f"image count <= {route.image_max}", route.image_min <= len(images) <= route.image_max,
           f"{len(images)} images")
-    exts, codecs = getattr(route, "image_exts", (".png", ".jpg", ".jpeg")), getattr(route, "image_codecs", ("png", "mjpeg"))
+    exts, codecs = route.image_exts, route.image_codecs
     for i, p in enumerate(images, 1):
         t = route.tag("image", i)
         if not p.exists():
@@ -316,9 +316,14 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
             continue
         check(f"{t} jpg/png{'/webp' if '.webp' in exts else ''}, <=30 MB", fmt_ok,
               f"{codec} {size / MB:.1f} MB {w}x{h} aspect {w / max(h, 1):.2f}")
+        if route.image_px:
+            lo, hi = route.image_px
+            check(f"{t} sides {lo}-{hi} px", lo <= min(w, h) and max(w, h) <= hi, f"{w}x{h}")
+        if route.image_mp:
+            check(f"{t} <= {route.image_mp:g} megapixels", w * h <= route.image_mp * 1e6, f"{w * h / 1e6:.1f}")
 
     video_durs, video_has_audio = [], []
-    lo_v = getattr(route, "video_min", 1)  # Seedance takes a job with no guide video (the ledger says so beside a final)
+    lo_v = route.video_min  # Seedance takes a job with no guide video (the ledger says so beside a final)
     check(f"{lo_v}-{route.video_max} reference videos", lo_v <= len(videos) <= route.video_max, f"{len(videos)} videos")
     for i, p in enumerate(videos, 1):
         t = route.tag("video", i)
@@ -349,12 +354,12 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
             warns.append(f"{t} has no audio stream; the user wants the pre-vis audio on the reference")
     check(f"reference videos total <= {route.video_total:g} s", sum(video_durs) <= route.video_total,
           f"{sum(video_durs):.2f} s")
-    if videos:
+    if videos and route.guide_is_length:
         check(f"duration allowed ({route.durations_label}) and == round(reference video length)",
               inp["duration"] in route.durations and inp["duration"] == round(sum(video_durs)),
               f"duration {inp['duration']}, video {sum(video_durs):.2f} s")
     else:
-        check(f"duration allowed ({route.durations_label}), no reference video", inp["duration"] in route.durations,
+        check(f"duration allowed ({route.durations_label})" + ("" if videos else ", no reference video"), inp["duration"] in route.durations,
               f"duration {inp['duration']}")
 
     if route.audio:
@@ -376,7 +381,7 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
                   p.suffix.lower() in (".mp3", ".wav") and (a.get("codec_name") == "mp3" or
                                                             str(a.get("codec_name", "")).startswith("pcm_"))
                   and lo <= dur <= hi, f"{a.get('codec_name')} {dur:.2f} s")
-        if most := getattr(route, "audio_total", None):
+        if most := route.audio_total:
             check(f"sounds total <= {most:g} s", heard <= most + 0.5, f"{heard:.2f} s")
     check(f"<= {route.max_files} files in total", len(images) + len(videos) + len(audios) <= route.max_files,
           f"{len(images) + len(videos) + len(audios)} files")
@@ -399,7 +404,7 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
         warns.append(f"prompt is {chars} chars, over the {route.prompt_warn:,}-char unverified limit; the working "
                      f"ByteDance-node prompt was 28,600 characters, so do not trim on this account; sent as-is")
     check("every tag converts to the route's style", not leftovers, ", ".join(sorted(set(leftovers))) or "clean")
-    bare = getattr(route, "bare_labels", False)  # Seedance routes: image_1 / video_1 / audio_1 count as naming a file
+    bare = route.bare_labels  # Seedance routes: image_1 / video_1 / audio_1 count as naming a file
 
     def named(k, n):
         return bool(re.search(re.escape(route.tag(k, n)) + r"(?!\d)", text)) or \
@@ -427,7 +432,7 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
     for w in warns:
         print(f"    [WARN] {w}")
     lint_res = None
-    if getattr(route, "lint", False):  # the Seedance grammar; Kling prompts use another layout
+    if route.lint:  # the Seedance grammar; Kling prompts use another layout
         lint_mod = load_lint()
         lint_res = lint_mod.lint(prompt, len(images), len(videos), len(audios), inp["duration"],
                                  conceit=lint_mod.job_conceit(job_dir))  # job.json `handoff` + jobs.json shots
@@ -471,7 +476,7 @@ def send(route, job_dir, args, job, inp, prompt, media, read, rq, s, key):
         kept = sent_record(job_dir, job, {k: f for k, f in files.items() if k == "prompt" or route.audio
                                           or not k.startswith("audio ")}, package)
         ctx = {**ctx, "origin": origin, "held": held(media, read)}
-        urls = {str(p): sends.upload(route, p, ctx, job_dir, lambda x: route.upload(rq, s, key, x))
+        urls = {str(p): sends.upload(route, p, ctx, job_dir, lambda x: route.provider.upload(rq, s, key, x))
                 for k in route.body_kinds for p in ctx[f"{k}s"]}
         prep = route.prepare(rq, s, key, ctx, job_dir) if route.prepare else {}  # e.g. fal's voice id
         body = route.build(ctx, inp, urls, job, prep)
@@ -597,15 +602,15 @@ def sent_record(job_dir, job, files, package):
 def run(route, job_dir, args, loaded=(), found=None):
     """loaded: what a new run sends, as load() read it; found: with --resume, take_for's answer."""
     import requests
-    key, _ = sends.read_key(route.key_env, route.key_file)
+    key, _ = sends.read_key(route.provider.key_env, route.provider.key_file)
     if not key:
-        sys.exit(f"no {route.name} key ({route.key_env} or {route.key_file.name})")
+        sys.exit(f"no {route.name} key ({route.provider.key_env} or {route.provider.key_file.name})")
     s = requests.Session()
     opened = False  # an id read off the provider's page, for a request that is open here: not its own until it is answered for
     if args.resume:
         r, opened = found  # r None: no record here has this id
         rec = r.record if r else {}
-        if not rec or opened or not route.can_poll(rec):
+        if not rec or opened or not route.provider.can_poll(rec):
             rec = {**rec, "route": route.name, **route.rec_for_id(args.resume)}
     else:
         r = send(route, job_dir, args, *loaded, requests, s, key)
@@ -618,7 +623,7 @@ def run(route, job_dir, args, loaded=(), found=None):
             sys.exit(f"still running after {TIMEOUT_S // 60} min (a client timeout is not a failure); "
                      f"resume with --resume {pid}")
         try:
-            state, info = route.fetch(requests, s, key, rec)
+            state, info = route.provider.fetch(requests, s, key, rec)
         except requests.RequestException as e:
             state, info = "retry", type(e).__name__
         if opened and state != "retry":
@@ -719,7 +724,7 @@ def main():
     if name not in ROUTES:
         sys.exit(f'NOT READY: {"no record of this request, and " if args.resume else ""}job.json names '
                  f'{"no route" if not name else "an unknown route " + repr(name)}; set "route" '
-                 f'("fal-seedance" for Seedance 2.5, "happywan" for HappyWan) or pass --route. Known: {", ".join(sorted(ROUTES))}')
+                 f'({", ".join(f"{m.route} for {m.title}" for m in paid.PAID.values())}) or pass --route. Known: {", ".join(sorted(ROUTES))}')
     route = ROUTES[name]
     if args.go or args.resume:
         with only_its_kind():
@@ -735,7 +740,7 @@ def dry_run(route, job_dir, job, inp, prompt, media, origin, read):
     ctx["held"] = held(media, read)
     gate_ok, gate_line = ledger_gate(job_dir)
     print("  " + gate_line + ("" if gate_ok else " (--go will be refused)"))  # informational on a dry run
-    key, src = sends.read_key(route.key_env, route.key_file)
+    key, src = sends.read_key(route.provider.key_env, route.provider.key_file)
     print(f"  key      " + (f"{route.name} key found ({src}, value not shown)" if key else f"no {route.name} key yet"))
     if problems:
         sys.exit("NOT READY:\n  " + "\n  ".join(problems))

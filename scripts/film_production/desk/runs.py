@@ -52,12 +52,12 @@ if str(HERE) not in sys.path:
 import arrival_runs  # noqa: E402
 import comfy_canvas  # noqa: E402  (reads ComfyUI, sends it nothing)
 import run_times  # noqa: E402
-from film_production.core import cut, files as files_, happywan, requests_store as store, sends as sends_  # noqa: E402
+from film_production.core import cut, files as files_, paid, requests_store as store, sends as sends_  # noqa: E402
 from film_production.core.base import Unreadable  # noqa: E402
 
 log = logging.getLogger("film-desk.runs")
 
-ROUTES = ("fal-seedance", "replicate", "wavespeed", *happywan.MODELS)
+ROUTES = ("replicate", "wavespeed", *(r for m in paid.PAID.values() for r in m.ways))
 finite_num = takes.real_num
 LOG_ROUTE = takes.LOG_ROUTE  # the take log's route; wavespeed has no rates on file
 LABELS = ("performance", "action", "test")
@@ -1181,7 +1181,9 @@ class RunManager:
         if kind not in ("paid", "local"):
             return {"kind": None, "route": None, "why_not": f"job {jid} names no target the desk runs"}
         try:
-            if kind == "paid" and not (pdir / "jobs" / str(jid) / "job.json").exists():
+            written = targets.read_job_json(L, jb) if kind == "paid" else None
+            if kind == "paid" and (written is None or not targets.by_hand(written)  # none yet, or that of the model it had before
+                                   and written.get("route") not in targets.RUN_ROUTES[targets.job_target(jb)]):
                 if outside := fp.outside_prompt(L, jb):
                     raise RunError(409, outside)
                 route = jb.get("route")  # the desk writes it when the job is opened (check_facts)
@@ -1219,7 +1221,7 @@ class RunManager:
         target = targets.job_target(at["jb"]) or ""
         aimed = targets.TARGETS.get(target, {})
         if aimed.get("kind") != "paid":  # its job.json is of before it was aimed elsewhere: never run, never charged
-            raise RunError(409, f"job {job} is aimed at {aimed['label']}, not at a paid model: aim it at Seedance 2.5 or HappyWan first" if aimed
+            raise RunError(409, f"job {job} is aimed at {aimed['label']}, not at a paid model: aim it at {paid.names()} first" if aimed
                            else f"job {job} names no target the desk runs")
         if outside := fp.outside_prompt(at["L"], at["jb"]):
             raise RunError(409, outside)
@@ -1236,7 +1238,7 @@ class RunManager:
         route = spec.get("route")
         if route in targets.KLING_ROUTES:  # its runner still fetches what was made there; nothing new is started, nor priced as Seedance
             raise RunError(409, f"job {job}'s job.json names the route {route}, which makes the take with Kling 4.0. "
-                                f"The desk runs Seedance 2.5 and HappyWan only: put {targets.RUN_ROUTES[target][0]} there")
+                                f"The desk runs {paid.names('and')} only: put {targets.RUN_ROUTES[target][0]} there")
         if route not in targets.RUN_ROUTES[target]:  # another model's file: its price and its files are not this job's
             raise RunError(409, f"job {job} names no route the desk runs ({targets.RUN_ROUTES[target][0]})")
         inp = spec.get("inputs") if isinstance(spec.get("inputs"), dict) else {}
@@ -1247,7 +1249,7 @@ class RunManager:
         if not isinstance(res, str) or not NAME_RE.fullmatch(res):
             raise RunError(409, f"job {job}'s job.json has a resolution the desk cannot read")
         refs = inp.get("reference_videos")
-        guide = secs if isinstance(refs, list) and refs else 0.0
+        guide = secs if isinstance(refs, list) and refs and paid.PAID[target].guide_is_length else 0.0  # what is charged of it
         try:
             named = files_.job_files(pdir, jdir, inp)  # every file the runner sends: the quote covers them all
         except files_.NotAPath:
@@ -1369,10 +1371,10 @@ class RunManager:
 
     def _no_key(self, j: dict) -> list[str]:
         """The line that says the provider's key is not on this PC (only whether it is there is looked at), or nothing."""
-        route = sends_.ROUTES[j["route"]]
-        if self.runner != "live" or os.environ.get(route.key_env, "").strip() or route.key_file.is_file():
+        provider = sends_.ROUTES[j["route"]].provider
+        if self.runner != "live" or os.environ.get(provider.key_env, "").strip() or provider.key_file.is_file():
             return []
-        return [f"{'Replicate' if route.cache_name == 'replicate' else 'fal'}'s key is missing, and nothing starts without it: put it in pipelines/film/tools/{route.key_file.name}"]
+        return [f"{provider.name}'s key is missing, and nothing starts without it: put it in pipelines/film/tools/{provider.key_file.name}"]
 
     @staticmethod
     def _hashes(j: dict) -> dict:

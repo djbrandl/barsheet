@@ -1,52 +1,56 @@
-"""What HappyWan takes and costs over Replicate: the one home of its numbers, for the runner (sends.py), the compile (targets.py),
-the rates (takes.py) and the ledger tool (fp.py). Read from replicate.com/alibaba/happywan and /happywan-prime, 2026-12-23.
-Stdlib only, no network."""
-import re
+"""HappyWan and HappyWan Prime over Replicate: their numbers and their request. Read from replicate.com/alibaba/happywan and
+/happywan-prime, 2026-12-23."""
+from .paid_model import KINDS, Limits, PaidModel, Quality, Way
 
-MODELS = {"happywan": "alibaba/happywan", "happywan-prime": "alibaba/happywan-prime"}  # the runner's route -> Replicate's model
-RATES = {"happywan": {"480p": 0.05, "720p": 0.10, "1080p": 0.20},  # dollars a second
-         "happywan-prime": {"480p": 0.068, "720p": 0.14, "1080p": 0.28}}
-GUIDE_FACTOR = {"happywan": 1.0, "happywan-prime": 0.6}  # a second of video that is sent, as a part of the rate
-RATES_DATE = "2026-12-23"
-DURATIONS = range(2, 46)
-MAX = {"image": 50, "video": 10, "audio": 10}
-CLIP_S = (2, 45)  # each video and each sound that is sent; 45 s in all of each kind
-RESOLUTIONS = ("480p", "720p", "1080p")
-ASPECTS = ("16:9", "9:16", "1:1", "21:9", "4:3", "3:4")
-PROMPT_MAX = 25000
-
-# what a job's `quality` can be -> (route, resolution). The first is a job's until it says another
-QUALITIES = {**{r: ("happywan", r) for r in RESOLUTIONS}, **{f"prime-{r}": ("happywan-prime", r) for r in RESOLUTIONS}}
-QUALITY = "480p"
-
-# a file named in a prompt, however it is written (Image 1, @Image 1, @image1, @image_1, image_1, [Image1]): sent as "Image 1"
-NAME = re.compile(r"\[(image|video|audio)[ _]?(\d+)\]|@?\b(image|video|audio)[ _]?(\d+)\b(?![:.]\d)", re.I)
+SIZES = ("480p", "720p", "1080p")
+GUIDE = {"happywan": 1.0, "happywan-prime": 0.6}  # a second of video that is sent, as a part of the rate
 
 
-def name(kind: str, n: int) -> str:
-    return f"{kind.capitalize()} {n}"
+class HappyWan(PaidModel):
+    id, name, title = "happywan", "HappyWan", "HappyWan"
+    stage, guide = "pipelines/film/08-happywan/CONTEXT.md", "pipelines/film/08-happywan/prompt.md"
+    skill, grammar = "happywan-prompt-writing", "HappyWan's prompt guide"
+    ways = {"happywan": Way("replicate", "alibaba/happywan", {"480p": 0.05, "720p": 0.10, "1080p": 0.20}),
+            "happywan-prime": Way("replicate", "alibaba/happywan-prime", {"480p": 0.068, "720p": 0.14, "1080p": 0.28})}
+    qualities = {**{r: Quality("happywan", r) for r in SIZES}, **{f"prime-{r}": Quality("happywan-prime", r) for r in SIZES}}
+    quality, rates_date = "480p", "2026-12-23"
+    durations = range(2, 46)
+    most = {"image": 50, "video": 10, "audio": 10}
+    aspects = ("16:9", "9:16", "1:1", "21:9", "4:3", "3:4")
+    prompt_max = 25000
+    limits = Limits(clip_s=(2, 45), clips_s=45.5, sound_s=(2, 45), sounds_s=45,
+                    image_exts=(".png", ".jpg", ".jpeg", ".webp"), image_codecs=("png", "mjpeg", "webp"))
+
+    def charge(self, route, res, seconds, guide=0):
+        s = round(seconds + guide * GUIDE[route], 1)
+        return int(s) if float(s).is_integer() else s, self.ways[route].rates.get(res)
+
+    def basis(self, res, guide):
+        return f"Replicate's price of {self.rates_date}: seconds made" + (", and the guide clip's" if guide else "")
+
+    def quality_words(self, q):
+        x = self.qualities[q]
+        rate = f"{self.ways[x.route].rates[x.res]:.3f}"
+        return f"{'Prime (faster), ' if x.route != 'happywan' else ''}{x.res}: ${rate[:-1] if rate.endswith('0') else rate} a second"
+
+    def endpoint(self, route, files):
+        return self.ways[route].model
+
+    def body(self, route, text, inp, urls):
+        files = {f"reference_{k}s": urls[k] for k in KINDS if urls[k]}
+        return {"prompt": text, "duration": inp["duration"], "resolution": inp["resolution"], "aspect_ratio": inp["aspect_ratio"],
+                "generate_audio": bool(inp.get("generate_audio", True)), "task_type": "reference" if files else "auto", **files}
+
+    def can(self):
+        both = self.limits.clip_s[1]
+        return {"Length": f"{self.durations[0]} to {self.durations[-1]} s, in whole seconds",
+                "A longer take": "no: one job is one take",
+                "Pictures": f"none, or up to {self.most['image']}, as references",
+                "First and last picture": "the model can, but not with references: not built here",
+                "Guide video": f"none, or up to {self.most['video']}, {both} s together",
+                "Sound sent with it": f"none, or up to {self.most['audio']} files, {both} s together; it makes its own sound too",
+                "Picture size": f"{', '.join(SIZES)}: the job's quality; {', '.join(self.aspects)}",
+                "Cost": "; ".join(self.quality_words(q) for q in self.qualities) + "; a guide video's seconds cost too"}
 
 
-def quality_of(job: dict) -> str:
-    q = job.get("quality")
-    return q if q in QUALITIES else QUALITY
-
-
-def billed(route: str, seconds: float, guide: float = 0) -> float:
-    """The seconds that are charged, at the route's rate."""
-    s = round(seconds + guide * GUIDE_FACTOR[route], 1)
-    return int(s) if float(s).is_integer() else s
-
-
-def price(route: str, res: str, seconds: float, guide: float = 0) -> dict:
-    """A take's price as job.json holds it."""
-    secs, rate = billed(route, seconds, guide), RATES[route][res]
-    return {"rate_per_s": rate, "billed_seconds": secs, "usd": round(secs * rate, 2),
-            "basis": f"Replicate's price of {RATES_DATE}: seconds made" + (", and the guide clip's" if guide else "")}
-
-
-def quality_words(q: str) -> str:
-    """A quality as the desk offers it."""
-    route, res = QUALITIES[q]
-    rate = f"{RATES[route][res]:.3f}"
-    return f"{'Prime (faster), ' if route != 'happywan' else ''}{res}: ${rate[:-1] if rate.endswith('0') else rate} a second"
+MODEL = HappyWan()

@@ -3,6 +3,8 @@ prompt is written by the guide of the model it is for, a person's acting by the 
 guide, whatever button or sentence asked for it. Paths are the workspace's; those under H3 lie in the ComfyUI workspace."""
 from __future__ import annotations
 
+from .paid import PAID
+
 CRAFT = "pipelines/film/references/craft/"
 PREMISE = "pipelines/film/01-premise/"
 ACTING = CRAFT + "performance-direction.md"
@@ -19,8 +21,7 @@ H3_SKILL = ".claude/skills/h3-prompt-writing"
 LONG_TAKE = (".claude/skills/h3-long-take", "pipelines/long-take")  # an H3 take longer than one job
 
 PROMPT = {  # a job's model -> how its prompt is written, the model's own guide first
-    "seedance": ("pipelines/film/06-seedance/prompt.md", SCOPING, ACTING),
-    "happywan": ("pipelines/film/08-happywan/prompt.md", ACTING),
+    **{t: (m.guide, *((SCOPING,) if m.scoped else ()), ACTING) for t, m in PAID.items()},
     "h3": (f"{H3_SKILL}/SKILL.md", "_shared/models/h3/prompting.md", "_shared/models/h3/ref2va-references.md", ACTING),
 }
 STILLS = {"krea2": (KREA,), "nano-banana-3": (BY_HAND, PICTURES)}  # a picture's route -> how its prompt is written

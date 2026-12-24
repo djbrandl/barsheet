@@ -76,7 +76,7 @@ v4 adds, at project level (v5 moves `story` and `script` into the film; `song` s
 ```
 per scene `"motion": {"mode": "none|context|chain", "note": ""}` and `track` may be `direct`; per job:
 ```json
-"target": "seedance|happywan|h3|null", "quality": "(HappyWan only) 480p|720p|1080p, or prime- before it; absent: 480p", "grade": "draft|final",
+"target": "seedance|happywan|magi|h3|null", "quality": "a paid model's (core/<model>.py `qualities`); absent: its `quality`", "grade": "draft|final",
 "waiver": {"words": "<the director's>", "date": "...", "unmet": ["refs"]} or null,
 "refs": [{"ref": "r001", "role": "character|location|look|prop|first|last|anchor|panel|guide|voice|music|sound",
           "at_s": null}],

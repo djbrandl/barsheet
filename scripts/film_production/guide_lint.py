@@ -1,8 +1,9 @@
-"""Check a HappyWan prompt against its guide, pipelines/film/08-happywan/prompt.md (skill happywan-prompt-writing).
+"""Check a prompt that gives each shot its time ("0-4s:") against its model's guide: HappyWan's pipelines/film/08-happywan/prompt.md,
+MAGI-2's pipelines/film/09-magi/prompt.md (a paid model whose `timed` is set, core/paid_model.py). Seedance's grammar is prompt_lint.lint.
 
-    python scripts/film_production/happywan_lint.py <prompt file> --duration S [--images N] [--videos N] [--audios N] [--music]
+    python scripts/film_production/guide_lint.py <prompt file> --target happywan|magi --duration S [--images N] [--videos N] [--audios N] [--music]
 
-rows() is what the desk and `fp package` show beside a job aimed at HappyWan, at every quality. Notices: nothing is refused for
+rows() is what the desk and `fp package` show beside a job aimed at such a model, at every quality. Notices: nothing is refused for
 them. What no program can judge is named on its row (`read`). The director's own prompt laws are prompt_lint.laws. Stdlib only.
 """
 import argparse
@@ -13,10 +14,11 @@ from pathlib import Path
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import prompt_lint as pl  # noqa: E402
-from film_production.core import happywan as hw  # noqa: E402
+from film_production.core.paid import PAID  # noqa: E402
+from film_production.core.paid_model import KINDS  # noqa: E402
 
-GRAMMAR = "HappyWan's prompt guide"
 LONG_S = 15  # from here on a take without timed shots drifts
+SHORTEST_S = 0.5  # a shot shorter than this is not made as one
 WORDS_PER_S = 3  # spoken faster than this, words are rushed or dropped
 SPLIT = re.compile(r"\b(?:hard|jump|smash|match) cuts?\b|\bcuts? to\b|\bshot \d", re.I)
 ONE_TAKE = re.compile(r"\b(?:no cuts|one (?:continuous |single )?(?:take|shot)|single (?:take|shot)|continuous shot)\b", re.I)
@@ -38,25 +40,25 @@ REAL = re.compile(r"\b(?:photo-?\s?real\w*|8k|live[- ]action|real skin|skin (?:p
                   r"photograph(?:ed|ic)?)\b", re.I)
 
 
-def _named(text):
+def _named(m_, text):
     """[(kind, number, start, end)] of every file the prompt names."""
-    return [((m.group(1) or m.group(3)).lower(), int(m.group(2) or m.group(4)), m.start(), m.end()) for m in hw.NAME.finditer(text)]
+    return [((m.group(1) or m.group(3)).lower(), int(m.group(2) or m.group(4)), m.start(), m.end()) for m in m_.NAMES.finditer(text)]
 
 
-def _files(text, sent):
+def _files(m_, text, sent):
     out, seen = [], {}
-    for kind, n, a, b in _named(text):
+    for kind, n, a, b in _named(m_, text):
         seen.setdefault((kind, n), []).append((a, b))
     for kind, count in sent.items():
-        out += [(0, f"{hw.name(kind, n)} is sent and the prompt never names it") for n in range(1, count + 1) if (kind, n) not in seen]
-    out += [(at[0][0], f"{hw.name(*key)} is named, and the job sends {sent[key[0]] or 'no'} {key[0]}{'' if sent[key[0]] == 1 else 's'}")
+        out += [(0, f"{m_.file_name(kind, n)} is sent and the prompt never names it") for n in range(1, count + 1) if (kind, n) not in seen]
+    out += [(at[0][0], f"{m_.file_name(*key)} is named, and the job sends {sent[key[0]] or 'no'} {key[0]}{'' if sent[key[0]] == 1 else 's'}")
             for key, at in seen.items() if not 1 <= key[1] <= sent[key[0]]]
     return out, {k: v for k, v in seen.items() if 1 <= k[1] <= sent[k[0]]}
 
 
-def _jobs(text, seen):
+def _jobs(m_, text, seen):
     """Each file is said once to be or to give something: "Image 1 is the Baker", "the face from Image 1"."""
-    return [(at[0][0], f"nothing says what {hw.name(*key)} is for: “{hw.name(*key)} is ...”, and what to keep of it")
+    return [(at[0][0], f"nothing says what {m_.file_name(*key)} is for: “{m_.file_name(*key)} is ...”, and what to keep of it")
             for key, at in seen.items()
             if not any(JOB.match(text[b:b + 20]) or TAKEN_FROM.search(text[max(0, a - 24):a]) for a, b in at)]
 
@@ -77,9 +79,10 @@ def _times(text, shots, duration):
             out.append((at, f"the first shot begins at {a:g} s, not at 0" if i == 1 else
                         f"shot {i} begins at {a:g} s and the one before it ends at {was:g} s"))
         was = max(b, was)
+    out += [(at, f"shot {i} is {b - a:g} s long: too short to be seen") for i, (at, _, _, a, b) in enumerate(shots, 1) if 0 < b - a < SHORTEST_S]
     if duration and abs(was - duration) > 0.05:
         out.append((shots[-1][0], f"the last shot ends at {was:g} s and the job is {duration:g} s long: "
-                                  + ("the end is stretched to fill it" if was < duration else "what is over is lost")))
+                                  "the times have to fill it exactly"))
     return out
 
 
@@ -115,12 +118,12 @@ def _sound(text, music):
     return out
 
 
-def _keeps(text, shots):
+def _keeps(m_, text, shots):
     if len(shots) < 2:
         return []
     tail = text[min(shots[-1][1], len(text)):]
     return [] if EVERY.search(tail) or EVERY.search(text[:shots[0][0]]) else [
-        (len(text.rstrip()) - 1, "no Rules line after this one: the same people, clothes, props and light in every shot")]
+        (len(text.rstrip()) - 1, f"no {m_.keeps} line after this one: the same people, clothes, props and light in every shot")]
 
 
 def _style(text):
@@ -129,29 +132,31 @@ def _style(text):
             for m in REAL.finditer(text) if not pl.DENIED.search(text[:m.start()][-40:])] if drawn else []
 
 
-def rows(text, images=0, videos=0, audios=0, duration=None, music=False):
-    """[{"id", "law", "state": ok | broken, "why", "hits": [{"line", "words", "says"}], "read", "listed"}], as prompt_lint.laws has them."""
+def rows(target, text, images=0, videos=0, audios=0, duration=None, music=False):
+    """[{"id", "law", "state": ok | broken, "why", "hits": [{"line", "words", "says"}], "read", "listed"}], as prompt_lint.laws has them.
+    target: a paid model whose prompt is timed."""
+    m_ = PAID[target]
     text = text.replace("\r\n", "\n").replace("’", "'")
-    p, shots = pl._Prompt(text, "happywan", duration), pl.timed_shots(text)
-    wrong, seen = _files(text, {"image": images, "video": videos, "audio": audios})
+    p, shots = pl._Prompt(text, target, duration), pl.timed_shots(text)
+    wrong, seen = _files(m_, text, {"image": images, "video": videos, "audio": audios})
     out = []
 
     def row(key, law, hits, read=None):
         hits = [{"line": p.line(at), "words": p.words_at(at) if at else None, "says": s} for at, s in sorted(dict.fromkeys(hits))]
-        out.append({"id": f"happywan-{key}", "law": law, "state": "broken" if hits else "ok", "why": None, "hits": hits, "read": read,
+        out.append({"id": f"{target}-{key}", "law": law, "state": "broken" if hits else "ok", "why": None, "hits": hits, "read": read,
                     "listed": False})
 
     row("files", "Every file that is sent is named, as Image 1, Video 1 or Audio 1, and no other", wrong)
-    row("jobs", "Every file has one job", _jobs(text, seen), "whether a picture is described again instead of being shown")
+    row("jobs", "Every file has one job", _jobs(m_, text, seen), "whether a picture is described again instead of being shown")
     row("times", "A time range before every shot, from 0 to the job's end", _times(text, shots, duration),
         "whether each shot has one main action and says how it ends")
     row("speech", "Spoken words in quotes, with who says them, and time to say them", _speech(text, shots),
         "whether everyone in the shot has a place, and the speaker's mouth is in sight")
     row("sound", "Sound on purpose: each one named, and “No music” unless you asked for a score", _sound(text, music))
-    row("rules", "What stays the same is said once, for every shot", _keeps(text, shots))
+    row("rules", "What stays the same is said once, for every shot", _keeps(m_, text, shots))
     row("style", "A drawn look has no words for real film", _style(text))
-    row("length", f"{hw.PROMPT_MAX:,} characters at most", [(hw.PROMPT_MAX, f"{len(text):,} characters in all: Replicate refuses it")]
-        if len(text) > hw.PROMPT_MAX else [])
+    row("length", f"{m_.prompt_max:,} characters at most", [(m_.prompt_max, f"{len(text):,} characters in all: it is refused")]
+        if len(text) > m_.prompt_max else [])
     return out
 
 
@@ -160,12 +165,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("prompt", help="the prompt text file (jobs/<jid>/prompt.txt)")
     ap.add_argument("--duration", type=float, required=True, help="the job's seconds")
-    for kind in hw.MAX:
+    ap.add_argument("--target", choices=[m.id for m in PAID.values() if m.timed], required=True, help="the model it is for")
+    for kind in KINDS:
         ap.add_argument(f"--{kind}s", type=int, default=0, help=f"how many {kind} files the job sends")
     ap.add_argument("--music", action="store_true", help="a score was asked for")
     a = ap.parse_args()
     text = Path(a.prompt).read_text(encoding="utf-8-sig")
-    found = [*rows(text, a.images, a.videos, a.audios, a.duration, a.music), *pl.laws(text, "happywan", a.duration, a.music)]
+    found = [*rows(a.target, text, a.images, a.videos, a.audios, a.duration, a.music), *pl.laws(text, a.target, a.duration, a.music)]
     for r in found:
         print(f"  [{ {'ok': 'OK', 'broken': 'FIX'}.get(r['state'], 'READ') }] {r['law']}")
         for x in r["hits"]:

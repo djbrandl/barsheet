@@ -857,7 +857,7 @@ function paidBar(job) {
   if (!job.cap) return { state: "A run that costs money starts only under a cap you set.", main: setIt, others: [queueOther(job)] };
   if (open.length) return { state: "An earlier request has no answer yet. Say above what became of it." };
   const lines = noticesOf(job, [...arr(f.notices), ...arr(f.lock_notices)]);
-  const guide = job.target === "happywan" && arr(f.notices).some((x) => /^prompt \S+, /.test(x));
+  const guide = arr(f.notices).some((x) => /^prompt \S+, /.test(x));
   const p = f.sends && f.sends.prompt;
   const mend = p && p.matches_registered === false ? { label: "Save the edited file as a version", onClick: () => saveFile(job) } : mendOf(job, guide);
   const n = f.upload_count || 0;

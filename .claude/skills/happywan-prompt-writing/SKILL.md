@@ -5,4 +5,4 @@ description: Write and check prompts for HappyWan and HappyWan Prime (Alibaba's 
 
 # HappyWan Prompt Writing
 
-Contract: `pipelines/film/08-happywan/CONTEXT.md`. The grammar, the fixes and where the guides disagree: `pipelines/film/08-happywan/prompt.md`. The check: `python scripts/film_production/happywan_lint.py <prompt file> --duration S [--images N --videos N --audios N]`; for a job, `fp package <p> <jid>`. No paid take without the director's press.
+Contract: `pipelines/film/08-happywan/CONTEXT.md`. The grammar, the fixes and where the guides disagree: `pipelines/film/08-happywan/prompt.md`. The check: `python scripts/film_production/guide_lint.py <prompt file> --target happywan --duration S [--images N --videos N --audios N]`; for a job, `fp package <p> <jid>`. No paid take without the director's press.
