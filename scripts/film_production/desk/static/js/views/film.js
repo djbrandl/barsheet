@@ -104,11 +104,20 @@ function nextDraft(L, n) {
   return draft ? draftButton(L.ctx, ...draft, false) : null;
 }
 
+/** Claude writes every text the film still lacks up to its first prompts; null when one draft or none is left. */
+function buildPress(L) {
+  const b = L.film.d.build;
+  if (!b || !b.next || (b.left.length < 2 && !b.more)) return null;
+  const f = arr(L.film.d.films).find((x) => x.id === L.fid) || {};
+  return button("Let Claude build the rest", { title: `Claude writes, one after the other: ${b.left.join(", ")}${b.more ? ", and each scene's beats, shots and prompt" : ""}. What you wrote stays. No picture or video is started.`,
+    onClick: () => L.ctx.buildRest(L.fid, f.title || L.fid) });
+}
+
 /** What comes next, under a headline that says something else (takes wait, a run goes): the link to its step and its Draft. */
 function nextLine(L) {
   const n = L.film.d.next_new || L.film.d.next || {};
   if (!n.step || !nextTask(n) || /pick$/.test(n.step)) return null;
-  return h("div", { class: "fl-start" }, h("a", { class: "fl-next", href: nextHref(L, n) }, `Next: ${nextTask(n)}`), nextDraft(L, n));
+  return h("div", { class: "fl-start" }, h("a", { class: "fl-next", href: nextHref(L, n) }, `Next: ${nextTask(n)}`), nextDraft(L, n), buildPress(L));
 }
 
 function statement(L) {
@@ -146,14 +155,14 @@ function statement(L) {
     return [
       h("h1", { class: "fl-statement" }, headline(L, n, text === "idea" ? "Start with the idea." : `${cap(nextTask(n))}.`)),
       second(""),
-      h("div", { class: "fl-start" }, nextDraft(L, n),
+      h("div", { class: "fl-start" }, nextDraft(L, n), buildPress(L),
         text ? h("a", { class: "btn primary", href: stepHref(L.project, L.fid, text) }, face(`Write the ${text}`)) : null,
         button("Add a scene", { onClick: () => openSceneAdd(ctx, (sid) => ctx.navigate(filmHref(L.project, `scene:${sid}`))) })),
     ];
   }
   const task = n.what ? `${cap(nextTask(n))}.` : "Every step is done.";
-  const draft = nextDraft(L, n);
-  return [h("h1", { class: "fl-statement" }, headline(L, n, task)), second(n.where ? `Where: ${n.where}.` : ""), draft ? h("div", { class: "fl-start" }, draft) : null];
+  const draft = [nextDraft(L, n), buildPress(L)].filter(Boolean);
+  return [h("h1", { class: "fl-statement" }, headline(L, n, task)), second(n.where ? `Where: ${n.where}.` : ""), draft.length ? h("div", { class: "fl-start" }, draft) : null];
 }
 
 const headline = (L, n, words) => (n.step ? h("a", { href: nextHref(L, n) }, words) : words);

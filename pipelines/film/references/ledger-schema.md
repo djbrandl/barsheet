@@ -21,7 +21,7 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
      "shots": [
         {"id": "s01_sh010", "range_s": [0, 4], "beats": "1-2", "size": "wide", "lens": 35, "height": "eye 1.5m",
          "move": "HOLD", "intent": "neutral", "cut_out": "as he plants a boot: hard cut", "beat": null, "angle": null,
-         "location": null, "cast": [], "who_by": {"cast": "plan|director"}, "action": null, "keyframe_candidate": false,
+         "location": null, "cast": [], "made_by": {"cast": "hand|ai"}, "why": null, "staging": null, "action": null, "keyframe_candidate": false,
          "artifacts": {"board": {"current": null, "versions": []}, "paint": {"current": null, "versions": []}},
          "status": "new"}],
      "jobs": [
@@ -41,6 +41,10 @@ The v3 core below, plus the v4 fields, plus the v5 fields after them.
   "log": [{"date": "...", "event": "...", "n": 41, "by": "claude|director|gemini", "changes": [...], "reverts": 38}]
 }
 ```
+`made_by`, on a scene, shot, job, cast member and place: who made each property, the director by hand (`hand`) or a model
+(`ai`); written by the save itself, read through `core/model.py` (an older entry is told from `log`; the shots' old `who_by` is
+read as it). A scene also holds `value`, `driver`, `tone` and `blocking`. A prompt version holds `brief`: `{part: mark}` of what it
+was written from, so that what changed since is known by name.
 `log`: the events of one save share `n` (its number) and `by` (a desk turn or a Claude Code session's command: claude;
 a press on the desk or a command typed by hand: director). The first of them holds `changes`, what the save changed:
 `{"path": ["scenes", "s01", "name"], "before": "...", "after": "..."}`, a missing side meaning there was nothing; the shapes

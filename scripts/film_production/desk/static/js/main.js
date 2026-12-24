@@ -200,6 +200,7 @@ function ctx() {
     discuss,
     ramify,
     checkWorld: (done) => panel.checkWorld(done),
+    buildRest: (film, title) => panel.buildRest(film, title),
     threads: threadList,
   };
 }

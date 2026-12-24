@@ -1,0 +1,552 @@
+"""The film's objects over the ledger's data: Scene, Shot, Job, Character, Place, Style. Each names its properties and, for
+every property, who made it: the director by hand, or a model. Each gives its brief (to_brief): what is known of it and of
+everything it points to, the same words every time, no model involved. A brief goes to Claude or Gemini to be interpreted
+(to_prompt); what comes back is held against the brief (Job.unsaid), and keeps the brief's marks, so a later change of any
+part is known by name (Brief.changed).
+
+The ledger's dict stays the stored truth; an object is a view of one entry. A property's maker is kept beside it in the
+entry's `made_by`: {"size": "hand" | "ai"}. `fp` is the ledger module, handed in by the caller."""
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+
+HAND, AI = "hand", "ai"
+OLD = {"plan": AI, "director": HAND}  # `who_by`, the shots' own mark before `made_by`
+NOTE = re.compile(r"^\s*\[\s*(sh\d{3,})\s*\|\s*([^\]]*)\]\s*(.*)$")
+STAGED = re.compile(r"^\s*(sh\d{3,})\s*:\s*(\S.*)$")
+HEAD = re.compile(r"^\s*(Purpose|Value(?: line)?|Driver|Tone|Blocking)\s*:\s*(\S.*)$", re.I)
+ADDED = re.compile(r"\s*\[(?:added(?::[^\]]*)?|keyframe candidate)\]", re.I)
+QUOTED = re.compile(r"[\"\u201c]([^\"\u201c\u201d]{2,400})[\"\u201d]")
+SPEAKS = re.compile(r"(?::|\b(?:says?|said|asks?|asked|whispers?|answers?|tells?|repl(?:y|ies)|shouts?|calls?|murmurs?|sings?|"
+                    r"line|words))\W*$", re.I)
+
+
+# ----------------------------------------------------------------------------- who made a property
+def maker(row: dict, key: str) -> str | None:
+    """hand | ai; None when the entry does not say."""
+    made = row.get("made_by")
+    said = made.get(key) if isinstance(made, dict) else None
+    return said if said in (HAND, AI) else OLD.get((row.get("who_by") or {}).get(key))
+
+
+def mark(row: dict, keys, who: str | None) -> None:
+    """Say who made these properties; None forgets it."""
+    made = {**{k: OLD[v] for k, v in (row.pop("who_by", None) or {}).items() if v in OLD}, **(row.get("made_by") or {})}
+    for k in keys:
+        if who is None:
+            made.pop(k, None)
+        else:
+            made[k] = who
+    if made or "made_by" in row:
+        row["made_by"] = made
+
+
+def _row(data: dict, path: list) -> tuple[type | None, dict | None, list]:
+    """(the object's class, its entry, the rest of the path) that a change's path names; (None, None, []) for another."""
+    def of(rows, ident):
+        return next((x for x in rows or [] if x.get("id") == ident), None)
+    kinds = {"cast": Character, "locations": Place}
+    if path[:1] == ["bible"] and len(path) > 2 and path[1] in kinds:
+        return kinds[path[1]], (data["bible"].get(path[1]) or {}).get(path[2]), path[3:]
+    if path[:1] != ["scenes"] or len(path) < 2:
+        return None, None, []
+    sc = of(data.get("scenes"), path[1])
+    if sc and len(path) > 3 and path[2] in ("shots", "jobs"):
+        return (Shot if path[2] == "shots" else Job), of(sc[path[2]], path[3]), path[4:]
+    return Scene, sc, path[2:]
+
+
+def stamp(data: dict, changed: list[dict], who: str, said=frozenset()) -> bool:
+    """After a change: each property it wrote is now made by `who` (hand | ai). The director's stays the director's when a
+    model wrote it on their word. said: (id(entry), key) of what the change itself already gave a maker. Whether any did."""
+    any_ = False
+    for c in changed:
+        kind, row, rest = _row(data, [str(x) for x in c["path"]])
+        if not isinstance(row, dict) or "after" not in c and not rest:
+            continue
+        keys = [rest[0]] if rest else [k for k in row if row.get(k) not in (None, "", [])]
+        for k in keys:
+            if k not in kind.keys() or (id(row), k) in said or (who == AI and maker(row, k) == HAND):
+                continue
+            blank = row.get(k) in (None, "", [])
+            if maker(row, k) != (new := None if blank and who == AI else who):
+                mark(row, [k], new)
+                any_ = True
+    return any_
+
+
+def told_by(L) -> dict:
+    """(path of a property) -> hand | ai, as the ledger's history tells it: for entries from before properties said so."""
+    if getattr(L, "makers", None) is None:
+        L.makers = out = {}
+        n, by = None, None
+        for e in L.data.get("log") or []:
+            if not e.get("changes"):
+                continue
+            by = AI if e.get("by") != "director" or str(e.get("event")).startswith("shots import") else HAND
+            for c in e["changes"]:
+                path = [str(x) for x in c["path"]]
+                kind, _, rest = _row(L.data, path)
+                if kind is None:
+                    continue
+                if rest:
+                    out[tuple(path[:len(path) - len(rest) + 1])] = by
+                elif isinstance(c.get("after"), dict):
+                    out.update({(*path, k): by for k, v in c["after"].items() if v not in (None, "", [])})
+    return L.makers
+
+
+# ----------------------------------------------------------------------------- what a plan says of its scene and shots
+def of_plan(text: str) -> tuple[dict, dict]:
+    """(the scene's own words, {sh010: {"action", "why", "staging", "names", "keyframe_candidate"}}) from a plan's header, shot
+    notes and floor plan."""
+    head, section, scene, shots, last = True, "", {}, {}, None
+    for line in text.splitlines():
+        if m := re.match(r"^##\s+(.+?)\s*$", line):
+            head, section, last = False, m[1].lower(), None
+        elif head:
+            for part in line.split(" | "):
+                if m := HEAD.match(part):
+                    key = {"value line": "value"}.get(m[1].lower(), m[1].lower())
+                    scene.setdefault(key, ADDED.sub("", m[2]).strip())
+        elif section == "shot notes":
+            if m := NOTE.match(line):
+                last = shots.setdefault(m[1], {})
+                last.update(names=m[2].strip(), said=m[3], keyframe_candidate="[keyframe candidate]" in line.lower())
+            elif last is not None and line.strip():
+                last["said"] += " " + line.strip()
+                last["keyframe_candidate"] |= "[keyframe candidate]" in line.lower()
+        elif section == "floor plan" and (m := STAGED.match(line)):
+            shots.setdefault(m[1], {})["staging"] = ADDED.sub("", m[2]).strip()
+    for x in shots.values():
+        action, _, why = ADDED.sub("", x.pop("said", "")).partition("Because:")
+        x.update({k: v.strip() for k, v in (("action", action), ("why", why)) if v.strip()})
+    return scene, shots
+
+
+def spoken(text: str) -> list[str]:
+    """The words in a text that somebody says: in quotation marks, after a word of saying or a colon."""
+    return [m[1].strip() for m in QUOTED.finditer(text or "") if SPEAKS.search((text or "")[:m.start()])]
+
+
+def flat(text: str) -> str:
+    return " ".join(re.sub(r"[\u2018\u2019]", "'", text).split()).casefold()
+
+
+# ----------------------------------------------------------------------------- the brief
+@dataclass(frozen=True)
+class Fact:
+    key: str
+    label: str
+    value: str
+    by: str | None = None
+
+
+@dataclass(frozen=True)
+class Part:
+    """One object in a brief. blank: the labels of what nobody has said of it yet."""
+    key: str
+    title: str
+    facts: tuple = ()
+    blank: tuple = ()
+    save: str = ""  # how a fact of it is saved
+    counts: bool = True  # whether a change of it leaves behind what was written from the brief
+
+    @property
+    def sha(self) -> str:
+        return hashlib.sha1("\n".join(f"{f.key}={f.value}" for f in self.facts).encode()).hexdigest()[:12]
+
+
+@dataclass(frozen=True)
+class Brief:
+    title: str
+    parts: tuple
+
+    def marks(self) -> dict:
+        return {p.key: p.sha for p in self.parts if p.counts}
+
+    def changed(self, was: dict) -> list[str]:
+        """The titles of the parts that are not what they were; one that is gone, by its key."""
+        now = {p.key: p for p in self.parts if p.counts}
+        return [p.title for k, p in now.items() if was.get(k) != p.sha] + \
+            [k.partition(":")[2] or k for k in was if k not in now]
+
+    def text(self) -> str:
+        out = [f"# {self.title}", "", "What is marked [director] was set by hand: keep it as it stands. Everything else came "
+               "from a model and is yours to make better, but a fact you decide or change is saved on its object with the "
+               "command beside it, never only in what you write."]
+        for p in self.parts:
+            out += ["", f"## {p.title}" + (f"  (save: {p.save})" if p.save else "")]
+            out += [f"- {f.label}: {f.value}" + (" [director]" if f.by == HAND else "") for f in p.facts]
+            if p.blank:
+                out.append(f"- Not said yet, yours to decide and save: {', '.join(p.blank)}")
+        return "\n".join(out) + "\n"
+
+    def as_json(self) -> dict:
+        return {"title": self.title, "marks": self.marks(), "parts": [
+            {"key": p.key, "title": p.title, "blank": list(p.blank),
+             "facts": [{"key": f.key, "label": f.label, "value": f.value, "by": f.by} for f in p.facts]} for p in self.parts]}
+
+
+# ----------------------------------------------------------------------------- the objects
+class World:
+    """Finds the objects of one loaded ledger."""
+
+    def __init__(self, fp, L):
+        self.fp, self.L, self.data = fp, L, L.data
+
+    def scene(self, sid: str) -> "Scene":
+        return Scene(self, self.fp.find_scene(self.data, sid), ("scenes", sid))
+
+    def job(self, jid: str) -> "Job | None":
+        for sc in self.data["scenes"]:
+            for jb in sc["jobs"]:
+                if jb["id"] == jid:
+                    return Job(self, jb, ("scenes", sc["id"], "jobs", jid), self.scene(sc["id"]))
+        return None
+
+    def shot(self, shot_id: str) -> "Shot | None":
+        for sc in self.data["scenes"]:
+            if any(x["id"] == shot_id for x in sc["shots"]):
+                return next(s for s in self.scene(sc["id"]).shots if s.id == shot_id)
+        return None
+
+    def named(self, kind: type, name: str) -> "Thing | None":
+        row = (self.data["bible"].get(kind.BOOK) or {}).get(name)
+        return kind(self, row, ("bible", kind.BOOK, name)) if isinstance(row, dict) else None
+
+    def item(self, key: str) -> "Thing | None":
+        """The object a thread key names: scene:s01, shot:s01_sh010, job:j1, cast:Ann, location:the hall."""
+        kind, _, ident = key.partition(":")
+        if kind == "scene":
+            return self.scene(ident) if any(x["id"] == ident for x in self.data["scenes"]) else None
+        if kind in ("shot", "job"):
+            return getattr(self, kind)(ident)
+        return self.named({"cast": Character, "location": Place}[kind], ident) if kind in ("cast", "location") else None
+
+
+def every(fp, L):
+    """Every object of a ledger that has properties of its own."""
+    w = World(fp, L)
+    for sc in L.data["scenes"]:
+        one = w.scene(sc["id"])
+        yield one
+        yield from one.shots
+        yield from (Job(w, jb, ("scenes", sc["id"], "jobs", jb["id"]), one) for jb in sc["jobs"])
+    for kind in (Character, Place):
+        yield from (kind(w, x, ("bible", kind.BOOK, n)) for n, x in (L.data["bible"].get(kind.BOOK) or {}).items() if isinstance(x, dict))
+
+
+class Thing:
+    """One object: a view of its entry. PROPS: (key, label, whether a blank one is worth filling)."""
+    PROPS: tuple = ()
+    SAVE = ""
+
+    def __init__(self, world: World, row: dict, path: tuple):
+        self.world, self.fp, self.L, self.row, self.path = world, world.fp, world.L, row, path
+        self.id = path[-1]
+
+    @classmethod
+    def keys(cls) -> tuple:
+        return tuple(k for k, *_ in cls.PROPS)
+
+    def value(self, key: str):
+        return self.row.get(key)
+
+    def words(self, key: str) -> str:
+        v = self.value(key)
+        if isinstance(v, (list, tuple)):
+            return ", ".join(str(x) for x in v)
+        return "" if v is None else ADDED.sub("", " ".join(str(v).split()))
+
+    def by(self, key: str) -> str | None:
+        """Who made the property: hand | ai; None for one that is blank and nobody's."""
+        said = maker(self.row, key) or told_by(self.L).get((*self.path, key))
+        return said or (AI if self.words(key) else None)
+
+    def makers(self) -> dict:
+        return {k: self.by(k) for k in self.keys()}
+
+    def facts(self) -> list[Fact]:
+        return [Fact(k, label, self.words(k), self.by(k)) for k, label, _ in self.PROPS if self.words(k)]
+
+    def blank(self) -> list[str]:
+        """What nobody has said yet; one the director cleared by hand is meant to be empty."""
+        return [label.lower() for k, label, wanted in self.PROPS if wanted and not self.words(k) and self.by(k) != HAND]
+
+    @property
+    def title(self) -> str:
+        return self.id
+
+    def part(self, key: str, more=()) -> Part:
+        return Part(key, self.title, (*self.facts(), *more), tuple(self.blank()), self.save())
+
+    def save(self) -> str:
+        return ""
+
+    def parts(self) -> list[Part]:
+        return [self.part(self.id)]
+
+    def to_brief(self) -> Brief:
+        return Brief(f"Brief of {self.title}", tuple(self.parts()))
+
+
+class Character(Thing):
+    BOOK, WHAT = "cast", "cast"
+    PROPS = (("about", "Who they are", True), ("height", "Height", False), ("colour", "Colour", False))
+
+    def save(self) -> str:
+        return f'fp {self.WHAT} {self.L.cli} set "{self.id}" --about "..."'
+
+
+class Place(Character):
+    BOOK, WHAT = "locations", "location"
+    PROPS = (("about", "What it is", True),)
+
+
+class Shot(Thing):
+    PROPS = (("size", "Size", True), ("lens", "Lens (mm)", False), ("height", "Camera height", False), ("angle", "Angle", False),
+             ("move", "Camera move", True), ("staging", "Where the camera stands", False), ("location", "Place", True),
+             ("cast", "Who is in it", True), ("action", "What happens", True), ("intent", "Why this framing", False),
+             ("why", "Why this shot", False), ("cut_out", "Cut", False), ("range_s", "Time in the scene (s)", False),
+             ("beats", "Beats", False))
+
+    def __init__(self, world: World, row: dict, path: tuple, scene: "Scene"):
+        super().__init__(world, row, path)
+        self.scene = scene
+        self.short = self.id.removeprefix(f"{scene.id}_")
+
+    @property
+    def title(self) -> str:
+        return f"Shot {self.short}"
+
+    def value(self, key: str):
+        if key in ("cast", "location"):  # one that was never given them has what the plan tells
+            who = self.scene.who.get(self.id) or ([], None)
+            return who[key == "location"]
+        v = self.row.get(key)
+        if v in (None, "") and maker(self.row, key) is None:  # a shot from before its plan's notes were kept on it
+            v = self.scene.planned[1].get(self.short, {}).get(key)
+        return " to ".join(f"{x:g}" for x in v) if key == "range_s" and isinstance(v, list) else v
+
+    def save(self) -> str:
+        return f'fp shot {self.L.cli} {self.scene.id} set {self.id} --action "..."'
+
+    def told(self) -> list[Fact]:
+        """The words of its beats, and the lines spoken in its time."""
+        out = [Fact(f"beat {n}", f"Beat {n}", text) for n, text in self.scene.beats_of(self.row)]
+        span = self.row.get("range_s")
+        for ln in self.scene.row.get("lines") or []:
+            at = ln.get("at_s")
+            if isinstance(span, list) and at is not None and span[0] <= at < span[1]:
+                out.append(Fact(f"line {ln['id']}", f"{ln.get('who')} says, word for word", f"\"{ln['text']}\""))
+        return out
+
+    def says(self) -> list[str]:
+        """The words somebody says in it."""
+        told = self.told()
+        texts = [f.value for f in told if f.key.startswith("beat")] + [self.words("action")]
+        return list(dict.fromkeys([x for t in texts for x in spoken(t)]
+                                  + [f.value.strip('"') for f in told if f.key.startswith("line")]))
+
+    def parts(self) -> list[Part]:
+        return [self.part(f"shot:{self.id}", self.told()), *self.scene.around([self])]
+
+
+class Scene(Thing):
+    PROPS = (("name", "Name", False), ("purpose", "What it is for", True), ("value", "What turns in it", False),
+             ("driver", "Who wants what", False), ("tone", "Tone", True), ("blocking", "Who stands where", False))
+
+    def __init__(self, world: World, row: dict, path: tuple):
+        super().__init__(world, row, path)
+        self._who = self._beats = self._planned = None
+
+    @property
+    def title(self) -> str:
+        return f"Scene {self.words('name') or self.id}"
+
+    def save(self) -> str:
+        return f'fp scene {self.L.cli} set {self.id} --tone "..."'
+
+    def value(self, key: str):
+        v = self.row.get(key)
+        return self.planned[0].get(key) if v in (None, "") and maker(self.row, key) is None else v
+
+    @property
+    def planned(self) -> tuple[dict, dict]:
+        """of_plan of the plan in use."""
+        if self._planned is None:
+            self._planned = of_plan(self.text_of("plan"))
+        return self._planned
+
+    def text_of(self, kind: str) -> str:
+        cur = self.fp.current(self.fp.slot("scene", self.row, kind))
+        try:
+            return self.fp.files_.text(self.fp.files_.named(self.L.dir, cur["path"]), "replace") if cur else ""
+        except (OSError, self.fp.files_.Outside):
+            return ""
+
+    @property
+    def who(self) -> dict:
+        if self._who is None:
+            self._who = self.fp.casting.who_in(self.fp, self.L, self.row)
+        return self._who
+
+    @property
+    def shots(self) -> list[Shot]:
+        return [Shot(self.world, x, (*self.path, "shots", x["id"]), self) for x in self.row["shots"]]
+
+    @property
+    def film(self) -> dict | None:
+        return next((f for f in self.L.data.get("films") or [] if f["id"] == self.row.get("film")), None)
+
+    def beats_of(self, shot: dict) -> list[tuple[int, str]]:
+        bc = self.fp.sibling("beats_check")
+        if self._beats is None:
+            self._beats = {}
+            for kind in ("plan", "beats"):
+                if found := dict(bc.load_plan(self.text_of(kind), beats_only=True).beats):
+                    self._beats = found
+                    break
+        nums = bc.parse_beat_spec(str(shot.get("beats") or "")) or []
+        return [(n, ADDED.sub("", self._beats[n]).strip()) for n in nums if n in self._beats]
+
+    def here(self) -> list[Fact]:
+        """The scene's own time of day and what lies in it."""
+        v = self.fp.continuity.view(self.row)
+        return [Fact(k, label, v[k]) for k, label in (("time", "Time of day"), ("scene_props", "Props nobody carries")) if v[k]]
+
+    def around(self, shots: list[Shot]) -> list[Part]:
+        """What the shots point to: the scene, each of its people as they are in this scene, the places, the style."""
+        names = lambda key: list(dict.fromkeys(x for s in shots for x in ([s.value(key)] if key == "location" else s.value(key) or []) if x))
+        now_ = self.fp.continuity.view(self.row)["cast"]
+        out = [self.part(f"scene:{self.id}", self.here())]
+        for n in names("cast"):
+            wears = [Fact(f, f"{f.capitalize()} in this scene", now_[n][f]) for f in self.fp.continuity.FIELDS if (now_.get(n) or {}).get(f)]
+            if one := self.world.named(Character, n):
+                out.append(one.part(f"cast:{n}", wears))
+            else:
+                out.append(Part(f"cast:{n}", n, tuple(wears), ("who they are",), f'fp cast {self.L.cli} add "{n}" --about "..."'))
+        for n in names("location"):
+            one = self.world.named(Place, n)
+            out.append(one.part(f"location:{n}") if one else
+                       Part(f"location:{n}", n, (), ("what it is",), f'fp location {self.L.cli} add "{n}" --about "..."'))
+        style = self.style
+        if style:
+            out.append(Part("style", f"The art style {style.get('title') or style['id']}",
+                            (Fact("words", "In these words, whole", " ".join(str(style.get("words") or "").split())),)))
+        return out
+
+    @property
+    def style(self) -> dict | None:
+        return self.fp.styles.chosen(self.L.data, self.film)[0]
+
+    def parts(self) -> list[Part]:
+        shots = self.shots
+        return [*self.around(shots), *(s.part(f"shot:{s.id}", s.told()) for s in shots)]
+
+
+class Job(Thing):
+    """A run of a scene's shots that one model makes in one go."""
+    PROPS = (("target", "Model", True), ("duration_s", "Length (s)", True))
+    LABELS = {"h3": "<Picture {}>", "seedance": "image_{}"}
+
+    def __init__(self, world: World, row: dict, path: tuple, scene: Scene):
+        super().__init__(world, row, path)
+        self.scene = scene
+
+    @property
+    def title(self) -> str:
+        return f"Job {self.id}"
+
+    def save(self) -> str:
+        return f"fp job {self.L.cli} {self.scene.id} set {self.id} --duration S"
+
+    @property
+    def shots(self) -> list[Shot]:
+        have = {s.id: s for s in self.scene.shots}
+        return [have[x] for x in self.row.get("shots") or [] if x in have]
+
+    def times(self) -> dict[str, float]:
+        """{sh010: where it starts in the job's file}."""
+        return self.fp._to_film(self.L, self.scene.row, self.row).starts(self.scene.row)
+
+    def pictures(self) -> Part:
+        lib = {e["id"]: e for e in self.fp.library_of(self.L.data)}
+        label, n, out = self.LABELS.get(self.row.get("target"), "picture {}"), 0, []
+        for r in self.row.get("refs") or []:
+            e = lib.get(r.get("ref")) or {}
+            of = ", ".join([*self.fp.links(e, "cast"), *self.fp.links(e, "locations")])
+            if r.get("role") in self.fp.casting.PICTURES:
+                n += 1
+            name = label.format(n) if r.get("role") in self.fp.casting.PICTURES else str(r.get("role"))
+            out.append(Fact(str(r.get("ref")), name, " | ".join(x for x in (of, str(r.get("role")), str(e.get("about") or "")) if x)))
+        return Part("pictures", "The pictures it sends, in this order", tuple(out), () if out else ("which pictures it sends",),
+                    f"fp job {self.L.cli} {self.scene.id} ref {self.id} fill")
+
+    def parts(self) -> list[Part]:
+        form, times, shots = self.L.data.get("format") or {}, self.times(), self.shots
+        own = [Fact("format", "Picture", f"{form.get('aspect') or '16:9'}, {form.get('fps') or 24} fps"),
+               Fact("shots", "Shots, in this order", ", ".join(s.short for s in shots))]
+        out = [self.part(f"job:{self.id}", own), *self.scene.around(shots), self.pictures()]
+        for s in shots:
+            at = [Fact("at", "Starts in this job at (s)", f"{times[s.short]:g}")] if s.short in times else []
+            out.append(s.part(f"shot:{s.id}", [*at, *s.told()]))
+        if locks := self.fp.locks_for_job(self.L, self.row):
+            held = {k["id"]: k for k in self.L.data.get("locks") or []}
+            out.append(Part("locks", "Words that go in exactly as they are", tuple(
+                Fact(k["id"], k["title"] or k["kind"], " ".join(str(held[k["id"]].get("text") or "").split()), HAND) for k in locks)))
+        kept = [x for x in self.L.data.get("learnings") or [] if x.get("state") == "kept"][-10:]
+        if kept:
+            out.append(Part("learned", "What the director has said before", tuple(
+                Fact(x["id"], x["id"], " ".join(str(x.get("text") or "").split())) for x in kept), counts=False))
+        return out
+
+    def to_prompt(self) -> str:
+        """What Claude or Gemini is given to write this job's prompt from: the brief, and what the prompt must hold."""
+        return self.to_brief().text() + "\n".join([
+            "", "## What to write", "One prompt for this job, by its model's own contract, from this brief alone. The performance, "
+            "the light and the wording are yours; these must be in it:",
+            "- every shot, in this order, each at its own time;", "- every picture by its label, and what it is for;",
+            "- every spoken word, exactly;", "- the art style's words, whole, when there is one, and every locked text.",
+            f"Register it: fp art {self.L.cli} {self.id} prompt add -. It is then held against this brief, and what it leaves out is said.", ""])
+
+    def unsaid(self, text: str | None) -> list[str]:
+        """What the brief holds and a prompt of the job leaves out, as words: a shot, a spoken line, the style."""
+        if not text or self.chained():
+            return []
+        said, out, shots, times = flat(text), [], self.shots, self.times()
+        if len(shots) > 1:
+            for i, s in enumerate(shots, 1):
+                at = times.get(s.short)
+                clock = [] if at is None else [f"{int(at) // 60:02d}:{at % 60:06.3f}", f"{int(at) // 60}:{at % 60:04.1f}"]
+                if not (re.search(rf"\bshot\s*{i}\b", said) or s.short in said or any(c in said for c in clock)):
+                    out.append(f"shot {s.short}")
+        out += [f"the words \"{x}\"" for s in shots for x in s.says() if flat(x).strip(" .!?,") not in said]
+        words = str((self.scene.style or {}).get("words") or "")
+        if words.strip() and flat(words).strip(" .") not in said:
+            out.append("the art style's words")
+        return list(dict.fromkeys(out))
+
+    def chained(self) -> bool:
+        """Whether its prompt is a chain's, in blocks of its own."""
+        return ((self.row.get("h3") or {}).get("continuity") or (self.scene.row.get("motion") or {}).get("mode")) == "chain"
+
+    def gaps(self) -> dict:
+        """casting.gaps with what the prompt leaves out of the brief: {"unsent", "unnamed", "unsaid", "lines"}."""
+        out = {**self.fp.casting.gaps(self.fp, self.L, self.scene.row, self.row), "unsaid": []}
+        reg = self.fp.load_targets()
+        hand = reg.read_job_json(self.L, self.row)
+        if hand is None or not reg.by_hand(hand):
+            out["unsaid"] = self.unsaid(self.fp.prompt_text(self.L, self.row)[0])
+        if out["unsaid"]:
+            out["lines"] = [*out["lines"], f"The prompt leaves out {', '.join(out['unsaid'])}."]
+        return out
+
+    def behind(self) -> list[str]:
+        """What changed since the prompt in use was written, by name; [] when nothing did or it does not say."""
+        cur = self.fp.current(self.fp.slot("job", self.row, "prompt"))
+        was = (cur or {}).get("brief")
+        return self.to_brief().changed(was) if isinstance(was, dict) else []

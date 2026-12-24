@@ -15,12 +15,12 @@ Turns one scene's current beats into its plan: the shot table, the runtime and t
 
 ## Process
 
-1. `fp status <p>`. Read the scene's current beats; none: stop and say so.
+1. `fp status <p>`. Read the scene's current beats; none: stop and say so. `fp brief <p> <sid>` gives the scene as it is: what is marked [director] is kept in the plan as it stands.
 2. Ask the one question.
-3. Write the plan as the plan stage gives it, for the calls below (no file of your own): the beats file's header, structure and beats copied in unchanged, the shot table grouping consecutive beats (none dropped, duplicated or reordered), the runtime line, the `Track:` line, a "because" on each shot note. The registered beats file is never edited.
+3. Write the plan as the plan stage gives it, for the calls below (no file of your own): the beats file's header, structure and beats copied in unchanged, the shot table grouping consecutive beats (none dropped, duplicated or reordered), the runtime line, the `Track:` line, a "because" on each shot note. Each shot note says what happens and how it is played, in full: it becomes the shot's action, and its because the shot's reason. Its bracket names the people seen in that shot by their cast names (`[sh010 | DRIVER, PASSENGER]`), never a title: that is who the shot, and the pictures its job sends, will hold. The registered beats file is never edited.
 4. The `beats_check` tool, args `-`, with the plan as the call's `text`; fix until it passes.
 5. `fp plan <p> <sid> add - --note "from beats vN"`, with the whole text as the call's `text` (fp names and writes the file). It prints what the check finds; nothing waits.
-6. Report: the shots, the runtime against the scene's length, the track, anything added. The shots come from the plan with `fp shots <p> <sid> import <the registered file>`.
+6. Report: the shots, the runtime against the scene's length, the track, anything added. The scene's shots are set from the plan as it is registered; a line "yours, so left as they are" names what the director set by hand and the plan did not change: say it.
 
 ## Outputs
 

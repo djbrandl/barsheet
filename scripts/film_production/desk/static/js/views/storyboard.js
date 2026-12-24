@@ -12,6 +12,7 @@ import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, o
 import { reportsBlock } from "../panels.js";
 import { reviewItem } from "../runs.js";
 import { draftButton } from "../routines.js";
+import { madeSwitch } from "../made.js";
 import { stepHref } from "../nav.js";
 import { continuityBlock } from "../continuity.js";
 
@@ -220,7 +221,7 @@ function head(L, scene) {
         ["Add a scene", () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(storyHref(L.project, sid)))],
         ["Add a flag", () => openFlagAdd(L.ctx, `scene:${scene.id}`)],
         activityItem(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`)])),
-    scene.purpose ? h("p", { class: "muted sb-purpose" }, scene.purpose) : null,
+    sceneFacts(L, scene),
     h("div", { class: "sb-rungs" }, RUNGS.map(([key, label]) => rungTile(L, scene, key, label))),
     scene.plan_problem ? h("div", { class: "small faint sb-problem" }, `The plan could not be read here: ${scene.plan_problem}`) : null,
     scene.rungs.beats ? assumedCard(L.ctx, { scope: scene.id, kind: "beats", v: scene.rungs.beats.v, seen: scene.rungs.beats.seen, items: scene.assumed, what: `the beats of ${scene.id}`, onDone: () => afterWrite(L) }) : null,
@@ -230,6 +231,13 @@ function head(L, scene) {
       scene.shots.length && !scene.shots.some((sh) => sh.job && sh.job.prompt) ? keyed(draftButton(L.ctx, "scenes-to-prompt", scene.id, "Draft a prompt from the storyboard"), "draft-prompt") : null,
       keyed(button("Add a shot", { small: true, onClick: () => openShotAdd(L.ctx, scene.id) }), "add-shot"),
       contact ? keyed(button("Contact sheet", { small: true, onClick: () => openFile(contact, L.project) }), "contact") : null));
+}
+
+/** What the scene is: each of its properties, and who made it. */
+function sceneFacts(L, scene) {
+  const rows = (scene.facts || []).filter((f) => f.value);
+  if (!rows.length) return null;
+  return h("dl", { class: "kv sb-kv" }, rows.map((f) => [h("dt", {}, f.label), h("dd", {}, h("span", { class: "made-value" }, f.value), madeSwitch(L.project, `scene:${scene.id}`, f.key, f.by, () => afterWrite(L)))]));
 }
 
 function rungTile(L, scene, key, label) {
@@ -569,7 +577,7 @@ function paintDetail(L, d) {
   add(d.top,
     d.gone ? h("p", { class: "small faint" }, "This shot is no longer in the scene's data. What is shown is its last copy.") : null,
     picturesBlock(L, shot),
-    fieldsBlock(shot),
+    fieldsBlock(L, shot),
     beatsBlock(scene, shot),
     jobBlock(L, shot),
     boardBlock(L, d, shot));
@@ -596,23 +604,26 @@ function picturesBlock(L, shot) {
       : h("p", { class: "small faint" }, "No picture yet."));
 }
 
-function fieldsBlock(shot) {
+function fieldsBlock(L, shot) {
+  const made = shot.made || {};
   const rows = [
-    ["Time", timeText(shot)],
+    ["Action", shot.action, "action"],
+    ["Cast", shot.cast.join(", "), "cast"],
+    ["Place", shot.location, "location"],
+    ["Why", shot.why, "why"],
+    ["Size", shot.size, "size"],
+    ["Lens", lensText(shot.lens), "lens"],
+    ["Height", shot.height, "height"],
+    ["Move", shot.move, "move"],
+    ["Camera", shot.staging, "staging"],
+    ["Intent", shot.intent, "intent"],
+    ["Time", timeText(shot), "range_s"],
     ["Bars", barsText(shot.bars)],
-    ["Beats", shot.beats.join(", ")],
-    ["Size", shot.size],
-    ["Lens", lensText(shot.lens)],
-    ["Height", shot.height],
-    ["Move", shot.move],
-    ["Intent", shot.intent],
-    ["Cut out", shot.cut_out],
-    ["Place", shot.location],
-    ["Cast", shot.cast.join(", ")],
-    ["Action", shot.action],
+    ["Beats", shot.beats.join(", "), "beats"],
+    ["Cut out", shot.cut_out, "cut_out"],
   ].filter(([, v]) => v !== null && v !== undefined && v !== "");
   return block("Shot",
-    rows.length ? h("dl", { class: "kv sb-kv" }, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, String(v))])) : h("p", { class: "small faint" }, "Nothing recorded for this shot yet."));
+    rows.length ? h("dl", { class: "kv sb-kv" }, rows.map(([k, v, key]) => [h("dt", {}, k), h("dd", {}, h("span", { class: "made-value" }, String(v)), key ? madeSwitch(L.project, `shot:${shot.id}`, key, made[key], () => afterWrite(L)) : null)])) : h("p", { class: "small faint" }, "Nothing recorded for this shot yet."));
 }
 
 function beatsBlock(scene, shot) {

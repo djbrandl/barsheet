@@ -79,6 +79,8 @@ TOOL_DOCS = {
            "project set and film set take --background. "
            "Session notes: [\"session\", \"<project>\", \"list\"]; [\"session\", \"<project>\", \"candidates\", \"n001\", \"-\"] hands in the films and scenes "
            "drafted from them as `text`, campaign and propose a change to the campaign file. "
+           "All that is known of a scene, shot, job, cast member or place: [\"brief\", \"<project>\", \"j1\"], or \"cast:Ann\"; who made "
+           "each of its properties: [\"made\", \"<project>\", \"shot:s01_sh010\"]. "
            "Who changed what: [\"history\", \"<project>\", \"--item\", \"job:j1\"]. "
            "A text version is never a file you write: give its whole words as `text` beside args; fp names and writes the file. A new "
            "version: [\"art\", \"<project>\", SCOPE, KIND, \"add\", \"-\", \"--note\", \"...\"], SCOPE film:<fid> with KIND story or "

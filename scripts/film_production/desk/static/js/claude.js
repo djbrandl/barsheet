@@ -23,6 +23,8 @@ const MODEL_KEY = "film-desk.model."; // + the world: the model the director pic
 const STEP_CHOICE = "step"; // the choice "the step's default" in the model list
 const GEMINI_MISSING = "Gemini's tool (agy) was not found on this PC.";
 const GENERAL = "project";
+/** Why a turn ended with an error, as far as the desk knows, and what mends it. `x`: the turn or its done event. */
+const errorWords = (x) => (x.why === "signed_out" ? "Claude is signed out on this PC. Open a terminal, run: claude auth login, then ask again." : "The turn ended with an error.");
 const GENERAL_LABEL = "General conversation";
 /** The panel's "project" while the Platform tab is open: its one thread is the platform conversation. */
 export const PLATFORM_SPACE = ":platform";
@@ -129,7 +131,7 @@ function storedReplyNode(turn, opinion = false) {
     el.appendChild(steps.el);
   }
   if (turn.ended === "stopped") el.appendChild(lineNode("quiet", "stopped"));
-  else if (turn.ended === "error") el.appendChild(lineNode("red", "The turn ended with an error."));
+  else if (turn.ended === "error") el.appendChild(lineNode("red", errorWords(turn)));
   else if (turn.ended === "timeout") el.appendChild(lineNode("red", "The turn ran out of time and was stopped."));
   else if (!text.trim() && !tools.length) el.appendChild(lineNode("quiet", "no text"));
   return el;
@@ -274,6 +276,13 @@ export function mountPanel(el, shell) {
       button("Edit", { kind: "small", title: "Back into the box", onClick: () => editHeld() }),
       button("Remove", { kind: "small ghost", onClick: () => { next.take(project); focusBox(); } })));
 
+  // a film Claude builds on, one text a turn: world -> {film, title, last (the message sent last), what, left}
+  const building = new Map();
+  const buildText = h("div", { class: "rev-cl-next-text", attrs: { role: "status" } });
+  const buildBar = h("div", { class: "rev-cl-next", hidden: true, attrs: { role: "group", "aria-label": "Building the rest" } },
+    h("div", { class: "rev-cl-next-head small" }, "Building the rest"), buildText,
+    h("div", { class: "row wrap" }, button("Stop after this", { kind: "small", title: "What is being written now is finished; nothing more is started", onClick: () => { building.delete(project); updateControls(); } })));
+
   const applyBtn = button("Apply this change", { kind: "small primary", onClick: () => applyProposal() });
   const declineBtn = button("Do not apply", { kind: "small", onClick: () => declineProposal() });
   const proposalBar = h("div", { class: "rev-cl-proposal", hidden: true, attrs: { role: "group", "aria-label": "Proposed change" } },
@@ -319,6 +328,7 @@ export function mountPanel(el, shell) {
     proposalBar,
     learnBar,
     quick,
+    buildBar,
     nextBar,
     switchLine,
     h("div", { class: "rev-cl-input" }, box, sendBtn),
@@ -508,6 +518,9 @@ export function mountPanel(el, shell) {
   }
 
   function paintNext(t) {
+    const b = building.get(t.project);
+    buildBar.hidden = !b;
+    if (b) buildText.textContent = `${b.title}: ${b.what} now${b.left ? `, then ${b.left}` : ""}. No picture or video is started.`;
     const m = next.of(t.project);
     nextBar.hidden = !m;
     if (!m) return;
@@ -1180,7 +1193,7 @@ export function mountPanel(el, shell) {
           doneEv = ev;
           if (ev.ok === false) {
             steps.fail();
-            line("red", "The turn ended with an error.");
+            line("red", errorWords(ev));
           }
           break;
         default:
@@ -1214,6 +1227,7 @@ export function mountPanel(el, shell) {
       let drawn = null;
       if (!destroyed) {
         if (halted) next.halt(t.project, halted);
+        if (halted) building.delete(t.project);
         if (refused) giveBack(t, message, mode, how);
         updateControls();
         drawn = reread(t);
@@ -1231,8 +1245,45 @@ export function mountPanel(el, shell) {
         setTimeout(() => {
           if (reviewIn(t, { note }) !== "started") next.next(t.project);
         }, 0);
-      } else if (drawn && !halted) drawn.then(() => next.next(t.project));
+      } else if (drawn && !halted) drawn.then(() => next.next(t.project)).then(() => buildOn(t.project));
     }
+  }
+
+  /** Start the next text a film being built still lacks; a held message goes first. It ends when nothing is left, or when
+   *  the step just asked for is still the next one: Claude did not write it. */
+  async function buildOn(p) {
+    const b = building.get(p);
+    if (!b || destroyed || projectRunning(p) || next.of(p)) return;
+    let d = null;
+    try {
+      d = await api.genesis(p, b.film);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    if (building.get(p) !== b || destroyed || projectRunning(p)) return;
+    const t = getT(p, GENERAL);
+    const stuck = d && d.next && d.next.message === b.last;
+    if (!d || !d.next || stuck || !canAnswer(modelFor(t, "do"))) {
+      building.delete(p);
+      updateControls();
+      if (stuck) toast(`Claude did not write ${d.next.what}. Its last answer says why; the building stopped there.`, "info");
+      else if (d && !d.next) toast(d.cannot || `${b.title} is written up to its prompts. The next press is yours.`, "ok");
+      return;
+    }
+    const rest = d.left.length - 1;
+    Object.assign(b, { last: d.next.message, what: d.next.what, left: rest ? `${d.left.slice(1, 3).join(", ")}${rest > 2 ? ` and ${rest - 2} more` : ""}` : "" });
+    runTurn(t, d.next.message, "do", {}, { ...asked(t, "do"), auto: true });
+  }
+
+  /** Have Claude write everything the film still lacks up to its first prompts, one text a turn. */
+  function buildRest(film, title) {
+    if (destroyed || !project || isPlat(project)) return;
+    if (building.has(project)) return void toast("It is being built already.", "info");
+    building.set(project, { film, title, last: null, what: "the first text", left: "" });
+    if (shell.setDock) shell.setDock(true);
+    updateControls();
+    if (projectRunning(project)) return void toast("It starts when the running turn ends.", "info");
+    buildOn(project);
   }
 
   /** The review he pressed for: opens the item's discussion, then runs there. -> "started", or why it did not start. */
@@ -1585,6 +1636,7 @@ export function mountPanel(el, shell) {
     ramify: startRamify,
     ramifySaved,
     checkWorld,
+    buildRest,
     focusComposer: focusBox,
     threadsChanged,
     destroy() {

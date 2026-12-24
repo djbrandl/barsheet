@@ -24,6 +24,5 @@
 - **The director's part:** the track. Quick is their choice, for a plan of at most 15 s, 4 shots and one location.
 - **fp:** `fp plan <p> <sid> add scenes/<sid>/plan_v001.md --note "..."` (a desk turn: `-` and `text`, as above; reads `Track:` and sets the scene's track).
   Registering runs `beats_check` on the file and prints what fails, and what puts a `Track: quick` plan over the quick
-  limits (a `Location:` header line naming two places counts): notices, nothing is refused. A later switch is `fp scene <p> track <sid> quick`. Then
-  `fp shots <p> <sid> import scenes/<sid>/plan_v001.md` creates the shots (`<sid>_sh010`, ...) with ranges summed from
-  `dur`. Concept plans not taken forward: `fp art <p> <sid> plan retire vN --note "<why>"` (history).
+  limits (a `Location:` header line naming two places counts): notices, nothing is refused. A later switch is `fp scene <p> track <sid> quick`.
+  It also sets the scene's shots (`<sid>_sh010`, ...) from the plan, with ranges summed from `dur`, but for what the director set by hand. Concept plans not taken forward: `fp art <p> <sid> plan retire vN --note "<why>"` (history).

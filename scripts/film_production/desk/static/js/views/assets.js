@@ -19,6 +19,7 @@ import { draftButton, askDraft } from "../routines.js";
 import { stylesSection, pictureStyle, styleInstead } from "../styles.js";
 import { stepHref } from "../nav.js";
 import { sourceLine } from "../sources.js";
+import { madeSwitch } from "../made.js";
 import { makeMissing, makePresses, newLooks, othersFor, missingWords, ownWords, handOwn, handMore, madeFor, choices, openNewLook } from "../making.js";
 
 const ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.wav,.mp3,.flac,.ogg,.m4a";
@@ -237,6 +238,9 @@ function href(step, item) {
   const film = live.film || (m && m.films && m.films[0] && m.films[0].id) || null;
   return stepHref(live.project, film, step, item);
 }
+
+/** A property of a cast member or place with who made it beside it; empty when there is none. */
+const withMaker = (kind, x, key) => (x[key] ? [h("span", {}, x[key]), madeSwitch(live.ctx.project, `${kind}:${x.name}`, key, (x.made || {})[key], () => live.ctx.refreshAll())] : "");
 
 function facts(pairs) {
   const rows = pairs.filter(([, v]) => v !== null && v !== undefined && v !== "");
@@ -459,7 +463,7 @@ function castCard(c, sheets) {
         sheet.kind === "image" ? describeItem(L.ctx, "cast", c.name) : null, swapItem("cast", c), planItem("cast", c)] : []),
         stateItem(state), activityItem(L.ctx, `cast:${c.name}`, c.name)])),
     state,
-    facts([["height", c.height], ["colour", c.colour], ["about", c.about], ["locks", lockLinks(c.locks)]]),
+    facts([["height", withMaker("cast", c, "height")], ["colour", withMaker("cast", c, "colour")], ["about", withMaker("cast", c, "about")], ["locks", lockLinks(c.locks)]]),
     sourceLine(c, L.data.assets.library, L.project),
     missingPress("cast", c),
     othersFor(L.data.assets.library, sheet, { href }),
@@ -481,7 +485,7 @@ function placeCard(l, plates) {
       moreMenu(l.name, [...(plate && plate.exists ? [reviewItem(L.ctx, `location:${l.name}`, `${l.name}'s plate`), plate.kind === "image" ? describeItem(L.ctx, "location", l.name) : null, swapItem("location", l), planItem("location", l)] : []),
         stateItem(state), activityItem(L.ctx, `location:${l.name}`, l.name)])),
     state,
-    facts([["about", l.about], ["locks", lockLinks(l.locks)]]),
+    facts([["about", withMaker("location", l, "about")], ["locks", lockLinks(l.locks)]]),
     sourceLine(l, L.data.assets.library, L.project),
     missingPress("location", l),
     othersFor(L.data.assets.library, plate, { href }),

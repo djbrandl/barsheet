@@ -615,7 +615,7 @@ def test_cast_and_location_add_run_fp_and_check_the_paths(desk):
     assert status == 200 and body["line"].startswith("cast Norm")
     entry = desk.ledger()["bible"]["cast"]["Norm"]
     assert entry == {"sheet": "refs/new one.png", "sheet_sha1": fp.file_sha1(desk.alpha / "refs/new one.png"),
-                     "height": "3'4\"", "colour": "green"}   # put to use: out of the inbox
+                     "height": "3'4\"", "colour": "green", "made_by": {"height": "hand", "colour": "hand"}}   # put to use: out of the inbox
     assert (desk.alpha / "refs" / "new one.png").is_file() and not (desk.alpha / "refs" / "_inbox" / "new one.png").exists()
     assert desk.get("/api/projects/alpha/refs")[1]["inbox"] == []
     # an inbox file never replaces a reference of the same name: it gets the next free one
@@ -926,11 +926,11 @@ def test_a_ledger_command_is_said_to_read_only_when_it_writes_nothing(tmp_path, 
     lists = [[c, "list"] for c in ("cast", "location", "film", "lock", "look", "style", "scene", "ref", "learn", "flag", "report", "session", "continuity")]
     lists += [["audio", "s01", "list"], ["line", "s01", "list"]]
     reads = [["status"], ["next"], ["ready"], ["affected"], ["background"], ["history"], ["symptoms"], ["sends", "j_a"],
-             ["verify"], ["package", "j_a"], ["ref", "check", "r001"], *lists]
+             ["verify"], ["brief", "s01"], ["made", "scene:s01"], ["package", "j_a"], ["ref", "check", "r001"], *lists]
     writes = [["project", "set", "--title", "New"], ["bible", "set", "style", "dry"], ["cast", "add", "list", "--colour", "red"],
               ["location", "add", "Yard", "--plate", "refs/hall.png"], ["film", "add", "--title", "Two"],
               ["lock", "add", "--kind", "lens", "--title", "lens", "--text", "35mm"], ["look", "add", "--title", "dusk"], ["style", "add", "--title", "ink"],
-              ["scene", "add", "s02", "--name", "Two", "--film", "f02"],
+              ["scene", "add", "s02", "--name", "Two", "--film", "f02"], ["made", "scene:s01", "purpose", "ai"],
               ["ref", "want", "--kind", "image", "--about", "a hall", "--route", "nano-banana-3", "--prompt", "a hall"],
               ["ref", "set", "r001", "--fields", '{"light": "a lamp on the left"}'], ["ref", "prepare", "r002"],
               ["picture", "make", "r001", "--route", "nano-banana-3"],
@@ -5114,3 +5114,21 @@ def test_an_add_opens_with_the_next_free_id(pdesk):
     for have, first, want in ((["s1", "s2"], "s01", "s3"), (["s01_sh010", "s01_sh020"], "s01_sh1", "s01_sh030"), ([], "s02_sh010", "s02_sh010"),
                               (["sh1", "sh2"], "sh1", "sh3"), (["j_b"], "j1", "j5"), (["a9", "b_07"], "j1", "b_08")):
         assert fp.free_id(L, have, first, {"j1", "j2", "j3", "j4"}) == want, have
+
+
+def test_a_turn_says_when_claude_is_signed_out(tmp_path):
+    fake = tmp_path / "fake_claude.py"
+    fake.write_text('''import json, sys
+sys.stdin.read()
+for x in ({"type": "system", "subtype": "init", "session_id": "0" * 8 + "-0000-4000-8000-" + "0" * 12},
+          {"type": "assistant", "error": "authentication_failed", "message": {"content": [{"type": "text", "text": "secret detail"}]}},
+          {"type": "result", "subtype": "success", "is_error": True, "result": "secret detail"}):
+    print(json.dumps(x), flush=True)
+''', encoding="utf-8")
+    d = Desk(tmp_path, claude_cmd=[sys.executable, str(fake)])
+    try:
+        status, body, _ = d.post("/api/claude", {"project": "alpha", "message": "hello"})
+        assert status == 200 and b'"why": "signed_out"' in body and b"secret detail" not in body
+        assert d.get("/api/projects/alpha/thread?key=project")[1]["turns"][-1]["why"] == "signed_out"
+    finally:
+        d.close()

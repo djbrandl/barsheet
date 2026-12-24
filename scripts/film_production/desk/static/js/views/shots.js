@@ -116,22 +116,22 @@ export function noticesView(job) {
   return lines.length ? h("div", { class: "banner amber rev-notices", attrs: { role: "status" } }, lines.map((l) => h("div", {}, l))) : null;
 }
 
-/** The press that ties a job to its pictures, when it does not send some of its shots' pictures or its prompt does not name
-    them; null when nothing is missing. It adds the pictures, then Claude writes a prompt that names each. */
+/** The press that ties a job to its brief, when it does not send some of its shots' pictures, or its prompt leaves out a
+    picture, a shot or spoken words; null when nothing is missing. It adds the pictures, then Claude writes the prompt again. */
 function picturesFix(job) {
-  const { unsent = [], unnamed = [] } = job.pictures || {};
-  if (!unsent.length && !unnamed.length) return null;
+  const { unsent = [], unnamed = [], unsaid = [] } = job.pictures || {};
+  if (!unsent.length && !unnamed.length && !unsaid.length) return null;
   const go = async () => {
     b.disabled = true;
     if (unsent.length && !(await runOp(S.project, { op: "job.ref.fill", scene: job.scene, id: job.id }, { host: out }))) { b.disabled = false; return; }
-    if (job.prompt && job.prompt.v) S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: namesMessage(job.id) });
+    if (job.prompt && job.prompt.v) S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: briefMessage(job.id) });
     if (S) await afterWrite(S.project);
   };
-  const b = button(job.prompt && job.prompt.v ? (unsent.length ? "Send the pictures and have Claude name them in the prompt" : "Have Claude name the pictures in the prompt") : "Send the pictures", { kind: "primary", onClick: go });
+  const b = button(job.prompt && job.prompt.v ? (unsaid.length ? "Have Claude put all of it in the prompt" : unsent.length ? "Send the pictures and have Claude name them in the prompt" : "Have Claude name the pictures in the prompt") : "Send the pictures", { kind: "primary", onClick: go });
   const out = h("div", { class: "fm-out" });
   return h("div", { class: "col rev-pictures" }, h("div", { class: "row wrap" }, b), out);
 }
-const namesMessage = (id) => `Write a new version of the prompt of job ${id} that names every picture the job sends by its label and says what each is for, as step 5 of the routine scenes-to-prompt gives it. Keep the rest of the prompt. Start nothing.`;
+const briefMessage = (id) => `Write a new version of the prompt of job ${id} that holds everything in its brief (fp brief): every shot, every picture by its label and what it is for, every spoken word, and the art style's words. Keep what already does. Start nothing.`;
 
 // ----------------------------------------------------------------------------- mount / update / unmount
 export default {

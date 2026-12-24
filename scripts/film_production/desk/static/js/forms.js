@@ -152,7 +152,7 @@ export function removeAction(ctx, label, body, shown) {
 }
 
 // ----------------------------------------------------------------------------- scene
-const sceneValues = (sc) => ({ name: sc.name, purpose: sc.purpose, order: sc.order, track: sc.track, motion: sc.motion && sc.motion.mode, motion_note: sc.motion && sc.motion.note, film: sc.film || "" });
+const sceneValues = (sc) => ({ name: sc.name, purpose: sc.purpose, value: sc.value, driver: sc.driver, tone: sc.tone, blocking: sc.blocking, order: sc.order, track: sc.track, motion: sc.motion && sc.motion.mode, motion_note: sc.motion && sc.motion.note, film: sc.film || "" });
 const filmOptions = (data) => arr(data.model.films).map((f) => [f.id, f.title ? `${f.id} ${f.title}` : f.id]);
 
 function sceneFields(data, adding) {
@@ -163,6 +163,10 @@ function sceneFields(data, adding) {
     { key: "order", label: "Order", kind: "int" },
     { key: "film", label: "Film", kind: "select", options: () => filmOptions(data), hint: adding ? "Empty: the only film." : "Moving a scene moves its shots, jobs and takes with it." },
     ...(adding ? [] : [
+      { key: "value", label: "What turns in it", kind: "text", hint: "How it opens, and how it closes." },
+      { key: "driver", label: "Who wants what", kind: "text" },
+      { key: "tone", label: "Tone", kind: "text" },
+      { key: "blocking", label: "Who stands where", kind: "area", rows: 2 },
       { key: "track", label: "Track", kind: "select", options: () => vocab(data, "tracks") },
       { key: "motion", label: "Motion for a local H3 run", kind: "select", options: () => vocab(data, "motion_modes") },
       { key: "motion_note", label: "Motion note", kind: "text" },
@@ -205,7 +209,7 @@ export function openSceneAdd(ctx, onAdded) {
 }
 
 // ----------------------------------------------------------------------------- shot
-const shotValues = (s) => ({ ...s, range: s.range_s, beats: Array.isArray(s.beats) ? s.beats.join(",") : s.beats });
+const shotValues = (s) => ({ ...s, ...(s.told || {}), range: s.range_s, beats: Array.isArray(s.beats) ? s.beats.join(",") : s.beats });
 
 function shotFields(data, adding) {
   return [
@@ -222,7 +226,9 @@ function shotFields(data, adding) {
     { key: "intent", label: "Intent", kind: "area", rows: 2 },
     { key: "location", label: "Place", kind: "select", options: () => [["", "(none)"], ...placeNames(data).map((n) => [n, n])] },
     { key: "cast", label: "Cast", kind: "checks", options: () => castNames(data), empty: "No cast yet." },
-    { key: "action", label: "Action", kind: "area", rows: 2 },
+    { key: "action", label: "Action", kind: "area", rows: 3, hint: "What happens, and how it is played." },
+    { key: "why", label: "Why this shot", kind: "area", rows: 2 },
+    { key: "staging", label: "Where the camera stands", kind: "text" },
     { key: "cut_out", label: "Cut out", kind: "text" },
     { key: "keyframe", label: "Keyframe candidate", kind: "bool", boxText: "a keyframe candidate" },
   ];

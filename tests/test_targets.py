@@ -738,10 +738,10 @@ def test_an_aim_changes_the_model_and_nothing_else(tmp_path, monkeypatch):
     assert held(p, "j")["h3"]["set"] == {"target": "h3"} and held(p, "j")["h3"]["uses"] == "from reference pictures"
     monkeypatch.setenv(fp.PANEL_MARK, "1")  # a conversation turn may aim it too: nothing is given up by it
     assert do(p, "job", "s01", "set", "j", "--target", "h3") == 0
-    assert job_of(p) == {**was, "target": "h3", "route": "h3-local"}
+    assert job_of(p) == {**was, "target": "h3", "route": "h3-local", "made_by": {"target": "ai"}}
     assert load(p)["log"][-1]["event"] == "job j set: target h3; route h3-local (was fal-seedance: the h3 default)"
     assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0
-    assert job_of(p) == was
+    assert job_of(p) == {**was, "made_by": {"target": "ai"}}
 
 
 def test_a_hand_written_job_json_is_what_the_paid_card_describes(tmp_path):

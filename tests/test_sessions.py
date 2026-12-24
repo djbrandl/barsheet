@@ -632,7 +632,7 @@ def test_a_draft_from_notes_names_them_and_is_refused_when_one_waits_or_there_is
     assert "with the routine films-from-notes:" in prompt and "Not drafted now, say so in the report: No campaign file is set" in prompt
     for text, code, error in ((f'{films} the session notes "Night nine".', 404, "no session notes with that title"),
                               (f'{films} the session notes "Night one" (n009).', 404, "no session notes with that title"),
-                              ("Draft the routine story-from-idea for n001.", 404, "no such film, scene or wanted picture"),
+                              ("Draft the routine story-from-idea for n001.", 404, "no such film, scene, cast member, place, style or wanted picture"),
                               (f'{change} the session notes "Night one".', 409, "No campaign file is set")):
         status, events = send(text)
         assert status == code and error in events[0]["error"], events

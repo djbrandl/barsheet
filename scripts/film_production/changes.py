@@ -46,7 +46,7 @@ def _skipped(path: tuple, key: str) -> bool:
 def _empty_like(x, path: tuple):
     """What a reader takes an absent value for where x is on the other side: an empty slot, holder or list; MISSING for
     anything else."""
-    if path[-1:] == ("artifacts",) or path in NAMED:
+    if path[-1:] in (("artifacts",), ("made_by",)) or path in NAMED:  # who made each property: one by one
         return {}
     if isinstance(x, dict) and "versions" in x and "current" in x:
         return {"current": None, "versions": []}
@@ -120,6 +120,8 @@ def put_back(data, changes: list[dict]) -> None:
 def _put_back(data, c: dict) -> None:
     path, k = c["path"], c["path"][-1]
     box = at(data, path[:-1])
+    if box is MISSING and path[-2:-1] == ["made_by"] and isinstance(owner := at(data, path[:-2]), dict):
+        box = owner["made_by"] = {}
     if not isinstance(box, (dict, list)):
         raise ChangedSince(path)
     now, after = at(data, path), c.get("after", MISSING)

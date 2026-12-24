@@ -27,7 +27,7 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
     """{steps, held, settle} of one film. found: fp affected's entries of it; has(routine): whether its file is there.
 
     A step: {key, kind, id, scene, label, current, since, follows, routine, can, why_not}. since: the version it is older
-    than {what, v, date, kept}; follows: the label of the step above that it comes after, when only that one leaves it
+    than {what, v, date, kept}, or for a prompt {what: the parts of its brief that changed, changed: true}; follows: the label of the step above that it comes after, when only that one leaves it
     behind. A held row: {key, act: take | package | voice | review | guide, label, why: [text], job}."""
     data, steps, by, held = L.data, [], {}, {}
     older = {x["item"] for x in found if x["kind"] == "older-than"}
@@ -69,6 +69,10 @@ def plan(L: fp.Ledger, film: dict, found: list[dict], has) -> dict:
             step("prompt", jid, f"job:{jid}", f"job:{jid}" in older, fp.slot("job", jb, "prompt"),
                  f"the prompt of {jid}", sid, "plan", sid, f"the plan of {sid}", shots)
     order = list(ROUTINES)
+    briefs = {x["item"]: x["text"].partition(" was written: ")[2] for x in found if x.get("cause") == "brief"}
+    for s in steps:  # a prompt that knows what it was written from: what changed, by name
+        if s["kind"] == "prompt" and briefs.get(s["key"]):
+            s["since"] = {"what": briefs[s["key"]], "changed": True}
     steps.sort(key=lambda s: order.index(s["kind"]))  # stable: scenes keep their order within a kind
 
     settle = []

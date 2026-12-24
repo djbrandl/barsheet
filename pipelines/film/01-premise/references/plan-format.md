@@ -96,7 +96,7 @@ Total must equal the sum of `dur`, Beats the list length, Per beat total / beats
 check prints a `WARN`, never a failure, because music videos run to the song; say why in the rhythm check.
 
 ## `## Shot notes`
-The reasoning, one entry per shot, below the table: `[sh010 | NAME] <action and positions, screen sides>. Because: <...>.
+The reasoning, one entry per shot, below the table: `[sh010 | WHO, WHO] <action and positions, screen sides>. Because: <...>.
 [KEYFRAME CANDIDATE]`. Do not restate size, lens, height, move or cut here; the table owns them, and two copies drift.
 
 ## `## Ledger and checks`

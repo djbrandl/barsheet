@@ -113,3 +113,8 @@ button.sb-rung-main:hover .sb-rung-name { text-decoration: underline; }
 .st-lines { display: flex; flex-direction: column; min-width: 0; }
 .st-lines > .st-title { margin-bottom: 8px; }
 .st-lines > .section:last-child { margin-bottom: 0; }
+
+/* who made a property: beside its value, quiet until it is the director's */
+.kv .made { margin-left: 8px; padding: 0 8px; min-height: 22px; font-size: 12px; vertical-align: baseline; }
+.made.hand { color: var(--text); border-color: currentColor; }
+.made.ai { color: var(--muted); }

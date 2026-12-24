@@ -183,6 +183,8 @@ export const api = {
   /** {affected: [{item, kind, text, cause}], flags, by_item: {key: {affected, flags}}} */
   affected: (p) => request("GET", pUrl(p, "/affected")),
   /** {films: [{id, title, steps, held, settle, press: {message, n, of, limit_s}|null}], world}: what is out of date and what follows. */
+  /** What the film still lacks up to its first prompts: {next: {message, what, step} | null, left, more, cannot}. */
+  genesis: (p, film) => request("GET", pUrl(p, "/genesis") + filmQuery(film)),
   outOfDate: (p, film) => request("GET", pUrl(p, "/out-of-date") + filmQuery(film)),
   /** The reports registered on an item: {reports: [{id, by, model, date, path, stale, verified, file}]}. */
   reviews: (p, key) => request("GET", pUrl(p, "/reviews?" + query({ key }))),

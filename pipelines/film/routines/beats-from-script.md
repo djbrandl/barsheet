@@ -15,7 +15,7 @@ Turns one scene's script section into its purpose card and its beats list.
 
 ## Process
 
-1. `fp status <p>`. Read the scene's section of the current script; with no script, the scene's purpose and the film's story.
+1. `fp status <p>`. Read the scene's section of the current script; with no script, the scene's purpose and the film's story. `fp brief <p> <sid>` gives the scene as it is: what is marked [director] is kept.
 2. Ask the one question.
 3. Write the beats list as the beats stage gives it, for the calls below (no file of your own): the purpose card, the structure with exactly one turn, the numbered beats, one fact a line, sized to the scene's length. A beat the script does not hold is marked `[added]`.
 4. The `beats_check` tool, args `- --beats-only`, with the list as the call's `text`; fix what it names.

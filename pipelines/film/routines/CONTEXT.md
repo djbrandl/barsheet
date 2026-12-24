@@ -31,4 +31,5 @@ The desk's Draft buttons on an empty step send `Draft the routine <name> for <id
 - The number NNN in a new file's name is the one `fp status` gives as "next is vN", else one more than the highest version; the number of a removed version is not given again. A text version needs no name from you: you write no file for one. Its whole words (idea, script, song brief, beats, plan, prompt) go with the `fp` call as `text`, `-` in place of the file, and fp names and writes the file.
 - Nothing is settled for the director: a line they did not state is marked `[added]`, an open question stays open and is named in the report.
 - What you write is registered and is then the version in use. Never over a version the director kept, never a pick, a render, an upload or a spend.
+- `Let Claude build the rest` on the film's page sends these one after another, one turn each, up to the prompts (`desk/genesis.py` gives the order). A step the director wrote or went past is not in it.
 - With nothing to work from (no story for a script, no beats for a plan), write nothing and say what is missing.

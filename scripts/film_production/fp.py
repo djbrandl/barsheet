@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, cut, files as files_, requests_store  # noqa: E402
+from film_production.core import base, cut, files as files_, model, requests_store  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -310,6 +310,8 @@ class Ledger:
         self.text: str | None = None  # the file as it was read: what a save is compared with
         self.outside: money_.Beside | None = None  # what is paid for beside the ledger, read once per load
         self.copies: dict | None = None  # what kept_copy read of the backups, once per load
+        self.makers: dict | None = None  # what the history tells of who made a property (model.told_by), once per load
+        self.made: set = set()  # (id(entry), key) of the properties this command itself says the maker of
 
     @property
     def cli(self) -> str:
@@ -329,7 +331,7 @@ class Ledger:
         self.migrated = migrate(data)  # read-only commands never write; the first save writes v3 and logs this
         derive_status(data)  # in memory: an older ledger's stored status followed an older ladder
         self.data = data
-        self.outside = self.copies = None
+        self.outside = self.copies = self.makers = None
         return self
 
     def kept_copy(self, save: dict, path: str) -> Path | None:
@@ -367,6 +369,8 @@ class Ledger:
         if was is not None and bin_days(was) != bin_days(self.data):
             self.data["bin_since"] = stamp  # what is kept already gets the whole new time from here on (backups.goes)
         changed = changes.diff(was, self.data) if entries and was is not None else []
+        if changed and reverts is None and model.stamp(self.data, changed, model.HAND if actor() == "director" else model.AI, self.made):
+            changed = changes.diff(was, self.data)  # with who made what
         if changed:
             entries[0]["changes"] = copy.deepcopy(changed)  # what was there then, never the entries as they live on
         if entries and reverts is not None:
@@ -1219,6 +1223,11 @@ RUNG_WORDS = {"beats": "beats list", "plan": "plan", "stills": "stills", "previs
               "refs": "reference pictures"}
 
 
+def job_gaps(L: Ledger, sc: dict, job: dict) -> dict:
+    """What stands between a job and its brief (model.Job.gaps)."""
+    return model.World(sys.modules[__name__], L).job(job["id"]).gaps()
+
+
 def missing_before(L: Ledger, sc: dict, job: dict) -> list[str]:
     """What is missing or older than what is in use when this job runs, as sentences: listed beside the button, never a
     reason to refuse."""
@@ -1234,7 +1243,7 @@ def missing_before(L: Ledger, sc: dict, job: dict) -> list[str]:
         out.append(f"the scene {sc.get('name') or sc['id']} has no {RUNG_WORDS[r]} yet")
     if said := chosen(slot("job", job, "prompt"))[1]:
         out.append(f"this job's prompt: {said}")
-    out += casting.gaps(sys.modules[__name__], L, sc, job)["lines"]
+    out += job_gaps(L, sc, job)["lines"]
     if not job.get("shots"):
         out.append("this job names no shots, so its take has no place in the cut")
     if track(sc) == "direct":
@@ -2043,6 +2052,9 @@ def parse_plan_shots(text: str) -> tuple[list[dict], list[str]]:
         rows.append({"nn": row["id"], "fields": {
             "range_s": [a, b], "beats": row["beats"], "size": row["size"], "lens": int(lens.group(0)),
             "height": row["height"], "move": row["move"], "intent": row["intent"], "cut_out": row["cut"]}})
+    notes = model.of_plan(text)[1]
+    for r in rows:
+        r["fields"].update({k: v for k, v in notes.get(r["nn"], {}).items() if k != "names"})
     return rows, warnings
 
 
@@ -2370,7 +2382,7 @@ def _list_entries(entries: dict, empty: str) -> None:
 def entry_fields(e: dict) -> str:
     """A cast or place entry's fields as words; its state is shown on its own and its state log never."""
     return ", ".join(f"{k} {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in e.items()
-                     if v not in (None, "") and k not in ("state", "state_log", "sheet_sha1", "plate_sha1"))
+                     if v not in (None, "") and k not in ("state", "state_log", "made_by", "sheet_sha1", "plate_sha1"))
 
 
 # what being locked holds: these fields of the entry and its removal (None: every field)
@@ -2599,7 +2611,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
         print(f"{what} {a.name} removed")
         return 0
     existed = a.name in entries
-    entry = dict(entries.get(a.name, {}))
+    entry = copy.deepcopy(entries.get(a.name, {}))
     changed = False
     for key in (*path_keys, *text_keys, "about"):
         value = getattr(a, key)
@@ -2626,6 +2638,7 @@ def _bible_entry(L: Ledger, a, book: str, what: str, path_keys: tuple, text_keys
                       "fields: " + ", ".join(f"--{k.replace('_', '-')}"
                                              for k in (*path_keys, *text_keys, "about", *real_designs.FIELDS)))
     check_real_kept(L.data, what, a.name, entries.get(a.name), entry)
+    check_hand(L, a, entries.get(a.name), f"{what} {a.name}", [k for k in (*text_keys, "about") if getattr(a, k) is not None])
     if what == "location":
         check_plate(L, a.name, entry, entries.get(a.name), f"fp location {L.cli} {a.op} {a.name} --about T | --plate P")
     before = (entries.get(a.name) or {}).get(path_keys[0])
@@ -2673,15 +2686,15 @@ def cmd_scene(a):
                   f"status {sc.get('status')}]")
         return 0
     if a.op == "track":
-        if not a.sid or a.value not in TRACKS:
+        if not a.sid or a.value_ not in TRACKS:
             raise refusal(f"Name the scene and a track: {', '.join(TRACKS)}.", f"fp scene {L.cli} track SID {'|'.join(TRACKS)}")
         sc = find_scene(data, a.sid)
-        event = set_track(L, sc, a.value)
+        event = set_track(L, sc, a.value_)
         L.save(event)
-        print(f"scene {a.sid} track {a.value}")
+        print(f"scene {a.sid} track {a.value_}")
         return 0
-    if a.value is not None:
-        raise UserError(f"unexpected argument '{a.value}'")
+    if a.value_ is not None:
+        raise UserError(f"unexpected argument '{a.value_}'")
     if not a.sid:
         raise refusal("Name the scene.", f"fp scene {L.cli} {a.op} SID ...")
     if a.op == "remove":
@@ -2807,10 +2820,11 @@ def set_track(L: Ledger, sc: dict, value: str) -> str:
     return f"scene {sc['id']} track {value}" + (f" (was {was})" if was and was != value else "")
 
 
-def use_plan(L: Ledger, sc: dict, entry: dict, raw: bytes | None = None) -> list[str]:
+def use_plan(L: Ledger, sc: dict, entry: dict, raw: bytes | None = None, who: str | None = None) -> list[str]:
     """A plan that comes into use (registered, or gone back to) sets the scene's track, unless the director set it, and is
     checked: every problem is a `notice:` line, none stops it. raw: what its file will hold, when the save itself writes
-    it. Returns the log events."""
+    it. The scene's shots become what the plan says, but for what the director made by hand (who: whose words the plan
+    is). Returns the log events."""
     tr, was = entry.get("track"), sc.get("track")
     if was in TRACKS and sc.get("track_by") == "director" and tr in TRACKS:
         if tr != was:
@@ -2821,22 +2835,29 @@ def use_plan(L: Ledger, sc: dict, entry: dict, raw: bytes | None = None) -> list
         problems = list(dict.fromkeys(problems + quick_problems(L, entry, raw)))
     for x in problems:
         print(f"notice: plan {entry['v']} of {sc['id']}: {x}")
+    try:
+        text = raw.decode("utf-8-sig") if raw is not None else files_.text(files_.named(L.dir, entry["path"]), "replace")
+    except (OSError, UnicodeDecodeError, files_.Outside):
+        text = ""
+    made = shots_from_plan(L, sc, text, who or model.AI) if text else []
     if tr not in TRACKS:
-        return []
+        return made
     sc["track"], sc["track_by"] = tr, "plan"
-    return [f"scene {sc['id']} track {tr} (from plan {entry['v']})"] if was != tr else []
+    return ([f"scene {sc['id']} track {tr} (from plan {entry['v']})"] if was != tr else []) + made
 
 
 def _set_scene(L: Ledger, a, sc: dict):
     """fp scene <p> set <sid>: name, purpose, order, track, motion mode and note; only the flags given change."""
     events = []
-    for key in ("name", "purpose"):
+    check_hand(L, a, sc, f"scene {sc['id']}", [k for k in model.Scene.keys() if k != "name" and getattr(a, k) is not None])
+    for key in model.Scene.keys():
         value = getattr(a, key)
         if value is not None:
             value = free_text(value, f"the {key}", ABOUT_MAX)
             if key == "name" and not value:
                 raise refusal("The scene's name is empty.")
             sc[key] = value
+            own(L, sc, [key])
             events.append(f"{key} \"{value}\"")
     if a.order is not None:
         sc["order"] = a.order
@@ -2856,7 +2877,7 @@ def _set_scene(L: Ledger, a, sc: dict):
         events.append(f"motion {mo['mode']}" + (f" ({mo['note']})" if mo["note"] else ""))
     if not events:
         raise refusal(f"Nothing to change: give scene {sc['id']} at least one new value.",
-                      "fields: --name, --purpose, --order, --film, --track, --motion, --motion-note")
+                      "fields: --name, --purpose, --value, --driver, --tone, --blocking, --order, --film, --track, --motion, --motion-note")
     L.save(f"scene {sc['id']} set: " + ", ".join(events))
     print(f"scene {sc['id']} set: " + ", ".join(events))
     return 0
@@ -3010,7 +3031,9 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
     if tr:
         entry["track"] = tr
     if kind == "plan":
-        events += use_plan(L, obj, entry, raw)
+        events += use_plan(L, obj, entry, raw, model.HAND if actor() == "director" and len(sl["versions"]) > 1 else model.AI)
+    if kind == "prompt":  # what it was written from, so that a later change of any of it is known by name
+        entry["brief"] = model.World(sys.modules[__name__], L).job(obj["id"]).to_brief().marks()
     save_or_drop(L, copy, *events, writes=[(entry["path"], raw)] if raw is not None else [])
     print(f"{oid(obj)} {kind} {entry['v']} registered, now in use: {entry['path']}" + (f"; track {tr}" if tr else "")
           + (f"; {ref_line(entry)}" if inputs else ""))
@@ -3152,7 +3175,7 @@ def _text_versions(a, kind_type: str, obj: dict, kind: str) -> dict:
 # keys of the ledger that hold words, names or ids: a lone word under one of them (a flag on the item `story`, a film
 # titled Story) is not the folder of that name. Under any other key it is taken for a folder, so a file is kept rather
 # than deleted. A string with a slash, or one that is the file itself, is a path under every key.
-WORD_KEYS = {"about", "action", "added", "angle", "background", "beat", "beats", "by", "cast", "cause", "colour", "cut_out",
+WORD_KEYS = {"blocking", "driver", "duration_s", "lens", "range_s", "staging", "tone", "value", "about", "action", "added", "angle", "background", "beat", "beats", "by", "cast", "cause", "colour", "cut_out",
              "film", "grade", "height", "id", "injuries", "injuries_why", "intent", "item", "kind", "label", "location",
              "locations", "mode", "model", "move", "name", "note", "owner", "project", "prompt", "props", "props_why",
              "purpose", "role", "route", "said", "scene_props",
@@ -3361,6 +3384,53 @@ def new_shot(shot_id: str) -> dict:
             "artifacts": {"board": empty_slot(), "paint": empty_slot()}, "status": "new"}
 
 
+def keep(L: Ledger, row: dict, fields: dict, who: str) -> list[str]:
+    """Give an entry these properties as made by `who` (model.HAND | model.AI). What the director made by hand stays as it is
+    when it is a model's turn: its keys are returned."""
+    path = next((x.path for x in model.every(sys.modules[__name__], L) if x.row is row), ())
+    stays = []
+    for k, v in fields.items():
+        if row.get(k) == v:
+            continue
+        if who == model.AI and (model.maker(row, k) or model.told_by(L).get((*path, k))) == model.HAND:
+            stays.append(k)
+            continue
+        row[k] = v
+        model.mark(row, [k], who)
+        L.made.add((id(row), k))
+    return stays
+
+
+def shots_from_plan(L: Ledger, sc: dict, text: str, who: str) -> list[str]:
+    """The shots and the scene as a plan in use has them, onto the objects themselves: what every later step reads. Returns
+    the log events. A plan that does not pass its check changes nothing (use_plan has said why)."""
+    try:
+        rows, _ = parse_plan_shots(text)
+    except UserError:
+        return []
+    created, stays = 0, []
+    for r in rows:
+        sid = f"{sc['id']}_{r['nn']}"
+        shot = next((x for x in sc["shots"] if x["id"] == sid), None)
+        if shot is None:
+            if any(x["id"] == sid for s in L.data["scenes"] for x in s["shots"]):
+                return []
+            shot = new_shot(sid)
+            sc["shots"].append(shot)
+            created += 1
+        shot.pop("beside_plan", None)
+        stays += [f"{r['nn']} {k.replace('_', ' ')}" for k in keep(L, shot, r["fields"], who)]
+    mine = {k: v for k, v in model.of_plan(text)[0].items() if k != "purpose" or not sc.get("purpose")}
+    stays += [f"the scene's {k}" for k in keep(L, sc, mine, who)]
+    me = sys.modules[__name__]
+    casting.write_down(me, L, sc, text)
+    sent = [f"{jb['id']} sends {', '.join(came)} too" for jb in sc["jobs"]
+            if not cut.all_picked(jb) and (came := casting.attach(me, L, sc, jb))]
+    if stays:
+        print(f"yours, so left as they are: {', '.join(stays)}")
+    return [f"{sc['id']}: its {len(rows)} shots are the plan's ({created} new)", *sent]
+
+
 def cmd_shots(a):
     L = Ledger(a.project).load()
     sc = find_scene(L.data, a.sid)
@@ -3387,6 +3457,7 @@ def cmd_shots(a):
     for r in rows:
         check_id(L.data, f"{sc['id']}_{r['nn']}", "shot", sc)
     created = updated = registered = 0
+    stays = []
     for r in rows:
         sid = f"{sc['id']}_{r['nn']}"
         shot = next((x for x in sc["shots"] if x["id"] == sid), None)
@@ -3397,7 +3468,7 @@ def cmd_shots(a):
             created += 1
         else:
             updated += 1
-        shot.update(r["fields"])
+        stays += [f"{r['nn']} {k.replace('_', ' ')}" for k in keep(L, shot, r["fields"], model.AI)]
         if r["nn"] in boards:
             sl = slot("shot", shot, "board")
             sha = facts(boards[r["nn"]])[0]
@@ -3414,7 +3485,75 @@ def cmd_shots(a):
                       f"from {store_path(L, src)}", *sent]))
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
+    if stays:
+        print(f"yours, so left as they are: {', '.join(stays)}")
     print(f"{sc['id']}: {created} shots new, {updated} updated, {registered} boards registered")
+
+
+def own(L: Ledger, row: dict, keys) -> None:
+    """These properties were just written by this command's actor: the director's are made by hand, and stay so when a model
+    writes them on the director's word."""
+    for k in keys:
+        if actor() == "director" or model.maker(row, k) != model.HAND:
+            model.mark(row, [k], model.HAND if actor() == "director" else model.AI)
+        L.made.add((id(row), k))
+
+
+def check_hand(L: Ledger, a, row: dict | None, what: str, keys) -> None:
+    """A model changes what the director made by hand only on their word (--asked)."""
+    if actor() == "director" or getattr(a, "asked", False) or row is None:
+        return
+    path = next((x.path for x in model.every(sys.modules[__name__], L) if x.row is row), ())
+    keys = [k for k in keys if getattr(a, k, None) is None or str(getattr(a, k)) != str(row.get(k))]  # the same words change nothing
+    mine = [k for k in keys if (model.maker(row, k) or model.told_by(L).get((*path, k))) == model.HAND]
+    if mine:
+        raise refusal(f"The {', '.join(k.replace('_', ' ') for k in mine)} of {what} {'were' if len(mine) > 1 else 'was'} set by the "
+                      "director. Say what you would change and why; change it only when they ask for it in this conversation.",
+                      "with their word: the same command and --asked")
+
+
+def cmd_made(a):
+    """fp made <item>: who made each property. fp made <item> <property,...> hand|ai: the director keeps it, or gives it to the
+    model. item: scene:, shot:, job:, cast:, location:."""
+    L = Ledger(a.project).load()
+    x = model.World(sys.modules[__name__], L).item(a.item)
+    if x is None:
+        raise UserError(f"nothing in this world is called {a.item}")
+    if a.keys is None:
+        if a.json:
+            print(json.dumps({"item": a.item, "made": x.makers()}, ensure_ascii=False))
+        for k, label, _ in () if a.json else x.PROPS:
+            print(f"{label}: {x.words(k) or '-'}  [{x.by(k) or 'nobody yet'}]")
+        return 0
+    keys = name_list(a.keys)
+    if a.by is None or not keys or (odd := [k for k in keys if k not in x.keys()]):
+        raise refusal(f"Name the property and who makes it: {', '.join(x.keys())}; hand or ai.", f"fp made {L.cli} {a.item} size hand")
+    if actor() != "director" and a.by == model.AI and not a.asked:
+        raise refusal("Only the director gives a property of theirs to the model.", "with their word: the same command and --asked")
+    for k in keys:  # one that was read from the plan until now is kept on the object from here
+        if x.row.get(k) in (None, "", []) and k != "range_s" and x.value(k) not in (None, "", []):
+            x.row[k] = x.value(k)
+    model.mark(x.row, keys, a.by)
+    L.made |= {(id(x.row), k) for k in keys}
+    said = f"{a.item}: {', '.join(keys)} {'is kept as the director set it' if a.by == model.HAND else 'may be reworked by the model'}"
+    L.save(said)
+    print(said)
+    return 0
+
+
+def cmd_brief(a):
+    """fp brief <item>: what is known of a scene, a shot, a job, a cast member or a place and of everything it points to; of a
+    job, also what its prompt must hold."""
+    L = Ledger(a.project).load()
+    w = model.World(sys.modules[__name__], L)
+    x = w.item(a.item) or w.shot(a.item) or w.job(a.item) or w.item(f"scene:{a.item}")
+    if x is None:
+        raise UserError(f"nothing in this world is called {a.item}")
+    if a.json:
+        print(json.dumps({**x.to_brief().as_json(), "unsaid": x.gaps()["unsaid"] if isinstance(x, model.Job) else []}, indent=2, ensure_ascii=False))
+    else:
+        print(x.to_prompt() if isinstance(x, model.Job) else x.to_brief().text(), end="")
+    return 0
 
 
 def cmd_shot(a):
@@ -3454,7 +3593,8 @@ def cmd_shot(a):
     if a.range is not None:
         shot["range_s"] = [num(lo), num(hi)]
         changed.append("range")
-    for key in ("beat", "beats", "size", "angle", "height", "move", "location", "action", "intent", "cut_out"):
+    check_hand(L, a, shot, "shot " + a.shot_id, [k for k in model.Shot.keys() if getattr(a, "range" if k == "range_s" else k, None) is not None])
+    for key in ("beat", "beats", "size", "angle", "height", "move", "location", "action", "intent", "why", "staging", "cut_out"):
         if getattr(a, key) is not None:
             shot[key] = getattr(a, key) or None  # "" clears the field
             changed.append(key)
@@ -3466,8 +3606,8 @@ def cmd_shot(a):
     if a.cast is not None:
         shot["cast"] = name_list(a.cast)
         changed.append("cast")
-    if by := [k for k in casting.KEYS if getattr(a, k) is not None]:
-        casting.set_by_hand(shot, *by)
+    if set_ := [k for k in model.Shot.keys() if getattr(a, "range" if k == "range_s" else k, None) is not None]:
+        own(L, shot, set_)  # also one that is cleared: it is meant to be empty
     if a.keyframe is not None:
         shot["keyframe_candidate"] = a.keyframe == "on"
         changed.append("keyframe")
@@ -4056,6 +4196,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
     if all(getattr(a, k) is None for k in JOB_SET_FLAGS):
         raise refusal(f"Nothing to change: give job {job['id']} at least one new value.",
                       "fields: " + ", ".join("--" + k.replace("_", "-") for k in JOB_SET_FLAGS))
+    check_hand(L, a, job, f"job {job['id']}", [k for k, given in (("target", a.target), ("duration_s", a.duration)) if given is not None])
     changed = []
     if a.shots is not None:
         job["shots"] = job_shots(sc, job["id"], a.shots)
@@ -5241,7 +5382,7 @@ def affected(L: Ledger, film: dict | None = None) -> list[dict]:
 
 
 def _affected(L: Ledger, film: dict | None) -> list[dict]:
-    data, out = L.data, []
+    data, out, world = L.data, [], model.World(sys.modules[__name__], L)
 
     def add(item, kind, text, cause):
         out.append({"item": item, "kind": kind, "text": text, "cause": cause})
@@ -5389,7 +5530,11 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
                 "beats")
         for jb in standing_jobs(sc):
             prompt = date_of(slot("job", jb, "prompt"))
-            if plan and prompt and prompt < plan:
+            if isinstance((current(slot("job", jb, "prompt")) or {}).get("brief"), dict):  # it says what it was written from
+                if other := world.job(jb["id"]).behind():
+                    add(f"job:{jb['id']}", "older-than", f"changed since job {jb['id']}'s current prompt was written: {', '.join(other)}",
+                        "brief")
+            elif plan and prompt and prompt < plan:
                 add(f"job:{jb['id']}", "older-than", f"job {jb['id']}'s current prompt was registered before "
                     f"{sid}'s current plan", "plan")
     for sc, jb in jobs:  # missing: a shot or a library entry the job names, a role with no file
@@ -7647,6 +7792,10 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         raise refusal("What this changed was changed again since" + (
             f", by change {later['n']} ({plain_event(later['events'][0])}). {on_record(L, later) or 'Undo that one first.'}"
             if later else "."))
+    for at in {tuple(c["path"][:c["path"].index("made_by")]) for c in found if "made_by" in c["path"]}:
+        row = changes.at(data, list(at))
+        if isinstance(row, dict) and row.get("made_by") == {}:  # it said nothing of who made it before
+            del row["made_by"]
     for c in found:
         p = c["path"]
         outside = outside or sessions.undo_write(here, L, save, c)
@@ -7892,7 +8041,7 @@ def cmd_package(a):
     for p in problems:
         print(f"problem: {p}")
     try:
-        checked = [] if a.write else [*casting.gaps(sys.modules[__name__], L, sc, job)["lines"],
+        checked = [] if a.write else [*job_gaps(L, sc, job)["lines"],
                                       *targets.prompt_notices(targets.prompt_check(L, job, package))]
     except Exception:  # the check is a notice: its own failure never takes the package down
         checked = ["The prompt could not be checked against the prompt laws."]
@@ -8123,6 +8272,10 @@ def parse_sentence(message: str) -> str:
     return "The command could not be read."
 
 
+def asked_flag(s) -> None:
+    s.add_argument("--asked", action="store_true", help="the director asked for this change in words: what they set by hand may be changed")
+
+
 def real_flags(s) -> None:
     s.add_argument("--real", help="the real game or world it belongs to; \"\" clears it and its source pictures")
     s.add_argument("--real-refs", help="its source pictures: library ids, comma separated; \"\" clears")
@@ -8177,6 +8330,7 @@ def build_parser() -> Parser:
     for flag in ("--sheet", "--voice", "--height", "--colour", "--lora", "--about", "--voice-id", "--voice-name",
                  "--evidence", "--note"):
         s.add_argument(flag)
+    asked_flag(s)
     real_flags(s)
 
     s = sub("location", cmd_location)
@@ -8185,6 +8339,7 @@ def build_parser() -> Parser:
     s.add_argument("value", nargs="?", help=f"state: {' | '.join(ASSET_STATES)}; fill: the plate's file")
     s.add_argument("--plate")
     s.add_argument("--about")
+    asked_flag(s)
     real_flags(s)
     s.add_argument("--evidence", help="state tested: what was run (a take jid/n, or words)")
     s.add_argument("--note")
@@ -8300,9 +8455,14 @@ def build_parser() -> Parser:
     s = sub("scene", cmd_scene)
     s.add_argument("op", choices=["add", "set", "remove", "list", "track"])
     s.add_argument("sid", nargs="?")
-    s.add_argument("value", nargs="?", help=f"track: {' | '.join(TRACKS)}")
+    s.add_argument("value_", metavar="value", nargs="?", help=f"track: {' | '.join(TRACKS)}")
     s.add_argument("--name")
     s.add_argument("--purpose")
+    s.add_argument("--value", help="what turns in the scene: how it opens -> how it closes")
+    s.add_argument("--driver", help="who wants what in it")
+    s.add_argument("--tone")
+    s.add_argument("--blocking", help="who stands where, and which way they look")
+    asked_flag(s)
     s.add_argument("--order", type=int)
     s.add_argument("--track", choices=TRACKS)
     s.add_argument("--motion", choices=MOTIONS)
@@ -8388,6 +8548,17 @@ def build_parser() -> Parser:
     s.add_argument("shotlist")
     s.add_argument("--boards-dir")
 
+    s = sub("brief", cmd_brief)
+    s.add_argument("item", help="a scene, shot or job id, or cast:<name>, location:<name>")
+    s.add_argument("--json", action="store_true")
+
+    s = sub("made", cmd_made)
+    s.add_argument("item", help="scene:<sid>, shot:<id>, job:<jid>, cast:<name>, location:<name>")
+    s.add_argument("keys", nargs="?", help="the properties, comma-separated")
+    s.add_argument("by", nargs="?", choices=[model.HAND, model.AI])
+    s.add_argument("--json", action="store_true")
+    asked_flag(s)
+
     s = sub("shot", cmd_shot, "sid")
     s.add_argument("op", choices=["add", "set", "remove"])
     s.add_argument("shot_id")
@@ -8395,6 +8566,9 @@ def build_parser() -> Parser:
     for flag in ("--beat", "--beats", "--size", "--angle", "--height", "--move", "--location", "--cast", "--action",
                  "--intent", "--cut-out"):
         s.add_argument(flag)
+    s.add_argument("--why", help="why this shot: what it is for in the scene")
+    s.add_argument("--staging", help="where the camera stands")
+    asked_flag(s)
     s.add_argument("--lens", type=finite)
     s.add_argument("--keyframe", nargs="?", const="on", choices=["on", "off"])
 
@@ -8482,6 +8656,7 @@ def build_parser() -> Parser:
     s.add_argument("--role", help="ref add: the role; ref set, remove: which entry. " + "|".join(REF_ROLES))
     s.add_argument("--at", help="ref add|set, role anchor: seconds into the job; ref set: \"\" clears")
     s.add_argument("--pos", type=int, help="ref add|set: 1-based position in the job's refs")
+    asked_flag(s)
     s.add_argument("--new-role", help="ref set: the entry's new role, " + "|".join(REF_ROLES))
 
     s = sub("take", cmd_take, "jid")
@@ -8537,7 +8712,7 @@ def build_parser() -> Parser:
     return ap
 
 
-READS = ("status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
+READS = ("brief", "status", "verify", "next", "affected", "sends", "ready", "symptoms", "background", "history",
          "archive")  # commands that only read the ledger (archive writes outside the project folder)
 LIST_OPS = ("cast", "location", "scene", "ref", "learn", "flag", "report", "audio", "line", "film", "lock", "look", "style",
             "session", "continuity")  # `list`
@@ -8548,7 +8723,7 @@ def is_read(a) -> bool:
     """A command that reads the ledger and writes nothing in the project folder. board and handoff write their
     files; package --write writes the job's package; both stay under the lock with every other write."""
     return (a.cmd in READS or (a.cmd == "package" and not a.write) or (a.cmd == "art" and a.op == "show")
-            or (a.cmd in LIST_OPS and getattr(a, "op", None) == "list") or (a.cmd == "ref" and a.op == "check"))
+            or (a.cmd == "made" and a.keys is None) or (a.cmd in LIST_OPS and getattr(a, "op", None) == "list") or (a.cmd == "ref" and a.op == "check"))
 
 
 def panel_refusal(a) -> str | None:

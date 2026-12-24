@@ -106,7 +106,7 @@ def test_a_turn_does_not_replace_a_real_design_and_the_director_does(w, argv, sa
 
 
 def test_what_a_turn_may_do(w):
-    w.ok("cast", "set", "Wren", "--about", "a diver in a green helmet", turn=True)  # not marked: as before
+    w.ok("cast", "set", "Wren", "--about", "a diver in a green helmet", "--asked", turn=True)  # not marked: on the director's word
     w.ok("cast", "set", "Wren", "--real", GAME, "--real-refs", "r001", turn=True)  # it may mark one
     w.ok("cast", "set", "Wren", "--real-refs", "r001,r002", turn=True)  # and add a source picture
     w.ok("cast", "set", "Wren", "--colour", "teal", "--about", "a diver in a green helmet", turn=True)  # words unchanged

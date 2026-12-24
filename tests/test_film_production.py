@@ -229,7 +229,7 @@ def test_cast_location_scene_bible(capsys, proj):
     ok(capsys, "bible", proj, "set", "story", touch(proj / "story.md"))
     b = ledger(proj)["bible"]
     assert b["cast"]["Bronson"] == {"sheet": "refs/bronson.png", "sheet_sha1": fp.file_sha1(proj / "refs/bronson.png"), "height": "6'8\"", "colour": "red",
-                                    "lora": "krea2\\char\\sir_bronson.safetensors", "voice": "voice/b.mp3"}
+                                    "made_by": {"height": "hand", "colour": "hand"}, "lora": "krea2\\char\\sir_bronson.safetensors", "voice": "voice/b.mp3"}
     assert b["locations"] == {"gold ballroom": {"plate": "refs/hall.png", "plate_sha1": fp.file_sha1(proj / "refs/hall.png")}}
     assert b["canon"] == "memory:project_dnd_campaign_story.md" and b["story"] == "story.md"
     assert b["lessons"] == ["tasks/lessons.md", "tasks/lessons/krea.md"]
@@ -263,7 +263,7 @@ def test_the_newest_version_is_in_use_and_keep_is_a_mark(capsys, proj):
     out = ok(capsys, "review", proj, "s01", "plan", "v1", "use")
     plan = scene(proj)["plan"]
     assert "v1" in out and plan["current"] == "v1" and [v["verdict"] for v in plan["versions"]] == ["approved", "pending"]
-    assert "in use (was v2)" in ledger(proj)["log"][-1]["event"]
+    assert any("in use (was v2)" in e["event"] for e in ledger(proj)["log"][-2:])
     raw = ledger(proj)
     for act, msg in (("use", "already"), ("approve", "invalid choice"), ("reject", "invalid choice")):
         code, _, err = run(capsys, "review", proj, "s01", "plan", "v1", act)
@@ -1526,9 +1526,10 @@ def test_cast_and_location_set_and_remove(capsys, proj):
     ok(capsys, "location", proj, "add", "hall", "--plate", touch(proj / "refs" / "hall.png"))
     ok(capsys, "location", proj, "set", "hall", "--about", "gold ballroom at dusk")
     assert ledger(proj)["bible"]["locations"]["hall"] == {
-        "plate": "refs/hall.png", "plate_sha1": fp.file_sha1(proj / "refs/hall.png"), "about": "gold ballroom at dusk"}
+        "plate": "refs/hall.png", "plate_sha1": fp.file_sha1(proj / "refs/hall.png"), "about": "gold ballroom at dusk",
+        "made_by": {"about": "hand"}}
     ok(capsys, "location", proj, "set", "hall", "--plate", "")  # the words still say what the place is
-    assert ledger(proj)["bible"]["locations"]["hall"] == {"about": "gold ballroom at dusk"}
+    assert ledger(proj)["bible"]["locations"]["hall"] == {"about": "gold ballroom at dusk", "made_by": {"about": "hand"}}
     ok(capsys, "shot", proj, "s01", "add", "s01_01", "--range", "0", "3", "--cast", "Fury", "--location", "hall")
     for what, name in (("cast", "Fury"), ("location", "hall")):
         code, _, err = run(capsys, what, proj, "remove", name)
@@ -1716,7 +1717,7 @@ def test_direct_track_has_no_guide_rungs(capsys, proj):
     assert next_line(capsys, proj).startswith("NEXT: s01 prompt: /seedance-prompt-writing")
     ok(capsys, "art", proj, "j1", "prompt", "add", touch(proj / "jobs" / "j1" / "prompt.txt"))
     okay, line = fp.run_gate(proj / "jobs" / "j1")
-    assert (okay, line) == (True, "ledger: job j1 is a final")
+    assert okay and line.startswith("ledger: job j1 is a final; notices: The prompt leaves out shot sh010")  # it holds none of them
     ok(capsys, "take", proj, "j1", "add", touch(proj / "jobs" / "j1" / "take_1.mp4"), "--verdict", "approved")
     assert scene(proj)["status"] == "final"
     assert f"job j1 [{TAVERN_SHOTS}] final h3 h3-local 5 s  refs 0" in ok(capsys, "status", proj)
@@ -2318,6 +2319,7 @@ def test_affected_dates_notes_runtime_and_target(capsys, proj):
     sc["plan"]["versions"][0]["date"] = "2026-01-10T00:00:00Z"  # before the beats
     for jb in sc["jobs"]:
         jb["prompt"]["versions"][0]["date"] = "2026-01-05T00:00:00Z"  # before the plan
+        jb["prompt"]["versions"][0].pop("brief")  # one from before a prompt said what it was written from
     (proj / "production.json").write_text(json.dumps(d, indent=2), encoding="utf-8")
     found = affected(capsys, proj)
     want = [{"item": "rung:s01/beats", "kind": "older-than", "cause": "script",
@@ -3312,7 +3314,7 @@ def test_a_place_and_a_cast_member_in_words_alone_want_their_picture(capsys, pro
                                                   f"fp location {proj} set Tavern --plate P"]
     code, _, err = run(capsys, "location", proj, "set", "Tavern", "--about", "")
     assert code == 1 and "needs words that describe it" in err
-    assert ledger(proj)["bible"]["locations"]["Tavern"] == {"about": "a low room, one hearth"}
+    assert ledger(proj)["bible"]["locations"]["Tavern"] == {"about": "a low room, one hearth", "made_by": {"about": "hand"}}
     ok(capsys, "location", proj, "set", "Tavern", "--plate", touch(proj / "refs" / "tavern.png"))
     ok(capsys, "cast", proj, "set", "Fury", "--sheet", touch(proj / "refs" / "fury.png"))
     need, now_missing = needs()

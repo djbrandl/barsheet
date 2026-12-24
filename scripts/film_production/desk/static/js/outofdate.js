@@ -24,7 +24,7 @@ const HELD = {
 };
 
 function stepRow(L, f, s) {
-  const why = [s.since ? `older than ${s.since.what}${s.since.v ? ` (${versionWords(s.since)})` : ""}` : "",
+  const why = [s.since && s.since.changed ? `changed since it was written: ${s.since.what}` : s.since ? `older than ${s.since.what}${s.since.v ? ` (${versionWords(s.since)})` : ""}` : "",
     s.follows ? `${s.since ? "and " : ""}comes after ${s.follows}` : ""].filter(Boolean).join(", ");
   return h("li", {},
     h("a", { href: itemHref(L.project, s.key, L.film.model, f.id) }, h("b", {}, cap(s.label))), `: ${why}. `,

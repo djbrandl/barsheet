@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import re
 
-from film_production.core import cut
+from film_production.core import cut, model
 
 SAID = {"she": "she", "her": "she", "hers": "she", "herself": "she", "he": "he", "him": "he", "his": "he", "himself": "he",
         "they": "they", "them": "they", "their": "they", "themselves": "they"}
@@ -43,16 +43,17 @@ def _plans(fp):
     return fp.sibling("beats_check")
 
 
-def from_plan(fp, L, sc: dict) -> dict:
+def from_plan(fp, L, sc: dict, text: str | None = None) -> dict:
     """{shot id: (cast, place)} as the scene's plan in use tells it: the names in the shot's beats and, where its pronouns
-    speak of more people than it names, those the scene named before it. {} with no plan that reads."""
+    speak of more people than it names, those the scene named before it. A shot note that names them ([sh010 | NAME]) is
+    taken at its word. {} with no plan that reads. text: the plan, when its file is not written yet."""
     data = L.data
     people, places = list(data["bible"].get("cast") or {}), list(data["bible"].get("locations") or {})
     cur = fp.current(fp.slot("scene", sc, "plan"))
-    if cur is None or not (people or places):
+    if (cur is None and text is None) or not (people or places):
         return {}
     try:
-        text = fp.files_.text(fp.files_.named(L.dir, cur["path"]), "replace")
+        text = fp.files_.text(fp.files_.named(L.dir, cur["path"]), "replace") if text is None else text
     except (OSError, fp.files_.Outside):
         return {}
     bc = _plans(fp)
@@ -62,14 +63,16 @@ def from_plan(fp, L, sc: dict) -> dict:
     head = names_in(", ".join(bc.location_names("\n".join(plan.head))))
     here = [x for x in places if x in head]
     everyone = [x for x in names_in(" ".join(beats.values())) if x in people]
-    out, seen = {}, []
+    out, seen, notes = {}, [], model.of_plan(text)[1]
     for sh in sc["shots"]:
         row = rows.get(sh["id"].removeprefix(f"{sc['id']}_")) or {}
         said = " ".join([*(beats.get(n, "") for n in bc.parse_beat_spec(str(sh.get("beats") or row.get("beats") or "")) or []),
                          str(sh.get("intent") or ""), str(sh.get("action") or "")])
         named = names_in(said)
         who = [x for x in people if x in named]
-        spoken = {SAID[w] for w in re.findall(r"[a-z]+", said.lower()) if w in SAID}
+        if noted := [x for x in names_in(notes.get(sh["id"].removeprefix(f"{sc['id']}_"), {}).get("names", "")) if x in people]:
+            who = noted
+        spoken = set() if noted else {SAID[w] for w in re.findall(r"[a-z]+", said.lower()) if w in SAID}
         if len(spoken) > len(who):
             who = [x for x in people if x in who or x in (seen if len(seen) >= len(spoken) else everyone)]
         seen += [x for x in who if x not in seen]
@@ -83,7 +86,8 @@ def who_in(fp, L, sc: dict) -> dict:
     told = None
     out = {}
     for sh in sc["shots"]:
-        cast, place, by = list(sh.get("cast") or []), sh.get("location"), sh.get("who_by") or {}
+        cast, place = list(sh.get("cast") or []), sh.get("location")
+        by = [k for k in KEYS if model.maker(sh, k)]
         if (not cast and "cast" not in by) or (not place and "location" not in by):
             told = from_plan(fp, L, sc) if told is None else told
             mine = told.get(sh["id"]) or ([], None)
@@ -93,25 +97,22 @@ def who_in(fp, L, sc: dict) -> dict:
     return out
 
 
-def write_down(fp, L, sc: dict) -> int:
+def write_down(fp, L, sc: dict, text: str | None = None) -> int:
     """Give the scene's shots the cast and place its plan tells: those never given any, and those the plan before gave. What
     the director set stays, cleared or not. Returns how many shots changed."""
-    told, n = from_plan(fp, L, sc), 0
+    told, n = from_plan(fp, L, sc, text), 0
     for sh in sc["shots"]:
         if sh["id"] not in told:
             continue
-        by, was = dict(sh.get("who_by") or {}), (sh.get("cast"), sh.get("location"))
+        was = (sh.get("cast"), sh.get("location"))
         for key, x in zip(KEYS, told[sh["id"]]):
-            if x and (by.get(key) == "plan" or key not in by and not sh.get(key)):
-                sh[key], by[key] = x, "plan"
-        if by:
-            sh["who_by"] = by
+            made = model.maker(sh, key)
+            if x and (made == model.AI or made is None and not sh.get(key)):
+                sh[key] = x
+                model.mark(sh, [key], model.AI)
+                L.made.add((id(sh), key))
         n += was != (sh.get("cast"), sh.get("location"))
     return n
-
-
-def set_by_hand(sh: dict, *keys) -> None:
-    sh["who_by"] = {**(sh.get("who_by") or {}), **{k: "director" for k in keys}}
 
 
 # ----------------------------------------------------------------------------- the pictures of a job

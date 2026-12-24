@@ -95,7 +95,7 @@ def test_a_shot_from_before_still_sends_its_pictures(world):
     led = load(p)
     for sh in next(s for s in led["scenes"] if s["id"] == "s09")["shots"]:
         sh.update(cast=[], location=None)
-        sh.pop("who_by", None)
+        sh.pop("made_by", None)
     save(p, led)
     ids = ",".join(s["id"] for s in scene(p)["shots"])
     run(p, "job", "s09", "add", "j9", "--duration", "10", "--shots", ids, "--target", "h3")

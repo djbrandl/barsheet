@@ -55,12 +55,15 @@ fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|nig
 fp continuity <p> list [--film F] [--json]
 fp scene <p> remove <sid>                                   # only an empty scene (no versions, shots, jobs, audio)
 fp scene <p> track <sid> quick|full|direct                  # the director's track
-fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track; each beats_check problem is a notice
+fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track and the shots (the director's own values stay); each beats_check problem is a notice
+fp brief <p> <sid|shot|jid|cast:NAME|location:NAME> [--json]    # all that is known of it and of what it points to; of a job, also what its prompt must hold
+fp made <p> <scene:|shot:|job:|cast:|location:ID> [<property,...> hand|ai] [--json]   # who made each property; hand is kept as it is, ai may be reworked
 fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--boards-dir D]
     # plan.md shot table (must pass beats_check): shots <sid>_<id>, range_s summed from dur; cutlist json: range_s
     #   and lens from the build; else the legacy table. --boards-dir registers D/<id>_*.png as each shot's board.
-fp shot <p> <sid> add|set <shot_id> [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--action ...] [--cut-out ...] [--keyframe [on|off]]
-    # add needs --range; on set "" clears a field
+fp shot <p> <sid> add|set <shot_id> [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--action ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
+    # add needs --range; on set "" clears a field. --asked (also scene, job, cast, location): the director asked for it in words,
+    #   so a model may change what they set by hand
 fp shot <p> <sid> remove <shot_id>                          # refused while a job or a board/paint version holds it
 fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--film F]   # then the one in use
     # a prompt from a file outside the world is copied into jobs/<jid>/ and the copy is registered (adopt too)

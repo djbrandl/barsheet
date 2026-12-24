@@ -117,6 +117,18 @@ Where a step holds nothing and the step before has something, a button asks for 
 
 **Describe this picture.** Under More on a cast member's sheet, a place's plate and a picture of the library, in Assets (Review with Gemini is there too, and under More on each picture to choose from). One dialog: the picture and its description now on one side; on the other what would go to Google, and after Send to Gemini its description of what the picture shows. The request does not hold the words the entry has now. The new words can be changed; "Use these words" saves them as the entry's description, the same save as its form, closes the dialog and offers Undo, which leaves words written since alone; nothing is saved before that press. Words over the length limit say how many characters to take out. A real design keeps its source and its source pictures. A locked entry can take new words: its lock holds the picture. A description of an earlier picture, or one that does not show it opened the picture, is not offered.
 
+## Let Claude build the rest
+
+On the film's page, beside the next step's draft, one button has Claude write every text the film still lacks up to its first prompts: idea, script, scenes, cast and places, then each scene's beats, shots and prompt. It needs a line of what the film is about. One turn each, in the world conversation; the bar there says what is being written and what follows, and "Stop after this" ends it. A message typed meanwhile goes first. It ends on a stop, an error, or a text Claude did not write. What is there already is not written again, and no picture or video is started. The order: `desk/genesis.py`.
+
+## Yours or AI
+
+A scene, a shot, a job, a cast member and a place are objects, and each of their properties says who made it: **Yours** is kept as it is by every later draft, **AI** may be reworked. What you type becomes yours; the word beside a property on the Storyboard switches it. A turn changes one of yours only when you ask for that in the conversation. A new plan sets the scene's shots from its text, but for what is yours. One home: `scripts/film_production/core/model.py`.
+
+## The brief
+
+A prompt is written from the job's brief: the job, its shots with their beats and lines, the scene, its people and places, the style, the pictures, always in the same words (`fp brief`). The prompt is held against it: a shot, a picture, spoken words or the style's words it leaves out are said beside Start, and the first button there has Claude write it again with all of it. It remembers the brief it came from, so what changed since is named on the film's page.
+
 ## Storyboard: beats with no shot
 
 Above the shots one line says how many beats of the scene have no shot yet, and opens to those beats, each with "Add a shot for it"; it is gone when every beat has one, and open from the start while the scene has no shot. A shot added by hand beside a plan stands among the plan's shots and covers its beats until another version of the plan is in use; then it is one of the earlier shots, as is any shot the plan in use does not name.
@@ -169,7 +181,7 @@ A job's Package has one line, "Models": what the job is aimed at, and how many p
 
 ## Shots: the pictures a job sends
 
-- **They come by themselves.** Importing a plan gives each shot the cast and place the plan names for it (what the director set or cleared stays). A new job sends the sheet of each cast member, the plate of each place and the example pictures of the style in use; a sheet or plate that comes later joins the jobs whose shots show it, and a new one takes the old one's place there. A job with a picked take is left as it is, and so is a picture the director took off a job.
+- **They come by themselves.** A plan gives each shot the cast and place the plan names for it (what the director set or cleared stays). A new job sends the sheet of each cast member, the plate of each place and the example pictures of the style in use; a sheet or plate that comes later joins the jobs whose shots show it, and a new one takes the old one's place there. A job with a picked take is left as it is, and so is a picture the director took off a job.
 - **What is missing is said beside Start**: a picture the job does not send, and for H3 a picture its prompt never names (Seedance's prompt check says that itself). The first button there then mends it: it adds the pictures and has Claude name each in a new version of the prompt. The start stands behind it and still works.
 - One home: `scripts/film_production/casting.py`.
 
