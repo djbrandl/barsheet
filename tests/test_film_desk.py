@@ -3047,9 +3047,9 @@ def test_the_story_and_job_reads(pdesk):
     assert j_b["prompt"] == {"v": "v1", "text": "A door.\n"} and [t["n"] for t in j_b["takes"]] == [1, 2, 3, 4]
     assert j_b["prompt_check"]["v"] == "v1" and {r["id"] for r in j_b["prompt_check"]["rows"]} >= {"buzzwords", "camera"}
     assert j_b["takes"][0]["file"]["url"] == "/media/beta/jobs/j_b/take_1.mp4"
-    assert [(m["target"], m["now"]) for m in job["models"]] == [("seedance", False), ("h3", True)]
+    assert [(m["target"], m["now"]) for m in job["models"]] == [("seedance", False), ("happywan", False), ("h3", True)]
     ok(d, {"op": "job.set", "scene": "s01", "id": "j_new", **job["models"][0]["set"]})  # the page's press
-    assert [m["now"] for m in d.get("/api/projects/beta/job?id=j_new")[1]["models"]] == [True, False]
+    assert [m["now"] for m in d.get("/api/projects/beta/job?id=j_new")[1]["models"]] == [True, False, False]
     for bad_id in ("nope", "../x", ""):
         assert d.get("/api/projects/beta/job?id=" + quote(bad_id))[:2] == (404, {"error": "no such job"})
 

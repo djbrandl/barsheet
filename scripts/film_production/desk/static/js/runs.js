@@ -105,7 +105,7 @@ export function missingView(notices) {
 export const quoteFacts = (rows) => h("dl", { class: "kv rn-facts" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
 export { listOr };
 
-const ROUTE_WORDS = { "fal-seedance": "fal", replicate: "Replicate", wavespeed: "WaveSpeed" };
+const ROUTE_WORDS = { "fal-seedance": "fal", happywan: "Replicate", "happywan-prime": "Replicate", replicate: "Replicate", wavespeed: "WaveSpeed" };
 /** The provider a paid route goes to, by its name. */
 export const routeWords = (route) => ROUTE_WORDS[route] || route || "the provider";
 

@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fp import FileLock, history  # noqa: E402  (the ledger's cross-process lock, here on a lock file beside the log; fp finds core)
+from film_production.core import happywan  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LABELS = ("performance", "action", "test")
@@ -48,19 +49,29 @@ RESOLUTIONS = ("480p", "720p", "1080p")
 RATES = {
     "fal": {"480p": 0.2205, "720p": 0.4730, "1080p": 1.164},
     "replicate": {"480p": 0.4304, "720p": 0.9676},
+    **happywan.RATES,
 }
 RATES_DATE = "2026-10-31"
 FAL_GUIDE_FACTOR = 0.6
 DEFAULT_MODEL = "seedance-2.5"
 NOTE_AT_TAKES = 5
 CAP_TAKES = 7
-LOG_ROUTE = {"fal-seedance": "fal", "replicate": "replicate"}  # job.json's route -> the log's; no other has rates on file
+LOG_ROUTE = {"fal-seedance": "fal", "replicate": "replicate", **{r: r for r in happywan.MODELS}}  # job.json's route -> the log's; no other has rates on file
 TEXT_FIELDS = ("changed", "win", "fail", "verdict")
 LIST_FIELDS = ("facts", "flags", "assets")
 
 
 class UserError(Exception):
     """Bad input or a refusal: exit 1, message only."""
+
+
+def rates_date(route: str) -> str:
+    return happywan.RATES_DATE if route in happywan.RATES else RATES_DATE
+
+
+def model_of(route: str) -> str:
+    """The model a take of the route is made with, when nobody names one."""
+    return route if route in happywan.MODELS else DEFAULT_MODEL
 
 
 def now() -> str:
@@ -87,7 +98,11 @@ def price(seconds: float, res: str, guide: float = 0.0, route: str = "fal") -> f
         raise UserError("seconds must be above 0 and guide seconds 0 or more")
     if route == "fal" and not (4 <= seconds <= 30 and float(seconds).is_integer()):
         raise UserError(f"fal renders 4 to 30 whole seconds; got {seconds:g}")
+    if route in happywan.MODELS and not (float(seconds).is_integer() and int(seconds) in happywan.DURATIONS):
+        raise UserError(f"HappyWan makes {happywan.DURATIONS[0]} to {happywan.DURATIONS[-1]} whole seconds; got {seconds:g}")
     rate = RATES[route][res]
+    if route in happywan.MODELS:
+        return happywan.billed(route, seconds, guide) * rate
     if route == "fal" and guide > 0:
         return (seconds + guide) * rate * FAL_GUIDE_FACTOR
     return seconds * rate
@@ -290,7 +305,7 @@ def _log_add(a, proj: Path) -> int:
     usd = price(a.seconds, a.res, a.guide, a.route) if estimated else a.usd
     entry = {
         "job": a.job, "take": take, "label": a.label, "seconds": a.seconds, "guide": a.guide, "res": a.res,
-        "route": a.route, "model": a.model, "usd": round(usd, 4), "usd_est": estimated, "date": now(),
+        "route": a.route, "model": a.model or model_of(a.route), "usd": round(usd, 4), "usd_est": estimated, "date": now(),
         "changed": a.changed or "first take", "facts": a.fact, "flags": a.flag, "win": a.win, "fail": a.fail,
         "verdict": a.verdict, "assets": a.asset, "passed": bool(a.passed),
     }
@@ -397,7 +412,7 @@ def cmd_price(a) -> int:
     each = price(a.seconds, a.res, a.guide, a.route)
     guide = f" with a {a.guide:g} s guide video" if a.guide else ""
     print(f"{a.seconds:g} s at {a.res}{guide} on {a.route}: {money(each)} a run; {a.runs} run(s) = "
-          f"{money(each * a.runs)}  (rates of {RATES_DATE}; the runner's dry-run price line is the figure that counts)")
+          f"{money(each * a.runs)}  (rates of {rates_date(a.route)}; the runner's dry-run price line is the figure that counts)")
     return 0
 
 
@@ -437,7 +452,7 @@ def cmd_plan(a) -> int:
         total += each * runs
         rows.append(f"  {gid:<10} {str(g.get('label')):<12} {float(g['seconds']):>4g} s  {res:<6} "
                     f"guide {float(g.get('guide', 0)):>3g} s  x{runs}  {money(each)} each  {money(each * runs)}")
-    print(f"plan {path.name} ({plan.get('scene', 'no scene named')}), route {route}, rates of {RATES_DATE}")
+    print(f"plan {path.name} ({plan.get('scene', 'no scene named')}), route {route}, rates of {rates_date(route)}")
     for r in rows:
         print(r)
     print(f"  total {money(total)}" + (f" against a cap of {money(cap)}" if isinstance(cap, (int, float)) else ""))
@@ -518,9 +533,10 @@ def cmd_check(a) -> int:
                             "--asset --passed on the director's verdict).")
             continue
         last = tests[-1]
-        if (last.get("model"), last.get("route")) != (a.model, a.route):
+        model = a.model or model_of(a.route)
+        if (last.get("model"), last.get("route")) != (model, a.route):
             notes.append(f"asset '{asset}' was tested on {last.get('model')} via {last.get('route')}, not "
-                         f"{a.model} via {a.route}: evidence expires, retest it.")
+                         f"{model} via {a.route}: evidence expires, retest it.")
 
     if a.prompt:
         try:
@@ -596,7 +612,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--asset", action="append", default=[], help="an asset this test generation exercises")
     p.add_argument("--passed", action="store_true", help="the director passed the asset test")
     p.add_argument("--usd", type=positive, help="the charge, when known; otherwise estimated from the rates")
-    p.add_argument("--model", default=DEFAULT_MODEL)
+    p.add_argument("--model", help="default: the route's own")
     p.set_defaults(fn=cmd_log_add)
     p = lsub.add_parser("judge", help="record the director's WIN, FAIL, verdict or pass for a take")
     p.add_argument("--job", required=True)
@@ -630,7 +646,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--prompt")
     p.add_argument("--assets", help="comma-separated assets the shot uses")
     p.add_argument("--cap-takes", type=int, default=CAP_TAKES)
-    p.add_argument("--model", default=DEFAULT_MODEL)
+    p.add_argument("--model", help="default: the route's own")
     p.set_defaults(fn=cmd_check)
     return ap
 

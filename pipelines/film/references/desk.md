@@ -185,11 +185,12 @@ Under a scene's head, "Continuity" holds its time of day, the props nobody carri
 
 ## Runs: one job, any model
 
-A job's Package has one line, "Models": what the job is aimed at, and how many problems it has on each model the platform knows (Seedance 2.5, paid; H3, on this PC). The same line says when a take would pass the job's cap or its film's budget. It opens on a click: what both refuse alike, then a card per model with what stands against a take of this job on it, what would be left behind (a guide video, a chain, a size), how many of its prompt rules the prompt breaks, and about what a take costs. "What it takes" opens its capabilities, the same questions for each. Nothing is checked, priced or sent by it.
+A job's Package has one line, "Models": what the job is aimed at, and how many problems it has on each model the platform knows (Seedance 2.5 and HappyWan, paid; H3, on this PC). The same line says when a take would pass the job's cap or its film's budget. It opens on a click: what all refuse alike, then a card per model with what stands against a take of this job on it, what would be left behind (a guide video, a chain, a size), how many of its prompt rules the prompt breaks, and about what a take costs. "What it takes" opens its capabilities, the same questions for each. Nothing is checked, priced or sent by it.
 
 - **One count.** The number on a card is its whole list. "Problems" in the Package is that same list for the model the job is aimed at. A broken prompt rule stops nothing, so it is counted on its own line.
 - **"Aim the job at it"** sets the job's Target, the field of the job's form. The route follows it. It changes nothing else, and nothing is sent. A model that refuses something can still be aimed at. H3 works from the job's references unless the job names its mode: from a first and a last picture, from a first one, from reference pictures, or from the prompt alone; the card says which.
 - **A hand-written job.json** is what a paid run sends, not the job's own fields. One whose route makes a Kling take (replicate, wavespeed, fal, fal-kling) is never started from the desk; a take already made there is still fetched. The Seedance card then gives that file's length, size and price, says so, and says what a run would refuse in it; the H3 card lists the files that would stay behind. The routes `replicate` and `wavespeed` of the paid runner make Kling 4.0, and the card says so.
+- **A HappyWan job's quality** (480p, 720p or 1080p, plain or Prime, each with its price a second) is chosen in one place, beside its Start; the price on the button follows. Its takes go to Replicate; a missing key is said there, before anything is sent.
 - A take made on the other model is listed under what is out of date.
 - The price is the one in the hand-written file, else the rate on file, with a guide video counted as long as the take; the check prices the real one.
 - One home: `scripts/film_production/targets.py`. A model is a row of `TARGETS` with its capabilities, an adapter in `ADAPTERS`, and its name in `fp.TARGETS`; no page names one. A turn reads the same with `fp package <p> <jid> --models`.
@@ -197,7 +198,7 @@ A job's Package has one line, "Models": what the job is aimed at, and how many p
 ## Runs: the pictures a job sends
 
 - **They come by themselves.** A plan gives each shot the cast and place the plan names for it (what the director set or cleared stays). A new job sends the sheet of each cast member, the plate of each place and the example pictures of the style in use; a sheet or plate that comes later joins the jobs whose shots show it, and a new one takes the old one's place there. A job with a picked take is left as it is, and so is a picture the director took off a job.
-- **What is missing is said beside Start**: a picture the job does not send, and for H3 a picture its prompt never names (Seedance's prompt check says that itself). The first button there then mends it: it adds the pictures and has Claude name each in a new version of the prompt. The start stands behind it and still works.
+- **What is missing is said beside Start**: a picture the job does not send, and for H3 a picture its prompt never names (the prompt checks of Seedance and HappyWan say that themselves). The first button there then mends it: it adds the pictures and has Claude name each in a new version of the prompt. The start stands behind it and still works.
 - One home: `scripts/film_production/casting.py`.
 
 ## Runs: the prompt check
@@ -206,6 +207,7 @@ A job's Package ends with its current prompt against the director's prompt laws,
 
 - **The laws are notices.** No buzzwords, only what a camera sees, one camera job per shot, a closing line that keeps wardrobe, props, layout and light, audio on purpose, no dead time, exact length, lean, the positive state. They refuse nothing, on a draft or a final.
 - **The Seedance grammar** is listed apart, for a Seedance job: a broken line is said beside Start with the rest of what is missing or changed, and refuses nothing. A job whose hand-off sheet cannot be read, or whose clip no `jobs.json` names, breaks its line on the sheet's moves: it is never passed as "nothing to check". A variant's job is held to its parent's sheet.
+- **HappyWan's prompt guide** takes that place for a HappyWan job, at every quality: every file named and given one job, a time range before each shot, spoken words with their speaker, sound on purpose, one line for what stays the same. A broken line is said beside Start, where one press has Claude mend it in a new version. Its rules are `pipelines/film/08-happywan/prompt.md`; its home is `scripts/film_production/happywan_lint.py`.
 - Where that grammar decides otherwise (it asks for a paragraph of negatives and sets no length cap) the law says so and is not judged. What no text check can judge says "Yours to read".
 - Spoken words and words in quotes are not judged.
 - One home: `scripts/film_production/prompt_lint.py`. A turn reads the same lines as notices of `fp package <p> <jid>`.
@@ -270,7 +272,7 @@ Both are in `backups/<world>/` beside `projects/`, on the same disk and not in t
 
 ## Runs
 
-Five kinds, each started only by the director on the desk: a paid Seedance take, a local H3 render or chain, one wanted picture on this PC (Krea 2), a Gemini review of a picture or video, spoken lines through ElevenLabs. A take, a local render and a picture share one place: only one of them runs at a time.
+Five kinds, each started only by the director on the desk: a paid Seedance or HappyWan take, a local H3 render or chain, one wanted picture on this PC (Krea 2), a Gemini review of a picture or video, spoken lines through ElevenLabs. A take, a local render and a picture share one place: only one of them runs at a time.
 
 1. **Before any click** the run section says what would be sent (the prompt version, every file with its size) and what is missing or changed, each thing once. The provider, the time, the cap, the film's budget and a sum for another length are under Details. The job's generated files are written again by the desk when they are out of date; a job file written by hand is never touched, and the list says what it leaves out.
 2. **A paid take** starts with one press on the button that carries its price. The press uploads the job's reference files, asks the provider for the exact price and starts the take when that is no more than the price on the button; when it is more, nothing starts and the new price is on the button. With no price on file the button gets the exact price first; with no cap on the job, "Set cap" stands in its place. That price holds for a few minutes and only while the job's files stay as they were.

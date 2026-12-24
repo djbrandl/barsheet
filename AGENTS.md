@@ -27,7 +27,8 @@ One owner per layer. Where two overlap, the owner decides; never average two rul
 | Story, beats, shot plan | skill **cinematic-director** | an idea or script | beats list, Director's Plan |
 | Cast, creatures, props, look plates, voice lock | skill **cast-design**; `pipelines/film/references/craft/CONTEXT.md` | a brief, a base | reference images, sheets, locks |
 | Camera, blocking, timing | skills **blender-previs**, **director-stage**, **blender-blockout** | the plan in use | pre-vis, guide clip, hand-off sheet |
-| Prompt for a paid take | skill **seedance-prompt-writing** | hand-off sheet, references | prompt, job inputs, price |
+| Prompt for a paid Seedance take | skill **seedance-prompt-writing** | hand-off sheet, references | prompt, job inputs, price |
+| Prompt for a paid HappyWan take | skill **happywan-prompt-writing**; `pipelines/film/08-happywan/CONTEXT.md` | the job's brief | prompt |
 | Prompt and package for a local take | `pipelines/film/07-h3-local/CONTEXT.md` | the same | an H3 package |
 | Takes: plan, price, log, review | skill **take-review** | a job, a cap | a logged take, facts for the director |
 

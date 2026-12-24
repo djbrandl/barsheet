@@ -282,7 +282,7 @@ import genesis  # noqa: E402  (reads a loaded ledger)
 import redraft  # noqa: E402  (reads a loaded ledger)
 import run_queue  # noqa: E402  (keeps an order; starts nothing)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
-from film_production.core import cut, files as files_, money as money_  # noqa: E402
+from film_production.core import cut, files as files_, happywan, money as money_  # noqa: E402
 
 log = logging.getLogger("film-desk")
 
@@ -329,7 +329,7 @@ PLATFORM_HOME = "pipelines/film-platform"
 # cwd plus --add-dir): documentation only, named one by one. Never the workspace root, pipelines/film itself (it holds
 # tools/ with the key files), scripts/, user/, custom_nodes/ or .claude/.
 DOC_DIRS = (*(f"pipelines/film/{d}" for d in ("00-setup", "01-premise", "02-inspiration-images", "03-previs",
-                                              "04-character-sheets", "05-location-sheets", "06-seedance", "07-h3-local",
+                                              "04-character-sheets", "05-location-sheets", "06-seedance", "07-h3-local", "08-happywan",
                                               "references", "routines")),
             PLATFORM_HOME, "_shared/models", "_shared/house-rules")
 COMFY_DOC_DIRS = ("_shared/models",)  # the model notes live in the ComfyUI workspace (fp.COMFY_HOME), read from there
@@ -1022,6 +1022,19 @@ def price_route(route: str | None) -> str | None:
     return None
 
 
+def job_price_route(jb: dict) -> str | None:
+    """The rates a job's take is priced by: a HappyWan job's version is part of its quality."""
+    return happywan.QUALITIES[happywan.quality_of(jb)][0] if jb.get("target") == "happywan" else price_route(jb.get("route"))
+
+
+def quality_view(jb: dict) -> dict | None:
+    """What a job's quality can be, for a model that has one: {now, res, choices: [[value, words]]}."""
+    if jb.get("target") != "happywan":
+        return None
+    now_ = happywan.quality_of(jb)
+    return {"now": now_, "res": happywan.QUALITIES[now_][1], "choices": [[q_, happywan.quality_words(q_)] for q_ in happywan.QUALITIES]}
+
+
 def need_text(body: dict, key: str, limit: int, required: bool = True) -> str | None:
     v = body.get(key)
     if v is None or (isinstance(v, str) and not v.strip()):
@@ -1498,7 +1511,8 @@ LOOK_FIELDS = (_text("build", "--build", 300), Arg("loras", "rows", "--loras", l
                _text("negative", "--negative", fp.PROMPT_MAX))
 FILM_ARG = Arg("fid", "id", required=True)
 JOB_FIELDS = (Arg("shots", "ids", "--shots"), Arg("duration", "num", "--duration", hi=3600, above=True),
-              Arg("target", "choice", "--target", choices=fp.TARGETS), _text("route", "--route", 120))
+              Arg("target", "choice", "--target", choices=fp.TARGETS), _text("route", "--route", 120),
+              Arg("quality", "choice", "--quality", choices=tuple(happywan.QUALITIES)))
 H3_FIELDS = (Arg("video", "file", "--video", exts=tuple(VIDEO_EXT), to=None, clear=True),
              Arg("images", "int", "--images", hi=1000), Arg("audio", "int", "--audio", hi=1000),
              Arg("h3_mode", "choice", "--h3-mode", choices=fp.H3_MODES, clear=True), Arg("h3_size", "size", "--h3-size"),
@@ -3034,7 +3048,7 @@ class App:
                 jobs.append({
                     **self.job_brief(sc, jb, jb["id"] in ladder_ids), "scene": sc["id"], "scene_name": sc.get("name"),
                     "film": sc.get("film"), "grade": fp.job_grade(jb),
-                    "price_route": price_route(jb.get("route")), "target": jb.get("target"),
+                    "price_route": job_price_route(jb), "quality": quality_view(jb), "target": jb.get("target"),
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "real_notices": fp.real_notices(L.data, jb), "pictures": fp.job_gaps(L, sc, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
                     "guide": self.file_obj(name, base, clip), "continuity": continuity, "carries_on": self.carries_on(L, jb),
@@ -3076,7 +3090,7 @@ class App:
             each = takes.price(seconds, one("res", "480p"), guide, one("route", "fal"))
         except takes.UserError as exc:
             raise bad(str(exc))
-        return {"usd_each": round(each, 4), "usd_total": round(each * int(runs), 4), "rates_date": takes.RATES_DATE}
+        return {"usd_each": round(each, 4), "usd_total": round(each * int(runs), 4), "rates_date": takes.rates_date(one("route", "fal"))}
 
     def find_job(self, L: fp.Ledger, job: str) -> tuple[dict, dict] | None:
         found = cut.job_of(L.data, job)
@@ -3091,7 +3105,7 @@ class App:
             raise bad(f"res must be one of {', '.join(takes.RESOLUTIONS)}")
         found = self.find_job(L, job)
         if found:
-            route = price_route(found[1].get("route"))
+            route = job_price_route(found[1])
             if route is None:
                 raise bad(f"no rates on file for this job's route ({found[1].get('route')})")
         else:
@@ -3110,7 +3124,7 @@ class App:
         if assets:
             args.append("--assets=" + ",".join(a.strip() for a in assets))
         model = (L.data.get("route") or {}).get("video")
-        if isinstance(model, str) and model:
+        if isinstance(model, str) and model and route not in happywan.MODELS:
             args.append(f"--model={model}")
         if found:
             cur = fp.current(fp.slot("job", found[1], "prompt"))
@@ -5259,7 +5273,11 @@ class App:
         if found is None:
             raise HttpError(404, NO_ITEM)
         label, lines = found
-        return Item(key, kind, ident, label[:MAX_LABEL], context_block(lines), row[1](ident))
+        contracts = row[1](ident)
+        if kind in ("job", "take"):  # the contract of the model the job is aimed at, in place of Seedance's
+            aimed = fp.load_targets().TARGETS.get(self.find_job(L, ident.partition("/")[0])[1].get("target"))
+            contracts = [aimed["stage"], *contracts[1:]] if aimed else contracts
+        return Item(key, kind, ident, label[:MAX_LABEL], context_block(lines), contracts)
 
     @staticmethod
     def scene_of(L: fp.Ledger, sid: str) -> dict | None:

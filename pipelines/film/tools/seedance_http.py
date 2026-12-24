@@ -1,9 +1,9 @@
-"""Run one film job (Seedance 2.5; the Kling 4.0 routes stay in code, never as a default) over HTTP: fal, WaveSpeed or Replicate. No ComfyUI.
+"""Run one film job (Seedance 2.5, HappyWan; the Kling 4.0 routes stay in code, never as a default) over HTTP: fal, WaveSpeed or Replicate. No ComfyUI.
 
     python pipelines/film/tools/seedance_http.py <job folder>                    # dry run: checks, inputs, price (+ the route's quote)
     python pipelines/film/tools/seedance_http.py <job folder> --go               # PAID: upload, submit ONCE, poll, save take_N.mp4
     python pipelines/film/tools/seedance_http.py <job folder> --resume <id>      # no new charge: poll and download an existing request
-    add --route fal-seedance|fal-kling|wavespeed|replicate   # override the job's route; a job with no route is refused
+    add --route fal-seedance|happywan|happywan-prime|fal-kling|wavespeed|replicate   # override the job's route; a job with no route is refused
     add --lint-override "<reason>"                           # --go on a Seedance route whose prompt fails the lint
     add --confirmed '{"usd": 2.84, "mark": {...}}'           # --go sends only what this marks (fp.run_mark), at this price: the desk's
     add --not-made N                                         # --go after take N got no answer: you looked, and it was not made
@@ -233,7 +233,7 @@ def convert_prompt(prompt, route):
         if new != m.group(0) and len(sample) < 3 and (m.group(0), new) not in sample:
             sample.append((m.group(0), new))
         return new
-    text = SRC_TAG.sub(sub, text)
+    text = getattr(route, "src_tag", SRC_TAG).sub(sub, text)
     leftovers = [t for t in ANY_TAG.findall(text) if not route.tag_re.fullmatch(t)]
     return text, sample, leftovers
 
@@ -293,10 +293,13 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
         check("draft only on fal Seedance", route.name == "fal-seedance", route.name)
         check("draft resolution == 480p", inp["resolution"] == "480p", inp["resolution"])
     else:
-        check("resolution == 720p", inp["resolution"] == "720p", inp["resolution"])
-    check("aspect ratio allowed", inp["aspect_ratio"] in ASPECTS, inp["aspect_ratio"])
+        sizes = getattr(route, "resolutions", ("720p",))
+        check(f"resolution == {' or '.join(sizes)}", inp["resolution"] in sizes, inp["resolution"])
+    check("aspect ratio allowed", inp["aspect_ratio"] in getattr(route, "aspects", ASPECTS), inp["aspect_ratio"])
 
-    check(f"image count <= {route.image_max}", 1 <= len(images) <= route.image_max, f"{len(images)} images")
+    check(f"image count <= {route.image_max}", getattr(route, "image_min", 1) <= len(images) <= route.image_max,
+          f"{len(images)} images")
+    exts, codecs = getattr(route, "image_exts", (".png", ".jpg", ".jpeg")), getattr(route, "image_codecs", ("png", "mjpeg"))
     for i, p in enumerate(images, 1):
         t = route.tag("image", i)
         if not p.exists():
@@ -305,13 +308,13 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
         st = ((probe(p) or {}).get("streams") or [{}])[0]
         w, h, codec, size = st.get("width", 0), st.get("height", 0), st.get("codec_name", "?"), p.stat().st_size
         print(f"  {t:<9} {rel(p):40s} {w}x{h}  {codec}  {size / MB:.1f} MB")
-        fmt_ok = p.suffix.lower() in (".png", ".jpg", ".jpeg") and codec in ("png", "mjpeg") and size <= 30 * MB
+        fmt_ok = p.suffix.lower() in exts and codec in codecs and size <= 30 * MB
         if route.image_rules:  # Kling: min side 300 px, aspect 2:5-5:2; Seedance on fal publishes no pixel rule
             check(f"{t} jpg/png, <=30 MB, min side >=300, aspect 2:5-5:2",
                   fmt_ok and min(w, h) >= 300 and 0.4 <= w / max(h, 1) <= 2.5,
                   f"{codec} {size / MB:.1f} MB {w}x{h} aspect {w / max(h, 1):.2f}")
             continue
-        check(f"{t} jpg/png, <=30 MB", fmt_ok,
+        check(f"{t} jpg/png{'/webp' if '.webp' in exts else ''}, <=30 MB", fmt_ok,
               f"{codec} {size / MB:.1f} MB {w}x{h} aspect {w / max(h, 1):.2f}")
 
     video_durs, video_has_audio = [], []
@@ -357,6 +360,7 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
     if route.audio:
         lo, hi = route.audio_s
         check(f"audio count <= {route.audio_max}", len(audios) <= route.audio_max, f"{len(audios)} audios")
+        heard = 0.0
         for i, p in enumerate(audios, 1):
             t = route.tag("audio", i)
             if not p.exists():
@@ -365,12 +369,15 @@ def preflight(route, job, inp, prompt, media, job_dir, origin=None):
             info = probe(p) or {}
             a = next((s for s in info.get("streams", []) if s.get("codec_type") == "audio"), {})
             dur, size = float(info.get("format", {}).get("duration", 0)), p.stat().st_size
+            heard += dur
             print(f"  {t:<9} {rel(p):40s} {a.get('codec_name', '?')} {a.get('channels', '?')}ch"
                   f"  {dur:.2f} s  {size / MB:.2f} MB")
             check(f"{t} mp3/wav, {lo:g}-{hi:g} s",
                   p.suffix.lower() in (".mp3", ".wav") and (a.get("codec_name") == "mp3" or
                                                             str(a.get("codec_name", "")).startswith("pcm_"))
                   and lo <= dur <= hi, f"{a.get('codec_name')} {dur:.2f} s")
+        if most := getattr(route, "audio_total", None):
+            check(f"sounds total <= {most:g} s", heard <= most + 0.5, f"{heard:.2f} s")
     check(f"<= {route.max_files} files in total", len(images) + len(videos) + len(audios) <= route.max_files,
           f"{len(images) + len(videos) + len(audios)} files")
     if route.keep_sound:
@@ -712,7 +719,7 @@ def main():
     if name not in ROUTES:
         sys.exit(f'NOT READY: {"no record of this request, and " if args.resume else ""}job.json names '
                  f'{"no route" if not name else "an unknown route " + repr(name)}; set "route" '
-                 f'("fal-seedance" for Seedance 2.5) or pass --route. Known: {", ".join(sorted(ROUTES))}')
+                 f'("fal-seedance" for Seedance 2.5, "happywan" for HappyWan) or pass --route. Known: {", ".join(sorted(ROUTES))}')
     route = ROUTES[name]
     if args.go or args.resume:
         with only_its_kind():

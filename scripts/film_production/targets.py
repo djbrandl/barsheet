@@ -2,7 +2,7 @@
 
     compile(L, sc, job) -> (package, problems)      pure: reads the ledger dict and the files' facts; no network,
                                                      no subprocess; never raises on a bad model, it reports
-    write_package(L, sc, job) -> (paths, problems)  writes jobs/<jid>/package.json; for seedance, the runner's
+    write_package(L, sc, job) -> (paths, problems)  writes jobs/<jid>/package.json; for a paid model, the runner's
                                                      job.json when the job is model-driven; for a chained h3 job,
                                                      the long-take runner's spec (longtake_spec.generated.json)
     fits(L, sc, job) -> [one dict per model]         pure: the same job compiled for every model of TARGETS
@@ -12,7 +12,8 @@ A model is a row of TARGETS (its facts and its capability table), an adapter in 
 A problem is a sentence in the director's words: what it means for the take, and what to change. What only the terminal
 needs, the fp command that fixes it or the file a limit is from, stands apart in brackets, and the page leaves it out
 (`plain`). Every H3 limit below names the file it comes from. Stages:
-pipelines/film/06-seedance/stage.md (paid), pipelines/film/07-h3-local/CONTEXT.md (local). Stdlib only.
+pipelines/film/06-seedance/stage.md and pipelines/film/08-happywan/CONTEXT.md (paid), pipelines/film/07-h3-local/CONTEXT.md
+(local). Stdlib only.
 """
 from __future__ import annotations
 
@@ -25,8 +26,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from film_production import fp, prompt_lint  # noqa: E402
-from film_production.core import cut, files as files_  # noqa: E402
+from film_production import fp, happywan_lint, prompt_lint  # noqa: E402
+from film_production.core import cut, files as files_, happywan as hw  # noqa: E402
 
 PACKAGE = "package.json"
 PACKAGE_SCHEMA = "film_package/v1"
@@ -75,6 +76,12 @@ SEEDANCE_RATE_720P_NO_VIDEO = 0.4730  # seedance_price(): 720p with no video inp
 SEEDANCE_RESOLUTION = "720p"  # the runner's non-draft check: resolution == 720p
 SEEDANCE_ASPECT = "16:9"
 
+# --- HappyWan over Replicate: its numbers are core/happywan.py's
+PAID_RUNNER = "pipelines/film/tools/seedance_http.py"
+RUN_ROUTES = {"seedance": (SEEDANCE_ROUTE,), "happywan": tuple(hw.MODELS)}  # a paid target -> the routes the desk starts it on
+LENGTHS = {"seedance": SEEDANCE_DURATIONS, "happywan": hw.DURATIONS}  # ... and the seconds that have a price
+PICTURES_MAX = {"seedance": SEEDANCE_MAX["image"], "happywan": hw.MAX["image"]}
+
 # the capability table: the same questions of every model, answered from the constants above
 CAPABILITIES = ("Length", "A longer take", "Pictures", "First and last picture", "Guide video", "Sound sent with it",
                 "Picture size", "Cost")
@@ -105,6 +112,19 @@ TARGETS = {
                      "Cost": f"${SEEDANCE_RATE_720P_NO_VIDEO:.4f} a second; with a guide video "
                              f"${SEEDANCE_RATE_720P_WITH_VIDEO:.4f} a second of guide and take together",
                  }, "pipelines/film/tools/seedance_http.py")},
+    "happywan": {"label": "HappyWan (Replicate, paid)", "kind": "paid", "stage": "pipelines/film/08-happywan/CONTEXT.md",
+                 "needs_guide": False, "runner": PAID_RUNNER,
+                 "roles": ["character", "location", "look", "prop", "guide", "voice", "music", "sound"],
+                 "can": capability({
+                     "Length": f"{hw.DURATIONS[0]} to {hw.DURATIONS[-1]} s, in whole seconds",
+                     "A longer take": "no: one job is one take",
+                     "Pictures": f"none, or up to {hw.MAX['image']}, as references",
+                     "First and last picture": "the model can, but not with references: not built here",
+                     "Guide video": f"none, or up to {hw.MAX['video']}, {hw.CLIP_S[1]} s together",
+                     "Sound sent with it": f"none, or up to {hw.MAX['audio']} files, {hw.CLIP_S[1]} s together; it makes its own sound too",
+                     "Picture size": f"{', '.join(hw.RESOLUTIONS)}: the job's quality; {', '.join(hw.ASPECTS)}",
+                     "Cost": "; ".join(hw.quality_words(q) for q in hw.QUALITIES) + "; a guide video's seconds cost too",
+                 }, "scripts/film_production/core/happywan.py")},
     "h3": {"label": "MiniMax H3 (local ComfyUI)", "kind": "local", "stage": "pipelines/film/07-h3-local/CONTEXT.md",
            "needs_guide": False, "runner": "scripts/film_production/h3_run.py",
            "roles": ["character", "location", "look", "prop", "first", "last", "anchor", "music", "sound"],
@@ -336,26 +356,31 @@ def seedance_price(duration: int, with_video: bool = True) -> dict:
                      "video is as long as the output (the runner checks both)"}
 
 
-def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
-    jid, jdir = job["id"], job_dir(L, job)
+def paid_files(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str], model: str, label) -> tuple[list, list, list]:
+    """What a paid model is sent, in the order it is sent: (pictures, videos, sounds), each with the name its prompt calls it by.
+    label: that name, from the kind and the number."""
     for e in refs:
         if e["role"] in H3_ONLY_ROLES:
             held = "a picture held at a set time" if e["role"] == "anchor" else f"a {e['role']} picture"
-            problems.append(f"Seedance does not take {held}: use {e['id']} as a character, location, look or prop "
-                            f"picture, or remove it (fp job {L.cli} {sc['id']} ref {jid} remove {e['id']})")
+            problems.append(f"{model} does not take {held}: use {e['id']} as a character, location, look or prop "
+                            f"picture, or remove it (fp job {L.cli} {sc['id']} ref {job['id']} remove {e['id']})")
     images = [e for e in refs if e["role"] in PICTURE_ROLES]
     guide_refs = [e for e in refs if e["role"] in VIDEO_ROLES]
     audios = [e for e in refs if e["role"] in AUDIO_ROLES]
-    for i, e in enumerate(images, 1):  # the prompt grammar's slot names, in attachment order
-        e["label"] = f"image_{i}"      # (pipelines/film/06-seedance/prompt.md hard rule 1)
     guide = clip_video(L, job, problems)
     videos = ([guide] if guide else []) + guide_refs
-    for i, v in enumerate(videos, 1):
-        v["label"] = f"video_{i}"
-    for i, e in enumerate(audios, 1):
-        e["label"] = f"audio_{i}"
+    for kind, sent in (("image", images), ("video", videos), ("audio", audios)):
+        for i, e in enumerate(sent, 1):
+            e["label"] = label(kind, i)
     pkg["guide"] = guide or (public(guide_refs[0]) if guide_refs else None)  # None: a job with no guide video
     pkg["audio"] = [public(e) for e in audios]
+    return images, videos, audios
+
+
+def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
+    jid, jdir = job["id"], job_dir(L, job)
+    images, videos, audios = paid_files(L, sc, job, pkg, refs, problems, "Seedance",  # pipelines/film/06-seedance/prompt.md hard rule 1
+                                        lambda kind, n: f"{kind}_{n}")
     d = job.get("duration_s")
     if not (isinstance(d, (int, float)) and float(d).is_integer() and int(d) in SEEDANCE_DURATIONS):
         problems.append(f"a Seedance take is 4 to 30 seconds long, in whole seconds: this job "
@@ -396,6 +421,41 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
             "price": seedance_price(inputs["duration"], bool(videos)) if isinstance(inputs["duration"], int) else None,
             "written_by": WRITTEN_BY, "package": PACKAGE}
     pkg["job_json"] = {"path": rel_to(Path(L.dir), jj), "by": "model", "spec": spec,
+                       "note": "model-driven: written from the ledger"}
+
+
+# --------------------------------------------------------------------------- happywan
+def compile_happywan(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: list[str]) -> None:
+    jid, jdir, quality = job["id"], job_dir(L, job), hw.quality_of(job)
+    images, videos, audios = paid_files(L, sc, job, pkg, refs, problems, "HappyWan", hw.name)
+    d = job.get("duration_s")
+    timed = isinstance(d, (int, float)) and float(d).is_integer() and int(d) in hw.DURATIONS
+    if not timed:
+        problems.append(f"a HappyWan take is {hw.DURATIONS[0]} to {hw.DURATIONS[-1]} seconds long, in whole seconds: this job "
+                        f"{f'is {d} s' if d is not None else 'has no length yet'} "
+                        f"(fp job {L.cli} {sc['id']} set {jid} --duration S)")
+    written = read_job_json(L, job)
+    if written is not None and by_hand(written):
+        problems.append(f"jobs/{jid}/job.json was written by hand, and a paid take sends what that file says: move it out of the "
+                        f"folder, and it is written from this job")
+        return
+    counts = {"image": len(images), "video": len(videos), "audio": len(audios)}
+    problems += [f"HappyWan takes at most {mx} {FILE_WORDS[k]}s: this job has {counts[k]} (happywan.py)"
+                 for k, mx in hw.MAX.items() if counts[k] > mx]
+    aspect = (L.data.get("format") or {}).get("aspect") or SEEDANCE_ASPECT
+    if aspect not in hw.ASPECTS:
+        problems.append(f"HappyWan does not make pictures of {aspect}: it makes {', '.join(hw.ASPECTS)}")
+    prompt, (route, res) = pkg.get("prompt"), hw.QUALITIES[quality]
+    inputs = {"prompt_file": rel_to(jdir, fp.abs_path(L, prompt["path"])) if prompt else "prompt.txt",
+              "duration": int(d) if isinstance(d, (int, float)) else d,
+              "resolution": res, "aspect_ratio": aspect, "generate_audio": True,
+              "reference_images": [rel_to(jdir, e["file"]) for e in images],
+              "reference_videos": [rel_to(jdir, fp.abs_path(L, v["path"])) for v in videos],
+              "reference_audios": [rel_to(jdir, e["file"]) for e in audios]}
+    spec = {"name": f"{L.data.get('project')} {sc['id']} {jid}", "route": route, "model": hw.MODELS[route], "inputs": inputs,
+            "price": hw.price(route, res, int(d), int(d) if videos else 0) if timed else None,  # the runner holds the guide to the length
+            "written_by": WRITTEN_BY, "package": PACKAGE}
+    pkg["job_json"] = {"path": rel_to(Path(L.dir), jdir / "job.json"), "by": "model", "spec": spec,
                        "note": "model-driven: written from the ledger"}
 
 
@@ -691,6 +751,8 @@ def hand_problems(L, job: dict, hand: dict) -> list[str]:
     out, count = [], {k: sum(kind == k for kind, _ in hand["files"]) for k in SEEDANCE_MAX}
     if hand["route"] in KLING_ROUTES:
         out.append(f"{where} names the route {hand['route']}, which makes the take with Kling 4.0, not Seedance")
+    elif hand["route"] in tuple(hw.MODELS):
+        out.append(f"{where} names the route {hand['route']}, which makes the take with HappyWan, not Seedance")
     elif hand["route"] != SEEDANCE_ROUTE:
         out.append(f"{where} names {'the route ' + str(hand['route']) if hand['route'] else 'no route'}: Seedance runs over "
                    f"{SEEDANCE_ROUTE}")
@@ -723,6 +785,15 @@ def seedance_leaves(L, job: dict, hand: dict | None) -> list[str]:
     return out
 
 
+def happywan_leaves(L, job: dict, hand: dict | None) -> list[str]:
+    h3, out = job.get("h3") or {}, []
+    if h3.get("continuity") == "chain" and h3.get("segments"):
+        out.append(f"the chain: its {len(h3['segments'])} segments with their panels")
+    if h3.get("width") and h3.get("height"):
+        out.append(f"the size {h3['width']}x{h3['height']}: HappyWan makes {hw.QUALITIES[hw.quality_of(job)][1]}, the job's quality")
+    return out
+
+
 def h3_leaves(L, job: dict, hand: dict | None) -> list[str]:
     guide = guide_of(job)
     out = [f"the guide video {guide}"] if guide else []
@@ -739,7 +810,8 @@ def h3_leaves(L, job: dict, hand: dict | None) -> list[str]:
 # target -> (compile: the job into this model's package, with what the model refuses as problems;
 #            leaves: what the job, or its hand-written job.json, holds that this model is not sent, where the compile
 #            counts it as no problem)
-ADAPTERS = {"seedance": (compile_seedance, seedance_leaves), "h3": (compile_h3, h3_leaves)}
+ADAPTERS = {"seedance": (compile_seedance, seedance_leaves), "h3": (compile_h3, h3_leaves),
+            "happywan": (compile_happywan, happywan_leaves)}
 
 
 # --------------------------------------------------------------------------- the prompt check
@@ -762,7 +834,8 @@ def sent_prompt(L, job: dict, inputs: dict, text: str | None, v: str | None) -> 
 def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
     """The job's current prompt against the grammar of its route and the director's prompt laws (prompt_lint.py holds
     both): {"v", "rows": [{"id", "law", "state": ok | broken | other, "why", "hits": [{"line", "words", "says"}],
-    "read", "gate"}], "broken": n}. gate: a paid take is refused while it is broken; every other row is a notice. None:
+    "read", "gate"}], "broken": n, "grammar": whose rules the gate rows are, or None}. gate: what is broken there stands beside
+    Start; every other row is a law of the director's. None:
     no prompt to read. pkg: the job's compiled package (None when it does not compile): what it sends is what the
     runner checks the prompt with. With a hand-written job.json v is the prompt file it names, when that is not the
     current version's. "gone", with no rows: the prompt is there in the ledger and its file does not read."""
@@ -770,7 +843,7 @@ def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
     target, seconds, rows, pkg = job_target(job), job.get("duration_s"), [], pkg or {}
     number = lambda x: float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
     inputs = None
-    if target == "seedance":
+    if target in RUN_ROUTES:
         jj = pkg.get("job_json") or {}
         inputs = (jj.get("spec") or {}).get("inputs")
         if jj.get("by") == "hand":  # the runner sends a hand-written job.json's own lists and its own prompt file
@@ -782,12 +855,18 @@ def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
                 text, v = sent_prompt(L, job, inputs, text, v)
     if text is None:
         return {"v": v, "rows": [], "broken": 0, "gone": True} if v else None
-    if target == "seedance":
+    music, grammar = any(r.get("role") == "music" for r in job.get("refs") or []), None
+    if isinstance(inputs, dict):
+        seconds = inputs.get("duration", seconds)
+        sent = [len(x) if isinstance(x, list) else 0 for x in (inputs.get(f"reference_{k}s") for k in ("image", "video", "audio"))]
+    if target == "happywan":
+        grammar = happywan_lint.GRAMMAR
+        if isinstance(inputs, dict):
+            rows += [{**r, "gate": True} for r in happywan_lint.rows(text, *sent, number(seconds), music)]
+    elif target == "seedance":
+        grammar = "the Seedance grammar"
         checks = [("the Seedance grammar", None, ["not checked: what the job sends could not be read"])]
         if isinstance(inputs, dict):
-            seconds = inputs.get("duration", seconds)
-            sent = [len(x) if isinstance(x, list) else 0
-                    for x in (inputs.get(f"reference_{k}s") for k in ("image", "video", "audio"))]
             checks = prompt_lint.lint(text, *sent, number(seconds),
                                       conceit=prompt_lint.job_conceit(job_dir(L, job)))["checks"]
         for i, (name, ok, said) in enumerate(checks):
@@ -799,10 +878,9 @@ def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
     elif (pkg.get("continuity") or {}).get("mode") == "chain":  # a chain's times are each segment's own
         frames = (pkg["continuity"].get("spec") or {}).get("frames_per_scene")
         seconds = frames / H3_FPS if number(frames) else None
-    music = any(r.get("role") == "music" for r in job.get("refs") or [])
     known = target if target in TARGETS else None
     rows = [{**r, "gate": False} for r in prompt_lint.laws(text, known, number(seconds), music)] + rows
-    return {"v": v, "rows": rows, "broken": sum(r["state"] == "broken" for r in rows)}
+    return {"v": v, "rows": rows, "broken": sum(r["state"] == "broken" for r in rows), "grammar": grammar}
 
 
 def prompt_notices(check: dict | None) -> list[str]:
@@ -898,7 +976,7 @@ def fits(L, sc: dict, job: dict, package: dict | None = None) -> list[dict]:
         pkg, problems = compile(L, sc, {**aimed, "duration_s": d if not file or file["reads"] else SEEDANCE_DURATIONS[0]})
         check = prompt_check(L, aimed, pkg)
         spec = (pkg.get("job_json") or {}).get("spec") or {}
-        usd = file["usd"] if file else spec["price"]["usd"] if spec.get("price") and d in SEEDANCE_DURATIONS else None
+        usd = file["usd"] if file else spec["price"]["usd"] if spec.get("price") and d in LENGTHS[t] else None
         out.append({"target": t, "label": row["label"], "kind": row["kind"], "now": t == cur, "set": None if t == cur else {"target": t},
                     "cannot": problems + (hand_problems(L, job, file) if file else []),
                     "leaves": ADAPTERS[t][1](L, job, hand), "usd": usd,
@@ -946,7 +1024,7 @@ def write_json(path: Path, obj: dict) -> None:
 
 
 def write_package(L, sc: dict, job: dict) -> tuple[list[str], list[str]]:
-    """package.json always; the seedance job.json only when the job is model-driven and the package has no problem
+    """package.json always; a paid model's job.json only when the job is model-driven and the package has no problem
     (a route, a count or a role the runner would not catch must not reach a paid runner's input)."""
     if not job_dir_inside(L, job):
         raise fp.UserError(f"job id {job.get('id')!r} does not name a folder inside {fp.posix(Path(L.dir) / 'jobs')}; "
@@ -954,7 +1032,7 @@ def write_package(L, sc: dict, job: dict) -> tuple[list[str], list[str]]:
     pkg, problems = compile(L, sc, job)
     jdir = job_dir(L, job)
     jj = pkg.get("job_json")
-    write_jj = bool(pkg["target"] == "seedance" and jj and jj["by"] == "model" and not problems)
+    write_jj = bool(pkg["target"] in RUN_ROUTES and jj and jj["by"] == "model" and not problems)
     if jj and jj["by"] == "model" and problems:
         jj["note"] = ("not written: the package has problems; a job.json already in the job folder is from an "
                       "earlier write")

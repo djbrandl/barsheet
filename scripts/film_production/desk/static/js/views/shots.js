@@ -97,20 +97,20 @@ export function noticesView(job) {
 
 /** The press that ties a job to its brief, when it does not send some of its shots' pictures, or its prompt leaves out a
     picture, a shot or spoken words; null when nothing is missing. It adds the pictures, then Claude writes the prompt again. */
-function picturesFix(job) {
+function picturesFix(job, mend = false) { // mend: the prompt breaks its model's guide
   const { unsent = [], unnamed = [], unsaid = [] } = job.pictures || {};
-  if (!unsent.length && !unnamed.length && !unsaid.length) return null;
+  if (!unsent.length && !unnamed.length && !unsaid.length && !mend) return null;
   const go = async () => {
     b.disabled = true;
     if (unsent.length && !(await runOp(S.project, { op: "job.ref.fill", scene: job.scene, id: job.id }, { host: out }))) { b.disabled = false; return; }
-    if (job.prompt && job.prompt.v) S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: briefMessage(job.id) });
+    if (job.prompt && job.prompt.v) S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: briefMessage(job) });
     if (S) await afterWrite(S.project);
   };
-  const b = button(job.prompt && job.prompt.v ? (unsaid.length ? "Have Claude put all of it in the prompt" : unsent.length ? "Send the pictures and have Claude name them in the prompt" : "Have Claude name the pictures in the prompt") : "Send the pictures", { kind: "primary", onClick: go });
+  const b = button(job.prompt && job.prompt.v ? (mend ? "Have Claude mend the prompt" : unsaid.length ? "Have Claude put all of it in the prompt" : unsent.length ? "Send the pictures and have Claude name them in the prompt" : "Have Claude name the pictures in the prompt") : "Send the pictures", { kind: "primary", onClick: go });
   const out = h("div", { class: "fm-out" });
   return h("div", { class: "col rev-pictures" }, h("div", { class: "row wrap" }, b), out);
 }
-const briefMessage = (id) => `Write a new version of the prompt of job ${id} that holds everything in its brief (fp brief): every shot, every picture by its label and what it is for, every spoken word, and the art style's words. Keep what already does. Start nothing.`;
+const briefMessage = ({ id, target }) => `Write a new version of the prompt of job ${id}${target === "happywan" ? " by HappyWan's guide (pipelines/film/08-happywan/prompt.md), with nothing left that fp package finds in it," : ""} that holds everything in its brief (fp brief): every shot, every picture by its label and what it is for, every spoken word, and the art style's words. Keep what already does. Start nothing.`;
 
 // ----------------------------------------------------------------------------- mount / update / unmount
 export default {
@@ -359,7 +359,7 @@ function paidSection(job, P) {
   S.tk = createTake(job.id);
   const jobId = job.id;
   const seconds = h("input", { class: "input", type: "number", min: "0", step: "any", value: job.duration_s ? String(job.duration_s) : "" });
-  const res = h("select", { class: "select" }, RESOLUTIONS.map((r) => h("option", { value: r }, r)));
+  const res = h("select", { class: "select" }, RESOLUTIONS.map((r) => h("option", { value: r, selected: !!job.quality && job.quality.res === r }, r)));
   const guideSecs = h("input", { class: "input", type: "number", min: "0", step: "any", value: String(job.guide ? job.duration_s || 0 : 0) });
   P.inputs = { seconds, res, guideSecs };
 
@@ -653,6 +653,7 @@ function createTake(jobId) {
     jobId,
     top: h("div", {}),
     factsBox: h("div", {}),
+    qualityBox: h("div", {}),
     runBox: h("div", {}),
     results: h("div", {}),
     below: h("div", {}),
@@ -675,7 +676,7 @@ function createTake(jobId) {
   };
   tk.root = h("div", { class: "rev-new" },
     h("h3", { class: "rev-new-title" }, "A new take"),
-    tk.top, tk.runBox, tk.results, tk.factsBox, tk.below, tk.details);
+    tk.top, tk.runBox, tk.results, tk.factsBox, tk.qualityBox, tk.below, tk.details);
   return tk;
 }
 
@@ -807,6 +808,8 @@ function renderTake() {
 
   const factsSig = tk.facts && (tk.facts.loading ? "l" : tk.facts.error ? "e" : JSON.stringify(tk.facts.data));
   patch(tk.factsBox, phase === "idle" ? `idle:${factsSig || "-"}` : "off", () => (phase === "idle" ? sendFactsView(job) : null));
+  const choose = job.quality && ["idle", "ready", "refused"].includes(phase);
+  patch(tk.qualityBox, choose ? JSON.stringify([job.quality.now, rs.elsewhere]) : "off", () => (choose ? qualityView(job, tk) : null));
   const belowSig = JSON.stringify([phase, tk.quote && tk.quote.id, tk.refused, rs.elsewhere, rs.other, factsSig, job.prompt && job.prompt.v, job.cap && job.cap.usd, open.length]);
   patch(tk.below, belowSig, () => belowView(phase, job, rs, open.length > 0));
   const facts = phase === "ready" ? tk.quote : phase === "idle" && tk.facts && tk.facts.data;
@@ -814,6 +817,24 @@ function renderTake() {
 
   ensureClock(tk, phase === "ready" || phase === "running");
   tickClock();
+}
+
+/** The one choice a HappyWan take has besides its length: how large, and by which version. The price on Start follows it. */
+function qualityView(job, tk) {
+  const out = h("div", { class: "fm-out" });
+  const pick = h("select", { class: "select" }, job.quality.choices.map(([v, words]) => h("option", { value: v, selected: v === job.quality.now }, words)));
+  pick.addEventListener("change", async () => {
+    pick.disabled = true;
+    if (!(await runOp(S.project, { op: "job.set", scene: job.scene, id: job.id, quality: pick.value }, { host: out }))) {
+      pick.value = job.quality.now;
+      pick.disabled = false;
+      return;
+    }
+    tk.quote = tk.refused = tk.facts = null; // all of it was for the quality before
+    if (S) await afterWrite(S.project);
+    if (S && S.tk === tk) renderTake();
+  });
+  return h("div", { class: "col" }, field("Quality", pick), out);
 }
 
 function topView(phase, runner) {
@@ -1090,6 +1111,7 @@ function idleView(job, rs, elsewhereLine, open) {
       : button(`Start the paid take: ${money(f.usd)}`, { kind: `${mend ? "" : "primary "}danger rev-spend`, disabled: rs.elsewhere, onClick: () => doPrepare(f.usd) })),
     h("p", { class: "small muted" }, f.usd === null
       ? "There is no price on file. Asking for it charges nothing."
+      : job.quality ? `Worked out from ${routeWords(f.route)}'s price list, and charged when it starts.`
       : `It starts at ${money(f.usd)} or less, and is charged then. If ${routeWords(f.route)} asks more, nothing starts and you see the price.`));
 }
 
@@ -1133,7 +1155,7 @@ function missingBeside(f, job) {
   const p = f.sends && f.sends.prompt;
   return [missingView([...new Set([...(f.notices || []), ...(f.lock_notices || []), ...against(job)].map(String))]),
     p && p.matches_registered === false ? h("div", { class: "row wrap" }, newPromptButton(job, "Save the file as a new prompt version")) : null,
-    picturesFix(job)];
+    picturesFix(job, job.target === "happywan" && (f.notices || []).some((x) => /^prompt \S+, /.test(x)))];
 }
 
 /** The rest of a take's facts (`f`: the check-facts, or the live quote), under Details. */

@@ -79,7 +79,7 @@ def answers(monkeypatch, yes=True) -> list:
 def table(d) -> dict:
     status, body, _ = d.get("/api/health/tools")
     assert status == 200
-    assert [t["id"] for t in body["tools"]] == ["claude", "fal", "comfyui", "gemini", "elevenlabs", "ffmpeg", "blender"]
+    assert [t["id"] for t in body["tools"]] == ["claude", "fal", "replicate", "comfyui", "gemini", "elevenlabs", "ffmpeg", "blender"]
     return {t["id"]: t for t in body["tools"]}
 
 
@@ -100,8 +100,8 @@ def test_the_paid_routes_are_the_runners_own():
     spec = importlib.util.spec_from_file_location("seedance_http_read", server.LIVE_RUNNER)
     http = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(http)
-    assert [r["route"] for r in health.PAID] == ["fal-seedance"]  # the one route the desk starts a take on
-    hosts = {"fal": http.sends.FAL_QUEUE}
+    assert [r["route"] for r in health.PAID] == ["fal-seedance", "happywan"]  # the routes the desk starts takes on
+    hosts = {"fal": http.sends.FAL_QUEUE, "replicate": http.sends.RP_API}
     for r in health.PAID:
         route = http.ROUTES[r["route"]]
         assert (r["env"], r["key"]) == (route.key_env, route.key_file)
@@ -142,7 +142,8 @@ def test_live_routes_say_which_key_is_missing_and_what_it_stops(make, comfy, tmp
     assert (T["elevenlabs"]["wired"], T["elevenlabs"]["key"]["state"]) == ("none", "no")
     assert T["elevenlabs"]["key"]["note"] == "none.txt"
     assert whys(T["elevenlabs"]) == {"speaking a scene's lines": ["Its key is missing."]}
-    assert sorted(asked) == [("api.elevenlabs.io", 443), ("queue.fal.run", 443)]
+    assert whys(T["replicate"]) == {"a paid HappyWan take": ["Its key is missing."]}
+    assert sorted(asked) == [("api.elevenlabs.io", 443), ("api.replicate.com", 443), ("queue.fal.run", 443)]
     assert str(tmp_path) not in str(T)  # no folder of this PC on the page
     # the page and the top bar name one state for each tool
     H = d.get("/api/health")[1]
@@ -210,7 +211,7 @@ def test_a_connection_that_hangs_costs_only_its_own_answer(make, comfy, tmp_path
         T = table(d)
     finally:
         hold.set()
-    assert time.monotonic() - t0 < health.WAIT_S and len(asked) == 2
+    assert time.monotonic() - t0 < health.WAIT_S and len(asked) == 3
     assert T["fal"]["wired"] == "live" and T["fal"]["key"]["state"] == "no" and T["fal"]["reach"]["state"] == "no"
     assert whys(T["fal"]) == {"a paid Seedance take": ["Its key is missing.", "queue.fal.run does not answer."]}
     assert whys(T["elevenlabs"])["speaking a scene's lines"][0] == "Its key is missing."

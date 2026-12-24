@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, cut, files as files_, model, requests_store, sources, spoken  # noqa: E402
+from film_production.core import base, cut, files as files_, happywan, model, requests_store, sources, spoken  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -69,7 +69,7 @@ RUNG = {"beats": "beats", "plan": "plan", "stills": "stills", "previs": "previs"
 TRACKS = ("quick", "full", "direct")
 GUIDE_RUNGS = ("stills", "previs", "blockout")  # optional on the direct track, never required there
 MOTIONS = ("none", "context", "chain")  # what a local H3 run of the scene needs to hold continuity
-TARGETS = ("seedance", "h3")  # the keys of the target registry (targets.py)
+TARGETS = ("seedance", "happywan", "h3")  # the keys of the target registry (targets.py)
 GRADES = ("draft", "final")
 REF_ROLES = ("character", "location", "look", "prop", "first", "last", "anchor", "panel", "guide", "voice", "music",
              "sound")
@@ -645,9 +645,9 @@ def migrate(data) -> list[str]:
 
 
 def route_target(route) -> str | None:
-    """A v3 job's target from its provider route: h3 or seedance when the route names one, else None."""
+    """A job's target from its provider route: one of TARGETS when the route names one, else None."""
     r = str(route or "").lower()
-    return next((t for t in ("h3", "seedance") if t in r), None)
+    return next((t for t in ("h3", "seedance", "happywan") if t in r), None)
 
 
 def store_path(L: Ledger, p: Path) -> str:
@@ -1364,7 +1364,7 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
         cover = f" for {', '.join(bare)}" if bare else ""
         if (not jobs or bare) and track(sc) == "direct":
             return say("prompt", f" (track direct): fp job {p} {sid} add <jid> --shots ... --duration S "
-                                 f"--target seedance|h3{cover}, then the target's prompt skill and "
+                                 f"--target {'|'.join(TARGETS)}{cover}, then the target's prompt skill and "
                                  f"fp art {p} <jid> prompt add {words_hint('prompt.txt')}")
         if not jobs or bare:
             cur = current(slot("scene", sc, "blockout"))["v"]
@@ -1373,6 +1373,9 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
                                  f"then fp job {p} {sid} add <jid> --clip <clip.mp4> --shots ... --route ... "
                                  f"--duration S{cover}")
         missing = [jb["id"] for jb in jobs if not in_use(slot("job", jb, "prompt"))]
+        if next(jb for jb in jobs if jb["id"] == missing[0]).get("target") == "happywan":
+            return say("prompt", f": /happywan-prompt-writing from fp brief {p} {missing[0]}, then "
+                                  f"fp art {p} {missing[0]} prompt add {words_hint('prompt.txt')}")
         return say("prompt", f": /seedance-prompt-writing from the hand-off sheet, prompt_lint.py, then "
                               f"fp art {p} {missing[0]} prompt add {words_hint('prompt.txt')}")
     if not rung_met(sc, "draft"):
@@ -4014,8 +4017,8 @@ JOB_USAGE = ("fp job <p> <sid> add <jid> ... | set <jid> ... | ref <jid> add <rN
              "ref <jid> remove <rNNN> [--role R] | ref <jid> clear | ref <jid> fill | grade <jid> draft|final | "
              "segment <jid> add --panel rNNN [--seed N] [--pos k] | segment <jid> set <k> [--panel rNNN] [--seed N] | "
              "segment <jid> remove <k> | segment <jid> clear")
-JOB_SET_FLAGS = ("shots", "duration", "target", "route", "video", "images", "audio", "h3_mode", "h3_size", "h3_final",
-                 "continuity", "context_from", "frames_per_segment", "steps")
+H3_SET_FLAGS = ("h3_mode", "h3_size", "h3_final", "continuity", "context_from", "frames_per_segment", "steps")
+JOB_SET_FLAGS = ("shots", "duration", "target", "route", "quality", "video", "images", "audio", *H3_SET_FLAGS)
 
 
 def check_job_shots(sc: dict, jid: str, shots: list[str]) -> None:
@@ -4054,7 +4057,7 @@ def check_h3(job: dict, how: str | None = None) -> None:
 
 
 def default_route(target: str) -> str:
-    return "h3-local" if target == "h3" else "fal-seedance"
+    return {"h3": "h3-local", "happywan": "happywan"}.get(target, "fal-seedance")
 
 
 def aimed_route(job: dict, target: str) -> str | None:
@@ -4062,6 +4065,11 @@ def aimed_route(job: dict, target: str) -> str | None:
     route = job.get("route")
     old = job.get("target") or route_target(route)
     return default_route(target) if not route or (old and old != target and route_target(route) == old) else route
+
+
+def check_quality(target: str, how: str | None = None) -> None:
+    if target != "happywan":
+        raise refusal("Only a HappyWan job has a quality to choose.", how)
 
 
 def cmd_job(a):
@@ -4110,7 +4118,9 @@ def _add_job(L: Ledger, a, sc: dict):
     if a.role or a.new_role or a.at is not None or a.pos is not None or a.panel or a.seed is not None:
         raise refusal("A role, time or position belongs to a reference, and a panel or seed to a chain segment; none "
                       "of them to adding a job.")
-    if any(getattr(a, k) is not None for k in JOB_SET_FLAGS[7:]):
+    if a.quality is not None:
+        check_quality(target)
+    if any(getattr(a, k) is not None for k in H3_SET_FLAGS):
         raise refusal("The H3 settings are changed on an existing job, not when it is added.",
                       f"fp job {L.cli} {sc['id']} set {a.jid} --h3-mode M ...")
     clip = None
@@ -4144,6 +4154,8 @@ def _add_job(L: Ledger, a, sc: dict):
     moved = [] if created else ([f"target {target}"] if target != job.get("target") else []) + \
         ([f"duration {num(duration)} s"] if duration != job.get("duration_s") else [])
     job.update({"shots": shots, "route": route, "duration_s": duration, "target": target})
+    if a.quality is not None:
+        job["quality"] = a.quality
     inputs = job.setdefault("inputs", {})
     if clip:
         job["clip"] = clip
@@ -4167,7 +4179,7 @@ def picture_limit(sc: dict, target: str, reg=None) -> int | None:
     """How many reference pictures a new job of the scene can send; None: the model states no number. reg: targets.py, loaded."""
     if target == "h3":  # a chained take sends its segments' panels and nothing else
         return 0 if motion(sc)["mode"] == "chain" else None
-    return (reg or load_targets()).SEEDANCE_MAX["image"]
+    return (reg or load_targets()).PICTURES_MAX.get(target)
 
 
 def first_refs(L: Ledger, sc: dict, shots: list[str], target: str, given: str | None) -> tuple[list[dict], list[str]]:
@@ -4224,6 +4236,10 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
             raise refusal("The route is empty.")
         job["route"] = a.route.strip()
         changed.append(f"route {job['route']}")
+    if a.quality is not None:
+        check_quality(job.get("target"), f"fp job {L.cli} SID set {job['id']} --target happywan")
+        job["quality"] = a.quality
+        changed.append(f"quality {a.quality}")
     inputs = job.setdefault("inputs", {})
     if a.video is not None:
         inputs["video"] = path_or_ref(L, a.video) if a.video else None
@@ -4234,7 +4250,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
                 raise refusal(f"The number of {name} inputs cannot be below 0.")
             inputs[name] = getattr(a, name)
             changed.append(f"{name} {inputs[name]}")
-    h3_flags = [k for k in JOB_SET_FLAGS[7:] if getattr(a, k) is not None]
+    h3_flags = [k for k in H3_SET_FLAGS if getattr(a, k) is not None]
     if h3_flags:
         check_h3(job, f"fp job {L.cli} SID set {job['id']} --target h3")
         h3 = job.get("h3")
@@ -4748,7 +4764,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
             moved += what
     if moved:
         notices.append(f"the {' and '.join(dict.fromkeys(moved))} changed since {since['what']}")
-    sent_by = {"refs": "references", "target": "target", "duration_s": "length", "route": "route", "h3": "H3 settings",
+    sent_by = {"refs": "references", "target": "target", "duration_s": "length", "route": "route", "quality": "quality", "h3": "H3 settings",
                "shots": "shots", "clip": "clip", "inputs": "inputs"}  # a revert is known by what it changed, not its words
     back = [sent_by[c["path"][4]] for e in ([] if at is None else log[at + 1:]) if e.get("reverts")
             for c in e.get("changes") or [] if c["path"][:4] == ["scenes", sid, "jobs", jid] and c["path"][4:5]
@@ -8655,7 +8671,8 @@ def build_parser() -> Parser:
     s.add_argument("--shots", help="optional on a draft")
     s.add_argument("--pictures", metavar="JSON", help="add: which cast sheets and plates of its shots a new job starts with, "
                                                       "[{\"cast\": NAME}, {\"location\": NAME}] (default: all)")
-    s.add_argument("--route", help="the provider route (default from the target: fal-seedance | h3-local)")
+    s.add_argument("--route", help="the provider route (default from the target: fal-seedance | h3-local | happywan)")
+    s.add_argument("--quality", choices=tuple(happywan.QUALITIES), help="a HappyWan job's size and version (default: 480p, a draft)")
     s.add_argument("--duration", type=finite)
     s.add_argument("--target", choices=TARGETS)
     s.add_argument("--grade", choices=GRADES, help="add: draft (default) or final, what its takes are meant for")

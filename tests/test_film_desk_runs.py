@@ -100,6 +100,7 @@ def desk(tmp_path, monkeypatch):
     alpha = build(projects, "alpha")
     marker = tmp_path / "marker.txt"
     monkeypatch.setenv("FAKE_RUNNER_MARKER", str(marker))
+    monkeypatch.setenv("FAL_KEY", "test")  # for the runners written here, which the desk takes for real ones
     monkeypatch.setenv("FAKE_RUNNER_SECONDS", "0.3")
     monkeypatch.delenv("FAKE_RUNNER_MODE", raising=False)
     monkeypatch.delenv("FILM_DESK_PANEL", raising=False)

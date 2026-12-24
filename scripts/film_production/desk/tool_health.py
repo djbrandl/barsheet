@@ -41,11 +41,13 @@ STAGE_OPEN = ROOT / "scripts" / "blender" / "stage_open.py"
 CONNECT_S = 5  # one bare connection, its name lookup and every address of the host together
 COMFY_S = 6  # ComfyUI's queue, the same way
 WAIT_S = 9  # every check together: longer than either, so a slow network never costs a row its other facts
-# The paid route the desk starts takes on, as pipelines/film/tools/seedance_http.py has it (its ROUTES and addresses; a test
+# The paid routes the desk starts takes on, as pipelines/film/tools/seedance_http.py has it (its ROUTES and addresses; a test
 # holds the two together). The runner is never imported here; its other routes are no tools of the desk, which refuses them.
 PAID = (
     {"id": "fal", "route": "fal-seedance", "name": "fal", "use": "Paid Seedance takes", "work": "a paid Seedance take",
      "env": "FAL_KEY", "key": TOOLS_DIR / "fal_token.txt", "host": "queue.fal.run"},
+    {"id": "replicate", "route": "happywan", "name": "Replicate", "use": "Paid HappyWan takes", "work": "a paid HappyWan take",
+     "env": "REPLICATE_API_TOKEN", "key": TOOLS_DIR / "replicate_token.txt", "host": "api.replicate.com"},
 )
 
 

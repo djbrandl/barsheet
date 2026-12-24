@@ -652,6 +652,31 @@ def _blank_spoken(text):
     return QUOTE_RE.sub(blank, SPOKEN_RE.sub(blank, text.replace("’", "'")))
 
 
+_T = r"(\d{1,2}:\d{2}(?:\.\d+)?|\d{1,3}(?:\.\d+)?)[ \t]*(s(?:ec(?:onds?|s)?)?\b)?"
+TAIL = r"(?:look|style|visual style|lighting|sound|audio|music|rules|locks?|consistency|continuity|constraints)"
+# a time range that opens a shot of a HappyWan prompt: "0-4s:", "00:00-00:04 Shot 1,", "Shot 3 (8-17.5s):", "Setup (0-3 s):"
+TIMED = re.compile(rf"(?:^[ \t>*_#-]*(?!{TAIL}\b)(?:\d{{1,2}}[ \t]+(?=\())?(?:[a-z][\w' -]{{0,30}}?[ \t]*)?[(\[:,]*[ \t]*|(?<=[.!?\"”)])[ \t]+)"
+                   rf"\**{_T}[ \t]*(?:[-–—]|to\b)[ \t]*{_T}[)\]*]*[ \t]*(?:[:|]|[-–—][ \t]|(?=(?:shot|beat)\b))", re.I | re.M)
+TAIL_LINE = re.compile(rf"^[ \t>*_#-]*{TAIL}\b[ \t*_]*(?::|[-–—]|$)", re.I | re.M)
+
+
+def _secs(t):
+    m, _, s = t.rpartition(":")
+    return int(m or 0) * 60 + float(s)
+
+
+def timed_shots(text):
+    """The shots of a prompt written in time ranges: [(where the range begins, where its words begin, where they end, from second,
+    to second)], in the order they stand."""
+    marks = [m for m in TIMED.finditer(text) if ":" in m.group(1) + m.group(3) or m.group(2) or m.group(4)]
+    tails = [m.start() for m in TAIL_LINE.finditer(text)]
+    out = []
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        out.append((m.start(1), m.end(), min([t for t in tails if t >= m.end()] + [end]), _secs(m.group(1)), _secs(m.group(3))))
+    return out
+
+
 class _Prompt:
     """A prompt cut into what the laws ask about: its fields, its shots, its sentences, each by its place in the text."""
 
@@ -701,6 +726,12 @@ class _Prompt:
             heads = list(re.finditer(r"^###(?!#)[^\n]*$", self.text[a:b], re.M))
             ends = [a + x.start() for x in heads[1:]] + [b]
             return [(f"phase {i}", a + x.end(), end, None, None) for i, (x, end) in enumerate(zip(heads, ends), 1)]
+        if self.target == "happywan":
+            timed = timed_shots(self.text)
+            if timed:
+                return [(f"shot {i}", a, b, t0, t1) for i, (_, a, b, t0, t1) in enumerate(timed, 1)]
+            tail = TAIL_LINE.search(self.text)
+            return [("the shot", 0, tail.start() if tail else self.end, 0.0, self.duration)]
         a, b = self.body
         opens = lambda m: (self.text[a:m.start()].rstrip(" \t") or "\n")[-1] in '.!?>”"\n' or CUT_RE.match(self.text, m.end())
         marks = [m for m in H3_SHOT_RE.finditer(self.text, a, b) if opens(m)]  # "as in [Shot 1]" only names a shot
@@ -952,7 +983,7 @@ def laws(text, target=None, duration=None, music=False):
     prompt's own, around the place. read: the part of the law no text check can judge. listed: the law is only looked up
     in a list of words, so ok means none of them was found and not that the law is kept.
 
-    target: h3, seedance or None (only the laws that hold for any prompt); duration: the job's seconds (a chain's: one
+    target: h3, seedance, happywan (its own rules are happywan_lint.py's) or None (only the laws that hold for any prompt); duration: the job's seconds (a chain's: one
     segment's); music: the job sends a music reference, so a score was asked for. Notices only: lint() is the gate."""
     text = text.replace("\r\n", "\n")
     p = _Prompt(text, target, None if duration is None else float(duration))

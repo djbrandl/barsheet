@@ -451,7 +451,7 @@ class Scene(Thing):
 class Job(Thing):
     """A run of a scene's shots that one model makes in one go."""
     PROPS = (("target", "Model", True), ("duration_s", "Length (s)", True))
-    LABELS = {"h3": "<Picture {}>", "seedance": "image_{}"}
+    LABELS = {"h3": "<Picture {}>", "seedance": "image_{}", "happywan": "Image {}"}
 
     def __init__(self, world: World, row: dict, path: tuple, scene: Scene):
         super().__init__(world, row, path)
@@ -506,8 +506,10 @@ class Job(Thing):
 
     def to_prompt(self) -> str:
         """What Claude or Gemini is given to write this job's prompt from: the brief, and what the prompt must hold."""
+        contract = self.fp.load_targets().TARGETS.get(self.row.get("target"), {}).get("stage")
         return self.to_brief().text() + "\n".join([
-            "", "## What to write", "One prompt for this job, by its model's own contract, from this brief alone. The performance, "
+            "", "## What to write", "One prompt for this job, by its model's own contract"
+            + (f" ({contract})" if contract else "") + ", from this brief alone. The performance, "
             "the light and the wording are yours; these must be in it:",
             "- every shot, in this order, each at its own time;", "- every picture by its label, and what it is for;",
             "- every spoken word, exactly;", "- the art style's words, whole, when there is one, and every locked text.",
@@ -518,11 +520,13 @@ class Job(Thing):
         if not text or self.chained():
             return []
         said, out, shots, times = flat(text), [], self.shots, self.times()
+        timed = [x[3] for x in self.fp.sibling("prompt_lint").timed_shots(text)] if self.row.get("target") == "happywan" else []
         if len(shots) > 1:
             for i, s in enumerate(shots, 1):
                 at = times.get(s.short)
                 clock = [] if at is None else [f"{int(at) // 60:02d}:{at % 60:06.3f}", f"{int(at) // 60}:{at % 60:04.1f}"]
-                if not (re.search(rf"\bshot\s*{i}\b", said) or s.short in said or any(c in said for c in clock)):
+                if not (re.search(rf"\bshot\s*{i}\b", said) or s.short in said or any(c in said for c in clock)
+                        or any(abs(at - t) < 0.06 for t in timed if at is not None)):
                     out.append(f"shot {s.short}")
         out += [f"the words \"{x}\"" for s in shots for x in s.says() if flat(x).strip(" .!?,") not in said]
         words = str((self.scene.style or {}).get("words") or "")

@@ -139,7 +139,7 @@ def proj(tmp_path):
 
 # --------------------------------------------------------------------------- registry
 def test_registry_shape():
-    assert set(targets.TARGETS) == {"seedance", "h3"}
+    assert set(targets.TARGETS) == {"seedance", "happywan", "h3"}
     assert targets.TARGETS["seedance"]["kind"] == "paid" and targets.TARGETS["seedance"]["needs_guide"] is False
     assert targets.TARGETS["h3"]["kind"] == "local" and targets.TARGETS["h3"]["needs_guide"] is False
     assert targets.TARGETS["h3"]["max_single_s"] == 15
@@ -624,7 +624,8 @@ def test_the_table_asks_every_model_the_same_and_each_answer_names_its_file():
     assert targets.capability({}, "x")[0]["says"] == "not known"  # a gap is said, never guessed
     says = {t: {c["what"]: c["says"] for c in row["can"]} for t, row in targets.TARGETS.items()}
     assert says["seedance"]["Length"].startswith("4 to 30 s") and says["h3"]["Length"] == "up to 15 s"
-    assert "$0.4730" in says["seedance"]["Cost"] and "no charge" in says["h3"]["Cost"]
+    assert says["happywan"]["Length"].startswith("2 to 45 s")
+    assert "$0.4730" in says["seedance"]["Cost"] and "no charge" in says["h3"]["Cost"] and "480p: $0.05 a second" in says["happywan"]["Cost"]
 
 
 @pytest.mark.parametrize("seconds, sd, h3", [(3, True, False), (4, False, False), (15, False, False), (16, False, True),
@@ -669,6 +670,7 @@ def test_what_a_model_is_said_to_refuse_is_what_it_refuses_once_the_job_is_aimed
 @pytest.mark.parametrize("job, target, route", [
     ({"target": "seedance", "route": "fal-seedance"}, "h3", "h3-local"), ({"target": "h3", "route": None}, "seedance", "fal-seedance"),
     ({"target": None, "route": "fal-seedance"}, "h3", "h3-local"), ({"target": "h3", "route": "my-own"}, "seedance", "my-own"),
+    ({"target": "seedance", "route": "fal-seedance"}, "happywan", "happywan"), ({"target": "happywan", "route": "happywan"}, "seedance", "fal-seedance"),
 ])
 def test_the_route_follows_the_aim_unless_it_is_the_directors_own(job, target, route):
     assert fp.aimed_route(job, target) == route
@@ -800,15 +802,15 @@ def test_every_problem_is_counted_once_and_the_common_ones_are_said(tmp_path, ca
     for m in got.values():
         assert has(m["shared"], "No prompt version yet") and has(m["shared"], "r099 is not in the project library")
         assert m["problems"] == m["shared"] + m["cannot"] and len(set(m["problems"])) == len(m["problems"])
-        assert m["said"] == targets.count_said(len(m["problems"]), 2) and "on both models." in m["said"]
+        assert m["said"] == targets.count_said(len(m["problems"]), 2) and "on every model." in m["said"]
     capsys.readouterr()
     assert do(p, "package", "j", "--models") == 0
     out = capsys.readouterr().out
-    assert "both refuse: r099 is not in the project library" in out and "2 problems, on both models." in out and "3 problems, 2 of them on both models." in out and "Nothing" not in out
+    assert "all refuse: r099 is not in the project library" in out and "2 problems, on every model." in out and "3 problems, 2 of them on every model." in out and "Nothing" not in out
     add_job(p, "k", clip=False, refs=[("r002", "character")], **SD)
     assert held(p, "k")["seedance"]["said"] == held(p, "k")["h3"]["said"] == "No problem found in this job for it."
     assert [targets.count_said(*n) for n in ((1, 0), (2, 2), (3, 1))] == \
-        ["1 problem.", "2 problems, on both models.", "3 problems, 1 of them on both models."]
+        ["1 problem.", "2 problems, on every model.", "3 problems, 1 of them on every model."]
 
 
 def test_the_card_says_when_a_take_passes_the_cap_or_the_films_budget(tmp_path):
@@ -862,4 +864,4 @@ def test_a_take_of_the_other_model_is_listed_once_the_job_is_aimed_away(tmp_path
 
 def test_the_other_routes_are_the_paid_runners_own():
     from film_production.core import sends
-    assert set(targets.KLING_ROUTES) | {targets.SEEDANCE_ROUTE} == set(sends.ROUTES)
+    assert set(targets.KLING_ROUTES) | {r for routes in targets.RUN_ROUTES.values() for r in routes} == set(sends.ROUTES)

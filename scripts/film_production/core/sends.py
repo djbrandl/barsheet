@@ -25,12 +25,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import files, requests_store as store
+from . import files, happywan, requests_store as store
 
 KEYS = Path(__file__).resolve().parents[3] / "pipelines" / "film" / "tools"  # git ignores the key files there
 UA = "Mozilla/5.0"  # Replicate's API answered 403 to urllib's default agent (2026-10-31)
 MB = 1_000_000  # decimal MB: the stricter reading of every size limit
-MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".mp4": "video/mp4",
+MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".mp4": "video/mp4",
         ".mov": "video/quicktime", ".mp3": "audio/mpeg", ".wav": "audio/wav"}
 KINDS = ("image", "video", "audio")
 
@@ -226,9 +226,13 @@ def rp_build(ctx, inp, urls, job, prep=None):
 
 
 def rp_submit(rq, s, key, body, job):
+    version, r = job.get("version"), None
     try:
-        r = key_post(s, f"{RP_API}/predictions", RP_API, bearer(key), 120, json={"version": job["version"], "input": body})
-        if r.status_code in (404, 422) and "version" in r.text.lower():
+        if version:
+            r = key_post(s, f"{RP_API}/predictions", RP_API, bearer(key), 120, json={"version": version, "input": body})
+        if r is None:  # an official model is asked for by its name
+            r = key_post(s, f"{RP_API}/models/{job['model']}/predictions", RP_API, bearer(key), 120, json={"input": body})
+        elif r.status_code in (404, 422) and "version" in r.text.lower():
             # official models may refuse a pinned version id; a 4xx here created nothing, so this is not a resubmit
             print(f"  version route refused (HTTP {r.status_code}); using the model route")
             r = key_post(s, f"{RP_API}/models/{job['model']}/predictions", RP_API, bearer(key), 120, json={"input": body})
@@ -242,7 +246,7 @@ def rp_submit(rq, s, key, body, job):
     urls = pred["urls"] if isinstance(pred.get("urls"), dict) else {}
     return {"prediction_id": pred["id"],
             "poll_url": own_address(urls.get("get"), RP_API) or f"{RP_API}/predictions/{in_path(pred['id'])}",
-            "model": job["model"], "version": pred.get("version", job["version"]), "status": pred.get("status")}
+            "model": job["model"], "version": pred.get("version", version), "status": pred.get("status")}
 
 
 def rp_fetch(rq, s, key, rec):
@@ -281,6 +285,39 @@ REPLICATE = SimpleNamespace(
     rec_for_id=lambda pid: {"prediction_id": pid, "poll_url": f"{RP_API}/predictions/{in_path(pid)}"},
     dry_quote=None, body_kinds=("image", "video"), prepare=None, extra_cost=None, fps_range=(24, 1e9),
 )
+
+
+# ---------------------------------------------------------------- HappyWan over Replicate (core/happywan.py has its numbers)
+
+def hw_build(ctx, inp, urls, job, prep=None):
+    body = {"prompt": ctx["text"], "duration": inp["duration"], "resolution": inp["resolution"], "aspect_ratio": inp["aspect_ratio"],
+            "generate_audio": bool(inp.get("generate_audio", True))}
+    files = {f"reference_{k}s": [urls[str(p)] for p in ctx[f"{k}s"]] for k in KINDS if ctx[f"{k}s"]}
+    return {**body, "task_type": "reference" if files else "auto", **files}
+
+
+def hw_price(route):
+    def price(inp, durs):
+        guide = round(sum(durs))
+        return happywan.billed(route, inp["duration"], guide), guide, happywan.RATES[route].get(inp["resolution"])
+    return price
+
+
+def hw_route(route):
+    model = happywan.MODELS[route]
+    return SimpleNamespace(
+        name=route, cache_name="replicate", model=model, image_min=0, image_max=happywan.MAX["image"], video_min=0,
+        video_max=happywan.MAX["video"], durations=happywan.DURATIONS, durations_label="2-45 s", key_env=REPLICATE.key_env,
+        key_file=REPLICATE.key_file, label=lambda job: f"{RP_API}/models/{model}", job_checks=lambda job: [],
+        resolutions=happywan.RESOLUTIONS, aspects=happywan.ASPECTS, image_exts=(".png", ".jpg", ".jpeg", ".webp"),
+        image_codecs=("png", "mjpeg", "webp"), src_tag=happywan.NAME,
+        tag=happywan.name, tag_re=re.compile(r"\b(Image|Video|Audio) (\d+)\b(?![:.]\d)"), kind_of=lambda m: m.group(1).lower(),
+        audio=True, audio_max=happywan.MAX["audio"], audio_s=happywan.CLIP_S, audio_total=happywan.CLIP_S[1], keep_sound=None,
+        max_files=sum(happywan.MAX.values()), video_mb=100, video_s=happywan.CLIP_S, video_total=happywan.CLIP_S[1] + 0.5,
+        video_px=(1, 10000), image_rules=False, prompt_cap=happywan.PROMPT_MAX, prompt_warn=None, prompt_note="",
+        output_note=lambda inp: "", gen_audio=True, cache_days=0, price=hw_price(route), upload=rp_upload, build=hw_build,
+        quote=lambda rq, s, key, body, ctx: None, submit=rp_submit, fetch=rp_fetch, can_poll=REPLICATE.can_poll,
+        rec_for_id=REPLICATE.rec_for_id, dry_quote=None, body_kinds=KINDS, prepare=None, extra_cost=None, fps_range=(1, 1e9))
 
 
 # ---------------------------------------------------------------- WaveSpeed (_archive/tasks/research_wavespeed_kling4_api_2026-10-31.md)
@@ -675,7 +712,7 @@ FAL_SEEDANCE = SimpleNamespace(
 
 
 ROUTES = {"fal-seedance": FAL_SEEDANCE, "fal-kling": FAL, "fal": FAL, "wavespeed": WAVESPEED,
-          "replicate": REPLICATE}  # "fal" = fal-kling's old name
+          "replicate": REPLICATE, **{r: hw_route(r) for r in happywan.MODELS}}  # "fal" = fal-kling's old name
 
 
 # ---------------------------------------------------------------- ElevenLabs: the voice

@@ -21,7 +21,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | Work in any order with no approvals: the newest version is the one in use, an earlier one is one press away, "Keep this one" is an optional mark; a draft or a final starts on one press with its cost on it, and what is missing or changed is listed beside the button | built, unproven | 2026-12-22. Clicked through on the scratch desk from an empty world to a started final, with a stand-in for the paid tool; no real run has been started this way. |
 | "What no longer agrees" after a change (`fp affected`) | built, unproven | Ran read-only on Dragon Waltz: 9 facts. |
 | A job compiled into a package for Seedance or local H3 | built, unproven | |
-| One job held against every model the platform knows (Seedance 2.5, H3) before anything is sent: what each refuses in it, what it would not be sent, its cost against the cap and the budget, what it can take; aimed at either in one press | built, unproven | 2026-12-22. Clicked through on the scratch desk; no job has been run on both. The limits are the runners' own as the platform holds them, not tried on the models. |
+| One job held against every model the platform knows (Seedance 2.5, HappyWan, H3) before anything is sent: what each refuses in it, what it would not be sent, its cost against the cap and the budget, what it can take; aimed at any in one press | built, unproven | 2026-12-22. Clicked through on the scratch desk; no job has been run on more than one. The limits are the runners' own as the platform holds them, not tried on the models. |
 | A job's prompt checked against the director's prompt laws, each broken one with its line | built, unproven | 2026-12-22. Clicked through on the scratch desk and read over 26 earlier prompts. A word list and simple grammar: it can miss, and it can name a line that is fine, so a law that is only a word list says "none found", not "kept". Notices only. |
 
 ## Runs (each starts only on the director's go)
@@ -29,6 +29,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | Capability | Grade | Note |
 |---|---|---|
 | A paid Seedance take through the runners | proven outside the desk | Dragon Waltz takes were made this way. From the desk's button: built, unproven. |
+| A paid HappyWan take over Replicate, at a chosen quality, its prompt checked against HappyWan's own guide | built, unproven | 2026-12-23. Tried with a stand-in for Replicate; no real take yet. The prompt rules come from two published guides (Higgsfield, Pika), not from takes of ours. Not built: a start and an end picture, editing and extending a clip. |
 | A Seedance job with no guide clip | built, unproven | 2026-12-21: a draft or a final, on any track; a guided track says that the clip is missing. No real run yet. |
 | A draft priced and run from the desk | built, unproven | 2026-12-21. Same check, price and cap as a final. |
 | A still through Nano Banana 3 | by hand | The platform writes the prompt; one press copies it and opens a folder with its references, numbered (built, unproven, 2026-12-22: the press opened no real folder yet); the director runs it in Google's app and drops the file in. The references include the source pictures of a real design. Calling it from code would bill an API key per picture: not built. |
