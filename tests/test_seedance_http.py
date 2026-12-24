@@ -134,6 +134,7 @@ def live(tmp_path, monkeypatch):
     spec.loader.exec_module(mod)
     net = Net()
     monkeypatch.setitem(sys.modules, "requests", net)
+    monkeypatch.delitem(sys.modules, "fp", raising=False)  # a run starts in a program of its own: nothing loaded it before
     monkeypatch.setenv("FAL_KEY", "test")  # read before any key file
     monkeypatch.delenv("FILM_DESK_PANEL", raising=False)
     monkeypatch.setattr(mod, "probe", lambda f: {"streams": [{"codec_type": "video", "codec_name": "png", "width": 640,

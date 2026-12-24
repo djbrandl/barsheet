@@ -197,6 +197,7 @@ def load_fp():
     """The film-production ledger tool (scripts/film_production/fp.py), by path."""
     spec = importlib.util.spec_from_file_location("fp", ROOT / "scripts" / "film_production" / "fp.py")
     fp = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = fp  # it hands itself to its helpers under this name
     spec.loader.exec_module(fp)
     return fp
 
