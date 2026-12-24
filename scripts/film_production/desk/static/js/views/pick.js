@@ -363,7 +363,8 @@ function rightView(job, take, m) {
     nameHead(S.ctx, key, (name) => ({ op: "take.name", id: job.id, n: take.n, name })),
     links([[titleOf(`job:${job.id}`), jobHref(S.ctx, "shots", job)],
       chipList(`${arr(w ? w.shots : job.shots).length} shots`, arr(w ? w.shots : job.shots).map((id) => [titleOf(`shot:${id}`), `${hrefOf("storyboard", job.scene)}/${enc(id)}`])),
-      pictures, prompt && prompt.file ? [`Its prompt, ${w.prompt}`, () => openFile(prompt.file, S.project), w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`] : null],
+      pictures, prompt && prompt.file ? [`Its prompt, ${w.prompt}`, () => openFile(prompt.file, S.project), w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
+        : take.own_prompt ? ["Its own prompt", () => openFile(take.own_prompt, S.project), "As it was changed in ComfyUI"] : null],
     [verdictClass(take.verdict) === "approved" ? ["The cut", hrefOf("cut")] : null])];
   if (isTurned(key)) return h("div", {}, head, wrongView(job, take));
   const mine = arr(take.notes).filter((n) => n.by !== "claude");
@@ -372,7 +373,7 @@ function rightView(job, take, m) {
   const f = take.file;
   return h("div", {}, head,
     props(S.ctx, key, [
-      { key: "model", label: "Made by", node: h("div", { class: "props-say" }, [MODELS[target] || target, fmt.date(take.date), take.usd ? fmt.money(take.usd) : "free"].filter(Boolean).join(", ")) },
+      { key: "model", label: "Made by", node: h("div", { class: "props-say" }, [MODELS[target] || target, w && w.by_hand ? "by hand in ComfyUI" : "", fmt.date(take.date), take.usd ? fmt.money(take.usd) : "free"].filter(Boolean).join(", ")) },
       arr(take.symptoms).length ? { key: "wrong", label: "Wrong with it", node: h("div", { class: "props-say" }, take.symptoms.map(wrongWords).join(", ")) } : null,
       routes(job, take).length ? { key: "route", label: "Fix it in", node: h("div", { class: "row wrap" }, routes(job, take)) } : null]),
     h("h2", {}, "Your notes"),

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,6 +44,7 @@ class Comfy:
     def __init__(self):
         self.running, self.pending, self.other = [], [], []
         self.history = {}
+        self.stops = None  # a list: a job may be taken out, and what was asked is kept here
         owner = self
 
         class H(BaseHTTPRequestHandler):
@@ -63,6 +65,16 @@ class Comfy:
                 self.wfile.write(body)
 
             def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if owner.stops is not None and self.path in ("/queue", "/interrupt"):
+                    owner.stops.append((self.path, json.loads(body)))
+                    gone = json.loads(body)
+                    gone = gone.get("delete") or [gone.get("prompt_id")]
+                    owner.running = [x for x in owner.running if x[1] not in gone]
+                    owner.pending = [x for x in owner.pending if x[1] not in gone]
+                    self.send_response(200)
+                    self.end_headers()
+                    return
                 owner.other.append(("POST", self.path))
                 self.send_response(405)
                 self.end_headers()
@@ -288,6 +300,51 @@ def test_go_render_failure_exits_4_and_registers_nothing(env, capsys, monkeypatc
     code, out = run(env, "--go", capsys=capsys)
     assert code == h3_run.EXIT_FAILED == 4 and "failed: h3_studio exited 2" in out
     assert takes(env) == [] and "ComfyUI said no" in logs(env)[0].read_text(encoding="utf-8")
+
+
+def job(pid: str, prefix: str, client: str = "x") -> list:
+    return [1, pid, {"9": {"class_type": "VHS_VideoCombine", "inputs": {"filename_prefix": prefix}}}, {"client_id": client}, []]
+
+
+@pytest.mark.parametrize("waits", [False, True])
+def test_a_stop_ends_the_render_and_takes_only_its_own_job_out(env, capsys, waits):
+    env.stub.write_text("import time\nprint('sent', flush=True)\ntime.sleep(60)\n", encoding="utf-8")
+    env.comfy.stops = []
+    stop, mine, other = env.p / "stop", job("mine", "h3_studio/clip"), job("other", "barsheet/clip")
+
+    def press():
+        until = time.monotonic() + 20
+        while time.monotonic() < until and not logs(env):
+            time.sleep(0.05)
+        env.comfy.running, env.comfy.pending = ([other], [mine]) if waits else ([mine], [other])
+        stop.touch()
+
+    threading.Thread(target=press, daemon=True).start()
+    code, out = run(env, "--go", f"--stop-file={stop}", capsys=capsys)
+    assert code == h3_run.EXIT_STOPPED and "stopped: the render was stopped; no take was made" in out and "may still" not in out
+    assert env.comfy.stops == [("/queue", {"delete": ["mine"]}) if waits else ("/interrupt", {"prompt_id": "mine"})]
+    assert [x[1] for x in env.comfy.running + env.comfy.pending] == ["other"]
+    assert takes(env) == [] and not stop.exists()
+
+
+def test_a_render_that_ended_by_itself_is_a_take_though_stop_was_pressed(env, capsys, monkeypatch):
+    monkeypatch.setattr(h3_run, "STOP_LOOK_S", 30)  # the press comes between two looks
+    env.stub.write_text(STUB + f"open(r'{env.p / 'stop'}', 'w').close()\n", encoding="utf-8")
+    code, out = run(env, "--go", f"--stop-file={env.p / 'stop'}", capsys=capsys)
+    assert code == 0 and len(takes(env)) == 1 and not (env.p / "stop").exists()
+
+
+def test_the_jobs_of_a_chain_are_known_by_who_sent_them(env):
+    env.comfy.running, env.comfy.pending = [job("a", "h3_studio/clip")], [job("b", "video/x", "longtake")]
+    c = h3_run.comfy_.Comfy(env.comfy.url)
+    assert h3_run.our_jobs(c, True) == ["b"] and h3_run.our_jobs(c, False) == ["a"]
+
+
+def test_a_job_of_the_same_tool_behind_it_stays(env):
+    env.comfy.stops = []
+    env.comfy.running, env.comfy.pending = [job("mine", "h3_studio/clip")], [[2, *job("later", "h3_studio/clip")[1:]]]
+    assert h3_run.end_jobs(env.comfy.url, False) is True
+    assert env.comfy.stops == [("/interrupt", {"prompt_id": "mine"})] and [x[1] for x in env.comfy.pending] == ["later"]
 
 
 def test_go_without_an_output_file_is_a_failure(env, capsys, monkeypatch):

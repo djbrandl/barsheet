@@ -1,5 +1,6 @@
 """ComfyUI on this PC, for a job that costs money: a node there asks the provider, with a key this platform never sees. What is
 uploaded, queued, looked up and fetched goes through here, to an address of this PC only, past any proxy and following no redirect.
+A local render's own job is taken out here too (take_out), and a workflow put in its list (save_workflow).
 
 ComfyUI answers for a job by an id of its own (the prompt id), and forgets it when it restarts: it is no id of the provider."""
 from __future__ import annotations
@@ -109,6 +110,37 @@ class Comfy:
         q = self._json("/queue", wait_s=30)
         return [x for k in ("queue_running", "queue_pending") for x in (q.get(k) if isinstance(q.get(k), list) else [])
                 if isinstance(x, list) and len(x) > 2 and isinstance(x[2], dict)]
+
+    def take_out(self, pid: str) -> str | None:
+        """Takes this one job out: out of the queue while it waits, stopped while it runs. -> waiting | running, as it was found;
+        None: ComfyUI has no such job any more. Any other job is left alone."""
+        q = self._json("/queue", wait_s=30)
+        for part, word, path, body in (("queue_pending", "waiting", "/queue", {"delete": [pid]}),
+                                       ("queue_running", "running", "/interrupt", {"prompt_id": pid})):
+            if any(isinstance(x, list) and len(x) > 1 and x[1] == pid for x in q.get(part) or []):
+                try:
+                    self._ask(path, json.dumps(body).encode(), "application/json", 30).close()
+                except (OSError, http.client.HTTPException) as e:
+                    raise Unreachable(f"ComfyUI did not take the stop ({type(e).__name__})") from None
+                return word
+        return None
+
+    def offers(self) -> dict:
+        """Every node this ComfyUI has, with its inputs."""
+        return self._json("/object_info", wait_s=180)
+
+    def save_workflow(self, name: str, canvas: dict) -> bool:
+        """A workflow in ComfyUI's own list, as `name` (folders with /); False: one of that name is there, and it stays."""
+        at = "/userdata/" + urllib.parse.quote(f"workflows/{name}.json", safe="") + "?overwrite=false"
+        try:
+            self._ask(at, json.dumps(canvas, ensure_ascii=False).encode(), "application/json").close()
+        except urllib.error.HTTPError as e:
+            if e.code == 409:
+                return False
+            raise Unreachable(f"ComfyUI did not keep the workflow: HTTP {e.code}") from None
+        except (OSError, http.client.HTTPException) as e:
+            raise Unreachable(f"ComfyUI at {self.url} gave no answer ({type(e).__name__})") from None
+        return True
 
     def fetch(self, file: dict, part: Path) -> None:
         """A file ComfyUI made, whole, as `part`; file: {filename, subfolder, type} as its own answer named it."""

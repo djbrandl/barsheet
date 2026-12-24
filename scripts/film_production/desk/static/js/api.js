@@ -277,6 +277,12 @@ export const api = {
   // and the confirm its route asks for. The status of all of them is GET run.
   localPrepare: (p, body) => request("POST", pUrl(p, "/local/prepare"), body),
   localStart: (p, body) => request("POST", pUrl(p, "/local/start"), body),
+  localStop: (p, body) => request("POST", pUrl(p, "/local/stop"), body),
+  /** An H3 run made by hand: its workflow into ComfyUI {folder, name, pictures}; the videos it made there {videos}; one of
+      them ({name}) or an uploaded file ({file}) as the run's next take {take, prompt (the words changed there), known}. */
+  comfyExport: (p, job) => request("POST", pUrl(p, "/comfy/export"), { job }),
+  comfyFound: (p, job) => request("POST", pUrl(p, "/comfy/found"), { job }),
+  comfyBring: (p, body) => request("POST", pUrl(p, "/comfy/bring"), body),
   /** The ComfyUI workspace's Krea recipes whose name holds the words: {recipes: [{name, settings}], more, there}. */
   recipes: (words) => request("GET", `/api/recipes?q=${encodeURIComponent(words)}`),
   /** What the Krea guide says goes in each of a prompt's nine fields: {fields: [{key, label, words}], there}. */

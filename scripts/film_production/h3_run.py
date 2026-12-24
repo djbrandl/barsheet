@@ -3,6 +3,7 @@
     python scripts/film_production/h3_run.py <job folder>                  # dry run: checks, the exact command(s), ComfyUI state
     python scripts/film_production/h3_run.py <job folder> --go             # renders
     python scripts/film_production/h3_run.py <job folder> --runner-check   # a chained job: also the long-take runner's own dry run
+    --stop-file FILE: end the render, and its own job in ComfyUI, when FILE appears; nothing is registered then (exit 6)
     add --h3-studio PATH (env FILM_H3_STUDIO), --longtake PATH (env FILM_LONGTAKE), --comfy URL (env COMFY_URL,
     default http://localhost:8000)
 
@@ -35,6 +36,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -42,7 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, targets  # noqa: E402
-from film_production.core import cut, files, requests_store  # noqa: E402
+from film_production.core import base, comfy as comfy_, cut, files, requests_store  # noqa: E402
 
 ROUTE = "h3-local"
 DEFAULT_COMFY = "http://localhost:8000"
@@ -53,7 +55,10 @@ CHECK_REFUSAL = ("refused: the long-take runner's check reads ComfyUI and the GP
                  "Desk's Claude panel. The director starts it.")
 RUNNER_TOUCHES = ("the runner's own dry run reads ComfyUI's /object_info, /queue and /system_stats on 127.0.0.1:8000, "
                   "runs nvidia-smi, and copies the panels into ComfyUI's input/ folder")
-EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_UNREGISTERED = 0, 1, 2, 3, 4, 5
+EXIT_OK, EXIT_INPUT, EXIT_LEDGER, EXIT_REFUSED, EXIT_FAILED, EXIT_UNREGISTERED, EXIT_STOPPED = 0, 1, 2, 3, 4, 5, 6
+STOP_LOOK_S = 0.5  # how often the stop file is looked for
+STOP_WAIT_S = 60  # how long a stopped job may take to leave ComfyUI: it ends at its next step
+SETTLE_S = 3  # how long a job may take to show in the queue when its renderer ended right as it sent it
 
 
 def comfy_state(url: str) -> dict:
@@ -170,19 +175,67 @@ def runner_path(p: str) -> Path:
     return q if q.is_absolute() else fp.ROOT / q
 
 
-def stream(cmd: list[str], env: dict, log: files.RunLog | None) -> tuple[int | None, list[str]]:
-    """Run cmd from the workspace root, echoing and (with a log) keeping every line. (None, []) if it cannot start."""
+def our_jobs(c: comfy_.Comfy, chain: bool) -> list[str]:
+    """The ids of this render's jobs in ComfyUI: h3_studio's by the name it saves its clip under, and the first of that name,
+    since the queue was empty when it started; the long-take runner's by the name it sends them with. A job from the
+    canvas, or of anything else, is neither."""
+    def ours(row) -> bool:
+        if chain:
+            return len(row) > 3 and isinstance(row[3], dict) and row[3].get("client_id") == "longtake"
+        return any(isinstance(n, dict) and str((n.get("inputs") or {}).get("filename_prefix") or "").startswith("h3_studio/")
+                   for n in row[2].values())
+    found = [row[1] for row in sorted(c.waiting(), key=lambda row: row[0]) if ours(row)]
+    return found if chain else found[:1]
+
+
+def end_jobs(url: str, chain: bool) -> bool:
+    """This render's jobs taken out of ComfyUI, once its renderer has ended. False: one may still be there."""
+    try:
+        c = comfy_.Comfy(url)
+    except base.UserError:
+        return False
+    told, began, last_seen = {}, time.monotonic(), None
+    while time.monotonic() - began < STOP_WAIT_S:
+        try:
+            here = [x for x in our_jobs(c, chain) if chain or not told or x in told]
+            for pid in here:
+                if told.get(pid) != "running":  # asked once while it waits and once while it runs
+                    told[pid] = c.take_out(pid) or told.get(pid)
+            if here:
+                last_seen = time.monotonic()
+            elif time.monotonic() - (last_seen or began) >= (0 if told else SETTLE_S):
+                return True
+        except comfy_.Unreachable:  # busy, or closed: then nothing of it is left
+            if not comfy_state(url)["reachable"] and time.monotonic() - began > STOP_WAIT_S / 2:
+                return False
+        time.sleep(STOP_LOOK_S)
+    return False
+
+
+def stream(cmd: list[str], env: dict, log: files.RunLog | None, stop: Path | None = None) -> tuple[int | None, list[str]]:
+    """Run cmd from the workspace root, echoing and (with a log) keeping every line. (None, []) if it cannot start. When the
+    file `stop` appears first, cmd is ended and (EXIT_STOPPED, its lines so far) is the answer."""
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=str(fp.ROOT),
                                 text=True, encoding="utf-8", errors="replace")
     except OSError:
         return None, []
     lines = []
-    for line in proc.stdout:
-        print(line, end="")
-        lines.append(line.rstrip("\n"))
-        if log:
-            log.add(line)
+
+    def read():
+        for line in proc.stdout:
+            print(line, end="")
+            lines.append(line.rstrip("\n"))
+            if log:
+                log.add(line)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    while reader.is_alive():  # once it has said its last, what it made is a take
+        if stop and stop.exists():
+            proc.terminate()
+            return (0 if proc.wait() == 0 else EXIT_STOPPED), lines
+        reader.join(STOP_LOOK_S)
     return proc.wait(), lines
 
 
@@ -194,6 +247,7 @@ def run(argv=None) -> int:
     ap.add_argument("--runner-check", action="store_true",
                     help="a chained job's dry run also runs the long-take runner's own --dry-run (reads ComfyUI and "
                          "the GPU, copies the panels into ComfyUI's input/)")
+    ap.add_argument("--stop-file", type=Path, help="end the render, and its job in ComfyUI, when this file appears")
     ap.add_argument("--h3-studio", default=os.environ.get("FILM_H3_STUDIO") or str(fp.COMFY_HOME / targets.H3_STUDIO))
     ap.add_argument("--longtake", default=os.environ.get("FILM_LONGTAKE") or str(REAL_LONGTAKE))
     ap.add_argument("--comfy", default=os.environ.get("COMFY_URL") or DEFAULT_COMFY)
@@ -320,7 +374,17 @@ def run(argv=None) -> int:
     log.add(gate_line)
     log.add(state_line(a.comfy, st))
     env = dict(os.environ, COMFY_URL=a.comfy)  # h3_studio reads COMFY_URL (scripts/digital_double/common.py)
-    code, lines = stream(cmd, env, log)
+    code, lines = stream(cmd, env, log, a.stop_file)
+    if a.stop_file and a.stop_file.exists() and code != 0:  # a render that had ended by itself is a take all the same
+        gone = end_jobs(a.comfy, chain)
+        a.stop_file.unlink(missing_ok=True)
+        why = "the render was stopped; no take was made" + (
+            "" if gone else ". ComfyUI may still be working on it: look at its queue")
+        log.add(f"{fp.now()} stopped: {why}")
+        print(f"stopped: {why}")
+        return EXIT_STOPPED
+    if a.stop_file:
+        a.stop_file.unlink(missing_ok=True)
     if code is None:
         log.add(f"{fp.now()} failed: {fp.posix(cmd[3] if chain else cmd[1])} could not be started")
         print(f"failed: the renderer could not be started; log {fp.posix(log.path)}")

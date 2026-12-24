@@ -5311,7 +5311,9 @@ def facts_drift(then: dict, now_: dict, what: str) -> list[tuple[str, str]]:
     """(text, cause) for each remembered fact that differs from the current compile."""
     out = []
     p0, p1 = then.get("prompt"), now_.get("prompt")
-    if (p0 or {}).get("v") != (p1 or {}).get("v"):
+    if then.get("by_hand") and not p0:
+        pass  # rendered by hand with words of its own: there is no version to be behind
+    elif (p0 or {}).get("v") != (p1 or {}).get("v"):
         out.append((f"{what} was made with prompt {(p0 or {}).get('v') or 'none'}; the current prompt is "
                     f"{(p1 or {}).get('v') or 'none'}", "prompt"))
     elif (p0 or {}).get("sha1") != (p1 or {}).get("sha1"):

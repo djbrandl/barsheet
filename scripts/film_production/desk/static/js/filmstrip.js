@@ -115,7 +115,7 @@ function refusedRuns(run) {
   if (!run) return [];
   const out = [];
   for (const r of [run.run, run.local && run.local.run, run.review && run.review.run, run.voice && run.voice.run]) {
-    if (r && typeof r === "object" && r.state && !["done", "running", "starting"].includes(r.state)) out.push(r);
+    if (r && typeof r === "object" && r.state && !["done", "running", "starting", "stopped"].includes(r.state)) out.push(r);
   }
   return out;
 }

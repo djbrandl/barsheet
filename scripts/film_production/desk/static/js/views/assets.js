@@ -639,7 +639,7 @@ function openOwn(file) {
 }
 
 /** Where a wanted file is dropped or chosen; `take(file)` gets it. */
-function dropBox(kind, take) {
+export function dropBox(kind, take) {
   const input = h("input", {
     type: "file", accept: ACCEPT_BY_KIND[kind] || ACCEPT, class: "lib-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
     on: { change: () => { const f = input.files[0]; input.value = ""; take(f); } },

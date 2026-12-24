@@ -50,6 +50,21 @@ def refused(code: int, fn, *args) -> runs.RunError:
     return e.value
 
 
+def test_a_stopped_render_makes_no_row_and_keeps_the_one_it_has(q, monkeypatch):
+    monkeypatch.setenv("STUB_SLEEP", "30")
+    q.comfy.stops = []
+    for listed in (False, True):
+        if listed:
+            q.add("h3", "j1")
+        quote = q.app.paid.local_prepare("h3", "j1")["quote"]
+        q.app.local_start("h3", {"quote": quote, "confirm": "j1"})
+        assert q.view()["going"][0]["what"] == "j1"
+        q.app.local_stop("h3", {"job": "j1"})
+        until(lambda: not q.app.paid.busy())
+        rows = q.view()["rows"]
+        assert [r["said"] for r in rows] == ([runs.LOCAL_END["stopped"]] if listed else [])
+
+
 def order(v: dict) -> list[tuple]:
     return [(r["world"], r["job"]) for r in v["rows"]]
 

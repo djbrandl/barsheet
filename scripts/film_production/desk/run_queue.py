@@ -141,6 +141,8 @@ class RunQueue:
             self._mark(lambda x: None if x["ended"] and (x["world"], x["job"]) == (run["project"], run["job"]) else x)
         elif kind in QUEUED and run["state"] == "done":
             self._mark(lambda x: None if x["run"] == run["id"] else x)
+        elif kind in QUEUED and run["state"] == "stopped":  # the director's own press: its row stays, and no row is made for it
+            self._mark(lambda x: {**x, "ended": {"said": run["outcome"], "at": film_runs.utc()}} if x["run"] == run["id"] else x)
         elif kind in QUEUED:
             self._change(lambda rows: self._failed(rows, run))
 

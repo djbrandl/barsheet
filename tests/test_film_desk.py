@@ -3709,6 +3709,7 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
                       ("review_prepare", {"quote": "q2"}), ("review_start", {"ok": True, "run": {}}), ("review_cancel", {"ok": True}),
                       ("voice_prepare", {"quote": "q3"}), ("voice_start", {"ok": True, "run": {}}),
                       ("still_prepare", {"quote": "q4"}), ("still_start", {"ok": True, "run": {}}), ("still_stop", {"ok": True}),
+                      ("local_stop", {"ok": True}), ("comfy_export", {"ok": True}), ("comfy_found", {"videos": []}),
                       ("voices_refresh", {"ok": True, "voices": 2, "left": 5}),
                       ("voices", {"voices": [{"id": "a", "name": "Ava"}], "left": 5, "fetched": "x"})):
         monkeypatch.setattr(d.app.paid, meth, (lambda m, o: lambda *a: calls.append((m, a)) or o)(meth, out))
@@ -3724,7 +3725,10 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
              ("still/prepare", {"id": "r001", "mark": "m1", "n": 4, "like": "c02"}, 200,
               ("still_prepare", ("beta", "r001", "m1", 4, "c02"))),
              ("still/start", {"quote": "q4", "confirm": "r001"}, 202, ("still_start", ("beta", "q4", "r001"))),
-             ("still/stop", {"id": "r001"}, 202, ("still_stop", ("beta", "r001"))))
+             ("still/stop", {"id": "r001"}, 202, ("still_stop", ("beta", "r001"))),
+             ("local/stop", {"job": "j_b"}, 202, ("local_stop", ("beta", "j_b"))),
+             ("comfy/export", {"job": "j_b"}, 200, ("comfy_export", ("beta", "j_b"))),
+             ("comfy/found", {"job": "j_b"}, 200, ("comfy_found", ("beta", "j_b"))))
     for sub, body, code, call in cases:
         assert d.post(f"/api/projects/beta/{sub}", body)[0] == 403, sub        # not the page's own request
         assert d.post(f"/api/projects/beta/{sub[:-1]}%{ord(sub[-1]):02x}", body, headers=SAME)[0] == 404
@@ -3732,6 +3736,17 @@ def test_the_run_routes_hand_each_request_to_the_run_manager(pdesk, monkeypatch)
         assert d.post(f"/api/projects/beta/{sub}", body, headers=SAME)[0] == code, sub
         assert calls == [call]
     assert d.post("/api/projects/beta/local/prepare", {"job": "j_b", "runner_check": "yes"}, headers=SAME)[0] == 400
+    bring = lambda **body: d.post("/api/projects/beta/comfy/bring", {"job": "j_b", **body}, headers=SAME)[0]  # noqa: E731
+    given = []
+    monkeypatch.setattr(d.app.paid, "comfy_bring", lambda *a, **k: given.append((a, k)) or {"ok": True, "take": 1})
+    base = d.app.proj_dir("beta").resolve()
+    for at in ("refs/_inbox/v.mp4", "refs/w.mp4"):
+        touch(base / at, "v")
+        assert bring(file=at) == 200
+    assert bring(name="clip_1.mp4") == 200
+    assert given == [(("beta", "j_b"), {"file": str(base / "refs/_inbox/v.mp4"), "move": True}),  # it leaves the inbox
+                     (("beta", "j_b"), {"file": str(base / "refs/w.mp4"), "move": False}), (("beta", "j_b"), {"name": "clip_1.mp4"})]
+    assert [bring(), bring(file="../x.mp4"), bring(file="production.json")] == [400] * 3
     calls.clear()
     assert d.post("/api/projects/beta/review/prepare", {"key": "take:j_b/2"}, headers=SAME)[0] == 200
     assert calls == [("review_prepare", ("beta", "take:j_b/2", None, "review"))]

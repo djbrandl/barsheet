@@ -111,6 +111,12 @@
 .as-elsewhere > summary { cursor: pointer; color: var(--muted); }
 .as-elsewhere > .as-made { margin-top: 8px; }
 .as-drop { margin: 0; padding: 10px; }
+.bh { display: flex; flex-direction: column; gap: 22px; }
+.bh > section { display: flex; flex-direction: column; gap: 10px; }
+.bh h3, .bh p { margin: 0; }
+.bh-out { display: flex; flex-direction: column; gap: 8px; }
+.bh-out:empty { display: none; }
+.bh-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .as-guide { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr) minmax(0, 1fr); gap: 8px 20px; }
 .as-rung { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 @container (max-width: 760px) {

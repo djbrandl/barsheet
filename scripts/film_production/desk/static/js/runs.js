@@ -22,6 +22,7 @@ const KIND = {
     title: "Check local render",
     prepare: (p, it, mark) => api.localPrepare(p, { job: it.item, mark }),
     start: (p, q) => api.localStart(p, { quote: q.quote, confirm: q.job }),
+    stop: (p, it) => api.localStop(p, { job: it.item }),
     go: () => "Start the render",
     mine: (run, it) => run.job === it.item,
     link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the job on Runs"],
@@ -296,7 +297,7 @@ export function runPanel(ctx, it) {
       const since = elapsedText();
       S.elapsedEl = since ? h("span", { class: "mono" }, since) : null;
       add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(), " Being made on this PC", since ? [", ", S.elapsedEl, " so far."] : ".", " You can leave this page."));
-    } else if (S.run && S.run.state !== "done" && (S.phase === "ended" || S.earlier)) {
+    } else if (S.run && !["done", "stopped"].includes(S.run.state) && (S.phase === "ended" || S.earlier)) { // a stop was the director's own
       const r = S.run;
       add(body, h("div", { class: "rn-end amber", attrs: { role: "status" } }, `${S.earlier ? "The last render" : "The render"}${r.ended ? `, ended ${fmt.datetime(r.ended)}` : ""}: ${r.outcome || r.state}`),
         toolLines([r.said ? `last line: ${r.said}` : "", r.report ? `report: ${r.report}` : "", r.log ? `log: ${r.log}` : ""].filter(Boolean)));
@@ -308,22 +309,24 @@ export function runPanel(ctx, it) {
   }
 
   /** Where it stands, for the bar: {phase, quote, run, earlier, other, error}. */
-  const now = () => ({ phase: S.looked ? S.phase : "preparing", quote: S.quote, run: S.run, earlier: !!S.earlier, other: S.other, error: S.error });
+  const now = () => ({ phase: S.looked ? S.phase : "preparing", quote: S.quote, run: S.run, earlier: !!S.earlier, other: S.other, error: S.error, stopping: S.stopping });
+
+  async function halt() {
+    if (S.stopping) return;
+    S.stopping = true;
+    S.error = null;
+    paint();
+    try {
+      await K.stop(project, it);
+    } catch (e) {
+      S.stopping = false;
+      S.error = e;
+      if (alive()) paint();
+    }
+  }
 
   function stopButton() {
-    const b = button(S.stopping ? "Stopping..." : "Stop", { small: true, title: "Takes this render out of ComfyUI; anything else there goes on", onClick: async () => {
-      if (S.stopping) return;
-      S.stopping = true;
-      S.error = null;
-      paint();
-      try {
-        await K.stop(project, it);
-      } catch (e) {
-        S.stopping = false;
-        S.error = e;
-        if (alive()) paint();
-      }
-    } });
+    const b = button(S.stopping ? "Stopping..." : "Stop", { small: true, title: "Takes this render out of ComfyUI; anything else there goes on", onClick: halt });
     b.dataset.rn = "stop";
     if (S.stopping) b.setAttribute("aria-disabled", "true");
     return b;
@@ -432,7 +435,7 @@ export function runPanel(ctx, it) {
     if (!S.other && el.isConnected && !filled() && (S.phase === "idle" || S.earlier)) prepare(!!it.press);
     else if (it.press) paint();
   });
-  return { el, now, start: () => start(), prepare: () => prepare(), stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
+  return { el, now, start: () => start(), prepare: () => prepare(), halt, stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
 }
 
 /** A dialog holding one run panel. `title` defaults to the kind's own words; `it.closed()` when it closes. `it.told(run)`:

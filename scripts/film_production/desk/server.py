@@ -80,6 +80,10 @@ GET  /api/projects/<p>/spend        fp.spend_facts (the world's money, film by f
 GET  /api/projects/<p>/run          {runner, run, busy, unfinished, local, review, voice}: every run's state (desk/runs.py);
                                     fetch_time with an unfinished request: what past fetches took
 POST /api/projects/<p>/local/prepare {job, runner_check?, mark?} | local/start {quote, confirm} (202)   the local H3 render
+POST /api/projects/<p>/local/stop {job} (202)   ends the local render of this run and its own job in ComfyUI only
+POST /api/projects/<p>/comfy/export {job} | comfy/found {job} | comfy/bring {job, name | file}   an H3 run made by hand
+                                    (comfy_hand.py): its workflow and pictures put into ComfyUI, where nothing is queued; the
+                                    videos that workflow made; one of them, or a file of the inbox, as the run's next take
 POST /api/projects/<p>/still/prepare {id, mark?, n?, like?: cNN} | still/start {quote, confirm: id} (202) | still/stop {id} (202)
                                     one wanted picture on ComfyUI (Krea 2), or n to choose from; stop ends its own job only.
                                     mark: the assets read's, of what the card showed; one_press only when it is still that,
@@ -1036,6 +1040,7 @@ def made_with_view(t: dict) -> dict | None:
     if not m:
         return None
     return {"prompt": (m.get("prompt") or {}).get("v"), "duration_s": m.get("duration_s"), "target": t.get("target"), "grade": t.get("grade"),
+            "by_hand": bool(m.get("by_hand")),
             "refs": [{"id": r.get("id"), "role": r.get("role"), "sha1": r.get("sha1")} for r in m.get("refs") or []],
             "shots": [x.get("id") for x in m.get("shots") or []]}
 
@@ -3081,7 +3086,7 @@ class App:
                     "takes": [{"n": t.get("n"), "verdict": t.get("verdict"), "usd": t.get("usd"), "date": t.get("date"),
                                "request_id": t.get("request_id"), "file": self.file_obj(name, base, t.get("path")),
                                "shot_at": fp.shots_in(L, sc, jb, t).timed(),  # where each shot starts in its file
-                               "made_with": made_with_view(t),
+                               "made_with": made_with_view(t), "own_prompt": self.file_obj(name, base, (t.get("made_with") or {}).get("own_prompt")),
                                "failed": bool(t.get("failed")), "error": t.get("error") if t.get("failed") else None,
                                "symptoms": list(t.get("symptoms") or []), "route": fp.take_route(L.data, jb, t),
                                "notes": [{"t": n.get("t"), "text": n.get("text"), "by": n.get("by"),
@@ -4517,6 +4522,24 @@ class App:
 
     def local_start(self, name: str, body: dict) -> dict:
         return self.paid.local_start(name, body.get("quote"), body.get("confirm"))
+
+    def local_stop(self, name: str, body: dict) -> dict:
+        return self.paid.local_stop(name, body.get("job"))
+
+    def comfy_export(self, name: str, body: dict) -> dict:
+        self.refuse_while_archiving(name)
+        return self.paid.comfy_export(name, body.get("job"))
+
+    def comfy_found(self, name: str, body: dict) -> dict:
+        return self.paid.comfy_found(name, body.get("job"))
+
+    def comfy_bring(self, name: str, body: dict) -> dict:
+        self.refuse_while_archiving(name)
+        if body.get("file") is None:
+            return self.paid.comfy_bring(name, body.get("job"), name=need_text(body, "name", 300))
+        base = self.proj_dir(name).resolve()
+        file = self.media_arg(base, body["file"], "file", VIDEO_EXT)
+        return self.paid.comfy_bring(name, body.get("job"), file=file, move=Path(file).parent == base / "refs" / "_inbox")
 
     def still_prepare(self, name: str, body: dict) -> dict:
         return self.paid.still_prepare(name, body.get("id"), body.get("mark"), body.get("n"), body.get("like"))
@@ -6799,7 +6822,9 @@ def make_handler(app: App):
                     "review/start": (app.review_start, 202), "review/cancel": (app.review_cancel, 200), "review/stop": (app.review_stop, 200),
                     "review/go-on": (app.review_go_on, 200), "voice/prepare": (app.voice_prepare, 200),
                     "voice/start": (app.voice_start, 202), "still/prepare": (app.still_prepare, 200),
-                    "still/start": (app.still_start, 202), "still/stop": (app.still_stop, 202)}
+                    "still/start": (app.still_start, 202), "still/stop": (app.still_stop, 202),
+                    "local/stop": (app.local_stop, 202), "comfy/export": (app.comfy_export, 200),
+                    "comfy/found": (app.comfy_found, 200), "comfy/bring": (app.comfy_bring, 200)}
             if sub in paid:  # every run: this page's own request only, on top of the Origin rule
                 if "%" in self._raw_path:  # an encoded path (run/%73tart) would slip past the panel's deny patterns
                     raise HttpError(404, "no such endpoint")
@@ -7124,6 +7149,7 @@ def main(argv=None) -> int:
     for flag, words in (("--h3-studio", "h3_studio.py for the local render (default: h3_run.py's own)"),
                         ("--longtake", "the long-take runner for a chained H3 job"),
                         ("--comfy", "the ComfyUI address for the local render"),
+                        ("--comfy-output", "the folder ComfyUI saves into (default: its workspace's own)"),
                         ("--reviewer-tool", "the Gemini reviewer tool (default: review_run.py finds it)"),
                         ("--voice-api", "the voice provider's address (a stand-in for tests)"),
                         ("--voice-key-file", "the voice provider's key file (never opened by the desk)"),
@@ -7139,7 +7165,7 @@ def main(argv=None) -> int:
         runner_cmd = [sys.executable, a.runner]
     else:
         runner_cmd = [sys.executable, str(LIVE_RUNNER)] if LIVE_RUNNER.is_file() else None
-    run_options = {k: getattr(a, k) for k in ("h3_studio", "longtake", "comfy", "reviewer_tool", "voice_api",
+    run_options = {k: getattr(a, k) for k in ("h3_studio", "longtake", "comfy", "comfy_output", "reviewer_tool", "voice_api",
                                                "voice_key_file", "voices_file") if getattr(a, k)}
     app = App(projects, a.port, [a.claude] if a.claude else None, runner_cmd=runner_cmd, run_options=run_options)
     killed = app.sweep_turns()  # an earlier desk's leftover turn children, before anything can reach this one

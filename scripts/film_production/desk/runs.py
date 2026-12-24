@@ -119,6 +119,7 @@ LOCAL_END = {  # h3_run.py's exit meanings, one sentence each
     "unregistered": "The take was rendered but the ledger did not register it; the run log says how to register it "
                     "by hand.",
     "error": "h3_run could not read the job or the ledger; nothing was started.",
+    "stopped": "You stopped the render; no take was made.",
     "unknown": "The render ended without a final line; the run log and the job's takes say what happened.",
 }
 # what a blocker of review_run.py says to someone at a command line, left out on the desk
@@ -157,8 +158,7 @@ STILL_END = {  # still_run.py's exit meanings, one sentence each
     "error": "still_run could not read the entry or the ledger; nothing was started.",
     "unknown": "The run ended without a final line; the run log and the library say what happened.",
 }
-LOCAL_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "unregistered"}
-STILL_EXIT = {**LOCAL_EXIT, 6: "stopped"}
+LOCAL_EXIT = STILL_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "unregistered", 6: "stopped"}
 REVIEW_EXIT = {0: "done", 1: "error", 2: "error", 3: "refused", 4: "failed", 5: "signin", 6: "quota", 7: "unregistered",
                8: "credits", 9: "turned"}
 # The voice run (voice_run.py: ElevenLabs, paid per character): its own slot per project, never the render slot.
@@ -486,7 +486,7 @@ def review_marker_path(pdir: Path) -> Path:
 
 
 def stop_path(pdir: Path, m: dict) -> Path:
-    """The file whose appearance stops a still: beside its log, named as it."""
+    """The file whose appearance stops a still or a local render: beside its log, named as it."""
     return pdir / "takes" / "runs" / f"{m['log'].removesuffix('.log')}.stop"
 
 
@@ -590,7 +590,7 @@ def tool_end_local(lines: list[str]) -> tuple[str, str | None]:
             reg = next((y for y in lines[i + 1:] if "registered (pending)" in y), None)
             return ("done", reg) if reg else ("unregistered", x)
         for prefix, state in (("refused:", "refused"), ("rendered but not registered", "unregistered"),
-                              ("failed:", "failed"), ("error:", "error")):
+                              ("stopped:", "stopped"), ("failed:", "failed"), ("error:", "error")):
             if x.startswith(prefix):
                 return state, x
     return "unknown", None
@@ -722,11 +722,12 @@ def read_kept(pdir: Path, job: str, file_n: int, request_id: str | None) -> dict
 class RunManager:
     def __init__(self, projects_root: Path, runner_cmd: list[str] | None, tools_dir: Path, python: str = sys.executable,
                  lock_for=None, quote_ttl_s: int = 300, h3_studio: str | None = None, longtake: str | None = None,
-                 comfy: str | None = None, reviewer_tool: str | None = None, voice_api: str | None = None,
+                 comfy: str | None = None, comfy_output: str | None = None, reviewer_tool: str | None = None, voice_api: str | None = None,
                  voice_key_file: str | None = None, voices_file: str | None = None):
         self.root = Path(projects_root).resolve()
         # Passed through to h3_run.py / review_run.py / voice_run.py when given; otherwise their own defaults and env.
         self.h3_studio, self.longtake, self.comfy, self.reviewer_tool = h3_studio, longtake, comfy, reviewer_tool
+        self.comfy_output = comfy_output  # where ComfyUI saves; None: its folder in the workspace (comfy_hand.py)
         self.voice_api, self.voice_key_file, self.voices_file = voice_api, voice_key_file, voices_file
         self._local_quotes: dict[str, dict] = {}
         self._review_quotes: dict[str, dict] = {}
@@ -2411,7 +2412,8 @@ class RunManager:
             with self._lock_for(key):
                 m = self._tool_marker(pdir, "local", job=q["job"], size=q["size"])
                 self._reserve(pdir, m)  # the render slot, shared with the paid take
-                run = self._launch_tool(pdir, m, "h3_run.py", [str(q["dir"]), *self._local_args(), "--go"])
+                run = self._launch_tool(pdir, m, "h3_run.py", [
+                    str(q["dir"]), *self._local_args(), f"--stop-file={stop_path(pdir, m)}", "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
     def _still_prepare(self, project: str, entry, mark, many=None, like=None) -> dict:
@@ -2489,10 +2491,79 @@ class RunManager:
         """Ask the picture that is being made for this entry to stop: its tool sees the file, takes its own job out of
         ComfyUI and ends. The process itself is never killed."""
         pdir = self._gate_tool(project, STILL_IN_PANEL)
-        m = next((m for p, m in self._present() if p.name == pdir.name and usable(m) and m.get("phase") == "still"
-                  and m.get("key") == f"library:{entry}"), None)
+        return self._ask_stop(pdir, "still", "key", f"library:{entry}", "no picture is being made for this entry")
+
+    def local_stop(self, project: str, job) -> dict:
+        """Ask the local render of this job to stop, the same way."""
+        return self._ask_stop(self._gate_tool(project, LOCAL_IN_PANEL), "local", "job", job, "no render of this job is going")
+
+    # ------------------------------------------------------------------ an H3 run made by hand in ComfyUI (comfy_hand.py)
+    def _by_hand(self, pdir: Path, job, *act: str) -> dict:
+        """One act of comfy_hand.py on a job; its facts. A refusal is the tool's own sentence."""
+        try:
+            code, text = self._tool("comfy_hand.py", [str(self._local_dir(pdir, job)), *act, *self._hand_args()], timeout=600)
+        except subprocess.TimeoutExpired:
+            raise RunError(409, "ComfyUI did not answer in time")
+        rows = text.splitlines()
+        if code == 0 and (facts := next((x[len("facts: "):] for x in reversed(rows) if x.startswith("facts: ")), None)):
+            return json.loads(facts)
+        said = next((x[len("error: "):] for x in reversed(rows) if x.startswith("error: ")), None)
+        if code != 1 or not said:
+            raise ValueError(f"comfy_hand.py {act[0]} ended with {code}")
+        log.info("%s %s %s: %s", pdir.name, job, act[0], text.strip()[-3000:])
+        raise RunError(409, sentence(" ".join(Cleaner(pdir).text(said))))
+
+    def _hand_args(self) -> list[str]:
+        return [f"{flag}={v}" for flag, v in (("--h3-studio", self.h3_studio), ("--comfy", self.comfy), ("--output", self.comfy_output)) if v]
+
+    def comfy_export(self, project: str, job) -> dict:
+        """The run's own graph and pictures put into ComfyUI: {folder, name, pictures}. Nothing is queued there."""
+        pdir = self._gate_tool(project, LOCAL_IN_PANEL)
+        return self._caught("the workflow could not be made", self._export, pdir, job)
+
+    def _export(self, pdir: Path, job) -> dict:
+        self._local_dir(pdir, job)
+        if stuck := self._write_package(pdir, job):
+            raise RunError(409, stuck[0], stuck[1:])
+        return {"ok": True, **self._by_hand(pdir, job, "export")}
+
+    def comfy_found(self, project: str, job) -> dict:
+        """The videos the run's workflow made in ComfyUI that are no takes yet: {videos: [{name, bytes, at}]}."""
+        pdir = self._gate_tool(project, LOCAL_IN_PANEL)
+        rows = self._caught("ComfyUI's folder could not be read", self._by_hand, pdir, job, "found")["videos"]
+        return {"videos": [{k: x[k] for k in ("name", "bytes", "at")} for x in rows]}
+
+    def comfy_bring(self, project: str, job, name=None, file: str | None = None, move: bool = False) -> dict:
+        """A video as the run's next take: one of comfy_found by its name, or `file`; with move it leaves its place once it
+        is the take. -> {take, prompt: the words it was made with when they are not the run's, known}."""
+        pdir = self._gate_tool(project, LOCAL_IN_PANEL)
+        return self._caught("the video could not be brought in", self._bring, pdir, job, name, file, move)
+
+    def _bring(self, pdir: Path, job, name, file: str | None, move: bool) -> dict:
+        if file is None:
+            file = next((x["path"] for x in self._by_hand(pdir, job, "found")["videos"] if x["name"] == name), None)
+            if file is None:
+                raise RunError(409, "That video is not there any more, or is a take already.")
+        with self._op, self._lock_for(pdir.name):  # no render of this run starts meanwhile
+            if any(p.name == pdir.name and m.get("job") == job for p, m in self._present()):  # it has the next take's number
+                raise RunError(409, "A render of this run is going. Bring the video in when it has ended.")
+            return {"ok": True, **self._by_hand(pdir, job, "bring", file, *(["--move"] if move else []))}
+
+    @staticmethod
+    def _caught(generic: str, fn, *args) -> dict:
+        try:
+            return fn(*args)
+        except RunError:
+            raise
+        except Exception:
+            log.exception(generic)
+            raise RunError(500, generic)
+
+    def _ask_stop(self, pdir: Path, phase: str, field: str, value, none: str) -> dict:
+        m = next((m for p, m in self._present() if p.name == pdir.name and usable(m) and m.get("phase") == phase
+                  and m.get(field) == value), None)
         if m is None:
-            raise RunError(409, "no picture is being made for this entry")
+            raise RunError(409, none)
         try:
             stop_path(pdir, m).touch()
         except OSError:

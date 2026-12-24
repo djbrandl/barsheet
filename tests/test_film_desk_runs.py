@@ -1347,6 +1347,35 @@ def test_each_end_of_a_local_render_is_one_sentence(lw, monkeypatch):
     assert h3_takes(lw.alpha) == []
 
 
+def test_stop_ends_the_local_render_of_that_job_only(lw, monkeypatch):
+    monkeypatch.setenv("STUB_SLEEP", "30")
+    lw.comfy.stops = []
+    assert refused(409, lw.mgr.local_stop, "alpha", "j1").message == "no render of this job is going"
+    q = lw.mgr.local_prepare("alpha", "j1")
+    lw.mgr.local_start("alpha", q["quote"], "j1")
+    refused(409, lw.mgr.local_stop, "alpha", "c1")
+    refused(409, lw.mgr.comfy_bring, "alpha", "j1", None, str(touch(lw.alpha / "refs/_inbox/x.mp4", "v")))  # it would take its number
+    assert lw.mgr.local_stop("alpha", "j1") == {"ok": True}
+    run = tool_done(lw.mgr, "alpha", "local")
+    assert (run["state"], run["exit"], run["outcome"]) == ("stopped", 6, runs.LOCAL_END["stopped"])
+    assert h3_takes(lw.alpha) == [] and not list((lw.alpha / "takes/runs").glob("*.stop"))
+    assert lw.mgr.local_prepare("alpha", "j1")["problems"] == []  # it can start again
+
+
+def test_a_video_made_by_hand_is_brought_in_through_the_desk(lw, tmp_path, monkeypatch):
+    monkeypatch.setenv("FILM_FFPROBE", str(touch(tmp_path / "probe.py", "print('{\"streams\": [{\"codec_type\": \"video\"}]}')\n")))
+    lw.mgr.comfy_output = str(tmp_path / "output")
+    assert lw.mgr.comfy_found("alpha", "j1") == {"videos": []}
+    made = touch(tmp_path / "output/barsheet/alpha/j1/clip_00001.mp4", "a video")
+    v, = lw.mgr.comfy_found("alpha", "j1")["videos"]
+    assert v["name"] == made.name and set(v) == {"name", "bytes", "at"}  # no path of this PC
+    refused(409, lw.mgr.comfy_bring, "alpha", "j1", "../j1/clip_00001.mp4")
+    assert lw.mgr.comfy_bring("alpha", "j1", made.name)["take"] == 1 and len(h3_takes(lw.alpha)) == 1
+    e = refused(409, lw.mgr.comfy_bring, "alpha", "j1", None, str(made))
+    assert e.message == "That video is Take 1 of this run already."
+    refused(409, lw.mgr.comfy_export, "alpha", "../x")
+
+
 def test_one_render_at_a_time_across_projects_and_with_the_paid_take(lw, monkeypatch):
     monkeypatch.setenv("STUB_SLEEP", "3")
     q = lw.mgr.local_prepare("alpha", "j1")

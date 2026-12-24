@@ -18,10 +18,16 @@ let live = null; // {ctx, el, d, canvas, seq, timer, looks}
 
 const jobHref = (r) => (r.film ? stepHref(r.world, r.film, "shots", r.job) : stepHref(r.world, null));
 
-function goingRow(g) {
+function goingRow(L, g) {
   return h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" },
     h("b", {}, GOING[g.kind] || "A run", g.name || g.what ? `: ${g.name || String(g.what).replace(":", " ")}` : ""),
-    h("span", { class: "small muted" }, [g.title || "", g.started ? `since ${fmt.datetime(g.started)}` : "", g.time ? `time: ${g.time}` : ""].filter(Boolean).join(" · "))));
+    h("span", { class: "small muted" }, [g.title || "", g.started ? `since ${fmt.datetime(g.started)}` : "", g.time ? `time: ${g.time}` : ""].filter(Boolean).join(" · "))),
+    g.kind === "local" && g.what ? button("Stop", { small: true, title: "Ends this render and takes it out of ComfyUI; anything else there goes on", onClick: async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      if (await attempt(() => api.localStop(g.world, { job: g.what }), "Stopping it. It is gone from here in a moment.")) look(L).catch(() => {});
+      else b.disabled = false;
+    } }) : null);
 }
 
 function check(L, r) {
@@ -85,7 +91,7 @@ function draw(L) {
   add(clear(L.list),
     broken ? h("div", { class: "banner red" }, "The run queue's file does not read, so it shows as empty. The next run you add starts a new one; the old file is kept beside it.") : null,
     unread ? h("p", { class: "small amber" }, `${unread} ${unread === 1 ? "line" : "lines"} of the run queue could not be read and ${unread === 1 ? "is" : "are"} left out.`) : null,
-    sec("Going now", null, null, arr(going).length ? going.map(goingRow) : h("p", { class: "muted" }, "Nothing is running on this PC.")),
+    sec("Going now", null, null, arr(going).length ? going.map((g) => goingRow(live, g)) : h("p", { class: "muted" }, "Nothing is running on this PC.")),
     sec("Queued", rows.length, null,
       lines.length ? h("div", { class: "banner amber", attrs: { role: "status" } }, lines.map((x) => h("p", {}, x))) : null,
       shared ? h("p", { class: "amber" }, shared) : null,

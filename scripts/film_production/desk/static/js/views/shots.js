@@ -17,6 +17,7 @@ import { askDraft } from "../routines.js";
 import { setBar, afterSave, note, noteTurn, briefMessage, catchUp } from "../bar.js";
 import { onPath } from "../path.js";
 import { redraw, props, madeBy, whoKey, nameHead, links, chipList, plainHead, columns } from "../thing.js";
+import { openByHand } from "../byhand.js";
 import { titleOf, shortTitle, inWords, known, say } from "../names.js";
 import { loadFilm } from "../filmstrip.js";
 import { MODELS } from "../words.js";
@@ -627,14 +628,22 @@ function barOf(job) {
   if (!job.prompt || !job.prompt.v) return { state: "A run needs a prompt.", main: { label: "Have Claude write the prompt", icon: "claude", onClick: () => rewrite(job) } };
   const why = runOf(job).why_not;
   if (!P.kind) return { state: why ? say(String(why).replace(/\.?$/, "."), job.scene) : "This run cannot start; the desk gave no reason.", main: null };
-  return P.kind === "local" ? localBar(job, P.local.now()) : paidBar(job);
+  return P.kind === "local" ? withHand(job, localBar(job, P.local.now())) : paidBar(job);
 }
 
 const queueOther = (job) => {
   const at = arr(S.queueRows).findIndex((r) => r.world === S.project && r.job === job.id);
   return at >= 0 ? { label: `In the queue, ${at + 1} of ${S.queueRows.length}`, href: QUEUE_HREF, key: "queue" }
-    : { label: "Queue it", key: "queue", title: "It starts by itself after the runs before it, once you start the queue", onClick: async () => { const d = await attempt(() => api.queueAdd(S.project, job.id), "It is in the queue. Nothing starts until you start the queue."); if (S && d) { S.ctx.refreshProjects().catch(() => {}); loadQueue(); } } };
+    : { label: "Queue it", key: "queue", title: "Puts it in the list of runs to start next. You start each one yourself.", onClick: async () => { const d = await attempt(() => api.queueAdd(S.project, job.id), "It is in the queue. You start each run there yourself."); if (S && d) { S.ctx.refreshProjects().catch(() => {}); loadQueue(); } } };
 };
+
+/** A run on this PC can be made by hand in ComfyUI at any moment; the queue goes to More when the bar is full. */
+function withHand(job, b) {
+  const hand = { label: "Make it in ComfyUI", key: "by-hand", icon: "settings", title: "Change the workflow and run it there, then bring the video back", onClick: () => openByHand(S.ctx, job, () => finishRun()) };
+  const others = arr(b.others);
+  const all = [...others.filter((x) => x.key !== "queue"), hand, ...others.filter((x) => x.key === "queue")];
+  return { ...b, others: all.slice(0, 2), over: all.slice(2) };
+}
 
 /** Start, with what mends a missing thing before it or beside it. */
 function startBar(job, state, go, mend, rs) {
@@ -651,7 +660,8 @@ function startBar(job, state, go, mend, rs) {
 function localBar(job, L) {
   const last = job.takes[job.takes.length - 1];
   const goes = (label, more = {}) => ({ label, icon: "start", ...more });
-  if (L.phase === "running") return { state: "Being made on this PC. You can leave this page.", others: [queueOther(job)] };
+  if (L.phase === "running") return { state: L.stopping ? "Stopping it..." : "Being made on this PC. You can leave this page.", others: [{ label: L.stopping ? "Stopping..." : "Stop", icon: "stop", key: "stop", disabled: L.stopping, title: "Ends this render and takes it out of ComfyUI; anything else there goes on", onClick: () => S.pane.local.halt() }] };
+  if (L.phase === "ended" && !L.earlier && L.run && L.run.state === "stopped") return { state: /may still/.test(L.run.said || "") ? h("span", { class: "red" }, "You stopped it, but ComfyUI may still be working on it: look at its queue.") : "You stopped it. No take was made.", main: { label: "Start again", onClick: () => S.pane.local.prepare() } };
   if (L.phase === "ended" && !L.earlier) {
     const done = L.run && L.run.state === "done";
     return done && last ? { state: `${titleOf(`take:${job.id}/${last.n}`)} is here.`, main: { label: `Watch Take ${last.n}`, href: jobHref(S.ctx, "pick", job, last.n) }, others: [{ label: "Go again", onClick: () => S.pane.local.prepare() }] }
@@ -738,6 +748,7 @@ function renderBar() {
     job.prompt && job.prompt.v ? ["Have Claude rewrite the prompt", () => rewrite(job)] : null,
     ["Every setting of this run", () => openJobForm(S.ctx, job.id)],
     ["Add another run", () => openJobAdd(S.ctx, job.scene, (jid) => S && S.ctx.navigate(jobHref(S.ctx, "shots", { id: jid })))],
+    ...arr(b.over).map((x) => [x.label, x.onClick || (() => S.ctx.navigate(x.href))]),
     S.pane.kind === "paid" ? ["Set a cap on its cost", () => setCap(job)] : null,
     ["Flag something about it", () => openFlagAdd(S.ctx, key)],
     undoItem(S.ctx, key, said),
