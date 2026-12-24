@@ -21,13 +21,14 @@ const loraRow = (x) => ({ path: x.path, strength: String(x.strength ?? 1), on: !
 const unclearWords = (x) => (x.unclear ? h("div", { class: "small amber" }, `Its notes do not say clearly what its trigger words are, so none are put in: ${x.unclear}`) : null);
 
 /** What the stack sends: rows with their strength as a number, or the first row that has none. */
-function sendLoras(rows) {
+export function sendLoras(rows) {
   for (const x of rows) if (x.strength.trim() === "" || !Number.isFinite(Number(x.strength))) return { error: `Enter a strength for ${loraName(x.path)}.` };
   return { value: rows.map((x) => ({ ...x, strength: Number(x.strength) })) };
 }
 
-/** The LoRA stack: a row each with on or off, strength and trigger words, and a search of the installed ones to add. */
-function loraStack(onInput) {
+/** The LoRA stack: a row each with on or off, strength and trigger words, and a search of the installed ones to add.
+    video: H3's own LoRAs, each with its strength only. */
+export function loraStack(onInput, video = false) {
   let rows = [];
   let adds = []; // [path, its Add button] of what the search shows
   const unclear = new Map(); // path -> what its notes say, for the ones added here without trigger words
@@ -49,7 +50,7 @@ function loraStack(onInput) {
       strength.addEventListener("input", () => change(i, { strength: strength.value }));
       const trigger = h("input", { class: "input", type: "text", value: x.trigger, attrs: { "aria-label": `Trigger words of ${name}`, placeholder: "no trigger words" } });
       trigger.addEventListener("input", () => change(i, { trigger: trigger.value }));
-      list.appendChild(h("div", { class: "lk-row", title: x.path }, h("label", { class: "row small lk-name" }, on, h("span", {}, name)), strength, trigger,
+      list.appendChild(h("div", { class: `lk-row${video ? " plain" : ""}`, title: x.path }, video ? h("span", { class: "lk-name" }, name) : h("label", { class: "row small lk-name" }, on, h("span", {}, name)), strength, video ? null : trigger,
         button("Remove", { small: true, kind: "small ghost", title: `Remove ${name} from the stack`, onClick: () => { rows = rows.filter((_, n) => n !== i); paint(); onInput(); words.focus(); } }),
         unclear.has(x.path) ? h("div", { class: "lk-note" }, unclearWords({ unclear: unclear.get(x.path) })) : null));
     });
@@ -60,15 +61,15 @@ function loraStack(onInput) {
     if (!text) return void clear(found);
     let got;
     try {
-      got = await api.loras(text);
+      got = await (video ? api.h3Loras : api.loras)(text);
     } catch (e) {
       if (mine === asked) add(clear(found), h("div", { class: "hint red" }, errorText(e)));
       return;
     }
     if (mine !== asked) return; // typed on meanwhile: a later search answers
     clear(found);
-    if (!got.there) return void add(found, h("p", { class: "small amber" }, "The Krea LoRA folder of ComfyUI was not found."));
-    if (!got.loras.length) return void add(found, h("p", { class: "small faint" }, "No installed Krea LoRA has these words in its name."));
+    if (!got.there) return void add(found, h("p", { class: "small amber" }, `The ${video ? "H3" : "Krea"} LoRA folder of ComfyUI was not found.`));
+    if (!got.loras.length) return void add(found, h("p", { class: "small faint" }, `No installed ${video ? "H3" : "Krea"} LoRA has these words in its name.`));
     adds = [];
     add(found, got.loras.map((x) => {
       const put = button(rows.some((r) => r.path === x.path) ? "In the stack" : "Add", { small: true, title: `Add ${x.name}`, onClick: () => {
@@ -80,7 +81,7 @@ function loraStack(onInput) {
       } });
       adds.push([x.path, put]);
       return h("div", { class: "as-recipe" },
-        h("div", {}, h("div", {}, x.name), h("div", { class: "small muted" }, [x.folder, `strength ${x.strength}`, x.trigger ? `trigger words: ${x.trigger}` : x.unclear ? "" : "no trigger words", x.on ? "" : "starts off"].filter(Boolean).join("; ")),
+        h("div", {}, h("div", {}, x.name), h("div", { class: "small muted" }, [x.folder, `strength ${x.strength}`, x.trigger ? `trigger words: ${x.trigger}` : x.unclear ? "" : "no trigger words", x.on || video ? "" : "starts off"].filter(Boolean).join("; ")),
           x.about ? h("div", { class: "small faint" }, x.about) : null, unclearWords(x)), put);
     }), got.more ? h("p", { class: "small muted" }, `The first ${got.loras.length} are shown. More words narrow it down.`) : null);
   };

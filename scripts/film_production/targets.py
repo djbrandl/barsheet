@@ -73,13 +73,18 @@ SEEDANCE_MAX = {"image": 30, "video": 10, "audio": 10}
 SEEDANCE_MAX_FILES = 50
 SEEDANCE_RATE_720P_WITH_VIDEO = 0.2838  # seedance_price(): 720p with video inputs, input + output seconds
 SEEDANCE_RATE_720P_NO_VIDEO = 0.4730  # seedance_price(): 720p with no video input, output seconds only
+SEEDANCE_RATES = {"720p": (SEEDANCE_RATE_720P_NO_VIDEO, SEEDANCE_RATE_720P_WITH_VIDEO), "480p": (0.2205, 0.1323)}  # (none, a video)
 SEEDANCE_RESOLUTION = "720p"  # the runner's non-draft check: resolution == 720p
 SEEDANCE_ASPECT = "16:9"
+SEEDANCE_ASPECTS = ("16:9", "9:16", "1:1", "21:9")  # the runner's ASPECTS
+SEEDANCE_QUALITIES = {"720p": ("720p", False), "480p-preview": ("480p", True)}  # a job's quality -> (resolution, the runner's draft)
 
 # --- HappyWan over Replicate: its numbers are core/happywan.py's
 PAID_RUNNER = "pipelines/film/tools/seedance_http.py"
 RUN_ROUTES = {"seedance": (SEEDANCE_ROUTE,), "happywan": tuple(hw.MODELS)}  # a paid target -> the routes the desk starts it on
 LENGTHS = {"seedance": SEEDANCE_DURATIONS, "happywan": hw.DURATIONS}  # ... and the seconds that have a price
+SETTINGS = {"seedance": {"quality": tuple(SEEDANCE_QUALITIES), "aspect": SEEDANCE_ASPECTS},  # what a paid job can be set to
+            "happywan": {"quality": tuple(hw.QUALITIES), "aspect": hw.ASPECTS}}
 PICTURES_MAX = {"seedance": SEEDANCE_MAX["image"], "happywan": hw.MAX["image"]}
 
 # the capability table: the same questions of every model, answered from the constants above
@@ -108,7 +113,7 @@ TARGETS = {
                      "First and last picture": "no",
                      "Guide video": f"none, or up to {SEEDANCE_MAX['video']}",
                      "Sound sent with it": f"none, or up to {SEEDANCE_MAX['audio']} files: voice, music or sound",
-                     "Picture size": f"{SEEDANCE_RESOLUTION}, {SEEDANCE_ASPECT}",
+                     "Picture size": f"{SEEDANCE_RESOLUTION}, or a 480p preview; {', '.join(SEEDANCE_ASPECTS)}",
                      "Cost": f"${SEEDANCE_RATE_720P_NO_VIDEO:.4f} a second; with a guide video "
                              f"${SEEDANCE_RATE_720P_WITH_VIDEO:.4f} a second of guide and take together",
                  }, "pipelines/film/tools/seedance_http.py")},
@@ -341,18 +346,54 @@ def clip_video(L, job: dict, problems: list[str]) -> dict | None:
 
 
 # --------------------------------------------------------------------------- seedance
-def seedance_price(duration: int, with_video: bool = True) -> dict:
-    """The runner's own rule (seedance_http.py seedance_price) at 720p. With a reference video, which the runner
+def seedance_quality(job: dict) -> str:
+    q = job.get("quality")
+    return q if q in SEEDANCE_QUALITIES else SEEDANCE_RESOLUTION
+
+
+def quality_choices(target: str) -> list[tuple[str, str]]:
+    """What a paid job's quality can be, in words: [(value, words)]."""
+    if target == "happywan":
+        return [(q, hw.quality_words(q)) for q in hw.QUALITIES]
+    return [(q, f"{'A preview, ' if draft else ''}{res}: ${SEEDANCE_RATES[res][0]:.2f} a second") for q, (res, draft) in SEEDANCE_QUALITIES.items()]
+
+
+def aspect_of(L, job: dict) -> str:
+    """The picture shape a paid job asks for: its own, else HappyWan's is the world's and Seedance's 16:9."""
+    world = (L.data.get("format") or {}).get("aspect") if job_target(job) == "happywan" else None
+    return job.get("aspect") or world or SEEDANCE_ASPECT
+
+
+def settings_view(L, job: dict) -> dict:
+    """What a job's model can be set to beside its length and pictures, as it stands: {quality: {now, res, choices}, aspect:
+    {now, choices}, sound} of a paid one, {h3: {size, steps, seed, final, loras, chain}} of a local one; {} for the rest."""
+    t = job_target(job)
+    if t in SETTINGS:
+        now_ = hw.quality_of(job) if t == "happywan" else seedance_quality(job)
+        res = hw.QUALITIES[now_][1] if t == "happywan" else SEEDANCE_QUALITIES[now_][0]
+        return {"quality": {"now": now_, "res": res, "choices": [list(x) for x in quality_choices(t)]},
+                "aspect": {"now": aspect_of(L, job), "choices": list(SETTINGS[t]["aspect"])}, "sound": job.get("sound", True)}
+    if t != "h3":
+        return {}
+    h3, sc = job.get("h3") or {}, fp.job_scene(L.data, job) or {}
+    chain = (h3.get("continuity") or (sc.get("motion") or {}).get("mode")) == "chain"
+    w, h = LT_SIZE if chain else H3_SIZE
+    final = bool(h3.get("final"))
+    return {"h3": {"size": f"{h3.get('width') or w}x{h3.get('height') or h}", "steps": h3.get("steps") or (LT_STEPS if chain else H3_STEPS[final]),
+                   "steps_set": bool(h3.get("steps")), "seed": h3.get("seed"), "final": final, "loras": h3.get("loras") or [], "chain": chain}}
+
+
+def seedance_price(duration: int, with_video: bool = True, res: str = SEEDANCE_RESOLUTION) -> dict:
+    """The runner's own rule (seedance_http.py seedance_price) at a job's size. With a reference video, which the runner
     requires to be as long as the output: billed = video seconds + output seconds at the video rate. With none (a job
     with no guide): the output seconds at the no-video rate. The runner re-checks it."""
+    rate = SEEDANCE_RATES[res][with_video]
     if not with_video:
-        return {"rate_per_s": SEEDANCE_RATE_720P_NO_VIDEO, "billed_seconds": duration,
-                "usd": round(duration * SEEDANCE_RATE_720P_NO_VIDEO, 2),
-                "basis": "seedance_http.py seedance_price: 720p with no video input, output seconds only"}
+        return {"rate_per_s": rate, "billed_seconds": duration, "usd": round(duration * rate, 2),
+                "basis": f"seedance_http.py seedance_price: {res} with no video input, output seconds only"}
     secs = duration * 2
-    return {"rate_per_s": SEEDANCE_RATE_720P_WITH_VIDEO, "billed_seconds": secs,
-            "usd": round(secs * SEEDANCE_RATE_720P_WITH_VIDEO, 2),
-            "basis": "seedance_http.py seedance_price: 720p with video inputs, input + output seconds; the reference "
+    return {"rate_per_s": rate, "billed_seconds": secs, "usd": round(secs * rate, 2),
+            "basis": f"seedance_http.py seedance_price: {res} with video inputs, input + output seconds; the reference "
                      "video is as long as the output (the runner checks both)"}
 
 
@@ -409,16 +450,16 @@ def compile_seedance(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
     if sum(counts.values()) > SEEDANCE_MAX_FILES:
         problems.append(f"Seedance takes at most {SEEDANCE_MAX_FILES} files in all: this job has "
                         f"{sum(counts.values())}")
-    prompt = pkg.get("prompt")
+    prompt, (res, draft) = pkg.get("prompt"), SEEDANCE_QUALITIES[seedance_quality(job)]
     inputs = {"prompt_file": rel_to(jdir, fp.abs_path(L, prompt["path"])) if prompt else "prompt.txt",
               "duration": int(d) if isinstance(d, (int, float)) else d,
-              "resolution": SEEDANCE_RESOLUTION, "aspect_ratio": SEEDANCE_ASPECT, "generate_audio": True,
+              "resolution": res, "aspect_ratio": aspect_of(L, job), "generate_audio": job.get("sound", True), **({"draft": True} if draft else {}),
               "reference_images": [rel_to(jdir, e["file"]) for e in images],
               "reference_videos": [rel_to(jdir, fp.abs_path(L, v["path"])) for v in videos],
               "reference_audios": [rel_to(jdir, e["file"]) for e in audios]}
     spec = {"name": f"{L.data.get('project')} {sc['id']} {jid}", "route": SEEDANCE_ROUTE, "model": SEEDANCE_MODEL,
             "fal_model": SEEDANCE_FAL_MODEL, "inputs": inputs,
-            "price": seedance_price(inputs["duration"], bool(videos)) if isinstance(inputs["duration"], int) else None,
+            "price": seedance_price(inputs["duration"], bool(videos), res) if isinstance(inputs["duration"], int) else None,
             "written_by": WRITTEN_BY, "package": PACKAGE}
     pkg["job_json"] = {"path": rel_to(Path(L.dir), jj), "by": "model", "spec": spec,
                        "note": "model-driven: written from the ledger"}
@@ -442,13 +483,13 @@ def compile_happywan(L, sc: dict, job: dict, pkg: dict, refs: list[dict], proble
     counts = {"image": len(images), "video": len(videos), "audio": len(audios)}
     problems += [f"HappyWan takes at most {mx} {FILE_WORDS[k]}s: this job has {counts[k]} (happywan.py)"
                  for k, mx in hw.MAX.items() if counts[k] > mx]
-    aspect = (L.data.get("format") or {}).get("aspect") or SEEDANCE_ASPECT
+    aspect = aspect_of(L, job)
     if aspect not in hw.ASPECTS:
         problems.append(f"HappyWan does not make pictures of {aspect}: it makes {', '.join(hw.ASPECTS)}")
     prompt, (route, res) = pkg.get("prompt"), hw.QUALITIES[quality]
     inputs = {"prompt_file": rel_to(jdir, fp.abs_path(L, prompt["path"])) if prompt else "prompt.txt",
               "duration": int(d) if isinstance(d, (int, float)) else d,
-              "resolution": res, "aspect_ratio": aspect, "generate_audio": True,
+              "resolution": res, "aspect_ratio": aspect, "generate_audio": job.get("sound", True),
               "reference_images": [rel_to(jdir, e["file"]) for e in images],
               "reference_videos": [rel_to(jdir, fp.abs_path(L, v["path"])) for v in videos],
               "reference_audios": [rel_to(jdir, e["file"]) for e in audios]}
@@ -651,8 +692,8 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
     h = h3.get("height") or H3_SIZE[1]
     final = bool(h3.get("final"))
     d = job.get("duration_s")
-    info = {"mode": mode, "width": None, "height": None, "final": final, "steps": H3_STEPS[final], "frames": None,
-            "duration_s": d, "args": []}
+    info = {"mode": mode, "width": None, "height": None, "final": final, "steps": h3.get("steps") or H3_STEPS[final], "frames": None,
+            "duration_s": d, "args": [], **{k: h3[k] for k in ("seed", "loras") if h3.get(k) not in (None, [])}}
     pkg["h3"] = info
     if mode not in tuple(H3_MODES):
         problems.append(f"H3 has not been told how to use this job's pictures: {ways}"
@@ -738,6 +779,15 @@ def compile_h3(L, sc: dict, job: dict, pkg: dict, refs: list[dict], problems: li
             args += ["--audio", str(sound[0]["file"])]
     if final:
         args.append("--final")
+    if h3.get("steps"):
+        args += ["--steps", str(h3["steps"])]
+    if h3.get("seed") is not None:
+        args += ["--seed", str(h3["seed"])]
+    for x in h3.get("loras") or []:
+        file = Path(fp.COMFY_HOME) / "models" / "loras" / x["lora"]
+        if not file.is_file():
+            problems.append(f"the LoRA {file.stem} is not on this PC any more: take it off the run ({setp} --h3-loras JSON)")
+        args += ["--lora", f"{x['lora'].replace('/', os.sep)}:{num_text(x['strength'])}"]
     info["args"] = args
     pkg["audio"] = [public(e) for e in sound]
 
@@ -778,7 +828,7 @@ def seedance_leaves(L, job: dict, hand: dict | None) -> list[str]:
     if h3.get("continuity") == "chain" and h3.get("segments"):
         out.append(f"the chain: its {len(h3['segments'])} segments with their panels")
     if h3.get("width") and h3.get("height"):
-        makes = str(hand["res"]) if hand else f"{SEEDANCE_RESOLUTION}, {SEEDANCE_ASPECT}"
+        makes = str(hand["res"]) if hand else f"{SEEDANCE_QUALITIES[seedance_quality(job)][0]}, {job.get('aspect') or SEEDANCE_ASPECT}"
         out.append(f"the size {h3['width']}x{h3['height']}: Seedance makes {makes}")
     if guide and hand and hand["reads"] and fp.abs_path(L, guide).resolve() not in [f for _, f in hand["files"]]:
         out.append(f"the guide video {guide}: jobs/{job['id']}/job.json, written by hand, does not name it")
@@ -831,15 +881,15 @@ def sent_prompt(L, job: dict, inputs: dict, text: str | None, v: str | None) -> 
         return None, at.stored
 
 
-def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
+def prompt_check(L, job: dict, pkg: dict | None, words: str | None = None) -> dict | None:
     """The job's current prompt against the grammar of its route and the director's prompt laws (prompt_lint.py holds
     both): {"v", "rows": [{"id", "law", "state": ok | broken | other, "why", "hits": [{"line", "words", "says"}],
     "read", "gate"}], "broken": n, "grammar": whose rules the gate rows are, or None}. gate: what is broken there stands beside
     Start; every other row is a law of the director's. None:
     no prompt to read. pkg: the job's compiled package (None when it does not compile): what it sends is what the
     runner checks the prompt with. With a hand-written job.json v is the prompt file it names, when that is not the
-    current version's. "gone", with no rows: the prompt is there in the ledger and its file does not read."""
-    text, v = fp.prompt_text(L, job)
+    current version's. words: a text of the director's that is not saved yet, checked in its place. "gone", with no rows: the prompt is there in the ledger and its file does not read."""
+    text, v = fp.prompt_text(L, job) if words is None else (words, None)
     target, seconds, rows, pkg = job_target(job), job.get("duration_s"), [], pkg or {}
     number = lambda x: float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
     inputs = None
@@ -851,7 +901,7 @@ def prompt_check(L, job: dict, pkg: dict | None) -> dict | None:
                 inputs = json.loads((job_dir(L, job) / "job.json").read_text(encoding="utf-8"))["inputs"]
             except (OSError, ValueError, KeyError, TypeError):
                 inputs = None
-            if isinstance(inputs, dict):
+            if isinstance(inputs, dict) and words is None:
                 text, v = sent_prompt(L, job, inputs, text, v)
     if text is None:
         return {"v": v, "rows": [], "broken": 0, "gone": True} if v else None
@@ -902,6 +952,8 @@ def compile(L, sc: dict, job: dict) -> tuple[dict, list[str]]:  # noqa: A001 (th
     pkg = {"schema": PACKAGE_SCHEMA, "project": L.data.get("project"), "scene": sc["id"], "job": job["id"],
            "target": target, "grade": job.get("grade") or "final", "duration_s": d, "prompt": None, "refs": [],
            "guide": None, "audio": [], "h3": None, "continuity": None, "compiled": fp.now(), "problems": problems}
+    if target == fp.OWN:  # its takes are the director's own files: nothing is sent, and nothing is missing
+        return pkg, problems
     if target not in TARGETS:
         problems.append(f"this job is aimed at {'no model' if target is None else f'{target}, which is not a model here'} "
                         f"(fp job {L.cli} {sc['id']} set {job['id']} --target {'|'.join(TARGETS)})")
@@ -914,8 +966,14 @@ def compile(L, sc: dict, job: dict) -> tuple[dict, list[str]]:  # noqa: A001 (th
 
 
 def aim(job: dict, target: str) -> dict:
-    """The job as `fp job set --target` leaves it."""
-    return {**job, "target": target, "route": fp.aimed_route(job, target)}
+    """The job as `fp job set --target` leaves it, but for its prompt: the one in use now is what a comparison reads."""
+    aimed = {**copy.deepcopy(job), "target": target, "route": fp.aimed_route(job, target)}
+    back = (aimed.get("kept") or {}).get(target) or {}
+    for k in fp.SENT_WITH:
+        aimed.pop(k, None)
+        if k in back:
+            aimed[k] = back[k]
+    return aimed
 
 
 def plain(L, sentence: str) -> str:

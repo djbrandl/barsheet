@@ -455,6 +455,7 @@ class Job(Thing):
     """A run of a scene's shots that one model makes in one go."""
     CALLED = ("name",)
     PROPS = (("name", "Name, in a few words", True), ("target", "Model", True), ("duration_s", "Length (s)", True))
+    SETTINGS = ("quality", "aspect", "sound", "h3_mode", "h3_size", "h3_final", "steps", "h3_seed", "h3_loras")  # who set them is kept, and no prompt is written from them
     LABELS = {"h3": "<Picture {}>", "seedance": "image_{}", "happywan": "Image {}"}
 
     def __init__(self, world: World, row: dict, path: tuple, scene: Scene):

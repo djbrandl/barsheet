@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -29,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from film_production import fp, h3_run, targets  # noqa: E402
-from film_production.core import base, comfy as comfy_, files, names  # noqa: E402
+from film_production.core import base, comfy as comfy_, cut, files, names  # noqa: E402
 
 FOLDER = "barsheet"  # in ComfyUI's workflow list and in its output folder
 VIDEO = (".mp4", ".mov", ".webm", ".m4v")
@@ -220,7 +221,7 @@ def made_there(L, job: dict, output: Path) -> list[Path]:
     here = [f for f in folder.iterdir() if f.suffix.lower() in VIDEO and f.is_file()]
     whole = {f.name for f in here}
     here = [f for f in here if f"{f.stem}-audio{f.suffix}" not in whole]
-    held = {(t.get("bytes"), t.get("sha1")) for t in job["takes"]}
+    held = cut.files_held(job)
     sizes = {n for n, _ in held}
     return sorted((f for f in here if f.stat().st_size not in sizes or (f.stat().st_size, fp.file_sha1(f)) not in held),
                   key=lambda f: f.stat().st_mtime, reverse=True)
@@ -302,6 +303,7 @@ def is_video(f: Path) -> bool:
 
 
 def bring(L, sc: dict, job: dict, a) -> dict:
+    """A video as the job's next take: one made with its workflow, or with a.own the director's own file, for any job, whatever made it."""
     src = Path(a.file)
     if src.suffix.lower() not in VIDEO:
         raise fp.UserError(f"a take is a video file ({', '.join(VIDEO)})")
@@ -309,13 +311,17 @@ def bring(L, sc: dict, job: dict, a) -> dict:
         raise fp.UserError("that video is not there any more")
     if not is_video(src):
         raise fp.UserError("that file does not read as a video")
-    if targets.job_target(job) != "h3":
+    if a.own and a.usd is not None and not (math.isfinite(a.usd) and 0 <= a.usd < 100000):
+        raise fp.UserError("what it cost is a number of dollars from 0 up")
+    if not a.own and targets.job_target(job) != "h3":
         raise fp.UserError("this run is not on H3: set its model to H3 first")
     sha = fp.file_sha1(src)
-    if twin := next((t for t in job["takes"] if t.get("sha1") == sha), None):
+    if twin := cut.take_of_file(job, sha):
         if a.move:  # a second copy of what the take holds
             src.unlink(missing_ok=True)
         raise fp.UserError(f"that video is Take {twin['n']} of this run already")
+    if a.own:
+        return bring_own(L, job, src, a)
     # one dropped as a file is often still in ComfyUI's folder, where the graph it came from lies beside it
     there = next((f for f in made_there(L, job, a.output) if f.stat().st_size == src.stat().st_size and fp.file_sha1(f) == sha), src)
     graph = graph_of(there)
@@ -352,6 +358,24 @@ def bring(L, sc: dict, job: dict, a) -> dict:
     return {"take": take["n"], "prompt": changed, "known": bool(u)}
 
 
+def bring_own(L, job: dict, src: Path, a) -> dict:
+    jdir = L.dir / "jobs" / job["id"]
+    jdir.mkdir(parents=True, exist_ok=True)
+    to = h3_run.next_take_path(jdir, job).with_suffix(src.suffix.lower())
+    files.copy_new(src, to)
+    try:
+        take, _ = fp.add_take(job, to, L, usd=a.usd or 0, route=fp.OWN)
+        fp.add_note(take, f"the director's own video, {src.name}", None, "claude")
+        L.save(f"take {job['id']}/{take['n']} added, the director's own video (pending): {take['path']}" + (f", {fp.money(a.usd)}" if a.usd else ""))
+    except BaseException:
+        to.unlink(missing_ok=True)
+        raise
+    if a.move:
+        src.unlink(missing_ok=True)
+    print(f"take {job['id']}/{take['n']} registered (pending): {take['path']}")
+    return {"take": take["n"], "prompt": None, "known": False}
+
+
 # --------------------------------------------------------------------------- the command
 def run(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="comfy_hand.py", description="An H3 job rendered by hand in ComfyUI.", allow_abbrev=False)
@@ -359,6 +383,8 @@ def run(argv=None) -> int:
     ap.add_argument("act", choices=("export", "found", "bring"))
     ap.add_argument("file", nargs="?")
     ap.add_argument("--move", action="store_true", help="bring: the file given goes, once its copy is the take")
+    ap.add_argument("--own", action="store_true", help="bring: the director's own file, for a job of any model; nothing of the job made it")
+    ap.add_argument("--usd", type=float, help="bring --own: what the director says it cost")
     ap.add_argument("--h3-studio", default=os.environ.get("FILM_H3_STUDIO") or str(fp.COMFY_HOME / targets.H3_STUDIO))
     ap.add_argument("--comfy", default=os.environ.get("COMFY_URL") or h3_run.DEFAULT_COMFY)
     ap.add_argument("--output", type=Path, default=fp.COMFY_HOME / "output")

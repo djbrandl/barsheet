@@ -179,7 +179,7 @@ export function sceneView(o) {
     const key = `job:${j.id}`;
     const made = arr(j.shots).filter((id) => shotAt.has(id)).map((id) => shotAt.get(id));
     const makes = made.length === V.shots.length && made.length > 1 ? "the whole scene" : made.length ? `${made.length === 1 ? "shot" : "shots"} ${made.join(", ")}` : "no shots yet";
-    const said = [nameOf(key).toLowerCase() === makes || /^Shots? \d/.test(nameOf(key)) ? "" : `makes ${makes}`, MODELS[j.target] || "", j.prompt ? "" : "no prompt yet"].filter(Boolean).join(", ");
+    const said = [nameOf(key).toLowerCase() === makes || /^Shots? \d/.test(nameOf(key)) ? "" : `makes ${makes}`, MODELS[j.target] || "", j.prompt || j.target === "own" ? "" : "no prompt yet"].filter(Boolean).join(", ");
     return cell(x, { key: `sv:job:${j.id}:${x.a}`, cls: `sv-job${old ? " old" : ""}`, on: lit.jobs.has(j.id), open: chosen === "Runs" && at.job === j.id, press: () => o.onJob(j),
       title: [titleOf(key), said, old ? "earlier: a newer run makes its shots now" : "", l ? l[1] : "", `(${j.id})`].filter(Boolean).join(", ") },
       lamp(l), h("span", {}, h("b", {}, shortTitle(key)), said ? `, ${said}` : ""));

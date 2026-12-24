@@ -1170,10 +1170,13 @@ class RunManager:
 
     def run_view(self, pdir: Path, L: fp.Ledger, jb: dict) -> dict:
         """How a job runs, read offline with the checks the prepares refuse with (409), so the two never disagree:
-        {kind: paid | local | None, route, why_not}. kind is the job's target's (targets.TARGETS); route is the one
+        {kind: paid | local | own | None, route, why_not}. kind is the job's target's (targets.TARGETS), own: its takes are
+        the director's files and nothing starts; route is the one
         job.json names for a paid run, the ledger's route for a local one; why_not is the prepare's refusal sentence.
         The send facts are not read here (they hash the sent files): check-facts and the prepare say them."""
         jid = jb.get("id")
+        if targets.job_target(jb) == fp.OWN:
+            return {"kind": "own", "route": None, "why_not": None}
         kind = targets.TARGETS.get(targets.job_target(jb) or "", {}).get("kind")
         if kind not in ("paid", "local"):
             return {"kind": None, "route": None, "why_not": f"job {jid} names no target the desk runs"}
@@ -2498,10 +2501,10 @@ class RunManager:
         return self._ask_stop(self._gate_tool(project, LOCAL_IN_PANEL), "local", "job", job, "no render of this job is going")
 
     # ------------------------------------------------------------------ an H3 run made by hand in ComfyUI (comfy_hand.py)
-    def _by_hand(self, pdir: Path, job, *act: str) -> dict:
+    def _by_hand(self, pdir: Path, job, *act: str, jdir: Path | None = None) -> dict:
         """One act of comfy_hand.py on a job; its facts. A refusal is the tool's own sentence."""
         try:
-            code, text = self._tool("comfy_hand.py", [str(self._local_dir(pdir, job)), *act, *self._hand_args()], timeout=600)
+            code, text = self._tool("comfy_hand.py", [str(jdir or self._local_dir(pdir, job)), *act, *self._hand_args()], timeout=600)
         except subprocess.TimeoutExpired:
             raise RunError(409, "ComfyUI did not answer in time")
         rows = text.splitlines()
@@ -2548,6 +2551,21 @@ class RunManager:
             if any(p.name == pdir.name and m.get("job") == job for p, m in self._present()):  # it has the next take's number
                 raise RunError(409, "A render of this run is going. Bring the video in when it has ended.")
             return {"ok": True, **self._by_hand(pdir, job, "bring", file, *(["--move"] if move else []))}
+
+    def own_bring(self, project: str, job, file: str, usd: float | None = None, move: bool = False) -> dict:
+        """The director's own video as the next take of a run of any model; usd: what they say it cost. -> {take}."""
+        pdir = self._gate_tool(project, LOCAL_IN_PANEL)
+        return self._caught("the video could not be brought in", self._bring_own, pdir, job, file, usd, move)
+
+    def _bring_own(self, pdir: Path, job, file: str, usd: float | None, move: bool) -> dict:
+        L, jobs = self._ledger(pdir), (pdir / "jobs").resolve()
+        if not any(jb["id"] == job for sc in L.data["scenes"] for jb in sc["jobs"]) or (jdir := (jobs / job).resolve()).parent != jobs:
+            raise RunError(409, "that is not a run of this world")
+        with self._op, self._lock_for(pdir.name):  # no run of it starts meanwhile
+            if any(p.name == pdir.name and m.get("job") == job for p, m in self._present()):  # it has the next take's number
+                raise RunError(409, "This run is being made now. Bring your video in when that has ended.")
+            facts = self._by_hand(pdir, job, "bring", file, "--own", *([f"--usd={usd}"] if usd else []), *(["--move"] if move else []), jdir=jdir)
+        return {"ok": True, "take": facts["take"]}
 
     @staticmethod
     def _caught(generic: str, fn, *args) -> dict:

@@ -63,6 +63,7 @@
 .lk-stack { display: flex; flex-direction: column; gap: 8px; }
 .lk-stack .as-recipes { max-height: 260px; margin-top: 0; }
 .lk-row { display: grid; grid-template-columns: minmax(0, 1.4fr) 6rem minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 4px 0; }
+.lk-row.plain { grid-template-columns: minmax(0, 1fr) 6rem auto; }
 .lk-name { overflow-wrap: anywhere; min-width: 0; }
 .lk-name span { min-width: 0; }
 .as-item-head .more-list { left: auto; right: 0; } /* its button is at the page's right edge */

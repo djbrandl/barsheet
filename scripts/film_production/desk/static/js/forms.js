@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { h, add, clear, fmt, gradePill, button, modal, confirmDialog, spinner, errorText, mediaThumb, field, toast } from "./ui.js";
 import { fieldForm, opAction, runOp, reviewButton, withoutReview, refusalView } from "./form.js";
-import { afterSave, note } from "./bar.js";
+import { afterSave, note, noteTurn, fillMessage } from "./bar.js";
 import { toastUndo } from "./activity.js";
 import { sourceFields } from "./sources.js";
 import { titleOf, shortTitle } from "./names.js";
@@ -652,8 +652,8 @@ function jobBasics(jb) {
 function h3Values(jb) {
   const x = jb.h3 || {};
   return {
-    h3_mode: x.mode, h3_size: x.width && x.height ? `${x.width}x${x.height}` : "", h3_final: !!x.final,
-    continuity: x.continuity, context_from: x.context_from || "", frames_per_segment: x.frames_per_segment, steps: x.steps,
+    h3_mode: x.mode,
+    continuity: x.continuity, context_from: x.context_from || "", frames_per_segment: x.frames_per_segment,
     video: (jb.inputs && jb.inputs.video) || "", images: jb.inputs ? jb.inputs.images : null, audio: jb.inputs ? jb.inputs.audio : null,
   };
 }
@@ -869,12 +869,9 @@ export function openJobForm(ctx, jid) {
           { key: "images", label: "Pictures sent besides the ones above", kind: "int" },
           { key: "audio", label: "Sounds sent besides the ones above", kind: "int" },
           { key: "h3_mode", label: "Mode", kind: "select", options: () => [["", "from its pictures"], ...vocab(cur, "h3_modes")] },
-          { key: "h3_size", label: "Size (WxH)", kind: "text", placeholder: "1280x720" },
-          { key: "h3_final", label: "Final quality", kind: "bool", boxText: "final" },
           { key: "continuity", label: "Continuity", kind: "select", options: () => vocab(cur, "continuity") },
           { key: "context_from", label: "Goes on from (run/take, or none)", kind: "text", placeholder: "none" },
           { key: "frames_per_segment", label: "Frames per segment (a chain)", kind: "int" },
-          { key: "steps", label: "Steps (a chain)", kind: "int" },
         ],
       });
       const grade = gradeBlock(ctx, data, sc, jb, again);
@@ -917,22 +914,32 @@ function picturesOf(data, sc, shots) {
  * Add a job to a scene (job.add); `onAdded(jid)` after the save. The shots no job makes yet are ticked, and with each shot the
  * pictures of its cast and places: what is ticked is what the job sends, no more than its model takes.
  */
-/** only: the shots it begins with; without it, every shot of the scene no job makes yet. */
+/** only: the shots it begins with; without it, every shot of the scene no job makes yet, or every shot if all have one. */
 export function openJobAdd(ctx, scene, onAdded, only) {
   return formDialog(ctx, "Add a run", {
     build: (data, again, close, added) => {
-      const at = { scene: scene || (arr(data.model.scenes)[0] || {}).sid || "", target: "seedance", shots: [], out: new Set() };
+      const at = { scene: scene || (arr(data.model.scenes)[0] || {}).sid || "", target: "", shots: [], out: new Set() };
       const sc = () => sceneOf(data, at.scene);
-      const free = () => { const made = arr(sc() && sc().jobs).flatMap((j) => arr(j.shots)); return arr(sc() && sc().shots).map((x) => x.id).filter((x) => !made.includes(x)); };
+      const free = () => { const made = arr(sc() && sc().jobs).flatMap((j) => arr(j.shots)); const all = arr(sc() && sc().shots).map((x) => x.id), left = all.filter((x) => !made.includes(x)); return left.length ? left : all; };
+      // the model of the last run of this scene, or of the film; a film with no run yet begins with the free one
+      at.target = [...arr(data.model.scenes).flatMap((s) => arr(s.jobs)), ...arr(sc() && sc().jobs)].map((j) => j.target).filter((t) => t && t !== "own").pop() || "h3";
       const shotBox = h("div", { class: "fm-checks", attrs: { role: "group", "aria-label": "Shots" } });
       const pictureBox = h("div", { attrs: { role: "group", "aria-label": "Pictures it sends" } });
       const key = (p) => `${p.what}:${p.name}`;
       const tick = (checked, onChange, disabled = false) => h("input", { type: "checkbox", checked, disabled, on: { change: (e) => onChange(e.target.checked) } });
+      let form = null;
+      /** As long as its shots are, until another length is typed. */
+      const span = () => {
+        const s = arr(sc() && sc().shots).filter((x) => at.shots.includes(x.id)).map((x) => arr(x.range_s)).reduce((n, [a, b]) => n + (b > a ? b - a : 0), 0);
+        return s > 0 ? Math.round(s * 100) / 100 : "";
+      };
+      const values = () => ({ scene: at.scene, target: at.target, duration: span() });
       const paintShots = () => {
         const all = arr(sc() && sc().shots);
         add(clear(shotBox), all.length ? all.map((x) => h("label", { class: "fm-checkitem small" }, tick(at.shots.includes(x.id), (on) => {
           at.shots = all.map((y) => y.id).filter((y) => (y === x.id ? on : at.shots.includes(y)));
           paintPictures();
+          form.refresh(values());
         }), " ", shortTitle(`shot:${x.id}`))) : h("span", { class: "small faint" }, "The scene has no shots."));
       };
       const limit = () => { const n = ((sc() || {}).pictures || {})[at.target]; return n === null || n === undefined ? Infinity : n; };
@@ -950,24 +957,31 @@ export function openJobAdd(ctx, scene, onAdded, only) {
       const start = () => { at.shots = only && at.scene === scene ? only : free(); at.out = new Set(); paintShots(); paintPictures(); };
       start();
       const own = (el, send) => ({ kind: "own", always: true, control: () => ({ el, get: () => null, set: () => {}, focus: () => {} }), send: () => ({ value: send() }) });
+      const fill = h("input", { type: "checkbox", checked: true });
+      const fillRow = h("label", { class: "fm-checkitem small" }, fill, " Have Claude write its prompt and choose its settings. Nothing is started.");
       const fields = [
-        { key: "scene", label: "Scene", kind: "select", required: true, options: () => arr(data.model.scenes).map((s) => [s.sid, titleOf(`scene:${s.sid}`)]), onPick: (v) => { at.scene = v; start(); } },
+        { key: "scene", label: "Scene", kind: "select", required: true, options: () => arr(data.model.scenes).map((s) => [s.sid, titleOf(`scene:${s.sid}`)]), onPick: (v) => { at.scene = v; start(); form.refresh(values()); } },
         { key: "name", label: "Name", kind: "text", hint: "Empty: it is called after its shots." },
-        { key: "duration", label: "Length (seconds)", kind: "num" },
-        { key: "target", label: "Model", kind: "select", options: () => vocab(data, "targets").map((t) => [t, (data.model.vocab.target_labels || {})[t] || t]), onPick: (v) => { at.target = v; paintPictures(); } },
+        { key: "duration", label: "Length (seconds)", kind: "num", always: true },
+        { key: "target", label: "Model", kind: "select", always: true, options: () => vocab(data, "targets").map((t) => [t, (data.model.vocab.target_labels || {})[t] || t]), onPick: (v) => { at.target = v; paintPictures(); for (const x of [fillRow, pictureBox]) x.closest(".fm-row").hidden = v === "own"; } },
         { key: "grade", label: "Meant as", kind: "select", options: () => [["", "Not said"], ...vocab(data, "grades").map((g) => [g, g === "draft" ? "A draft, to try things" : g === "final" ? "The final one" : g])] },
         { key: "shots", label: "Shots", ...own(shotBox, () => at.shots) },
         { key: "pictures", label: "Pictures it sends", ...own(pictureBox, () => sent().map((p) => ({ [p.what]: p.name }))) },
+        { key: "fill", label: "Prompt and settings", ...own(fillRow, () => undefined) }, // the page's own: never sent
       ];
-      const form = fieldForm({
-        project: ctx.project, op: "job.add", fixed: { id: data.model.next.job }, fields, values: { scene: at.scene, target: at.target }, saveLabel: "Add the run", model: data.model,
+      form = fieldForm({
+        project: ctx.project, op: "job.add", fixed: { id: data.model.next.job }, fields, values: values(), saveLabel: "Add the run", review: false, model: data.model,
         onSaved: async (res) => {
           const jid = res.change && typeof res.change.item === "string" ? res.change.item.replace(/^job:/, "") : null;
           added(res, jid && onAdded ? { go: () => onAdded(jid) } : {});
           await refreshAll(ctx).catch(() => {});
+          if (jid && fill.checked && at.target !== "own") {
+            ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: fillMessage(jid, at.target) });
+            noteTurn("Claude is writing its prompt and choosing its settings. Nothing is started.");
+          }
         },
       });
-      return { el: form.el };
+      return form;
     },
   });
 }

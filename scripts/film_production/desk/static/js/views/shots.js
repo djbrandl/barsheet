@@ -14,10 +14,13 @@ import { stepHref, QUEUE_HREF } from "../nav.js";
 import { carrierOf, sceneOfShot } from "../place.js";
 import { continuityLines } from "../continuity.js";
 import { askDraft } from "../routines.js";
-import { setBar, afterSave, note, noteTurn, briefMessage, catchUp } from "../bar.js";
+import { setBar, afterSave, note, noteTurn, briefMessage, fillMessage, catchUp } from "../bar.js";
 import { onPath } from "../path.js";
 import { redraw, props, madeBy, whoKey, nameHead, links, chipList, plainHead, columns } from "../thing.js";
 import { openByHand } from "../byhand.js";
+import { ownVideo, openOwnVideo } from "../ownvideo.js";
+import { loraStack, sendLoras } from "../looks.js";
+import { tipsOf, setTips, dropTips, onTips } from "../tips.js";
 import { titleOf, shortTitle, inWords, known, say } from "../names.js";
 import { loadFilm } from "../filmstrip.js";
 import { MODELS } from "../words.js";
@@ -26,7 +29,8 @@ const RESOLUTIONS = ["480p", "720p", "1080p"];
 const PRICE_DEBOUNCE_MS = 400;
 
 let S = null; // the state of the mounted view; null while unmounted
-const TYPED = new Map(); // "<project>\n<job>" -> a prompt typed and not saved
+const TYPED = new Map(); // typedKey -> a prompt typed and not saved: a prompt is written for one model
+const typedKey = (job) => `${S.project}\n${job.id}\n${job.target}`;
 const AWAITED = new Map(); // "<project>\n<job>" -> the version Claude was asked to rewrite: the next one is shown with what it changed
 
 const enc = encodeURIComponent;
@@ -110,7 +114,7 @@ export function awaitRewrite(project, job) {
 
 function rewrite(job) {
   awaitRewrite(S.project, job);
-  S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: briefMessage(job.id, job.target) });
+  S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: (job.prompt && job.prompt.v ? briefMessage : fillMessage)(job.id, job.target) });
   noteTurn(`Claude is ${job.prompt && job.prompt.v ? "rewriting" : "writing"} the prompt. It is shown here when it is done; nothing is started.`);
 }
 
@@ -176,6 +180,7 @@ export default {
     };
     el.classList.add("framed");
     S = mine;
+    mine.deaf = onTips((project, job) => { if (S === mine && project === mine.project && mine.jobKey === job) paintTips(); });
     add(el, spinner());
     let data;
     try {
@@ -218,6 +223,7 @@ export default {
 
   unmount() {
     if (S) {
+      S.deaf();
       clearTimeout(S.priceTimer);
       clearTimeout(S.runTimer);
       clearTake();
@@ -345,15 +351,20 @@ function renderDetail() {
     if (P.local && ["ready", "refused"].includes(P.local.now().phase)) P.local.prepare();
   }
   // the run's own facts moved (its model, quality or prompt changed here): the server is asked again whether and how it runs
-  const jobKey = JSON.stringify([job.grade, job.run, job.prompt, job.pictures, job.quality && job.quality.now, job.duration_s, job.guide && job.guide.name, job.takes.length]);
+  const jobKey = JSON.stringify([job.grade, job.run, job.prompt, job.pictures, job.settings, job.duration_s, job.guide && job.guide.name, job.takes.length]);
   if (jobKey !== P.jobFacts) {
     if (P.jobFacts !== undefined && S.tk) S.tk.facts = S.tk.quote = S.tk.refused = null;
     P.jobFacts = jobKey;
   }
   const m = modelJob(job);
-  redraw(P.right, [titleOf(thread(job)), titleOf(`scene:${job.scene}`), job.shots.map((id) => shortTitle(`shot:${id}`)), job.made, job.target, job.quality, job.duration_s, job.grade, job.history, job.replaces, job.carries_on,
+  redraw(P.right, [titleOf(thread(job)), titleOf(`scene:${job.scene}`), job.shots.map((id) => shortTitle(`shot:${id}`)), job.made, job.target, job.settings, job.duration_s, job.grade, job.history, job.replaces, job.carries_on,
     job.guide && [job.guide.name, job.guide.exists], m && m.refs, arr(m && m.refs).map((r) => pictureName(entryOf(r.ref))), job.takes.map((t) => [t.n, titleOf(`take:${job.id}/${t.n}`)])], () => rightView(job, m));
+  if (P.kind === "own") {
+    paintOwn(job);
+    return void renderBar();
+  }
   paintPrompt(job);
+  paintTips();
   patch(P.locks, JSON.stringify([job.locks || [], job.continuity]), () => locksView(job));
   if (P.cap) patch(P.cap, JSON.stringify([job.cap, job.spend]), () => capView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countLine(job, S.data.caps));
@@ -388,6 +399,11 @@ function buildJobPane(job, runSig) {
   P.pkg = packagePanel(S.ctx, job.id, P.out);
   P.pkgRev = S.ctx.data ? S.ctx.data.rev : null;
   S.pane = P;
+  if (kind === "own") {
+    P.own = ownVideo(S.ctx, job, () => finishRun());
+    add(clear(S.detail), columns(h("div", { class: "run-left" }, P.head, P.own.el), h("div", {}, P.right)));
+    return;
+  }
   buildPrompt(job, P);
   let sends = [P.sends];
   if (kind === "local") {
@@ -404,7 +420,57 @@ function buildJobPane(job, runSig) {
   if (P.price) P.price();
 }
 
+/** What stands over the drop box of a run whose takes are the director's own files. */
+function paintOwn(job) {
+  redraw(S.pane.head, [job.earlier && job.earlier.length, job.takes.length], () => h("div", {}, h("h2", {}, "Your own video"),
+    h("p", { class: "muted" }, `Nothing is made here: no prompt, no settings, no cost. Drop a video in, and it is this run's next take, to watch and pick like any other.${arr(job.earlier).length ? " The prompts it had are kept: choose their model again and they come back." : ""}`)));
+}
+
 // ---- its properties
+const H3_SIZES = [["1344x768", "1344 x 768, wide"], ["1280x704", "1280 x 704, wide"], ["960x544", "960 x 544, wide and quicker"], ["768x1344", "768 x 1344, tall"], ["544x960", "544 x 960, tall and quicker"], ["1024x1024", "1024 x 1024, square"]];
+const whole = (what) => (v) => { if (String(v).trim() === "") return ""; const n = Number(v); if (!Number.isInteger(n) || n < 0) throw new Error(`${what} is a whole number, or empty.`); return n; };
+
+/** What the run's model can be set to, as rows beside its length. */
+function settingRows(job, set, made) {
+  const { quality, aspect, sound, h3 } = job.settings || {};
+  const row = (key, label, more) => ({ key, label, by: made[key], body: set(key), ...more });
+  if (h3) return [
+    row("h3_size", "Size", { kind: "pick", value: h3.size, options: H3_SIZES, show: (v) => v.replace("x", " x ") }),
+    h3.chain ? null : row("h3_final", "Quality", { kind: "select", value: h3.final ? "1" : "0", options: [["0", "Draft, quicker"], ["1", "Final, slower"]], parse: (v) => v === "1" }),
+    row("steps", "Steps", { kind: "num", value: h3.steps_set ? h3.steps : "", placeholder: `${h3.steps}, the usual`, parse: whole("The number of steps") }),
+    h3.chain ? null : row("h3_seed", "Seed", { kind: "num", value: h3.seed, placeholder: "Another each time", parse: whole("A seed") }),
+    h3.chain ? null : { key: "h3_loras", label: "LoRAs", by: made.h3_loras, node: h("div", { class: "props-say" }, h3.loras.map((x) => h("div", {}, `${loraWords(x.lora)}, ${x.strength}`)),
+      h("button", { type: "button", class: "linkish", dataset: { key: "loras" }, on: { click: () => openLoras(job, h3.loras) } }, h3.loras.length ? "Change them" : "None. Add one")) },
+  ];
+  if (!quality) return [];
+  return [
+    row("quality", "Quality", { kind: "select", value: quality.now, options: quality.choices }),
+    row("aspect", "Shape", { kind: "select", value: aspect.now, options: aspect.choices }),
+    row("sound", "Sound", { kind: "select", value: sound ? "1" : "0", options: [["1", "The model makes it"], ["0", "Silent"]], parse: (v) => v === "1" }),
+  ];
+}
+
+const loraWords = (path) => String(path).split("/").pop().replace(/\.safetensors$/, "");
+
+/** The LoRAs an H3 run is made with, in order, each with its strength. */
+function openLoras(job, now) {
+  const out = h("div", { class: "hint red", attrs: { role: "alert" } });
+  const stack = loraStack(() => { out.textContent = ""; }, true);
+  stack.set(now.map((x) => ({ path: x.lora.replaceAll("/", "\\"), strength: String(x.strength), on: true, trigger: "" })));
+  modal({ title: `LoRAs of ${titleOf(thread(job))}`, wide: true, body: [h("p", { class: "muted small" }, "They change the look or the motion of this run only. Any trigger words go in the prompt."), stack.el, out],
+    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Save", kind: "primary", onClick: async (close) => {
+      const got = sendLoras(stack.get());
+      if (got.error) return void (out.textContent = got.error);
+      try {
+        const res = await api.set(S.project, { op: "job.set", scene: job.scene, id: job.id, h3_loras: got.value.map((x) => ({ lora: x.path.replaceAll("\\", "/"), strength: x.strength })) });
+        close();
+        afterSave(S.ctx, res, "Saved.");
+        await afterWrite(S.project);
+      } catch (e) { out.textContent = errorText(e); }
+    } }] });
+  stack.focus();
+}
+
 function rightView(job, m) {
   const ctx = S.ctx;
   const key = thread(job);
@@ -422,17 +488,16 @@ function rightView(job, m) {
       people.map((k) => [k.slice(k.indexOf(":") + 1), hrefOf("assets", k)])],
     [chipList(`${job.takes.length} takes`, job.takes.map((t) => [titleOf(`take:${job.id}/${t.n}`), jobHref(ctx, "pick", job, t.n)]))], "Gave back"),
     props(ctx, key, [
-      { key: "target", label: "Model", kind: "select", value: job.target, options: Object.entries(MODELS), by: made.target, body: set("target") },
-      job.quality ? { key: "quality", label: "Quality", kind: "select", value: job.quality.now, options: job.quality.choices, by: made.quality, body: set("quality") } : null,
+      { key: "target", label: "Model", kind: "select", value: job.target, options: Object.entries(MODELS), by: made.target, body: set("target"), said: "Saved. Each model keeps its own prompt and settings." },
       { key: "duration", label: "Length", kind: "text", value: seconds(job.duration_s), by: made.duration_s, made: "duration_s", body: set("duration"),
         parse: (v) => { const n = Number(String(v).replace(/\s*s$/i, "").replace(",", ".")); if (!(n > 0)) throw new Error("The length is a number of seconds above 0."); return n; } },
+      ...settingRows(job, set, made),
       { key: "shots", label: "Films", kind: "checks", value: job.shots, options: all.map((id) => [id, shortTitle(`shot:${id}`)]), by: made.shots, body: set("shots"), empty: "The scene has no shots" },
       { key: "grade", label: "Meant as", kind: "select", value: job.grade, options: [["draft", "A draft, to try things"], ["final", "The final one"]], body: set("grade", "job.grade") },
-      job.guide ? { key: "guide", label: "Guide video", node: h("div", { class: "props-say" }, h("button", { type: "button", class: "linkish", on: { click: () => openFile(job.guide, S.project) } }, job.guide.name), job.guide.exists ? null : " (not on disk)") } : null,
+      job.guide && job.target !== "own" ? { key: "guide", label: "Guide video", node: h("div", { class: "props-say" }, h("button", { type: "button", class: "linkish", on: { click: () => openFile(job.guide, S.project) } }, job.guide.name), job.guide.exists ? null : " (not on disk)") } : null,
       job.carries_on ? { key: "carries", label: "Goes on from", node: h("div", { class: `props-say${job.carries_on.there ? "" : " amber"}` }, inWords(`take:${job.carries_on.take}`), job.carries_on.there ? null : ": not a take yet") } : null,
     ]),
-    h("h2", {}, "Pictures it sends"),
-    picturesView(job, refs),
+    job.target === "own" ? null : [h("h2", {}, "Pictures it sends"), picturesView(job, refs)],
     whoKey(Object.values(made).includes("ai")));
 }
 
@@ -484,16 +549,17 @@ function addPicture(job, refs) {
 
 // ---- its prompt
 function buildPrompt(job, P) {
-  const key = `${S.project}\n${job.id}`;
+  P.boxKey = typedKey(job); // whose words stand in the box
   P.area = h("textarea", { class: "prompt-box", placeholder: "No prompt yet. Write it here, or have Claude write it from the shots.", dataset: { kept: "", key: `prompt:${job.id}` }, attrs: { "aria-label": "Prompt" } });
   P.area.addEventListener("input", () => {
-    if (P.area.value !== P.area.defaultValue) TYPED.set(key, P.area.value);
-    else TYPED.delete(key);
+    if (P.area.value !== P.area.defaultValue) TYPED.set(P.boxKey, P.area.value);
+    else TYPED.delete(P.boxKey);
     renderBar();
   });
   P.area.addEventListener("keydown", (e) => { if (e.key === "s" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (typed(P)) savePrompt(); } });
   P.changes = h("div", { hidden: true });
-  add(P.text, P.changes, P.area);
+  P.tips = h("div", { class: "tips", hidden: true, attrs: { "aria-live": "polite" } });
+  add(P.text, P.tips, P.changes, P.area);
 }
 
 const typed = (P) => P.area.value !== P.area.defaultValue;
@@ -502,18 +568,21 @@ const typed = (P) => P.area.value !== P.area.defaultValue;
 async function paintPrompt(job) {
   const P = S.pane;
   const p = job.prompt;
-  const key = `${S.project}\n${job.id}`;
-  const sig = JSON.stringify([p && [p.v, p.mark, p.file && p.file.bytes, arr(p.versions).length], job.made && job.made.prompt]);
+  const key = typedKey(job);
+  const sig = JSON.stringify([job.target, p && [p.v, p.mark, p.file && p.file.bytes, arr(p.versions).length], job.made && job.made.prompt]);
   if (P.promptSig === sig) return;
   const before = P.promptV;
   P.promptSig = sig;
   P.promptV = p ? p.v : null;
   const vs = arr(p && p.versions).map((x) => x.v);
-  const prev = p ? vs[vs.indexOf(p.v) + 1] : null;
+  const older = p ? arr(p.versions).slice(vs.indexOf(p.v) + 1) : [];
+  const prev = (older.find((x) => !x.for || x.for === job.target) || {}).v || null; // another model's prompt is another text
   const many = vs.length > 1;
   add(clear(P.head), h("div", { class: "row wrap prompt-head" }, h("h2", {}, "Prompt"),
-    p ? versionMenu(S.project, { scope: job.id, kind: "prompt", text: true, what: `the prompt of ${titleOf(thread(job))}` }, p, promptMoved) : null,
+    p ? versionMenu(S.project, { scope: job.id, kind: "prompt", text: true, what: `the prompt of ${titleOf(thread(job))}` }, p, promptMoved)
+      : arr(job.earlier).length ? versionMenu(S.project, { scope: job.id, kind: "prompt", text: true, what: `the prompt of ${titleOf(thread(job))}` }, { v: null, versions: job.earlier }, promptMoved) : null,
     prev ? P.look = button("What changed", { small: true, kind: "ghost", title: `Against ${prev}, the version before it`, onClick: () => showChanges(job, prev, P.changes.hidden) }) : null,
+    P.look2 = button("Review my prompt", { small: true, kind: "ghost", title: "Claude reads it against the model's guide and your shots, and suggests changes. You apply the ones you want.", onClick: () => reviewPrompt(currentJob()) }),
     h("span", { class: "small faint" }, p ? "Type to change it." : null),
     madeBy(S.ctx, thread(job), "prompt", (job.made || {}).prompt)));
   P.changes.hidden = true;
@@ -528,6 +597,7 @@ async function paintPrompt(job) {
   }
   if (!S || S.pane !== P || P.promptSig !== sig) return;
   P.area.defaultValue = text;
+  P.boxKey = key;
   P.area.value = TYPED.has(key) ? TYPED.get(key) : text;
   if (P.area.value === text) TYPED.delete(key);
   renderBar();
@@ -572,15 +642,75 @@ async function savePrompt() {
   const P = S.pane;
   const job = currentJob();
   const text = P.area.value;
-  if (!text.trim()) return void toast("Write the prompt first.", "error");
+  if (!text.trim()) return void clearPrompt(job);
   const res = await attempt(() => api.set(S.project, { op: "text.new", scope: job.id, kind: "prompt", text }));
   if (!res || !S) return;
-  TYPED.delete(`${S.project}\n${job.id}`);
+  TYPED.delete(typedKey(job));
   P.area.defaultValue = text;
   P.saved = true;
   afterSave(S.ctx, res, "Saved. The next take uses it.");
   renderBar();
   await promptMoved();
+}
+
+/** The prompt taken out of use: the run has none until one is written, and the old one stays among its versions. */
+async function clearPrompt(job) {
+  if (!job.prompt || !job.prompt.v) return void toast("Write the prompt first.", "error");
+  const res = await attempt(() => api.set(S.project, { op: "prompt.clear", id: job.id, v: job.prompt.v }));
+  if (!res || !S) return;
+  TYPED.delete(typedKey(job));
+  dropTips(S.project, job.id);
+  S.pane.area.defaultValue = "";
+  S.pane.saved = true;
+  afterSave(S.ctx, res, "The prompt is cleared.");
+  renderBar();
+  await promptMoved();
+}
+
+// ---- what Claude suggests about it
+function reviewPrompt(job) {
+  const text = S.pane.area.value;
+  if (!text.trim()) return void toast("Write the prompt first.", "error");
+  const said = S.ctx.reviewPrompt({ job: job.id, text, label: titleOf(thread(job)) });
+  if (said) toast(said, "info");
+}
+
+/** Each suggestion beside the prompt: why, the words it changes, and the press that puts them in the box. */
+function paintTips() {
+  const P = S && S.pane;
+  const job = S && currentJob();
+  if (!P || !P.tips || !job) return;
+  const t = tipsOf(S.project, job.id);
+  P.tips.hidden = !t;
+  clear(P.tips);
+  if (!t) return;
+  t.target = t.target || job.target;
+  if (t.target !== job.target) return void dropTips(S.project, job.id); // they were for another model's prompt
+  for (const x of t.rows) if (x.done && P.area.value.includes(x.old) && !(x.new && P.area.value.includes(x.new))) x.done = false; // taken back
+  const shut = button("Close", { small: true, kind: "ghost", onClick: () => dropTips(S.project, job.id) });
+  if (t.going) return void add(P.tips, h("div", { class: "tips-head" }, h("span", { class: "muted" }, spinner(), " Claude is reading your prompt. You can go on typing."), shut));
+  const open = t.rows.filter((x) => !x.done);
+  const apply = (rows) => {
+    const at = P.area.value;
+    let text = at;
+    for (const x of rows) {
+      if (!text.includes(x.old)) { x.gone = true; continue; }
+      text = text.replace(x.old, () => x.new);
+      x.done = true;
+    }
+    if (text !== at) {
+      if (!P.area.hidden) P.area.focus();
+      P.area.value = text;
+      P.area.dispatchEvent(new Event("input"));
+    }
+    paintTips();
+  };
+  add(P.tips, h("div", { class: "tips-head" }, h("b", {}, t.rows.length ? `${t.rows.length} ${t.rows.length === 1 ? "suggestion" : "suggestions"}` : "Nothing to change. The chat says how it stands."),
+    open.length > 1 ? button(`Apply all ${open.length}`, { small: true, onClick: () => apply(open) }) : null, shut),
+  t.rows.length ? h("ol", {}, t.rows.map((x) => h("li", { class: x.done ? "done" : "" }, h("div", { class: "tip" }, h("div", {}, h("p", {}, x.why),
+    x.done ? null : h("p", { class: "tip-words" }, h("del", { class: "old" }, x.old), " ", x.new ? h("ins", { class: "new" }, x.new) : null),
+    x.gone && !x.done ? h("p", { class: "small amber" }, "The prompt does not have these words any more.") : null),
+  x.done ? h("span", { class: "small muted" }, "In the prompt") : button("Apply", { small: true, onClick: () => apply([x]) }))))) : null);
 }
 
 /** After another version of the prompt came into use. */
@@ -624,11 +754,28 @@ const busyElsewhere = (rs) => (rs.elsewhere && rs.other ? `Another run is going:
 /** {state, main, others} for where the run stands. */
 function barOf(job) {
   const P = S.pane;
-  if (typed(P)) return { sig: "typed", state: "You changed the prompt.", main: { label: "Save the prompt", onClick: savePrompt }, others: [{ label: "Drop my changes", onClick: () => { P.area.value = P.area.defaultValue; TYPED.delete(`${S.project}\n${job.id}`); renderBar(); } }] };
-  if (!job.prompt || !job.prompt.v) return { state: "A run needs a prompt.", main: { label: "Have Claude write the prompt", icon: "claude", onClick: () => rewrite(job) } };
+  if (P.kind === "own") {
+    const last = job.takes.filter((t) => t.made_with && t.made_with.own).pop();
+    const put = { label: "Add your video", icon: "add", onClick: () => P.own.choose() };
+    return last ? { state: `${titleOf(`take:${job.id}/${last.n}`)} is here.`, main: { label: `Watch Take ${last.n}`, href: jobHref(S.ctx, "pick", job, last.n) }, others: [{ ...put, label: "Add another" }] }
+      : { state: "It waits for your video.", main: put };
+  }
+  if (typed(P)) return { sig: `typed ${!P.area.value.trim()}`, state: P.area.value.trim() ? "You changed the prompt." : "You emptied the prompt. Claude can write a new one once it is cleared.", main: { label: P.area.value.trim() ? "Save the prompt" : "Clear the prompt", onClick: savePrompt }, others: [{ label: "Drop my changes", onClick: () => { P.area.value = P.area.defaultValue; TYPED.delete(typedKey(job)); renderBar(); paintTips(); } }] };
+  if (!job.prompt || !job.prompt.v) return { state: "A run needs a prompt.", main: { label: "Have Claude write the prompt", icon: "claude", onClick: () => rewrite(job) }, others: [ownOther(job)] };
   const why = runOf(job).why_not;
-  if (!P.kind) return { state: why ? say(String(why).replace(/\.?$/, "."), job.scene) : "This run cannot start; the desk gave no reason.", main: null };
-  return P.kind === "local" ? withHand(job, localBar(job, P.local.now())) : paidBar(job);
+  if (!P.kind) return { state: why ? say(String(why).replace(/\.?$/, "."), job.scene) : "This run cannot start; the desk gave no reason.", main: null, others: [ownOther(job)] };
+  return withOwn(job, P.kind === "local" ? withHand(job, localBar(job, P.local.now())) : paidBar(job));
+}
+
+const ownOther = (job) => ({ label: "Use my own video", key: "own", title: "A video made anywhere becomes this run's next take", onClick: () => openOwnVideo(S.ctx, job, () => finishRun()) });
+
+/** The director's own video goes into any run that is not being made now; what does not fit in the bar is in More, the queue first. */
+function withOwn(job, b) {
+  if (b.going) return b;
+  const all = [...arr(b.others), ...arr(b.over)];
+  const queue = all.filter((x) => x.key === "queue");
+  const row = [...all.filter((x) => x.key !== "queue"), ownOther(job), ...queue];
+  return { ...b, others: row.slice(0, 3), over: row.slice(3) };
 }
 
 const queueOther = (job) => {
@@ -637,12 +784,12 @@ const queueOther = (job) => {
     : { label: "Queue it", key: "queue", title: "Puts it in the list of runs to start next. You start each one yourself.", onClick: async () => { const d = await attempt(() => api.queueAdd(S.project, job.id), "It is in the queue. You start each run there yourself."); if (S && d) { S.ctx.refreshProjects().catch(() => {}); loadQueue(); } } };
 };
 
-/** A run on this PC can be made by hand in ComfyUI at any moment; the queue goes to More when the bar is full. */
+/** A run on this PC can be made by hand in ComfyUI at any moment. */
 function withHand(job, b) {
   const hand = { label: "Make it in ComfyUI", key: "by-hand", icon: "settings", title: "Change the workflow and run it there, then bring the video back", onClick: () => openByHand(S.ctx, job, () => finishRun()) };
   const others = arr(b.others);
   const all = [...others.filter((x) => x.key !== "queue"), hand, ...others.filter((x) => x.key === "queue")];
-  return { ...b, others: all.slice(0, 2), over: all.slice(2) };
+  return { ...b, others: all };
 }
 
 /** Start, with what mends a missing thing before it or beside it. */
@@ -660,7 +807,7 @@ function startBar(job, state, go, mend, rs) {
 function localBar(job, L) {
   const last = job.takes[job.takes.length - 1];
   const goes = (label, more = {}) => ({ label, icon: "start", ...more });
-  if (L.phase === "running") return { state: L.stopping ? "Stopping it..." : "Being made on this PC. You can leave this page.", others: [{ label: L.stopping ? "Stopping..." : "Stop", icon: "stop", key: "stop", disabled: L.stopping, title: "Ends this render and takes it out of ComfyUI; anything else there goes on", onClick: () => S.pane.local.halt() }] };
+  if (L.phase === "running") return { going: true, state: L.stopping ? "Stopping it..." : "Being made on this PC. You can leave this page.", others: [{ label: L.stopping ? "Stopping..." : "Stop", icon: "stop", key: "stop", disabled: L.stopping, title: "Ends this render and takes it out of ComfyUI; anything else there goes on", onClick: () => S.pane.local.halt() }] };
   if (L.phase === "ended" && !L.earlier && L.run && L.run.state === "stopped") return { state: /may still/.test(L.run.said || "") ? h("span", { class: "red" }, "You stopped it, but ComfyUI may still be working on it: look at its queue.") : "You stopped it. No take was made.", main: { label: "Start again", onClick: () => S.pane.local.prepare() } };
   if (L.phase === "ended" && !L.earlier) {
     const done = L.run && L.run.state === "done";
@@ -690,9 +837,9 @@ function paidBar(job) {
   if (phase === "loading") return { state: "Reading what it would send..." };
   if (phase === "error") return { state: h("span", { class: "red" }, S.runError), sig: S.runError, main: { label: "Check again", onClick: () => loadRun() } };
   if (phase === "none") return { state: "No runner is set up on this desk." };
-  if (phase === "running") return { state: "Being made. You can leave this page.", others: [queueOther(job)] };
-  if (phase === "starting") return { state: "Starting..." };
-  if (phase === "preparing") return { state: tk.upTo === null ? "Asking for the price. Nothing is charged." : `Starting. It goes out when the exact price is ${money(tk.upTo)} or less.` };
+  if (phase === "running") return { going: true, state: "Being made. You can leave this page.", others: [queueOther(job)] };
+  if (phase === "starting") return { going: true, state: "Starting..." };
+  if (phase === "preparing") return { going: true, state: tk.upTo === null ? "Asking for the price. Nothing is charged." : `Starting. It goes out when the exact price is ${money(tk.upTo)} or less.` };
   const [, open] = requestsOf(st, job.id);
   if (phase === "refused") {
     const r = tk.refused;
@@ -746,6 +893,7 @@ function renderBar() {
   const said = titleOf(key);
   setBar({ state: b.state, main: b.main, others, what: said, more: [
     job.prompt && job.prompt.v ? ["Have Claude rewrite the prompt", () => rewrite(job)] : null,
+    job.prompt && job.prompt.v ? ["Clear the prompt", () => clearPrompt(job)] : null,
     ["Every setting of this run", () => openJobForm(S.ctx, job.id)],
     ["Add another run", () => openJobAdd(S.ctx, job.scene, (jid) => S && S.ctx.navigate(jobHref(S.ctx, "shots", { id: jid })))],
     ...arr(b.over).map((x) => [x.label, x.onClick || (() => S.ctx.navigate(x.href))]),
@@ -774,7 +922,7 @@ function paidSection(job, P) {
   S.tk = createTake(job.id);
   const jobId = job.id;
   const seconds = h("input", { class: "input", type: "number", min: "0", step: "any", value: job.duration_s ? String(job.duration_s) : "" });
-  const res = h("select", { class: "select" }, RESOLUTIONS.map((r) => h("option", { value: r, selected: !!job.quality && job.quality.res === r }, r)));
+  const res = h("select", { class: "select" }, RESOLUTIONS.map((r) => h("option", { value: r, selected: !!job.settings && !!job.settings.quality && job.settings.quality.res === r }, r)));
   const guideSecs = h("input", { class: "input", type: "number", min: "0", step: "any", value: String(job.guide ? job.duration_s || 0 : 0) });
   P.inputs = { seconds, res, guideSecs };
 

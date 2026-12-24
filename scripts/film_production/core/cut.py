@@ -35,6 +35,16 @@ def take_of_request(jb: dict, rid) -> dict | None:
     return next((t for t in jb["takes"] if t.get("request_id") == rid), None) if rid else None
 
 
+def take_of_file(jb: dict, sha1: str) -> dict | None:
+    """The job's take that is this very file."""
+    return next((t for t in jb["takes"] if t.get("sha1") == sha1), None) if sha1 else None
+
+
+def files_held(jb: dict) -> set[tuple]:
+    """(size, sha1) of every file that is a take of the job."""
+    return {(t.get("bytes"), t.get("sha1")) for t in jb["takes"]}
+
+
 def numbers(jb: dict) -> list[int]:
     return sorted({t["n"] for t in jb["takes"] if isinstance(t.get("n"), int)})
 

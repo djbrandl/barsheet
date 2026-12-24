@@ -283,6 +283,8 @@ export const api = {
   comfyExport: (p, job) => request("POST", pUrl(p, "/comfy/export"), { job }),
   comfyFound: (p, job) => request("POST", pUrl(p, "/comfy/found"), { job }),
   comfyBring: (p, body) => request("POST", pUrl(p, "/comfy/bring"), body),
+  /** The director's own video as a run's next take: {job, file, usd?} -> {take}. */
+  ownBring: (p, body) => request("POST", pUrl(p, "/own/bring"), body),
   /** The ComfyUI workspace's Krea recipes whose name holds the words: {recipes: [{name, settings}], more, there}. */
   recipes: (words) => request("GET", `/api/recipes?q=${encodeURIComponent(words)}`),
   /** What the Krea guide says goes in each of a prompt's nine fields: {fields: [{key, label, words}], there}. */
@@ -291,6 +293,7 @@ export const api = {
   builds: () => request("GET", "/api/builds"),
   /** The Krea LoRAs on this PC whose folder and name hold the words: {loras: [row], more, there}. */
   loras: (words) => request("GET", `/api/loras?q=${encodeURIComponent(words)}`),
+  h3Loras: (words) => request("GET", `/api/loras?for=h3&q=${encodeURIComponent(words)}`),
   /** One wanted picture on this PC (Krea 2): prepare {id, mark: the assets read's, of what the card showed}, start {quote, confirm: id}, stop {id}. */
   stillPrepare: (p, body) => request("POST", pUrl(p, "/still/prepare"), body),
   stillStart: (p, body) => request("POST", pUrl(p, "/still/start"), body),

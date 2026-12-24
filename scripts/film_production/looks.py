@@ -242,6 +242,7 @@ def builds(home: Path, words: str = "") -> dict:
 
 
 LORAS = "loras/krea2"  # the Krea LoRAs, one folder per function, under models
+H3_LORAS = "loras/h3"
 STYLE = "style"  # the function whose LoRAs start on
 _tables: dict[str, tuple] = {}
 
@@ -316,11 +317,11 @@ def trigger_of(home: Path, path: str) -> tuple[str, str]:
     return words, "" if clear else note[:TRIGGER_MAX]
 
 
-def find_loras(home: Path, words: str = "", limit: int = FOUND_MAX) -> dict:
-    """The Krea LoRAs on this PC whose folder and name hold every word, each as the row a look would take: {loras: [{path,
+def find_loras(home: Path, words: str = "", limit: int = FOUND_MAX, under: str = LORAS) -> dict:
+    """The Krea LoRAs (or another model's, `under` models) on this PC whose folder and name hold every word, each as the row a look would take: {loras: [{path,
     name, folder, strength, on, trigger, unclear, about}], more, there}. The strength is the workspace profile's, else 1; a style
     LoRA starts on, the others off."""
-    root, want = Path(home) / "models" / LORAS, words.lower().split()
+    root, want = Path(home) / "models" / under, words.lower().split()
     known, rows = _table(Path(home) / "user/default/lora_profiles.json", _profiles), []
     for f in sorted(root.rglob("*.safetensors"), key=lambda f: str(f).lower()) if root.is_dir() else []:
         rel = f.relative_to(root).as_posix().removesuffix(".safetensors")

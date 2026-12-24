@@ -663,8 +663,9 @@ def test_what_a_model_is_said_to_refuse_is_what_it_refuses_once_the_job_is_aimed
             flags = [x for k, v in m["set"].items() for x in (f"--{k.replace('_', '-')}", v)]
             assert fp.main(["job", str(p), "s01", "set", jid, *flags]) in (0, None)
             after = held(p, jid)[t]
-            assert after["now"] and {k: after[k] for k in ("cannot", "leaves", "usd", "prompt")} == \
-                {k: m[k] for k in ("cannot", "leaves", "usd", "prompt")}, (jid, t)
+            assert after["now"] and {k: after[k] for k in ("cannot", "leaves", "usd")} == \
+                {k: m[k] for k in ("cannot", "leaves", "usd")}, (jid, t)
+            assert after["prompt"] is None  # the prompt was written for the other model, and is kept for it
 
 
 @pytest.mark.parametrize("job, target, route", [
@@ -733,15 +734,18 @@ def hand_job(p: Path, jid: str = "j", *, route="fal-seedance", price=None, files
     return spec
 
 
-def test_an_aim_changes_the_model_and_nothing_else(tmp_path, monkeypatch):
+def test_an_aim_changes_the_model_and_keeps_each_ones_prompt(tmp_path, monkeypatch):
     p = build(tmp_path)
     add_job(p, "j", grade="final", refs=[("r002", "character")], **SD)
     was = job_of(p)
     assert held(p, "j")["h3"]["set"] == {"target": "h3"} and held(p, "j")["h3"]["uses"] == "from reference pictures"
     monkeypatch.setenv(fp.PANEL_MARK, "1")  # a conversation turn may aim it too: nothing is given up by it
+    was["prompt"]["versions"][0]["for"] = "seedance"  # said of it as it is put aside
     assert do(p, "job", "s01", "set", "j", "--target", "h3") == 0
-    assert job_of(p) == {**was, "target": "h3", "route": "h3-local", "made_by": {"target": "ai"}}
-    assert load(p)["log"][-1]["event"] == "job j set: target h3; route h3-local (was fal-seedance: the h3 default)"
+    assert job_of(p) == {**was, "target": "h3", "route": "h3-local", "made_by": {"target": "ai"}, "prompt": {**was["prompt"], "current": None},
+                         "kept": {"seedance": {"prompt": "v1", "made": {}}}}
+    assert load(p)["log"][-1]["event"] == \
+        "job j set: target h3; prompt none yet (was v1); route h3-local (was fal-seedance: the h3 default)"
     assert do(p, "job", "s01", "set", "j", "--target", "seedance") == 0
     assert job_of(p) == {**was, "made_by": {"target": "ai"}}
 

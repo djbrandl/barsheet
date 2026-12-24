@@ -14,6 +14,7 @@ import { itemHref, itemLabel } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
 import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
+import { tipsOf, setTips, dropTips } from "./tips.js";
 import { GEMINI, READS, MODELS, ALLOWANCE, UNPROVEN, stepOf, answering, goesTo, switched, whoOf, modelName } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
 import { renderRich } from "./markdown.js";
@@ -55,7 +56,7 @@ const MODES = [
   ["revise", "Revise", "Makes a new version, or proposes the change for you to accept."],
   ["do", "Do", "May take the free steps."],
 ];
-const MODE_TAG = { ask: "Ask", review: "Check", revise: "Revise", apply: "Apply", decline: "Do not apply", ramify: "Agent review", check: "Contradictions" };
+const MODE_TAG = { ask: "Ask", review: "Check", revise: "Revise", apply: "Apply", decline: "Do not apply", ramify: "Agent review", polish: "Prompt review", check: "Contradictions" };
 const LEARN_ACTIONS = [["keep", "Keep for this world"], ["platform", "Send to the platform"], ["drop", "Drop"]];
 const APPLY_TEXT = "Apply the proposed change.";
 
@@ -109,6 +110,12 @@ function stepsFold() {
 }
 
 /** Who wrote a reply, by the model that was named when it was written; lines from before models were kept name none. */
+function editsRow(project, edits) {
+  const n = edits.rows.length;
+  return h("div", { class: "rev-cl-actions" }, h("div", { class: "rev-cl-actions-head" }, h("b", {}, plural(n, "suggestion", "suggestions")),
+    h("a", { class: "btn small", href: itemHref(project, `job:${edits.job}`), on: { click: () => { if (!tipsOf(project, edits.job)) setTips(project, edits.job, edits.rows); } } }, "See them beside the prompt")));
+}
+
 function whoNode(role, model, opinion) {
   return h("div", { class: "rev-cl-who" }, role === GEMINI || !model ? whoOf(role) : modelName(model), opinion ? h("span", { class: "rev-cl-mode" }, "Second opinion") : null);
 }
@@ -117,10 +124,14 @@ function whoNode(role, model, opinion) {
 /** A review's words without the lines its card shows; while it is still written, without any such line. */
 const withoutActions = (text, actions = null) => text.split("\n").filter((x) => !/^[-*\s]*ACTION(\s|$)/.test(x) || (actions && !actions.some((a) => a && x.includes(a.text)))).join("\n");
 
+/** A prompt review's words without its suggestions, which stand beside the prompt; while it is written, up to the first one. */
+const withoutEdits = (text) => text.split(/^[-*\s]*SUGGEST:/m)[0].trimEnd();
+
 function storedReplyNode(turn, opinion = false) {
   const el = h("div", { class: `rev-cl-msg claude${opinion ? " opinion" : ""}` }, whoNode(turn.role, turn.model, opinion));
   let text = typeof turn.text === "string" ? turn.text : "";
   if (Array.isArray(turn.actions) && turn.actions.length) text = withoutActions(text, turn.actions);
+  if (turn.edits) text = withoutEdits(text);
   if (text.trim()) {
     const run = h("div", { class: "rev-cl-run" });
     renderRich(run, text, { blocks: [], words: told });
@@ -774,6 +785,7 @@ export function mountPanel(el, shell) {
         }
         const card = Array.isArray(turn.actions) ? actionsCard(t, turn.actions, turns.slice(i + 1).filter((x) => x.role === "director").map((x) => String(x.text || ""))) : null;
         if (card) t.msgs.appendChild(card);
+        if (turn.edits && Array.isArray(turn.edits.rows) && turn.edits.rows.length) t.msgs.appendChild(editsRow(t.project, turn.edits));
         if (Array.isArray(turn.ready)) {
           anyReady = true;
           readyRow(t, turn.ready);
@@ -1080,7 +1092,7 @@ export function mountPanel(el, shell) {
     t.notice = null;
     t.loadSeq++; // a read still out would draw over this turn: drop it
     if (!opinion && mode !== CHECK) t.proposal = false; // any director turn closes a waiting proposal
-    if (mode !== "ramify" && who === "Claude" && !opinion) t.learning = null; // a later claude turn replaces a waiting learning
+    if (mode !== "ramify" && mode !== "polish" && who === "Claude" && !opinion) t.learning = null; // a later claude turn replaces a waiting learning
     if (t.readNote) {
       t.readNote.remove();
       t.readNote = null;
@@ -1121,7 +1133,7 @@ export function mountPanel(el, shell) {
       ? { ...(isPlat(t.project) ? { thread: PLATFORM_KEY } : { project: t.project, thread: t.key }), mode, of: how.of }
       : isPlat(t.project)
       ? { thread: PLATFORM_KEY, mode, message }
-      : mode === "ramify"
+      : mode === "ramify" || mode === "polish"
         ? { project: t.project, thread: t.key, mode, ...extra }
         : { project: t.project, thread: t.key, mode, message };
     if (how.model) body.model = how.model;
@@ -1157,7 +1169,7 @@ export function mountPanel(el, shell) {
             add(run.el);
           }
           run.text += ev.delta;
-          renderRich(run.el, mode === "ramify" ? withoutActions(run.text) : run.text, run.state);
+          renderRich(run.el, mode === "ramify" ? withoutActions(run.text) : mode === "polish" ? withoutEdits(run.text) : run.text, run.state);
           follow(t);
           break;
         case "tool":
@@ -1248,6 +1260,12 @@ export function mountPanel(el, shell) {
       } catch {
         // the shell is gone; nothing to tell
       }
+      if (mode === "polish") {
+        const rows = !halted && doneEv.edits && Array.isArray(doneEv.edits.rows) ? doneEv.edits.rows : null;
+        if (rows) setTips(t.project, extra.job, rows);
+        else dropTips(t.project, extra.job);
+        if (t.notice) toast(t.notice, "error"); // the conversation may not be on screen
+      }
       const actions = doneEv && mode === "ramify" && Array.isArray(doneEv.actions) ? doneEv.actions : [];
       if (halted) carrying.delete(t.project);
       else if (actions.length && store("get", CARRY_KEY) === "1") carrying.set(t.project, carryText(actions, true));
@@ -1314,7 +1332,12 @@ export function mountPanel(el, shell) {
     if (!list.length || projectRunning(p) || !claudeFound()) return false;
     const t = getT(p, GENERAL);
     if (t.busy) return false;
-    const notes = list.findIndex((x) => x.note);
+    const notes = list.findIndex((x) => x.note || x.prompt); // each of these is a turn of its own
+    if (notes === 0 && list[0].prompt) {
+      const { job, text, label } = list.shift().prompt;
+      runTurn(t, `Review my prompt for ${label}.`, "polish", { job, text }, { ...asked(t, "polish"), auto: true });
+      return true;
+    }
     const now = notes === 0 ? list.splice(0, 1) : list.splice(0, Math.min(notes < 0 ? list.length : notes, REVIEW_MOST));
     const words = now.map((x) => x.note || `${itemLabel(x.change.item)}: ${fieldsText(x.change.fields)}`).join("\n");
     runTurn(t, `What follows from this change? ${words}`, "ramify", notes === 0 ? { note: now[0].note } : { changes: now.map((x) => x.change.id) }, { ...asked(t, "ramify"), auto: true });
@@ -1334,6 +1357,18 @@ export function mountPanel(el, shell) {
       show(GENERAL);
     }
     return startReviews(project) ? "Claude is reviewing what follows from it." : "Claude reviews it when the conversation is free.";
+  }
+
+  /** Claude reads a prompt as it stands in its box, {job, text, label}; what it suggests is shown beside the prompt (tips.js).
+   *  -> what to say when it does not begin now, or null. */
+  function reviewPrompt(what) {
+    if (destroyed || !project || isPlat(project)) return "There is no world open.";
+    if (!claudeFound()) return `There is no review: ${MISSING}`;
+    const waits = (reviews.get(project) || []).filter((x) => !x.prompt || x.prompt.job !== what.job); // asked twice: the last words
+    reviews.set(project, [...waits, { prompt: what }]);
+    setTips(project, what.job, null);
+    if (projectRunning(project) || goingNext(project)) return "Claude reads it when the running answer ends.";
+    return startReviews(project) ? null : "Claude reads it when the conversation is free.";
   }
 
   /** The Do message that carries out suggestions: on his press they are his word; by itself what he set by hand stays. */
@@ -1692,6 +1727,7 @@ export function mountPanel(el, shell) {
     },
     discuss,
     review,
+    reviewPrompt,
     checkWorld,
     buildRest,
     focusComposer: focusBox,

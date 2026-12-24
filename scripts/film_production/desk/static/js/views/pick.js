@@ -17,6 +17,7 @@ import { onPath } from "../path.js";
 import { redraw, props, nameHead, links, chipList, plainHead, columns } from "../thing.js";
 import { titleOf, inWords, say } from "../names.js";
 import { MODELS } from "../words.js";
+import { openOwnVideo } from "../ownvideo.js";
 import { compareView, compareHref, takesOfShots } from "./compare.js";
 import { verdictClass, parseItem, jobAt, jobHref, listedJobs, awaitRewrite, pictureName } from "./shots.js";
 
@@ -268,7 +269,7 @@ function renderDetail() {
     resetPane();
     onPath([[titleOf(`scene:${job.scene}`), hrefOf("storyboard", job.scene)], [titleOf(`job:${job.id}`)]]);
     redraw(S.detail, ["empty", job.id], () => columns(h("div", {}, plainHead("No takes yet"), h("p", { class: "muted" }, `${titleOf(`job:${job.id}`)} has not given one back.`), testsFold())));
-    setBar({ main: { label: "Go to its run", href: jobHref(S.ctx, "shots", job) } });
+    setBar({ main: { label: "Go to its run", href: jobHref(S.ctx, "shots", job) }, others: [ownOther(job)] });
     return undefined;
   }
   return renderReview(job, take);
@@ -358,12 +359,12 @@ function rightView(job, take, m) {
     const f = e && e.file;
     return f && f.exists ? [`${pictureName(e)}'s picture${now.has(r.id) ? "" : ", an earlier one"}`.replace(/^(.{40,})'s picture/, "$1"), () => (f.kind === "image" ? lightbox([f], 0) : openFile(f, S.project)), "As this take was given it"] : null;
   });
-  const prompt = w && w.prompt && arr(job.prompt && job.prompt.versions).find((x) => x.v === w.prompt);
+  const prompt = w && w.prompt && arr(job.prompt ? job.prompt.versions : job.earlier).find((x) => x.v === w.prompt);
   const head = [
     nameHead(S.ctx, key, (name) => ({ op: "take.name", id: job.id, n: take.n, name })),
     links([[titleOf(`job:${job.id}`), jobHref(S.ctx, "shots", job)],
       chipList(`${arr(w ? w.shots : job.shots).length} shots`, arr(w ? w.shots : job.shots).map((id) => [titleOf(`shot:${id}`), `${hrefOf("storyboard", job.scene)}/${enc(id)}`])),
-      pictures, prompt && prompt.file ? [`Its prompt, ${w.prompt}`, () => openFile(prompt.file, S.project), w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
+      pictures, prompt && prompt.file ? [`Its prompt, ${w.prompt}`, () => openFile(prompt.file, S.project), !job.prompt ? "The run has none in use now" : w.prompt === job.prompt.v ? "The prompt the run has now" : `The run has ${job.prompt.v} now`]
         : take.own_prompt ? ["Its own prompt", () => openFile(take.own_prompt, S.project), "As it was changed in ComfyUI"] : null],
     [verdictClass(take.verdict) === "approved" ? ["The cut", hrefOf("cut")] : null])];
   if (isTurned(key)) return h("div", {}, head, wrongView(job, take));
@@ -373,7 +374,7 @@ function rightView(job, take, m) {
   const f = take.file;
   return h("div", {}, head,
     props(S.ctx, key, [
-      { key: "model", label: "Made by", node: h("div", { class: "props-say" }, [MODELS[target] || target, w && w.by_hand ? "by hand in ComfyUI" : "", fmt.date(take.date), take.usd ? fmt.money(take.usd) : "free"].filter(Boolean).join(", ")) },
+      { key: "model", label: "Made by", node: h("div", { class: "props-say" }, w && w.own ? ["Your own video", fmt.date(take.date), take.usd ? fmt.money(take.usd) : ""] : [MODELS[target] || target, w && w.by_hand ? "by hand in ComfyUI" : "", fmt.date(take.date), take.usd ? fmt.money(take.usd) : "free"].filter(Boolean).join(", ")) },
       arr(take.symptoms).length ? { key: "wrong", label: "Wrong with it", node: h("div", { class: "props-say" }, take.symptoms.map(wrongWords).join(", ")) } : null,
       routes(job, take).length ? { key: "route", label: "Fix it in", node: h("div", { class: "row wrap" }, routes(job, take)) } : null]),
     h("h2", {}, "Your notes"),
@@ -475,6 +476,9 @@ async function setAside(job, take, again) {
   return undefined;
 }
 
+/** The director's own video as the next take of the run that is open here. */
+const ownOther = (job) => ({ label: "Use my own video", key: "own", title: "A video made anywhere becomes this run's next take", onClick: () => openOwnVideo(S.ctx, job, () => S && S.ctx.refreshAll()) });
+
 function renderBar(job, take) {
   const key = takeKey(job, take);
   const is = verdictClass(take.verdict);
@@ -502,6 +506,7 @@ function renderBar(job, take) {
   setBar({ ...spec, what: titleOf(key), more: [
     takesOfShots(S.data.jobs, job).length > 1 ? ["Compare takes side by side", () => S.ctx.navigate(compareHref(S.ctx, job))] : null,
     f && f.exists ? ["Ask Gemini what it sees", () => openRun(S.ctx, { kind: "review", item: key, label: titleOf(key) })] : null,
+    ["Use my own video", ownOther(job).onClick],
     is === "rejected" ? ["Go again with something fixed", () => turnDown(job, take)] : null,
     f && f.exists && f.url ? ["Save the file", () => { const a = h("a", { href: f.url, download: f.name }); document.body.appendChild(a); a.click(); a.remove(); }] : null,
     ["Write what worked in the take log", () => openCall(job, take)],

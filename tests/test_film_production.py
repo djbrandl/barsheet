@@ -3262,8 +3262,12 @@ def test_a_changed_target_length_or_h3_setting_is_said(capsys, proj):
     ok(capsys, "job", proj, "s01", "set", "d1", "--h3-size", "1280x704")
     said("length and H3 settings")
     ok(capsys, "job", proj, "s01", "set", "d1", "--target", "seedance")
+    assert not any("changed since prompt" in x for x in json.loads(ok(capsys, "sends", proj, "d1", "--json"))["notices"])  # it has none yet
+    ok(capsys, "review", proj, "d1", "prompt", "v1", "use")  # the other model's, put in use by hand
     notices = json.loads(ok(capsys, "sends", proj, "d1", "--json"))["notices"]
-    assert "the length and H3 settings and target changed since prompt v1 was written" in notices, notices
+    assert "prompt v1 was written for MiniMax H3 (local ComfyUI)" in notices, notices
+    ok(capsys, "job", proj, "s01", "set", "d1", "--target", "h3")  # back again: nothing of it is left to say
+    assert not any("target" in x or "written for" in x for x in json.loads(ok(capsys, "sends", proj, "d1", "--json"))["notices"])
 
 
 def test_a_ledger_with_a_broken_film_is_corrupt(capsys, proj):

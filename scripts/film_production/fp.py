@@ -70,6 +70,8 @@ TRACKS = ("quick", "full", "direct")
 GUIDE_RUNGS = ("stills", "previs", "blockout")  # optional on the direct track, never required there
 MOTIONS = ("none", "context", "chain")  # what a local H3 run of the scene needs to hold continuity
 TARGETS = ("seedance", "happywan", "h3")  # the keys of the target registry (targets.py)
+OWN = "own"  # a run whose takes are the director's own video files: no model, no prompt, nothing to start
+JOB_TARGETS = (*TARGETS, OWN)  # what a job can be aimed at
 GRADES = ("draft", "final")
 REF_ROLES = ("character", "location", "look", "prop", "first", "last", "anchor", "panel", "guide", "voice", "music",
              "sound")
@@ -647,7 +649,7 @@ def migrate(data) -> list[str]:
 def route_target(route) -> str | None:
     """A job's target from its provider route: one of TARGETS when the route names one, else None."""
     r = str(route or "").lower()
-    return next((t for t in ("h3", "seedance", "happywan") if t in r), None)
+    return OWN if r == OWN else next((t for t in ("h3", "seedance", "happywan") if t in r), None)
 
 
 def store_path(L: Ledger, p: Path) -> str:
@@ -1178,12 +1180,17 @@ def shots_without_job(sc: dict) -> list[str]:
     return [sh["id"] for sh in sc["shots"] if cut.shot_job(sc, sh["id"]) is None] if ladder_jobs(sc) else []
 
 
+def has_words(job: dict) -> bool:
+    """Whether the job has what a take is made from: its prompt, or none needed because the take is the director's own video."""
+    return job.get("target") == OWN or in_use(slot("job", job, "prompt"))
+
+
 def rung_met(sc: dict, rung: str) -> bool:
     jobs = ladder_jobs(sc)
     if rung in KINDS["scene"]:
         return in_use(slot("scene", sc, rung))
     if rung == "prompt":
-        return bool(jobs) and not shots_without_job(sc) and all(in_use(slot("job", jb, "prompt")) for jb in jobs)
+        return bool(jobs) and not shots_without_job(sc) and all(has_words(jb) for jb in jobs)
     if rung == "draft":
         return bool(jobs) and all(jb["takes"] for jb in jobs)
     if rung == "final":
@@ -1372,14 +1379,16 @@ def _scene_next(L: Ledger, sc: dict) -> tuple[str, str] | None:
                                  f"one clip, jobs/_slices_{sid}_vNNN for several, each then its own jobs/<jid>/) "
                                  f"then fp job {p} {sid} add <jid> --clip <clip.mp4> --shots ... --route ... "
                                  f"--duration S{cover}")
-        missing = [jb["id"] for jb in jobs if not in_use(slot("job", jb, "prompt"))]
+        missing = [jb["id"] for jb in jobs if not has_words(jb)]
         if next(jb for jb in jobs if jb["id"] == missing[0]).get("target") == "happywan":
             return say("prompt", f": /happywan-prompt-writing from fp brief {p} {missing[0]}, then "
                                   f"fp art {p} {missing[0]} prompt add {words_hint('prompt.txt')}")
         return say("prompt", f": /seedance-prompt-writing from the hand-off sheet, prompt_lint.py, then "
                               f"fp art {p} {missing[0]} prompt add {words_hint('prompt.txt')}")
     if not rung_met(sc, "draft"):
-        jid = next(jb["id"] for jb in jobs if not jb["takes"])
+        jid, target = next((jb["id"], jb.get("target")) for jb in jobs if not jb["takes"])
+        if target == OWN:
+            return say("draft", f": {jid} takes the director's own video, which they add to it on the desk's Runs page")
         return say("draft", f": dry-run {jid} for the price line, run it on the user's go-word; the runner "
                             f"registers the take (by hand: fp take {p} {jid} add <take.mp4> --usd X "
                             f"--request-id ID)")
@@ -1958,11 +1967,13 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
                                            state_of(x), "picture" if x.get("kind") == "image" else None,
                                            f"wanted {x.get('kind')}" + (f", route {x['route']}" if x.get("route") else "")))
                 cur = current(slot("job", jb, "prompt")) if jb else None
+                own_file = bool(jb) and jb.get("target") == OWN
                 notices = (lock_notices(L, jb) + same_failure_notices_job(jb)) if jb else []
                 notices += real_designs.missing(data, shown, [loc] if loc else [],
                                                 [r.get("ref") for r in (jb or {}).get("refs") or []])
-                p_need = _need(f"prompt:{jb['id'] if jb else sh['id']}", "prompt", "the prompt", cur, None, None,
+                p_need = _need(f"prompt:{jb['id'] if jb else sh['id']}", "prompt", "the prompt", cur or own_file, None, None,
                                "no job holds this shot" if jb is None else
+                               f"job {jb['id']} takes the director's own video" if own_file else
                                f"job {jb['id']} prompt {version_words(cur)}" if cur else
                                f"job {jb['id']} has no prompt")
                 p_need["notices"] = notices
@@ -3039,6 +3050,7 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         events += use_plan(L, obj, entry, raw, model.HAND if actor() == "director" and len(sl["versions"]) > 1 else model.AI)
     if kind == "prompt":  # what it was written from, so that a later change of any of it is known by name
         entry["brief"] = model.World(sys.modules[__name__], L).job(obj["id"]).to_brief().marks()
+        entry["for"] = obj.get("target")
     save_or_drop(L, copy, *events, writes=[(entry["path"], raw)] if raw is not None else [])
     print(f"{oid(obj)} {kind} {entry['v']} registered, now in use: {entry['path']}" + (f"; track {tr}" if tr else "")
           + (f"; {ref_line(entry)}" if inputs else ""))
@@ -3537,8 +3549,9 @@ def cmd_made(a):
             print(f"{label}: {x.words(k) or '-'}  [{x.by(k) or 'nobody yet'}]")
         return 0
     keys = name_list(a.keys)
-    if a.by is None or not keys or (odd := [k for k in keys if k not in x.keys()]):
-        raise refusal(f"Name the property and who makes it: {', '.join(x.keys())}; hand or ai.", f"fp made {L.cli} {a.item} size hand")
+    can = (*x.keys(), *getattr(x, "SETTINGS", ()))
+    if a.by is None or not keys or any(k not in can for k in keys):
+        raise refusal(f"Name the property and who makes it: {', '.join(can)}; hand or ai.", f"fp made {L.cli} {a.item} size hand")
     if actor() != "director" and a.by == model.AI and not a.asked:
         raise refusal("Only the director gives a property of theirs to the model.", "with their word: the same command and --asked")
     for k in keys:  # one that was read from the plan until now is kept on the object from here
@@ -3665,7 +3678,16 @@ def cmd_review(a):
     entry = get_version(sl, norm_v(a.v))
     if a.t is not None and not a.note:
         raise UserError("--t anchors a --note; give the note too")
-    v, was, said, events = entry["v"], sl.get("current"), {"keep": "kept", "unkeep": "no longer kept", "use": "in use"}[a.act], []
+    v, was, said, events = entry["v"], sl.get("current"), {"keep": "kept", "unkeep": "no longer kept", "use": "in use", "unuse": "out of use"}[a.act], []
+    if a.act == "unuse":
+        if kind_type != "job":
+            raise refusal("Only a run's prompt is taken out of use with nothing in its place; go back to another version instead.")
+        if v != was:
+            raise UserError(f"{oid(obj)} {a.kind} {v} is not the version in use")
+        sl["current"] = None
+        L.save(f"{oid(obj)} {a.kind} {v} {said}")
+        print(f"{oid(obj)} {a.kind} {v} {said}: the job has no prompt until one is written")
+        return
     if a.act == "use":
         if v == was:
             raise UserError(f"{oid(obj)} {a.kind} {v} is the version in use already")
@@ -4048,8 +4070,8 @@ JOB_USAGE = ("fp job <p> <sid> add <jid> ... | set <jid> ... | ref <jid> add <rN
              "ref <jid> remove <rNNN> [--role R] | ref <jid> clear | ref <jid> fill | grade <jid> draft|final | "
              "segment <jid> add --panel rNNN [--seed N] [--pos k] | segment <jid> set <k> [--panel rNNN] [--seed N] | "
              "segment <jid> remove <k> | segment <jid> clear")
-H3_SET_FLAGS = ("h3_mode", "h3_size", "h3_final", "continuity", "context_from", "frames_per_segment", "steps")
-JOB_SET_FLAGS = ("name", "shots", "duration", "target", "route", "quality", "video", "images", "audio", *H3_SET_FLAGS)
+H3_SET_FLAGS = ("h3_mode", "h3_size", "h3_final", "continuity", "context_from", "frames_per_segment", "steps", "h3_seed", "h3_loras")
+JOB_SET_FLAGS = ("name", "shots", "duration", "target", "route", "quality", "aspect", "sound", "video", "images", "audio", *H3_SET_FLAGS)
 
 
 def check_job_shots(sc: dict, jid: str, shots: list[str]) -> None:
@@ -4088,7 +4110,7 @@ def check_h3(job: dict, how: str | None = None) -> None:
 
 
 def default_route(target: str) -> str:
-    return {"h3": "h3-local", "happywan": "happywan"}.get(target, "fal-seedance")
+    return {"h3": "h3-local", "happywan": "happywan", OWN: OWN}.get(target, "fal-seedance")
 
 
 def aimed_route(job: dict, target: str) -> str | None:
@@ -4098,9 +4120,71 @@ def aimed_route(job: dict, target: str) -> str | None:
     return default_route(target) if not route or (old and old != target and route_target(route) == old) else route
 
 
-def check_quality(target: str, how: str | None = None) -> None:
-    if target != "happywan":
-        raise refusal("Only a HappyWan job has a quality to choose.", how)
+SENT_WITH = ("quality", "aspect", "sound")  # a paid job's settings: each model keeps its own, as it keeps its prompt
+
+
+def aim_at(job: dict, target: str) -> list[str]:
+    """Aim a job at another model. The prompt in use and the settings of the one it leaves are kept under that model's name in
+    `kept`, and what it had for this one comes back: a prompt is written for one model. What to log of it."""
+    was = job.get("target") or route_target(job.get("route"))
+    if was == target:
+        return []
+    sl, kept, made = slot("job", job, "prompt"), job.setdefault("kept", {}), job.get("made_by") or {}
+    if was and (sl["current"] or any(k in job for k in SENT_WITH)):
+        kept[was] = {"prompt": sl["current"], **{k: job[k] for k in SENT_WITH if k in job}, "made": {k: made[k] for k in SENT_WITH if k in made}}
+    back = kept.pop(target, None) or {}
+    model.mark(job, SENT_WITH, None)
+    for k, who in (back.get("made") or {}).items():
+        model.mark(job, [k], who)
+    for k in SENT_WITH:
+        job.pop(k, None)
+        if k in back:
+            job[k] = back[k]
+    using = next((x for x in sl["versions"] if x.get("v") == sl["current"]), None)
+    if was and using:
+        using.setdefault("for", was)  # one from before a version said which model it was written for
+    there = next((x for x in sl["versions"] if x.get("v") == back.get("prompt") and x.get("verdict") != "retired"), None)
+    before, sl["current"] = sl["current"], there and there["v"]
+    if not kept:
+        del job["kept"]
+    job["target"] = target
+    return [f"prompt {sl['current'] or 'none yet'} (was {before})"] if before != sl["current"] else []
+
+
+def set_sent(L: Ledger, a, job: dict, how: str) -> list[str]:
+    """--quality, --aspect, --sound of a paid job. What to log of them."""
+    given = [k for k in SENT_WITH if getattr(a, k) is not None]
+    if not given:
+        return []
+    can = load_targets().SETTINGS.get(job.get("target"))
+    if can is None:
+        raise refusal(f"The {given[0]} is a setting of Seedance and HappyWan only.", how)
+    for k in given:
+        if k != "sound" and (v := getattr(a, k)) not in can[k]:
+            raise refusal(f"The {k} of a {job['target']} job is one of {', '.join(can[k])}: {v}.")
+        job[k] = a.sound == "on" if k == "sound" else getattr(a, k)
+    own(L, job, given)
+    return [f"{k} {getattr(a, k)}" for k in given]
+
+
+H3_LORA = re.compile(r"[^\x00-\x1f:*?\"<>|]{1,300}\.safetensors", re.I)
+
+
+def h3_lora_rows(text: str) -> list[dict]:
+    """--h3-loras: [{"lora": its file under ComfyUI's models/loras, "strength": 1}] as JSON, in the order they are applied."""
+    how = """--h3-loras '[{"lora": "h3/style/NAME.safetensors", "strength": 0.8}]'"""
+    try:
+        rows = [(x["lora"].replace("\\", "/"), x.get("strength", 1)) for x in json.loads(text)]
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise refusal("The LoRAs are a list of files, each with its strength.", how)
+    for name, s in rows:
+        if not H3_LORA.fullmatch(name) or ".." in name.split("/") or name.startswith("/"):
+            raise refusal(f"{name} is not a LoRA file under ComfyUI's models/loras.", how)
+        if isinstance(s, bool) or not isinstance(s, (int, float)) or not -10 <= s <= 10:
+            raise refusal(f"The strength of {name} must be a number from -10 to 10.", how)
+    if len({name.lower() for name, _ in rows}) < len(rows):
+        raise refusal("A LoRA is in the list twice.", how)
+    return [{"lora": name, "strength": num(s)} for name, s in rows]
 
 
 def cmd_job(a):
@@ -4149,8 +4233,6 @@ def _add_job(L: Ledger, a, sc: dict):
     if a.role or a.new_role or a.at is not None or a.pos is not None or a.panel or a.seed is not None:
         raise refusal("A role, time or position belongs to a reference, and a panel or seed to a chain segment; none "
                       "of them to adding a job.")
-    if a.quality is not None:
-        check_quality(target)
     if any(getattr(a, k) is not None for k in H3_SET_FLAGS):
         raise refusal("The H3 settings are changed on an existing job, not when it is added.",
                       f"fp job {L.cli} {sc['id']} set {a.jid} --h3-mode M ...")
@@ -4184,12 +4266,13 @@ def _add_job(L: Ledger, a, sc: dict):
     # an upsert's changed target or length is logged as a set, so the send facts can say it changed
     moved = [] if created else ([f"target {target}"] if target != job.get("target") else []) + \
         ([f"duration {num(duration)} s"] if duration != job.get("duration_s") else [])
+    if not created:
+        moved += aim_at(job, target)
     job.update({"shots": shots, "route": route, "duration_s": duration, "target": target})
     if a.name is not None:
         job["name"] = a.name.strip() or None
         own(L, job, ["name"])
-    if a.quality is not None:
-        job["quality"] = a.quality
+    set_sent(L, a, job, f"fp job {L.cli} {sc['id']} set {a.jid} --target happywan")
     inputs = job.setdefault("inputs", {})
     if clip:
         job["clip"] = clip
@@ -4244,7 +4327,8 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
     if all(getattr(a, k) is None for k in JOB_SET_FLAGS):
         raise refusal(f"Nothing to change: give job {job['id']} at least one new value.",
                       "fields: " + ", ".join("--" + k.replace("_", "-") for k in JOB_SET_FLAGS))
-    check_hand(L, a, job, f"job {job['id']}", [k for k, given in (("name", a.name), ("target", a.target), ("duration_s", a.duration)) if given is not None])
+    check_hand(L, a, job, f"job {job['id']}", [k for k, given in (("name", a.name), ("target", a.target), ("duration_s", a.duration)) if given is not None]
+               + [k for k in (*SENT_WITH, *H3_SET_FLAGS) if getattr(a, k) is not None])
     changed = []
     if a.name is not None:
         job["name"] = a.name.strip() or None
@@ -4262,8 +4346,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
         changed.append(f"duration {num(a.duration)} s")
     if a.target is not None:
         new = aimed_route(job, a.target)
-        job["target"] = a.target
-        changed.append(f"target {a.target}")
+        changed += [f"target {a.target}", *aim_at(job, a.target)]
         # the route follows the target when it was the old target's; an h3 block stays (kept for a switch back,
         # ignored by the seedance compile, which reads no h3 settings)
         if a.route is None and job.get("route") != new:
@@ -4274,10 +4357,7 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
             raise refusal("The route is empty.")
         job["route"] = a.route.strip()
         changed.append(f"route {job['route']}")
-    if a.quality is not None:
-        check_quality(job.get("target"), f"fp job {L.cli} SID set {job['id']} --target happywan")
-        job["quality"] = a.quality
-        changed.append(f"quality {a.quality}")
+    changed += set_sent(L, a, job, f"fp job {L.cli} SID set {job['id']} --target happywan")
     inputs = job.setdefault("inputs", {})
     if a.video is not None:
         inputs["video"] = path_or_ref(L, a.video) if a.video else None
@@ -4310,12 +4390,26 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
         for key in ("frames_per_segment", "steps"):
             value = getattr(a, key)
             if value is not None:
-                if value < 1:
+                if value != "" and value < 1:
                     raise refusal(f"The {key.replace('_', ' ')} must be 1 or more.")
-                h3[key] = value
+                h3[key] = None if value == "" else value
+        if a.h3_seed is not None:
+            if a.h3_seed == "":
+                h3.pop("seed", None)
+            elif not a.h3_seed.isascii() or not a.h3_seed.isdigit() or int(a.h3_seed) >= 2 ** 48:
+                raise refusal(f"The seed '{a.h3_seed}' is not a whole number from 0 up.")
+            else:
+                h3["seed"] = int(a.h3_seed)
+        if a.h3_loras is not None:
+            h3["loras"] = h3_lora_rows(a.h3_loras)
+            if not h3["loras"]:
+                del h3["loras"]
         job["h3"] = h3
+        own(L, job, h3_flags)
         changed.append("h3 " + ", ".join(f"{k} {h3.get(k)}" for k in ("mode", "width", "height", "final", "continuity",
-                                                                        "context_from", "frames_per_segment", "steps")))
+                                                                        "context_from", "frames_per_segment", "steps"))
+                       + (f", seed {h3['seed']}" if "seed" in h3 else "")
+                       + (f", LoRAs {', '.join(x['lora'] for x in h3['loras'])}" if h3.get("loras") else ""))
     L.save(f"job {job['id']} set: " + "; ".join(changed))
     print(f"job {job['id']} set: " + "; ".join(changed))
     return 0
@@ -4572,6 +4666,11 @@ def _grade_job(L: Ledger, a, sc: dict, job: dict):
     return 0
 
 
+def own_made(L: Ledger, job: dict) -> dict:
+    """What is known of a take that is the director's own file: the shots it stands for, and that nothing of the job made it."""
+    return {"prompt": None, "refs": [], "guide_sha1": None, "duration_s": None, "segments": [], "shots": shots_made(L, job), "own": True}
+
+
 def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None, verdict="pending",
              note=None, t=None, route=None) -> tuple[dict, list[dict]]:
     """Append take N+1 with its file facts; a picked one supersedes as in cut.decide(). route: the one its run was sent
@@ -4591,7 +4690,7 @@ def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None
     was = rec["sent"] if isinstance(rec.get("sent"), dict) else {}
     now_ = None if rec and job.get("target") == "h3" else job.get("target")  # a paid run's take is never a local one
     target = (route_target(route) if route else None) or was.get("target") or now_
-    grade, mw = (None, made_with(L, job)) if target == "h3" else sent_of(rec, L, job)
+    grade, mw = (None, made_with(L, job)) if target == "h3" else (None, own_made(L, job)) if target == OWN else sent_of(rec, L, job)
     take = {"n": n, "path": store_path(L, f), "usd": usd, "date": date or now(), "request_id": request_id,
             "verdict": "pending", "notes": [], "sha1": sha, "bytes": size, "grade": grade or job_grade(job),
             "target": target, "made_with": mw}
@@ -4599,7 +4698,7 @@ def add_take(job: dict, f: Path, L: Ledger, usd=None, request_id=None, date=None
     sup = cut.decide(job["takes"], take, verdict) if verdict != "pending" else []
     if note:  # a decided take's note is the director's verdict note; a pending take's is the registrar's
         add_note(take, note, t, "director" if verdict != "pending" else "claude", date)
-    if r and target != "h3" and mw is None:
+    if r and target not in ("h3", OWN) and mw is None:
         add_note(take, "what this take was made with is not known: its run could not keep it", None, "claude", date)
     return take, sup
 
@@ -4669,7 +4768,8 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
     else:
         marks = tuple([f"{jid} prompt {cur['v']} {x}" for x in ("registered", "approved", "kept", "in use")]
                       + [f"adopt {jid} prompt {cur['v']} "])
-        runs = tuple(f"take {jid}/{t.get('n')} added" for t in job["takes"] if isinstance(t, dict))
+        runs = tuple(f"take {jid}/{t.get('n')} added" for t in job["takes"]
+                     if isinstance(t, dict) and not (t.get("made_with") or {}).get("own"))  # the director's own file sent nothing
         at = next((i for i in range(len(log) - 1, -1, -1)
                    if str(log[i].get("event", "")).startswith(marks + runs)), None)
         if at is not None:
@@ -4790,6 +4890,9 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
             if "removed" in str(e.get("event")) or "cleared" in str(e.get("event"))]
     if gone:
         notices.append(f"a reference was removed since {since['what']}")
+    mine = (cur or {}).get("for")  # a prompt is written for one model, and each model has its own
+    if mine and mine != job.get("target"):
+        notices.append(f"prompt {cur['v']} was written for {load_targets().TARGETS.get(mine, {}).get('label', mine)}")
     moved = []  # the job's target, length and H3 settings (its h3 block, segments included)
     for e in later((f"job {jid} set: ", f"job {jid} updated ", f"job {jid} segment ")):
         text = str(e.get("event"))
@@ -4798,8 +4901,7 @@ def send_facts(L: Ledger, sc: dict, job: dict) -> dict:
                 if any(p.startswith(pre) for p in parts)]
         if text.startswith(f"job {jid} segment "):
             what.append("H3 settings")
-        if what:
-            moved += what
+        moved += [x for x in what if x != "target" or not mine]
     if moved:
         notices.append(f"the {' and '.join(dict.fromkeys(moved))} changed since {since['what']}")
     sent_by = {"refs": "references", "target": "target", "duration_s": "length", "route": "route", "quality": "quality", "h3": "H3 settings",
@@ -5311,8 +5413,12 @@ def facts_drift(then: dict, now_: dict, what: str) -> list[tuple[str, str]]:
     """(text, cause) for each remembered fact that differs from the current compile."""
     out = []
     p0, p1 = then.get("prompt"), now_.get("prompt")
+    if then.get("own"):
+        return []  # the director's own file: made with nothing of the job's
     if then.get("by_hand") and not p0:
         pass  # rendered by hand with words of its own: there is no version to be behind
+    elif not p1:
+        pass  # no prompt is in use now: it was cleared, or the job was aimed at another model
     elif (p0 or {}).get("v") != (p1 or {}).get("v"):
         out.append((f"{what} was made with prompt {(p0 or {}).get('v') or 'none'}; the current prompt is "
                     f"{(p1 or {}).get('v') or 'none'}", "prompt"))
@@ -5481,7 +5587,7 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
             continue
         for t in jb["takes"]:
             made, aimed = (x if isinstance(x, str) else None for x in (t.get("target"), jb.get("target")))
-            if made and aimed and made != aimed:
+            if made and aimed and made != aimed and OWN not in (made, aimed):
                 was, is_ = ((targets.TARGETS.get(m) or {}).get("label", m) for m in (made, aimed))
                 add(f"take:{jid}/{t['n']}", "stale-take", f"take {t['n']} of {jid} was made with {was}; the job is aimed at "
                     f"{is_} now", "model")
@@ -8352,6 +8458,10 @@ def parse_sentence(message: str) -> str:
     return "The command could not be read."
 
 
+def count_or_none(text: str):
+    return int(text) if text else ""
+
+
 def asked_flag(s) -> None:
     s.add_argument("--asked", action="store_true", help="the director asked for this change in words: what they set by hand may be changed")
 
@@ -8676,8 +8786,8 @@ def build_parser() -> Parser:
     s.add_argument("--film", **film_flag_)
 
     s = sub("review", cmd_review, "scope", "kind", "v")
-    s.add_argument("act", choices=["keep", "unkeep", "use"], help="keep: the director likes this version (optional) | "
-                   "use: make it the version in use, to go back to an earlier one")
+    s.add_argument("act", choices=["keep", "unkeep", "use", "unuse"], help="keep: the director likes this version (optional) | "
+                   "use: make it the version in use, to go back to an earlier one | unuse: a job's prompt, cleared until another is written")
     s.add_argument("--note")
     s.add_argument("--t", type=seconds)
     s.add_argument("--film", **film_flag_)
@@ -8726,9 +8836,11 @@ def build_parser() -> Parser:
     s.add_argument("--pictures", metavar="JSON", help="add: which cast sheets and plates of its shots a new job starts with, "
                                                       "[{\"cast\": NAME}, {\"location\": NAME}] (default: all)")
     s.add_argument("--route", help="the provider route (default from the target: fal-seedance | h3-local | happywan)")
-    s.add_argument("--quality", choices=tuple(happywan.QUALITIES), help="a HappyWan job's size and version (default: 480p, a draft)")
+    s.add_argument("--quality", help="a paid job's: HappyWan's size and version (default: 480p, a draft), Seedance's 720p or its 480p preview")
+    s.add_argument("--aspect", metavar="W:H", help="a paid job's picture shape")
+    s.add_argument("--sound", choices=["on", "off"], help="a paid job's: whether the model makes sound too (default: on)")
     s.add_argument("--duration", type=finite)
-    s.add_argument("--target", choices=TARGETS)
+    s.add_argument("--target", choices=JOB_TARGETS, help="the model, or own: the takes are the director's own video files")
     s.add_argument("--grade", choices=GRADES, help="add: draft (default) or final, what its takes are meant for")
     s.add_argument("--video")
     s.add_argument("--clip", help="the blockout job slice (slice_jobs.py) this job sends as its guide video")
@@ -8741,7 +8853,9 @@ def build_parser() -> Parser:
     s.add_argument("--continuity", choices=MOTIONS)
     s.add_argument("--context-from", metavar="JID/N")
     s.add_argument("--frames-per-segment", type=int, help="chain: frames per segment (default 209)")
-    s.add_argument("--steps", type=int, help="chain: sampler steps (default 20)")
+    s.add_argument("--steps", type=count_or_none, help="H3: sampler steps (\"\": the usual, 10, final and chain 20)")
+    s.add_argument("--h3-seed", metavar="N", help="H3: the seed of every take (\"\": another each time)")
+    s.add_argument("--h3-loras", metavar="JSON", help="H3: LoRAs in order, [{\"lora\": FILE under models/loras, \"strength\": 1}] ([]: none)")
     s.add_argument("--panel", help="segment add|set: the library entry rNNN the segment starts from")
     s.add_argument("--seed", type=int, help="segment add|set: the segment's seed")
     s.add_argument("--role", help="ref add: the role; ref set, remove: which entry. " + "|".join(REF_ROLES))

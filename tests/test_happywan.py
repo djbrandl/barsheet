@@ -101,9 +101,11 @@ def test_each_quality_has_its_price_and_a_guide_adds_its_seconds():
 def test_a_job_is_aimed_at_happywan_and_its_quality_is_chosen(tmp_path, capsys):
     p = build(tmp_path)
     add_job(p, "j", clip=False, refs=[("r002", "character")], target="seedance", route="fal-seedance", h3=None)
-    assert do(p, "job", "s01", "set", "j", "--quality", "720p") == 1 and "Only a HappyWan job" in capsys.readouterr().err
+    assert do(p, "job", "s01", "set", "j", "--quality", "1080p") == 1 and "720p, 480p-preview" in capsys.readouterr().err
     assert do(p, "job", "s01", "set", "j", "--target", "happywan") == 0
     assert (job_of(p)["route"], happywan.quality_of(job_of(p))) == ("happywan", "480p")
+    assert has(comp(p, "j")[1], "no prompt version yet")  # the other model's prompt stays with it
+    assert do(p, "review", "j", "prompt", "v1", "use") == 0
     pkg, problems = comp(p, "j")
     spec = pkg["job_json"]["spec"]
     assert problems == [] and (spec["route"], spec["model"], spec["price"]["usd"]) == ("happywan", "alibaba/happywan", 0.25)

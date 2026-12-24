@@ -207,6 +207,7 @@ function ctx() {
     askClaude,
     discuss,
     review: (what) => panel.review(what),
+    reviewPrompt: (what) => panel.reviewPrompt(what),
     checkWorld: (done) => panel.checkWorld(done),
     buildRest: (film, title) => panel.buildRest(film, title),
     threads: threadList,

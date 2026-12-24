@@ -208,7 +208,7 @@ def test_a_batch_file_is_never_the_tool_even_by_a_bare_name(tmp_path, monkeypatc
     assert G.tool(SimpleNamespace(reviewer_tool=None)) is None
 
 
-@pytest.mark.parametrize("mode", ["do", "revise", "apply", "ramify"])
+@pytest.mark.parametrize("mode", ["do", "revise", "apply", "ramify", "polish"])
 def test_gemini_is_refused_in_every_mode_that_can_change_something(desk, mode):
     before = (desk.projects / "alpha/production.json").read_bytes()
     status, events = ask(desk, mode=mode, note="x")
@@ -889,7 +889,7 @@ def test_who_answers_is_never_gemini_where_something_can_change():
     assert who(step="pick", mode="do") == "opus" and who(step=None, mode="ask") == ""
     assert who(step="script", mode="ask", choice="") == "" and who(step="pick", mode="review", choice="gemini") == "gemini"
     assert who(step="script", mode="ask", gemini=False) == ""
-    for mode in ("revise", "do", "apply", "ramify"):
+    for mode in ("revise", "do", "apply", "ramify", "polish"):
         assert who(step="pick", mode=mode, choice="gemini") == ""
 
 

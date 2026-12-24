@@ -8,7 +8,7 @@ import re
 
 WORDS = 7
 LOOSE = set("a an the and or but as at by for from in into of on onto over to up with his her their its he she it they that which while so".split())  # no word to end on
-MODELS = {"h3": "H3 on this PC", "seedance": "Seedance", "happywan": "HappyWan"}
+MODELS = {"h3": "H3 on this PC", "seedance": "Seedance", "happywan": "HappyWan", "own": "Your own video"}
 KINDS = {"scene": "Scene", "shot": "Shot", "job": "Run", "take": "Take", "line": "Line"}
 
 

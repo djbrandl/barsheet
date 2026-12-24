@@ -7,6 +7,7 @@ import { icon, face } from "./icons.js";
 import { api } from "./api.js";
 import { startReview } from "./form.js";
 import { say, inWords, setNames, known } from "./names.js";
+import { MODELS } from "./words.js";
 
 const bar = () => document.getElementById("bar");
 const strip = () => document.getElementById("note");
@@ -72,6 +73,9 @@ export async function catchUp(ctx, runs) {
 }
 
 export const briefMessage = (id, target) => `Write a new version of the prompt of job ${id}${target === "happywan" ? " by HappyWan's guide (pipelines/film/08-happywan/prompt.md), with nothing left that fp package finds in it," : ""} that holds everything in its brief (fp brief): every shot, every picture by its label and what it is for, every spoken word, and the art style's words. Keep what already does. Start nothing.`;
+
+/** For a run with no prompt: its prompt from the brief, and the settings the director has not set. */
+export const fillMessage = (id, target) => `${briefMessage(id, target)}\nIt has no prompt in use: write it from the brief alone, not from an earlier version. Then choose the ${MODELS[target] || "model"} settings that suit these shots with fp job set (${target === "h3" ? "--h3-size, --h3-final, --steps, --h3-loras" : "--quality, --aspect, --sound"}): leave what I set by hand and what is right already, keep it a draft, and say in one line each what you chose and why.`;
 
 /** Take back one change by its number. -> whether it went back. */
 async function undo(ctx, n) {

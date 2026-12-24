@@ -5,6 +5,6 @@ export const LENSES = [["18", "18 mm, very wide"], ["24", "24 mm, wide"], ["35",
 export const HEIGHTS = [["ground", "On the ground"], ["low", "Low, looking up"], ["eye", "Eye height"], ["high", "High, looking down"], ["overhead", "Overhead"]];
 export const MOVES = [["HOLD", "Holds still"], ["push in", "Pushes in"], ["pull back", "Pulls back"], ["pan left", "Pans left"], ["pan right", "Pans right"], ["tilt up", "Tilts up"], ["tilt down", "Tilts down"],
   ["arc left", "Arcs left"], ["arc right", "Arcs right"], ["track left", "Tracks left"], ["track right", "Tracks right"], ["follow", "Follows them"], ["crane up", "Rises"], ["crane down", "Sinks"]];
-export const MODELS = { h3: "H3 on this PC", seedance: "Seedance", happywan: "HappyWan" };
+export const MODELS = { h3: "H3 on this PC", seedance: "Seedance", happywan: "HappyWan", own: "My own video" };
 
 export const sizeWords = (v) => (SIZES.find(([k]) => k === String(v || "").toLowerCase()) || [])[1] || v || "";
