@@ -54,7 +54,9 @@ fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|nig
     # a value is held against the last earlier scene of the film that says something of the same thing; another one is a
     #   clash until its -why says the change is meant (the director's; a new value drops it). A notice
 fp continuity <p> list [--film F] [--json]
-fp scene <p> remove <sid>                                   # only an empty scene (no versions, shots, jobs, audio)
+fp scene <p> copy <sid>                                     # behind it, with its shots, texts and current jobs under new ids; no takes
+fp scene <p> remove <sid>                                   # with all it holds and the flags and reports on it. So do shot, job and take remove:
+    #   no file is deleted, what the takes cost stays in the film's spend, fp revert brings it back whole; refused while a run of it is going
 fp scene <p> track <sid> quick|full|direct                  # the director's track
 fp scene <p> cut <sid> earlier|later|off|on --shot S | planned   # the order on the cut alone
 fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track and the shots (the director's own values stay); each beats_check problem is a notice
@@ -67,7 +69,8 @@ fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [
     # add needs --range, or --after <shot> --length S (the shots behind it move along); set --length S or --step earlier|later moves them too.
     #   --name: what the page calls it, a few words; on set "" clears a field. --asked (also scene, job, cast, location): the director asked for it in words,
     #   so a model may change what they set by hand
-fp shot <p> <sid> remove <shot_id> [--from-runs]            # refused while a job (without --from-runs) or a board/paint version holds it
+fp shot <p> <sid> copy <shot_id>                            # right after it, as long as it, without its pictures
+fp shot <p> <sid> remove <shot_id>                          # out of the jobs that make it too; the shots behind it close up
 fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--film F]   # then the one in use
     # a prompt from a file outside the world is copied into jobs/<jid>/ and the copy is registered (adopt too)
     # film:<fid>: story script (.md) | project: song (.md), and story script of --film F or the only film
@@ -105,6 +108,7 @@ fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R]
     [--context-from JID/N|none] [--frames-per-segment N] [--steps N]   # h3 settings need target h3; no --h3-mode, or "": it follows from the pictures
 fp job <p> <sid> ref <jid> add <rNNN> --role R [--at SEC] [--pos k] | remove <rNNN> [--role R] | clear | fill   # --at: anchors only; fill: the pictures of its shots' cast, places and style it does not send yet
 fp job <p> <sid> ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|""] [--pos k]   # one entry; --role when it has several
+fp job <p> <sid> copy <jid> | remove <jid>                  # a copy is a draft with its settings, references and prompt, and no takes
 fp job <p> <sid> grade <jid> draft|final              # a label: what its takes are meant for
 fp job <p> <sid> segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [--panel rNNN] [--seed N] | remove <k> | clear
     # a chained H3 job's panels (2 to 6, pictures from the library); the first sets frames_per_segment 209, steps 20
@@ -160,6 +164,7 @@ fp take <p> <jid> add <path> [--usd X] [--request-id ID] [--note "..." [--t SEC]
 fp take <p> <jid> <N> approve|reject [--note "..."] [--t SEC] [--symptom K ...]
     # --symptom (repeatable) only with a rejection: identity place look voice acting staging camera missing pacing artefact sound other
 fp take <p> <jid> <N> name --name "..."                     # what the page calls it; without one, after what the director wrote about it
+fp take <p> <jid> <N> remove                                # its number is not given again
 fp take <p> <jid> <N> price --usd X [--note "..."]           # a failed run's charge, confirmed on the dashboard
 fp audio <p> <sid> add <path> --kind song|voice|sfx [--label T] [--at SEC] [--in SEC] [--gain DB] [--line lNN [--voice-id ID] [--model M]]   # also: list
 fp line <p> <sid> add --who <Name|narrator> --text T [--voice-id ID] [--at SEC] [--note T] [--pos k]   # ledger-sound.md

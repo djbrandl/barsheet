@@ -97,6 +97,5 @@ def test_shots_come_go_grow_and_change_places_and_the_rest_moves_along(tmp_path,
     assert run("shot", p, "s01", "set", ids["c"], "--step", "earlier")
     assert list(scene()[0].items()) == [("a", [0, 2]), ("d", [2, 4]), ("c", [4, 6]), ("b", [6, 9])] and scene()[1] == 4.5
     assert not run("shot", p, "s01", "set", ids["a"], "--step", "earlier")
-    assert not run("shot", p, "s01", "remove", ids["a"])  # a run makes it
-    assert run("shot", p, "s01", "remove", ids["a"], "--from-runs")
+    assert run("shot", p, "s01", "remove", ids["a"])
     assert scene()[0] == {"d": [0, 2], "c": [2, 4], "b": [4, 7]} and ids["a"] not in scene()[2]

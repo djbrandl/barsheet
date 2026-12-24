@@ -2842,14 +2842,12 @@ def test_scene_shot_cast_and_location_ops_run_fp_and_report_the_change(pdesk):
     out = ok(d, {"op": "scene.set", "sid": "s02", "track": "quick", "motion": "context", "motion_note": "hold"})
     assert fields(out)["motion.mode"] == ("none", "context") and fields(out)["motion.note"] == ("", "hold")
     assert d.app.find_change("beta", out["change"]["id"])["op"] == "scene.set"
-    refused(d, {"op": "scene.remove", "sid": "s01"})                              # it holds versions
     out = ok(d, {"op": "shot.add", "scene": "s02", "id": "s02_sh010", "range": [0, 3], "size": "wide",
                  "cast": ["Ana"], "keyframe": True})
     assert out["change"]["item"] == "shot:s02_sh010" and fields(out)["range_s"] == ("", "0, 3")
     refused(d, {"op": "shot.add", "scene": "s02", "id": "s02_sh020"})             # add needs a range
     out = ok(d, {"op": "shot.set", "scene": "s02", "id": "s02_sh010", "size": "", "lens": 50})
     assert fields(out) == {"size": ("wide", ""), "lens": ("", "50")}
-    refused(d, {"op": "shot.remove", "scene": "s01", "id": "s01_sh010"})          # a board version holds it
     ok(d, {"op": "shot.remove", "scene": "s02", "id": "s02_sh010"})
     touch(d.projects / "beta/refs/_inbox/ana.png", b"\x89PNG\r\n\x1a\n" + bytes(64))
     out = ok(d, {"op": "cast.set", "name": "Ana", "colour": "red", "sheet": "refs/_inbox/ana.png"})   # new: add
@@ -3142,8 +3140,8 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     assert sh["size"] == "wide" and sh["cast"] == ["Bronson"] and sh["keyframe"] is False
     jn = next(j for j in sc["jobs"] if j["id"] == "j_new")
     assert (jn["target"], jn["grade"], jn["duration"], jn["takes"], jn["refs"]) == (
-        "h3", "draft", 4, 0, [{"ref": "r001", "role": "location", "at_s": None}])
-    assert next(j for j in sc["jobs"] if j["id"] == "j_b")["takes"] == 4
+        "h3", "draft", 4, [], [{"ref": "r001", "role": "location", "at_s": None}])
+    assert next(j for j in sc["jobs"] if j["id"] == "j_b")["takes"] == [{"n": n, "refs": []} for n in (1, 2, 3, 4)]
     (lib,) = m["library"]
     assert (lib["id"], lib["path"], lib["url"], lib["kind"], lib["tags"], lib["used_by"]) == (
         "r001", "refs/plate.png", "/media/beta/refs/plate.png", "image", ["place"], ["j_new"])
@@ -5107,7 +5105,7 @@ def test_what_a_beats_draft_assumed_becomes_a_new_version(pdesk):
     was = scene()
     first, *_, last = was["assumed"]
     body = {"op": "text.settle", "scope": "s01", "kind": "beats", "v": was["rungs"]["beats"]["v"], "base": was["rungs"]["beats"]["seen"]}
-    assert "D1 of the structure" in refused(d, {**body, "strike": [x["line"] for x in was["assumed"][:2]]})
+    assert "this part of the scene: D1" in refused(d, {**body, "strike": [x["line"] for x in was["assumed"][:2]]})
     ok(d, {**body, "strike": [first["line"]], "accept": [last["line"]]})
     now = scene()
     assert now["rungs"]["beats"]["v"] == "v3" and len(now["beats"]) == 10
@@ -5266,7 +5264,7 @@ def test_no_page_shows_a_command_as_the_way_out(pdesk):
         assert status == 200, way
         assert not re.search(r"\bfp (?:art|job|package|plan|sends|take|scene|cast|ref|shot)\b", json.dumps(
             {k: v for k, v in got.items() if k != "next"})), way
-    status, out = put(d, {"op": "scene.remove", "sid": "s01"})
+    status, out = put(d, {"op": "shot.add", "scene": "s02", "id": "s02_sh090"})  # the refusal names the command
     assert status == 400 and out["error"] and not re.search(r"\bfp \w+", json.dumps(out))
     words = "They say fp art aloud (fp art p s01 beats add x)."  # the director's own words are never touched
     saved = ok(d, {"op": "scene.set", "sid": "s02", "purpose": words})

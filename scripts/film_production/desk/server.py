@@ -1575,6 +1575,8 @@ LOOK_FIELDS = (_text("build", "--build", 300), Arg("loras", "rows", "--loras", l
                Arg("shift", "num", "--shift", hi=100, clear=True), _text("clip", "--clip", 300), _text("vae", "--vae", 300),
                _text("negative", "--negative", fp.PROMPT_MAX))
 FILM_ARG = Arg("fid", "id", required=True)
+BEAT_ARGS = (Arg("scope", "key", required=True, limit=120), Arg("kind", "choice", required=True, choices=("beats",)),
+             Arg("v", "version", required=True), Arg("base", "id", required=True))
 JOB_FIELDS = (NAME_FIELD, Arg("shots", "ids", "--shots"), Arg("duration", "num", "--duration", hi=3600, above=True),
               Arg("target", "choice", "--target", choices=fp.JOB_TARGETS), _text("route", "--route", 120),
               Arg("sound", "bool", "--sound"), *(Arg(k, "choice", f"--{k}", choices=tuple(dict.fromkeys(
@@ -1635,6 +1637,12 @@ def _added_line(v, b, a):
     return next((f"line:{v['scene']}/{x['id']}" for x in lines_of(a) if x.get("id") not in before), None)
 
 
+def _added(rows: str, word: str):
+    """The key of the scene, shot or job that a copy made."""
+    ids = lambda L: [x["id"] for sc in L.data["scenes"] for x in ([sc] if rows == "scenes" else sc[rows])]
+    return lambda v, b, a: next((f"{word}:{x}" for x in ids(a) if x not in ids(b)), None) if a is not None else None
+
+
 def _job_op(*tail, args=(), item=_job_key) -> Op:
     return Op(("job", P, "{scene}", *tail), (JOB_SCENE, JOB_ID, *args), item)
 
@@ -1684,6 +1692,7 @@ FIELD_OPS = {
                                                   Arg("film", "id", "--film")), _scene_key),
     "scene.set": Op(("scene", P, "set", "{sid}"), (SCENE_ARG, _text("name", "--name"), _text("purpose", "--purpose"),
                                                   *SCENE_FIELDS, Arg("film", "id", "--film")), _scene_key),
+    "scene.copy": Op(("scene", P, "copy", "{sid}"), (SCENE_ARG,), _added("scenes", "scene")),
     "scene.remove": Op(("scene", P, "remove", "{sid}"), (SCENE_ARG,), _scene_key),
     "scene.cut": Op(("scene", P, "cut", "{sid}", "{step}"), (SCENE_ARG, Arg("step", "choice", required=True, choices=cut.STEPS), Arg("shot", "id", "--shot")),
                     lambda v, b, a: f"timeline:{v['sid']}"),
@@ -1697,7 +1706,8 @@ FIELD_OPS = {
                    lambda v, b, a: f"shot:{v['id']}"),
     "shot.set": Op(("shot", P, "{scene}", "set", "{id}"), (JOB_SCENE, JOB_ID, SHOT_LENGTH, Arg("step", "choice", "--step", choices=("earlier", "later")), *SHOT_FIELDS),
                    lambda v, b, a: f"shot:{v['id']}"),
-    "shot.remove": Op(("shot", P, "{scene}", "remove", "{id}"), (JOB_SCENE, JOB_ID, Arg("from_runs", "switch", "--from-runs")),
+    "shot.copy": Op(("shot", P, "{scene}", "copy", "{id}"), (JOB_SCENE, JOB_ID), _added("shots", "shot")),
+    "shot.remove": Op(("shot", P, "{scene}", "remove", "{id}"), (JOB_SCENE, JOB_ID),
                       lambda v, b, a: f"shot:{v['id']}"),
     "cast.set": Op(("cast", P, "{verb}", "{name}"), (Arg("name", "name", required=True), *CAST_FIELDS, *REAL_FIELDS),
                    lambda v, b, a: f"cast:{v['name']}",
@@ -1772,6 +1782,10 @@ FIELD_OPS = {
     "job.add": _job_op("add", "{id}", args=(*JOB_FIELDS, Arg("grade", "choice", "--grade", choices=fp.GRADES),
                                                Arg("pictures", "rows", "--pictures", limit=20000))),  # those the form showed
     "job.set": _job_op("set", "{id}", args=(*JOB_FIELDS, *H3_FIELDS)),
+    "job.copy": _job_op("copy", "{id}", item=_added("jobs", "job")),
+    "job.remove": _job_op("remove", "{id}"),
+    "take.remove": Op(("take", P, "{id}", "{n}", "remove"), (JOB_ID, Arg("n", "int", required=True, lo=1, hi=100000)),
+                      lambda v, b, a: f"take:{v['id']}/{v['n']}"),
     "take.name": Op(("take", P, "{id}", "{n}", "name"), (
         JOB_ID, Arg("n", "int", required=True, lo=1, hi=100000), _text("name", "--name", 80, required=True)),
                     lambda v, b, a: f"take:{v['id']}/{v['n']}"),
@@ -1818,9 +1832,9 @@ FIELD_OPS = {
                            Arg("kind", "choice", required=True, choices=("story", "script", "beats")),
                            Arg("v", "version", required=True), Arg("base", "id", required=True),
                            Arg("accept", "lines"), Arg("strike", "lines")), _text_item, run="text_settle"),
-    "beat.set": Op((), (Arg("scope", "key", required=True, limit=120), Arg("kind", "choice", required=True, choices=("beats",)),
-                        Arg("v", "version", required=True), Arg("base", "id", required=True),
-                        Arg("n", "int", required=True, lo=1, hi=999), _text("text", "--text", 600, required=True)), _text_item, run="beat_set"),
+    "beat.set": Op((), (*BEAT_ARGS, Arg("n", "int", required=True, lo=1, hi=999), _text("text", "--text", 600, required=True)), _text_item, run="beat_set"),
+    "beat.add": Op((), (*BEAT_ARGS, Arg("after", "int", required=True, lo=0, hi=999), _text("text", "--text", 600, required=True)), _text_item, run="beat_add"),
+    "beat.remove": Op((), (*BEAT_ARGS, Arg("n", "int", required=True, lo=1, hi=999)), _text_item, run="beat_remove"),
     "text.remove": Op((), (Arg("scope", "key", required=True, limit=120),
                            Arg("kind", "choice", required=True, choices=PROJECT_TEXT),
                            Arg("v", "key", required=True, limit=20),
@@ -3650,7 +3664,7 @@ class App:
             before_l, _ = self.load(name)
             was_affected = self.affected_before(name)
             # the files it copies; money, like a cap; the switch that starts uploads
-            if op_name == "film.fork" or v.get("budget") is not None or v.get("review_arrivals") == "on":
+            if op_name in ("film.fork", "scene.copy", "job.copy") or v.get("budget") is not None or v.get("review_arrivals") == "on":
                 self.refuse_during_turn(name)
             key_before = op.item(v, before_l, None)
             before = self.snapshot(before_l, base, key_before)
@@ -3804,8 +3818,21 @@ class App:
         return self.text_new(name, base, L, {**v, "text": text, "note": f"From {entry['v']}: {said}", "parent": entry["v"], "gone": gone})
 
     def beat_set(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
-        """Change the words of one beat: the list with that line changed is its next version. The line's own tags stay, but
-        not the mark of what Claude added: the words are the director's now."""
+        """Change the words of one beat. The line's own tags stay, but not the mark of what Claude added: the words are the
+        director's now."""
+        return self.beats_with(name, base, L, v, lambda text: assumed.reword(text, int(v["n"]), v["text"], beats_check()), f"Beat {v['n']} changed")
+
+    def beat_add(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        n = int(v["after"]) + 1
+        return self.beats_with(name, base, L, v, lambda text: assumed.put_in(text, n - 1, v["text"], beats_check()), f"Beat {n} added", came=str(n))
+
+    def beat_remove(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
+        n = int(v["n"])
+        return self.beats_with(name, base, L, v, lambda text: assumed.drop(text, n, beats_check()), f"Beat {n} removed", gone=str(n))
+
+    def beats_with(self, name: str, base: Path, L: fp.Ledger, v: dict, change, note: str, **moved) -> tuple[str, str]:
+        """The scene's beats list with one change to it is its next version. moved: gone or came, the beats whose numbers the
+        shots' own then follow."""
         entry = fp.current(fp.slot("scene", fp.find_scene(L.data, v["scope"]), "beats"))
         if entry is None or entry["v"] != v["v"] or fp.words_mark(base, entry) != v["base"]:
             raise bad(fp.CHANGED_SINCE)
@@ -3813,10 +3840,10 @@ class App:
         if text is None:
             raise bad(f"{entry['v']} cannot be changed: {why}.")
         try:
-            text = assumed.reword(text, int(v["n"]), v["text"], beats_check())
+            text = change(text)
         except ValueError as exc:  # assumed.py's own sentences
             raise bad(str(exc))
-        return self.text_new(name, base, L, {**v, "text": text, "note": f"Beat {v['n']} changed", "parent": entry["v"]})
+        return self.text_new(name, base, L, {**v, **moved, "text": text, "note": note, "parent": entry["v"]})
 
     def session_add(self, name: str, base: Path, L: fp.Ledger, v: dict) -> tuple[str, str]:
         """Session notes as pasted: the text goes to fp in a temp file, which it copies to the notes' own place."""
@@ -3899,7 +3926,7 @@ class App:
                 else ["art", str(base), scope, kind, "add", str(dest)])
         args += [f"--note={v['note']}"] if v.get("note") else []
         args += [f"--parent={v['parent']}"] if v.get("parent") else []
-        args += [f"--gone={v['gone']}"] if v.get("gone") else []
+        args += [f"--{k}={v[k]}" for k in ("gone", "came") if v.get(k)]
         try:
             return self.run_checked(name, "fp.py", args)
         except BaseException:
@@ -4215,7 +4242,8 @@ class App:
                 jobs.append({"id": jb["id"], "target": jb.get("target"), "grade": fp.job_grade(jb),
                              "duration": jb.get("duration_s"), "shots": jb.get("shots") or [],
                              "route": jb.get("route"), "refs": jb.get("refs") or [], "h3": jb.get("h3"),
-                             "inputs": jb.get("inputs") or {}, "takes": len(jb["takes"]), "by_hand": self.by_hand(reg, L, jb)})
+                             "inputs": jb.get("inputs") or {}, "by_hand": self.by_hand(reg, L, jb),
+                             "takes": [{"n": t.get("n"), "refs": [r.get("id") for r in (t.get("made_with") or {}).get("refs") or []]} for t in jb["takes"]]})
             shots = [{"id": sh["id"], **{k: sh.get(k) for k in ("range_s", "beats", "beat", "size", "lens", "height",
                                                                 "angle", "move", "intent", "location", "action",
                                                                 "cut_out", "why", "staging")},

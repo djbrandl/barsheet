@@ -74,6 +74,8 @@ def test_every_removing_command_first_keeps_the_ledger_and_names_the_files(capsy
         (("line", "remove"), ("line", world, "s01", "remove", "l01"), []),
         (None, ("shot", world, "s01", "add", "sh030", "--range", "5", "6"), None),
         (("shot", "remove"), ("shot", world, "s01", "remove", "sh030"), []),
+        (None, ("job", world, "s01", "add", "j9", "--duration", "5"), None),
+        (("job", "remove"), ("job", world, "s01", "remove", "j9"), []),
         (("lock", "remove"), ("lock", world, "remove", "K001"), []),
         (None, ("look", world, "add", "--title", "dusk"), None),
         (("look", "remove"), ("look", world, "remove", "LK001"), []),

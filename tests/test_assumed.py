@@ -153,7 +153,7 @@ def test_struck_beats_keep_the_count_and_the_structure_in_order():
 
 def test_beats_that_would_leave_a_part_of_the_structure_empty_are_refused():
     first, second, *_ = (x["line"] for x in assumed.find(BEATS))
-    with pytest.raises(ValueError, match="D1 of the structure holds no beat"):
+    with pytest.raises(ValueError, match="It is all there is of this part of the scene: D1"):
         assumed.settle(BEATS, "beats", set(), {first, second}, beats_check)
 
 

@@ -108,10 +108,13 @@ def outside(data, at: Beside) -> list[dict]:
 
 
 def _takes(data):
-    """(scene, job, take) of the ledger; (scene, job, None) for a job without one. A removed film's jobs are of no scene."""
-    for jb in store.removed_jobs(data):
-        for t in jb["takes"]:
-            yield {}, jb, t
+    """(scene, job, take) of the ledger; (scene, job, None) for a job without one. What was removed is of no scene, and of the
+    film it was in while that is there."""
+    films = {f["id"] for f in data.get("films") or []}
+    for x in store.removed(data):
+        for jb in x["jobs"]:
+            for t in jb["takes"]:
+                yield ({"film": x["film"]} if x.get("film") in films else {}), jb, t
     for sc in data["scenes"]:
         for jb in sc.get("jobs") or []:
             for t in jb.get("takes") or [None]:

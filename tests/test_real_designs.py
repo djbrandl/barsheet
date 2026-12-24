@@ -192,7 +192,8 @@ def test_a_turn_dresses_no_real_design_out_of_its_head(w):
     w.ok(*dress("Wren", "Brass helmet, diving suit"), turn=True)
     for other in ("a silver cape", ""):
         assert "is not changed from a conversation" in w.no(*dress("Wren", other), turn=True)
-    assert "holds continuity" in w.no("scene", "remove", "s01", turn=True)  # nor by removing the scene and adding it again
+    code, said = w.run("scene", "remove", "s01", turn=True)
+    assert code == 3 and "holds continuity" in said  # nor by removing the scene and adding it again
     w.ok(*dress("Wren", "a silver cape"))
     w.ok("scene", "remove", "s01")
 

@@ -222,9 +222,14 @@ def _norm(p: Path) -> str:
     return os.path.normcase(str(Path(p).resolve()))
 
 
+def removed(data) -> list[dict]:
+    """What was removed and can be put back: films (fp's _remove_film), and scenes, shots, runs and takes (things.py), each with
+    the ids it held and its jobs with what each of their takes cost."""
+    return [*(data.get("removed_films") or []), *(data.get("removed") or [])]
+
+
 def removed_jobs(data) -> list[dict]:
-    """The jobs of the films that were removed, with what each of their takes cost (fp's _remove_film)."""
-    return [jb for f in data.get("removed_films") or [] for jb in f["jobs"]]
+    return [jb for x in removed(data) for jb in x["jobs"]]
 
 
 def ledgered(data, world: Path) -> Ledgered:

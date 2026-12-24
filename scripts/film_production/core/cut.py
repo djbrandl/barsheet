@@ -50,7 +50,25 @@ def numbers(jb: dict) -> list[int]:
 
 
 def last_n(jb: dict) -> int:
-    return max(numbers(jb), default=0)
+    """The highest number a take of the job has, or had before it was removed."""
+    return max([jb.get("takes_seq") or 0, *numbers(jb)])
+
+
+def only(jb: dict, take: dict) -> dict:
+    """The job with that take alone: what goes when a take is removed."""
+    return {"id": jb["id"], "takes": [take]}
+
+
+def without(jb: dict, take: dict) -> None:
+    """Take a take out of the job. Its number is not given again: its file is still there."""
+    jb["takes_seq"] = last_n(jb)
+    jb["takes"] = [t for t in jb["takes"] if t["n"] != take["n"]]
+
+
+def costs_of(jobs: list[dict]) -> list[dict]:
+    """What stays on record of jobs that go: of each one with takes, what those are and cost."""
+    return [{"id": jb["id"], "takes": [{k: t[k] for k in ("n", "usd", "path", "request_id") if k in t} for t in jb["takes"]]}
+            for jb in jobs if jb["takes"]]
 
 
 def short_id(sc: dict, shot_id: str) -> str:

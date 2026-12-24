@@ -175,6 +175,7 @@ function spendSec(L) {
           f.spend.unpriced ? h("span", { class: "muted" }, `, ${count(f.spend.unpriced, "take")} not priced`) : null),
         f.budget_usd ? h("div", { class: `meter${overBudget(f) ? " over" : pct >= 80 ? " near" : ""}`, attrs: { role: "meter", "aria-valuemin": "0", "aria-valuemax": String(f.budget_usd), "aria-valuenow": String(Math.min(f.spend.total, f.budget_usd)), "aria-label": `Spend of ${f.title || f.id} against its budget` } }, h("span", { style: { width: `${Math.min(100, pct)}%` } })) : null,
         outsideRows(f.outside),
+        f.removed && f.removed.takes ? h("span", { class: "small" }, `${fmt.money(f.removed.usd)} of it in ${count(f.removed.takes, "take")} you removed`) : null,
         jobsOf(arr(f.jobs), f.id)),
       h("div", { class: "fl-row-acts" }, button(f.budget_usd ? "Change the budget" : "Set a budget", { small: true, title: `Budget of ${f.title || f.id}`, onClick: () => openFilmSettings(L.ctx, f.id, BUDGET) })));
   };
@@ -182,7 +183,7 @@ function spendSec(L) {
   return foldSec(L, "Money spent", fmt.money(S.total), null,
     h("p", {}, h("b", {}, fmt.money(S.total)), ` in this world: ${fmt.money(S.takes)} in takes, ${fmt.money(S.costs)} in other costs${S.outside_usd ? `, ${fmt.money(S.outside_usd)} in takes the ledger does not hold` : ""}${S.unpriced ? `; ${count(S.unpriced, "take")} not priced` : ""}.`),
     arr(S.films).map(filmRowOf),
-    arr(S.removed).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Films that were removed"),
+    arr(S.removed).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "What was removed"),
       S.removed.map((f) => h("span", {}, `${f.title || f.id}: ${fmt.money(f.usd)} in ${count(f.takes, "take")}${f.unpriced ? `, ${f.unpriced} not priced` : ""}`, h("span", { class: "muted" }, `, removed ${fmt.date(f.date)}`))))) : null,
     arr(S.loose).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Scenes in no film"), jobRows(S.loose, null))) : null,
     arr(S.outside).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Of no film, paid for and not in the ledger"), outsideRows(S.outside))) : null,

@@ -17,6 +17,7 @@ import { askDraft } from "../routines.js";
 import { setBar, afterSave, note, briefMessage, fillMessage, catchUp } from "../bar.js";
 import { onPath } from "../path.js";
 import { redraw, props, madeBy, whoKey, nameHead, links, chipList, plainHead, columns } from "../thing.js";
+import { copyItem, removeItem, spentStays } from "../things.js";
 import { openByHand } from "../byhand.js";
 import { ownVideo, openOwnVideo } from "../ownvideo.js";
 import { loraStack, sendLoras } from "../looks.js";
@@ -748,6 +749,20 @@ function behindOf(job) {
   return x ? { words: cap(say(x.text, job.scene)).replace(/([^.])$/, "$1."), seconds: null } : null;
 }
 
+/** What the run sends now and its newest take was not made with: ["the prompt", "Tailor's picture"]. */
+function newSince(job) {
+  const last = job.takes[job.takes.length - 1];
+  const w = last && last.made_with;
+  if (!w || w.own) return [];
+  const had = new Set(arr(w.refs).map((r) => r.id));
+  const m = modelJob(job);
+  return [w.prompt && job.prompt && job.prompt.v && w.prompt !== job.prompt.v ? "the prompt" : null,
+    ...arr(m && m.refs).filter((r) => !had.has(r.ref)).map((r) => `${pictureName(entryOf(r.ref))}'s picture`)].filter(Boolean);
+}
+const sinceWords = (job) => { const x = newSince(job); return x.length ? `New since Take ${job.takes[job.takes.length - 1].n}: ${x.length > 1 ? `${x.slice(0, -1).join(", ")} and ${x[x.length - 1]}` : x[0]}. ` : ""; };
+/** The take that just came is the next thing to look at: until the director decides on it, or the run changes. */
+const toWatch = (job, n) => { const t = job.takes.find((x) => x.n === n); return !t || (verdictClass(t.verdict) === "pending" && !newSince(job).length); };
+
 const busyElsewhere = (rs) => (rs.elsewhere && rs.other ? `Another run is going: ${rs.other.project && rs.other.project !== S.project ? "in another world" : inWords(`job:${rs.other.job}`)}.` : "");
 
 /** {state, main, others} for where the run stands. */
@@ -799,7 +814,7 @@ function startBar(job, state, go, mend, rs) {
   else if (mend) others.push(mend);
   else if (behind) others.push({ label: behind.seconds ? "Bring it up to date" : "Rewrite the prompt", title: behind.seconds ? `Makes it ${behind.seconds} s long, and has Claude rewrite the prompt for that` : undefined, icon: "claude", onClick: () => { awaitRewrite(S.project, job); catchUp(S.ctx, [{ key: thread(job), seconds: behind.seconds, target: job.target }]); } });
   if (others.length < 2) others.push(queueOther(job));
-  return { state: rs || (behind ? behind.words : state), main, others };
+  return { state: rs || (behind ? behind.words : h("span", {}, sinceWords(job), typeof state === "string" ? cap(state).replace(/([^.!?])$/, "$1.") : state)), main, others };
 }
 
 function localBar(job, L) {
@@ -809,6 +824,7 @@ function localBar(job, L) {
   if (L.phase === "ended" && !L.earlier && L.run && L.run.state === "stopped") return { state: /may still/.test(L.run.said || "") ? h("span", { class: "red" }, "You stopped it, but ComfyUI may still be working on it: look at its queue.") : "You stopped it. No take was made.", main: { label: "Start again", onClick: () => S.pane.local.prepare() } };
   if (L.phase === "ended" && !L.earlier) {
     const done = L.run && L.run.state === "done";
+    if (done && last && !toWatch(job, last.n)) return { state: sinceWords(job) || "On this PC, free.", sig: `new ${sinceWords(job)}`, main: { label: "Start again", icon: "start", title: "Reads what it would send first", onClick: () => S.pane.local.prepare() }, others: [queueOther(job)] };
     return done && last ? { state: `${titleOf(`take:${job.id}/${last.n}`)} is here.`, main: { label: `Watch Take ${last.n}`, href: jobHref(S.ctx, "pick", job, last.n) }, others: [{ label: "Go again", onClick: () => S.pane.local.prepare() }] }
       : { state: h("span", { class: "red" }, "It did not finish."), main: { label: "Try again", onClick: () => S.pane.local.prepare() } };
   }
@@ -819,7 +835,7 @@ function localBar(job, L) {
   const moved = arr(q.changed);
   const lines = noticesOf(job, [...(Array.isArray(q.problems) ? q.problems : q.problems ? [q.problems] : []), ...arr(q.notices)]);
   const free = `On this PC, free${q.time ? `. ${q.time}` : ""}`.replace(/\.?$/, ".");
-  return { ...startBar(job, moved.length ? "Nothing was started: what it sends has changed since you looked. Press Start again." : noticeState(lines, free), goes("Start, free", { onClick: () => S.pane.local.start() }), mendOf(job)), sig: JSON.stringify([lines, moved, q.mark]) };
+  return { ...startBar(job, moved.length ? "Nothing was started: what it sends has changed since you looked. Press Start again." : noticeState(lines, free), goes("Start, free", { onClick: () => S.pane.local.start() }), mendOf(job)), sig: JSON.stringify([lines, moved, q.mark, sinceWords(job)]) };
 }
 
 function paidBar(job) {
@@ -863,10 +879,10 @@ function paidBar(job) {
   const n = f.upload_count || 0;
   const go = f.usd === null ? { label: "Ask for the price", title: n ? `Uploads ${n} ${n === 1 ? "file" : "files"} to ${routeWords(f.route)}. Nothing is charged.` : "Nothing is charged.", disabled: rs.elsewhere, onClick: () => doPrepare() }
     : start(f.usd, () => doPrepare(f.usd), rs.elsewhere);
-  if (run && run.state === "done" && typeof run.take === "number") {
+  if (run && run.state === "done" && typeof run.take === "number" && toWatch(job, run.take)) {
     return { state: `${titleOf(`take:${job.id}/${run.take}`)} is here${typeof run.usd === "number" ? `, ${money(run.usd)}` : ""}.`, main: { label: `Watch Take ${run.take}`, href: jobHref(S.ctx, "pick", job, run.take) }, others: [{ ...go, label: `Go again${f.usd === null ? "" : `, ${money(f.usd)}`}` }] };
   }
-  return { ...startBar(job, noticeState(lines, f.usd === null ? "No price is on file. Asking charges nothing." : `On ${routeWords(f.route)}. It starts at ${money(f.usd)} or less.`, over(f.budget)), go, mend, busyElsewhere(rs)), sig: JSON.stringify([lines, over(f.budget), f.mark]) };
+  return { ...startBar(job, noticeState(lines, f.usd === null ? "No price is on file. Asking charges nothing." : `On ${routeWords(f.route)}. It starts at ${money(f.usd)} or less.`, over(f.budget)), go, mend, busyElsewhere(rs)), sig: JSON.stringify([lines, over(f.budget), f.mark, sinceWords(job)]) };
 }
 
 /** The prompt's file was changed outside the desk: its words become a version. */
@@ -898,7 +914,9 @@ function renderBar() {
     S.pane.kind === "paid" ? ["Set a cap on its cost", () => setCap(job)] : null,
     ["Flag something about it", () => openFlagAdd(S.ctx, key)],
     undoItem(S.ctx, key, said),
-    activityItem(S.ctx, key, said)] });
+    activityItem(S.ctx, key, said),
+    copyItem(S.ctx, { op: "job.copy", scene: job.scene, id: job.id }, (id) => jobHref(S.ctx, "shots", { id })),
+    removeItem(S.ctx, "run", key, { op: "job.remove", scene: job.scene, id: job.id }, stepHref(S.project, S.ctx.film, "shots", `scene:${job.scene}`), spentStays(job.takes))] });
   tickClock();
 }
 

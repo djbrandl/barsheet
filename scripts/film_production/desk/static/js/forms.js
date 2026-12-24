@@ -887,7 +887,7 @@ export function openJobForm(ctx, jid) {
       showH3(jb);
       return {
         el: h("div", { class: "fm-job" },
-          h("p", { class: "small muted" }, `${titleOf(`scene:${sc.sid}`)}, ${jb.takes} ${jb.takes === 1 ? "take" : "takes"}`),
+          h("p", { class: "small muted" }, `${titleOf(`scene:${sc.sid}`)}, ${arr(jb.takes).length} ${arr(jb.takes).length === 1 ? "take" : "takes"}`),
           basics.el, grade.el, refs.el, h3host),
         refresh: (d) => {
           cur = d;

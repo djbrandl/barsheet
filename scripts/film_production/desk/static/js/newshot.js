@@ -3,7 +3,7 @@
 
 import { api } from "./api.js";
 import { h, toast, errorText, modal, overlayOpen } from "./ui.js";
-import { afterSave, note } from "./bar.js";
+import { afterSave, note, carryNote } from "./bar.js";
 import { stepHref } from "./nav.js";
 import { openRun } from "./runs.js";
 import { askDraft } from "./routines.js";
@@ -24,6 +24,7 @@ export async function addShot(ctx, scene, where = {}, beat = null) {
     const res = await api.set(ctx.project, { op: "shot.add", scene: scene.id, id, ...at, ...(beat === null ? {} : { beats: String(beat) }) });
     afterSave(ctx, res, "Shot added.");
     await ctx.refreshProject();
+    carryNote();
     ctx.navigate(`${stepHref(ctx.project, ctx.film, "storyboard", scene.id)}/${encodeURIComponent(id)}`);
   } catch (e) {
     toast(errorText(e), "error");

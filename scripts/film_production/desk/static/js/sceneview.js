@@ -128,7 +128,7 @@ const secs = (x) => String(Math.round(x * 10) / 10);
 function oneStop(lane) {
   const all = [...lane.querySelectorAll("button")].sort((p, q) => parseFloat(p.style.left || 0) - parseFloat(q.style.left || 0));
   const hold = (b) => all.forEach((x) => { x.tabIndex = x === b ? 0 : -1; });
-  hold(all.find((b) => b.classList.contains("shown")) || all.find((b) => b.classList.contains("lit")) || all[0]);
+  if (all.length) hold(all.find((b) => b.classList.contains("shown")) || all.find((b) => b.classList.contains("lit")) || all[0]);
   lane.addEventListener("keydown", (e) => {
     const dir = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     const to = dir && all[all.indexOf(document.activeElement) + dir];
@@ -144,9 +144,9 @@ function oneStop(lane) {
 
 /**
  * opts: {scenes: [{id, name}], lampOfScene(id), scene (of the storyboard), jobs, at ({scene, shot, job}), take (the one shown),
- * lampOf(job id), step, earlier (bool), end (nodes at the bar's right end)} and what a press does: onScene(id),
+ * lampOf(job id), step, earlier (bool), keep (they cannot be hidden now), end (nodes at the bar's right end)} and what a press does: onScene(id),
  * onShot(shot), onJob(job), onTake(job, n), onNoShot(gap), onNoRun(shots), onLoose(), onEarlier(), onAddScene(). The row that
- * holds the open thing has its name in ink; the open thing itself is `chosen`, what belongs to it is lit.
+ * holds the open thing has its name in ink; more: {row name: [words, title, press]}, what adds one more to it; the open thing itself is `chosen`, what belongs to it is lit.
  */
 export function sceneView(o) {
   const { scene, jobs, at } = o;
@@ -159,8 +159,15 @@ export function sceneView(o) {
     type: "button", class: `sv-cell ${cls}${on ? " lit" : ""}${open ? " chosen" : ""}`, style: pos(x), title, dataset: { key },
     attrs: { "aria-label": title, ...(cls.includes("hole") ? {} : { "aria-pressed": on ? "true" : "false" }) }, on: { click: press },
   }, inside);
+  const said = new Set();
+  /** The press at the end of a row that adds one more of what is in it; once for each name. */
+  const oneMore = (name) => {
+    const m = !said.has(name) && o.more && o.more[name];
+    said.add(name);
+    return m ? h("button", { type: "button", class: "sv-more", title: m[1], dataset: { key: `sv:more:${name}` }, on: { click: m[2] } }, m[0]) : h("span", {});
+  };
   const row = (name, cls, inside) => h("div", { class: `sv-row ${cls}`, attrs: { role: "group", "aria-label": name } },
-    h("div", { class: `sv-label${name === chosen ? " now" : ""}` }, name), oneStop(h("div", { class: "sv-lane" }, inside)));
+    h("div", { class: `sv-label${name === chosen ? " now" : ""}` }, name), oneStop(h("div", { class: "sv-lane" }, inside)), oneMore(name));
   const lamp = (l) => (l ? h("span", { class: `fs-lamp ${l[0]}`, title: l[1] }) : null);
 
   const shotCell = (x) => {
@@ -199,18 +206,21 @@ export function sceneView(o) {
 
   const shotAt = new Map(V.shots.map((x) => [x.shot.id, (numberOf(`shot:${x.shot.id}`).match(/\d+/) || [""])[0]]));
   const rows = [];
-  if (arr(scene.beats).length) {
-    rows.push(row("Beats", "sv-beats", V.beats.map((x) => cell(x, { key: `sv:beat:${x.beat.n}`, cls: "sv-beat", on: lit.beats.has(x.beat.n), title: `Beat ${x.beat.n}: ${x.beat.text || ""}`,
+  {
+    const none = arr(scene.beats).length ? null : h("span", { class: "sv-none" }, "no beats yet");
+    rows.push(row("Beats", "sv-beats", none || V.beats.map((x) => cell(x, { key: `sv:beat:${x.beat.n}`, cls: "sv-beat", on: lit.beats.has(x.beat.n), title: `Beat ${x.beat.n}: ${x.beat.text || ""}`,
       press: () => { const s = arr(scene.shots).find((y) => arr(y.beats).includes(x.beat.n)); if (s) o.onShot(s); else o.onLoose(); } },
     h("span", {}, `${x.beat.n}. ${x.beat.text || ""}`)))));
   }
   rows.push(row("Shots", "sv-shots", [V.shots.map(shotCell),
     V.gaps.map((g) => cell(g, { key: `sv:gap:${g.a}`, cls: "hole", title: `${secs(g.a)} to ${secs(g.b)} s: no shot yet. Add one`, press: () => o.onNoShot(g) }, h("span", {}, "no shot yet")))]));
-  if (scene.shots.length) {
+  if (scene.shots.length || jobs.length) {
+    const taken = V.lanes.some((lane) => lane.some((x) => arr(x.job.takes).length));
     V.lanes.forEach((lane, i) => {
       rows.push(row("Runs", `sv-runs${i ? " more" : ""}`, [lane.map(jobCell), i ? null : V.holes.map((g) => cell(g, {
         key: `sv:hole:${g.shots[0].id}`, cls: "hole", title: `${g.shots.map((s) => titleOf(`shot:${s.id}`)).join(", ")}: no run yet. Add one`, press: () => o.onNoRun(g.shots) }, h("span", {}, "no run yet")))]));
       if (lane.some((x) => arr(x.job.takes).length)) rows.push(row("Takes", `sv-takerow${i ? " more" : ""}`, lane.map(takesUnder)));
+      else if (!i && !taken && jobs.length) rows.push(row("Takes", "sv-takerow bare", h("span", { class: "sv-none" }, "no takes yet")));
     });
   }
 
@@ -224,8 +234,8 @@ export function sceneView(o) {
       h("nav", { class: "sv-tabs", attrs: { "aria-label": "Scenes" } }, o.scenes.map(tab),
         h("button", { type: "button", class: "sv-tab add", dataset: { key: "sv:add" }, on: { click: () => o.onAddScene() } }, "+ Scene")),
       o.step !== "cut" && V.loose.length ? note(`${V.loose.length} ${V.loose.length === 1 ? "beat has" : "beats have"} no shot yet`, () => o.onLoose(), "sv:loose") : null,
-      o.step !== "cut" && V.earlier ? note(o.earlier ? "Hide earlier runs" : `${V.earlier} earlier ${V.earlier === 1 ? "run" : "runs"}`, () => o.onEarlier(), "sv:earlier") : null,
+      o.step !== "cut" && V.earlier && !o.keep ? note(o.earlier ? "Hide earlier runs" : `${V.earlier} earlier ${V.earlier === 1 ? "run" : "runs"}`, () => o.onEarlier(), "sv:earlier") : null,
       h("span", { class: "spacer" }), o.end || null));
   if (o.step === "cut") return el; // Cut has these rows on its own clock
-  return add(el, h("div", { class: "sv-scroll" }, h("div", { class: "sv-rows", style: { minWidth: `${72 + Math.max(V.shots.length, 1) * 64}px` } }, rows)));
+  return add(el, h("div", { class: "sv-scroll" }, h("div", { class: "sv-rows", style: { minWidth: `${172 + Math.max(V.shots.length, 1) * 64}px` } }, rows)));
 }

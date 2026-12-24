@@ -1479,8 +1479,6 @@ def test_scene_set_and_remove(capsys, proj):
         assert code == 1 and msg in err, (bad, err)
     ok(capsys, "scene", proj, "track", "s01", "full")  # the track command takes direct too; it switches back here
     ok(capsys, "art", proj, "s01", "beats", "add", touch(proj / "beats.md"))
-    code, _, err = run(capsys, "scene", proj, "remove", "s01")
-    assert code == 1 and "holds beats" in err and "only an empty scene is removed" in err
     ok(capsys, "scene", proj, "add", "s02", "--name", "Empty")
     assert ok(capsys, "scene", proj, "remove", "s02").strip() == "scene s02 removed"
     assert [s["id"] for s in ledger(proj)["scenes"]] == ["s01"]
@@ -1503,15 +1501,12 @@ def test_shot_set_and_remove(capsys, proj):
         code, _, err = run(capsys, "shot", proj, "s01", *bad)
         assert code == 1 and msg in err, (bad, err)
     ok(capsys, "job", proj, "s01", "add", "j1", "--shots", "s01_01", "--duration", "3")
-    code, _, err = run(capsys, "shot", proj, "s01", "remove", "s01_01")
-    assert code == 1 and "jobs j1" in err
     ok(capsys, "shot", proj, "s01", "add", "s01_02", "--range", "3", "5")
     ok(capsys, "art", proj, "s01_02", "board", "add", touch(proj / "b.png"))
-    code, _, err = run(capsys, "shot", proj, "s01", "remove", "s01_02")
-    assert code == 1 and "board versions" in err
-    ok(capsys, "shot", proj, "s01", "add", "s01_03", "--range", "5", "6")
-    ok(capsys, "shot", proj, "s01", "remove", "s01_03")
-    assert [s["id"] for s in scene(proj)["shots"]] == ["s01_01", "s01_02"]
+    ok(capsys, "shot", proj, "s01", "remove", "s01_01")  # out of the run that makes it too
+    assert [(s["id"], s["range_s"]) for s in scene(proj)["shots"]] == [("s01_02", [0, 2])] and scene(proj)["jobs"][0]["shots"] == []
+    ok(capsys, "shot", proj, "s01", "remove", "s01_02")  # with its picture, whose file stays
+    assert scene(proj)["shots"] == [] and (proj / "b.png").is_file()
 
 
 def test_cast_and_location_set_and_remove(capsys, proj):
@@ -2284,21 +2279,15 @@ def test_a_chain_take_remembers_its_panels(capsys, proj):
     assert changed["item"] == "library:r001" and changed["text"].endswith("used by job c1, take c1/1")
 
 
-def test_scene_remove_is_refused_while_it_holds_lines_or_flags(capsys, proj):
+def test_a_scene_goes_with_its_lines_and_flags(capsys, proj):
     init(capsys, proj)
     ok(capsys, "scene", proj, "add", "s02", "--name", "Two")
     ok(capsys, "cast", proj, "add", "Fury", "--colour", "green")
     ok(capsys, "line", proj, "s02", "add", "--who", "Fury", "--text", "Now.")
-    code, _, err = run(capsys, "scene", proj, "remove", "s02")
-    assert code == 1 and "Scene s02 holds 1 spoken line(s)" in err
     ok(capsys, "flag", proj, "add", "--item", "line:s02/l01", "--text", "too long")
-    ok(capsys, "line", proj, "s02", "remove", "l01")
-    code, _, err = run(capsys, "scene", proj, "remove", "s02")
-    assert code == 1 and "holds flag(s) F001" in err
-    ok(capsys, "scene", proj, "add", "s03", "--name", "Three")
-    ok(capsys, "flag", proj, "add", "--item", "scene:s03", "--text", "x")
-    code, _, err = run(capsys, "scene", proj, "remove", "s03")
-    assert code == 1 and "flag(s) F002" in err
+    ok(capsys, "flag", proj, "add", "--item", "scene:s01", "--text", "x")
+    assert ok(capsys, "scene", proj, "remove", "s02").strip() == "scene s02 removed with 1 flag"
+    assert [f["id"] for f in ledger(proj)["flags"]] == ["F002"]
 
 
 def test_affected_dates_notes_runtime_and_target(capsys, proj):

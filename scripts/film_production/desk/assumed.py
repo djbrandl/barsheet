@@ -213,6 +213,11 @@ def settle(text: str, kind: str, accept: set[int], strike: set[int], beats_check
             out[i] = MARK.sub("", lines[i])
         if what == "question":
             out[u.end - 1] = f"{out[u.end - 1].rstrip()} {LEFT}"
+    return _without(text, lines, units, out, gone, kind, beats_check)
+
+
+def _without(text: str, lines: list[str], units: list[_Unit], out: list, gone: set[int], kind: str, beats_check) -> str:
+    """The text when the units `gone` are out of it, its lists numbered again; out: its lines as they are to be."""
     for k in gone:
         for i in range(units[k].start, units[k].end):
             out[i] = None
@@ -225,16 +230,62 @@ def settle(text: str, kind: str, accept: set[int], strike: set[int], beats_check
             i -= 1
         if i >= 0 and out[i] is not None and not out[i].strip() and (j == len(out) or not out[j].strip()) and i != len(out) - 1:
             out[i] = None
-    if kind == "beats" and beats_check is not None and strike:
+    if kind == "beats" and beats_check is not None and gone:
         _beats(lines, units, out, new, beats_check)
     said = "\n".join(x for x in out if x is not None)
     if not said.strip():
         raise ValueError("Striking these leaves nothing of the text. Keep a line, or remove the version.")
     if kind == "beats" and beats_check is not None:
-        was, now = (beats_check.check(beats_check.load_plan(t, True), True)[0] for t in (text, said))
-        if now and not was:  # a list that was in order stays so
-            raise ValueError(f"Struck like this, the beats list is not in order any more: {now[0]}. Write a new version by hand.")
+        _in_order(text, said, beats_check)
     return said if said.endswith("\n") or not text.endswith("\n") else said + "\n"
+
+
+def _in_order(text: str, said: str, bc) -> None:
+    was, now = (bc.check(bc.load_plan(t, True), True)[0] for t in (text, said))
+    if now and not was:  # a list that was in order stays so
+        raise ValueError(f"The beats list would not be in order any more: {now[0]}. Edit the whole list instead.")
+
+
+def drop(text: str, n: int, beats_check) -> str:
+    """A beats list without beat n; those after it move up."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    units, beats = _units(lines), beat_lines(text, beats_check)
+    start = next((s for num, s, _, _ in beats if num == n), None)
+    if start is None:
+        raise ValueError(f"There is no beat {n} in the list as it is now. Look again.")
+    if len(beats) == 1:
+        raise ValueError("It is the only beat of the scene. Change its words instead.")
+    return _without(text, lines, units, list(lines), {next(k for k, u in enumerate(units) if u.start == start)}, "beats", beats_check)
+
+
+def put_in(text: str, after: int, said: str, bc) -> str:
+    """A beats list with one more beat, after beat `after` (0: before the first) and in the same part of the structure; those
+    behind it move down."""
+    said, lines = " ".join(said.split()), text.replace("\r\n", "\n").split("\n")
+    beats = beat_lines(text, bc)
+    if not said:
+        raise ValueError("A beat needs words.")
+    if not beats or after and after not in [n for n, *_ in beats]:
+        raise ValueError(f"There is no beat {after or 1} in the list as it is now. Look again.")
+    if [n for n, *_ in beats] != list(range(1, len(beats) + 1)):
+        raise ValueError("The beats are not numbered 1, 2, 3 in this list. Edit the whole list instead.")
+    place = next(i for i, x in enumerate(lines) if re.match(r"^##\s+beats\s*$", x, re.I))
+    end = next((i for i in range(place + 1, len(lines)) if re.match(r"^##\s", lines[i])), len(lines))
+    for i, line in enumerate(lines):
+        if place < i < end and bc.COUNT_LINE.match(line):
+            lines[i] = re.sub(r"\d+", str(len(beats) + 1), line, count=1)
+        m = bc.STRUCT_BEATS.search(line.rstrip()) if bc.STRUCT_LINE.match(line) else None
+        if nums := bc.parse_beat_spec(m[1]) if m else None:
+            now = sorted([x + (x > after) for x in nums] + ([after + 1] if max(after, 1) in nums else []))
+            lines[i] = f"{line[:m.start()]}{'beat' if len(now) == 1 else 'beats'} {bc._spans(now)}"
+    for n, start, _, _ in beats:
+        if n > after:
+            lines[start] = re.sub(r"\d+", str(n + 1), lines[start], count=1)
+    at = next(e for n, _, e, _ in beats if n == after) if after else beats[0][1]
+    lines.insert(at, f"{after + 1}. {said}")
+    out = "\n".join(lines)
+    _in_order(text, out, bc)
+    return out
 
 
 def _renumber(units: list[_Unit], gone: set[int], out: list) -> dict[int, int]:
@@ -288,7 +339,7 @@ def _beats(lines: list[str], units: list[_Unit], out: list, new: dict[int, int],
             continue
         still = [left[n] for n in nums if n in left]
         if not still:
-            raise ValueError(f"Struck like this, {bc.STRUCT_LINE.match(line)[1]} of the structure holds no beat any more. Accept one "
-                             "of its beats, or write a new version by hand.")
+            raise ValueError(f"It is all there is of this part of the scene: {re.sub(r'[^0-9A-Za-z.]+$', '', line[:m.start()].strip())}. "
+                             "Change its words, or add another beat after it first.")
         word = "beat" if len(still) == 1 else "beats"
         out[i] = f"{line[:m.start()]}{word} {bc._spans(still)}"

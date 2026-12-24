@@ -17,6 +17,7 @@ import { onPath } from "../path.js";
 import { redraw, props, nameHead, links, chipList, plainHead, columns } from "../thing.js";
 import { titleOf, inWords, say } from "../names.js";
 import { MODELS } from "../words.js";
+import { removeItem, spentStays } from "../things.js";
 import { openOwnVideo } from "../ownvideo.js";
 import { compareView, compareHref, takesOfShots } from "./compare.js";
 import { verdictClass, parseItem, jobAt, jobHref, listedJobs, awaitRewrite, pictureName } from "./shots.js";
@@ -487,7 +488,7 @@ function renderBar(job, take) {
   const sig = JSON.stringify([key, titleOf(key), take.verdict, take.failed, turned, rest.map((x) => takeKey(x.job, x.take)), takesOfShots(S.data.jobs, job).length]);
   if (sig === S.barSig) return;
   S.barSig = sig;
-  const run = { label: "Go to its run", href: jobHref(S.ctx, "shots", job) };
+  const run = { label: "Set up a new take", icon: "shots", title: "Opens its run, with the prompt and pictures it has now. You start it there.", href: jobHref(S.ctx, "shots", job) };
   if (turned) {
     setBar({ state: is === "rejected" ? "Set aside already." : "", main: { label: "Have Claude fix the prompt", icon: "claude", title: "Claude rewrites the prompt with what you say here. You start the run.", onClick: () => setAside(job, take, true) },
       others: [{ label: "Back", kind: "ghost", onClick: () => { S.turning = null; render(); } }, { label: "Just set it aside", onClick: () => setAside(job, take, false) }] });
@@ -499,17 +500,20 @@ function renderBar(job, take) {
   const next = rest[0] ? { label: "Next one that waits", href: takeHash(rest[0].job, rest[0].take.n), title: inWords(takeKey(rest[0].job, rest[0].take)) } : null;
   const spec = take.failed ? { state: h("span", { class: "red" }, "It failed, so there is nothing to pick."), main: run }
     : is === "approved" ? { state: "This is the one in the cut.", main: next || { label: "Go to the cut", href: hrefOf("cut") }, others: [pin, no] }
-      : is === "rejected" ? { state: "Set aside.", main: next || run, others: [pin, use] }
+      : is === "rejected" ? { state: "Set aside.", main: run, others: [next || pin, use] }
         : is === "pending" ? { state: h("span", { class: "you" }, "Waits for you"), main: use, others: [pin, no] }
-          : { state: `${String(take.verdict)}.`, main: next || run, others: [pin, use] };
+          : { state: `${String(take.verdict)}.`, main: run, others: [next || pin, use] };
   const f = take.file;
   setBar({ ...spec, what: titleOf(key), more: [
+    spec.main === run ? null : [run.label, () => S.ctx.navigate(run.href)],
+    arr(spec.others).includes(pin) ? null : ["Add a note", pin.onClick],
     f && f.exists ? ["Ask Gemini what it sees", () => openRun(S.ctx, { kind: "review", item: key, label: titleOf(key) })] : null,
     ["Use my own video", ownOther(job).onClick],
     is === "rejected" ? ["Have Claude fix the prompt", () => turnDown(job, take)] : null,
     f && f.exists && f.url ? ["Save the file", () => { const a = h("a", { href: f.url, download: f.name }); document.body.appendChild(a); a.click(); a.remove(); }] : null,
     ["Write what worked in the take log", () => openCall(job, take)],
-    activityItem(S.ctx, key, titleOf(key))] });
+    activityItem(S.ctx, key, titleOf(key)),
+    removeItem(S.ctx, "take", key, { op: "take.remove", id: job.id, n: take.n }, jobHref(S.ctx, "pick", job), spentStays([take]))] });
   S.rev.noteBtn = [...document.querySelectorAll("#bar [data-key]")].find((x) => x.dataset.key === "bar:note") || null;
 }
 

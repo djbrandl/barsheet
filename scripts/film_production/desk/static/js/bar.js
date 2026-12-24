@@ -105,6 +105,15 @@ export function undoButton(ctx, n, done) {
   return b;
 }
 
+let carried = false;
+/** The line that was just said stays through the next change of page: the press that said it also opens another page. */
+export const carryNote = () => { carried = true; };
+/** Another page is open: what was said on the one before goes, unless it was carried. */
+export function leaveNote() {
+  if (!carried) note(null);
+  carried = false;
+}
+
 /** One line over the bar. acts: buttons at its end. */
 export function note(words, acts = []) {
   const el = strip();

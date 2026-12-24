@@ -6,7 +6,7 @@
 import { api } from "../api.js";
 import { h, clear, fmt, button, errorText, attempt, openFile, lightbox, spinner, moreMenu } from "../ui.js";
 import { activityItem, undoItem } from "../activity.js";
-import { assumedCard, takeOut } from "../assumed.js";
+import { assumedCard } from "../assumed.js";
 import { versionMenu } from "../verdicts.js";
 import { openSceneAdd, openTextForm, openFlagAdd, openJobAdd } from "../forms.js";
 import { reportsBlock } from "../panels.js";
@@ -18,6 +18,7 @@ import { setBar, afterSave, note } from "../bar.js";
 import { onPath } from "../path.js";
 import { redraw, control, props, whoKey, nameHead, links, chipList, columns } from "../thing.js";
 import { titleOf, inWords } from "../names.js";
+import { addBeat, removeBeat, copyItem, removeItem, spentStays } from "../things.js";
 import { addShot, makePicture, ownPicture, chooseFile, PICTURES } from "../newshot.js";
 import { SIZES, LENSES, HEIGHTS, MOVES } from "../words.js";
 import { lastFilm } from "../filmdata.js";
@@ -203,7 +204,8 @@ function paintShot(L, sc, shot) {
       has ? reviewItem(L.ctx, key, `the picture of ${titleOf(key)}`) : null,
       undoItem(L.ctx, key, titleOf(key)),
       activityItem(L.ctx, key, titleOf(key)),
-      ["Remove this shot", async () => { if (await write(L, { op: "shot.remove", scene: sc.id, id: shot.id, from_runs: true }, `${titleOf(key)} is removed.`)) L.ctx.navigate(at(L, sc.id)); }]],
+      copyItem(L.ctx, { op: "shot.copy", scene: sc.id, id: shot.id }, (id) => at(L, sc.id, id)),
+      removeItem(L.ctx, "shot", key, { op: "shot.remove", scene: sc.id, id: shot.id }, at(L, sc.id))],
   });
 }
 
@@ -241,8 +243,9 @@ function beatsTable(L, sc) {
       const v = sc.rungs.beats;
       const words = v ? control(L.ctx, { key: `beat${b.n}`, item: `scene:${sc.id}`, label: `Beat ${b.n}`, kind: "area", value: b.text || "", said: `Beat ${b.n} is changed.`,
         body: (text) => ({ op: "beat.set", scope: sc.id, kind: "beats", v: v.v, base: v.seen, n: b.n, text }) }) : b.text || "";
-      return h("tr", {}, h("td", { class: "st-n" }, `${b.n}.`), h("td", {}, words, b.added ? takeOut(L.ctx, addedIn(L, sc), { line: b.added }) : null), h("td", {}, s.length ? s.map(link)
-        : button("Add a shot for it", { small: true, onClick: () => addShot(L.ctx, sc, {}, b.n) })));
+      return h("tr", {}, h("td", { class: "st-n" }, `${b.n}.`), h("td", {}, words, b.added ? h("div", { class: "asm-mark" }, "Claude added this.") : null), h("td", {}, s.length ? s.map(link)
+        : button("Add a shot for it", { small: true, onClick: () => addShot(L.ctx, sc, {}, b.n) })),
+        h("td", {}, sc.rungs.beats ? moreMenu(`beat ${b.n}`, [["Add a beat after it", () => addBeat(L.ctx, sc, b.n)], s.length ? ["Add another shot for it", () => addShot(L.ctx, sc, { after: s[s.length - 1].id }, b.n)] : null, ["Remove this beat", () => removeBeat(L.ctx, sc, b.n)]]) : null));
     }))) : null,
     loose.length ? [h("h2", {}, sc.beats.length ? "Shots that show no beat" : "Its shots"), h("table", { class: "rows" }, h("tbody", {}, loose.map((s) => h("tr", {}, h("td", {}, link(s)), h("td", { class: "muted" }, s.action || "")))))] : null];
 }
@@ -316,7 +319,8 @@ function paintScene(L, sc) {
       ["Write a reminder about it", () => openFlagAdd(L.ctx, key)],
       place > 0 && L.scenes[place - 1].order !== undefined ? ["Move it earlier", order(L.scenes[place - 1])] : null,
       undoItem(L.ctx, key, titleOf(key)), activityItem(L.ctx, key, titleOf(key)),
-      ["Remove this scene", async () => { if (await write(L, { op: "scene.remove", sid: sc.id }, `${titleOf(key)} is removed.`)) L.ctx.navigate(go(L, "storyboard")); }]],
+      copyItem(L.ctx, { op: "scene.copy", sid: sc.id }, (sid) => at(L, sid)),
+      removeItem(L.ctx, "scene", key, { op: "scene.remove", sid: sc.id }, go(L, "storyboard"), spentStays(jobs.flatMap((j) => arr(j.takes))))],
   });
 }
 

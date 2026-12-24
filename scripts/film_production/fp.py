@@ -850,9 +850,9 @@ def check_id(data, ident: str, cat: str, scene: dict | None = None) -> None:
     for c, _, sc in id_owners(data, ident):
         if c != cat or (scene is not None and sc is not scene):
             raise UserError(f"id {ident} is already a {c} in scene {sc['id']}")
-    gone = next((f for f in data.get("removed_films") or [] if ident in f["ids"]), None)
+    gone = next((x for x in requests_store.removed(data) if ident in x["ids"]), None)
     if gone:
-        raise refusal(f"The id {ident} is of the removed film {gone['id']}, which can be put back. Pick another id.")
+        raise refusal(f"The id {ident} is of the removed {gone.get('kind') or 'film'} {gone['id']}, which can be put back. Pick another id.")
 
 
 def empty_slot() -> dict:
@@ -1602,8 +1602,9 @@ def film_facts(L: Ledger, fid: str) -> dict:
     data = L.data
     film = find_film(data, fid)
     scenes = film_scenes(data, film)
-    jids = {jb["id"] for sc in scenes for jb in sc["jobs"]}
-    takes = [t for sc in scenes for jb in sc["jobs"] for t in jb["takes"]]
+    out = [jb for x in data.get("removed") or [] if x.get("film") == fid for jb in x["jobs"]]  # what it cost stays the film's
+    jids = {jb["id"] for sc in scenes for jb in sc["jobs"]} | {jb["id"] for jb in out}
+    takes = [t for jb in (*(jb for sc in scenes for jb in sc["jobs"]), *out) for t in jb["takes"]]
     spent = money_.add_up(takes, [c for c in data["costs"] if c.get("job") in jids],
                           [r for r in off_ledger(L) if r["film"] == film["id"]])
     waiting = sum(1 for sc in scenes for _ in open_items(None, sc))
@@ -1614,7 +1615,8 @@ def film_facts(L: Ledger, fid: str) -> dict:
             "over": over_by(spent["total"], film.get("budget_usd")), "scenes": [sc["id"] for sc in scenes],
             "review_arrivals": reviews_arrivals(L, film),
             "planned_s": num(round(sum(scene_planned_s(L, sc) or 0 for sc in scenes), 3)),
-            "spend": spent,
+            "spend": spent, "removed": {"takes": (n := sum(len(jb["takes"]) for jb in out)),
+                                        "usd": round(money_.paid([t for jb in out for t in jb["takes"]])[0], 2)} if out else None,
             "waiting": waiting, "step": st, "step_key": step_key(st), "finish": film.get("finish")}
 
 
@@ -1654,11 +1656,12 @@ def spend_facts(L: Ledger) -> dict:
                  "costs": [c for c in data["costs"] if c.get("job") == jb["id"]]}
                 for sc in scenes for jb in sc["jobs"]]
 
-    films = [{**{k: f[k] for k in ("id", "title", "budget_usd", "over", "spend")},
+    films = [{**{k: f[k] for k in ("id", "title", "budget_usd", "over", "spend", "removed")},
               "jobs": jobs(film_scenes(data, find_film(data, f["id"]))), "outside": [r for r in off if r["film"] == f["id"]]}
              for f in (film_facts(L, x["id"]) for x in films_in_order(data))]
     loose = jobs(orphan_scenes(data))
-    named = {jb["id"] for group in (*(f["jobs"] for f in films), loose) for jb in group}
+    named = {jb["id"] for group in (*(f["jobs"] for f in films), loose) for jb in group} | {
+        jb["id"] for x in data.get("removed") or [] if x.get("film") in {f["id"] for f in films} for jb in x["jobs"]}
     known = {f["id"] for f in films}
     return {"total": whole["total"], "takes": whole["takes"], "costs": whole["costs"], "outside_usd": whole["outside"],
             "unpriced": whole["unpriced"], "films": films, "loose": loose, "removed": removed_spend(data),
@@ -1666,13 +1669,16 @@ def spend_facts(L: Ledger) -> dict:
 
 
 def removed_spend(data) -> list[dict]:
-    """The removed films that had takes, with what those cost: it stays in the world's spend."""
-    out = []
-    for f in data.get("removed_films") or []:
+    """What was removed and had takes, with what those cost: it stays in the world's spend. What was in a film that is still
+    there is in that film's spend instead (film_facts)."""
+    out, films = [], {f["id"] for f in data.get("films") or []}
+    for f in requests_store.removed(data):
+        if f.get("film") in films:
+            continue
         takes = [t for jb in f["jobs"] for t in jb["takes"]]
         if takes:
             usd, unpriced = money_.paid(takes)
-            out.append({**{k: f.get(k) for k in ("id", "title", "date")}, "takes": len(takes), "usd": round(usd, 2),
+            out.append({**{k: f.get(k) for k in ("id", "title", "date")}, **({"kind": f["kind"]} if f.get("kind") else {}), "takes": len(takes), "usd": round(usd, 2),
                         "unpriced": unpriced})
     return out
 
@@ -2062,6 +2068,7 @@ forks = sibling("forks")
 continuity = sibling("continuity")
 pictures = sibling("pictures")
 casting = sibling("casting")
+things = sibling("things")
 
 PLAN_HEADER = re.compile(r"^\s*\|\s*id\s*\|\s*beats\s*\|\s*size\s*\|", re.I | re.M)
 
@@ -2731,7 +2738,9 @@ def cmd_scene(a):
     if not a.sid:
         raise refusal("Name the scene.", f"fp scene {L.cli} {a.op} SID ...")
     if a.op == "remove":
-        return _remove_scene(L, find_scene(data, a.sid))
+        return things.remove_scene(sys.modules[__name__], L, find_scene(data, a.sid))
+    if a.op == "copy":
+        return things.copy_scene(sys.modules[__name__], L, find_scene(data, a.sid))
     if a.op == "set":
         return _set_scene(L, a, find_scene(data, a.sid))
     if a.track is not None or a.motion is not None or a.motion_note is not None:
@@ -2956,30 +2965,6 @@ def _set_scene(L: Ledger, a, sc: dict):
     return 0
 
 
-def _remove_scene(L: Ledger, sc: dict):
-    """Only a scene that holds nothing: no version of any kind, no shot, no job, no sound, no spoken line, no flag."""
-    held = [k for k, sl in [("plan", sc.get("plan") or {}), *(sc.get("artifacts") or {}).items()]
-            if isinstance(sl, dict) and sl.get("versions")]
-    held += [f"{len(sc[k])} {k}" for k in ("shots", "jobs") if sc[k]]
-    held += ["sound"] if sc.get("audio") else []
-    held += [f"{len(sc['lines'])} spoken line(s)"] if sc.get("lines") else []
-    flags = [x for x in L.data.get("flags") or [] if item_scene(x.get("item")) == sc["id"]]
-    flagged = [x["id"] for x in flags if not x.get("report")]  # a review's facts hold nothing back: its report keeps them
-    held += [f"flag(s) {', '.join(flagged)}"] if flagged else []
-    if PANEL_MARK in os.environ and sc.get("continuity"):  # a turn may not rewrite it by removing the scene (E14)
-        held.append("continuity")
-    users = [f"library {x['id']}" for x in library_of(L.data) if sc["id"] in links(x, "scenes")]
-    if held or users:
-        raise refusal(f"Scene {sc['id']} holds {', '.join(held + users)}; only an empty scene is removed (retire its "
-                      f"versions instead).", f"fp art {L.cli} {sc['id']} KIND retire vN")
-    L.data["scenes"] = [x for x in L.data["scenes"] if x is not sc]
-    if flags:
-        L.data["flags"] = [x for x in L.data["flags"] if x not in flags]
-    L.save(f"scene {sc['id']} removed")
-    print(f"scene {sc['id']} removed")
-    return 0
-
-
 def plan_track(f: Path, raw: bytes | None = None) -> str | None:
     """The `Track:` line of a plan file (quick | full | direct), read with beats_check's own pattern; None when absent,
     a warning when unreadable as a track. raw: what the file will hold, when the save itself writes it."""
@@ -3107,6 +3092,8 @@ def _register(L: Ledger, a, kind_type: str, obj: dict, kind: str):
         events += use_plan(L, obj, entry, raw, model.HAND if actor() == "director" and len(sl["versions"]) > 1 else model.AI)
     if getattr(a, "gone", None):
         events += beats_gone(obj, entry, a.gone)
+    if getattr(a, "came", None):
+        events += beats_came(obj, entry, a.came)
     if kind == "prompt":  # what it was written from, so that a later change of any of it is known by name
         entry["brief"] = model.World(sys.modules[__name__], L).job(obj["id"]).to_brief().marks()
         entry["for"] = obj.get("target")
@@ -3127,6 +3114,15 @@ def beats_gone(sc: dict, entry: dict, spec: str) -> list[str]:
     entry["out"] = {"beats": gone, "shots": [{"id": sh["id"], "beats": sh["beats"], "beat": was[sh["id"]]}
                                              for sh in sc["shots"] if sh.get("beats") != was[sh["id"]]]}
     return events
+
+
+def beats_came(sc: dict, entry: dict, spec: str) -> list[str]:
+    """Beats were put into a scene's list: its shots point at the same beats as before. spec: the numbers they have in it."""
+    came = sibling("beats_check").parse_beat_spec(spec)
+    if not came:
+        raise refusal(f"--came names beats by their numbers (3 or 3,5-6), not {spec!r}.")
+    entry["came"] = came
+    return _beats_step(sc["shots"], came, [])
 
 
 def _beats_step(shots: list[dict], gone: list[int], back: list[dict] | None = None) -> list[str]:
@@ -3170,9 +3166,13 @@ def beats_moved(shots: list[dict], sl: dict, frm: str | None, to: str | None) ->
     for v in up[:up.index(meet)]:
         if out := by[v].get("out"):
             events += _beats_step(shots, out["beats"], out["shots"])
+        if came := by[v].get("came"):
+            events += _beats_step(shots, came)
     for v in reversed(down[:down.index(meet)]):
         if out := by[v].get("out"):
             events += _beats_step(shots, out["beats"])
+        if came := by[v].get("came"):
+            events += _beats_step(shots, came, [])
     return events
 
 
@@ -3706,26 +3706,12 @@ def cmd_shot(a):
     L = Ledger(a.project).load()
     sc = find_scene(L.data, a.sid)
     shot = next((x for x in sc["shots"] if x["id"] == a.shot_id), None)
-    if a.op in ("set", "remove") and shot is None:
+    if a.op in ("set", "remove", "copy") and shot is None:
         raise UserError(f"scene {sc['id']} has no shot {a.shot_id}")
     if a.op == "remove":
-        held = [k for k in KINDS["shot"] if slot("shot", shot, k)["versions"]]
-        jobs = [jb["id"] for jb in sc["jobs"] if a.shot_id in (jb.get("shots") or [])]
-        if a.from_runs and not held:
-            for jb in sc["jobs"]:
-                jb["shots"] = [x for x in jb.get("shots") or [] if x != a.shot_id]
-            if shot in clock.timed(sc):  # those after it close up
-                start, end = shot["range_s"]
-                clock.place(sc, clock.later(sc, end, start - end, a.shot_id))
-            jobs = []
-        if held or jobs:
-            raise UserError(f"shot {a.shot_id} has " + "; ".join(
-                ([f"{', '.join(held)} versions"] if held else []) + ([f"jobs {', '.join(jobs)}"] if jobs else []))
-                + "; only a shot with no versions, in no job, is removed")
-        sc["shots"] = [x for x in sc["shots"] if x is not shot]
-        L.save(f"shot {a.shot_id} removed from {sc['id']}")
-        print(f"shot {a.shot_id} removed from {sc['id']}")
-        return 0
+        return things.remove_shot(sys.modules[__name__], L, sc, shot)
+    if a.op == "copy":
+        return things.copy_shot(sys.modules[__name__], L, sc, shot)
     if a.op == "add":
         check_id(L.data, a.shot_id, "shot", sc)
         if a.after is not None:
@@ -4330,10 +4316,12 @@ def cmd_job(a):
     job = next((jb for jb in sc["jobs"] if jb["id"] == a.jid), None)
     if job is None:
         raise UserError(f"scene {sc['id']} has no job {a.jid}")
-    if a.op == "set":
+    if a.op in ("set", "copy", "remove"):
         if a.rest:
             raise UserError(f"unexpected argument '{a.rest[0]}'")
-        return _set_job(L, a, sc, job)
+        if a.op == "set":
+            return _set_job(L, a, sc, job)
+        return (things.copy_job if a.op == "copy" else things.remove_job)(sys.modules[__name__], L, sc, job)
     if a.op == "ref":
         return _job_ref(L, a, sc, job)
     if a.op == "segment":
@@ -5362,8 +5350,10 @@ def cmd_take(a):
         L.save(f"take {job['id']}/{take['n']} named {take['name'] or '-'}")
         print(f"take {job['id']}/{take['n']} named {take['name'] or '-'}")
         return 0
+    if len(args) == 2 and args[1] == "remove":
+        return things.remove_take(sys.modules[__name__], L, job_scene(L.data, job), job, find_take(job, args[0]))
     if len(args) != 2 or args[1] not in ("approve", "reject"):
-        raise UserError("fp take <p> <jid> <N> approve|reject [--note ...] [--t SEC]   |   <N> price --usd X")
+        raise UserError("fp take <p> <jid> <N> approve|reject [--note ...] [--t SEC]   |   <N> price --usd X   |   <N> remove")
     if a.usd is not None or a.request_id is not None or a.date or a.verdict:
         raise UserError("--usd, --request-id, --date and --verdict apply to take add")
     take = find_take(job, args[0])
@@ -7268,7 +7258,7 @@ def _current_jobs(sc: dict) -> list[dict]:
 def _taken_ids(L: Ledger) -> set[str]:
     """Every id a scene, shot or job of the world has, or had and left versions under."""
     return {key.split("/")[0] for key in L.data.get("removed_max") or {}} | {
-        x for f in L.data.get("removed_films") or [] for x in f["ids"]} | {
+        x for gone in requests_store.removed(L.data) for x in gone["ids"]} | {
         x["id"] for sc in L.data["scenes"] for x in (sc, *sc["shots"], *sc["jobs"])}
 
 
@@ -7371,6 +7361,15 @@ def _copy_text(L: Ledger, entry: dict, folder: str, copied: dict[Path, Path], ma
     entry["path"] = store_path(L, copied[f])
 
 
+def drop_made(L: Ledger, made: list[Path]) -> None:
+    """Take away the files of a copy that could not be saved, and the folders that were made for them."""
+    for f in made:
+        f.unlink(missing_ok=True)
+        for d in (f.parent, f.parent.parent):
+            if d != L.dir and d.is_dir() and not any(d.iterdir()):
+                d.rmdir()
+
+
 def _fork_film(L: Ledger, a, film: dict) -> int:
     """fp film fork: the film again as a variant (forks.py says what goes along). The files first, then one save; a fork that
     cannot be saved leaves no file behind."""
@@ -7413,11 +7412,7 @@ def _fork_film(L: Ledger, a, film: dict) -> int:
         L.save(f"film {fid} added as a variant of {film['id']}: {title} (" + (", ".join(
             f"{x} from {was}" for was, x in [*sids.items(), *jids.items()]) or "no scenes yet") + ")")
     except BaseException as e:
-        for f in made:
-            f.unlink(missing_ok=True)
-            for d in (f.parent, f.parent.parent):
-                if d != L.dir and d.is_dir() and not any(d.iterdir()):
-                    d.rmdir()
+        drop_made(L, made)
         if isinstance(e, OSError):
             raise refusal("The variant's files could not be written, so no variant was made. The disk may be full, or a "
                           "file may be open in another program.")
@@ -7429,8 +7424,8 @@ def _fork_film(L: Ledger, a, film: dict) -> int:
     return 0
 
 
-def _film_run(L: Ledger, held: list, jids: set) -> str | None:
-    """What is going for a film, by the desk's run markers: its job, its scene or the item that is reviewed; None when nothing is."""
+def run_going(L: Ledger, held: list, jids: set) -> str | None:
+    """What is going for the things at these places of the ledger, by the desk's run markers: its job, its scene or the item that is reviewed; None when nothing is."""
     for name in backups.RUN_MARKS:
         f = L.dir / "takes" / "runs" / name
         if not f.exists():
@@ -7440,8 +7435,8 @@ def _film_run(L: Ledger, held: list, jids: set) -> str | None:
             return "a run whose marker cannot be read now"
         if m.get("job") in jids:
             return f"job {m['job']}"
-        at = ["scenes", m["scene"]] if m.get("scene") else (item_path(L.data, m.get("key")) or [])[:2]
-        if at in held:
+        at = ["scenes", m["scene"]] if m.get("scene") else item_path(L.data, m.get("key")) or []
+        if any(at[:len(x)] == x for x in held):
             return m.get("key") or f"scene {m['scene']}"
     return None
 
@@ -7450,7 +7445,7 @@ def no_film_run(L: Ledger, film: dict) -> list:
     """The places of a film and its scenes in the ledger; refused while a run of it is going."""
     scenes = film_scenes(L.data, film)
     held = [["films", film["id"]], *(["scenes", sc["id"]] for sc in scenes)]
-    going = _film_run(L, held, {jb["id"] for sc in scenes for jb in sc["jobs"]})
+    going = run_going(L, held, {jb["id"] for sc in scenes for jb in sc["jobs"]})
     if going:
         raise refusal(f"A run of film {film['id']} is going ({going}). Remove the film when it has ended.")
     return held
@@ -7479,8 +7474,7 @@ def _remove_film(L: Ledger, film: dict) -> int:
     data.setdefault("removed_films", []).append({
         "id": fid, "title": film.get("title"), "date": now(),
         "ids": [x["id"] for sc in scenes for x in (sc, *sc["shots"], *sc["jobs"])],
-        "jobs": [{"id": jb["id"], "takes": [{k: t[k] for k in ("n", "usd", "path", "request_id") if k in t} for t in jb["takes"]]}
-                 for _, jb in jobs]})
+        "jobs": cut.costs_of([jb for _, jb in jobs])})
     there = ledger_problems(L, L.data)
     new = [said for key, said in ledger_problems(L, data).items() if key not in there]
     if new:
@@ -7786,7 +7780,7 @@ def on_record(L: Ledger, save: dict, used: dict | None = None) -> str | None:
             path = c["before"].get("path")
             if path and not abs_path(L, path).exists() and L.kept_copy(save, path) is None:
                 return f"The file of {p[-1]} is not kept any more, so it cannot be put back."
-        if p[0] == "scenes" and len(p) == 6 and p[4] == "takes":
+        if p[0] == "scenes" and len(p) == 6 and p[4] == "takes" and "after" in c:
             return "A take stays on record: a run, its cost and a sent request cannot be undone. Reject the take instead."
         if p[0] == "costs" or (len(p) == 7 and p[4] == "takes" and p[6] == "usd"):
             return "What was spent stays on record. Enter the right amount instead."
@@ -8109,10 +8103,15 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
                 check_unlocked(kind, name, entry, c["path"][depth:depth + 1] or None)
     found, said = _beside_current(L, save)
     data, writes, outside = copy.deepcopy(L.data), [], None
-    whole_film = any(c["path"][0] == "films" and len(c["path"]) == 2 and "after" not in c for c in found)
+    whole = any("after" not in c and (c["path"][0] == "films" and len(c["path"]) == 2 or c["path"][0] == "scenes" and (
+        len(c["path"]) == 2 or c["path"][2] in ("shots", "jobs") and (len(c["path"]) == 4 or len(c["path"]) == 6 and c["path"][4] == "takes")))
+        for c in found)  # a film, or what things.py takes out
     here = sys.modules[__name__]
     if any(c["path"][0] == "sessions" for c in found):
         sessions.check_whole(here, L)
+    for c in found:  # a removal done again: the list it is noted in went with its undo
+        if c["path"][0] in ("removed_films", "removed"):
+            data.setdefault(c["path"][0], [])
     try:
         changes.put_back(data, found)
     except changes.ChangedSince as e:
@@ -8145,7 +8144,7 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
                               "undone. What it holds now is on the page: edit it there.")
             if edit or (kept is not None and not f.exists() and files_.inside(L.dir, f)):
                 writes.append((x["path"], kept.read_bytes()))
-            elif whole_film and (not f.exists() or facts(f)[0] != x["sha1"]):  # one lost file never keeps a film away
+            elif whole and (not f.exists() or facts(f)[0] != x["sha1"]):  # one lost file never keeps the rest away
                 said.append(f"The file {x['path']} is gone or has changed since. All the rest is back.")
             elif not f.exists() or facts(f)[0] != x["sha1"]:
                 raise refusal(f"The file {x['path']} is gone or has changed since, so this cannot be put back.")
@@ -8154,12 +8153,16 @@ def revert_plan(L: Ledger, n: int) -> tuple[dict, dict, list[str], list[tuple[st
         data["format"]["bar_s"] = bar_seconds(data["format"].get("bpm"), data["format"].get("meter"))
     there = ledger_problems(L, L.data)
     new = [said for key, said in ledger_problems(L, data).items() if key not in there]
-    if new and whole_film:  # what was loose in it when it went, or came loose since: said, and never keeps a film away
+    was, ids = ([x["id"] for sc in d["scenes"] for x in (sc, *sc["shots"], *sc["jobs"])] for d in (L.data, data))
+    if twice := next((x for x in ids if ids.count(x) > max(1, was.count(x))), None):
+        raise refusal(f"This cannot be put back: the id {twice} was given to something else since.")
+    if new and whole:  # what was loose in it when it went, or came loose since: said, and never keeps it away
         said += [f"Back, with this still open: {x}" for x in new[:6]]
     elif new:
         raise refusal(f"This cannot be put back as things stand: {new[0]}", " | ".join(new[1:6]) or None)
-    if not data.get("removed_films"):
-        data.pop("removed_films", None)
+    for key in ("removed_films", "removed"):
+        if not data.get(key):
+            data.pop(key, None)
     check_shape(data, L.path)
     return data, save, [*said, *revert_notices(L, save)], writes, outside
 
@@ -8787,7 +8790,7 @@ def build_parser() -> Parser:
     s.set_defaults(fn=cmd_symptoms, project="")
 
     s = sub("scene", cmd_scene)
-    s.add_argument("op", choices=["add", "set", "remove", "list", "track", "cut"])
+    s.add_argument("op", choices=["add", "set", "copy", "remove", "list", "track", "cut"])
     s.add_argument("sid", nargs="?")
     s.add_argument("value_", metavar="value", nargs="?", help=f"track: {' | '.join(TRACKS)} | cut: {' | '.join(cut.STEPS)}, on the cut alone")
     s.add_argument("--shot", help="cut: the shot to move, leave out or put back")
@@ -8901,14 +8904,13 @@ def build_parser() -> Parser:
     asked_flag(s)
 
     s = sub("shot", cmd_shot, "sid")
-    s.add_argument("op", choices=["add", "set", "remove"])
+    s.add_argument("op", choices=["add", "set", "copy", "remove"])
     s.add_argument("shot_id")
     s.add_argument("--range", nargs=2, type=finite, metavar=("A", "B"), help="required on add")
     s.add_argument("--name", help="what it is called on the page, in a few words")
     s.add_argument("--after", help="add: after this shot; the ones behind it move along")
     s.add_argument("--length", type=finite, help="its seconds (with --after, or set: the shots behind it move along)")
     s.add_argument("--step", choices=["earlier", "later"], help="set: change places with the shot before or after it")
-    s.add_argument("--from-runs", action="store_true", help="remove: out of the runs that make it too")
     for flag in ("--beat", "--beats", "--size", "--angle", "--height", "--move", "--location", "--cast", "--action",
                  "--intent", "--cut-out"):
         s.add_argument(flag)
@@ -8929,6 +8931,7 @@ def build_parser() -> Parser:
                                   "changed since, and required of a desk turn")
     s.add_argument("--gone", help="add, beats: the numbers of the beats taken out of the list before it (3 or 3,5-6); its shots keep "
                                   "pointing at the same beats")
+    s.add_argument("--came", help="add, beats: the numbers of the beats put into the list, as they are in it (3 or 3,5-6)")
     s.add_argument("--expect", help="remove: the versions that go, v1,v2; refused when they are not exactly these")
     s.add_argument("--note")
     s.add_argument("--parent")
@@ -8976,7 +8979,7 @@ def build_parser() -> Parser:
     s.add_argument("--json", action="store_true")
 
     s = sub("job", cmd_job, "sid")
-    s.add_argument("op", choices=["add", "set", "ref", "grade", "segment"])
+    s.add_argument("op", choices=["add", "set", "copy", "remove", "ref", "grade", "segment"])
     s.add_argument("jid")
     s.add_argument("rest", nargs="*", help="ref: add <rNNN> | remove <rNNN> | clear; grade: draft | final; "
                                            "segment: add | set <k> | remove <k> | clear")
@@ -9015,7 +9018,7 @@ def build_parser() -> Parser:
 
     s = sub("take", cmd_take, "jid")
     s.add_argument("--name", help="with <N> name: what the take is called on the page")
-    s.add_argument("args", nargs="+", help="add <path> | <N> approve|reject | <N> name | <N> price")
+    s.add_argument("args", nargs="+", help="add <path> | <N> approve|reject | <N> name | <N> price | <N> remove")
     s.add_argument("--usd", type=finite)
     s.add_argument("--request-id")
     s.add_argument("--asked", type=int, metavar="N", help="add: --request-id is that of take N, which got no answer")
@@ -9101,6 +9104,8 @@ def panel_refusal(a) -> str | None:
         args = list(a.args)
         if len(args) >= 2 and args[1] in ("approve", "reject"):
             return f"recording a verdict (take {a.jid}/{args[0]} {args[1]})"
+        if len(args) >= 2 and args[1] == "remove":
+            return f"removing take {a.jid}/{args[0]}"
         if a.verdict in ("approved", "rejected"):
             return f"recording a verdict (a take registered as {a.verdict})"
     if a.cmd == "adopt" and a.verdict in ("approved", "rejected"):
@@ -9135,6 +9140,10 @@ def panel_refusal(a) -> str | None:
         return f"making a variant of film {a.fid}"
     if a.cmd == "film" and a.op == "remove" and stored_film_held(a):  # it goes with its scenes and their verdicts
         return f"removing film {a.fid} with all it holds"
+    if a.cmd in ("scene", "job") and a.op == "copy":  # the verdicts on its texts go along
+        return f"copying {a.cmd} {a.sid if a.cmd == 'scene' else a.jid}"
+    if a.cmd in ("scene", "shot", "job") and a.op == "remove" and (held := stored_held(a)):
+        return f"removing {held}"
     if a.cmd == "gate":  # every gate write is the director's (2026-12-21); a gate is read through status
         return f"recording gate {a.name} as {a.state}"
     if a.cmd == "picture" and a.op in pictures.DIRECTORS:
@@ -9188,6 +9197,24 @@ def stored_film_held(a) -> bool:
                 or any(slot("film", film, k)["versions"] for k in FILM_KINDS))
     except (UserError, LedgerError, OSError):
         return False
+
+
+def stored_held(a) -> str | None:
+    """The scene, shot or job a command names with what it holds that is not only settings, in words; None when it holds nothing
+    (or cannot be read: the command itself then says why)."""
+    try:
+        data = Ledger(a.project).load().data
+        sc = find_scene(data, a.sid)
+        at = ["scenes", sc["id"]] + ([] if a.cmd == "scene" else [f"{a.cmd}s", a.shot_id if a.cmd == "shot" else a.jid])
+        x = sc if a.cmd == "scene" else next((y for y in sc[at[2]] if y["id"] == at[3]), {"id": at[3]})
+        held = [kind for key, sl in slots_of(data) if key.split("/")[0] == x["id"] and sl.get("versions") for kind in [key.split("/")[-1]]]
+        if a.cmd == "scene":
+            held += [f"{len(sc[k])} {k}" for k in ("shots", "jobs") if sc[k]] + [k for k in ("audio", "lines", "continuity") if sc.get(k)]
+        held += [f"{len(x['takes'])} takes"] if x.get("takes") else []
+        held += [f["id"] for f in data.get("flags") or [] if (item_path(data, f.get("item")) or [])[:len(at)] == at and not f.get("report")]
+        return f"{a.cmd} {x['id']}, which holds {', '.join(dict.fromkeys(held))}" if held else None
+    except (UserError, LedgerError, OSError):
+        return None
 
 
 def stored_state(a) -> str | None:

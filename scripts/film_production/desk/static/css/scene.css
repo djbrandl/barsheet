@@ -12,7 +12,7 @@
 
 .sv-scroll { overflow-x: auto; }
 .sv-rows { display: flex; flex-direction: column; gap: 3px; }
-.sv-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; }
+.sv-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 100px; align-items: center; }
 .sv-label { position: sticky; left: 0; z-index: 2; align-self: stretch; display: flex; align-items: center; padding-right: 8px; background: var(--side); color: var(--muted); font-weight: 600; }
 .sv-row.more .sv-label { color: transparent; }
 .sv-label.now { color: var(--text); }
@@ -34,6 +34,11 @@
 .sv-cell.lit { background: var(--head); border-color: var(--line); color: var(--text); }
 .sv-cell.chosen { background: #3a3a3a; border-color: var(--text); }
 .sv-tab.add { color: var(--muted); }
+.sv-more { position: sticky; right: 0; z-index: 2; align-self: stretch; padding: 0 10px; border: 0; background: var(--side); color: var(--muted); font-size: 14px; text-align: left; white-space: nowrap; cursor: pointer; }
+.sv-more:hover { background: var(--raised); color: var(--text); }
+.sv-more:focus-visible { outline-offset: -2px; }
+.sv-none { position: absolute; inset: 0; display: flex; align-items: center; color: var(--faint); }
+.sv-takerow.bare .sv-lane { height: 28px; }
 .sv-beat > span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
 .sv-shot { padding-left: 0; }
 .sv-shot > .sv-two:first-child { padding-left: 7px; }

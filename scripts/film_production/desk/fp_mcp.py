@@ -235,6 +235,8 @@ def director_act(a) -> str | None:
         rest = list(a.args)
         if len(rest) >= 2 and rest[1] in ("approve", "reject"):
             return "recording a take's verdict"
+        if len(rest) >= 2 and rest[1] == "remove":
+            return "removing a take"
         if a.verdict in ("approved", "rejected"):
             return "registering a take with a verdict"
     if a.cmd == "art" and a.op == "remove":
@@ -274,6 +276,8 @@ def director_act(a) -> str | None:
         return "setting the campaign file"
     if a.cmd == "session" and a.op in fp.sessions.DIRECTORS:
         return fp.sessions.DIRECTORS[a.op]
+    if a.cmd in ("scene", "job") and a.op == "copy":
+        return f"copying a {a.cmd}"
     if a.cmd == "film" and a.op == "fork":
         return f"making a variant of film {a.fid}"
     if a.cmd == "continuity" and any(getattr(a, k, None) is not None for k in vars(a) if k.endswith("_why")):

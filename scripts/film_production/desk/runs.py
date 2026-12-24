@@ -1275,12 +1275,12 @@ class RunManager:
         longer match the job, or were never written). A job.json written by hand is never one of them."""
         try:
             L = fp.Ledger(str(pdir)).load()
-            _, jb, sc = fp.resolve_scope(L.data, job if isinstance(job, str) else "")
-            if targets.job_target(jb) not in targets.TARGETS:
+            sc, jb = next(((sc, jb) for sc in L.data["scenes"] for jb in sc["jobs"] if jb["id"] == job), (None, None))
+            if jb is None or targets.job_target(jb) not in targets.TARGETS:
                 return [], False
             pkg, problems = targets.compile(L, sc, jb)
             drift = fp.package_drift(L, sc, jb, pkg)
-        except Exception:  # not a job, or it does not compile: the checks after this one say so
+        except Exception:  # it does not compile: the checks after this one say so
             log.info("the package of %s/%s was not looked at", pdir.name, job, exc_info=True)
             return [], False
         paid = targets.job_target(jb) in targets.RUN_ROUTES

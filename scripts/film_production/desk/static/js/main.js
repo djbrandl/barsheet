@@ -19,7 +19,7 @@ import { openJump } from "./jump.js";
 import { openUndo } from "./activity.js";
 import { notice, noticesOn, setNotices } from "./notices.js";
 import { setNames, setScene, say } from "./names.js";
-import { setBar, note } from "./bar.js";
+import { setBar, note, leaveNote } from "./bar.js";
 import { crumbs, onPath } from "./path.js";
 import board, { newProject } from "./views/board.js";
 import film from "./views/film.js";
@@ -41,6 +41,7 @@ import { sceneView } from "./sceneview.js";
 import { placeIn, stand, see, placeOf, placeHref, itemAt, carrierOf } from "./place.js";
 import { openJobAdd, openSceneAdd } from "./forms.js";
 import { addShot } from "./newshot.js";
+import { addBeat, newTake } from "./things.js";
 
 // a film's pages: "" is its strip (Film); the rest are the steps in order
 const PAGES = {
@@ -322,7 +323,7 @@ async function route() {
   state.take = null;
   setScene(r.film && IN_SCENE.includes(r.tab) ? here().scene : null);
   if (landed !== location.hash) { // what the last press did was said on the page it was pressed on
-    if (landed !== null) note(null);
+    if (landed !== null) leaveNote();
     if (!stood) panel.moved();
     landed = location.hash;
   }
@@ -821,8 +822,10 @@ function buildScene(F) {
   const lamps = lampsOf(F);
   const go = (step, item) => navigate(stepHref(name, fid, step, item));
   const addJob = (shotIds) => openJobAdd(ctx(), scene.id, (jid) => go("shots", jid), shotIds);
+  // the runs a newer one took over from are out of sight, but not the one that is open, nor while the newer one has no take
+  const keep = jobs.some((j) => (j.on_ladder ? !(j.takes || []).length : j.id === at.job));
   return sceneView({
-    scenes: board, scene: scene, jobs, at, take: state.take, step: tab, earlier: state.earlier || jobs.some((j) => j.id === at.job && !j.on_ladder),
+    scenes: board, scene: scene, jobs, at, take: state.take, step: tab, earlier: state.earlier || keep, keep,
     lampOf: (jid) => lamps.jobs.get(jid) || null, lampOfScene: (sid) => lamps.scenes.get(sid) || null,
     // another scene opens on the same step; the one that is open opens as itself
     onScene: (sid) => (tab === "cut" ? go("cut", sid) : sid === scene.id || tab === "storyboard" ? go("storyboard", sid) : go(tab, `scene:${sid}`)),
@@ -838,6 +841,13 @@ function buildScene(F) {
     onAddScene: () => openSceneAdd(ctx(), (sid) => go("storyboard", sid)),
     onTake: (j, n) => navigate(`${stepHref(name, fid, "pick", j.id)}/${n}`),
     onNoShot: (g) => addShot(ctx(), scene, g),
+    // one more at the end of each row: after what is chosen in it, else the last
+    more: {
+      Beats: ["+ Beat", "Add a beat to this scene", () => addBeat(ctx(), scene)],
+      Shots: ["+ Shot", at.shot ? "Add a shot after the one that is chosen" : "Add a shot at the end", () => addShot(ctx(), scene, at.shot && scene.shots.some((s) => s.id === at.shot) ? { after: at.shot } : {})],
+      Runs: ["+ Run", "Add a run for this scene's shots", () => addJob()],
+      Takes: ["+ New take", "Opens the run where you start it. Nothing starts yet.", () => newTake(ctx(), jobs, at.job)],
+    },
     onNoRun: (some) => addJob(some.map((s) => s.id)),
     onLoose: () => go("storyboard", scene.id),
     onEarlier: () => { state.earlier = !state.earlier; renderHead(); },

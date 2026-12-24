@@ -23,6 +23,7 @@ import { linesPart } from "./lines.js";
 import { queueButton } from "./queue.js";
 import { pictureName } from "./shots.js";
 import { setBar, note, undoButton } from "../bar.js";
+import { removeItem } from "../things.js";
 import { onPath } from "../path.js";
 import { redraw, props, whoKey, plainHead, links, chip, chipList, columns } from "../thing.js";
 import { ofShot } from "../newshot.js";
@@ -1000,9 +1001,15 @@ function usedBy(kind, x) {
     shots.push(...its.map((s) => ({ id: s.id, sid: sc.sid })));
     jobs.push(...arr(sc.jobs).filter((j) => arr(j.shots).some((id) => its.some((s) => s.id === id))));
   }
-  return { shots, jobs, takes: jobs.flatMap((j) => arr(j.takes).map((t) => ({ job: j.id, n: t.n }))) };
+  const e = arr(live.data.assets.library).find((y) => y.path === (pictureOf(kind, x) || {}).path && !y.wanted);
+  const old = jobs.filter((j) => { // it sends the picture in use, and its newest take was made with another
+    const t = arr(j.takes)[arr(j.takes).length - 1];
+    return e && t && arr(t.refs).length && !t.refs.includes(e.id) && arr(j.refs).some((r) => r.ref === e.id);
+  });
+  return { shots, jobs, old, takes: jobs.flatMap((j) => arr(j.takes).map((t) => ({ job: j.id, n: t.n }))) };
 }
 
+const sceneOf = (key) => { const s = known(key); return s && s.scene ? numberOf(`scene:${s.scene}`) : titleOf(key); };
 const inScene = (key) => { const s = known(key); return s && s.scene ? `${numberOf(`scene:${s.scene}`)}, ${titleOf(key)}` : titleOf(key); };
 
 function personView(kind, x) {
@@ -1068,9 +1075,9 @@ async function pictureSaved(kind, x, res) {
   await refresh(true);
   if (live !== L) return;
   const u = usedBy(kind, x);
-  const n = u.takes.length;
-  note([h("b", {}, "Saved. "), u.shots.length ? `Used in ${u.shots.length} ${u.shots.length === 1 ? "shot" : "shots"}${n ? `; ${n} ${n === 1 ? "take shows" : "takes show"} the old look` : ""}.` : ""],
-    [n ? button("Choose what to redo", { small: true, onClick: () => openRedo(x, u.jobs.filter((j) => arr(j.takes).length)) }) : null,
+  const n = u.old.length;
+  note([h("b", {}, "Saved. "), u.shots.length ? `Used in ${u.shots.length} ${u.shots.length === 1 ? "shot" : "shots"}${n ? `; ${n} ${n === 1 ? "run has" : "runs have"} a take with the earlier picture` : ""}.` : ""],
+    [n && location.hash !== href("assets", keyOf(kind, x)) ? h("a", { class: "btn small", href: href("assets", keyOf(kind, x)) }, `Go to ${x.name}`) : null,
       res.change ? undoButton(L.ctx, res.change.n, () => refresh(true)) : null]);
   L.ctx.refreshProject().catch(() => {});
 }
@@ -1097,19 +1104,23 @@ function personBar(kind, x) {
   const make = there ? null : makeMissing(formCtx(), kind, x, { model: live.data.model, out, href });
   const main = there ? { label: "Make a new picture", icon: "assets", disabled: locked || file.kind !== "image", title: "Say what is different. The one in use stays until you choose another.", onClick: () => openNewLook(formCtx(), `cast:${x.name}`, `${x.name}'s picture`, file, { href }) }
     : make ? { label: make.label, icon: "assets", title: make.title, onClick: make.press({}) } : null;
+  const { old } = usedBy(kind, x);
+  const redo = !there || !old.length ? null : old.length === 1 ? { label: "Set up a new take", icon: "shots", title: `Opens ${inScene(`job:${old[0].id}`)}. You start it there.`, href: href("shots", old[0].id) }
+    : { label: "Set up new takes", icon: "shots", title: "Lists the runs. You start each one yourself.", onClick: () => openRedo(x, old) };
   const place = there && kind === "location"; // a place's picture is changed through its library entry
   const entry = place ? arr(live.data.assets.library).find((e) => e.path === file.path && !e.wanted) : null;
   if (place) Object.assign(main, entry ? { onClick: () => openNewLook(formCtx(), `library:${entry.id}`, `${x.name}'s picture`, file, { href }) } : { disabled: true, title: "It is not in the library yet" });
   const form = () => (kind === "cast" ? openCastForm : openLocationForm)(formCtx(), x.name);
   setBar({
-    state: locked ? "Locked. It cannot change until you unlock it." : there ? "The picture in use is sent with the runs." : x.about ? h("span", { class: "you" }, "No picture yet.") : h("span", { class: "you" }, "Nothing is written about it yet."),
-    others: main ? [own] : [], main: main || { ...own, label: "Use my own picture" }, what: x.name,
+    state: locked ? "Locked. It cannot change until you unlock it." : redo ? `The newest take of ${old.length === 1 ? sceneOf(`job:${old[0].id}`) : `${old.length} runs`} was made with an earlier picture.` : there ? "The picture in use is sent with the runs." : x.about ? h("span", { class: "you" }, "No picture yet.") : h("span", { class: "you" }, "Nothing is written about it yet."),
+    others: redo ? [own, main] : main ? [own] : [], main: redo || main || { ...own, label: "Use my own picture" }, what: x.name,
     more: [make && !make.by_hand ? ["Make 4 to choose from", make.press({ n: 4 })] : null,
       planItem(kind, x), designItem(kind, x),
       there ? reviewItem(live.ctx, keyOf(kind, x), `${x.name}'s picture`) : null,
       there && file.kind === "image" ? describeItem(live.ctx, kind, x.name) : null,
       ["Ask Claude to change it", () => live.ctx.discuss(keyOf(kind, x), x.name, { mode: "do", text: `Change ${x.name}: ` })],
-      stateItem(live.state), ["All its details, or remove it", form], activityItem(live.ctx, keyOf(kind, x), x.name)],
+      stateItem(live.state), ["All its details", form], activityItem(live.ctx, keyOf(kind, x), x.name),
+      removeItem(live.ctx, kind === "cast" ? "person" : "place", keyOf(kind, x), { op: `${kind}.remove`, name: x.name }, href("assets"))],
   });
 }
 
@@ -1183,7 +1194,8 @@ function libraryBar(e) {
   const out = L.out;
   const { model } = L.data;
   const file = e.file;
-  const more = [["All its details, or remove it", () => openLibraryForm(formCtx(), e.id)], stateItem(L.state), activityItem(L.ctx, `library:${e.id}`, pictureName(e))];
+  const more = [["All its details", () => openLibraryForm(formCtx(), e.id)], stateItem(L.state), activityItem(L.ctx, `library:${e.id}`, pictureName(e)),
+    removeItem(L.ctx, e.kind === "image" ? "picture" : "file", `library:${e.id}`, { op: "ref.remove", id: e.id }, href("assets"), e.wanted ? "" : " Its file stays on disk.")];
   if (e.wanted) {
     const own = { label: "Use my own file", icon: "upload", onClick: () => pickFile(e.kind, (f) => ownFill(e, f, out)) };
     const make = makesHere(e) ? makeWanted(formCtx(), e, { out, model }) : null;

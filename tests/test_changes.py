@@ -568,13 +568,15 @@ def test_symptoms_never_stay_without_their_rejection(capsys, world):
     assert "Symptoms go with a rejection" in refused(capsys, world, n)
 
 
-def test_a_flag_of_any_state_holds_its_scene(capsys, world):
+def test_a_flag_of_any_state_goes_and_comes_back_with_its_scene(capsys, world):
     ok(capsys, "scene", world, "add", "s02", "--name", "Two")
     n = last(world)["n"]
     ok(capsys, "flag", world, "add", "--item", "scene:s02", "--text", "long")
     ok(capsys, "flag", world, "set", "F001", "--state", "ignored")
-    code, _, err = run(capsys, "scene", world, "remove", "s02")
-    assert code == 1 and "flag(s) F001" in err
+    ok(capsys, "scene", world, "remove", "s02")
+    assert ledger(world)["flags"] == []
+    undo(capsys, world)
+    assert [f["state"] for f in ledger(world)["flags"]] == ["ignored"]
     assert "flag F001: unknown scene s02" in refused(capsys, world, n)
 
 
