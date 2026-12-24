@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, clock, cut, files as files_, model, names as names_, paid, requests_store, sources, spoken  # noqa: E402
+from film_production.core import base, clock, cut, files as files_, model, names as names_, paid, requests_store, sources, spoken, stills  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -91,8 +91,8 @@ ASSET_STATES = ("draft", "tested", "locked")  # a cast member's, a place's, a li
 LOCK_KINDS = ("lens", "light", "voice", "behaviour", "other")  # craft/reference-scoping.md, Locks
 LOCK_OWNER = {"lens": None, "light": "place", "voice": "cast", "behaviour": "cast", "other": "any"}
 LOCK_TEXT_MAX = 4000
-LIB_ROUTES = ("krea2", "nano-banana-3", "blender", "elevenlabs", "by-hand", "other")  # how a library file is made
-STILLS_ROUTES = ("krea2", "nano-banana-3")  # route.stills; Nano Banana 3 is made by hand in Google's own app
+LIB_ROUTES = (*stills.STILLS, "blender", "elevenlabs", stills.BY_HAND, "other")  # how a library file is made
+STILLS_ROUTES = tuple(stills.STILLS)  # route.stills: the picture models (core/stills.py)
 PROMPT_MAX = 8000  # a library entry's prompt
 # Sending a failed take back to its cause: key -> label, the step it points at, the first place to look.
 SYMPTOMS = {  # agrees with the Fix ladder in pipelines/film/rules.md
@@ -6247,12 +6247,25 @@ def ref_fields(L: Ledger, a, entry: dict) -> list[str]:
             raise refusal(f"The number of generations '{a.uses}' is not a whole number from 0 up.")
         entry["uses"] = int(a.uses) if a.uses.strip() else None
         changed.append("uses")
+    for key, what in (("size", "sizes"), ("aspect", "aspects")):
+        value = getattr(a, key)
+        if value is None:
+            continue
+        m = stills.sent(entry.get("route"))
+        if value and (m is None or value not in getattr(m, what)):
+            raise refusal(f"The {key} '{value}' is not one of {m.name}'s: {', '.join(getattr(m, what))}." if m else
+                          f"A {key} is chosen for a picture that a paid model makes. Set its route first.")
+        chosen = {k: v for k, v in {**(entry.get("sent_as") or {}), key: value}.items() if v}
+        entry.pop("sent_as", None)
+        if chosen:
+            entry["sent_as"] = chosen
+        changed.append(key)
     changed += set_real(L, a, "library", entry["id"], entry)
     check_real_kept(L.data, "library", entry["id"], was, entry)
     return changed
 
 
-REF_FIELD_FLAGS = ("tags", "about", "cast", "location", "scene", "route", "surface", "prompt", "prompt_file", "fields", "uses",
+REF_FIELD_FLAGS = ("tags", "about", "cast", "location", "scene", "route", "surface", "prompt", "prompt_file", "fields", "uses", "size", "aspect",
                    *real_designs.FIELDS)
 
 
@@ -6266,7 +6279,7 @@ def krea_fields(data, entry: dict) -> tuple[dict, bool]:
                                [{**continuity.view(sc), "places": continuity.places(sc)} for sc in data["scenes"] if sc["id"] in named]), False
 
 
-HAND_ROUTES = ("nano-banana-3", "by-hand")  # made by the director outside barsheet, which sends nothing
+HAND_ROUTES = tuple(r for r in LIB_ROUTES if stills.by_hand(r))  # made by the director outside barsheet, which sends nothing
 HAND_DIR = "by_hand"  # <project>/by_hand/<rNNN>/: the prompt and copies of the references, to work from
 HAND_LIST = "prepared.json"
 STYLE_ONLY = "style only"  # what an example picture of the style in use is called among the references
@@ -6284,7 +6297,7 @@ def may_go_along(L: Ledger, f: Path) -> bool:
 
 
 def hand_references(L: Ledger, entry: dict) -> list[tuple[str, Path]]:
-    """What goes along with a picture made by hand, [(what it is, the file)]: the face and the sheet of its cast and
+    """What goes along with a picture made by hand or by a provider, [(what it is, the file)]: the face and the sheet of its cast and
     the plates of its places, each with the source pictures of one that is a real design, in the order the prompt names them, then the
     others, then the picture's own source pictures; one that is not there is left out, and so is a file that is no picture:
     a world that came as an archive can name any file of this PC. A desk turn gets the world's own alone."""
@@ -6503,9 +6516,9 @@ def want_after(L: Ledger, a, src: dict) -> dict:
     if a.op == "another":
         hand = looks.as_dict(src.get("made_with"))  # what was laid out for one made by hand
         entry.update({"about": src.get("about") or f"another like {src['id']}",
-                      "prompt": pictures.plain_of(made) or (hand.get("by") == "hand" and pictures.plain_of(hand)) or src.get("prompt"),
+                      "prompt": pictures.plain_of(made) or (hand.get("by") in ("hand", "sent") and pictures.plain_of(hand)) or src.get("prompt"),
                       **{k: list(src.get(k) or []) for k in ("cast", "locations", "scenes")},
-                      **{k: copy.deepcopy(src[k]) for k in (*real_designs.FIELDS, "parent") if src.get(k)}})
+                      **{k: copy.deepcopy(src[k]) for k in (*real_designs.FIELDS, "parent", "sent_as") if src.get(k)}})
         if entry["prompt"] and krea_prompt.fields_of({**src, "prompt": entry["prompt"]})[1]:
             entry["prompt_fields"] = dict(src["prompt_fields"])
         pictures.same_style(sys.modules[__name__], L.data, src, entry)
@@ -6529,9 +6542,9 @@ def changed_since(entry: dict, made: dict) -> dict:
     return {} if krea_prompt.words_of(entry).strip() == pictures.plain_of(made).strip() else {"changed": True}
 
 
-def record_still(proj: Path, rid: str, file: Path, made: dict) -> str:
-    """Runner hook: the picture a local render made fills its wanted entry, with what made it. Never raises: the picture
-    is on disk; the returned line says what happened."""
+def record_still(proj: Path, rid: str, file: Path, made: dict, cost: dict | None = None) -> str:
+    """Runner hook: the picture a run made fills its wanted entry, with what made it. cost: what it cost (pictures.spent), in the
+    same save. Never raises: the picture is on disk; the returned line says what happened."""
     try:
         with ledger_lock(proj):
             L = Ledger(str(proj)).load()
@@ -6545,7 +6558,7 @@ def record_still(proj: Path, rid: str, file: Path, made: dict) -> str:
             entry.pop("style", None)
             entry["made_with"] = {**made, **changed_since(entry, made)}
             also = pictures.fill(sys.modules[__name__], L, entry)
-            L.save(f"library {rid} filled by a local render: {stored}, seed {made['recipe']['sampler']['seed']}{also}")
+            L.save(f"library {rid} filled by {pictures.maker_said(made)}: {stored}{pictures.spent(L, cost)}{also}")
             return f"ledger: library {rid} registered (draft): {stored}{also}" + (
                 "; its prompt was changed while it was made, and what made it names the one that was sent"
                 if entry["made_with"].get("changed") else "")
@@ -8805,6 +8818,8 @@ def build_parser() -> Parser:
     s.add_argument("--kind", choices=list(REF_KINDS), help="want: the kind of file wanted")
     s.add_argument("--route", help="how it is or will be made: " + " | ".join(LIB_ROUTES) + "; \"\" clears")
     s.add_argument("--uses", help="how many generations it took; \"\" clears")
+    for k in ("size", "aspect"):
+        s.add_argument(f"--{k}", help=f"the {k} of a picture that a paid model makes; \"\" clears")
     real_flags(s)
     s.add_argument("--tag", help="list: only entries with this tag")
 

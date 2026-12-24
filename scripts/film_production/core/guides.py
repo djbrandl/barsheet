@@ -4,6 +4,7 @@ guide, whatever button or sentence asked for it. Paths are the workspace's; thos
 from __future__ import annotations
 
 from .paid import PAID
+from .stills import STILLS
 
 CRAFT = "pipelines/film/references/craft/"
 PREMISE = "pipelines/film/01-premise/"
@@ -11,12 +12,10 @@ ACTING = CRAFT + "performance-direction.md"
 SCOPING = CRAFT + "reference-scoping.md"
 DESIGN = CRAFT + "design-method.md"
 PICTURES = CRAFT + "reference-set.md"
-BY_HAND = CRAFT + "stills-nano-banana.md"
 PLATES = CRAFT + "look-plates.md"
 VOICE = CRAFT + "voice-lock.md"
 SYMPTOMS = CRAFT + "take-symptoms.md"
 HOOK = CRAFT + "story-hook.md"
-KREA = "_shared/models/krea/prompting.md"
 H3_SKILL = ".claude/skills/h3-prompt-writing"
 LONG_TAKE = (".claude/skills/h3-long-take", "pipelines/long-take")  # an H3 take longer than one job
 
@@ -24,7 +23,6 @@ PROMPT = {  # a job's model -> how its prompt is written, the model's own guide 
     **{t: (m.guide, *((SCOPING,) if m.scoped else ()), ACTING) for t, m in PAID.items()},
     "h3": (f"{H3_SKILL}/SKILL.md", "_shared/models/h3/prompting.md", "_shared/models/h3/ref2va-references.md", ACTING),
 }
-STILLS = {"krea2": (KREA,), "nano-banana-3": (BY_HAND, PICTURES)}  # a picture's route -> how its prompt is written
 
 WORK = {  # an item of the desk -> what its words are written by
     "scene": (PREMISE + "director-rules.md", ACTING),
@@ -40,8 +38,9 @@ def for_prompt(target: str | None) -> tuple[str, ...]:
 
 
 def for_picture(entry: dict) -> tuple[str, ...]:
-    """The guides of a library picture's prompt: its route's, and the design guide when somebody of the cast is in it."""
-    return (*STILLS.get(entry.get("route") or "", ()), *((DESIGN,) if entry.get("cast") else ()))
+    """The guides of a library picture's prompt: its model's, and the design guide when somebody of the cast is in it."""
+    m = STILLS.get(entry.get("route") or "")
+    return (*(m.guides if m else ()), *((DESIGN,) if entry.get("cast") else ()))
 
 
 def for_item(kind: str, ident: str = "", target: str | None = None, entry: dict | None = None) -> tuple[str, ...]:
@@ -57,4 +56,5 @@ def for_item(kind: str, ident: str = "", target: str | None = None, entry: dict 
 
 def every() -> set[str]:
     """All of them: what a turn must be able to read."""
-    return {HOOK, *(g for table in (PROMPT, STILLS, WORK) for row in table.values() for g in row), SYMPTOMS}
+    return {HOOK, *(g for table in (PROMPT, WORK) for row in table.values() for g in row),
+            *(g for m in STILLS.values() for g in m.guides), SYMPTOMS}

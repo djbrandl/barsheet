@@ -408,11 +408,16 @@ export function openLocationForm(ctx, name) {
 const libEntry = (data, id) => arr(data.model.library).find((x) => x.id === id) || null;
 
 // How a library entry is or will be made, in words (the model's lib_routes).
-export const ROUTE_WORDS = {
-  krea2: "Krea 2 (this PC)", "nano-banana-3": "Nano Banana 3 (by hand, in Google's app)", blender: "Blender",
-  elevenlabs: "ElevenLabs", "by-hand": "by hand", other: "other",
-};
-const routeOptions = (data) => [["", "(none)"], ...vocab(data, "lib_routes").map((r) => [r, ROUTE_WORDS[r] || r])];
+const OTHER_ROUTES = { blender: "Blender", elevenlabs: "ElevenLabs", "by-hand": "by hand", other: "other" };
+/** The picture models, each as the server says it: {route, name, label, how: local | hand | sent, pictures, sizes, size, aspects}. */
+export const makersOf = (model) => arr(model && model.vocab && model.vocab.picture_makers);
+export const makerOf = (model, route) => makersOf(model).find((m) => m.route === route) || null;
+/** The first model that works that way: on this PC (local), or by hand. */
+export const firstMaker = (model, how) => makersOf(model).find((m) => m.how === how) || null;
+/** The model this world's pictures are made with. */
+export const worldMaker = (model) => makerOf(model, model && model.route && model.route.stills) || firstMaker(model, "local");
+export const routeWords = (model, route) => (makerOf(model, route) || {}).label || OTHER_ROUTES[route] || route;
+const routeOptions = (data) => [["", "(none)"], ...vocab(data, "lib_routes").map((r) => [r, routeWords(data.model, r)])];
 
 function libFields(data, { made = true, id = null } = {}) {
   return [
@@ -1112,7 +1117,7 @@ export function openProjectFacts(ctx) {
           { key: "meter", label: "Metre", kind: "text", placeholder: "3/4", says: ["metre", "meter"] },
           { key: "video", label: "Video route", kind: "text", says: ["video route"] },
           { key: "platform", label: "Platform", kind: "text", says: ["platform route"] },
-          { key: "stills", label: "Stills route", kind: "select", options: () => [["", "(none)"], ...vocab(data, "stills_routes").map((r) => [r, ROUTE_WORDS[r] || r])], says: ["stills route"] },
+          { key: "stills", label: "Pictures are made with", kind: "select", hint: "What a new picture starts on. Each picture can be made with another.", options: () => [["", "(none)"], ...makersOf(data.model).map((m) => [m.route, m.label])], says: ["stills route"] },
           { key: "previs", label: "Pre-vis route", kind: "text", says: ["previs route"] },
           { key: "bin_days", label: "Keep removed things for (days)", kind: "int", hint: "What was removed or edited over can be put back for this long, then it goes for good; 0 keeps it for good. A new time counts from today for what is already kept, so nothing goes at once. Archives are never emptied.", says: ["removed things"] },
           { key: "campaign_file", label: "Campaign file", kind: "text", hint: "The whole path of your own campaign file, a .md or .txt outside this platform. It is read when a change is drafted from session notes and written only when you press Write. Empty clears it.", says: ["campaign file"] },

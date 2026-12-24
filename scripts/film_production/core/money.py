@@ -83,7 +83,7 @@ ROW = {store.ASKED: "asked", store.UNCLEAR: "asked", store.ANSWERED: "sent", sto
 
 
 def outside(data, at: Beside) -> list[dict]:
-    """What is paid for and the ledger does not hold: [{job, take, film (None: not known), state, usd (None: not known),
+    """What is paid for and the ledger does not hold: [{job (library:rNNN for a picture), take, film (None: not known), state, usd (None: not known),
     estimated}]. state: asked (no answer: it may have been charged), sent (its result was not fetched), here (its video
     arrived, not registered), log (only the take log has it), unread (it cannot be read: take None is no take but the file
     that job names)."""
@@ -92,7 +92,7 @@ def outside(data, at: Beside) -> list[dict]:
         film[jb["id"]] = sc.get("film")
         if t:
             held.add((jb["id"], t.get("n")))
-    rows = {(r.folder.name, r.take): {"state": ROW[r.state], "usd": None if r.unread else r.usd, "estimated": True}
+    rows = {(r.of, r.take): {"state": ROW[r.state], "usd": None if r.unread else r.usd, "estimated": True}
             for r in at.requests if r.state in ROW and r.away is None}
     unnumbered = []
     for e in at.log.takes:

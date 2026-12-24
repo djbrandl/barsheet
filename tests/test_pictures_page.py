@@ -9,6 +9,7 @@ import subprocess
 import pytest
 
 from test_find import NODE, REPO
+from film_production.core import stills  # noqa: E402
 from test_film_desk import ok, pdesk, touch  # noqa: F401  (pdesk is a fixture)
 
 pytestmark = NODE
@@ -381,7 +382,7 @@ def test_another_like_this_is_one_press(page, made, prepared, went):
       serve([['/set', { ok: true, lines: ['library r002 wanted'], change: { item: 'library:r002', fields: [] }, affected: [{ item: 'job:j_a', text: 'x' }] }],
         ['/still/prepare', (b) => { prepared += 1; calls.push(`${b.id} ${b.mark}`); return DATA.quote; }], ['/still/start', () => { calls.push('start'); return { ok: true, run: { key: 'library:r002', state: 'running' } }; }],
         ['/model', {}], ['/run', { still: { run: null, busy: null } }]]);
-      const el = madeBlock(ctx, { id: 'r001', about: 'a mill', made: { ...DATA.made, mark: 'm9' } }, { href: (_, x) => `#/${x}`, model: {} });
+      const el = madeBlock(ctx, { id: 'r001', about: 'a mill', made: { ...DATA.made, mark: 'm9' } }, { href: (_, x) => `#/${x}`, model: { vocab: { picture_makers: DATA.makers } } });
       document.body.appendChild(el);
       find(el, 'Another take of this one').click();
       await settle(80);
@@ -389,7 +390,7 @@ def test_another_like_this_is_one_press(page, made, prepared, went):
       const shut = find(document.body, 'Close');
       if (shut) shut.click();
       out({ prepared, calls, during, went, block: text(el) });
-    """, {"made": made, "quote": {**QUOTE, "entry": "r002"}})
+    """, {"made": made, "makers": stills.rows(), "quote": {**QUOTE, "entry": "r002"}})
     assert (got["prepared"], got["during"]) == (prepared, went)
     assert got["calls"] == (["r002 m9", "start"] if prepared else []) and got["went"] == ["#/library:r002"]  # closed: it goes to the new one
     assert "job" not in got["block"]

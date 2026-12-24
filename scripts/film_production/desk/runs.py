@@ -52,7 +52,7 @@ if str(HERE) not in sys.path:
 import arrival_runs  # noqa: E402
 import comfy_canvas  # noqa: E402  (reads ComfyUI, sends it nothing)
 import run_times  # noqa: E402
-from film_production.core import cut, files as files_, paid, requests_store as store, sends as sends_  # noqa: E402
+from film_production.core import cut, files as files_, paid, requests_store as store, sends as sends_, stills  # noqa: E402
 from film_production.core.base import Unreadable  # noqa: E402
 
 log = logging.getLogger("film-desk.runs")
@@ -723,10 +723,12 @@ class RunManager:
     def __init__(self, projects_root: Path, runner_cmd: list[str] | None, tools_dir: Path, python: str = sys.executable,
                  lock_for=None, quote_ttl_s: int = 300, h3_studio: str | None = None, longtake: str | None = None,
                  comfy: str | None = None, comfy_output: str | None = None, reviewer_tool: str | None = None, voice_api: str | None = None,
-                 voice_key_file: str | None = None, voices_file: str | None = None):
+                 voice_key_file: str | None = None, voices_file: str | None = None,
+                 picture_runner: str | None = None):
         self.root = Path(projects_root).resolve()
         # Passed through to h3_run.py / review_run.py / voice_run.py when given; otherwise their own defaults and env.
         self.h3_studio, self.longtake, self.comfy, self.reviewer_tool = h3_studio, longtake, comfy, reviewer_tool
+        self.picture_runner = picture_runner  # a stand-in for picture_send.py, which sends a wanted picture to a provider
         self.comfy_output = comfy_output  # where ComfyUI saves; None: its folder in the workspace (comfy_hand.py)
         self.voice_api, self.voice_key_file, self.voices_file = voice_api, voice_key_file, voices_file
         self._local_quotes: dict[str, dict] = {}
@@ -825,6 +827,8 @@ class RunManager:
             going = self._tool_runs["still"].get(pdir.name)
         if still and going["_m"].get("n"):
             still.update(n=going["_m"]["n"], made=self._made(going["_log"]))
+        if still and going["_m"].get("paid"):
+            still["paid"] = True
         fetch = {"fetch_time": self.time_said("fetch", FETCHED)} if unfinished else {}
         return {"runner": self.runner, "run": run, "busy": busy, "unfinished": unfinished, "unanswered": open_, **fetch,
                 "local": {"run": local, "busy": slot},
@@ -884,6 +888,10 @@ class RunManager:
         """test only when a ComfyUI address is given and it is not port 8000; anything else may be the real one: live."""
         port = re.search(r":(\d+)(?:/|$)", (self.comfy or "").split("//", 1)[-1])
         return "live" if port is None or port.group(1) == "8000" else "test"
+
+    def sent_kind(self) -> str:
+        """Of a picture that a provider makes for money. test: a stand-in was given; none: this desk makes no paid takes either."""
+        return "test" if self.picture_runner else self.runner if self.runner == "live" else "none"
 
     def reviewer_kind(self) -> str:
         """none: review_run.py finds no tool (its own find_tool, the same rule its --go uses); test: the tool is a .py
@@ -2436,6 +2444,9 @@ class RunManager:
             self._reconcile()
             self._refuse_if_busy()
         rev = sha1(pdir / fp.LEDGER)
+        x = next((x for x in fp.library_of(self._ledger(pdir).data) if x.get("id") == entry), None)
+        if x and stills.sent(x.get("route")):
+            return self._sent_prepare(pdir, entry, mark, many, like, rev)
         args = [str(pdir), entry, *([f"--comfy={self.comfy}"] if self.comfy else []),
                 *([f"--n={many}"] if many else []), *([f"--like={like}"] if like else [])]
         code, text = self._dry("still_run.py", args)
@@ -2465,10 +2476,52 @@ class RunManager:
                 "time": self.time_said("still", size, self.still_kind()) + (
                     f"; {facts['n']} of them at most {run_times.words(took * facts['n'])}" if took and facts["n"] > 1 else "")}
 
+    def _sent_prepare(self, pdir: Path, entry: str, mark, many, like, rev) -> dict:
+        """The same for a picture that a provider makes for money (picture_send.py). One press never starts it: its price and what is
+        sent are shown first, and Start is the go for them."""
+        if like is not None:
+            raise RunError(409, "A variation of a picture is made on this PC only.")
+        script = self.picture_runner or "picture_send.py"
+        args = [str(pdir), entry, *([f"--n={many}"] if many else [])]
+        code, text = self._dry(script, args)
+        clean = Cleaner(pdir).text(text)
+        if code != 0:
+            raise RunError(409, self._refusal(clean))
+        problems = [x.strip()[len("blocked: "):] for x in clean if x.startswith("  blocked: ")]
+        if problems:
+            raise RunError(409, problems[0], problems[1:])
+        if self.sent_kind() == "none":
+            raise RunError(409, "This desk is set up to make nothing that costs money.")
+        facts = json.loads(next(x for x in text.split("\n") if x.startswith("facts: "))[len("facts: "):])
+        size = f"{facts['maker']}, {facts['size']}, {len(facts['references'])} pictures sent"
+        q = {"id": secrets.token_urlsafe(24), "entry": entry, "rev": rev, "size": size, "script": script, "n": facts["n"] if facts["choose"] else None,
+             "args": [*args, f"--sends={facts['sends']}"], "expires": time.monotonic() + LOCAL_QUOTE_S}
+        if not facts["open"] or facts["bring"]:
+            with self._guard:
+                self._still_quotes[pdir.name] = q
+        return {"quote": q["id"], "expires_s": LOCAL_QUOTE_S, "entry": entry, **facts, **writes_fields(pdir, text, "picture"), "problems": [],
+                "changed": mark is not None and mark != facts["mark"], "one_press": False, "time": self.time_said("still", size, self.sent_kind())}
+
+    def still_not_made(self, project: str, entry, take) -> dict:
+        """The director looked at the provider's page: this picture was not made. Its request is closed, and another can be asked for."""
+        pdir = self._gate_tool(project, STILL_IN_PANEL)
+        if not isinstance(entry, str) or not re.fullmatch(r"r\d{1,9}", entry) or not _int(take, 1):
+            raise RunError(400, "that is not a picture that was asked for")
+        with self._op:
+            self._reconcile()
+            with self._lock_for(pdir.name):
+                try:
+                    if not store.clear(store.of_picture(pdir, entry), take):
+                        raise RunError(409, NOT_OPEN)
+                except fp.UserError as e:  # its run still waits, or its record cannot be opened now
+                    raise RunError(409, str(e))
+        return {"ok": True}
+
     def _still_start(self, project: str, quote, confirm) -> dict:
         pdir = self._gate_tool(project, STILL_IN_PANEL)
         key, gone = pdir.name, "that is not a live quote for a picture: prepare it again"
-        canvas = comfy_canvas.read(comfy_canvas.address(self))  # asked again: a quote holds for ten minutes
+        sent = "script" in self._tool_quote(self._still_quotes, key, quote, gone)
+        canvas = None if sent else comfy_canvas.read(comfy_canvas.address(self))  # asked again: a quote holds for ten minutes
         with self._op:
             q = self._tool_quote(self._still_quotes, key, quote, gone)
             if not isinstance(confirm, str) or confirm != q["entry"]:
@@ -2477,7 +2530,7 @@ class RunManager:
                 with self._guard:
                     self._still_quotes.pop(key, None)
                 raise RunError(409, "the project changed since this was prepared: prepare the picture again")
-            lost = comfy_canvas.lost(canvas, q["canvas"], q["unread"], "picture")
+            lost = None if sent else comfy_canvas.lost(canvas, q["canvas"], q["unread"], "picture")
             if lost:
                 with self._guard:
                     self._still_quotes.pop(key, None)
@@ -2486,9 +2539,12 @@ class RunManager:
             self._refuse_if_busy()
             self._use_quote(self._still_quotes, key, q, gone)
             with self._lock_for(key):
-                m = self._tool_marker(pdir, "still", key=f"library:{q['entry']}", size=q["size"], n=q["n"])
-                self._reserve(pdir, m)  # the render slot: one GPU
-                run = self._launch_tool(pdir, m, "still_run.py", [
+                m = self._tool_marker(pdir, "still", key=f"library:{q['entry']}", size=q["size"], n=q["n"],
+                                      runner=self.sent_kind() if sent else None)
+                if sent:
+                    m["paid"] = True
+                self._reserve(pdir, m)  # the render slot: one GPU, and one thing that is paid for at a time
+                run = self._launch_tool(pdir, m, q["script"] if sent else "still_run.py", [
                     *q["args"], f"--rev={q['rev']}", f"--stop-file={stop_path(pdir, m)}", "--go"])
         return {"ok": True, "run": self._locked_snapshot(run)}
 
@@ -2833,13 +2889,13 @@ class RunManager:
     # ------------------------------------------------------------------ the local render and the review: runs
     def _tool_marker(self, pdir: Path, phase: str, job: str | None = None, key: str | None = None,
                      scene: str | None = None, size: str | None = None, brief: str | None = None,
-                     n: int | None = None) -> dict:
+                     n: int | None = None, runner: str | None = None) -> dict:
         run_id = secrets.token_hex(8)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "_" + run_id[:4]
         name = {"local": f"{job}_local_{stamp}.log", "review": f"review_{stamp}.log",
                 "still": f"{str(key).partition(':')[2]}_still_{stamp}.log",
                 "voice": f"{scene}_desk_voice_{stamp}.log"}[phase]
-        runner = {"local": self.local_kind, "review": self.reviewer_kind, "voice": self.voice_kind,
+        runner = runner or {"local": self.local_kind, "review": self.reviewer_kind, "voice": self.voice_kind,
                   "still": self.still_kind}[phase]()
         return {"run_id": run_id, "project": pdir.name, "job": job, "key": key, "brief": brief, "scene": scene, "phase": phase,
                 "runner": runner, "size": size, "pid": None, "created": None, "log": name, "started": utc(),

@@ -596,7 +596,7 @@ def test_what_a_new_look_needs(sheet, capsys):
     assert "starts from a cast member's sheet or a library picture" in no(capsys, sheet.p, "picture", "new", "location:Hall", "--change", "x")
     assert fp_run(sheet.p, "cast", "add", "Bo") == 0
     assert "There is no picture of Bo" in no(capsys, sheet.p, "picture", "new", "cast:Bo", "--change", "x")
-    assert "made on this PC, or by hand" in no(capsys, sheet.p, "picture", "new", "cast:Ada", "--change", "x", "--route", "blender")
+    assert "A new version is made with one of: krea2" in no(capsys, sheet.p, "picture", "new", "cast:Ada", "--change", "x", "--route", "blender")
     png(sheet.p / "refs" / "ada2.png")
     assert "has another picture now" in no(capsys, sheet.p, "picture", "new", "cast:Ada", "--change", "x", "--seen", "refs/ada2.png")
     assert [x["path"] for x in ledger(sheet.p)["library"]] == ["refs/ada.png"]  # the sheet's own entry, and no wish

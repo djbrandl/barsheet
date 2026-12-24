@@ -641,6 +641,15 @@ def fal_submit(rq, s, key, body, job, endpoint=FAL_MODEL, app="kling/v4"):
             "cancel_url": b.get("cancel_url"), "status": b.get("status")}
 
 
+def fal_made(body):
+    """(the address of what a finished request made, what fal says of it): a video, or the one picture that was asked for."""
+    if not isinstance(body, dict):
+        return None, {}
+    kind, x = ("video", body.get("video")) if body.get("video") else ("images", body.get("images"))
+    first = x[0] if isinstance(x, list) and x else x
+    return (first.get("url") if isinstance(first, dict) else None), {kind: x}
+
+
 def fal_fetch(rq, s, key, rec):
     r = key_get(s, rec["status_url"], FAL_QUEUE, fal_auth(key))
     if transient(r):
@@ -657,10 +666,10 @@ def fal_fetch(rq, s, key, rec):
     if transient(res):
         return "retry", f"result HTTP {res.status_code}"
     body = rjson(res)
-    url = ((body.get("video") or {}) if isinstance(body, dict) else {}).get("url")
+    url, made = fal_made(body)
     if res.status_code != 200 or not url:
         return "failed", (f"HTTP {res.status_code}", json.dumps(body.get("detail", body))[:600], body)
-    return "done", (url, {"video": body["video"], "metrics": st.get("metrics"),
+    return "done", (url, {**made, "metrics": st.get("metrics"),
                           **{k: body[k] for k in ("seed", "draft_id") if k in body}})
 
 

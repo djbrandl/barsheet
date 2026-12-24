@@ -7,7 +7,7 @@ import { api } from "../api.js";
 import { h, add, clear, fmt, button, section, emptyState, errorText, toast, modal, mediaThumb, openFile, fileGrid, spinner, field, attempt, versionSelect } from "../ui.js";
 import { relabel, titled, face } from "../icons.js";
 import { activityItem, toastUndo } from "../activity.js";
-import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, ROUTE_WORDS, LOCK_WORDS } from "../forms.js";
+import { openCastForm, openLocationForm, openLibraryForm, openLibraryAdd, openLockForm, openWantedAdd, makerOf, routeWords, LOCK_WORDS } from "../forms.js";
 import { runOp } from "../form.js";
 import { reportsBlock } from "../panels.js";
 import { reviewItem } from "../runs.js";
@@ -18,7 +18,7 @@ import { askDraft } from "../routines.js";
 import { stylesSection, openNewStyle, pictureStyle, styleInstead } from "../styles.js";
 import { stepHref } from "../nav.js";
 import { sourceLine } from "../sources.js";
-import { makeMissing, makeWanted, newLooks, missingWords, ownWords, handOwn, handMore, madeFor, choices, openNewLook } from "../making.js";
+import { makeMissing, makeWanted, newLooks, missingWords, ownWords, handOwn, madeWith, madeFor, choices, openNewLook } from "../making.js";
 import { linesPart } from "./lines.js";
 import { queueButton } from "./queue.js";
 import { pictureName } from "./shots.js";
@@ -669,13 +669,14 @@ const isFace = (e, name) => e.kind === "image" && arr(e.tags).includes("face") &
 /** The faces still to be made that this picture is matched to. */
 const faceFirst = (e) => (arr(e.tags).includes("face") ? [] : arr(live.data.assets.library).filter((f) => f.wanted && f.id !== e.id && arr(e.cast).some((n) => isFace(f, n))));
 
-/** Whether this PC can make it: its row then keeps the drop box folded under "Made elsewhere". */
-const makesHere = (e) => e.kind === "image" && (!e.route || e.route === "krea2") && !e.by_hand_only;
+/** Whether a press here makes it, on this PC or with a paid model: its row then keeps the drop box folded under "Made elsewhere". */
+const makesHere = (e) => e.kind === "image" && (e.how === "local" || e.how === "sent") && !e.by_hand_only;
 
 function wantedBody(e, model) {
   const L = live;
-  const attach = e.route === "krea2" ? [] : attachList(e, model); // that route sends words only
-  const surface = kept(`surface:${e.id}`, h("input", { class: "input", type: "text", placeholder: e.route === "nano-banana-3" ? "Gemini app" : "" }));
+  const maker = makerOf(model, e.route);
+  const attach = maker && !maker.pictures ? [] : attachList(e, model); // that one takes words only
+  const surface = kept(`surface:${e.id}`, h("input", { class: "input", type: "text", placeholder: maker && maker.how === "hand" ? maker.name : "" }));
   const uses = kept(`uses:${e.id}`, h("input", { class: "input narrow", type: "number", min: "0", step: "1" }));
   const out = h("div", { class: "fm-out" });
   const hand = h("div", { class: "fm-out" });
@@ -685,7 +686,8 @@ function wantedBody(e, model) {
   const here = makesHere(e);
   return [
     facts([
-      ["how", e.route ? ROUTE_WORDS[e.route] || e.route : h("span", { class: "faint" }, "not chosen")],
+      ["made with", e.kind === "image" ? madeWith(formCtx(), e, { out, model }) : e.route ? routeWords(model, e.route) : h("span", { class: "faint" }, "not chosen")],
+      ["sent along", e.how !== "sent" || !attach.length ? null : attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)])],
       ["for", [arr(e.cast).join(", "), arr(e.locations).join(", "), arr(e.scenes).join(", ")].filter(Boolean).join("; ")],
       ["tags", arr(e.tags).join(", ")],
     ]),
@@ -694,10 +696,10 @@ function wantedBody(e, model) {
     pictureStyle(formCtx(), e, { styles: L.data.assets.styles, out, model }),
     promptBlock(formCtx(), e),
     makeBlock(formCtx(), e, { href, model, looks: L.data.assets.looks }),
-    here ? elsewhere(e, copyBtn, made) : h("div", { class: "as-made" }, h("div", { class: "row wrap" }, copyBtn, byHand(e) ? handMore(formCtx(), e, { out: hand, model }) : null,
+    here ? elsewhere(e, copyBtn, made) : h("div", { class: "as-made" }, h("div", { class: "row wrap" }, copyBtn,
       attach.length
         ? h("span", { class: "small" }, h("span", { class: "muted" }, "Attach: "), attach.map((a, i) => [i ? ", " : "", h("a", { href: a.file.url, target: "_blank", rel: "noopener" }, a.what)]))
-        : e.route === "nano-banana-3" && !faceFirst(e).length ? h("span", { class: "small faint" }, "Nothing to attach: it names no cast member or place with a picture.") : null,
+        : maker && maker.how === "hand" && !faceFirst(e).length ? h("span", { class: "small faint" }, "Nothing to attach: it names no cast member or place with a picture.") : null,
       faceFirst(e).map((f) => h("span", { class: "small amber" }, "Make ", h("a", { href: href("assets", `library:${f.id}`) }, `${f.cast[0]}'s face`), " first: this picture is matched to it."))),
       hand, made),
     out];

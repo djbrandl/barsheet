@@ -14,6 +14,8 @@ import hashlib
 import json
 import re
 
+from film_production.core import stills
+
 BOOKS = {"cast": ("cast", "sheet"), "location": ("locations", "plate")}  # kind: its book in the bible, its picture
 ROLES = {"cast": "character", "location": "location"}  # what its picture is for a job: the tag that "Add to library" gives it
 FOLDER = "refs/candidates"
@@ -139,20 +141,25 @@ def blocked(fp, L, entry) -> list[str]:
 
 
 def words_alone(fp, data, entry) -> str | None:
-    """Why this picture is not made on this PC: its design belongs to a real game or world and this route sends words only.
-    The edit of its own real picture is no such case."""
+    """Why this picture is not made by a model that takes words only, as the one on this PC: its design belongs to a real game or
+    world. The edit of its own real picture is no such case."""
     if parent(entry):
         return None
+    for name, x in real_ones(fp, data, entry):
+        return (f"{name} is from {fp.real_designs.source(x)}, and a picture made on this PC takes words only, which would make up another "
+                "design. " + ("Make it by hand, with its source pictures." if fp.real_designs.pictured(data, x) else
+                              "It has no source picture yet: add one, then make it by hand."))
+    return None
+
+
+def real_ones(fp, data, entry) -> list[tuple[str, dict]]:
+    """(name, what holds the mark) of the real designs a picture shows, that words alone would make up."""
     rd, what = fp.real_designs, fills(entry)
     named = [(what[1], (data["bible"].get(BOOKS[what[0]][0]) or {}).get(what[1]))] if what else []
     own = [(n, x) for n, x in [(f"Library {entry.get('id')}", entry), *named] if rd.source(x)]
     others = [(n, x) for book, _ in BOOKS.values() for n in fp.links(entry, book)
               if rd.source(x := (data["bible"].get(book) or {}).get(n)) and not rd.pictured(data, x)]
-    for name, x in [*own, *others]:
-        return (f"{name} is from {rd.source(x)}, and a picture made on this PC takes words only, which would make up another "
-                "design. " + ("Make it by hand, with its source pictures." if rd.pictured(data, x) else
-                              "It has no source picture yet: add one, then make it by hand."))
-    return None
+    return [*own, *others]
 
 
 # ----------------------------------------------------------------------------- the style (styles.py)
@@ -165,11 +172,21 @@ def style_of(fp, data, entry) -> tuple[dict | None, str, str | None]:
 
 
 def sent_words(fp, L, entry) -> str:
-    """An entry's prompt as it goes out: with the style in use, and its example pictures named when they go along."""
-    style = style_of(fp, L.data, entry)[0]
-    along = sum(what.startswith(fp.STYLE_ONLY) for what, _ in fp.hand_references(L, entry)) if (
-        fp.styles.refs(style) and entry.get("route") in fp.HAND_ROUTES) else 0
-    return fp.styles.applied(fp.krea_prompt.words_of(entry).strip(), style, along)
+    """An entry's prompt as it goes out: with the style in use, and its example pictures named when they go along. A model that a
+    provider runs is told what each picture is too: nobody is there to attach them."""
+    style, m = style_of(fp, L.data, entry)[0], stills.sent(entry.get("route"))
+    refs = [what for what, _ in fp.hand_references(L, entry)] if m or (
+        fp.styles.refs(style) and stills.takes_pictures(entry.get("route"))) else []
+    said = fp.styles.applied(fp.krea_prompt.words_of(entry).strip(), style, sum(x.startswith(fp.STYLE_ONLY) for x in refs))
+    return m.words(said, [told(fp, x) for x in refs]) if m else said
+
+
+def told(fp, what: str) -> str:
+    """What a reference picture (fp.hand_references) is, as a model is told it: no name of a file or an entry."""
+    for start, said in ((fp.STYLE_ONLY, "an example of the art style only"), ("source picture", "how the real design looks")):
+        if what.startswith(start):
+            return said
+    return re.sub(r"'s (sheet|plate)$", lambda m: f", {'the whole figure' if m[1] == 'sheet' else 'the place'}", what)
 
 
 def style_mark(fp, data, entry) -> dict:
@@ -179,9 +196,9 @@ def style_mark(fp, data, entry) -> dict:
 
 
 def plain_of(made: dict) -> str:
-    """The prompt a picture was made with, before a style was added."""
+    """The prompt a picture was made with, before a style or the names of its reference pictures were added."""
     style = made.get("style") if isinstance(made.get("style"), dict) else {}
-    text = style.get("plain") or made.get("prompt")
+    text = made.get("plain") or style.get("plain") or made.get("prompt")
     return text if isinstance(text, str) else ""
 
 
@@ -227,17 +244,91 @@ def mark(fp, planned: tuple) -> str:
     return hashlib.sha1(json.dumps([said, *paths]).encode()).hexdigest()[:16] if paths else said
 
 
+def page_mark(fp, L, entry) -> str:
+    """mark() of a wanted picture as its press would make it, whichever model that is."""
+    entry = ready(fp, L.data, entry)
+    return sending_mark(sending(fp, L, entry)) if stills.sent(entry["route"]) else mark(fp, plan(fp, L, entry))
+
+
+# ----------------------------------------------------------------------------- one that a provider makes (picture_send.py)
+def shape_of(text) -> float | None:
+    """16:9 as width over height."""
+    m = re.fullmatch(r"([1-9]\d*):([1-9]\d*)", str(text or ""))
+    return int(m[1]) / int(m[2]) if m else None
+
+
+def sending(fp, L, entry) -> dict:
+    """What would be sent for a picture that a provider makes: {route, prompt, references: [{what, path}], size, aspect, width,
+    height, usd}. Its shape is its own choice, else that of the picture it changes, else the world's."""
+    m, own = stills.sent(entry["route"]), entry.get("sent_as") or {}
+    refs = fp.hand_references(L, entry)
+    size, aspect = own.get("size") if own.get("size") in m.sizes else m.size, own.get("aspect") if own.get("aspect") in m.aspects else None
+    shape = shape_of(aspect)
+    if shape is None and parent(entry):
+        aspect = "as the picture it changes"
+        try:
+            now = edit_size(fp.abs_path(L, parent(entry)["path"]))
+            shape = now["width"] / now["height"]
+        except (OSError, ValueError):
+            shape = 1.0  # sending_blocked() says that it does not read
+    if shape is None:
+        aspect = (L.data.get("format") or {}).get("aspect") or "16:9"
+        shape = shape_of(aspect) or 16 / 9
+    w, h = m.frame(size, shape)
+    return {"route": m.route, "prompt": sent_words(fp, L, entry), "references": [{"what": what, "path": fp.store_path(L, f)} for what, f in refs],
+            "size": size, "aspect": aspect, "width": w, "height": h, "usd": m.price(size, len(refs))}
+
+
+def sending_mark(x: dict) -> str:
+    return hashlib.sha1(json.dumps(x, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def sending_blocked(fp, L, entry, x: dict) -> list[str]:
+    """Why a provider's picture cannot be asked for as it stands."""
+    m, out = stills.sent(entry["route"]), []
+    if not x["prompt"].strip():
+        out.append(f"Library {entry['id']} has no prompt yet. Write one first.")
+    if m.prompt_max and len(x["prompt"]) > m.prompt_max:
+        out.append(f"The prompt is {len(x['prompt'])} characters, and {m.name} takes at most {m.prompt_max}.")
+    out += [f"{name} is from {fp.real_designs.source(one)}, and it has no source picture yet: add one first, or another design would be made up."
+            for name, one in real_ones(fp, L.data, entry) if not parent(entry) and not fp.real_designs.pictured(L.data, one)]
+    if parent(entry) and [y["what"] for y in x["references"]][:1] != ["the picture to change"]:
+        out.append(f"The picture it starts from, {parent(entry)['path']}, is not there any more, or is no picture.")
+    if len(x["references"]) > m.most_pictures:
+        out.append(f"{len(x['references'])} reference pictures go along, and {m.name} takes at most {m.most_pictures}. Take a cast member or a place off it.")
+    out += [f"{m.name} does not take {y['path']}: it reads {', '.join(e[1:] for e in m.picture_exts)}." for y in x["references"]
+            if not y["path"].lower().endswith(m.picture_exts)]
+    return out
+
+
+def maker_said(made: dict) -> str:
+    """Who made a picture, in the change's line."""
+    seed = ((made.get("recipe") or {}).get("sampler") or {}).get("seed")
+    m = stills.of(made.get("route"))
+    return f"a local render, seed {seed}" if seed is not None else m.name if m else "a run"
+
+
+def spent(L, cost: dict | None) -> str:
+    """Put what a picture cost with the world's costs; what to add to the change's line. It stays there, whatever becomes of the
+    picture, and its `request_id` says that the request is accounted for."""
+    if not cost:
+        return ""
+    if all(c.get("request_id") != cost["request_id"] for c in L.data["costs"]):
+        L.data["costs"].append(cost)
+    return f", ${cost['usd']:.4f}"
+
+
 # ----------------------------------------------------------------------------- the entry for a missing sheet or plate
 def entry_for(fp, data, kind: str, name: str, rid: str = "r000") -> dict:
-    """The wanted entry for a sheet or plate, its prompt written from the member's or place's own words. A real design goes
-    to the by-hand route, which takes its source pictures along; the route on this PC sends words only. So does every
-    picture of a world whose stills are made that way."""
+    """The wanted entry for a sheet or plate, its prompt written from the member's or place's own words. It is made the way the
+    world's pictures are; a real design by a model that takes its source pictures along."""
     book, key = BOOKS[kind]
     one = (data["bible"].get(book) or {}).get(name) or {}
-    by_hand = fp.real_designs.source(one) or (data.get("route") or {}).get("stills") == "nano-banana-3"
+    route = (data.get("route") or {}).get("stills")
+    route = route if stills.of(route) else fp.looks.ROUTE
     entry = {"id": rid, "kind": "image", "wanted": True, "tags": [ROLES[kind]], "about": f"{name}'s {key}",
              "cast": [], "locations": [], "scenes": [], "state": "draft", "date": fp.now(),
-             "route": "nano-banana-3" if by_hand else fp.looks.ROUTE, "fills": f"{kind}:{name}"}
+             "route": stills.with_pictures(route) if fp.real_designs.source(one) else route, "fills": f"{kind}:{name}"}
     entry[book] = [name]
     write(fp, data, entry)
     return entry
@@ -262,8 +353,9 @@ def write(fp, data, entry) -> bool:
 
 
 def ready(fp, data, entry) -> dict:
-    """A copy of a wanted entry as the press on this PC makes it: on that route, with a prompt from its words if it has none."""
-    out = {**entry, "route": fp.looks.ROUTE}
+    """A copy of a wanted entry as the press that makes it does: on this PC, or by the provider's model it is on; with a prompt from
+    its words if it has none."""
+    out = {**entry, "route": entry["route"] if stills.sent(entry.get("route")) else fp.looks.ROUTE}
     write(fp, data, out)
     return out
 
@@ -298,8 +390,9 @@ def fill(fp, L, entry, before: str | None = None) -> str:
 
 
 # ----------------------------------------------------------------------------- candidates
-def record(fp, proj, rid: str, file, made: dict, label: str | None = None) -> str:
-    """Runner hook: a picture made to choose from joins its entry, whatever happened to the entry meanwhile. Never raises."""
+def record(fp, proj, rid: str, file, made: dict, label: str | None = None, cost: dict | None = None) -> str:
+    """Runner hook: a picture made to choose from joins its entry, whatever happened to the entry meanwhile. cost: as fp.record_still's.
+    Never raises."""
     try:
         with fp.ledger_lock(proj):
             L = fp.Ledger(str(proj)).load()
@@ -307,7 +400,7 @@ def record(fp, proj, rid: str, file, made: dict, label: str | None = None) -> st
             stored = fp.store_path(L, file)
             sha1, size, _ = fp.facts(file)
             cid = add(entry, {"path": stored, "sha1": sha1, "bytes": size, "date": fp.now(), "made_with": made, **({"label": label} if label else {})})
-            L.save(f"library {rid} candidate {cid} made: {stored}, seed {made['recipe']['sampler']['seed']}")
+            L.save(f"library {rid} candidate {cid} made by {maker_said(made)}: {stored}{spent(L, cost)}")
             return f"ledger: library {rid} candidate {cid} registered (draft): {stored}"
     except (fp.UserError, fp.LedgerError, OSError) as e:
         return f"ledger: {str(e).splitlines()[0]}; the picture is not registered"
@@ -377,8 +470,8 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
     change = fp.free_text(change or "", "the change", CHANGE_MAX)
     if not change:
         raise fp.refusal("Say what is different in the new picture.")
-    if route not in (fp.looks.ROUTE, *fp.HAND_ROUTES):
-        raise fp.refusal("A new version is made on this PC, or by hand.")
+    if not stills.of(route) and route != stills.BY_HAND:
+        raise fp.refusal(f"A new version is made with one of: {', '.join([*stills.STILLS, stills.BY_HAND])}.")
     people = L.data["bible"].get("cast") or {}
     if kind == "cast":
         src, whose = None, name
@@ -406,7 +499,7 @@ def new_look(fp, L, of: str, change: str, route: str, seen: str | None = None) -
     one = (people[whose] or {}) if whose else {}
     said = change if change[-1] in ".!?" else change + "."
     prompt = f"{said} {KEEP_REST}"
-    if route in fp.HAND_ROUTES:
+    if stills.takes_pictures(route):
         prompt = f"The first attached picture is the one to change. {prompt}"
     rid, n = fp.next_id(L.data["library"], "r", L.data, "library_seq")
     entry = {"id": rid, "kind": "image", "wanted": True, "tags": list(src.get("tags") or []),
@@ -442,7 +535,8 @@ def view(fp, L, entry, file_of) -> dict:
     if rows and not entry.get("wanted"):
         out["stays"] = fp.run_used(L).get(("library", entry["id"]))  # the job whose take ran with it
     if entry.get("kind") == "image":
-        out["by_hand_only"] = words_alone(fp, data, entry)
+        out["how"] = stills.how(entry.get("route"))
+        out["by_hand_only"] = None if stills.sent(entry.get("route")) else words_alone(fp, data, entry)
     made = fp.looks.made_with(entry)
     if made and parent(entry) and not entry.get("wanted"):  # another like it starts from the same picture
         again = {**entry, "route": fp.looks.ROUTE, "prompt": made.get("prompt") or entry.get("prompt")}
@@ -452,7 +546,11 @@ def view(fp, L, entry, file_of) -> dict:
             look = look_for(fp, L, entry)
             out.update(write=None, look_now={**{k: look[k] for k in ("id", "title", "source", "of")},
                                              "settings": fp.looks.facts(look["recipe"]), "negative": ""})
-        out["mark"] = mark(fp, plan(fp, L, ready(fp, data, entry)))
+        out["mark"] = page_mark(fp, L, entry)
+        if stills.sent(entry.get("route")):
+            x = sending(fp, L, ready(fp, data, entry))
+            out["sending"] = {**{k: x[k] for k in ("size", "aspect", "width", "height", "usd")}, "own": entry.get("sent_as") or {},
+                              "references": [y["what"] for y in x["references"]], "blocked": sending_blocked(fp, L, entry, x) if x["prompt"] else []}
         goes = {**entry, "route": fp.HAND_ROUTES[0]} if out["by_hand_only"] and entry.get("route") not in fp.HAND_ROUTES else entry
         what = fills(entry)
         one = (data["bible"].get(BOOKS[what[0]][0]) or {}).get(what[1]) if what else None
@@ -475,13 +573,14 @@ def make_view(fp, L, kind: str, name: str, one: dict) -> dict | None:
     at = wanted_for(L.data, kind, name)
     if at:
         hand = at.get("route") in fp.HAND_ROUTES
-        alone = None if hand else words_alone(fp, L.data, at)
+        alone = None if stills.takes_pictures(at.get("route")) else words_alone(fp, L.data, at)
         return {"entry": at["id"], "prompt": sent_words(fp, L, {**at, "route": fp.HAND_ROUTES[0]} if alone else at), "by_hand": hand or bool(alone),
-                "move": bool(alone), "mark": mark(fp, plan(fp, L, ready(fp, L.data, at)))}  # move: its route is not that yet
+                "move": bool(alone), "paid": bool(stills.sent(at.get("route"))), "mark": page_mark(fp, L, at)}  # move: its route is not that yet
     if not said_of(fp, L.data, kind, name):
         return {"entry": None, "prompt": None, "by_hand": bool(fp.real_designs.source(one))}
     new = entry_for(fp, L.data, kind, name)
-    return {"entry": None, "prompt": new.get("prompt") and sent_words(fp, L, new), "by_hand": new["route"] in fp.HAND_ROUTES, "mark": mark(fp, plan(fp, L, new))}
+    return {"entry": None, "prompt": new.get("prompt") and sent_words(fp, L, new), "by_hand": new["route"] in fp.HAND_ROUTES, "paid": bool(stills.sent(new["route"])),
+            "mark": page_mark(fp, L, new)}
 
 
 # ----------------------------------------------------------------------------- the command
@@ -490,8 +589,9 @@ DIRECTORS = ("keep", "remove", "restore")  # a choice between pictures is the di
 
 
 def check_route(fp, data, entry) -> None:
-    """Refuse the route on this PC for a real design that words alone would make up."""
-    said = words_alone(fp, data, entry) if entry.get("wanted") and entry.get("route") == fp.looks.ROUTE else None
+    """Refuse a model that takes words only for a real design that words alone would make up."""
+    m = stills.of(entry.get("route"))
+    said = words_alone(fp, data, entry) if entry.get("wanted") and m and not m.takes_pictures else None
     if said:
         raise fp.refusal(said)
 

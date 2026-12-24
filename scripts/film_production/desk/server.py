@@ -89,6 +89,9 @@ POST /api/projects/<p>/still/prepare {id, mark?, n?, like?: cNN} | still/start {
                                     one wanted picture on ComfyUI (Krea 2), or n to choose from; stop ends its own job only.
                                     mark: the assets read's, of what the card showed; one_press only when it is still that,
                                     changed when it is not
+                                    With a paid picture model (core/stills.py) prepare never starts it: it gives the price and what is
+                                    sent, and start is the go for that. still/not-made {id, take}: its request that got no answer
+                                    was not made: closed
 POST /api/projects/<p>/review/prepare {key, file?, brief?: review|arc|describe|style} | review/start {quote} (202)   a Gemini review
 POST /api/projects/<p>/review/cancel {quote}   a prepared review that is not sent gives its place back
 POST /api/projects/<p>/review/stop   ends the Gemini review that is going in this world
@@ -290,7 +293,7 @@ import genesis  # noqa: E402  (reads a loaded ledger)
 import redraft  # noqa: E402  (reads a loaded ledger)
 import run_queue  # noqa: E402  (keeps an order; starts nothing)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
-from film_production.core import cut, files as files_, guides, money as money_, names as names_, paid, sends as sends_  # noqa: E402
+from film_production.core import cut, files as files_, guides, money as money_, names as names_, paid, sends as sends_, stills  # noqa: E402
 
 log = logging.getLogger("film-desk")
 
@@ -1554,10 +1557,12 @@ LINE_FIELDS = (Arg("who", "name", "--who"), _text("text", "--text", fp.LINE_TEXT
 REF_FIELDS = (Arg("tags", "tags", "--tags"), _text("about", "--about"), Arg("cast", "names", "--cast"),
               Arg("locations", "names", "--location"), Arg("scenes", "ids", "--scene"),
               Arg("route", "choice", "--route", choices=fp.LIB_ROUTES, clear=True),
-              _text("prompt", "--prompt", fp.PROMPT_MAX), Arg("fields", "words_by_name", "--fields", limit=20000))
+              _text("prompt", "--prompt", fp.PROMPT_MAX), Arg("fields", "words_by_name", "--fields", limit=20000),
+              *(Arg(k, "choice", f"--{k}", choices=tuple(dict.fromkeys(v for m in stills.STILLS.values() for v in getattr(m, f"{k}s", ()))), clear=True)
+                for k in ("size", "aspect")))
 REF_MADE = (_text("surface", "--surface", 200), Arg("uses", "int", "--uses", hi=100000, clear=True))
 NEW_LOOK = (_text("change", "--change", fp.pictures.CHANGE_MAX, required=True),
-            Arg("route", "choice", "--route", choices=(fp.looks.ROUTE, *fp.HAND_ROUTES)), _text("seen", "--seen", 400))
+            Arg("route", "choice", "--route", choices=(*fp.STILLS_ROUTES, *(r for r in fp.HAND_ROUTES if r not in fp.STILLS_ROUTES))), _text("seen", "--seen", 400))
 STATE_ARGS = (Arg("state", "choice", required=True, choices=fp.ASSET_STATES), _text("evidence", "--evidence"),
               _text("note", "--note"))
 FILM_FIELDS = (_text("about", "--about"), _text("background", "--background", fp.BACKGROUND_MAX),
@@ -1587,7 +1592,7 @@ SEG_FIELDS = (Arg("panel", "id", "--panel"), Arg("seed", "int", "--seed", hi=2 *
 P = "{P}"
 STYLE_FIELDS = (_text("note", "--note"), _text("words", "--words", fp.styles.WORDS_MAX), Arg("refs", "ids", "--refs"))
 ASSET_VOCAB = {"asset_states": list(fp.ASSET_STATES), "lock_kinds": list(fp.LOCK_KINDS),
-               "lib_routes": list(fp.LIB_ROUTES), "stills_routes": list(fp.STILLS_ROUTES),
+               "lib_routes": list(fp.LIB_ROUTES), "stills_routes": list(fp.STILLS_ROUTES), "picture_makers": stills.rows(),
                "krea_fields": [[k, v] for k, v in fp.krea_prompt.LABELS.items()], "samplers": list(fp.looks.SAMPLERS), "schedulers": list(fp.looks.SCHEDULERS), "ref_kinds": list(fp.REF_KINDS), "steps": list(fp.STEP_NAMES), "symptoms": list(fp.SYMPTOMS)}
 
 
@@ -4248,7 +4253,7 @@ class App:
                 "scenes": scenes, "cast": cast,
                 "locations": places, "library": library, "locks": data.get("locks") or [],
                 "looks": [self.look_row(data, k) for k in data.get("looks") or []], "styles": data.get("styles") or [],
-                "learnings": data.get("learnings") or [], "flags": data.get("flags") or [],
+                "route": data.get("route") or {}, "learnings": data.get("learnings") or [], "flags": data.get("flags") or [],
                 "reports": data.get("reports") or [], "vocab": vocab, "next": self.next_ids(L, base)}
 
     def next_ids(self, L: fp.Ledger, base: Path) -> dict:
@@ -4646,6 +4651,9 @@ class App:
 
     def still_start(self, name: str, body: dict) -> dict:
         return self.paid.still_start(name, body.get("quote"), body.get("confirm"))
+
+    def still_not_made(self, name: str, body: dict) -> dict:
+        return self.paid.still_not_made(name, body.get("id"), need_take(body))
 
     def still_stop(self, name: str, body: dict) -> dict:
         return self.paid.still_stop(name, body.get("id"))
@@ -6988,7 +6996,7 @@ def make_handler(app: App):
                     "review/start": (app.review_start, 202), "review/cancel": (app.review_cancel, 200), "review/stop": (app.review_stop, 200),
                     "review/go-on": (app.review_go_on, 200), "voice/prepare": (app.voice_prepare, 200),
                     "voice/start": (app.voice_start, 202), "still/prepare": (app.still_prepare, 200),
-                    "still/start": (app.still_start, 202), "still/stop": (app.still_stop, 202),
+                    "still/start": (app.still_start, 202), "still/stop": (app.still_stop, 202), "still/not-made": (app.still_not_made, 200),
                     "local/stop": (app.local_stop, 202), "comfy/export": (app.comfy_export, 200),
                     "comfy/found": (app.comfy_found, 200), "comfy/bring": (app.comfy_bring, 200),
                     "own/bring": (app.own_bring, 200)}
@@ -7322,6 +7330,7 @@ def main(argv=None) -> int:
     for flag, words in (("--h3-studio", "h3_studio.py for the local render (default: h3_run.py's own)"),
                         ("--longtake", "the long-take runner for a chained H3 job"),
                         ("--comfy", "the ComfyUI address for the local render"),
+                        ("--picture-runner", "a stand-in for picture_send.py, which sends a picture to a paid model"),
                         ("--comfy-output", "the folder ComfyUI saves into (default: its workspace's own)"),
                         ("--reviewer-tool", "the Gemini reviewer tool (default: review_run.py finds it)"),
                         ("--voice-api", "the voice provider's address (a stand-in for tests)"),
@@ -7338,7 +7347,7 @@ def main(argv=None) -> int:
         runner_cmd = [sys.executable, a.runner]
     else:
         runner_cmd = [sys.executable, str(LIVE_RUNNER)] if LIVE_RUNNER.is_file() else None
-    run_options = {k: getattr(a, k) for k in ("h3_studio", "longtake", "comfy", "comfy_output", "reviewer_tool", "voice_api",
+    run_options = {k: getattr(a, k) for k in ("h3_studio", "longtake", "comfy", "comfy_output", "picture_runner", "reviewer_tool", "voice_api",
                                                "voice_key_file", "voices_file") if getattr(a, k)}
     app = App(projects, a.port, [a.claude] if a.claude else None, runner_cmd=runner_cmd, run_options=run_options)
     killed = app.sweep_turns()  # an earlier desk's leftover turn children, before anything can reach this one

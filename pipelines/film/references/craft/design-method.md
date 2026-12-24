@@ -1,6 +1,6 @@
 # Craft: designing a cast member, creature or prop
 
-Used in Storyboard (exploring) and Assets (locking). The stills route is Krea 2 or Nano Banana 3 (`pipelines/film/references/craft/stills-nano-banana.md`). Renders are local Krea 2 on the director's go; a paid image model is its own spend. Krea wording: `_shared/models/krea/prompting.md` (for a person, its slot order governs slots 3 to 6 below).
+Used in Storyboard (exploring) and Assets (locking). The stills route is Krea 2, Nano Banana 3 (`pipelines/film/references/craft/stills-nano-banana.md`) or Seedream 5.5 (`stills-seedream.md`, beside it). Renders are local Krea 2 on the director's go; a paid image model is its own spend. Krea wording: `_shared/models/krea/prompting.md` (for a person, its slot order governs slots 3 to 6 below).
 
 ## Why this method
 

@@ -3,17 +3,18 @@
 // (scripts/film_production/pictures.py); assets.js and views/pictures.js show these blocks in their rows.
 
 import { api } from "./api.js";
-import { h, clear, button, moreMenu, toast, mediaThumb, openFile, errorText } from "./ui.js";
+import { h, add, clear, button, moreMenu, toast, mediaThumb, openFile, errorText } from "./ui.js";
 import { runOp, fieldForm } from "./form.js";
-import { formDialog } from "./forms.js";
-import { openRun, reviewItem } from "./runs.js";
+import { formDialog, makersOf, makerOf, firstMaker, worldMaker, routeWords } from "./forms.js";
+import { cents, openRun, reviewItem } from "./runs.js";
 import { toastUndo } from "./activity.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const MANY = 4;
 const ONE = "Makes it now, on this PC. You can stop it while it runs.";
 const SEVERAL = `Make ${MANY} to choose from`; // one after another; they use the one they like
-const HAND = "nano-banana-3"; // the route of a picture made by hand in Google's app
+const PAID = "Shows what is sent and what it costs. Nothing goes out until you press the price.";
+const routeOf = (model, how) => (firstMaker(model, how) || {}).route;
 const num = (id) => `no. ${parseInt(String(id).slice(1), 10)}`; // c02 as the page says it
 const itemOf = (res) => ((res && res.change && res.change.item) || "").replace(/^library:/, "");
 const madeOf = (lines) => (/^library (r\d+) /.exec(arr(lines)[0] || "") || [])[1];
@@ -41,11 +42,11 @@ async function openByHand(ctx, id, prompt) {
   }
 }
 
-/** Every press that makes pictures on this PC. `mark`: the server's mark of what the page showed of it; when it would make
+/** Every press that makes pictures here: on this PC, or with a paid model, which shows its price first. `mark`: the server's mark of what the page showed of it; when it would make
     something else by now, what that is is shown first. The dialog closes by itself when all is made, and a line says so. */
 export const start = (ctx, id, label, mark, more = {}) => openRun(ctx, { kind: "still", item: id, press: true, label, mark, ...more,
   told: (run) => {
-    if (run.n) toast(run.outcome, "ok"); // one of several is undone by not using it
+    if (run.n || run.paid) toast(run.outcome, "ok"); // one of several is undone by not using it; what was paid for stays
     else toastUndo(ctx, run.outcome, { item: `library:${id}`, label });
     ctx.refreshAll().catch(() => {});
   } });
@@ -69,7 +70,7 @@ export function makeMissing(ctx, kind, x, { model, out, href }) {
     if (busy) return;
     busy = true;
     if (m.by_hand) await copied(m.prompt); // while the press still counts for the browser
-    if (m.move && !(await runOp(ctx.project, { op: "picture.make", id: m.entry, route: HAND }, { host: out, model }))) return void (busy = false);
+    if (m.move && !(await runOp(ctx.project, { op: "picture.make", id: m.entry, route: routeOf(model, "hand") }, { host: out, model }))) return void (busy = false);
     let id = m.entry;
     if (!id) {
       const res = await runOp(ctx.project, { op: `${kind}.want`, name: x.name }, { host: out, model });
@@ -83,7 +84,7 @@ export function makeMissing(ctx, kind, x, { model, out, href }) {
     ctx.refreshAll().catch(() => {});
   };
   return { by_hand: !!m.by_hand, press, label: m.by_hand ? "Make it by hand" : "Make its picture",
-    title: m.by_hand ? "Copies the prompt, and opens a folder with its reference pictures when there are any. Nothing is sent." : ONE };
+    title: m.by_hand ? "Copies the prompt, and opens a folder with its reference pictures when there are any. Nothing is sent." : m.paid ? PAID : ONE };
 }
 
 /** The words a missing sheet or plate would be made from, folded. */
@@ -98,19 +99,21 @@ async function ready(ctx, e, route, { out, model }) {
   return !!res;
 }
 
-/** What makes a wanted picture on this PC: {can, title, press(more)}, for the bar. */
+/** What makes a wanted picture on this PC or with a paid model: {can, title, press(more)}, for the bar. */
 export function makeWanted(ctx, e, { out, model }) {
   const words = e.prompt || e.own_words;
+  const paid = e.how === "sent";
+  const route = paid ? e.route : routeOf(model, "local");
   let busy = false;
   const press = (more) => async () => {
     if (busy) return;
     busy = true;
-    const ok = await ready(ctx, e, "krea2", { out, model });
+    const ok = await ready(ctx, e, route, { out, model });
     busy = false;
     if (ok) start(ctx, e.id, e.about || e.id, e.mark, more);
-    if (ok && !(e.prompt && e.route === "krea2")) ctx.refreshAll().catch(() => {});
+    if (ok && !(e.prompt && e.route === route)) ctx.refreshAll().catch(() => {});
   };
-  return { can: !!words, title: words ? ONE : "Nothing is written about it yet", press };
+  return { can: !!words, title: words ? (paid ? PAID : ONE) : "Nothing is written about it yet", press };
 }
 
 /** The by-hand press for an entry without a prompt: the words it copies are written on it first. */
@@ -128,14 +131,34 @@ export function handOwn(ctx, e, { out, model }) {
   } });
 }
 
-/** For a picture made by hand: the other route, which sends words only (or its parent picture, for a new version). */
-export function handMore(ctx, e, { out, model }) {
-  if (!(e.prompt || e.own_words) || e.by_hand_only) return null;
-  return moreMenu(e.id, [["Make it on this PC instead", async () => {
-    if (!(await ready(ctx, e, "krea2", { out, model }))) return;
-    start(ctx, e.id, e.about || e.id, e.mark);
-    ctx.refreshAll().catch(() => {});
-  }]]);
+/** What a wanted picture is made with, to choose; for a paid model its size and shape too, and what one costs. */
+export function madeWith(ctx, e, { out, model }) {
+  const now = makerOf(model, e.route);
+  const menu = (key, label, value, options) => {
+    const sel = h("select", { class: "select", attrs: { "aria-label": `${label} of ${e.id}` } }, options.map(([v, words]) => h("option", { value: v }, words)));
+    sel.value = value;
+    sel.addEventListener("change", async () => {
+      sel.disabled = true;
+      const said = h("div", {});
+      const res = await runOp(ctx.project, { op: "ref.set", id: e.id, [key]: sel.value }, { host: said, model });
+      sel.disabled = false;
+      clear(out);
+      if (res) return void ctx.refreshAll().catch(() => {});
+      sel.value = value;
+      add(out, said);
+    });
+    return sel;
+  };
+  const known = makersOf(model).map((m) => [m.route, m.label]);
+  const rows = [menu("route", "Made with", e.route || "", [...(e.route ? [] : [["", "not chosen"]]), ...known, ...(e.route && !now ? [[e.route, routeWords(model, e.route)]] : [])])];
+  const s = e.sending;
+  if (!s || !now || now.how !== "sent") return h("div", { class: "row wrap" }, rows);
+  const own = s.own || {};
+  return h("div", {}, h("div", { class: "row wrap" }, rows,
+    menu("size", "Size", s.size, now.sizes),
+    menu("aspect", "Shape", own.aspect || "", [["", own.aspect ? "the usual shape" : `${s.aspect} (the usual)`], ...now.aspects.map((x) => [x, x])])),
+  h("div", { class: "small muted" }, `${s.width} x ${s.height}, ${cents(s.usd)} for one${s.references.length ? `, with ${s.references.length === 1 ? "1 picture" : `${s.references.length} pictures`} sent along` : ""}`),
+  s.blocked.map((x) => h("div", { class: "small amber" }, x)));
 }
 
 /** What a wanted picture without a prompt would be sent with. */
@@ -150,7 +173,7 @@ export function handOnly(ctx, e, { out, model }) {
       if (busy) return;
       busy = true;
       await copied(e.sent || e.own_words || "");
-      if (await ready(ctx, e, HAND, { out, model })) {
+      if (await ready(ctx, e, routeOf(model, "hand"), { out, model })) {
         await openByHand(ctx, e.id, e.sent || e.own_words);
         ctx.refreshAll().catch(() => {});
       }
@@ -251,8 +274,8 @@ export function openNewLook(ctx, of, label, file, { href }) {
         fixed: { [cast ? "name" : "id"]: of.slice(of.indexOf(":") + 1), ...(file && file.path ? { seen: file.path } : {}) },
         fields: [
           { key: "change", label: "What is different", kind: "area", rows: 3, required: true, hint: "Only what changes, as \"a grey wool coat, hood up\". The rest is to stay the same." },
-          { key: "route", label: "Made", kind: "select", options: [["krea2", "On this PC"], [HAND, "By hand, in Google's app (Nano Banana 3)"]], hint: "By hand: the prompt is copied and a folder opens with the picture. Nothing is sent." }],
-        values: { change: "", route: "krea2" },
+          { key: "route", label: "Made with", kind: "select", options: makersOf(data.model).map((m) => [m.route, m.label]), hint: "By hand: the prompt is copied and a folder opens with the picture. Paid: its price is shown before anything is sent." }],
+        values: { change: "", route: (worldMaker(data.model) || {}).route },
         onSaved: async (res, sent) => {
           added({ ...res, affected: [] }, { said: "The new version is listed under Not made yet." });
           const id = madeOf(res.lines) || itemOf(res);
@@ -261,7 +284,7 @@ export function openNewLook(ctx, of, label, file, { href }) {
           const now = await api.model(ctx.project).catch(() => null);
           const e = arr(now && now.library).find((x) => x.id === id);
           const mine = !!e && !!e.parent && e.parent.change === sent.change.trim(); // still the change that was typed here
-          if (!sent.route || sent.route === "krea2") return void start(ctx, id, `a new version of ${label}`, mine ? e.mark : "", { closed: thenTo(ctx, to) });
+          if ((makerOf(data.model, sent.route) || {}).how !== "hand") return void start(ctx, id, `a new version of ${label}`, mine ? e.mark : "", { closed: thenTo(ctx, to) });
           ctx.navigate(to);
           if (mine) await openByHand(ctx, id, e.sent || "");
         },

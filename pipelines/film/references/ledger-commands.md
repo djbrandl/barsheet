@@ -2,12 +2,12 @@
 
 ## Commands (the contract fp.py implements)
 ```
-fp init <p> --title T [--aspect 16:9] [--fps 24] [--length S] [--bpm N] [--meter 3/4] [--video seedance-2.5] [--platform fal] [--stills krea2|nano-banana-3] [--previs blender-clay]
+fp init <p> --title T [--aspect 16:9] [--fps 24] [--length S] [--bpm N] [--meter 3/4] [--video seedance-2.5] [--platform fal] [--stills krea2|nano-banana-3|seedream-5.5] [--previs blender-clay]
     # also writes film f01 titled as the project
 fp project <p> set [init's flags but --title optional; --length ""/--bpm "" clear] [--json]   # bar_s follows; logs who
     # --model STEP=fable|opus|sonnet|haiku|gemini, repeatable ("STEP=" clears): who answers a conversation about the step
     #   first; the director's: a desk turn may not set it
-    # --stills is krea2 or nano-banana-3; --length also moves the only film's target when it equalled the old one
+    # --stills is a picture model of core/stills.py; --length also moves the only film's target when it equalled the old one
 fp project <p> set --background T | --background-file F               # the world's background: backstory, context; "" clears
 fp project <p> set --bin-days N   # how long what was removed or edited over is kept: 1 to 3650, 0 for good; 30 when never set. A new time counts from today for what is kept already. The director's
 fp project <p> set --campaign-file F   # the director's own campaign file outside the platform, a whole path; "" clears. The director's
@@ -110,23 +110,24 @@ fp job <p> <sid> segment <jid> add --panel rNNN [--seed N] [--pos k] | set <k> [
     # a chained H3 job's panels (2 to 6, pictures from the library); the first sets frames_per_segment 209, steps 20
     # and, on a job with no H3 settings yet, continuity chain
 fp ref <p> add <file> [--tags a,b] [--about T] [--cast a,b] [--location a,b] [--scene s01,s02] [--route R] [--surface T] [--prompt T | --prompt-file F] [--uses N]
-    # library entry rNNN; --route krea2|nano-banana-3|blender|elevenlabs|by-hand|other
+    # library entry rNNN; --route krea2|nano-banana-3|seedream-5.5|blender|elevenlabs|by-hand|other
 fp ref <p> want --kind image|video|audio|text --about T [--tags ..] [--cast N] [--location N] [--scene S] [--route R] [--prompt T | --prompt-file F]
     # a wanted entry rNNN, no file yet, state draft; no job sends it until filled; `ref state` to tested or locked
     #   is refused until filled: "rNNN has no file yet. Fill it first." + fp ref <p> fill rNNN FILE
 fp ref <p> prepare <rNNN>          # a picture made by hand: its prompt and numbered copies of its references in by_hand/<rNNN>/; the ledger is not changed
 fp ref <p> fill <rNNN> <file> [--surface T] [--uses N]       # the file of a wanted entry, of its kind; clears wanted
+fp ref <p> set <rNNN> --size 2K --aspect 16:9   # for a picture that a paid model makes: one of its own sizes and shapes; "" goes back to the usual
 fp ref <p> set <rNNN> --fields '{"camera": "...", "light": "..."}'   # a Krea 2 prompt as its nine fields, joined into `prompt` in this order:
     #   camera head hair skin clothing arms background light capture; a field not named stays; not with --prompt; prints the check
 fp ref <p> check <rNNN>            # the prompt against the Krea guide: `fails <field>`, `look at <field>`, then whether it passes; writes nothing
 fp ref <p> set <rNNN> [add's flags; "" clears] | state <rNNN> draft|tested|locked [--evidence E] [--note T]
 fp ref <p> another <rNNN> | same-look <rNNN> --about T [want's flags]   # a wanted picture like one that is there: its words
-    #   and look, or its look alone; `python scripts/film_production/still_run.py <p> <rNNN>` shows what making it here would send
+    #   and look, or its look alone; `python scripts/film_production/still_run.py <p> <rNNN>` shows what making it here would send, `picture_send.py` the same for a paid model, with its price
 fp picture <p> want cast:NAME | location:NAME [--route R]   # the wanted entry for a missing sheet or plate, its prompt from the world's words; filling it sets the sheet or plate
 fp picture <p> make <rNNN> [--route R]   # gives a wanted picture the route (krea2) and the prompt it lacks; makes nothing by itself. krea2 sends words only, so it is refused for a real design (also in fp ref want and set)
 fp picture <p> keep|remove|restore <rNNN> <cNN>   # the director's choice between pictures made for an entry; keep fills it, or takes the place of its picture; no file goes
     # `still_run.py <p> <rNNN> --n 4 [--like cNN]` shows what making several, or more like one, would send
-fp picture <p> new cast:NAME | library:<rNNN> --change T [--route krea2|nano-banana-3|by-hand] [--seen PATH]   # a wanted picture that is a change of one that is there; a sheet that is not in the library yet is added to it; the parent is not touched
+fp picture <p> new cast:NAME | library:<rNNN> --change T [--route krea2|nano-banana-3|seedream-5.5|by-hand] [--seen PATH]   # a wanted picture that is a change of one that is there; a sheet that is not in the library yet is added to it; the parent is not touched
 fp ref <p> remove <rNNN> | list [--tag T]   # remove keeps the file; refused while a job sends it or it is locked
 fp style <p> list [--film F] [--json] | add --title T [--note T] [--words T | --file F] [--refs rNNN,...]
     | set <STNNN> [the same fields] | use <STNNN|none|same> [--film F | --for rNNN] | remove <STNNN>

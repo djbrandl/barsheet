@@ -14,5 +14,7 @@ It never imports fp: a paid take is not lost when the ledger, or fp itself, does
     money.py           what is spent: the ledger, the paid requests beside it, the take log
     model.py           the film's objects over the ledger's data: scene, shot, job, cast, place; who made each property; their brief
     cut.py             takes: which is picked, which job carries a shot, what stands, what a file holds and where it lies
+    paid_model.py      the contract of a paid video model; paid.py lists them
+    picture_model.py   the contract of a picture model, made here, by hand or by a provider; stills.py lists them
     sends.py           what leaves this PC for money: the providers, the keys, the bytes that were confirmed
 """

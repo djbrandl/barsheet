@@ -466,6 +466,12 @@ def made_view(entry: dict) -> dict:
         return {"by_run": False, "by_hand": True, "prompt": hand.get("prompt") or None, "look": None, "seed": None,
                 "route": hand.get("route") or None, "references": refs if isinstance(refs, list) else None, "settings": None,
                 "style": as_dict(hand.get("style")).get("title"), "changed": hand.get("changed") is True}
+    if not made and hand.get("by") == "sent":
+        refs = hand.get("references")
+        return {"by_run": False, "sent": True, "prompt": hand.get("prompt") or None, "look": None, "seed": None,
+                "route": hand.get("route") or None, "references": refs if isinstance(refs, list) else None, "settings": None,
+                "size": " x ".join(str(hand.get(k)) for k in ("width", "height")), "usd": hand.get("usd"),
+                "style": as_dict(hand.get("style")).get("title"), "changed": hand.get("changed") is True}
     if not made:
         return {"by_run": False, "prompt": entry.get("prompt") or None, "look": None, "seed": None,
                 "route": entry.get("route") or None, "references": None, "settings": None}

@@ -1,5 +1,5 @@
 // barsheet: a shot comes into a scene with one press: after another one (those behind it move along), or into a hole in
-// the scene's time. It opens at once, and what it is is said there. Its picture is made on this PC, or is the director's own file.
+// the scene's time. It opens at once, and what it is is said there. Its picture is made with the world's picture model, or is the director's own file.
 
 import { api } from "./api.js";
 import { h, toast, errorText, modal, overlayOpen } from "./ui.js";
@@ -7,6 +7,7 @@ import { afterSave, note } from "./bar.js";
 import { stepHref } from "./nav.js";
 import { openRun } from "./runs.js";
 import { askDraft } from "./routines.js";
+import { firstMaker, worldMaker } from "./forms.js";
 import { titleOf, setNames } from "./names.js";
 import { sizeWords } from "./words.js";
 
@@ -45,7 +46,7 @@ function firstWords(shot, model) {
   return [looksLike(shot), ...said(model.cast, shot.cast), ...said(model.locations, shot.location ? [shot.location] : [])].filter(Boolean).map((x) => x.trim().replace(/([^.!?])$/, "$1.")).join("\n");
 }
 
-/** Make a shot's picture on this PC: its prompt is shown and can be typed over, or Claude fills in what it leaves out.
+/** Make a shot's picture with the world's model, or on this PC when that one is used by hand: its prompt is shown and can be typed over, or Claude fills in what it leaves out.
     Nothing is kept of it until one of those is pressed; when the picture is there it is the shot's own. */
 export async function makePicture(ctx, scene, shot) {
   let model;
@@ -54,6 +55,7 @@ export async function makePicture(ctx, scene, shot) {
   } catch (e) {
     return void toast(errorText(e), "error");
   }
+  const maker = ((m) => (m && m.how !== "hand" ? m : firstMaker(model, "local")))(worldMaker(model));
   const about = looksLike(shot);
   let e = begun(model.library, shot);
   const start = e && e.about === about && e.prompt ? e.prompt : firstWords(shot, model); // begun before the shot was changed: from the start
@@ -67,7 +69,7 @@ export async function makePicture(ctx, scene, shot) {
     if (!words) throw new Error("Say what the picture shows.");
     const who = { cast: shot.cast, locations: shot.location ? [shot.location] : [] };
     if (!e) {
-      const res = await api.set(ctx.project, { op: "ref.want", kind: "image", about, prompt: words, tags: ["storyboard", tagOf(shot)], ...who, scenes: [scene.id], route: "krea2" });
+      const res = await api.set(ctx.project, { op: "ref.want", kind: "image", about, prompt: words, tags: ["storyboard", tagOf(shot)], ...who, scenes: [scene.id], route: maker.route });
       setNames(res.names);
       e = { id: String(res.change.item).replace(/^library:/, ""), about, prompt: words };
     } else if (e.about !== about || e.prompt !== words) {

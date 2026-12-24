@@ -5,9 +5,9 @@ import { api } from "../api.js";
 import { h, add, clear, button, moreMenu, field, emptyState, errorText, modal, spinner } from "../ui.js";
 import { titled } from "../icons.js";
 import { activityItem } from "../activity.js";
-import { ROUTE_WORDS, openSameLook, openKreaPrompt } from "../forms.js";
+import { routeWords, makerOf, openSameLook, openKreaPrompt } from "../forms.js";
 import { runOp } from "../form.js";
-import { lookWords, checkRows } from "../runs.js";
+import { cents, lookWords, checkRows } from "../runs.js";
 import { draftButton, askDraft } from "../routines.js";
 import { openLookForm, lookMenu } from "../looks.js";
 import { handOnly, start } from "../making.js";
@@ -39,7 +39,8 @@ export function madeBlock(ctx, e, { href, model }) {
   const m = e.made;
   if (!m) return null;
   const out = h("div", { class: "fm-out" });
-  const here = (m.by_run || m.route === "krea2") && !!m.prompt && !e.by_hand_only; // this PC can make the next one
+  const maker = makerOf(model, m.route);
+  const here = (m.by_run || !!maker && maker.how !== "hand") && !!m.prompt && !e.by_hand_only; // a press here can make the next one
   let busy = false;
   const another = async () => {
     if (busy) return;
@@ -58,11 +59,13 @@ export function madeBlock(ctx, e, { href, model }) {
   const rows = [
     ["prompt", promptView(m.prompt)],
     m.negative ? ["negative", promptView(m.negative)] : null,
-    ...(m.by_hand ? [] : [
+    ...(m.by_hand || m.sent ? [] : [
       ["look", m.look ? lookWords(m.look) : none()],
       ["settings", m.settings ? settingsView(m.settings) : none()],
       ["seed", m.seed === null || m.seed === undefined ? none() : h("span", { class: "mono" }, String(m.seed))]]),
-    ["route", m.route ? ROUTE_WORDS[m.route] || m.route : none()],
+    ["made with", m.route ? routeWords(model, m.route) : none()],
+    m.sent ? ["size", m.size] : null,
+    m.sent ? ["cost", cents(m.usd)] : null,
     ["references", m.references ? (m.references.length ? `${m.references.join(", ")}${m.by_hand ? " (as laid out for it)" : ""}` : m.by_hand ? "none laid out" : "none sent") : none()],
     m.style ? ["style", m.style] : null,
     m.by_run ? ["ComfyUI", m.graph && e.file && e.file.url
@@ -77,10 +80,10 @@ export function madeBlock(ctx, e, { href, model }) {
     h("div", { class: "fm-sub" }, "What made it"),
     h("dl", { class: "kv small" }, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
     h("div", { class: "row wrap" },
-      button("Another take of this one", { small: true, title: m.by_run ? "Makes one more with the same words and look and a new seed"
+      button("Another take of this one", { small: true, title: m.sent ? "Shows what is sent and what it costs first" : m.by_run ? "Makes one more with the same words and look and a new seed"
         : `Adds a wanted picture with the same description${m.prompt ? " and prompt" : "; its prompt was not recorded"}. It has no look on record, so the look is the one chosen now${here ? "" : ". Nothing is made yet"}`, onClick: () => another() }),
       own ? button("Same look, different subject", { small: true, title: "Adds a wanted picture with this look and your subject", onClick: () => openSameLook(ctx, e, (item) => ctx.navigate(href("assets", item))) }) : null,
-      m.by_run ? null : h("span", { class: "small faint" }, m.by_hand ? "Made by hand, so it has no look." : "Its look was not recorded.")),
+      m.by_run || m.sent ? null : h("span", { class: "small faint" }, m.by_hand ? "Made by hand, so it has no look." : "Its look was not recorded.")),
     out);
 }
 
@@ -95,7 +98,7 @@ export function promptBlock(ctx, e) {
 }
 
 /** Whether a wanted picture is made by the director outside the desk, which only prepares it. */
-export const byHand = (e) => e.kind === "image" && (e.route === "nano-banana-3" || e.route === "by-hand");
+export const byHand = (e) => e.kind === "image" && e.how === "hand";
 
 /**
  * The press for a picture made by hand: the prompt to the clipboard, the references laid out in a folder that opens.
@@ -119,11 +122,11 @@ export function handButton(ctx, e, { refs, copy, out }) {
   return b;
 }
 
-/** A wanted picture's look and the press that makes it on this PC; other routes keep their own way. */
+/** The look of a wanted picture that this PC makes; the other models have none. */
 export function makeBlock(ctx, e, { href, looks, model }) {
   if (e.kind !== "image") return null;
   const look = e.look_now;
-  if (e.route && e.route !== "krea2") return null;
+  if (e.how !== "local") return null;
   const host = h("div", { class: "as-made" });
   const out = h("div", { class: "fm-out" });
   if (e.by_hand_only) return add(host, handOnly(ctx, e, { out, model }), out);

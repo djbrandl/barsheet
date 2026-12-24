@@ -12,6 +12,7 @@ All files are in `pipelines/film/references/craft/`.
 | Assets | Which pictures a cast member or place needs, and their prompts | `reference-set.md` |
 | Assets | An art style in words, for every picture and the video prompts | `style-words.md` |
 | Assets | Stills made by hand with Nano Banana 3 | `stills-nano-banana.md` |
+| Assets | Stills sent to Seedream 5.5 (paid) | `stills-seedream.md` |
 | Storyboard, Assets | Lens and lighting plates, their text locks | `look-plates.md` |
 | Shots, Pick | Performance lines; notes after a take | `performance-direction.md` |
 | Assets, Shots | A voice that holds | `voice-lock.md` |
@@ -33,7 +34,7 @@ Read before writing, changing or judging them (`scripts/film_production/core/gui
 | An H3 prompt | `.claude/skills/h3-prompt-writing/SKILL.md`, `_shared/models/h3/prompting.md` (ComfyUI workspace) |
 | What somebody does, feels or how they say a line, in a plan or any video prompt | `C/performance-direction.md` |
 | A character, creature or prop that is designed here | `C/design-method.md` |
-| A reference picture's prompt | `C/reference-set.md`, with `C/stills-nano-banana.md` or `_shared/models/krea/prompting.md` by its route |
+| A reference picture's prompt | `C/reference-set.md`, with `C/stills-nano-banana.md`, `C/stills-seedream.md` or `_shared/models/krea/prompting.md` by its route |
 | A place's picture, its light | `C/look-plates.md` |
 | A voice | `C/voice-lock.md` |
 | The opening of a film | `C/story-hook.md` |

@@ -37,15 +37,18 @@ const KIND = {
     link: (p, it, model) => [itemHref(p, `timeline:${it.item}`, model), "Open the scene's cut and its placed sounds"],
   },
   still: {
-    title: "Make this picture on this PC",
+    title: "Make this picture",
     prepare: (p, it) => api.stillPrepare(p, { id: it.item, mark: it.mark, ...(it.n ? { n: it.n } : {}), ...(it.like ? { like: it.like } : {}) }),
     start: (p, q) => api.stillStart(p, { quote: q.quote, confirm: q.entry }),
-    go: () => "Make the picture",
+    go: (q) => (!q.paid ? "Make the picture" : q.bring ? "Bring it in, for nothing" : `Make ${q.n > 1 ? `${q.n} pictures` : "the picture"}: ${cents(q.usd)}`),
     stop: (p, it) => api.stillStop(p, { id: it.item }),
     mine: (run, it) => run.key === `library:${it.item}`,
     link: (p, it, model) => [itemHref(p, `library:${it.item}`, model), "Open the picture"],
   },
 };
+
+/** A price of a few cents, with no more figures than it has. */
+export const cents = (usd) => (typeof usd === "number" ? `$${usd.toFixed(4).replace(/0{1,2}$/, "")}` : "not known");
 
 const RUN_WORDS = { local: "local render", voice: "voice run", still: "picture", paid: "paid take" };
 
@@ -164,6 +167,20 @@ function quoteView(kind, q) {
       toolLines([...detail, ...arr(q.lines).map(String)]),
     ];
   }
+  if (kind === "still" && q.paid) {
+    const each = q.n > 1 ? `, ${cents(q.usd_each)} each` : "";
+    return [
+      facts([
+        ["Picture", [q.choose ? (q.n > 1 ? `${q.n} pictures to choose from, for ` : "one picture to choose from, for ") : "", q.about || q.entry, q.changed ? h("div", { class: "amber" }, "What would be sent changed since the page was read. This is what it is now.") : null]],
+        ["Cost", q.bring ? `nothing: ${q.bring === 1 ? "it was" : `${q.bring} pictures were`} paid for already and did not arrive` : `${cents(q.usd)}${each}, by the prices of ${fmt.date(`${q.rates_date}T12:00:00`)}`],
+        ["Made with", `${q.maker}, over ${q.provider}`],
+        q.bring ? null : timeRow(q.time),
+        q.bring ? null : ["Size", `${q.width} x ${q.height} (${q.size}, ${q.aspect})`],
+        q.bring ? null : ["Prompt, as sent", h("div", { class: "as-madewords" }, q.prompt || "")],
+        q.bring ? null : ["Pictures sent", listOr(arr(q.references).map((x) => `${x.what}: ${x.path.split("/").pop()}`), "none: only the words are sent")],
+      ]),
+    ];
+  }
   if (kind === "still") {
     const s = q.settings || {};
     return [
@@ -256,7 +273,7 @@ export function runPanel(ctx, it) {
         it.kind === "still" ? [S.run.n > 1 ? ` The pictures are being made, ${S.run.made || 0} of ${S.run.n} so far` : " The picture is being made", since ? [": ", S.elapsedEl] : "."]
           : since ? [` The ${RUN_WORDS[it.kind]} is going: `, S.elapsedEl, " elapsed."] : ` The ${RUN_WORDS[it.kind]} is going.`),
         h("p", { class: "small muted" }, it.kind === "still" ? "It goes on when you close this." : "Closing this panel does not stop the run."),
-        K.stop ? h("div", { class: "row" }, stopButton()) : null);
+        K.stop && !(S.run.paid && !(S.run.n > 1)) ? h("div", { class: "row" }, stopButton()) : null); // one that is asked for is paid
       if (S.error) refusal(body, S.error);
     } else if (S.phase === "ended" && S.run) {
       const r = S.run;
@@ -327,7 +344,7 @@ export function runPanel(ctx, it) {
   }
 
   function stopButton() {
-    const b = button(S.stopping ? "Stopping..." : "Stop", { small: true, title: "Takes this render out of ComfyUI; anything else there goes on", onClick: halt });
+    const b = button(S.stopping ? "Stopping..." : "Stop", { small: true, title: S.run && S.run.paid ? "Asks for no more pictures. The one that was asked for is paid, so it is waited for" : "Takes this render out of ComfyUI; anything else there goes on", onClick: halt });
     b.dataset.rn = "stop";
     if (S.stopping) b.setAttribute("aria-disabled", "true");
     return b;
@@ -335,6 +352,9 @@ export function runPanel(ctx, it) {
 
   function confirmRow() {
     if (S.phase === "starting") return h("div", { class: "muted small", attrs: { role: "status" } }, spinner(), " Starting...");
+    const open = it.kind === "still" && !S.quote.bring ? arr(S.quote.open) : []; // asked for and not answered: no other goes out before that is settled
+    if (open.length) return h("div", { class: "rn-confirm" }, open.map((r) => h("div", { class: "rn-line amber" }, h("div", {}, r.said),
+      r.running ? null : h("div", { class: "row" }, button("It was not made", { small: true, title: "Closes this request, so the picture can be asked for again. Look at the provider's own page first.", onClick: () => notMade(r.take) })))));
     const fix = it.fix ? it.fix() : null; // what mends a notice comes first, and the start stands behind it
     const go = button(fix ? `${K.go(S.quote)} as it is` : K.go(S.quote), { kind: fix ? "run-go" : "primary run-go", onClick: () => start() });
     go.dataset.rn = "start";
@@ -344,6 +364,18 @@ export function runPanel(ctx, it) {
       missingView([...new Set([...(it.kind === "local" ? many(S.quote.problems) : []), ...arr(S.quote.notices), ...(it.against ? it.against() : [])].map(String))]),
       fix,
       h("div", { class: "row wrap" }, go));
+  }
+
+  /** The director looked at the provider's page: that request made no picture. */
+  async function notMade(take) {
+    try {
+      await api.stillNotMade(project, { id: it.item, take });
+      S.phase = "idle";
+      return prepare();
+    } catch (e) {
+      S.error = e;
+      paint();
+    }
   }
 
   /** `press`: the press that opened the panel, which starts it too when nothing stands first; no later press does. */

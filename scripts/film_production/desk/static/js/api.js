@@ -294,11 +294,13 @@ export const api = {
   /** The Krea LoRAs on this PC whose folder and name hold the words: {loras: [row], more, there}. */
   loras: (words) => request("GET", `/api/loras?q=${encodeURIComponent(words)}`),
   h3Loras: (words) => request("GET", `/api/loras?for=h3&q=${encodeURIComponent(words)}`),
-  /** One wanted picture on this PC (Krea 2): prepare {id, mark: the assets read's, of what the card showed}, start {quote, confirm: id}, stop {id}. */
+  /** One wanted picture, on this PC or with a paid model (prepare then gives its price and what is sent): prepare {id, mark: the assets read's, of what the card showed}, start {quote, confirm: id}, stop {id}. */
   stillPrepare: (p, body) => request("POST", pUrl(p, "/still/prepare"), body),
   stillStart: (p, body) => request("POST", pUrl(p, "/still/start"), body),
   /** Lay out the prompt and the references of a picture made by hand {id, prompt: the words copied} and open their folder: {folder, opened, references}. */
   handPrepare: (p, body) => request("POST", pUrl(p, "/hand/prepare"), body),
+  /** A paid picture that got no answer was not made: {id, take}. */
+  stillNotMade: (p, body) => request("POST", pUrl(p, "/still/not-made"), body),
   stillStop: (p, body) => request("POST", pUrl(p, "/still/stop"), body),
   reviewPrepare: (p, body) => request("POST", pUrl(p, "/review/prepare"), body),
   reviewStart: (p, body) => request("POST", pUrl(p, "/review/start"), body),

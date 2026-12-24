@@ -133,10 +133,10 @@ lock's words (whitespace collapsed, case kept); a locked lock whose words are ab
 
 ## Wanted assets, readiness, symptoms
 - A library entry may be **wanted** before its file (`fp ref want`): `wanted: true`, no path, with `route` (`krea2`,
-  `nano-banana-3`, `blender`, `elevenlabs`, `by-hand`, `other`), `prompt`, later `surface` and `uses`. `fp ref fill`
+  `nano-banana-3`, `seedream-5.5`, `blender`, `elevenlabs`, `by-hand`, `other`), `prompt`, later `surface` and `uses`. `fp ref fill`
   registers the file and clears `wanted`. `fp verify` skips it; no job sends it (adding it to a job or a chain is refused
   until filled) and it stays draft: tested or locked is refused ("rNNN has no file yet. Fill it first.") until filled.
-  `route.stills` is `krea2` or `nano-banana-3` (`fp.STILLS_ROUTES`); Nano Banana 3 is made by hand in
+  `route.stills` is a picture model (`core/stills.py`); a paid one is sent by `picture_send.py`. Nano Banana 3 is made by hand in
   Google's own app: barsheet keeps the prompt and the references to attach and takes the file back with `fill`.
 - **A Krea 2 prompt has nine fields** (`krea_prompt.py`): `prompt_fields` beside the `prompt` they join to, which is what is sent.
 - **What made a picture** is `made_with` on its library entry, written by the run that made it (`still_run.py`, started by

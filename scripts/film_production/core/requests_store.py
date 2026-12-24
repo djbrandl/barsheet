@@ -14,6 +14,9 @@ at, what, usd, request_id: the provider's id, when an unclear answer held one, c
 A request can go out through the ComfyUI of this PC, whose node asks the provider and keeps the provider's id to itself. Then
 `asked` holds `comfy_prompt_id`, the id the job was given there before it was queued, and the record `comfy_prompt_id`, the one
 it has. It is fetched from ComfyUI, while that knows it, and by nothing else.
+
+A picture that a provider makes for the library is asked for the same way: sent/<rNNN>/take_N.json, one file a picture. The ledger
+holds it once its cost entry has the request's id; the picture itself goes to refs/.
 """
 from __future__ import annotations
 
@@ -61,6 +64,7 @@ STEPS: dict[str, dict[str, str]] = {
 }
 OPEN = (ASKED, UNCLEAR, HELD, WHOSE, DAMAGED)  # it may have been charged, and nobody knows: no new request of the job goes out
 
+PICTURES = "sent"  # <world>/sent/<rNNN>/: the paid requests of a library picture
 RECORD = re.compile(r"take_(\d+)\.json")
 TAKE_FILE = re.compile(r"(take_(\d+))\..+")
 ELSEWHERE = "opened_from.json"  # takes/runs/: {request id: the world that sent it}, the requests that are fetched there
@@ -116,6 +120,11 @@ class PaidRequest:
         return self.folder / f"take_{self.take}.mp4"
 
     @property
+    def of(self) -> str:
+        """What it was asked for: a job's id, or library:rNNN."""
+        return f"library:{self.folder.name}" if self.folder.parent.name == PICTURES else self.folder.name
+
+    @property
     def asked(self) -> dict:
         return self.record["asked"] if isinstance(self.record.get("asked"), dict) else {}
 
@@ -157,22 +166,23 @@ class PaidRequest:
     @property
     def said(self) -> str:
         """An open request, in words for the director."""
-        n = self.take
+        n, one = self.take, "Picture" if self.of != self.folder.name else "Take"
         if self.state in (HELD, DAMAGED):
-            return (f"The record of take {n} cannot be " + ("opened at this moment. " if self.state == HELD else "read: it is damaged. ")
+            return (f"The record of {one.lower()} {n} cannot be " + ("opened at this moment. " if self.state == HELD else "read: it is damaged. ")
                     + "Its request may have been charged: look at the provider's own page.")
         if self.state == WHOSE:
-            return (f"Take {n} was paid for, and it cannot be told whether another world sent it: takes/runs/{ELSEWHERE} does not "
+            return (f"{one} {n} was paid for, and it cannot be told whether another world sent it: takes/runs/{ELSEWHERE} does not "
                     "read. No paid run of this job starts until it does.")
         a, usd = self.asked, base.dollars(self.asked.get("usd"))
         at = _when(a.get("at"))
         told = ", ".join(x for x in (str(a["what"]) if a.get("what") else "", "" if usd is None else base.money(usd),
                                      f"asked for on {at:%Y-%m-%d %H:%M}" if at else "") if x)
-        told = f"Take {n} ({told})" if told else f"Take {n}"
+        told = f"{one} {n} ({told})" if told else f"{one} {n}"
         if self.state == ASKED:
             return f"{told} is still running: its run waits for the provider's answer."
         where = (self.route or "").split("-")[0]
-        where = where if re.fullmatch(r"[a-z]{2,20}", where) else "the provider"
+        sent = self.record.get("sent")
+        where = _word(sent.get("over") if isinstance(sent, dict) else None) or (where if re.fullmatch(r"[a-z]{2,20}", where) else "the provider")
         if self.comfy:
             return f"{told} went out through ComfyUI, and what became of it is not known. This may have been charged: look at {where}'s own page."
         return f"{told} got no answer. This may have been charged: look at {where}'s own page."
@@ -219,7 +229,7 @@ def removed_jobs(data) -> list[dict]:
 
 def ledgered(data, world: Path) -> Ledgered:
     """The takes of the ledger `data`, of any schema, those of a removed film too."""
-    ids, by_file, last = set(), {}, {}
+    ids, by_file, last = {c["request_id"] for c in data.get("costs") or [] if _word(c.get("request_id"))}, {}, {}  # pictures' first
     for jb in (jb for jobs in (*(sc.get("jobs") or [] for sc in data["scenes"]), removed_jobs(data)) for jb in jobs if jb.get("takes")):
         folder = _norm(Path(world) / "jobs" / str(jb.get("id")))
         for t in jb["takes"]:
@@ -386,8 +396,13 @@ def of_world(world: Path, known: Ledgered | None = None, away: dict | None = Non
     world = Path(world)
     known = _look_up(world) if known is None else known
     away = _elsewhere(world) if away is None else away
-    jobs = world / "jobs"
-    return [r for d in (sorted(jobs.iterdir()) if jobs.is_dir() else []) if d.is_dir() for r in of_job(d, known, away)]
+    return [r for root in (world / "jobs", world / PICTURES) if root.is_dir() for d in sorted(root.iterdir()) if d.is_dir()
+            for r in of_job(d, known, away)]
+
+
+def of_picture(world: Path, rid: str) -> Path:
+    """The folder of a library picture's requests; of_job() and the steps take it as a job's."""
+    return Path(world) / PICTURES / rid
 
 
 def open_of(folder: Path, waits: bool | None = None) -> list[PaidRequest]:

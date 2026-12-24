@@ -2524,7 +2524,7 @@ def test_project_set_edits_every_field_init_sets(capsys, proj, monkeypatch):
         got = d[where[0]] if len(where) == 1 else d[where[0]][where[1]]
         assert got == want, opt
     code, _, err = run(capsys, "project", proj, "set", "--stills", "krea2-raw")
-    assert code == 1 and "not one of krea2 or nano-banana-3" in err
+    assert code == 1 and "not one of krea2" in err
     assert fp.film_facts(fp.Ledger(str(proj)).load(), "f01")["target_length_s"] == 48.5  # a film with no length of its own: the format's
     out = json.loads(ok(capsys, "project", proj, "set", "--bpm", "120", "--json"))
     assert (out["before"]["format"]["bpm"], out["after"]["format"]["bpm"]) == (180, 120)

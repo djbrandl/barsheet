@@ -29,6 +29,7 @@ other command runs from the repo root and spells the path out: `projects/<p>/...
 | job clips | one clip: `jobs/<jid>/`; several clips: `jobs/_slices_<sid>_vNNN/`, then each clip its own `jobs/<jid>/`; always with `jobs.json`, never in the blockout folder | `scripts/blender/slice_jobs.py` |
 | refs (look refs), one folder per version | e.g. `refs/<sid>/vNNN/`: `plate_<shot>.png` per shot, one character figure per image, voice clips | `krea/krea2_blockout_plate.json` (plates), the character-sheet renders, Voicebox |
 | a job | `jobs/<jid>/`: `prompt.txt` (v1, then `prompt_vN.txt`), `package.json` (compiled from the ledger: `fp package`), `job.json` (seedance), `take_N.mp4`, `take_N.json` | the prompt stage, `fp package`, the target's runner |
+| a picture asked of a provider | `sent/<rNNN>/take_N.json`, one a picture: the paid request; the picture itself goes to `refs/` | `scripts/film_production/picture_send.py` |
 | a take review | `jobs/<jid>/review_N/` | `scripts/film_production/side_by_side.py` |
 | a picture made by hand: its prompt and numbered copies of its references, replaced at each press | `by_hand/<rNNN>/` | `fp ref <p> prepare`, from the desk's press |
 | the take log: what changed per take and why it worked or failed (appended, never rewritten) | `takes/log.jsonl` | `scripts/film_production/takes.py` |

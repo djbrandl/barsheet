@@ -148,7 +148,7 @@ const runWords = (runs) => Object.entries(RUN_KINDS).filter(([k]) => runs && run
 const OUTSIDE = { sent: "sent, not fetched yet", asked: "no answer: it may have been charged", here: "arrived, not in the ledger yet", log: "in the take log only", unread: "cannot be read, so its cost is not known" };
 /** Takes paid for that the ledger does not hold, each on its own line. */
 const outsideRows = (rows) => arr(rows).map((r) => h("span", { class: "small" },
-  `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${inWords(`job:${r.job}`)}${r.take === null ? "" : `, take ${r.take}`}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));
+  `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${inWords(r.job.startsWith("library:") ? r.job : `job:${r.job}`)}${r.take === null ? "" : `, ${r.job.startsWith("library:") ? "picture" : "take"} ${r.take}`}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));
 
 /** Every dollar of the world: each film against its budget with its jobs, the takes the ledger does not hold, the costs
     that belong to no film's job, and what the desk's timed runs took. The parts add up to the total. */
@@ -185,7 +185,7 @@ function spendSec(L) {
     arr(S.removed).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Films that were removed"),
       S.removed.map((f) => h("span", {}, `${f.title || f.id}: ${fmt.money(f.usd)} in ${count(f.takes, "take")}${f.unpriced ? `, ${f.unpriced} not priced` : ""}`, h("span", { class: "muted" }, `, removed ${fmt.date(f.date)}`))))) : null,
     arr(S.loose).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Scenes in no film"), jobRows(S.loose, null))) : null,
-    arr(S.outside).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Takes of no film, not in the ledger"), outsideRows(S.outside))) : null,
+    arr(S.outside).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Of no film, paid for and not in the ledger"), outsideRows(S.outside))) : null,
     arr(S.other).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Costs that belong to no film's run"),
       S.other.map((c) => h("span", {}, `${fmt.money(c.usd)}: ${c.what || "no words"}`, h("span", { class: "muted" }, `, ${fmt.date(c.date)}`))))) : null,
     h("p", { class: "small muted wd-note" }, real ? `Time spent by the runs this desk has timed: ${real}.` : "No run has been timed in this world yet."),

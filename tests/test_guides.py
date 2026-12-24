@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from test_film_desk import server  # noqa: E402
 from film_production.core import guides  # noqa: E402
+from film_production.core.stills import STILLS  # noqa: E402
 from test_film_desk import pdesk  # noqa: E402,F401
 from test_picture_prompts import hand  # noqa: E402,F401
 from test_targets import fp  # noqa: E402
@@ -53,7 +54,7 @@ def test_the_table_every_turn_is_sent_to_names_the_registrys_guides():
 
 @pytest.mark.parametrize("routine, wants", [
     ("scenes-to-prompt", [guides.ACTING, *(guides.PROMPT[t][0] for t in guides.PROMPT)]), ("plan-from-beats", [guides.ACTING]),
-    ("cast-designs", [guides.DESIGN]), ("asset-pictures", [guides.DESIGN, guides.PICTURES, guides.BY_HAND]),
+    ("cast-designs", [guides.DESIGN]), ("asset-pictures", [guides.DESIGN, guides.PICTURES, STILLS["nano-banana-3"].guides[0]]),
     ("story-from-idea", [guides.HOOK]), ("sound-for-a-scene", [guides.VOICE])])
 def test_a_routine_names_the_guides_of_what_it_writes(routine, wants):
     text = (ROUTINES / f"{routine}.md").read_text(encoding="utf-8")
@@ -82,7 +83,7 @@ def test_an_items_own_conversation_is_told_the_guides_of_its_words(hand):
     for key, want in ((f"job:{jid}", guides.ACTING), ("scene:s01", guides.ACTING), ("rung:s01/plan", guides.ACTING)):
         assert want in app.guide_line("beta", app.thread_item("beta", key), "Make it better."), key
     assert guides.for_item("cast") == (guides.DESIGN, guides.PICTURES)
-    assert guides.for_item("library", entry={"route": "krea2", "cast": ["Ada"]}) == (guides.KREA, guides.DESIGN)
+    assert guides.for_item("library", entry={"route": "krea2", "cast": ["Ada"]}) == (*STILLS["krea2"].guides, guides.DESIGN)
     assert guides.for_item("library", entry={"route": "blender"}) == ()
 
 

@@ -3100,7 +3100,7 @@ def test_the_model_read_has_the_forms_fields_and_the_tools_vocabularies(pdesk):
     ok(d, {"op": "job.add", "scene": "s01", "id": "j_new", "duration": 4, "target": "h3"})
     ok(d, {"op": "job.ref.add", "scene": "s01", "id": "j_new", "ref": "r001", "role": "location"})
     m = d.get("/api/projects/beta/model")[1]
-    assert set(m) == {"scenes", "cast", "locations", "library", "learnings", "flags", "reports", "vocab", "next", "film",
+    assert set(m) == {"scenes", "cast", "locations", "route", "library", "learnings", "flags", "reports", "vocab", "next", "film",
                       "films", "locks", "looks", "styles"}
     assert [k for k, _ in m["vocab"]["krea_fields"]] == list(fp.krea_prompt.FIELDS)
     assert (m["film"], [f["id"] for f in m["films"]], m["locks"], m["looks"]) == (None, ["f01"], [], [])

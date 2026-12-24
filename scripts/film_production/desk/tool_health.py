@@ -33,7 +33,7 @@ if str(FP_DIR) not in sys.path:
     sys.path.insert(0, str(FP_DIR))
 import gemini_tool  # noqa: E402
 import review_run  # noqa: E402
-from film_production.core import paid, sends  # noqa: E402  (its table of providers: nothing is sent from here)
+from film_production.core import paid, sends, stills  # noqa: E402  (its table of providers: nothing is sent from here)
 
 log = logging.getLogger("film-desk.health")
 
@@ -45,12 +45,15 @@ WAIT_S = 9  # every check together: longer than either, so a slow network never 
 
 
 def paid_tools() -> tuple[dict, ...]:
-    """The providers the desk starts paid takes on, each with the models it runs. One that no paid model goes through is no tool of the desk."""
+    """The providers the desk starts paid takes and pictures on, each with the models it runs. One that no model goes through is no tool of the desk."""
     out = []
     for p in sends.PROVIDERS.values():
         makes = [m.name for m in paid.PAID.values() if any(w.provider == p.id for w in m.ways.values())]
-        if makes:
-            out.append({"id": p.id, "name": p.name, "use": f"Paid {' and '.join(makes)} takes", "work": f"a paid {' or '.join(makes)} take",
+        stills_ = [m.name for m in stills.STILLS.values() if stills.sent(m.route) and m.way.provider == p.id]
+        if makes or stills_:
+            use = [*([f"{' and '.join(makes)} takes"] if makes else []), *([f"{' and '.join(stills_)} pictures"] if stills_ else [])]
+            work = [*([f"a paid {' or '.join(makes)} take"] if makes else []), *([f"a {' or '.join(stills_)} picture"] if stills_ else [])]
+            out.append({"id": p.id, "name": p.name, "use": f"Paid {', and '.join(use)}", "work": " or ".join(work),
                         "env": p.key_env, "key": p.key_file, "host": urllib.parse.urlsplit(p.api).hostname})
     return tuple(out)
 
