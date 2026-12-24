@@ -1,842 +1,337 @@
-// barsheet: the Storyboard step (#/p/<world>/f/<film>/storyboard[/<scene>[/<shot>]]). One scene of the film at a time:
-// its five rungs, the beats no shot covers yet, then its shots as boards. A shot opens in a wide dialog,
-// and the route holds that shot.
+// barsheet: the Storyboard step (#/p/<world>/f/<film>/storyboard[/<scene>[/<shot>]]). The scene's rows above choose; the
+// page under them is the one thing chosen: a shot (its picture, what it is made from and used in, its properties), or the
+// scene itself (its beats and which shot shows each, its properties, its texts). Nothing is read in one place and
+// changed in another.
 
 import { api } from "../api.js";
-import { h, add, clear, fmt, pill, button, emptyState, errorText, toast, attempt, modal, moreMenu, mediaThumb, openFile, spinner } from "../ui.js";
+import { h, clear, fmt, button, errorText, attempt, openFile, lightbox, spinner, moreMenu } from "../ui.js";
 import { activityItem, undoItem } from "../activity.js";
 import { assumedCard } from "../assumed.js";
 import { versionMenu } from "../verdicts.js";
-import { pageDialog } from "../keys.js";
-import { openSceneForm, openSceneAdd, openShotForm, openShotAdd, openTextForm, openFlagAdd } from "../forms.js";
+import { openSceneAdd, openTextForm, openFlagAdd, openJobAdd } from "../forms.js";
 import { reportsBlock } from "../panels.js";
 import { reviewItem } from "../runs.js";
-import { draftButton } from "../routines.js";
-import { madeSwitch } from "../made.js";
+import { askDraft } from "../routines.js";
 import { stepHref } from "../nav.js";
-import { placeIn } from "../place.js";
 import { continuityBlock } from "../continuity.js";
+import { setBar, afterSave, note } from "../bar.js";
+import { onPath } from "../path.js";
+import { redraw, props, whoKey, nameHead, links, chipList, columns } from "../thing.js";
+import { titleOf, inWords } from "../names.js";
+import { addShot, makePicture, ownPicture, chooseFile, PICTURES } from "../newshot.js";
+import { SIZES, LENSES, HEIGHTS, MOVES } from "../words.js";
+import { lastFilm } from "../filmstrip.js";
+import { frameOf } from "../sceneview.js";
 
 const enc = encodeURIComponent;
-/** Whether the open film's script has a version to draft scenes from. */
-const hasScript = (L) => !!arr(L.ctx.data && L.ctx.data.films).find((f) => f.id === L.film && f.has_script);
-// beats are drafted from the script, or with none from the story: with neither there is nothing to draft from
-const hasText = (L) => !!arr(L.ctx.data && L.ctx.data.films).find((f) => f.id === L.film && (f.has_script || f.has_story));
-const RUNGS = [["beats", "Beats"], ["plan", "Plan"], ["stills", "Stills"], ["previs", "Pre-vis"], ["blockout", "Blockout"]];
-const FLIP_LABEL = { still: "still", plate: "plate", previs: "pre-vis", board: "board" };
-const IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
-
-let live = null;
-// live: {el, project, ctx, data, sig, req, paintKey, shown, focusLabel, flip: Map, open: Set, busy, detail}
-// A note typed in a shot's dialog and not sent, kept for this page session (leaving the view does not drop it).
-const NOTE_DRAFTS = new Map(); // "<project>\n<shot id>" -> text
-const draftKey = (L, shotId) => `${L.project}\n${shotId}`;
-
-// ----------------------------------------------------------------------------- small helpers
 const arr = (x) => (Array.isArray(x) ? x : []);
-// every link stays in the open film (live.film)
-const filmOf = () => (live ? live.film : null);
-const storyHref = (project, scene, shot) => `${stepHref(project, filmOf(), "storyboard", scene || null)}${scene && shot ? "/" + enc(shot) : ""}`;
-const takesHref = (project, job, n) => (n !== undefined && n !== null
-  ? `${stepHref(project, filmOf(), "pick", job)}/${enc(n)}`
-  : stepHref(project, filmOf(), "shots", job));
-const shortOf = (id) => String(id).replace(/^[^_]*_/, "");
 const num = (x) => String(Number(Number(x).toFixed(2)));
+const TEXTS = [["beats", "Beats"], ["plan", "Shot plan"], ["stills", "Stills"], ["previs", "Pre-vis"], ["blockout", "Blockout"]];
+const PIC_WORDS = { board: "Its own picture", still: "From the scene's stills", plate: "The place", previs: "From the pre-vis" };
 
-function keyed(el, key) {
-  el.dataset.key = key;
-  return el;
-}
-
-function lensText(v) {
-  if (v === null || v === undefined || v === "") return "";
-  const s = String(v).trim();
-  return /^\d+(\.\d+)?$/.test(s) ? `${s} mm` : s;
-}
-
-function timeText(shot) {
-  const r = shot.range_s;
-  const range = Array.isArray(r) && r.length === 2 && r.every((x) => Number.isFinite(x)) ? `${fmt.tc(r[0])} to ${fmt.tc(r[1])}` : "";
-  const dur = Number.isFinite(shot.dur_s) ? `${num(shot.dur_s)} s` : "";
-  return [range, dur].filter(Boolean).join(" · ");
-}
-
-const barsText = (b) => (Array.isArray(b) && b.length === 2 ? `bars ${b[0]}-${b[1]}` : "");
-
-/** The film's picture shape as a CSS aspect-ratio, from the project's format; null when it is not readable. */
-function filmAspect(L) {
-  const a = L.ctx && L.ctx.data && L.ctx.data.format && L.ctx.data.format.aspect;
-  const m = typeof a === "string" ? /^\s*(\d+(?:\.\d+)?)\s*[:/x]\s*(\d+(?:\.\d+)?)\s*$/.exec(a) : null;
-  return m && Number(m[1]) > 0 && Number(m[2]) > 0 ? `${m[1]} / ${m[2]}` : null;
-}
+let live = null; // {el, box, project, film, ctx, scenes, model, sig, req, open: Set, pic: Map, reports}
+const NOTES = new Map(); // "<project>\n<shot>" -> a note typed and not added yet
 
 // ----------------------------------------------------------------------------- data
-function normShot(s) {
-  const p = s.pictures || {};
-  return {
-    ...s,
-    id: String(s.id),
-    short: s.short || shortOf(s.id),
-    beats: arr(s.beats).filter((n) => Number.isFinite(n)),
-    cast: arr(s.cast),
-    notes: arr(s.notes).filter(Boolean),
-    job: s.job ? { ...s.job, takes: arr(s.job.takes).filter(Boolean) } : null,
-    pictures: { still: p.still || null, plate: p.plate || null, previs: arr(p.previs).filter(Boolean), board: p.board || null },
-  };
-}
+const filmFacts = (L) => arr(L.ctx.data && L.ctx.data.films).find((f) => f.id === L.film) || {};
+const sceneNow = (L) => L.scenes.find((s) => s.id === L.ctx.params[0]) || L.scenes[0] || null;
+const inTime = (shots) => [...shots].sort((a, b) => ((a.range_s || [1e9])[0] - (b.range_s || [1e9])[0]));
+const at = (L, sid, shot) => `${stepHref(L.project, L.film, "storyboard", sid)}${shot ? `/${enc(shot)}` : ""}`;
+const go = (L, step, item) => stepHref(L.project, L.film, step, item);
 
-function normalize(data) {
-  const scenes = arr(data && data.scenes).filter((sc) => sc && sc.id).map((sc) => ({
-    ...sc,
-    id: String(sc.id),
-    rungs: sc.rungs || {},
-    assumed: arr(sc.assumed),
-    structure: arr(sc.structure).filter(Boolean),
-    beats: arr(sc.beats).filter((b) => b && Number.isFinite(b.n)).map((b) => ({ ...b, shots: arr(b.shots), tags: arr(b.tags) })),
-    shots: arr(sc.shots).filter((s) => s && s.id).map(normShot),
-    history: arr(sc.history).filter((s) => s && s.id).map(normShot),
-  }));
-  return { scenes };
-}
-
-function currentScene(L) {
-  const scenes = L.data.scenes;
-  return scenes.find((s) => s.id === L.ctx.params[0]) || scenes[0] || null;
-}
-
-const findShot = (scene, id) => (scene ? scene.shots.find((s) => s.id === id) || scene.history.find((s) => s.id === id) || null : null);
-
-/** Fetch, store, and paint what changed. A newer fetch makes an older answer drop. */
 async function refresh(L) {
   const mine = ++L.req;
-  const raw = await api.storyboard(L.project, L.film);
+  const [board, model] = await Promise.all([api.storyboard(L.project, L.film), api.model(L.project, L.film).catch(() => L.model)]);
   if (live !== L || mine !== L.req) return;
-  L.sig = JSON.stringify(raw);
-  L.data = normalize(raw);
-  apply(L);
+  L.scenes = arr(board.scenes).map((sc) => ({ ...sc, shots: inTime(arr(sc.shots)), history: arr(sc.history), beats: arr(sc.beats), rungs: sc.rungs || {}, facts: arr(sc.facts) }));
+  L.model = model;
+  paint(L, true);
 }
 
-/** Put focus back on a control by its data-key, looked up now: a redraw replaces the node a dialog would return to. */
-function refocus(L, ...keys) {
-  if (live !== L) return;
-  const roots = [L.detail && L.detail.top, L.el].filter(Boolean);
-  for (const key of keys) {
-    for (const root of roots) {
-      const el = [...root.querySelectorAll("[data-key]")].find((e) => e.dataset.key === key);
-      if (el) return el.focus({ preventScroll: true });
-    }
+const again = (L) => L.ctx.refreshAll().catch((e) => note(errorText(e)));
+
+function paint(L, fresh = false) {
+  const sc = sceneNow(L);
+  const id = L.ctx.params[1] || null;
+  const shot = sc && id ? sc.shots.find((s) => s.id === id) || sc.history.find((s) => s.id === id) : null;
+  if (!sc) return paintNone(L);
+  if (shot) return paintShot(L, sc, shot);
+  if (id && !fresh) return undefined; // a shot added a moment ago: the read that is on its way has it
+  if (id) note(`${titleOf(`shot:${id}`)} is not in this scene any more.`);
+  return paintScene(L, sc);
+}
+
+// ----------------------------------------------------------------------------- no scene yet
+function paintNone(L) {
+  const f = filmFacts(L);
+  const from = f.has_script ? "script" : null;
+  L.ctx.setFocus({ view: "story", label: "the storyboard" });
+  onPath([["Storyboard"]]);
+  redraw(L.box, ["none", from], () => columns(h("div", {}, h("h1", { class: "th-name plain" }, "No scenes yet"),
+    h("p", { class: "muted" }, from ? "A scene holds the beats, the shots that show them, and the runs that make them. Claude can cut the script into scenes, or you add one." : "A scene holds the beats and the shots that show them. Write the script first, or add a scene and begin there."))));
+  const add = { label: "Add a scene", icon: "add", onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(at(L, sid))) };
+  setBar(from ? { main: { label: "Have Claude draft the scenes", icon: "claude", onClick: () => askDraft(L.ctx, "script-to-scenes", L.film) }, others: [add] } : { main: add, others: [{ label: "Go to the script", href: go(L, "script") }] });
+}
+
+// ----------------------------------------------------------------------------- a shot
+const filesOf = (shot) => {
+  const p = shot.pictures || {};
+  return [["board", p.board && p.board.file], ["still", p.still], ["plate", p.plate], ...arr(p.previs).map((f) => ["previs", f])].filter(([, f]) => f && f.exists);
+};
+
+/** Where a shot stands in the newest take of its run that has a file: {file, n, job, at}; null when there is none. */
+function filmed(L, sc, shot) {
+  const F = lastFilm(L.project, L.film);
+  const job = shot.job && arr(F && F.takes && F.takes.jobs).find((j) => j.id === shot.job.id);
+  const f = job && frameOf(job, sc.shots, shot);
+  return f && { ...f, job: job.id };
+}
+
+function pictureOf(L, sc, shot) {
+  const all = filesOf(shot);
+  const files = all.map(([, f]) => f);
+  if (!all.length) {
+    const f = filmed(L, sc, shot);
+    if (f) return [h("video", { class: "pic-big", src: `${f.file.url}#t=${num(f.at)}`, preload: "metadata", muted: true, title: "Watch this take", on: { click: () => L.ctx.navigate(`${go(L, "pick", f.job)}/${f.n}`) } }),
+      h("p", { class: "pic-say" }, `As it came in ${inWords(`take:${f.job}/${f.n}`)}. This shot has no picture of its own.`)];
+    return h("div", { class: "pic-none" }, h("div", {}, "No picture yet"), h("div", { class: "small faint" }, "Drop one here, or make it with the buttons below."));
   }
+  const i = Math.min(L.pic.get(shot.id) || 0, all.length - 1);
+  const [kind, file] = all[i];
+  return [file.kind === "video" ? h("video", { class: "pic-big", src: file.url, controls: true, preload: "metadata" })
+    : h("img", { class: "pic-big", src: file.url, alt: `The picture of ${titleOf(`shot:${shot.id}`)}`, on: { click: () => (files.every((f) => f.kind === "image") ? lightbox(files, i) : openFile(file, L.project, files)) } }),
+  h("div", { class: "row wrap pic-say" }, all.length === 1 ? PIC_WORDS[kind] : all.map(([k, f], n) => {
+    const b = button(PIC_WORDS[k], { small: true, kind: n === i ? "on" : "ghost", title: f.name, onClick: () => { L.pic.set(shot.id, n); L.box.dataset.sig = ""; paint(L); } });
+    b.setAttribute("aria-pressed", String(n === i));
+    return b;
+  }), kind === "board" && shot.pictures.board ? versionMenu(L.project, { scope: shot.id, kind: "board", what: "its picture" }, shot.pictures.board, () => again(L)) : null)];
 }
 
-/** After any write: show what the ledger now holds. */
-async function afterWrite(L) {
-  try {
-    await L.ctx.refreshProject();
-  } catch (e) {
-    toast(errorText(e), "error");
-  }
-  if (live !== L) return;
-  try {
-    await refresh(L);
-  } catch (e) {
-    toast(errorText(e), "error");
-  }
-}
-
-function apply(L) {
-  const scene = currentScene(L);
-  const want = L.ctx.params[1] || null;
-  const missing = !!(scene && want && !findShot(scene, want));
-  const key = [scene ? scene.id : "", L.sig, missing ? want : "", hasScript(L), hasText(L)].join("|");
-  if (key !== L.paintKey) {
-    L.paintKey = key;
-    render(L, scene, missing ? want : null);
-  }
-  syncDetail(L, scene, want, missing);
-  light(L);
-  syncFocus(L, scene);
-}
-
-/** The card of the shot chosen in the scene view stands out. */
-function light(L, bring = false) {
-  const { shot } = placeIn(L.project, L.film);
-  for (const c of L.el.querySelectorAll(".sb-card")) {
-    const on = c.dataset.shot === shot;
-    c.classList.toggle("lit", on);
-    if (on && bring) c.scrollIntoView({ block: "center", behavior: "smooth" });
-  }
-}
-
-function syncFocus(L, scene) {
-  let label = "the storyboard";
-  if (L.detail) label = `shot ${L.detail.shot.short} of ${L.detail.sceneId}`;
-  else if (scene) label = `the storyboard of ${scene.id}`;
-  if (label === L.focusLabel) return;
-  L.focusLabel = label;
-  L.ctx.setFocus({ view: "story", label });
-}
-
-function render(L, scene, missingShot) {
-  const top = L.el.scrollTop;
-  const sameScene = L.shown === (scene ? scene.id : null);
-  const active = document.activeElement;
-  const focusKey = active && L.el.contains(active) ? active.dataset.key : null;
-  clear(L.el).appendChild(page(L, scene, missingShot));
-  L.el.scrollTop = sameScene ? top : 0;
-  L.shown = scene ? scene.id : null;
-  if (focusKey) {
-    const again = [...L.el.querySelectorAll("[data-key]")].find((e) => e.dataset.key === focusKey);
-    if (again) again.focus({ preventScroll: true });
-  }
-}
-
-// ----------------------------------------------------------------------------- the page
-function page(L, scene, missingShot) {
-  if (!scene) {
-    return h("div", { class: "sb" }, emptyState(hasScript(L) ? "This film has no scenes yet." : "This film has no scenes yet, and no script to draft them from."),
-      h("div", { class: "row wrap" },
-        hasScript(L) ? draftButton(L.ctx, "script-to-scenes", L.film, "Draft the scenes from the script", false) : null,
-        button("Add a scene", { onClick: () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(storyHref(L.project, sid))) })));
-  }
-  const empty = !scene.beats.length && !scene.shots.length && !scene.rungs.beats && !scene.rungs.plan;
-  return h("div", { class: "sb" },
-    head(L, scene),
-    continuityBlock(L.ctx, scene, { open: L.open, film: L.film, hasText: hasScript(L) }),
-    missingShot ? h("div", { class: "banner sb-missing" }, `Shot ${missingShot} is not in this scene.`) : null,
-    empty
-      ? h("div", { class: "sb-empty" },
-          emptyState("No beats yet."),
-          hasText(L)
-            ? keyed(draftButton(L.ctx, "beats-from-script", scene.id, `Draft the beats from the ${hasScript(L) ? "script" : "idea"}`, false), "draft-beats")
-            : keyed(button("Ask Claude to write the beats", {
-                onClick: () => L.ctx.discuss(`rung:${scene.id}/beats`, `the beats of ${scene.id}`, { mode: "revise", text: `Write the purpose card and the beats list for ${scene.id}.` }),
-              }), "write-beats"))
-      : [uncovered(L, scene), boardsBody(L, scene), historyFold(L, scene)]);
-}
-
-function head(L, scene) {
-  const contact = scene.contact && scene.contact.exists ? scene.contact : null;
-  return h("div", { class: "sb-head" },
-    h("div", { class: "row wrap" },
-      h("h2", { class: "sb-title" }, scene.name || scene.id),
-      h("span", { class: "mono muted small" }, scene.id),
-      h("span", { class: "muted small" }, Number.isFinite(scene.planned_s) ? `planned ${fmt.tc(scene.planned_s)}` : "no length yet"),
-      scene.track ? pill("none", `track ${scene.track}`) : null,
-      h("span", { class: "spacer" }),
-      keyed(button("Edit scene", { small: true, onClick: () => openSceneForm(L.ctx, scene.id) }), `edit:scene:${scene.id}`),
-      moreMenu(`the scene ${scene.name || scene.id}`, [
-        ["Add a scene", () => openSceneAdd(L.ctx, (sid) => L.ctx.navigate(storyHref(L.project, sid)))],
-        ["Add a flag", () => openFlagAdd(L.ctx, `scene:${scene.id}`)],
-        activityItem(L.ctx, `scene:${scene.id}`, `the scene ${scene.name || scene.id}`)])),
-    sceneFacts(L, scene),
-    h("div", { class: "sb-rungs" }, RUNGS.map(([key, label]) => rungTile(L, scene, key, label))),
-    scene.plan_problem ? h("div", { class: "small faint sb-problem" }, `The plan could not be read here: ${scene.plan_problem}`) : null,
-    scene.rungs.beats ? assumedCard(L.ctx, { scope: scene.id, kind: "beats", v: scene.rungs.beats.v, seen: scene.rungs.beats.seen, items: scene.assumed, what: `the beats of ${scene.id}`, onDone: () => afterWrite(L) }) : null,
-    scene.beats_problem ? h("div", { class: "small faint sb-problem" }, `The beats could not be read here: ${scene.beats_problem}`) : null,
-    h("div", { class: "row wrap sb-toolbar" },
-      h("span", { class: "spacer" }),
-      scene.shots.length && !scene.shots.some((sh) => sh.job && sh.job.prompt) ? keyed(draftButton(L.ctx, "scenes-to-prompt", scene.id, "Draft a prompt from the storyboard"), "draft-prompt") : null,
-      keyed(button("Add a shot", { small: true, onClick: () => openShotAdd(L.ctx, scene.id) }), "add-shot"),
-      contact ? keyed(button("Contact sheet", { small: true, onClick: () => openFile(contact, L.project) }), "contact") : null));
-}
-
-/** What the scene is: each of its properties, and who made it. */
-function sceneFacts(L, scene) {
-  const rows = (scene.facts || []).filter((f) => f.value);
-  if (!rows.length) return null;
-  return h("dl", { class: "kv sb-kv" }, rows.map((f) => [h("dt", {}, f.label), h("dd", {}, h("span", { class: "made-value" }, f.value), madeSwitch(L.project, `scene:${scene.id}`, f.key, f.by, () => afterWrite(L)))]));
-}
-
-function rungTile(L, scene, key, label) {
-  const v = scene.rungs[key];
-  const thread = `rung:${scene.id}/${key}`;
-  const words = `the ${label.toLowerCase()} of ${scene.id}`;
-  const writable = key === "beats" || key === "plan";
-  const write = writable
-    ? keyed(button(v ? "Edit" : `Write the ${label.toLowerCase()}`, { small: true, onClick: () => openTextForm(L.ctx, scene.id, key, { start: (scene.starts || {})[key], textUrl: v && v.file ? v.file.text_url : null, version: v ? `${label.toLowerCase()} ${v.v}` : null }) }), `write:${key}`)
-    : null;
-  if (!v) {
-    return h("div", { class: "sb-rung none" },
-      h("span", { class: "sb-rung-name" }, label),
-      pill("none", "not yet"),
-      h("div", { class: "row wrap sb-rung-actions" },
-        key === "plan" && (scene.beats.length || scene.rungs.beats)
-          ? keyed(draftButton(L.ctx, "plan-from-beats", scene.id, "Draft the plan"), "draft-plan")
-          : null,
-        write));
-  }
-  const file = v.file || null;
-  const inner = [
-    h("span", { class: "sb-rung-name" }, label),
-    v.date ? h("span", { class: "small muted" }, fmt.date(v.date)) : null,
-    v.note ? h("span", { class: "small faint sb-clamp2" }, v.note) : null,
-    file && !file.exists ? h("span", { class: "small faint" }, "file not on disk") : null,
-  ];
-  return h("div", { class: "sb-rung" },
-    file && file.exists
-      ? keyed(h("button", { class: "sb-rung-main", type: "button", title: `Open ${label.toLowerCase()} ${v.v || ""}`.trim(), on: { click: () => openFile(file, L.project) } }, inner), `rung:${key}`)
-      : h("div", { class: "sb-rung-main" }, inner),
-    h("div", { class: "row wrap sb-rung-actions" },
-      keyed(versionMenu(L.project, { scope: scene.id, kind: key, text: writable, what: words }, v, () => afterWrite(L)), `versions:${key}`),
-      write,
-      moreMenu(words, [
-        file && file.exists && ["stills", "previs", "blockout"].includes(key) ? reviewItem(L.ctx, thread, words) : null,
-        writable ? undoItem(L.ctx, thread, words) : null,
-        activityItem(L.ctx, thread, words)])));
-}
-
-// ----------------------------------------------------------------------------- structure grouping
-const firstBeat = (shot) => (shot.beats.length ? Math.min(...shot.beats) : null);
-
-function holds(block, n) {
-  const r = block.beats;
-  return n !== null && Array.isArray(r) && r.length === 2 && n >= r[0] && n <= r[1];
-}
-
-/** Items under the structure heading that holds their number; the rest last. Without a structure: one group, no heading. */
-function underHeads(scene, items, numOf) {
-  if (!scene.structure.length) return items.length ? [{ block: null, other: false, items }] : [];
-  const groups = scene.structure.map((block) => ({ block, other: false, items: [] }));
-  const rest = { block: null, other: true, items: [] };
-  for (const item of items) {
-    const g = groups.find((x) => holds(x.block, numOf(item)));
-    (g || rest).items.push(item);
-  }
-  return [...groups, rest].filter((g) => g.items.length);
-}
-
-function groupHead(g) {
-  if (g.other) return h("h3", { class: "sb-group-head" }, "Not under a structure heading");
-  if (!g.block) return null;
-  const b = g.block;
-  return h("h3", { class: "sb-group-head" },
-    h("span", { class: "mono" }, b.id || ""), " ", b.title || "",
-    [b.part || "", barsText(b.bars)].filter(Boolean).map((t) => h("span", { class: "muted" }, ` · ${t}`)));
-}
-
-// ----------------------------------------------------------------------------- boards
-function beatsText(scene, shot) {
-  return shot.beats
-    .map((n) => {
-      const b = scene.beats.find((x) => x.n === n);
-      return b && b.text ? `${n}. ${b.text}` : "";
-    })
-    .filter(Boolean)
-    .join(" ");
-}
-
-function groupsOf(shot) {
-  const p = shot.pictures;
-  const out = [];
-  if (p.still) out.push({ key: "still", file: p.still });
-  if (p.plate) out.push({ key: "plate", file: p.plate });
-  if (p.previs.length) out.push({ key: "previs", file: p.previs[0] });
-  if (p.board && p.board.file) out.push({ key: "board", file: p.board.file });
-  return out;
-}
-
-/** Every picture of a shot, in showing order, with its name. */
-function allPictures(shot) {
-  const p = shot.pictures;
-  const out = [];
-  if (p.still) out.push({ label: "still", file: p.still });
-  if (p.plate) out.push({ label: "plate", file: p.plate });
-  p.previs.forEach((f, i) => out.push({ label: p.previs.length > 1 ? `pre-vis ${i + 1}` : "pre-vis", file: f }));
-  if (p.board && p.board.file) out.push({ label: p.board.v ? `board ${p.board.v}` : "board", file: p.board.file });
-  return out;
-}
-
-function paintPicture(L, host, shot, focusKey) {
-  clear(host);
-  const gs = groupsOf(shot);
-  const aspect = filmAspect(L);
-  if (!gs.length) {
-    return add(host, h("div", { class: "thumb placeholder sb-nopic", style: aspect ? { aspectRatio: aspect } : {} }, "no picture yet"));
-  }
-  const chosen = gs.find((g) => g.key === L.flip.get(shot.id)) || gs[0];
-  const siblings = allPictures(shot).map((p) => p.file);
-  const thumb = mediaThumb(chosen.file);
-  if (aspect) thumb.style.aspectRatio = aspect;
-  // a picture that can be opened is a button: Enter and Space open it as a click does
-  add(host, chosen.file.exists
-    ? h("button", {
-        class: "sb-picbtn", type: "button", title: `Open the picture of ${shot.short}`, attrs: { "aria-label": `Open the picture of ${shot.short}` },
-        on: { click: () => openFile(chosen.file, L.project, siblings) },
-      }, thumb)
-    : thumb);
-  if (gs.length > 1) {
-    add(host, h("div", { class: "sb-flip", attrs: { role: "group", "aria-label": `Pictures of ${shot.short}` } }, gs.map((g) =>
-      h("button", {
-        class: `sb-flipbtn${g === chosen ? " on" : ""}`, type: "button", dataset: { k: g.key }, attrs: { "aria-pressed": g === chosen ? "true" : "false" },
-        on: { click: () => { L.flip.set(shot.id, g.key); paintPicture(L, host, shot, g.key); } },
-      }, FLIP_LABEL[g.key]))));
-    if (focusKey) {
-      const again = [...host.querySelectorAll(".sb-flipbtn")].find((b) => b.dataset.k === focusKey);
-      if (again) again.focus({ preventScroll: true });
-    }
-  }
-}
-
-function jobChip(L, shot) {
-  const job = shot.job;
-  if (!job) return h("span", { class: "small faint" }, "no job yet");
-  return h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: job.on_ladder === false ? `${job.id}: another job carries this shot` : `${job.id}: open in Runs` },
-    h("span", { class: "mono" }, job.id),
-    job.takes.length
-      ? h("span", { class: "sb-dots" }, job.takes.map((t) => h("span", { class: `dot ${t.verdict === "approved" || t.verdict === "rejected" || t.verdict === "pending" ? t.verdict : ""}`.trim(), title: `take ${t.n}: ${t.verdict || "no verdict"}` })))
-      : h("span", { class: "small faint" }, "no takes"));
-}
-
-function shotCard(L, scene, shot, withJob) {
-  const href = storyHref(L.project, scene.id, shot.id);
-  const pic = h("div", { class: "sb-pic" });
-  paintPicture(L, pic, shot);
-  const meta = [shot.size, lensText(shot.lens), shot.height].filter(Boolean).join(" · ");
-  const time = timeText(shot);
-  const bars = barsText(shot.bars);
-  const beats = beatsText(scene, shot);
-  const notes = shot.notes.length;
-  const link = keyed(h("a", { class: "sb-short mono", href, title: shot.id }, shot.short), `shot:${shot.id}`);
-  return h("div", {
-    class: "card sb-card", dataset: { shot: shot.id },
-    on: { click: (e) => { if (!e.target.closest("a, button, .thumb, summary")) L.ctx.navigate(href); } },
-  },
-    pic,
-    h("div", { class: "row wrap sb-card-top" },
-      link,
-      h("span", { class: "spacer" }),
-      notes ? h("span", { class: "small muted" }, `${notes} ${notes === 1 ? "note" : "notes"}`) : null),
-    time || bars ? h("div", { class: "small sb-time" }, [time, bars].filter(Boolean).join(" · ")) : null,
-    meta ? h("div", { class: "small muted" }, meta) : null,
-    shot.move ? h("div", { class: "small muted" }, shot.move) : null,
-    beats ? h("div", { class: "small faint sb-clamp3", title: beats }, beats) : null,
-    withJob ? h("div", { class: "sb-card-foot" }, jobChip(L, shot)) : null);
-}
-
-function boardsBody(L, scene) {
-  if (!scene.shots.length) return emptyState("No shots in the plan yet.");
-  // a part is as wide as its shots, so short parts stand side by side
-  return h("div", { class: "sb-groups sb-boards" }, underHeads(scene, scene.shots, firstBeat).map((g) =>
-    h("div", { class: "sb-group", attrs: { style: `--n: ${g.items.length}` } },
-      groupHead(g),
-      h("div", { class: "grid sb-cards" }, g.items.map((s) => shotCard(L, scene, s, true))))));
-}
-
-function historyFold(L, scene) {
-  const n = scene.history.length;
-  if (!n) return null;
-  const key = `history:${scene.id}`;
-  return h("details", { class: "sb-fold", open: L.open.has(key), on: { toggle: (e) => { if (e.currentTarget.open) L.open.add(key); else L.open.delete(key); } } },
-    h("summary", { dataset: { key: `fold:${key}` } }, `${n} earlier ${n === 1 ? "shot" : "shots"}`),
-    h("div", { class: "grid sb-cards" }, scene.history.map((s) => shotCard(L, scene, s, false))));
-}
-
-// ----------------------------------------------------------------------------- beats no shot covers
-/** One line that says how many beats have no shot, opening to those beats; null when every beat has one. Open while the
- * scene has no shot at all: its beats are then all there is to read. */
-function uncovered(L, scene) {
-  const list = scene.beats.filter((b) => !b.shots.length);
-  if (!list.length) return null;
-  const key = `uncovered:${scene.id}`, shut = `shut:${key}`;
-  const none = !scene.shots.length;
-  return h("details", {
-    class: "sb-fold sb-uncovered", open: none ? !L.open.has(shut) : L.open.has(key),
-    on: { toggle: (e) => {
-      const [on, off] = e.currentTarget.open ? [key, shut] : [shut, key];
-      L.open.add(on);
-      L.open.delete(off);
-    } },
-  },
-    h("summary", { dataset: { key: `fold:${key}` } }, `${list.length} ${list.length === 1 ? "beat has" : "beats have"} no shot yet`),
-    h("div", { class: "sb-beats" }, list.map((b) => h("div", { class: "sb-beat" },
-      h("span", { class: "sb-beat-n mono muted" }, b.n),
-      h("div", { class: "sb-beat-text" }, b.text || ""),
-      keyed(button("Add a shot for it", { small: true, title: `Add a shot for beat ${b.n}`, onClick: () => openShotAdd(L.ctx, scene.id, String(b.n)) }), `add-shot:${b.n}`)))));
-}
-
-// ----------------------------------------------------------------------------- shot detail
-function routeShot() {
-  let parts;
-  try {
-    parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
-  } catch {
-    return null;
-  }
-  return parts[0] === "p" && parts[2] === "f" && parts[4] === "storyboard" ? parts[6] || null : null;
-}
-
-function syncDetail(L, scene, want, missing) {
-  const d = L.detail;
-  // an open dialog for this shot stays, even when a refresh no longer lists the shot: the typed note is not lost
-  if (d && scene && d.shotId === want && d.sceneId === scene.id) {
-    d.reports.reload();
-    return paintDetail(L, d);
-  }
-  if (!scene || !want || missing) {
-    if (d) {
-      d.quiet = true;
-      d.modal.close();
-    }
-    return;
-  }
-  if (d) {
-    d.quiet = true;
-    d.modal.close();
-  }
-  openDetail(L, scene, findShot(scene, want));
-}
-
-function block(title, ...children) {
-  return h("div", { class: "sb-block" }, h("h3", { class: "sb-h" }, title), children);
-}
-
-function openDetail(L, scene, shot) {
-  const d = { shotId: shot.id, sceneId: scene.id, shot, gone: false, sig: "", busy: false, quiet: false, modal: null };
-  d.top = h("div", { class: "sb-detail" });
-  d.notes = h("div", { class: "sb-notes" });
-  const composer = buildComposer(L, d);
-  // the shell closes this dialog (as the director's Close does) before the dock takes focus
-  const thread = `shot:${shot.id}`;
-  const shotLabel = () => `shot ${d.shot.short} of ${d.sceneId}`;
-  const claude = h("div", { class: "row wrap sb-claude" },
-    keyed(button("Edit shot", { small: true, onClick: () => openShotForm(L.ctx, d.sceneId, d.shotId, () => d.modal.close()) }), "edit-shot"),
-    button("Tell Claude what to change", {
-      small: true, onClick: () => L.ctx.discuss(thread, shotLabel(), { mode: "do", text: `Change shot ${d.shot.short} of ${d.sceneId}: ` }),
-    }),
-    moreMenu(shotLabel(), [
-      ["What does this shot still need?", () => L.ctx.discuss(thread, shotLabel(), { mode: "review", text: `List what shot ${d.shot.short} of ${d.sceneId} still needs before its take: facts only.` })],
-      reviewItem(L.ctx, thread, `the board of ${shotLabel()}`),
-      activityItem(L.ctx, thread, shotLabel())]));
-  d.reports = reportsBlock(L.ctx, thread);
-  L.detail = d;
-  paintDetail(L, d);
-  d.modal = modal({
-    title: `${shot.short} · ${scene.name || scene.id}`,
-    wide: true,
-    body: [d.top, d.reports.el, block("Notes", d.notes, composer), claude],
-    onClose: () => {
-      if (L.detail === d) L.detail = null;
-      // an unsent note is kept, and the director is told where it is
-      if (d.area && d.area.value.trim()) {
-        NOTE_DRAFTS.set(draftKey(L, d.shotId), d.area.value);
-        toast(`Your note on ${d.shot.short} is not added yet. It is kept in the note box for when you open the shot again.`, "info");
-      }
-      if (live !== L) return;
-      refocus(L, `shot:${d.shotId}`);
-      // closed by the director (the route still holds this shot): return to the scene. Closed by a route change: stay.
-      if (!d.quiet && routeShot() === d.shotId) L.ctx.navigate(storyHref(L.project, d.sceneId));
-      syncFocus(L, currentScene(L));
-    },
-  });
-  pageDialog(d.modal.el);
-  // modal() puts the cursor in the first text box, at the foot of a long dialog: start at the top instead
-  const body = d.modal.el.querySelector(".modal-body");
-  const close = d.modal.el.querySelector(".modal-head .btn");
-  if (close) close.focus({ preventScroll: true });
-  if (body) body.scrollTop = 0;
-}
-
-function buildComposer(L, d) {
-  const area = h("textarea", { class: "textarea", rows: 3, dataset: { kept: "" }, attrs: { "aria-label": "Add a note" } }); // an unsent note is kept
-  d.area = area;
-  area.value = NOTE_DRAFTS.get(draftKey(L, d.shotId)) || "";
-  const send = button("Add note", { kind: "primary", small: true, onClick: () => submit() });
-  const sync = () => { send.disabled = d.busy || !area.value.trim(); };
-  area.addEventListener("input", () => {
-    if (area.value) NOTE_DRAFTS.set(draftKey(L, d.shotId), area.value);
-    else NOTE_DRAFTS.delete(draftKey(L, d.shotId));
-    sync();
-  });
-  const submit = async () => {
+function notesOf(L, shot) {
+  const key = `${L.project}\n${shot.id}`;
+  const area = h("textarea", { class: "textarea", rows: 2, placeholder: "Write a note", dataset: { key: `note:${shot.id}`, kept: "" }, attrs: { "aria-label": "Write a note" } });
+  area.value = NOTES.get(key) || "";
+  const addIt = button("Add the note", { small: true, onClick: async () => {
     const text = area.value.trim();
-    if (!text || d.busy || live !== L) return;
-    d.busy = true;
-    sync();
-    const project = L.project;
-    const done = await attempt(() => api.note(project, { scope: d.shotId, text }), "Note added.");
-    d.busy = false;
-    if (done) {
-      // text typed while the call was out stays
-      if ((NOTE_DRAFTS.get(draftKey(L, d.shotId)) || "").trim() === text) {
-        NOTE_DRAFTS.delete(draftKey(L, d.shotId));
-        area.value = "";
-      }
-      if (live === L) await afterWrite(L);
+    addIt.disabled = true;
+    if (await attempt(() => api.note(L.project, { scope: shot.id, text }))) {
+      NOTES.delete(key);
+      area.value = "";
+      await again(L);
     }
     sync();
-  };
+  } });
+  const sync = () => { addIt.disabled = false; addIt.hidden = !area.value.trim(); };
+  area.addEventListener("input", () => { if (area.value) NOTES.set(key, area.value); else NOTES.delete(key); sync(); });
   sync();
-  return h("div", { class: "field sb-composer" }, h("label", {}, "Add a note"), area, h("div", { class: "row" }, send));
+  const list = arr(shot.notes).filter(Boolean).map((n, i) => ({ ...n, i })).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || b.i - a.i);
+  return [h("h2", {}, "Notes"), area, h("div", { class: "row st-note-add" }, addIt),
+    list.map((n) => h("div", { class: "st-note" }, h("div", {}, n.text || ""), h("div", { class: "small faint" }, [n.by === "director" ? "You" : n.by || "", n.date ? fmt.datetime(n.date) : ""].filter(Boolean).join(", "))))];
 }
 
-function paintDetail(L, d) {
-  const scene = L.data.scenes.find((s) => s.id === d.sceneId) || null;
-  const fresh = findShot(scene, d.shotId);
-  d.gone = !fresh;
-  if (fresh) d.shot = fresh;
-  const sig = JSON.stringify([d.shot, d.gone, scene ? scene.beats : null]);
-  if (sig === d.sig) return;
-  d.sig = sig;
-  const shot = d.shot;
-  const active = document.activeElement;
-  const focusKey = active && d.top.contains(active) ? active.dataset.key : null;
-  clear(d.top);
-  add(d.top,
-    d.gone ? h("p", { class: "small faint" }, "This shot is no longer in the scene's data. What is shown is its last copy.") : null,
-    picturesBlock(L, shot),
-    fieldsBlock(L, shot),
-    beatsBlock(scene, shot),
-    jobBlock(L, shot),
-    boardBlock(L, d, shot));
-  clear(d.notes);
-  add(d.notes, notesList(shot));
-  if (focusKey) {
-    const again = [...d.top.querySelectorAll("[data-key]")].find((e) => e.dataset.key === focusKey);
-    if (again) again.focus({ preventScroll: true });
-  }
-}
-
-function picturesBlock(L, shot) {
-  const pics = allPictures(shot);
-  const files = pics.map((p) => p.file);
-  return block("Pictures",
-    pics.length
-      ? h("div", { class: "sb-pics" }, pics.map((p, i) =>
-          h("figure", { class: "sb-fig" },
-            mediaThumb(p.file, { onClick: p.file.exists ? () => openFile(p.file, L.project, files) : undefined }),
-            h("figcaption", { class: "row sb-figcap" },
-              h("span", { class: "small muted truncate", title: p.file.path || "" }, `${p.label} · ${p.file.name || ""}`),
-              h("span", { class: "spacer" }),
-              p.file.exists ? keyed(button("Larger", { kind: "ghost", small: true, onClick: () => openFile(p.file, L.project, files) }), `larger:${i}`) : null))))
-      : h("p", { class: "small faint" }, "No picture yet."));
-}
-
-function fieldsBlock(L, shot) {
+function shotProps(L, sc, shot) {
+  const item = `shot:${shot.id}`;
   const made = shot.made || {};
-  const rows = [
-    ["Action", shot.action, "action"],
-    ["Cast", shot.cast.join(", "), "cast"],
-    ["Place", shot.location, "location"],
-    ["Why", shot.why, "why"],
-    ["Size", shot.size, "size"],
-    ["Lens", lensText(shot.lens), "lens"],
-    ["Height", shot.height, "height"],
-    ["Move", shot.move, "move"],
-    ["Camera", shot.staging, "staging"],
-    ["Intent", shot.intent, "intent"],
-    ["Time", timeText(shot), "range_s"],
-    ["Bars", barsText(shot.bars)],
-    ["Beats", shot.beats.join(", "), "beats"],
-    ["Cut out", shot.cut_out, "cut_out"],
-  ].filter(([, v]) => v !== null && v !== undefined && v !== "");
-  return block("Shot",
-    rows.length ? h("dl", { class: "kv sb-kv" }, rows.map(([k, v, key]) => [h("dt", {}, k), h("dd", {}, h("span", { class: "made-value" }, String(v)), key ? madeSwitch(L.project, `shot:${shot.id}`, key, made[key], () => afterWrite(L)) : null)])) : h("p", { class: "small faint" }, "Nothing recorded for this shot yet."));
+  const set = (key) => (v) => ({ op: "shot.set", scene: sc.id, id: shot.id, [key]: v });
+  const row = (key, label, kind, more = {}) => ({ key, label, kind, value: shot[key], by: made[key], body: set(key), ...more });
+  const number = (what) => (v) => { const n = Number(String(v).replace(/\s*(mm|s)$/i, "").replace(",", ".")); if (!(n > 0)) throw new Error(`${what} is a number above 0.`); return n; };
+  const places = [["", "None"], ...arr(L.model && L.model.locations).map((x) => [x.name, x.name])];
+  const first = [
+    row("size", "Size", "pick", { options: SIZES }),
+    row("lens", "Lens", "pick", { options: LENSES, show: (v) => `${v} mm`, parse: number("The lens") }),
+    row("height", "Height", "pick", { options: HEIGHTS }),
+    row("move", "Move", "pick", { options: MOVES }),
+    { key: "length", label: "Length", kind: "text", value: shot.range_s ? `${num(shot.range_s[1] - shot.range_s[0])} s` : "", by: made.range_s, made: "range_s", parse: number("The length"), body: set("length"), said: "Saved. The shots after it moved along." },
+    row("location", "Place", "select", { options: places }),
+    row("cast", "Who", "checks", { options: arr(L.model && L.model.cast).map((c) => c.name), empty: "No cast yet" }),
+    row("action", "What happens", "area"),
+  ];
+  const rest = [
+    row("staging", "Camera stands", "area"),
+    row("why", "Why this shot", "area"),
+    row("intent", "What it does", "area"),
+    row("cut_out", "It ends", "area"),
+    row("beats", "Beats", "text", { placeholder: "Like 3, 4", value: arr(shot.beats).join(", ") }),
+    row("angle", "Angle", "text"),
+  ];
+  const key = `more:${shot.id}`;
+  return [props(L.ctx, item, first), whoKey([...first, ...rest].some((r) => r.by === "ai")),
+    h("details", { class: "fold-p", open: L.open.has("more"), dataset: { key }, on: { toggle: (e) => L.open[e.currentTarget.open ? "add" : "delete"]("more") } }, h("summary", {}, "More about this shot"), props(L.ctx, item, rest))];
 }
 
-function beatsBlock(scene, shot) {
-  if (!shot.beats.length) return null;
-  return block("Beats",
-    shot.beats.map((n) => {
-      const b = scene ? scene.beats.find((x) => x.n === n) : null;
-      return b
-        ? h("p", { class: "sb-beat-full" }, `${n}. ${b.text || ""}`, b.tags.length ? h("span", { class: "sb-tags" }, b.tags.map((t) => h("span", { class: "sb-tag" }, t))) : null)
-        : h("p", { class: "small faint" }, `${n}. (not in the beats list)`);
-    }));
-}
-
-function jobBlock(L, shot) {
-  const job = shot.job;
-  if (!job) return block("Job", h("p", { class: "small faint" }, "No job covers this shot yet."));
-  return block("Job",
-    h("div", { class: "row wrap" },
-      h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: `${job.id}: open in Runs` }, h("span", { class: "mono" }, job.id)),
-      job.on_ladder === false ? pill("history", "another job carries it") : null,
-      job.prompt ? h("span", { class: "small nowrap" }, `prompt ${[job.prompt.v, job.prompt.mark].filter(Boolean).join(", ")}`) : h("span", { class: "small faint" }, "no prompt yet")),
-    job.takes.length
-      ? h("div", { class: "row wrap sb-takes" }, job.takes.map((t) =>
-          h("a", { class: "sb-take small", href: takesHref(L.project, job.id, t.n), title: `take ${t.n}: ${t.verdict || "no verdict"}` },
-            h("span", { class: `dot ${t.verdict === "approved" || t.verdict === "rejected" || t.verdict === "pending" ? t.verdict : ""}`.trim() }), `take ${t.n}`)))
-      : h("p", { class: "small faint" }, "No takes yet."));
-}
-
-function boardBlock(L, d, shot) {
-  const b = shot.pictures.board;
-  const attach = keyed(button("Attach a board picture", { small: true, onClick: () => attachDialog(L, d) }), "attach");
-  if (!b) return block("Board", h("p", { class: "small faint" }, "No board picture attached yet."), h("div", { class: "row" }, attach));
-  return block("Board",
-    h("div", { class: "row wrap" },
-      keyed(versionMenu(L.project, { scope: shot.id, kind: "board", what: `the board of ${shot.short}` }, b, () => afterWrite(L)), "board-versions"),
-      b.date ? h("span", { class: "small muted" }, fmt.date(b.date)) : null),
-    b.note ? h("p", { class: "small muted" }, b.note) : null,
-    h("div", { class: "row wrap" }, attach));
-}
-
-function notesList(shot) {
-  if (!shot.notes.length) return h("p", { class: "small faint" }, "No notes on this shot yet.");
-  const ordered = shot.notes.map((n, i) => ({ n, i })).sort((a, b) => String(b.n.date || "").localeCompare(String(a.n.date || "")) || b.i - a.i);
-  return h("div", { class: "col sb-notelist" }, ordered.map(({ n }) =>
-    h("div", { class: "sb-note" },
-      h("div", { class: "sb-note-text" }, n.text || ""),
-      h("div", { class: "small faint" }, [n.by || "", n.date ? fmt.datetime(n.date) : "", Number.isFinite(n.t) ? `at ${fmt.tc(n.t)}` : ""].filter(Boolean).join(" · ")))));
-}
-
-// ----------------------------------------------------------------------------- attach a board picture
-function attachDialog(L, d) {
-  const project = L.project;
-  const shot = d.shot;
-  let closed = false;
-  let busy = false;
-  let uploading = false;
-  let chosen = null; // the chosen file's path
-  let items = null; // the inbox pictures; null while loading
-  let m = null;
-  const list = h("div", { class: "sb-pick" });
-  const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
-  const status = h("div", { class: "small muted", attrs: { role: "status" } });
-  const input = h("input", {
-    type: "file", accept: "image/*,.png,.jpg,.jpeg,.webp,.gif", class: "sb-hidden", attrs: { tabindex: "-1", "aria-hidden": "true" },
-    on: { change: () => { const f = input.files && input.files[0]; input.value = ""; if (f) send(f); } },
+function paintShot(L, sc, shot) {
+  const key = `shot:${shot.id}`;
+  const old = !sc.shots.includes(shot);
+  const row = sc.shots.filter((s) => s.range_s);
+  const i = row.indexOf(shot);
+  const takes = arr(shot.job && shot.job.takes);
+  L.ctx.setFocus({ view: "story", label: `shot ${shot.short} of ${sc.id}`, thread: key });
+  onPath([[titleOf(`scene:${sc.id}`), at(L, sc.id)], [titleOf(key)]]);
+  redraw(L.box, [shot, sc.beats, sc.name, arr(L.model && L.model.cast).map((c) => c.name), arr(L.model && L.model.locations).map((c) => c.name), titleOf(key), shot.job && titleOf(`job:${shot.job.id}`), !!filmed(L, sc, shot)], () => {
+    L.reports = reportsBlock(L.ctx, key);
+    const left = h("div", {}, pictureOf(L, sc, shot), L.reports.el, notesOf(L, shot));
+    dropsPicture(L, left, shot);
+    return columns(left, h("div", {},
+      nameHead(L.ctx, key, (name) => ({ op: "shot.set", scene: sc.id, id: shot.id, name })),
+      links([
+        arr(shot.beats).map((n) => { const b = sc.beats.find((x) => x.n === n); return [`Beat ${n}`, at(L, sc.id), b ? b.text : ""]; }),
+        arr(shot.cast).map((n) => [n, go(L, "assets", `cast:${n}`)]),
+        shot.location ? [[shot.location, go(L, "assets", `place:${shot.location}`)]] : []],
+      [shot.job ? [titleOf(`job:${shot.job.id}`), go(L, "shots", shot.job.id)] : null,
+        takes.length ? chipList(`${takes.length} takes`, takes.map((t) => [titleOf(`take:${shot.job.id}/${t.n}`), `${go(L, "pick", shot.job.id)}/${t.n}`])) : null]),
+      old ? h("p", { class: "muted" }, "An earlier shot: the plan in use does not have it any more.") : shotProps(L, sc, shot)));
   });
-  const sync = () => { if (m) m.buttons[1].disabled = !chosen || busy || uploading; };
-  const paint = (focusIndex) => {
-    clear(list);
-    if (items === null) return add(list, h("div", { class: "muted small" }, spinner(), " Reading the inbox..."));
-    if (!items.length) return add(list, h("div", { class: "small faint" }, "No pictures in the inbox yet. Send one below."));
-    items.forEach((f, i) => add(list, h("button", {
-      class: `sb-pickitem${chosen === f.path ? " on" : ""}`, type: "button", title: f.path, attrs: { "aria-pressed": chosen === f.path ? "true" : "false" },
-      on: { click: () => { chosen = chosen === f.path ? null : f.path; sync(); paint(i); } },
-    }, mediaThumb(f), h("span", { class: "thumb-caption" }, f.name))));
-    if (focusIndex !== undefined && list.children[focusIndex]) list.children[focusIndex].focus({ preventScroll: true });
-  };
-  const send = async (file) => {
-    if (uploading || busy) return;
-    problem.textContent = "";
-    if (!IMAGE_EXT.test(file.name)) {
-      problem.textContent = "Choose a picture file: png, jpg, webp or gif.";
-      return;
-    }
-    uploading = true;
-    sync();
-    status.textContent = `Sending ${file.name}...`;
-    try {
-      const res = await api.upload(project, file, (fraction) => {
-        if (!closed) status.textContent = `Sending ${file.name}: ${Math.round(fraction * 100)}%`;
-      });
-      if (closed) return;
-      const f = res && res.file;
-      if (f && f.path) {
-        items = [f, ...(items || []).filter((x) => x.path !== f.path)];
-        chosen = f.path;
-      }
-      status.textContent = "";
-    } catch (e) {
-      if (!closed) {
-        problem.textContent = errorText(e);
-        status.textContent = "";
-      }
-    } finally {
-      uploading = false;
-      if (!closed) {
-        sync();
-        paint();
-      }
-    }
-  };
-  const go = async (close) => {
-    if (!chosen || busy || uploading) return;
-    busy = true;
-    sync();
-    problem.textContent = "";
-    try {
-      await api.boardAdd(project, { shot: shot.id, file: chosen });
-    } catch (e) {
-      busy = false;
-      if (!closed) {
-        problem.textContent = errorText(e);
-        sync();
-      }
-      return;
-    }
-    close();
-    toast("Board picture attached.", "ok");
-    if (live === L) await afterWrite(L);
-  };
-  m = modal({
-    title: `Board picture for ${shot.short}`,
-    body: [
-      h("p", { class: "small muted" }, "Choose a picture from the project's inbox, or send a new one. A new picture goes to the inbox first."),
-      list,
-      h("div", { class: "row wrap" }, button("Send a picture", { small: true, onClick: () => input.click() }), input),
-      status,
-      problem,
-    ],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Attach", kind: "primary", onClick: (close) => go(close) }],
-    onClose: () => {
-      closed = true;
-      refocus(L, "attach");
-    },
+  L.reports.reload();
+  const has = filesOf(shot).some(([k]) => k === "board");
+  const own = { label: "Use my own picture", icon: "upload", onClick: () => chooseFile(PICTURES, (f) => ownPicture(L.ctx, shot, f)) };
+  const make = { label: has ? "Make another picture" : "Make its picture", icon: "assets", title: "On this PC, from what this shot says. You can stop it while it runs.", onClick: () => makePicture(L.ctx, sc, shot) };
+  const run = shot.job ? { label: `Go to its run`, icon: "shots", href: go(L, "shots", shot.job.id) } : { label: "Add a run for it", icon: "shots", onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shots", jid)), [shot.id]) };
+  const step = (way) => () => write(L, { op: "shot.set", scene: sc.id, id: shot.id, step: way }, `Moved ${way}.`);
+  setBar({
+    state: [sc.name || sc.id, shot.range_s ? `, ${num(shot.range_s[0])} to ${num(shot.range_s[1])} s` : ""],
+    others: old ? [] : [{ label: "Add a shot after", icon: "add", onClick: () => addShot(L.ctx, sc, { after: shot.id }) }, has ? make : own],
+    main: old ? { label: "Back to the scene", href: at(L, sc.id) } : has ? run : make,
+    what: titleOf(key),
+    more: old ? [activityItem(L.ctx, key, titleOf(key))] : [
+      has ? ["Use my own picture", own.onClick] : [run.label, () => (run.href ? L.ctx.navigate(run.href) : run.onClick())],
+      i > 0 ? ["Move it earlier", step("earlier")] : null,
+      i >= 0 && i < row.length - 1 ? ["Move it later", step("later")] : null,
+      ["Ask Claude to change it", () => L.ctx.discuss(key, titleOf(key), { mode: "do", text: `Change this shot: ` })],
+      ["What does it still need?", () => L.ctx.discuss(key, titleOf(key), { mode: "review", send: true, text: `List what shot ${shot.short} of ${sc.id} still needs before its take: facts only.` })],
+      has ? reviewItem(L.ctx, key, `the picture of ${titleOf(key)}`) : null,
+      undoItem(L.ctx, key, titleOf(key)),
+      activityItem(L.ctx, key, titleOf(key)),
+      ["Remove this shot", async () => { if (await write(L, { op: "shot.remove", scene: sc.id, id: shot.id, from_runs: true }, `${titleOf(key)} is removed.`)) L.ctx.navigate(at(L, sc.id)); }]],
   });
-  sync();
-  paint();
-  api.refs(project).then(
-    (r) => {
-      if (closed) return;
-      const found = arr(r && r.inbox).filter((f) => f && f.kind === "image" && f.exists);
-      const sent = (items || []).filter((x) => !found.some((f) => f.path === x.path));
-      items = [...sent, ...found];
-      paint();
-    },
-    (e) => {
-      if (closed) return;
-      items = items || [];
-      problem.textContent = errorText(e);
-      paint();
-    });
+}
+
+async function write(L, body, said) {
+  const res = await attempt(() => api.set(L.project, body));
+  if (!res) return false;
+  afterSave(L.ctx, res, said);
+  await again(L);
+  return true;
+}
+
+function dropsPicture(L, el, shot) {
+  const files = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes("Files");
+  el.addEventListener("dragover", (e) => { if (files(e)) { e.preventDefault(); el.classList.add("st-over"); } });
+  el.addEventListener("dragleave", (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove("st-over"); });
+  el.addEventListener("drop", (e) => {
+    el.classList.remove("st-over");
+    if (!files(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer.files[0]) ownPicture(L.ctx, shot, e.dataTransfer.files[0]);
+  });
+}
+
+// ----------------------------------------------------------------------------- the scene itself
+function beatsTable(L, sc) {
+  const shotsOf = (n) => sc.shots.filter((s) => arr(s.beats).includes(n));
+  const link = (s) => h("div", {}, h("a", { href: at(L, sc.id, s.id) }, titleOf(`shot:${s.id}`)));
+  const loose = sc.shots.filter((s) => !arr(s.beats).some((n) => sc.beats.some((b) => b.n === n)));
+  if (!sc.beats.length && !sc.shots.length) return h("p", { class: "muted" }, "No beats yet. A beat is one thing the audience learns; each shot shows one or more of them.");
+  return [sc.beats.length ? h("h2", {}, "Its beats, and the shot that shows each") : null,
+    sc.beats.length ? h("table", { class: "rows st-beats" }, h("tbody", {}, sc.beats.map((b) => {
+      const s = shotsOf(b.n);
+      return h("tr", {}, h("td", { class: "st-n" }, `${b.n}.`), h("td", {}, b.text || ""), h("td", {}, s.length ? s.map(link)
+        : button("Add a shot for it", { small: true, onClick: () => addShot(L.ctx, sc, {}, b.n) })));
+    }))) : null,
+    loose.length ? [h("h2", {}, sc.beats.length ? "Shots that show no beat" : "Its shots"), h("table", { class: "rows" }, h("tbody", {}, loose.map((s) => h("tr", {}, h("td", {}, link(s)), h("td", { class: "muted" }, s.action || "")))))] : null];
+}
+
+function fold(L, key, words, inside) {
+  return h("details", { class: "fold-p", open: L.open.has(key), on: { toggle: (e) => { if (e.target === e.currentTarget) L.open[e.currentTarget.open ? "add" : "delete"](key); } } }, h("summary", { dataset: { key: `fold:${key}` } }, words), inside);
+}
+
+/** The scene's texts and guides: each one's version, and the press that opens or writes it. */
+function textsOf(L, sc) {
+  return h("table", { class: "rows" }, h("tbody", {}, TEXTS.map(([kind, label]) => {
+    const v = sc.rungs[kind];
+    const what = `the ${label.toLowerCase()} of ${inWords(`scene:${sc.id}`)}`;
+    const thread = `rung:${sc.id}/${kind}`;
+    const words = kind === "beats" || kind === "plan";
+    const file = v && v.file;
+    const write = words ? button(v ? "Edit" : "Write it", { small: true, onClick: () => openTextForm(L.ctx, sc.id, kind, { start: (sc.starts || {})[kind], textUrl: file ? file.text_url : null, version: v ? `${label.toLowerCase()} ${v.v}` : null }) }) : null;
+    if (!v && !words) return null;
+    return h("tr", {}, h("td", {}, h("div", {}, label), h("div", { class: "small muted" }, v ? [v.date ? fmt.date(v.date) : "", file && !file.exists ? "its file is gone" : ""].filter(Boolean).join(", ") : "not written yet")),
+      h("td", {}, h("div", { class: "row wrap" },
+        file && file.exists ? button(words ? "Read" : "Open", { small: true, onClick: () => openFile(file, L.project) }) : null, write,
+        v ? versionMenu(L.project, { scope: sc.id, kind, text: words, what }, v, () => again(L)) : null,
+        v ? moreMenu(what, [words ? null : reviewItem(L.ctx, thread, what), words ? undoItem(L.ctx, thread, what) : null, activityItem(L.ctx, thread, what)]) : null)));
+  })));
+}
+
+function paintScene(L, sc) {
+  const key = `scene:${sc.id}`;
+  const f = filmFacts(L);
+  const jobs = arr((arr(L.ctx.data && L.ctx.data.scenes).find((s) => s.id === sc.id) || {}).jobs).filter((j) => j.on_ladder !== false);
+  const bare = sc.shots.filter((s) => !s.job);
+  L.ctx.setFocus({ view: "story", label: `the scene ${sc.id}`, thread: key });
+  onPath([[titleOf(key)]]);
+  redraw(L.box, [sc, f.has_script, f.has_story, titleOf(key), jobs.map((j) => titleOf(`job:${j.id}`)), sc.shots.map((s) => titleOf(`shot:${s.id}`))], () => columns(
+    h("div", {}, beatsTable(L, sc),
+      sc.beats_problem ? h("p", { class: "small muted" }, `The beats could not be read: ${sc.beats_problem}`) : null,
+      sc.plan_problem ? h("p", { class: "small muted" }, `The plan could not be read: ${sc.plan_problem}`) : null,
+      sc.rungs.beats ? assumedCard(L.ctx, { scope: sc.id, kind: "beats", v: sc.rungs.beats.v, seen: sc.rungs.beats.seen, items: arr(sc.assumed), what: "the beats", onDone: () => again(L) }) : null,
+      sc.history.length ? fold(L, `old:${sc.id}`, `${sc.history.length} earlier ${sc.history.length === 1 ? "shot" : "shots"}`, h("div", { class: "row wrap" }, sc.history.map((s) => h("a", { class: "chip", href: at(L, sc.id, s.id) }, s.short || s.id, s.action ? `: ${s.action.slice(0, 50)}` : "")))) : null),
+    h("div", {},
+      nameHead(L.ctx, key, (name) => ({ op: "scene.set", sid: sc.id, name })),
+      links([f.has_script ? ["The script", go(L, "script")] : f.has_story ? ["The idea", go(L, "idea")] : null],
+        [sc.shots.length ? chipList(`${sc.shots.length} shots`, sc.shots.map((s) => [titleOf(`shot:${s.id}`), at(L, sc.id, s.id)])) : null, ...jobs.map((j) => [titleOf(`job:${j.id}`), go(L, "shots", j.id)]), sc.shots.length ? ["The cut", go(L, "cut", sc.id)] : null]),
+      props(L.ctx, key, sc.facts.map((x) => ({ key: x.key, label: x.label, kind: "area", value: x.value, by: x.by, body: (v) => ({ op: "scene.set", sid: sc.id, [x.key]: v }) }))),
+      whoKey(sc.facts.some((x) => x.value && x.by === "ai")),
+      continuityBlock(L.ctx, sc, { open: L.open, film: L.film, hasText: !!f.has_script }),
+      fold(L, "texts", "Its texts and guides", textsOf(L, sc)))));
+  const span = sc.shots.reduce((m, s) => Math.max(m, s.range_s ? s.range_s[1] : 0), 0);
+  const draft = (label, name) => ({ label, icon: "claude", title: "Claude writes a first draft; you change what you like. Nothing is started.", onClick: () => askDraft(L.ctx, name, sc.id) });
+  const byHand = (label, kind) => ({ label, icon: "edit", onClick: () => openTextForm(L.ctx, sc.id, kind, { start: (sc.starts || {})[kind] }) });
+  const add = { label: "Add a shot", icon: "add", onClick: () => addShot(L.ctx, sc) };
+  let main, others = [add];
+  if (!sc.beats.length && !sc.shots.length) {
+    main = f.has_script || f.has_story ? draft("Have Claude write the beats", "beats-from-script") : { label: "Have Claude write the beats", icon: "claude", onClick: () => L.ctx.discuss(`rung:${sc.id}/beats`, "the beats", { mode: "revise", send: true, text: `Write the purpose card and the beats list for ${sc.id}.` }) };
+    others = [byHand("Write them myself", "beats"), add];
+  } else if (!sc.shots.length) main = draft("Have Claude plan the shots", "plan-from-beats");
+  else if (bare.length === sc.shots.length) {
+    main = draft("Have Claude draft the run", "scenes-to-prompt");
+    others = [add, { label: "Add a run", icon: "shots", onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shots", jid)), bare.map((s) => s.id)) }];
+  } else main = { label: "Next: Runs", icon: "forward", href: go(L, "shots", `scene:${sc.id}`) };
+  const place = L.scenes.indexOf(sc);
+  const order = (to) => () => write(L, { op: "scene.set", sid: sc.id, order: to.order }, "Moved."); // the tool puts the others behind it
+  setBar({
+    state: sc.shots.length ? `${sc.shots.length} ${sc.shots.length === 1 ? "shot" : "shots"}, ${num(span)} s` : "", main, others, what: titleOf(key),
+    more: [
+      ["Ask Claude to change it", () => L.ctx.discuss(key, titleOf(key), { mode: "do", text: "Change this scene: " })],
+      sc.contact && sc.contact.exists ? ["Open the contact sheet", () => openFile(sc.contact, L.project)] : null,
+      ["Write a reminder about it", () => openFlagAdd(L.ctx, key)],
+      place > 0 && L.scenes[place - 1].order !== undefined ? ["Move it earlier", order(L.scenes[place - 1])] : null,
+      undoItem(L.ctx, key, titleOf(key)), activityItem(L.ctx, key, titleOf(key)),
+      ["Remove this scene", async () => { if (await write(L, { op: "scene.remove", sid: sc.id }, `${titleOf(key)} is removed.`)) L.ctx.navigate(go(L, "storyboard")); }]],
+  });
 }
 
 // ----------------------------------------------------------------------------- the view
 export default {
   async mount(el, ctx) {
-    const L = {
-      el, project: ctx.project, film: ctx.film, ctx, data: null, sig: "", req: 0, paintKey: null, shown: null, focusLabel: null,
-      flip: new Map(), open: new Set(), busy: false, detail: null,
-    };
+    el.classList.add("framed");
+    const box = h("div", { class: "stage" }, h("div", { class: "muted st-wait" }, spinner(), " Loading the storyboard..."));
+    el.appendChild(box);
+    const L = { el, box, project: ctx.project, film: ctx.film, ctx, scenes: null, model: null, req: 0, open: new Set(), pic: new Map(), reports: null };
     live = L;
-    el.appendChild(h("div", { class: "muted" }, spinner(), " Loading the storyboard..."));
     try {
       await refresh(L);
     } catch (e) {
-      if (live === L) clear(el).appendChild(h("div", { class: "banner red" }, errorText(e)));
+      if (live === L) clear(box).appendChild(h("div", { class: "banner red" }, errorText(e)));
     }
   },
 
   async update(ctx) {
     const L = live;
-    if (!L || ctx.project !== L.project) return;
+    if (!L) return;
     L.ctx = ctx;
-    if (L.data) apply(L); // a route change shows at once from what is held; the refetch updates it after
+    if (L.scenes) paint(L); // the thing that was chosen shows at once; what it holds is read again after
     await refresh(L);
   },
 
-  /** A shot was chosen in the scene view. */
-  show() {
-    if (live) light(live, true);
-  },
-
-  /** The beats with no shot, opened and brought into view. */
-  showLoose() {
-    const fold = live && live.el.querySelector(".sb-uncovered");
-    if (!fold) return;
-    fold.open = true;
-    fold.scrollIntoView({ block: "center", behavior: "smooth" });
-  },
-
-  unmount() {
-    const L = live;
-    live = null;
-    if (L && L.detail) {
-      L.detail.quiet = true;
-      L.detail.modal.close();
-    }
-  },
+  unmount() { live = null; },
 };

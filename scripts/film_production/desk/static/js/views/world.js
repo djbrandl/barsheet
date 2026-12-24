@@ -10,7 +10,7 @@ import { h, add, clear, fmt, button, modal, spinner, errorText, moreMenu, toast 
 import { activityItem, toastUndo } from "../activity.js";
 import { fieldForm, opAction, saveNotices } from "../form.js";
 import { openProjectFacts } from "../forms.js";
-import { stepHref } from "../nav.js";
+import { stepHref, pieceHref } from "../nav.js";
 import { layFilm, buildStrip } from "../filmstrip.js";
 import { backupBody } from "../backups.js";
 import { sessionsBody, openSessionAdd } from "../sessions.js";
@@ -21,6 +21,7 @@ import { outOfDateSec } from "../outofdate.js";
 import { sourcesBody } from "../sources.js";
 import { variantOf, variantForm, filmMade } from "../forks.js";
 import { sec, foldSec, flagsSection, learningRow, learnComposer, itemFilm } from "./film.js";
+import { inWords } from "../names.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 let live = null; // {el, ctx, project, data, extra: {model, takes, run, aff, spend}, strips, busy, learn, seq}
@@ -31,7 +32,7 @@ const FILM_FIELDS = (adding) => [
   { key: "title", label: "Title", kind: "text", required: adding, says: ["title"] },
   { key: "about", label: "About", kind: "area", rows: 3, hint: "What this film is, in a sentence or two." },
   { key: "length", label: "Target length (seconds)", kind: "num", clearable: !adding, hint: adding ? "Empty: the world's format length." : "Empty clears it.", says: ["length"] },
-  { key: "budget", label: BUDGET, kind: "num", clearable: !adding, hint: `What you mean to spend on this film. The desk says when a take goes over it; only a job's cap refuses one.${adding ? "" : " Empty clears it."}`, says: ["budget"] },
+  { key: "budget", label: BUDGET, kind: "num", clearable: !adding, hint: `What you mean to spend on this film. The desk says when a take goes over it; only a run's cap refuses one.${adding ? "" : " Empty clears it."}`, says: ["budget"] },
   { key: "order", label: "Order among the films", kind: "int", says: ["order"] },
   ...(adding ? [] : [ARRIVALS_FIELD]),
 ];
@@ -118,7 +119,7 @@ function filmRow(L, f) {
   const waiting = arr(d.waiting).filter((w) => w.film === f.id);
   const fd = { ...d, scenes: arr(d.scenes).filter((s) => sids.includes(s.id)), waiting };
   const lay = layFilm({ d: fd, film: f.id, board: null, ...L.extra });
-  const strip = buildStrip(lay, { slim: true, onPick: (st) => L.ctx.navigate(stepHref(L.project, f.id, "film", st.select)) });
+  const strip = buildStrip(lay, { slim: true, onPick: (st) => L.ctx.navigate(pieceHref(L.project, f.id, st.select)) });
   L.strips.push(strip);
   const href = stepHref(L.project, f.id);
   // planned: the sum of the film's scenes' planned_s, as its strip lays them out
@@ -127,7 +128,6 @@ function filmRow(L, f) {
   return h("div", { class: "wd-film" },
     h("div", { class: "wd-film-head" },
       h("a", { class: "wd-film-title", href }, f.title || f.id),
-      h("span", { class: "small faint mono" }, f.id),
       f.forked_from ? h("span", { class: "small muted" }, variantOf(L.project, f)) : null,
       f.waiting ? h("span", { class: "wd-wait" }, `${f.waiting} ${f.waiting === 1 ? "waits" : "wait"} on you`) : null,
       h("span", { class: "spacer" }),
@@ -170,7 +170,7 @@ const runWords = (runs) => Object.entries(RUN_KINDS).filter(([k]) => runs && run
 const OUTSIDE = { sent: "sent, not fetched yet", asked: "no answer: it may have been charged", here: "arrived, not in the ledger yet", log: "in the take log only", unread: "cannot be read, so its cost is not known" };
 /** Takes paid for that the ledger does not hold, each on its own line. */
 const outsideRows = (rows) => arr(rows).map((r) => h("span", { class: "small" },
-  `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${r.job}${r.take === null ? "" : ` take ${r.take}`}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));
+  `${fmt.money(r.usd)}${r.usd !== null && r.estimated ? " (estimated)" : ""}: ${inWords(`job:${r.job}`)}${r.take === null ? "" : `, take ${r.take}`}`, h("span", { class: "muted" }, `, ${OUTSIDE[r.state]}`)));
 
 /** Every dollar of the world: each film against its budget with its jobs, the takes the ledger does not hold, the costs
     that belong to no film's job, and what the desk's timed runs took. The parts add up to the total. */
@@ -178,16 +178,16 @@ function spendSec(L) {
   const S = L.extra.spend;
   if (!S) return foldSec(L, "Spend", "could not be read", null, h("p", { class: "small faint" }, "The spend could not be read."));
   const jobRows = (jobs, fid) => h("table", { class: "wd-spend" },
-    h("thead", {}, h("tr", {}, ["Job", "Takes", "Spent", "Cap"].map((x) => h("th", { attrs: { scope: "col" } }, x)))),
+    h("thead", {}, h("tr", {}, ["Run", "Takes", "Spent", "Cap"].map((x) => h("th", { attrs: { scope: "col" } }, x)))),
     h("tbody", {}, jobs.map((j) => {
       const cost = arr(j.costs).reduce((n, c) => n + (Number(c.usd) || 0), 0);
       return h("tr", {},
-        h("td", {}, fid ? h("a", { href: stepHref(L.project, fid, "shots", j.id) }, j.id) : j.id),
+        h("td", {}, fid ? h("a", { href: stepHref(L.project, fid, "shots", j.id) }, inWords(`job:${j.id}`)) : inWords(`job:${j.id}`)),
         h("td", {}, String(j.takes), j.unpriced ? `, ${j.unpriced} not priced` : ""),
         h("td", {}, fmt.money(j.usd + cost), cost ? ` (${fmt.money(cost)} in other costs)` : ""),
         h("td", { class: j.cap_over ? "red" : "" }, j.cap_usd === null ? "no cap" : fmt.money(j.cap_usd)));
     })));
-  const jobsOf = (jobs, fid) => (jobs.length ? h("details", { class: "small", open: L.openJobs.has(fid), on: { toggle: (e) => L.openJobs[e.currentTarget.open ? "add" : "delete"](fid) } }, h("summary", {}, count(jobs.length, "job")), jobRows(jobs, fid)) : null);
+  const jobsOf = (jobs, fid) => (jobs.length ? h("details", { class: "small", open: L.openJobs.has(fid), on: { toggle: (e) => L.openJobs[e.currentTarget.open ? "add" : "delete"](fid) } }, h("summary", {}, count(jobs.length, "run")), jobRows(jobs, fid)) : null);
   const filmRowOf = (f) => {
     const pct = f.budget_usd ? (f.spend.total / f.budget_usd) * 100 : 0;
     return h("div", { class: "fl-row" },
@@ -208,7 +208,7 @@ function spendSec(L) {
       S.removed.map((f) => h("span", {}, `${f.title || f.id}: ${fmt.money(f.usd)} in ${count(f.takes, "take")}${f.unpriced ? `, ${f.unpriced} not priced` : ""}`, h("span", { class: "muted" }, `, removed ${fmt.date(f.date)}`))))) : null,
     arr(S.loose).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Scenes in no film"), jobRows(S.loose, null))) : null,
     arr(S.outside).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Takes of no film, not in the ledger"), outsideRows(S.outside))) : null,
-    arr(S.other).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Costs that belong to no film's job"),
+    arr(S.other).length ? h("div", { class: "fl-row" }, h("div", { class: "fl-row-text" }, h("b", {}, "Costs that belong to no film's run"),
       S.other.map((c) => h("span", {}, `${fmt.money(c.usd)}: ${c.what || "no words"}`, h("span", { class: "muted" }, `, ${fmt.date(c.date)}`))))) : null,
     h("p", { class: "small muted wd-note" }, real ? `Time spent by the runs this desk has timed: ${real}.` : "No run has been timed in this world yet."),
     standIn ? h("p", { class: "small muted wd-note" }, `Stand-in tools, not counted there: ${standIn}.`) : null);
@@ -219,10 +219,10 @@ function assetCounts(L) {
   const films = arr(L.data.films);
   const first = films.length ? [...films].sort((x, y) => (x.order ?? 0) - (y.order ?? 0))[0].id : null;
   const n = (by) => Object.values(by || {}).reduce((x, y) => x + (Number(y) || 0), 0);
-  return foldSec(L, "Assets", `${n(a.cast)} cast, ${count(n(a.places), "place")}, ${n(a.library)} in the library`, first ? [h("a", { class: "btn small", href: stepHref(L.project, first, "assets") }, "Open Assets")] : null,
+  return foldSec(L, "Assets", `${n(a.cast)} cast, ${count(n(a.places), "place")}, ${n(a.library)} pictures and files`, first ? [h("a", { class: "btn small", href: stepHref(L.project, first, "assets") }, "Open Assets")] : null,
     h("p", { class: "small muted wd-note" }, "Every film of this world shares these."),
     h("dl", { class: "fl-facts" },
-      [["Cast", a.cast], ["Places", a.places], ["Locks", a.locks], ["Library", a.library]].map(([k, v]) => [h("dt", {}, k), h("dd", {}, countsWords(v))])));
+      [["Cast", a.cast], ["Places", a.places], ["Words kept the same", a.locks], ["Pictures and files", a.library]].map(([k, v]) => [h("dt", {}, k), h("dd", {}, countsWords(v))])));
 }
 
 /** Every real game or world the designs here belong to (#/p/<world>/sources). */
@@ -269,9 +269,7 @@ function draw(L) {
   const contradictions = foldSec(L, "Contradictions", L.check.fact, null, L.check.el);
   const sources = sourcesSec(L, films);
   clear(L.el).appendChild(h("div", { class: "fl-work wd" },
-    h("div", { class: "wd-head" },
-      h("h1", { class: "wd-title" }, d.title || d.name),
-      d.format_line ? h("p", { class: "small faint" }, d.format_line) : null),
+    h("div", { class: "wd-head" }, h("h1", { class: "wd-title" }, d.title || d.name)),
     sec("Films", films.length, [button("New film", { kind: "primary small", onClick: () => openFilmAdd(L.ctx) })],
       films.length ? h("div", { class: "wd-films" }, films.map((f) => filmRow(L, f))) : h("p", { class: "muted" }, "No films in this world yet.")),
     worldAttention(L),

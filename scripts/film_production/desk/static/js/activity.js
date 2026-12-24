@@ -6,6 +6,7 @@ import { api } from "./api.js";
 import { h, add, clear, fmt, button, modal, spinner, emptyState, errorText, toast } from "./ui.js";
 import { refusalView } from "./form.js";
 import { textRows } from "./compare.js";
+import { afterSave, note } from "./bar.js";
 
 const WHO = { director: "You", claude: "Claude", gemini: "Gemini" };
 /** A value in words; a time the ledger holds (UTC) in the desk's own way. */
@@ -84,27 +85,11 @@ export async function openUndo(ctx, { n = "last", item, label }) {
   view.focus();
 }
 
-/** The news of a save or a run with its Undo. `n`: the change's number, from the answer to the save: one press undoes it,
- * and a refusal says why. Without it, `item` (its thread key) and `label`: what goes back is shown first. */
+/** The news of a save or a run with its Undo, over the bar. `n`: the change's number, from the answer to the save. Without
+ * it, `item` (its thread key) and `label`: what goes back is shown first. `after`: a form that is still open reads itself again. */
 export function toastUndo(ctx, words, { n, item, label, after } = {}) {
-  if (!n) return void toast(item ? [words, " ", button("Undo", { small: true, onClick: () => openUndo(ctx, { item, label }) })] : words, "ok", item ? 15000 : undefined);
-  const undo = button("Undo", { small: true, onClick: async () => {
-    undo.disabled = true;
-    try {
-      const p = await api.revertPreview(ctx.project, n);
-      if (p.refused) return void toast(p.refused[0], "error");
-      await api.set(ctx.project, { op: "change.revert", n: p.n, seen: p.seen });
-      toast("Undone", "ok");
-    } catch (e) {
-      toast(errorText(e), "error");
-    } finally {
-      const el = undo.closest(".toast");
-      if (el) el.remove();
-    }
-    if (after) after(); // a form that is still open reads itself again
-    if (ctx.refreshAll) ctx.refreshAll().catch(() => {});
-  } });
-  toast([words, " ", undo], "ok", 15000);
+  if (n) return void afterSave(ctx, { change: { n } }, words, { after });
+  note(words, item ? [button("Undo", { small: true, onClick: () => openUndo(ctx, { item, label }) })] : []);
 }
 
 /** The row of an item's More that shows who changed it, and when (`key`: its thread key). */

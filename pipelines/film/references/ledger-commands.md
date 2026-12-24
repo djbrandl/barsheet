@@ -61,10 +61,11 @@ fp made <p> <scene:|shot:|job:|cast:|location:ID> [<property,...> hand|ai] [--js
 fp shots <p> <sid> import <plan.md | cutlist_vNNN.json | legacy shotlist.md> [--boards-dir D]
     # plan.md shot table (must pass beats_check): shots <sid>_<id>, range_s summed from dur; cutlist json: range_s
     #   and lens from the build; else the legacy table. --boards-dir registers D/<id>_*.png as each shot's board.
-fp shot <p> <sid> add|set <shot_id> [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--action ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
-    # add needs --range; on set "" clears a field. --asked (also scene, job, cast, location): the director asked for it in words,
+fp shot <p> <sid> add|set <shot_id> [--name "..."] [--range a b] [--beats ...] [--beat ...] [--size ...] [--lens MM] [--height ...] [--angle ...] [--move ...] [--intent ...] [--location ...] [--cast a,b] [--action ...] [--why ...] [--staging ...] [--asked] [--cut-out ...] [--keyframe [on|off]]
+    # add needs --range, or --after <shot> --length S (the shots behind it move along); set --length S or --step earlier|later moves them too.
+    #   --name: what the page calls it, a few words; on set "" clears a field. --asked (also scene, job, cast, location): the director asked for it in words,
     #   so a model may change what they set by hand
-fp shot <p> <sid> remove <shot_id>                          # refused while a job or a board/paint version holds it
+fp shot <p> <sid> remove <shot_id> [--from-runs]            # refused while a job (without --from-runs) or a board/paint version holds it
 fp art <p> <scope> <kind> add <path-or-dir> [--note "..."] [--parent vN] [--film F]   # then the one in use
     # a prompt from a file outside the world is copied into jobs/<jid>/ and the copy is registered (adopt too)
     # film:<fid>: story script (.md) | project: song (.md), and story script of --film F or the only film
@@ -94,7 +95,7 @@ fp art <p> <scope> <kind> remove <vN>|older|all [--expect v1,v2] [--film F]
 fp review <p> <scope> <kind> <vN> keep|unkeep|use [--note "..."] [--t SEC]   # the director's, each optional
     # keep: a mark for a version they like; use: go back to an earlier version (or forward again)
 fp note <p> <scope> [<kind> <vN> | take <N>] --text "..." [--t SEC] [--by director|claude]
-fp job <p> <sid> add <jid> --duration S [--shots a,b] [--target seedance|happywan|h3] [--route R] [--quality Q] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N] [--pictures JSON]   # a new job sends the sheets and plates of its shots' cast and places and the style's example pictures; --pictures '[{"cast": NAME}, {"location": NAME}]': only those
+fp job <p> <sid> add <jid> --duration S [--name "..."] [--shots a,b] [--target seedance|happywan|h3] [--route R] [--quality Q] [--grade draft|final] [--clip <job clip>] [--blockout vN] [--video P] [--images N] [--audio N] [--pictures JSON]   # a new job sends the sheets and plates of its shots' cast and places and the style's example pictures; --pictures '[{"cast": NAME}, {"location": NAME}]': only those
     # a draft unless --grade final; --route defaults from the target (h3-local, else
     #   fal-seedance or happywan); --clip: the slice_jobs clip, blockout version from jobs.json beside it, --blockout overrides
 fp job <p> <sid> set <jid> [--shots a,b] [--duration S] [--target T] [--route R] [--quality 480p|720p|1080p|prime-480p|prime-720p|prime-1080p (HappyWan only)] [--video P] [--images N] [--audio N]
@@ -155,6 +156,7 @@ fp report <p> list [--item KEY] [--json]
 fp take <p> <jid> add <path> [--usd X] [--request-id ID] [--note "..." [--t SEC]] [--date ISO] [--verdict approved|rejected|pending] [--symptom K ...]
 fp take <p> <jid> <N> approve|reject [--note "..."] [--t SEC] [--symptom K ...]
     # --symptom (repeatable) only with a rejection: identity place look voice acting staging camera missing pacing artefact sound other
+fp take <p> <jid> <N> name --name "..."                     # what the page calls it; without one, after what the director wrote about it
 fp take <p> <jid> <N> price --usd X [--note "..."]           # a failed run's charge, confirmed on the dashboard
 fp audio <p> <sid> add <path> --kind song|voice|sfx [--label T] [--at SEC] [--in SEC] [--gain DB] [--line lNN [--voice-id ID] [--model M]]   # also: list
 fp line <p> <sid> add --who <Name|narrator> --text T [--voice-id ID] [--at SEC] [--note T] [--pos k]   # ledger-sound.md

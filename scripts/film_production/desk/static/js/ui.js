@@ -3,6 +3,7 @@
 import { richText } from "./markdown.js";
 import { api, ApiError } from "./api.js";
 import { face, titled } from "./icons.js";
+import { told } from "./names.js";
 
 /**
  * Build an element. attrs: {class, dataset: {}, on: {event: fn}, style: {}, attrs: {raw attributes}, ...properties}.
@@ -93,6 +94,14 @@ export const fmt = {
     const d = iso ? new Date(iso) : null;
     return !d || Number.isNaN(d.getTime()) ? "" : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
   },
+  /** How long ago, in the largest unit that says it. */
+  ago(iso) {
+    const s = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (!(s >= 0) || s < 90) return "just now";
+    const [n, one] = s < 5400 ? [s / 60, "minute"] : s < 129600 ? [s / 3600, "hour"] : [s / 86400, "day"];
+    const r = Math.round(n);
+    return `${r} ${one}${r === 1 ? "" : "s"} ago`;
+  },
   /** ISO text -> "9 Nov 2026, 16:12" (local). */
   datetime(iso) {
     const d = iso ? new Date(iso) : null;
@@ -129,7 +138,7 @@ export function pill(state, text) {
  * `chosen` is the version shown, `current` the one in use; onPick(v) on a change.
  */
 export function versionSelect(versions, chosen, current, label, onPick) {
-  const words = (x) => [x.v, x.mark, x.v === current ? "in use" : ""].filter(Boolean).join(" · ");
+  const words = (x) => [String(x.v).replace(/^v(\d+)$/, "Version $1"), x.mark, x.v === current ? "in use" : ""].filter(Boolean).join(", ");
   const sel = h("select", { class: "select ver-select", attrs: { "aria-label": label } }, versions.map((x) => h("option", { value: x.v }, words(x))));
   sel.value = chosen;
   sel.addEventListener("change", () => onPick(sel.value));
@@ -215,12 +224,12 @@ export function isTyping(event) {
 
 /** The message to show for a failed call. */
 export function errorText(e) {
-  return e instanceof ApiError ? e.message : "Something went wrong on this page. Reload and try again.";
+  return e instanceof ApiError ? told(e.message) : "Something went wrong on this page. Reload and try again.";
 }
 
 /** A refusal as one sentence and its further lines, for a dialog's text. */
 export function refusalWords(e) {
-  return [errorText(e), ...(e && Array.isArray(e.lines) ? e.lines.map(String) : [])].join(" ");
+  return [errorText(e), ...(e && Array.isArray(e.lines) ? e.lines.map((x) => told(String(x))) : [])].join(" ");
 }
 
 // ----------------------------------------------------------------------------- toasts

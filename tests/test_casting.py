@@ -177,8 +177,7 @@ def test_a_job_that_starts_from_a_frame_or_was_written_by_hand_is_not_asked_for_
     assert gaps(p, "j9")["lines"] == []
 
 
-def test_the_shots_page_puts_the_mending_press_before_start():
-    js = ROOT / "scripts/film_production/desk/static/js"
-    shots, runs = ((js / f).read_text(encoding="utf-8") for f in ("views/shots.js", "runs.js"))
-    assert 'op: "job.ref.fill"' in shots and "fix: () => picturesFix(job)" in shots
-    assert runs.index("      fix,") < runs.index('h("div", { class: "row wrap" }, go));')
+def test_the_runs_page_puts_the_mending_press_before_start():
+    shots = (ROOT / "scripts/film_production/desk/static/js/views/shots.js").read_text(encoding="utf-8")
+    assert 'op: "job.ref.fill"' in shots and 'label: unsent.length ? "Send its pictures"' in shots
+    assert "first: !!(unsent.length || unnamed.length)" in shots  # then it is the main press, and Start stands beside it

@@ -13,13 +13,15 @@ export function stepHref(world, film, step, item) {
   if (!film) return w;
   let h = `${w}/f/${encodeURIComponent(film)}`;
   const hasItem = item != null && item !== "";
-  // The strip home is the bare film address; a strip selection is film/<item>.
-  if (step && (step !== "film" || hasItem)) {
+  if (step && step !== "film") { // the bare address is the Film page
     h += `/${step}`;
     if (hasItem) h += `/${encodeURIComponent(item)}`;
   }
   return h;
 }
+
+/** The page of one piece of a film by its key: a job on Runs, a scene on Storyboard. */
+export const pieceHref = (world, film, key) => stepHref(world, film, String(key).startsWith("job:") ? "shots" : "storyboard", String(key).slice(String(key).indexOf(":") + 1));
 
 /** The world's spend: the Spend section of its page. */
 export const spendHref = (world) => `${stepHref(world)}/spend`;

@@ -10,6 +10,7 @@ import { h, add, clear, button, spinner, errorText, modal, fmt } from "./ui.js";
 import { itemHref } from "./form.js";
 import { goesOn } from "./arrivals.js";
 import { reviewPanel } from "./reviewpanel.js";
+import { told, titleOf, inWords } from "./names.js";
 
 const POLL_MS = 2000;
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -98,7 +99,7 @@ export function sendsRows(sends, { plain = false } = {}) {
 
 /** What is missing or changed before a run, beside the button that starts it: said, never in the way. */
 export function missingView(notices) {
-  return arr(notices).length ? h("div", { class: "rn-missing small" }, h("b", {}, "Missing or changed (the run starts all the same)"), listOr(arr(notices).map(String), "")) : null;
+  return arr(notices).length ? h("div", { class: "rn-missing small" }, h("b", {}, "Missing or changed (the run starts all the same)"), listOr(arr(notices).map((x) => told(String(x))), "")) : null;
 }
 
 /** The facts of a quote, as rows [label, value]; a null row is left out. Shared with the paid take on Runs. */
@@ -151,7 +152,7 @@ function quoteView(kind, q) {
   if (kind === "local") {
     return [
       facts([
-        ["What will run", `the local H3 render of job ${q.job || ""}${q.mode ? `, ${q.mode}` : ""}${q.grade ? `, meant as a ${q.grade}` : ""}`],
+        ["What will run", `${titleOf(`job:${q.job}`)}, on H3${q.grade ? `, meant as a ${q.grade}` : ""}`],
         ["On", `this PC's ComfyUI${q.target ? ` (target ${q.target})` : ""}`],
         ["Cost", "no charge: it runs on this PC's GPU"],
         timeRow(q.time),
@@ -202,7 +203,8 @@ function quoteView(kind, q) {
  * {el, stop()}. Nothing runs until the director presses Start. `press` (a still): the panel was opened by the press that
  * makes it, so it starts when the server says one press is enough (one_press in desk/runs.py). `against()` (a local take): what
  * the job itself has against a run, listed beside Start with the rest; `fix()`: the press that mends one of them, or null. `done(run)`: called in place
- * of the last lines when the run that goes here made all it was asked for.
+ * of the last lines when the run that goes here made all it was asked for. `page` ({facts, changed}): the panel stands on a page with a
+ * bar (Runs): what it would send goes into `facts`, and its presses are the bar's, from `now()` after each `changed()`.
  */
 export function runPanel(ctx, it) {
   const K = KIND[it.kind];
@@ -240,6 +242,7 @@ export function runPanel(ctx, it) {
   }
 
   function paint() {
+    if (it.page) return paintPage();
     const keepFocus = document.activeElement && body.contains(document.activeElement) ? document.activeElement.dataset.rn : null;
     clear(body);
     if (S.other) add(body, h("p", { class: "small amber" }, S.other));
@@ -285,8 +288,30 @@ export function runPanel(ctx, it) {
     }
   }
 
+  /** On a page with a bar: only the run that is going, how it ended and a refusal's own lines stand here. */
+  function paintPage() {
+    clear(body);
+    if (S.phase === "idle" && !S.other && S.looked) return void prepare();
+    if (S.phase === "running") {
+      const since = elapsedText();
+      S.elapsedEl = since ? h("span", { class: "mono" }, since) : null;
+      add(body, h("div", { class: "rn-state", attrs: { role: "status" } }, spinner(), " Being made on this PC", since ? [", ", S.elapsedEl, " so far."] : ".", " You can leave this page."));
+    } else if (S.run && S.run.state !== "done" && (S.phase === "ended" || S.earlier)) {
+      const r = S.run;
+      add(body, h("div", { class: "rn-end amber", attrs: { role: "status" } }, `${S.earlier ? "The last render" : "The render"}${r.ended ? `, ended ${fmt.datetime(r.ended)}` : ""}: ${r.outcome || r.state}`),
+        toolLines([r.said ? `last line: ${r.said}` : "", r.report ? `report: ${r.report}` : "", r.log ? `log: ${r.log}` : ""].filter(Boolean)));
+    }
+    if (S.error) refusal(body, S.error);
+    if (S.quote) add(clear(it.page.facts), quoteView(it.kind, S.quote));
+    clock();
+    it.page.changed();
+  }
+
+  /** Where it stands, for the bar: {phase, quote, run, earlier, other, error}. */
+  const now = () => ({ phase: S.looked ? S.phase : "preparing", quote: S.quote, run: S.run, earlier: !!S.earlier, other: S.other, error: S.error });
+
   function stopButton() {
-    const b = button(S.stopping ? "Stopping..." : "Stop", { small: true, title: "Takes this job out of ComfyUI; any other job there goes on", onClick: async () => {
+    const b = button(S.stopping ? "Stopping..." : "Stop", { small: true, title: "Takes this render out of ComfyUI; anything else there goes on", onClick: async () => {
       if (S.stopping) return;
       S.stopping = true;
       S.error = null;
@@ -389,7 +414,7 @@ export function runPanel(ctx, it) {
       S.error = null;
       if (!S.earlier && it.done && el.isConnected && run.state === "done" && (!run.n || run.made === run.n)) return void it.done(run);
     } else if (busy && S.phase !== "running") {
-      S.other = `${(busy.kind || it.kind) === "still" ? "A picture is being made" : `A ${RUN_WORDS[busy.kind] || RUN_WORDS[it.kind]} is going`} for ${busy.project && busy.project !== project ? `the world ${busy.project}` : "this project"} (${String(busy.job || busy.key || busy.scene || "another item").replace(":", " ")}); a start now would be refused.`;
+      S.other = `${(busy.kind || it.kind) === "still" ? "A picture is being made" : `A ${RUN_WORDS[busy.kind] || RUN_WORDS[it.kind]} is going`} ${busy.project && busy.project !== project ? `for the world ${busy.project}` : `now${busy.job ? `: ${inWords(`job:${busy.job}`)}` : busy.scene ? `: ${inWords(`scene:${busy.scene}`)}` : ""}`}; a start would be refused.`;
     }
     if (el.isConnected) paint();
     if (S.phase === "running" || busy) S.timer = setTimeout(poll, POLL_MS);
@@ -402,10 +427,12 @@ export function runPanel(ctx, it) {
     try { S.model = await api.model(project); } catch { S.model = null; }
     await poll();
     S.opening = false;
+    S.looked = true;
+    if (it.page && S.phase === "idle") paint();
     if (!S.other && el.isConnected && !filled() && (S.phase === "idle" || S.earlier)) prepare(!!it.press);
     else if (it.press) paint();
   });
-  return { el, stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
+  return { el, now, start: () => start(), prepare: () => prepare(), stop: () => { clearTimeout(S.timer); clearInterval(S.tick); S.tick = 0; } };
 }
 
 /** A dialog holding one run panel. `title` defaults to the kind's own words; `it.closed()` when it closes. `it.told(run)`:

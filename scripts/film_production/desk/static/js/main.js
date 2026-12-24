@@ -12,10 +12,13 @@ import { api } from "./api.js";
 import { h, add, clear, fmt, toast, errorText, button, closeOverlays, overlayOpen, openFile } from "./ui.js";
 import { icon } from "./icons.js";
 import { setReviewStarter } from "./form.js";
-import { STEPS, STEP_LABELS, stepHref, spendHref, runningHref, QUEUE_HREF } from "./nav.js";
+import { STEPS, STEP_LABELS, stepHref, pieceHref, spendHref, runningHref, QUEUE_HREF } from "./nav.js";
 import { bindKeys } from "./keys.js";
 import { openJump } from "./jump.js";
 import { openUndo } from "./activity.js";
+import { setNames, setScene, say } from "./names.js";
+import { setBar, note } from "./bar.js";
+import { crumbs, onPath } from "./path.js";
 import board, { newProject } from "./views/board.js";
 import film from "./views/film.js";
 import world, { openFilmAdd, spentWords, overBudget, showSpend } from "./views/world.js";
@@ -33,12 +36,13 @@ import cut from "./views/cut.js";
 import { mountPanel, PLATFORM_SPACE } from "./claude.js";
 import { loadFilm, layFilm, buildStrip } from "./filmstrip.js";
 import { sceneView } from "./sceneview.js";
-import { placeIn, stand, placeOf, placeHref, itemAt, carrierOf } from "./place.js";
-import { openJobAdd, openShotAdd } from "./forms.js";
+import { placeIn, stand, see, placeOf, placeHref, itemAt, carrierOf } from "./place.js";
+import { openJobAdd, openSceneAdd } from "./forms.js";
+import { addShot } from "./newshot.js";
 
 // a film's pages: "" is its strip (Film); the rest are the steps in order
 const PAGES = {
-  "": { view: film, focus: "the strip" },
+  "": { view: film, focus: "the film" },
   idea: { view: idea, focus: "the idea" },
   script: { view: script, focus: "the script and its spoken lines" },
   storyboard: { view: storyboard, focus: "the storyboard" },
@@ -55,6 +59,7 @@ const els = {
   top: document.getElementById("topbar"),
   head: document.getElementById("head"),
   view: document.getElementById("view"),
+  main: document.getElementById("main"),
   dock: document.getElementById("dock"),
 };
 // below 1100 px the conversation is a sheet over the page, opened from the top bar
@@ -103,8 +108,7 @@ function parseHash() {
   if (parts[2] !== "f") return { project, legacy: { tab: parts[2], params: parts.slice(3) } };
   if (!parts[3]) return { project, legacy: { tab: "enter", params: [] } };
   const step = parts[4] || "";
-  // film/<key>: the strip with a stretch selected; params keep the old shape ["film", key]
-  if (step === "film") return { project, film: parts[3], tab: "", params: parts.slice(4) };
+  if (step === "film") return { project, legacy: { tab: "film", params: parts.slice(5), film: parts[3] } }; // one piece of the film, as older links name it
   if (step && !STEPS.includes(step)) return { project, legacy: { tab: "unknown", params: [], film: parts[3] } };
   return { project, film: parts[3], tab: step, params: parts.slice(5) };
 }
@@ -151,7 +155,7 @@ async function legacyTarget(project, { tab, params, film: named }) {
       const key = params[0] || "";
       const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
       const fid = kind === "scene" ? ofScene(id) : kind === "job" ? ofJob(id) : null;
-      return fid ? stepHref(project, fid, "film", key) : fallback("");
+      return fid ? pieceHref(project, fid, key) : fallback("");
     }
     case "text":
       return fallback("idea");
@@ -190,7 +194,6 @@ function ctx() {
     item: onFilmPage && state.tab && p.length ? p.join("/") : null,
     params: p,
     arrival: routeSeq, // moves on when the director goes somewhere, also to the address already open; not on a refresh
-    head: state.tab === "" && onFilmPage ? els.head : null,
     runChanged: state.runChanged,
     data: state.data,
     health: state.health,
@@ -297,6 +300,7 @@ async function route() {
     if (seq !== routeSeq) return;
     state.film = r.film;
     state.data = data;
+    setNames(data.names);
     panel.retitle();
   }
   state.tab = r.tab;
@@ -307,6 +311,8 @@ async function route() {
     else if (!r.params.length) state.params = [itemAt(r.tab, placeIn(r.project, r.film))].filter(Boolean); // no place named: where they stood
   }
   state.take = null;
+  setScene(r.film && IN_SCENE.includes(r.tab) ? here().scene : null);
+  if (projectChanged) note(null);
   renderTop();
 
   if (projectChanged || filmChanged || module !== state.view) {
@@ -316,7 +322,10 @@ async function route() {
     clear(els.head);
     renderHead();
     clear(els.view);
+    els.view.classList.remove("framed");
     els.view.scrollTop = 0;
+    setBar(null);
+    onPath([]);
     setFocus(defaultFocus());
     try {
       await module.mount(els.view, ctx());
@@ -366,6 +375,7 @@ function defaultFocus() {
 /** What Claude is told the director is looking at; the film is named in every label on a film's page. */
 function setFocus(focus) {
   let f = focus;
+  if (f && f.label && state.film && state.tab && state.project) see(state.project, state.film, location.hash, `${STEP_LABELS[state.tab]}: ${say(f.label).replace(/^the (?=Run|Scene|Shot)/, "")}`);
   if (f && f.job && (state.tab === "shots" || state.tab === "pick")) shown(f);
   const ff = filmFacts();
   if (f && ff && typeof f.label === "string") {
@@ -435,9 +445,11 @@ async function refreshProject() {
   const data = await api.project(name, fid);
   if (name !== state.project || fid !== state.film) return data;
   state.data = data;
+  setNames(data.names);
   if (panel) panel.retitle();
   renderTop();
   renderHead();
+  renderPath();
   refreshProjects().catch(() => {});
   return data;
 }
@@ -612,7 +624,6 @@ function worldMenu() {
   const list = (state.projects && state.projects.projects) || [];
   const d = state.project ? state.data : null;
   const label = state.project ? worldTitle() : "All worlds";
-  const queued = (state.projects && state.projects.queued) || 0;
   return topMenu(label, `${label}: choose a world`, (close) => [
     menuGroup("Worlds", list.map((p) => menuItem(p.title || p.name, {
       lead: worldPicture(p), waiting: p.waiting, on: p.name === state.project, title: p.format_line || p.name, act: close,
@@ -621,14 +632,11 @@ function worldMenu() {
     }))),
     menuGroup("Go to", [
       menuItem("All worlds", { lead: "all", on: state.tab === "board", href: "#/", act: close }),
-      menuItem("Run queue", { lead: "queue", on: state.tab === "runs", href: QUEUE_HREF, act: close, end: queued ? h("span", { class: "count" }, String(queued)) : null }),
       menuItem("Find and go to", { lead: "find", act: jump, end: h("kbd", {}, "J") }),
     ]),
     menuGroup("Do", [
-      d ? menuItem("Undo the last change", { lead: "revert", act: () => { close(); openUndo(ctx(), { item: "project", label }); } }) : null,
       menuItem("New world", { lead: "add", act: () => { close(); newProject(ctx()); } }),
     ]),
-    toolLines(),
   ], { title: d && d.format_line ? d.format_line : "" });
 }
 
@@ -681,11 +689,29 @@ function stepNav() {
   return h("nav", { class: "top-nav", attrs: { "aria-label": "Steps of the film" } }, ["film", ...STEPS].map(link));
 }
 
-/** The way to Waiting on you, on every page. Its count is of every world, so it is a plain figure: a filled one is a step's. */
+/** What is not a step of the film: the world's settings, the queue, the tools and what each is wired to. */
+function settingsMenu() {
+  const d = state.project ? state.data : null;
+  const queued = (state.projects && state.projects.queued) || 0;
+  const menu = topMenu("Settings", "Settings and tools", (close) => [
+    menuGroup("Go to", [
+      d ? menuItem("This world: films, look, money", { lead: "world", href: stepHref(d.name, null), act: close }) : null,
+      menuItem("What waits to run", { lead: "queue", on: state.tab === "runs", href: QUEUE_HREF, act: close, end: queued ? h("span", { class: "count" }, String(queued)) : null }),
+      menuItem("Tools and keys", { lead: "health", on: state.tab === "health", href: "#/health", act: close }),
+      menuItem("Improve the platform", { lead: "settings", on: state.tab === "platform", href: "#/platform", act: close }),
+    ]),
+    d ? menuGroup("Do", [menuItem("Undo the last change", { lead: "revert", act: () => { close(); openUndo(ctx(), { item: "project", label: worldTitle() }); } })]) : null,
+    toolLines(),
+  ]);
+  menu.classList.add("right");
+  return menu;
+}
+
+/** The way to what needs the director, on every page, with how much there is in every world. */
 function waitingLink() {
   const n = ((state.projects && state.projects.projects) || []).reduce((sum, p) => sum + (p.waiting || 0), 0);
-  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Takes to pick and runs that failed, in every world", attrs: { "aria-label": n ? `Waiting on you, in every world: ${n}` : "Waiting on you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
-    "Waiting on you", n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null);
+  return h("a", { class: "top-platform top-waiting", href: "#/waiting", title: "Takes to pick, runs that failed, and what fell behind a change", attrs: { "aria-label": n ? `For you: ${n}` : "For you", ...(state.tab === "waiting" ? { "aria-current": "page" } : {}) } },
+    n ? h("b", { attrs: { "aria-hidden": "true" } }, String(n)) : null, "For you");
 }
 
 let dockToggle = null;
@@ -718,10 +744,8 @@ function renderTop() {
       d ? h("a", { class: "top-spend", href: spendHref(d.name), title: `${budget ? `${spent} ${spentOn}. ` : ""}${overBudget(ff) ? "Over this film's budget. " : ""}${unpriced ? `${unpriced} ${unpriced === 1 ? "take" : "takes"} not priced. ` : ""}Open the world's spend`,
         attrs: budget ? { "aria-label": `${spent} ${spentOn}${overBudget(ff) ? ", over its budget" : ""}` } : {}, on: { click: showSpend } }, // no address changes when it is open already
         h("b", { class: overBudget(ff) ? "red" : "" }, spent), budget ? null : ` ${spentOn}`) : null,
-      toolLines(),
       waitingLink(),
-      h("a", { class: "top-platform", href: "#/health", title: "What each tool is wired to, what answers, what a key is missing for", attrs: state.tab === "health" ? { "aria-current": "page" } : {} }, "Health"),
-      h("a", { class: "top-platform", href: "#/platform", attrs: state.tab === "platform" ? { "aria-current": "page" } : {} }, "Platform"),
+      settingsMenu(),
       dockToggle));
   if (panel) panel.repaint(); // the panel may have come or gone
 }
@@ -734,9 +758,19 @@ const here = () => placeIn(state.project, state.film);
 /** Stand somewhere else without leaving the page: the links to the other steps and the scene view follow. */
 function moveTo(at) {
   stand(state.project, state.film, at);
+  setScene(at.scene);
   renderTop();
   renderHead();
 }
+
+/** Under the scene's rows, or under the top bar: the world, the film and what is open in it. */
+function renderPath() {
+  const el = document.getElementById("path");
+  const ff = filmFacts();
+  const own = state.project && state.data ? [[`World: ${worldTitle()}`, stepHref(state.project, null)], ...(ff ? [[`Film: ${ff.title || ff.id}`, stepHref(state.project, ff.id)]] : [])] : [];
+  crumbs(el, own);
+}
+window.addEventListener("path", renderPath);
 
 /** Runs and Pick say which job, and which take, they show: the place follows when the address left it open. */
 function shown({ job, take }) {
@@ -766,33 +800,27 @@ function buildScene(F) {
     return all.find((l) => l[0] === "you") || all.find((l) => l[0] === "stop") || all.find((l) => l[0] === "machine") || null;
   };
   const go = (step, item) => navigate(stepHref(name, fid, step, item));
-  const jobStep = tab === "pick" ? "pick" : "shots";
   const addJob = (shotIds) => openJobAdd(ctx(), scene.id, (jid) => go("shots", jid), shotIds);
   return sceneView({
     scenes: board, scene: scene, jobs, at, take: state.take, step: tab, earlier: state.earlier || jobs.some((j) => j.id === at.job && !j.on_ladder),
     lampOf: (jid) => lamps.get(jid) || null, lampOfScene,
-    onScene: (sid) => go(tab, tab === "storyboard" ? sid : `scene:${sid}`),
+    // another scene opens on the same step; the one that is open opens as itself
+    onScene: (sid) => (sid === scene.id || tab === "storyboard" ? go("storyboard", sid) : go(tab, `scene:${sid}`)),
     onShot: (s) => {
-      const off = at.shot === s.id; // pressed again: let go
       const jb = carrierOf(jobs, s.id);
-      if (tab !== "storyboard" && (jb ? jb.id : null) !== at.job) return go(tab, `shot:${s.id}`);
-      moveTo({ scene: scene.id, shot: off ? null : s.id, job: off && tab === "storyboard" ? null : jb && jb.id });
-      if (state.view && state.view.show) state.view.show();
-      return undefined;
+      stand(name, fid, { scene: scene.id, shot: s.id, job: jb && jb.id });
+      navigate(`${stepHref(name, fid, "storyboard", scene.id)}/${encodeURIComponent(s.id)}`);
     },
     onJob: (j) => {
       stand(name, fid, { scene: scene.id, job: j.id });
-      go(jobStep, j.id);
+      go("shots", j.id);
     },
+    onAddScene: () => openSceneAdd(ctx(), (sid) => go("storyboard", sid)),
     onTake: (j, n) => navigate(`${stepHref(name, fid, "pick", j.id)}/${n}`),
-    onNoShot: () => openShotAdd(ctx(), scene.id),
+    onNoShot: (g) => addShot(ctx(), scene, g),
     onNoRun: (some) => addJob(some.map((s) => s.id)),
-    onLoose: () => {
-      if (tab !== "storyboard") go("storyboard", scene.id);
-      else if (state.view && state.view.showLoose) state.view.showLoose();
-    },
+    onLoose: () => go("storyboard", scene.id),
     onEarlier: () => { state.earlier = !state.earlier; renderHead(); },
-    end: tab === "shots" ? button("Add a job", { small: true, onClick: () => addJob() }) : null,
   });
 }
 
@@ -811,7 +839,7 @@ async function renderHead(fresh = false) {
   const name = state.project;
   const fid = state.film;
   if (!name || !fid || state.tab === "" || !state.data) {
-    if (!name || !fid) {
+    if (!name || !fid || state.tab === "") {
       stopHead();
       clear(els.head);
     }
@@ -829,6 +857,7 @@ async function renderHead(fresh = false) {
   if (tab !== "cut" && IN_SCENE.includes(tab)) {
     const el = buildScene(F);
     const old = els.head.querySelector(".sv");
+    if (el && old && el.outerHTML === old.outerHTML) return; // nothing in it changed: its pictures stay as they are
     const [key, left] = [old && old.contains(document.activeElement) ? document.activeElement.dataset.key : null, old ? old.querySelector(".sv-scroll").scrollLeft : 0];
     stopHead();
     clear(els.head);
@@ -839,6 +868,11 @@ async function renderHead(fresh = false) {
     if (again) again.focus({ preventScroll: true });
     return;
   }
+  if (!(state.data.scenes || []).length) { // nothing to draw a strip of
+    stopHead();
+    clear(els.head);
+    return;
+  }
   const p = state.params;
   const selected = tab === "cut" && p[0] ? `scene:${p[0]}` : null;
   stopHead();
@@ -847,7 +881,7 @@ async function renderHead(fresh = false) {
     selected,
     onPick: (st) => {
       if (state.tab === "cut") navigate(stepHref(name, fid, state.tab, st.sid));
-      else navigate(stepHref(name, fid, "film", st.select));
+      else navigate(pieceHref(name, fid, st.select));
     },
   });
   clear(els.head).appendChild(headStrip.el);
@@ -983,7 +1017,7 @@ async function start() {
   mountDockEdge();
   panel = mountPanel(els.dock, { health: state.health, onTurnDone, refreshThreads, threads: threadList, setDock, panelShown, navMark, follow: followTo, changed, viewCtx: () => ctx() });
   setReviewStarter((change) => panel.review({ change })); // a save pressed with "agent review"
-  bindKeys({ root: els.view, dock: els.dock, view: () => state.view, jump });
+  bindKeys({ root: els.main, dock: els.dock, view: () => state.view, jump });
   // one key to the composer: "/" outside a field, or Ctrl+/ anywhere
   document.addEventListener("keydown", (e) => {
     if (e.key !== "/" || e.altKey || e.metaKey || overlayOpen() || !state.space) return;

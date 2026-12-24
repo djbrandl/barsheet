@@ -70,7 +70,7 @@ function say(text) {
   said = document.getElementById("toasts").lastElementChild;
 }
 
-const NOTHING = "No take on this page waits for your pick. Waiting on you lists those that do.";
+const NOTHING = "No take on this page waits for your pick. For you lists those that do.";
 
 /** root: the page; dock: the conversation; view(): the page's module; jump(): opens the jump box. */
 export function bindKeys({ root, dock, view, jump }) {
@@ -101,6 +101,11 @@ export function bindKeys({ root, dock, view, jump }) {
   };
 
   function rule(where, verdict) {
+    const v = view();
+    if (where === root && v && v.rule) { // the one thing the page is about, ruled in its bar
+      const answer = v.rule(verdict);
+      if (answer !== false) return answer ? say(answer) : null;
+    }
     const list = itemsIn(where);
     if (!list.length) return nothing();
     const gone = where === root && !!at && !list.some((el) => el.dataset.rules === at.key);

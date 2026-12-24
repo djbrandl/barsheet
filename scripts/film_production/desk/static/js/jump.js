@@ -5,12 +5,14 @@
 import { api } from "./api.js";
 import { h, add, clear, modal, spinner, errorText } from "./ui.js";
 import { stepHref } from "./nav.js";
+import { titleOf, known, withNames } from "./names.js";
+import { takeSays } from "./sceneview.js";
 import { unsavedText } from "./keys.js";
 import { waitTitle, textRowHref } from "./views/film.js";
 import { pageOf } from "./views/waiting.js";
 
 const SHOWN = 50;
-const KINDS = { film: "Film", scene: "Scene", cast: "Cast", place: "Place", shot: "Shot", job: "Job", take: "Take", version: "Version" };
+const KINDS = { film: "Film", scene: "Scene", cast: "Cast", place: "Place", shot: "Shot", job: "Run", take: "Take", version: "Version" };
 const ORDER = Object.keys(KINDS);
 const arr = (x) => (Array.isArray(x) ? x : []);
 const enc = encodeURIComponent;
@@ -41,7 +43,7 @@ function hrefOf(world, x, film) {
 }
 
 /** A take's verdict, or a version's mark. */
-const stateOf = (x) => (x.kind === "take" ? (x.verdict === "pending" ? "waiting on you" : x.verdict || "") : x.mark || "");
+const stateOf = (x) => (x.kind === "take" ? takeSays(x.verdict) : x.mark || "");
 
 const plain = (s) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const wordsOf = (s) => plain(s).split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || w).filter(Boolean);
@@ -49,29 +51,30 @@ const wordsOf = (s) => plain(s).split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}
 /** Every thing the worlds hold as {kind, name, sub, href, file, world}, the open film's first, then the open world's. */
 export function entriesOf(worlds, here = {}) {
   const out = [];
-  for (const world of worlds) {
+  for (const world of worlds) withNames(world.names, () => {
     const films = arr(world.films);
     const mine = world.name === here.project;
     const film = (mine && films.find((f) => f.id === here.film)) || films[0];
     const titles = new Map(films.map((f) => [f.id, f.title || f.id]));
-    const scenes = new Map(arr(world.items).filter((x) => x.kind === "scene").map((x) => [x.id, x.name || x.id]));
+    const scenes = new Map(arr(world.items).filter((x) => x.kind === "scene").map((x) => [x.id, titleOf(`scene:${x.id}`)]));
     for (const x of arr(world.items)) {
       const ruled = x.kind === "take" || x.kind === "version";
-      const name = String(ruled ? waitTitle(x) : x.name || x.id);
+      const key = x.kind === "take" ? `take:${x.take.job}/${x.take.n}` : `${x.kind}:${x.id}`;
+      const name = String(["scene", "shot", "job", "take"].includes(x.kind) && known(key) ? titleOf(key) : x.kind === "take" ? `Take ${x.take.n}` : ruled ? waitTitle(x) : x.name || x.id);
       const sub = [
-        x.kind !== "scene" && x.scene ? scenes.get(x.scene) : x.kind === "scene" && name !== x.id ? x.id : "",
+        x.kind !== "scene" && x.scene ? scenes.get(x.scene) : "",
         x.kind !== "film" && films.length > 1 ? titles.get(x.film) : "",
         worlds.length > 1 ? world.title : "",
         ruled ? stateOf(x) : "",
         x.current ? "in use" : "",
-      ].filter(Boolean).join(" · ");
+      ].filter(Boolean).join(", ");
       out.push({
         kind: KINDS[x.kind], name, sub, href: hrefOf(world, x, film && film.id), file: x.file || null, world: world.name,
         near: mine ? (x.film && x.film === here.film ? 0 : 1) : 2, order: ORDER.indexOf(x.kind),
-        words: wordsOf(name), title: plain(name), more: `${plain(`${KINDS[x.kind]} ${sub} ${x.scene || ""}`)}`,
+        words: wordsOf(name), title: plain(name), more: `${plain(`${KINDS[x.kind]} ${sub} ${x.scene || ""} ${x.id || (x.take ? `${x.take.job} ${x.take.n}` : "")}`)}`,
       });
     }
-  }
+  });
   return out.sort((a, b) => a.near - b.near || a.order - b.order);
 }
 

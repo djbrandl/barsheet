@@ -4,6 +4,8 @@
 // pressing the hole is the way to fill it. Runs and Takes come in when the scene has some.
 
 import { h, add } from "./ui.js";
+import { titleOf, shortTitle, nameOf, numberOf } from "./names.js";
+import { MODELS, sizeWords } from "./words.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const num = (x) => typeof x === "number" && Number.isFinite(x);
@@ -105,8 +107,19 @@ export function litBy(at, scene, jobs) {
   return { shots: new Set(shots.map((s) => s.id)), beats: new Set(shots.flatMap((s) => arr(s.beats))), jobs: new Set(job ? [job.id] : []) };
 }
 
+/** A shot as it came in its run's take (the one in the cut, else the newest with a file): {file, n, at (seconds)}, or null. */
+export function frameOf(job, shots, shot) {
+  const takes = arr(job.takes).filter((t) => t.file && t.file.exists && t.file.url && t.file.kind === "video" && !t.failed);
+  const take = takes.find((t) => t.verdict === "approved") || takes[takes.length - 1];
+  if (!take || arr(shot.range_s).length !== 2) return null;
+  const from = Math.min(...arr(shots).filter((s) => arr(job.shots).includes(s.id) && arr(s.range_s).length === 2).map((s) => s.range_s[0]));
+  return { file: take.file, n: take.n, at: round(shot.range_s[0] - from + (shot.range_s[1] - shot.range_s[0]) * 0.4) };
+}
+
 // ----------------------------------------------------------------------------- the picture
-const VERDICTS = { approved: "picked", rejected: "rejected", pending: "waiting on you", superseded: "superseded", retired: "retired" };
+const VERDICTS = { approved: "in the cut", rejected: "set aside", pending: "waits for you", superseded: "an earlier pick", retired: "put away" };
+/** "in the cut", "waits for you": where a take stands, as every page says it. */
+export const takeSays = (v) => VERDICTS[v || "pending"] || String(v);
 const verdictOf = (v) => (v in VERDICTS ? v : v ? "none" : "pending");
 const secs = (x) => String(Math.round(x * 10) / 10);
 
@@ -131,7 +144,8 @@ function oneStop(lane) {
 /**
  * opts: {scenes: [{id, name}], lampOfScene(id), scene (of the storyboard), jobs, at ({scene, shot, job}), take (the one shown),
  * lampOf(job id), step, earlier (bool), end (nodes at the bar's right end)} and what a press does: onScene(id),
- * onShot(shot), onJob(job), onTake(job, n), onNoShot(), onNoRun(shots), onLoose(), onEarlier().
+ * onShot(shot), onJob(job), onTake(job, n), onNoShot(gap), onNoRun(shots), onLoose(), onEarlier(), onAddScene(). The row that
+ * holds the open thing has its name in ink; the open thing itself is `chosen`, what belongs to it is lit.
  */
 export function sceneView(o) {
   const { scene, jobs, at } = o;
@@ -139,37 +153,50 @@ export function sceneView(o) {
   const lit = litBy(at, scene, jobs);
   const pos = (x) => ({ left: `${(x.a / V.length) * 100}%`, width: `${((x.b - x.a) / V.length) * 100}%` });
   /** One thing on the clock. */
-  const cell = (x, { key, cls = "", title, on = false, press }, ...inside) => h("button", {
-    type: "button", class: `sv-cell ${cls}${on ? " lit" : ""}`, style: pos(x), title, dataset: { key },
+  const chosen = { storyboard: at.shot ? "Shots" : "", shots: "Runs", pick: "Takes" }[o.step] || "";
+  const cell = (x, { key, cls = "", title, on = false, open = false, press }, ...inside) => h("button", {
+    type: "button", class: `sv-cell ${cls}${on ? " lit" : ""}${open ? " chosen" : ""}`, style: pos(x), title, dataset: { key },
     attrs: { "aria-label": title, ...(cls.includes("hole") ? {} : { "aria-pressed": on ? "true" : "false" }) }, on: { click: press },
   }, inside);
   const row = (name, cls, inside) => h("div", { class: `sv-row ${cls}`, attrs: { role: "group", "aria-label": name } },
-    h("div", { class: "sv-label" }, name), oneStop(h("div", { class: "sv-lane" }, inside)));
+    h("div", { class: `sv-label${name === chosen ? " now" : ""}` }, name), oneStop(h("div", { class: "sv-lane" }, inside)));
   const lamp = (l) => (l ? h("span", { class: `fs-lamp ${l[0]}`, title: l[1] }) : null);
 
   const shotCell = (x) => {
     const s = x.shot;
     const p = s.pictures || {};
     const pic = [p.board && p.board.file, p.still, arr(p.previs)[0]].find((f) => f && f.exists && f.url && f.kind === "image");
-    return cell(x, { key: `sv:shot:${s.id}`, cls: "sv-shot", on: lit.shots.has(s.id), press: () => o.onShot(s), title: `Shot ${s.short}, ${secs(x.a)} to ${secs(x.b)} s${s.size ? `, ${s.size}` : ""}` },
-      pic ? h("img", { src: pic.url, alt: "", loading: "lazy" }) : null, h("b", {}, s.short), h("span", {}, s.size || ""));
+    const run = jobs.filter((j) => j.on_ladder && !j.replaces && arr(j.shots).includes(s.id)).pop();
+    const came = !pic && run ? frameOf(run, scene.shots, s) : null; // with no picture of its own, as it came in a take
+    return cell(x, { key: `sv:shot:${s.id}`, cls: "sv-shot", on: lit.shots.has(s.id), open: chosen === "Shots" && at.shot === s.id, press: () => o.onShot(s), title: `${titleOf(`shot:${s.id}`)}, ${secs(x.a)} to ${secs(x.b)} s${s.size ? `, ${sizeWords(s.size)}` : ""} (${s.short})` },
+      pic ? h("img", { src: pic.url, alt: "", loading: "lazy" }) : came ? h("video", { src: `${came.file.url}#t=${came.at}`, preload: "metadata", muted: true, tabindex: "-1", attrs: { "aria-hidden": "true" } }) : null,
+      h("span", { class: "sv-two" }, h("b", {}, shortTitle(`shot:${s.id}`)), h("small", {}, sizeWords(s.size))));
   };
   const jobCell = (x) => {
     const j = x.job;
     const old = !j.on_ladder;
     const l = o.lampOf(j.id);
-    return cell(x, { key: `sv:job:${j.id}:${x.a}`, cls: `sv-job${old ? " old" : ""}`, on: lit.jobs.has(j.id), press: () => o.onJob(j),
-      title: [`Job ${j.id}`, j.grade || "final", j.prompt ? `prompt ${j.prompt.v}` : "no prompt yet", j.replaces ? `it ${j.replaces}` : "", old ? "earlier: another job carries its shots now" : "", l ? l[1] : ""].filter(Boolean).join(", ") },
-      lamp(l), h("b", {}, j.id), h("span", {}, [j.grade || "final", j.prompt ? `prompt ${j.prompt.v}` : "no prompt yet"].join(", ")));
+    const key = `job:${j.id}`;
+    const made = arr(j.shots).filter((id) => shotAt.has(id)).map((id) => shotAt.get(id));
+    const makes = made.length === V.shots.length && made.length > 1 ? "the whole scene" : made.length ? `${made.length === 1 ? "shot" : "shots"} ${made.join(", ")}` : "no shots yet";
+    const said = [nameOf(key).toLowerCase() === makes || /^Shots? \d/.test(nameOf(key)) ? "" : `makes ${makes}`, MODELS[j.target] || "", j.prompt ? "" : "no prompt yet"].filter(Boolean).join(", ");
+    return cell(x, { key: `sv:job:${j.id}:${x.a}`, cls: `sv-job${old ? " old" : ""}`, on: lit.jobs.has(j.id), open: chosen === "Runs" && at.job === j.id, press: () => o.onJob(j),
+      title: [titleOf(key), said, old ? "earlier: a newer run makes its shots now" : "", l ? l[1] : "", `(${j.id})`].filter(Boolean).join(", ") },
+      lamp(l), h("span", {}, h("b", {}, shortTitle(key)), said ? `, ${said}` : ""));
   };
-  const takesUnder = (x) => (x.first && arr(x.job.takes).length ? h("div", { class: `sv-takes${x.job.takes.length * 48 > ((x.b - x.a) / V.length) * 900 ? " tight" : ""}`, style: pos(x) }, x.job.takes.map((t) => {
+  const takesUnder = (x) => (x.first && arr(x.job.takes).length ? h("div", { class: `sv-takes${x.job.takes.length * 130 > ((x.b - x.a) / V.length) * 900 ? " tight" : ""}`, style: pos(x) }, x.job.takes.map((t) => {
     const v = verdictOf(t.verdict);
     const shown = !!o.take && o.take.job === x.job.id && o.take.n === t.n;
-    const words = `Take ${t.n} of ${x.job.id}: ${VERDICTS[v] || t.verdict}`;
+    const key = `take:${x.job.id}/${t.n}`;
+    const state = t.failed ? "failed" : VERDICTS[v] || t.verdict;
+    const words = `${titleOf(key)}: ${state}`;
+    const file = t.file && t.file.exists && t.file.url && t.file.kind === "video" ? t.file : null;
     return h("button", { type: "button", class: `sv-take${shown ? " shown" : ""}${lit.jobs.has(x.job.id) ? " lit" : ""}`, title: words, dataset: { key: `sv:take:${x.job.id}/${t.n}` },
-      attrs: { "aria-label": words, "aria-pressed": shown ? "true" : "false" }, on: { click: () => o.onTake(x.job, t.n) } }, h("span", { class: `dot ${v}` }), h("span", { class: "sv-n" }, String(t.n)));
+      attrs: { "aria-label": words, "aria-pressed": shown ? "true" : "false" }, on: { click: () => o.onTake(x.job, t.n) } }, file ? h("video", { src: `${file.url}#t=1`, preload: "metadata", muted: true, tabindex: "-1", attrs: { "aria-hidden": "true" } }) : null,
+      h("span", { class: "sv-two" }, h("b", {}, shortTitle(key)), h("small", { class: v === "pending" && !t.failed ? "you" : "" }, state)));
   })) : null);
 
+  const shotAt = new Map(V.shots.map((x) => [x.shot.id, (numberOf(`shot:${x.shot.id}`).match(/\d+/) || [""])[0]]));
   const rows = [];
   if (arr(scene.beats).length) {
     rows.push(row("Beats", "sv-beats", V.beats.map((x) => cell(x, { key: `sv:beat:${x.beat.n}`, cls: "sv-beat", on: lit.beats.has(x.beat.n), title: `Beat ${x.beat.n}: ${x.beat.text || ""}`,
@@ -177,25 +204,26 @@ export function sceneView(o) {
     h("span", {}, `${x.beat.n}. ${x.beat.text || ""}`)))));
   }
   rows.push(row("Shots", "sv-shots", [V.shots.map(shotCell),
-    V.gaps.map((g) => cell(g, { key: `sv:gap:${g.a}`, cls: "hole", title: `${secs(g.a)} to ${secs(g.b)} s: no shot yet. Add one`, press: () => o.onNoShot() }, h("span", {}, "no shot yet")))]));
-  if (scene.shots.length && (jobs.length || o.step !== "storyboard")) {
+    V.gaps.map((g) => cell(g, { key: `sv:gap:${g.a}`, cls: "hole", title: `${secs(g.a)} to ${secs(g.b)} s: no shot yet. Add one`, press: () => o.onNoShot(g) }, h("span", {}, "no shot yet")))]));
+  if (scene.shots.length) {
     V.lanes.forEach((lane, i) => {
       rows.push(row("Runs", `sv-runs${i ? " more" : ""}`, [lane.map(jobCell), i ? null : V.holes.map((g) => cell(g, {
-        key: `sv:hole:${g.shots[0].id}`, cls: "hole", title: `${g.shots.map((s) => s.short).join(", ")}: no run yet. Add one`, press: () => o.onNoRun(g.shots) }, h("span", {}, "no run yet")))]));
+        key: `sv:hole:${g.shots[0].id}`, cls: "hole", title: `${g.shots.map((s) => titleOf(`shot:${s.id}`)).join(", ")}: no run yet. Add one`, press: () => o.onNoRun(g.shots) }, h("span", {}, "no run yet")))]));
       if (lane.some((x) => arr(x.job.takes).length)) rows.push(row("Takes", `sv-takerow${i ? " more" : ""}`, lane.map(takesUnder)));
     });
   }
 
   const tab = (s) => {
     const on = s.id === scene.id;
-    return h("button", { type: "button", class: `sv-tab${on ? " on" : ""}`, dataset: { key: `sv:scene:${s.id}` }, attrs: on ? { "aria-current": "true" } : {}, on: { click: () => o.onScene(s.id) } }, lamp(o.lampOfScene(s.id)), s.name || s.id);
+    return h("button", { type: "button", class: `sv-tab${on ? " on" : ""}`, dataset: { key: `sv:scene:${s.id}` }, attrs: on ? { "aria-current": "true" } : {}, on: { click: () => o.onScene(s.id) } }, lamp(o.lampOfScene(s.id)), titleOf(`scene:${s.id}`));
   };
   const note = (words, press, key) => h("button", { type: "button", class: "sv-note", dataset: { key }, on: { click: press } }, words);
   const el = h("section", { class: "sv", attrs: { "aria-label": `The scene ${scene.name || scene.id}` } },
     h("div", { class: "sv-bar" },
-      h("nav", { class: "sv-tabs", attrs: { "aria-label": "Scenes" } }, o.scenes.map(tab)),
+      h("nav", { class: "sv-tabs", attrs: { "aria-label": "Scenes" } }, o.scenes.map(tab),
+        h("button", { type: "button", class: "sv-tab add", dataset: { key: "sv:add" }, on: { click: () => o.onAddScene() } }, "+ Scene")),
       V.loose.length ? note(`${V.loose.length} ${V.loose.length === 1 ? "beat has" : "beats have"} no shot yet`, () => o.onLoose(), "sv:loose") : null,
-      V.earlier && o.step !== "storyboard" ? note(o.earlier ? "Hide earlier runs" : `${V.earlier} earlier ${V.earlier === 1 ? "run" : "runs"}`, () => o.onEarlier(), "sv:earlier") : null,
+      V.earlier ? note(o.earlier ? "Hide earlier runs" : `${V.earlier} earlier ${V.earlier === 1 ? "run" : "runs"}`, () => o.onEarlier(), "sv:earlier") : null,
       h("span", { class: "spacer" }), o.end || null));
   return add(el, h("div", { class: "sv-scroll" }, h("div", { class: "sv-rows", style: { minWidth: `${72 + Math.max(V.shots.length, 1) * 64}px` } }, rows)));
 }

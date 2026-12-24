@@ -7,15 +7,21 @@ import { h } from "./ui.js";
 const INLINE = /(`[^`\n]+`|\*\*[^\n]+?\*\*|(?<![\w*])\*[^\s*](?:[^*\n]*[^\s*])?\*(?![\w*])|\[added(?::[^\]\n]*)?\])/;
 
 /** Inline `code`, **bold**, *italic* and a draft's [added] mark to nodes; everything else stays literal text. */
+let words = null; // while a reply is drawn: how its plain text and a code in it are said (names.js)
+
 function inline(text) {
   const out = [];
   for (const part of text.split(INLINE)) {
     if (!part) continue;
-    if (/^`[^`\n]+`$/.test(part)) out.push(h("code", { class: "md-code" }, part.slice(1, -1)));
+    if (/^`[^`\n]+`$/.test(part)) {
+      const code = part.slice(1, -1);
+      const said = words && !/\s/.test(code) ? words(code) : code;
+      out.push(said === code ? h("code", { class: "md-code" }, code) : h("span", { title: code }, said));
+    }
     else if (/^\*\*[^\n]+\*\*$/.test(part)) out.push(h("strong", {}, inline(part.slice(2, -2))));
     else if (/^\*[^*\n]+\*$/.test(part)) out.push(h("em", {}, inline(part.slice(1, -1))));
     else if (/^\[added(?::[^\]\n]*)?\]$/.test(part)) out.push(h("span", { class: "md-added", title: "Claude added this" }, part));
-    else out.push(part);
+    else out.push(words ? words(part) : part);
   }
   return out;
 }
@@ -127,7 +133,7 @@ function blockNode(block) {
 }
 
 /**
- * Show `text` in `container`. `state` ({blocks: []}) is kept by the caller between calls: a block that has not changed keeps
+ * Show `text` in `container`. `state` ({blocks: [], words?: (text) => text}) is kept by the caller between calls: a block that has not changed keeps
  * its node, so only the block still growing is rebuilt on each delta and a selection in earlier text survives.
  */
 export function renderRich(container, text, state) {
@@ -137,7 +143,9 @@ export function renderRich(container, text, state) {
     const key = JSON.stringify(block);
     const old = state.blocks[i];
     if (old && old.key === key) return;
+    words = state.words || null;
     const node = blockNode(block);
+    words = null;
     if (old) old.node.replaceWith(node);
     else container.appendChild(node);
     state.blocks[i] = { key, node };

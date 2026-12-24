@@ -8,7 +8,7 @@
 // as the next one (nextmessage.js).
 
 import { api } from "./api.js";
-import { h, clear, button, spinner, errorText, fmt, modal, toast, overlayOpen } from "./ui.js";
+import { h, add, clear, button, spinner, errorText, fmt, modal, toast, overlayOpen } from "./ui.js";
 import { icon, relabel } from "./icons.js";
 import { itemHref, itemLabel } from "./form.js";
 import { readyButton } from "./runs.js";
@@ -17,6 +17,8 @@ import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
 import { GEMINI, READS, MODELS, ALLOWANCE, UNPROVEN, stepOf, answering, goesTo, switched, whoOf, modelName } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
 import { renderRich } from "./markdown.js";
+import { known, titleOf, told } from "./names.js";
+import { turnEnded } from "./bar.js";
 
 const FOLLOW_KEY = "film-desk.follow";
 const MODEL_KEY = "film-desk.model."; // + the world: the model the director picked there
@@ -80,7 +82,7 @@ const clock = (ms) => {
 function directorNode(text, mode) {
   return h("div", { class: "rev-cl-msg user" },
     h("div", { class: "rev-cl-who" }, "You", MODE_TAG[mode] ? h("span", { class: "rev-cl-mode" }, MODE_TAG[mode]) : null),
-    h("div", { class: "rev-cl-text" }, text));
+    h("div", { class: "rev-cl-text" }, told(text)));
 }
 
 /**
@@ -121,7 +123,7 @@ function storedReplyNode(turn, opinion = false) {
   if (Array.isArray(turn.actions) && turn.actions.length) text = withoutActions(text, turn.actions);
   if (text.trim()) {
     const run = h("div", { class: "rev-cl-run" });
-    renderRich(run, text, { blocks: [] });
+    renderRich(run, text, { blocks: [], words: told });
     el.appendChild(run);
   }
   const names = (x) => [...new Set((Array.isArray(x) ? x : []).filter((n) => typeof n === "string" && n))];
@@ -213,6 +215,7 @@ export function mountPanel(el, shell) {
   noteBtn.setAttribute("aria-haspopup", "dialog");
   const slot = h("div", { class: "rev-cl-slot" }); // holds the current thread's message list
   const box = h("textarea", { class: "textarea rev-cl-box", rows: 3, attrs: { "aria-label": "Message" } });
+  const about = h("div", { class: "rev-cl-about", hidden: true }); // what "this" means in a message: the thing open on the page
 
   // the overflow menu: the other conversations, Routines, Note a learning, Hide
   const moreSummary = h("summary", { class: "btn small ghost", attrs: { "aria-label": "More: other conversations, routines, note a learning, hide" } }, "More");
@@ -330,6 +333,7 @@ export function mountPanel(el, shell) {
     buildBar,
     nextBar,
     switchLine,
+    about,
     h("div", { class: "rev-cl-input" }, box, sendBtn),
     h("details", { class: "rev-cl-modes" }, setWords,
       h("div", { class: "rev-cl-by" }, h("label", { class: "rev-cl-by-field" }, h("span", { class: "small muted nowrap" }, "Answered by"), modelSel), modelsLink),
@@ -658,7 +662,13 @@ export function mountPanel(el, shell) {
     followLabel.hidden = plat;
     box.disabled = none;
     box.title = none ? MISSING : "";
-    box.placeholder = `${plat ? "Ask the platform specialist" : general ? `Ask ${who} about this world` : `Ask ${who} about ${t.label}`}  ( / to write here)`;
+    const open = general && !plat && focus && focus.thread && known(focus.thread) ? titleOf(focus.thread) : "";
+    about.hidden = !open;
+    if (about.dataset.said !== open) {
+      about.dataset.said = open;
+      add(clear(about), "About: ", h("b", {}, open));
+    }
+    box.placeholder = `${plat ? "Ask the platform specialist" : open ? "Say what to change, or ask" : general ? `Ask ${who} about this world` : `Ask ${who} about ${t.label}`}  ( / to write here)`;
     const r = runningT(t.project);
     const full = going || (!!r && !!next.of(t.project));
     relabel(sendBtn, r || going ? "Send next" : "Send");
@@ -1143,7 +1153,7 @@ export function mountPanel(el, shell) {
           if (typeof ev.delta !== "string" || !ev.delta) break;
           doing("Writing the answer");
           if (!run) {
-            run = { text: "", el: h("div", { class: "rev-cl-run" }), state: { blocks: [] } };
+            run = { text: "", el: h("div", { class: "rev-cl-run" }), state: { blocks: [], words: told } };
             add(run.el);
           }
           run.text += ev.delta;
@@ -1224,6 +1234,7 @@ export function mountPanel(el, shell) {
       }
       if (!changesBox.firstChild) t.extras = t.extras.filter((x) => x !== extraRec);
       follow(t);
+      turnEnded(halted);
       let drawn = null;
       if (!destroyed) {
         if (halted) next.halt(t.project, halted);

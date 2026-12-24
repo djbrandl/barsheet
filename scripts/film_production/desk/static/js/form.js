@@ -7,6 +7,7 @@
 import { api } from "./api.js";
 import { h, add, clear, button, field, errorText } from "./ui.js";
 import { stepHref } from "./nav.js";
+import { told, known, inWords } from "./names.js";
 
 const enc = encodeURIComponent;
 
@@ -120,6 +121,7 @@ export function itemHref(project, key, model, film = null) {
 export function itemLabel(key, model) {
   const k = String(key || "");
   if (k === "project") return "the world";
+  if (known(k)) return inWords(k);
   if (k.startsWith("film:")) {
     const [fid, part] = k.slice(5).split("/");
     const f = ((model && model.films) || []).find((x) => x.id === fid);
@@ -141,7 +143,7 @@ export function threadOf(key) {
 // ----------------------------------------------------------------------------- after a save
 /** What the tool wants the director to know about a save, each a plain sentence: its notices, not what it did. */
 export const saveNotices = (res) => (Array.isArray(res && res.lines) ? res.lines : [])
-  .map((x) => /^(?:notice|note|warning): (.+)$/.exec(x)).filter(Boolean).map((m) => m[1][0].toUpperCase() + m[1].slice(1));
+  .map((x) => /^(?:notice|note|warning): (.+)$/.exec(x)).filter(Boolean).map((m) => told(m[1][0].toUpperCase() + m[1].slice(1)));
 
 /** "Saved", its notices, and "What no longer agrees" (item, text, cause), each row linking to its item. */
 export function resultView(project, res, model) {
@@ -157,7 +159,7 @@ export function resultView(project, res, model) {
 // What no longer agrees, by the kind fp gives it, in words.
 const AFFECTED_WORDS = {
   "stale-take": "made from older inputs",
-  "stale-package": "package out of date",
+  "stale-package": "older than what it sends",
   "changed-file": "file changed",
   length: "lengths disagree",
   "older-than": "older than what it follows",
@@ -180,10 +182,10 @@ export function affectedList(project, affected, model, title) {
       return h("li", {},
         h("div", { class: "fm-aff-head" },
           named
-            ? h("a", { class: "fm-aff-item", href }, x.text)
-            : [h("a", { class: "fm-aff-item", href }, itemLabel(x.item, model)), x.text ? h("span", { class: "small" }, `: ${x.text}`) : null],
+            ? h("a", { class: "fm-aff-item", href }, told(x.text))
+            : [h("a", { class: "fm-aff-item", href }, itemLabel(x.item, model)), x.text ? h("span", { class: "small" }, `: ${told(x.text)}`) : null],
           x.kind ? h("span", { class: "pill stale" }, AFFECTED_WORDS[x.kind] || x.kind.replace(/-/g, " ")) : null),
-        x.cause ? h("div", { class: "small faint" }, x.cause) : null);
+        x.cause ? h("div", { class: "small faint" }, told(x.cause)) : null);
     })));
 }
 
@@ -217,7 +219,7 @@ export function refusalView(e) {
   const lines = e && Array.isArray(e.lines) ? e.lines.filter((x) => typeof x === "string" && x.trim()) : [];
   return h("div", { class: "fm-refusal", attrs: { role: "alert" } },
     h("div", { class: "hint red" }, errorText(e)),
-    lines.length ? h("div", { class: "fm-lines" }, lines.map((l) => h("div", { class: "fm-line mono small" }, l))) : null);
+    lines.length ? h("div", { class: "fm-lines" }, lines.map((l) => h("div", { class: "fm-line small" }, told(l)))) : null);
 }
 
 // ----------------------------------------------------------------------------- values

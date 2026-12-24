@@ -1,0 +1,122 @@
+"""What each thing of a world is called on the page: its place in the order and its name, never its code. A shot, a run and a
+take have a name of their own (`name`), written first by a model and changed by the director; without one they are called
+after what they hold: a shot after what happens in it, a run after the shots it makes, a take after what the director said
+of it."""
+from __future__ import annotations
+
+import re
+
+WORDS = 7
+LOOSE = set("a an the and or but as at by for from in into of on onto over to up with his her their its he she it they that which while so".split())  # no word to end on
+MODELS = {"h3": "H3 on this PC", "seedance": "Seedance", "happywan": "HappyWan"}
+KINDS = {"scene": "Scene", "shot": "Shot", "job": "Run", "take": "Take", "line": "Line"}
+
+
+def short(text, words: int = WORDS) -> str:
+    """The first few words of a text: up to its first full stop, comma or the like, without a direction set before a colon."""
+    s = re.sub(r"\[[^\]]*\]", "", " ".join(str(text or "").split())).strip().strip("\"\u201c\u201d'")
+    s = re.sub(r"^[^:.,;\"\u201c]{1,30}:\s+", "", s)
+    s = re.sub(r"^(?:in )?slow motion[,.:]?\s+", "", s, flags=re.I)
+    s = re.split(r"[.,;:!?](?:\s|[\"\u201d]|$)|[\"\u201c\u201d]|\s[-\u2013\u2014]\s|\s\(", s, maxsplit=1)[0].strip()
+    said = s.split()
+    if len(said) > words:
+        said = said[:words]
+        while len(said) > 2 and said[-1].lower() in LOOSE:
+            said.pop()
+    s = " ".join(said)
+    return s[:1].upper() + s[1:] if s else ""
+
+
+def in_order(sc: dict) -> list[dict]:
+    """A scene's shots as they come: by their times when each has one."""
+    shots = [x for x in sc.get("shots") or [] if isinstance(x, dict) and x.get("id")]
+    if all(isinstance(x.get("range_s"), list) and len(x["range_s"]) == 2 for x in shots):
+        return sorted(shots, key=lambda x: x["range_s"][0])
+    return shots
+
+
+def shot_name(sh: dict) -> str:
+    return next((x for x in (short(sh.get(k)) for k in ("action", "beat", "intent", "why")) if x), "No action yet")
+
+
+def _spans(ns: list[int]) -> str:
+    out = []
+    for n in sorted(ns):
+        if out and out[-1][1] == n - 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    said = [str(a) if a == b else f"{a} to {b}" if b > a + 1 else f"{a} and {b}" for a, b in out]
+    return ("Shot " if len(ns) == 1 else "Shots ") + ", ".join(said)
+
+
+def run_name(jb: dict, order: dict, said: dict) -> str:
+    """order: {shot id: its number in the scene}; said: {shot id: its name}."""
+    mine = [x for x in jb.get("shots") or [] if x in order]
+    if not mine:
+        return "No shots yet"
+    if len(mine) == len(order) and len(order) > 1:
+        return "The whole scene"
+    return said[mine[0]] if len(mine) == 1 else _spans([order[x] for x in mine])
+
+
+def take_name(t: dict) -> str:
+    for n in t.get("notes") or []:
+        if isinstance(n, dict) and n.get("by") in (None, "director") and (name := short(n.get("text"))):
+            return name
+    return MODELS.get(t.get("target"), "")
+
+
+def book(data: dict) -> dict:
+    """{thread key: {"n": its number or null, "name", "own": whether the name is its own, "scene": id or null}} of every
+    thing a page or a sentence can name."""
+    out: dict = {}
+
+    def put(key, n, row, spare, scene=None):
+        own = str((row or {}).get("name") or "").strip()
+        out[key] = {"n": n, "name": own or spare, "own": bool(own), "scene": scene}
+
+    for f in data.get("films") or []:
+        out[f"film:{f['id']}"] = {"n": None, "name": f.get("title") or "The film", "own": True, "scene": None}
+    seen: dict = {}
+    for sc in sorted((x for x in data.get("scenes") or [] if x.get("id")), key=lambda x: (str(x.get("film")), x.get("order") or 0)):
+        sid = sc["id"]
+        seen[sc.get("film")] = n_scene = seen.get(sc.get("film"), 0) + 1
+        put(f"scene:{sid}", n_scene, sc, "No name yet")
+        shots = in_order(sc)
+        for i, sh in enumerate(shots, 1):
+            put(f"shot:{sh['id']}", i, sh, shot_name(sh), sid)
+        order = {sh["id"]: i for i, sh in enumerate(shots, 1)}
+        said = {k: out[f"shot:{k}"]["name"] for k in order}
+        for i, jb in enumerate(sc.get("jobs") or [], 1):
+            put(f"job:{jb['id']}", i, jb, run_name(jb, order, said), sid)
+            for t in jb.get("takes") or []:
+                put(f"take:{jb['id']}/{t.get('n')}", t.get("n"), t, take_name(t), sid)
+        for i, ln in enumerate(sc.get("lines") or [], 1):
+            out[f"line:{sid}/{ln['id']}"] = {"n": i, "name": short(ln.get("text")), "own": True, "scene": sid}
+        spoken = {ln["id"]: short(ln.get("text")) for ln in sc.get("lines") or []}
+        for x in sc.get("audio") or []:
+            of = spoken.get((x.get("made_from") or {}).get("line"))
+            file = re.sub(r"\.\w+$", "", str(x.get("path") or "").replace("\\", "/").rpartition("/")[2])
+            out[f"audio:{sid}/{x['id']}"] = {"n": None, "name": f"Voice: {of}" if of else str(x.get("label") or x.get("title") or file or x.get("kind") or "Sound"),
+                                             "own": True, "scene": sid}
+    used: dict = {}
+    for e in data.get("library") or []:
+        who = [x for k in ("cast", "locations") for x in (e.get(k) if isinstance(e.get(k), list) else []) if isinstance(x, str)]
+        change = (e.get("parent") or {}).get("change") if isinstance(e.get("parent"), dict) else None
+        name = short(change) or (", ".join(who) + "'s picture" if who and isinstance(e.get("cast"), list) and e["cast"] else ", ".join(who)) or short(e.get("about")) or "Picture"
+        used[name] = n = used.get(name, 0) + 1
+        out[f"library:{e['id']}"] = {"n": None, "name": name if n == 1 else f"{name}, {n}", "own": False, "scene": None}
+    for k in data.get("locks") or []:
+        out[f"lock:{k['id']}"] = {"n": None, "name": str(k.get("title") or f"{k.get('owner') or ''} {k.get('kind') or 'words'}".strip()), "own": True, "scene": None}
+    return out
+
+
+def call(names: dict, key: str) -> str:
+    """"Shot 3. Her gaze climbs"; the key itself when nothing is known of it."""
+    x = names.get(key)
+    if x is None:
+        return key.partition(":")[2] or key
+    word = KINDS.get(key.partition(":")[0])
+    head = f"{word} {x['n']}" if word and x["n"] is not None else ""
+    return ". ".join(p for p in (head, x["name"]) if p)

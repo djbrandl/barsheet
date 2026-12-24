@@ -1,0 +1,146 @@
+// barsheet: the foot of every page. The bar holds what can be done with the thing that is open: one main press, at most
+// two others, and More; it never scrolls away. Over it one line says what the last save caused, with its Undo and the one
+// press that brings the rest up to date; it stays until the next save or until it is closed.
+
+import { h, add, clear, button, errorText, toast, moreMenu } from "./ui.js";
+import { icon, face } from "./icons.js";
+import { api } from "./api.js";
+import { startReview } from "./form.js";
+import { say, inWords, setNames, known } from "./names.js";
+
+const bar = () => document.getElementById("bar");
+const strip = () => document.getElementById("note");
+const arr = (x) => (Array.isArray(x) ? x : []);
+
+// ----------------------------------------------------------------------------- the bar
+/** A press for the bar: {label, icon, onClick or href, disabled, title, kind, key}. A node is taken as it is. */
+export function press(x, main = false) {
+  if (!x || x.nodeType) return x || null;
+  const inside = x.icon ? [icon(x.icon), x.label] : face(x.label);
+  const cls = `btn${main ? " primary" : ""}${x.kind ? ` ${x.kind}` : ""}`;
+  const el = x.href && !x.disabled ? h("a", { class: cls, href: x.href, title: x.title }, inside)
+    : h("button", { class: cls, type: "button", title: x.title, disabled: x.disabled, on: x.onClick ? { click: x.onClick } : {} }, inside);
+  el.dataset.key = `bar:${x.key || x.label}`;
+  if (x.rule) el.dataset.rule = x.rule;
+  return el;
+}
+
+/** What the bar shows: {state (words or nodes), main, others: [...], more: [[words, onClick]...], what (More's name)}; null: no bar. */
+export function setBar(spec) {
+  const el = bar();
+  const held = el.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const open = el.querySelector("details.more[open]");
+  if (open && spec && open.contains(document.activeElement)) return; // a menu being read is not pulled away by a refresh
+  clear(el);
+  el.hidden = !spec;
+  if (!spec) return;
+  const more = moreMenu(spec.what || "this", arr(spec.more));
+  if (more) more.querySelector(".btn.small").classList.remove("small");
+  add(el, h("div", { class: "bar-state", attrs: { role: "status" } }, spec.state || ""), arr(spec.others).map((x) => press(x)), press(spec.main, true), more);
+  const again = held && [...el.querySelectorAll("[data-key]")].find((x) => x.dataset.key === held);
+  if (again) again.focus({ preventScroll: true });
+}
+
+// ----------------------------------------------------------------------------- what a save caused
+const list = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
+/** The runs whose prompt a save left behind, and what else it caused, each cause once. Earlier takes and files the desk
+    writes again by itself are never in it: a take says on its own page what it was made from. */
+function sort(caused) {
+  const runs = new Map(); // job id -> {key, seconds}
+  const rest = [];
+  for (const x of arr(caused)) {
+    const kind = String(x.item || "").split(":")[0];
+    if (["stale-take", "stale-package", "apart"].includes(x.kind)) continue;
+    if (kind === "job" && (x.kind === "length" || x.kind === "older-than")) {
+      const was = runs.get(x.item) || { key: x.item, seconds: null };
+      const span = x.kind === "length" && /shots span ([\d.]+) s/.exec(x.text || "");
+      runs.set(x.item, { ...was, seconds: span ? Number(span[1]) : was.seconds });
+    } else rest.push(x);
+  }
+  return { runs: [...runs.values()], rest };
+}
+
+/** The runs brought up to what their shots are now: their length by the desk, their prompt by Claude. Starts no take. */
+export async function catchUp(ctx, runs) {
+  for (const r of runs) {
+    const x = known(r.key);
+    if (r.seconds && x) await api.set(ctx.project, { op: "job.set", scene: x.scene, id: r.key.slice(4), duration: r.seconds });
+  }
+  ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: runs.map((r) => briefMessage(r.key.slice(4), r.target)).join("\n\n") });
+  if (ctx.refreshAll) ctx.refreshAll().catch(() => {});
+}
+
+export const briefMessage = (id, target) => `Write a new version of the prompt of job ${id}${target === "happywan" ? " by HappyWan's guide (pipelines/film/08-happywan/prompt.md), with nothing left that fp package finds in it," : ""} that holds everything in its brief (fp brief): every shot, every picture by its label and what it is for, every spoken word, and the art style's words. Keep what already does. Start nothing.`;
+
+/** Take back one change by its number. -> whether it went back. */
+async function undo(ctx, n) {
+  try {
+    const p = await api.revertPreview(ctx.project, n);
+    if (p.refused) return void toast(p.refused[0], "error");
+    const res = await api.set(ctx.project, { op: "change.revert", n: p.n, seen: p.seen });
+    setNames(res.names);
+    note("Undone.");
+    const said = strip().firstChild;
+    setTimeout(() => { if (said && said.isConnected) note(null); }, 6000); // nothing is left to do with it
+    if (ctx.refreshAll) ctx.refreshAll().catch(() => {});
+    return true;
+  } catch (e) {
+    toast(errorText(e), "error");
+    return false;
+  }
+}
+
+/** The Undo of change `n`; done() once it went back. */
+export function undoButton(ctx, n, done) {
+  const b = button("Undo", { small: true, onClick: async () => {
+    b.disabled = true;
+    if (await undo(ctx, n) && done) await done();
+    b.disabled = false;
+  } });
+  return b;
+}
+
+/** One line over the bar. acts: buttons at its end. */
+export function note(words, acts = []) {
+  const el = strip();
+  clear(el);
+  delete el.dataset.turn;
+  el.hidden = !words;
+  if (!words) return;
+  add(el, h("div", { class: "note-words" }, words), acts, button("Close", { kind: "ghost small note-close", onClick: () => note(null) }));
+}
+
+/** A line that holds only while Claude works; when its turn ends (turnEnded) it says so. */
+export function noteTurn(words) {
+  note(words);
+  strip().dataset.turn = "going";
+}
+
+export function turnEnded(halted) {
+  const el = strip();
+  if (el && el.dataset.turn) note(halted ? "Claude stopped before it was done. The chat says why." : "Claude is done. The chat says what it changed.");
+}
+
+/** After a save: `said` ("Saved."), what it caused, Undo, and Claude's look at what else follows. `review`: that look begins at once. */
+export function afterSave(ctx, res, said = "Saved.", { review = false, after } = {}) {
+  if (!res) return;
+  setNames(res.names);
+  const { runs, rest } = sort(res.caused);
+  const first = arr(res.lines).map((x) => /^(?:notice|note|warning): (.+)$/.exec(x)).filter(Boolean)[0];
+  const words = [h("b", {}, said)];
+  if (runs.length) words.push(` The ${runs.length === 1 ? "prompt" : "prompts"} of ${list(runs.map((r) => inWords(r.key)))} ${runs.length === 1 ? "says" : "say"} it the old way.`);
+  else if (rest.length) words.push(` ${rest.length === 1 ? cap(say(rest[0].text)) : `${rest.length} other things were made before this change.`}`.replace(/([^.])$/, "$1."));
+  else if (first) words.push(` ${cap(say(first[1]))}`.replace(/([^.])$/, "$1."));
+  const n = res.change && res.change.n;
+  const busy = (fn) => async (e) => { const b = e.currentTarget; b.disabled = true; try { await fn(); } catch (err) { toast(errorText(err), "error"); } b.disabled = false; };
+  const acts = [];
+  if (runs.length) acts.push(button(`Have Claude rewrite ${runs.length === 1 ? "it" : "them"}`, { small: true, onClick: busy(async () => { await catchUp(ctx, runs); noteTurn("Claude is rewriting it. Nothing is started."); }) }));
+  else if (rest.length && ctx.project) acts.push(h("a", { class: "btn small", href: `#/p/${encodeURIComponent(ctx.project)}/out-of-date` }, "See them"));
+  if (n) acts.push(button("Undo", { small: true, onClick: busy(async () => { if (await undo(ctx, n) && after) after(); }) }));
+  if (res.change && review) toast(startReview(res.change));
+  else if (res.change && res.change.item) acts.push(button("What else does it touch?", { kind: "ghost small", title: "Claude reads what this was made from and what is made from it, and suggests what to do", onClick: () => toast(startReview(res.change)) }));
+  note(words, acts);
+}
+
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);

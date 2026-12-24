@@ -19,7 +19,7 @@ from pathlib import Path
 
 import fp
 import runs as film_runs
-from film_production.core import cut, files
+from film_production.core import cut, files, names
 
 log = logging.getLogger("film-desk.queue")
 
@@ -188,7 +188,7 @@ def in_flight(L: fp.Ledger, run: dict) -> tuple[str | None, bool]:
 
 def view(app) -> dict:
     """{going: [{kind, world, title, what, started, time}], rows: [row], unread, broken, total: {usd, priced, unpriced}}.
-    A row: {id, world, title, film, film_title, scene, job, state: waits | going | ended, said, kind, route, grade, usd,
+    A row: {id, world, title, name (what the page calls the run), film, film_title, scene, job, state: waits | going | ended, said, kind, route, grade, usd,
     usd_source, time, budget, cannot, blocked}. cannot: why this job cannot run at all; blocked: why nothing of it can be
     checked at this moment. budget counts a paid take that is going and the priced takes that stand before it, each once."""
     app.paid.busy()  # a run that ended while no desk was open is finished first
@@ -201,7 +201,7 @@ def view(app) -> dict:
     slot = next((g for g in going if g["kind"] in ("paid", "local", "still", "fetch", None)), None)
     turns = {g["world"] for g in going if g["kind"] == "turn"}
     saving = {g["world"] for g in going if g["kind"] == "archive"}
-    ledgers, titles, ahead, rows = {}, {}, {}, []  # ahead: {(world, film): dollars that will be spent before a row}
+    ledgers, titles, books, ahead, rows = {}, {}, {}, {}, []  # ahead: {(world, film): dollars that will be spent before a row}
 
     def world(name):
         if name not in ledgers:
@@ -209,11 +209,19 @@ def view(app) -> dict:
                 ledgers[name] = app.load(name)[0]
                 title = ledgers[name].data.get("title")
                 titles[name] = title if isinstance(title, str) and title else name
+                books[name] = names.book(ledgers[name].data)
             except Exception as exc:
                 ledgers[name] = None
                 titles[name] = name
                 log.info("the world %s of the run queue could not be read: %s", name, exc)
         return ledgers[name]
+
+    def called(g):
+        """What a run that goes is of, by the names of its world; "Another run" when that is not known."""
+        if g["world"] is not None:
+            world(g["world"])
+        book, key = books.get(g["world"], {}), str(g.get("what") or "")
+        return next((names.call(book, k) for k in (key, f"job:{key}", f"scene:{key}") if k in book), "Another run")
 
     for g in going:  # a paid take that is going: on record once its request is sent, counted here until then
         if g["kind"] == "paid" and g["usd"] and (L := world(g["world"])):
@@ -228,7 +236,8 @@ def view(app) -> dict:
         L = world(x["world"])
         state = "ended" if x["ended"] else "waits" if x["run"] is None else "going" if x["run"] in live else "ended"
         said = (x["ended"]["said"] if x["ended"] else NOT_SEEN) if state == "ended" else None
-        row = {**{k: x[k] for k in ("id", "world", "job")}, "title": titles[x["world"]], "state": state, "said": said,
+        row = {**{k: x[k] for k in ("id", "world", "job")}, "title": titles[x["world"]],
+               "name": names.call(books.get(x["world"], {}), f"job:{x['job']}"), "state": state, "said": said,
                "film": None, "film_title": None, "scene": None, "budget": None,
                "kind": None, "route": None, "grade": None, "usd": None, "usd_source": None, "time": None, "cannot": None,
                "blocked": None}
@@ -239,7 +248,7 @@ def view(app) -> dict:
                 sc = next((s for s in L.data["scenes"] if any(j.get("id") == x["job"] for j in s["jobs"])), None)
                 if sc:
                     f = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), {})
-                    row.update(film=f.get("id"), film_title=f.get("title"), scene=sc.get("name") or sc["id"])
+                    row.update(film=f.get("id"), film_title=f.get("title"), scene=names.call(books[x["world"]], f"scene:{sc['id']}"))
                 row.update(app.paid.estimate(x["world"], x["job"], L))
                 if row["usd"] is not None and state != "going" and not row["cannot"]:
                     film = (row["world"], row["film"])
@@ -250,15 +259,14 @@ def view(app) -> dict:
             row["cannot"] = exc.message
         except Exception:  # one odd value of a ledger stays with its row
             log.exception("the job %s of %s could not be read for the run queue", x["job"], x["world"])
-            row["cannot"] = "the desk could not read this job, or its film's money"
+            row["cannot"] = "the desk could not read this run, or its film's money"
         row["blocked"] = ("Claude is working in this world: a check waits until that ends." if row["world"] in turns else
-                          f"A run is going for {slot.get('what') or 'another job'}: one paid take or render at a time."
+                          f"{called(slot)} is going: one paid take or render at a time."
                           if slot else fp.ARCHIVING if row["world"] in saving else None)
         rows.append(row)
     for g in going:
-        if g["world"] is not None:
-            world(g["world"])
-        g["title"] = titles.get(g["world"])
+        name = called(g)
+        g.update(name=None if name == "Another run" else name, title=titles.get(g["world"]))
     waits = [r for r in rows if r["state"] != "going" and r["kind"] == "paid" and not r["cannot"]]
     priced = [r["usd"] for r in waits if r["usd"] is not None]
     return {"going": going, "rows": rows, "unread": unread, "broken": broken,

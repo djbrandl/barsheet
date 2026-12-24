@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, cut, files as files_, happywan, model, requests_store, sources, spoken  # noqa: E402
+from film_production.core import base, clock, cut, files as files_, happywan, model, names as names_, requests_store, sources, spoken  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -3383,6 +3383,12 @@ def _delete_file(L: Ledger, f: Path, named: tuple[set[str], set[str]]) -> str | 
     return None
 
 
+def positive(seconds: float) -> float:
+    if seconds <= 0:
+        raise refusal("A shot is longer than 0 s.")
+    return seconds
+
+
 def new_shot(shot_id: str) -> dict:
     return {"id": shot_id, "range_s": None, "beat": None, "size": None, "angle": None, "move": None,
             "location": None, "cast": [], "action": None, "cut_out": None, "keyframe_candidate": False,
@@ -3570,6 +3576,13 @@ def cmd_shot(a):
     if a.op == "remove":
         held = [k for k in KINDS["shot"] if slot("shot", shot, k)["versions"]]
         jobs = [jb["id"] for jb in sc["jobs"] if a.shot_id in (jb.get("shots") or [])]
+        if a.from_runs and not held:
+            for jb in sc["jobs"]:
+                jb["shots"] = [x for x in jb.get("shots") or [] if x != a.shot_id]
+            if shot in clock.timed(sc):  # those after it close up
+                start, end = shot["range_s"]
+                clock.place(sc, clock.later(sc, end, start - end, a.shot_id))
+            jobs = []
         if held or jobs:
             raise UserError(f"shot {a.shot_id} has " + "; ".join(
                 ([f"{', '.join(held)} versions"] if held else []) + ([f"jobs {', '.join(jobs)}"] if jobs else []))
@@ -3580,10 +3593,28 @@ def cmd_shot(a):
         return 0
     if a.op == "add":
         check_id(L.data, a.shot_id, "shot", sc)
+        if a.after is not None:
+            prev = next((x for x in clock.timed(sc) if x["id"] == a.after), None)
+            if prev is None:
+                raise refusal("The shot it would come after is not in this scene, or has no time.")
+            end, span = prev["range_s"][1], positive(a.length if a.length is not None else clock.NEW_S)
+            clock.place(sc, clock.later(sc, end, span, a.after))
+            a.range = [end, end + span]
         if a.range is None:
             raise UserError(f"Shot {a.shot_id} needs a time range (where it starts and ends in seconds) to be added.\n"
                             f"fp shot {L.cli} {sc['id']} add {a.shot_id} --range A B")
     changed = []
+    if a.op == "set" and (a.length is not None or a.step is not None):
+        if shot not in clock.timed(sc):
+            raise refusal("This shot has no time yet: give it its start and end first.")
+        new = clock.grow(sc, shot["id"], positive(a.length)) if a.length is not None else clock.swap(sc, shot["id"], -1 if a.step == "earlier" else 1)
+        if new is None:
+            raise refusal(f"This is the {'first' if a.step == 'earlier' else 'last'} shot of the scene already.")
+        ids = clock.place(sc, new)
+        for x in sc["shots"]:
+            if x["id"] in ids:
+                own(L, x, ["range_s"])
+        changed.append("length" if a.length is not None else f"place, {a.step}")
     if a.range is not None:
         lo, hi = a.range
         if lo < 0 or hi < lo:
@@ -3599,7 +3630,7 @@ def cmd_shot(a):
         shot["range_s"] = [num(lo), num(hi)]
         changed.append("range")
     check_hand(L, a, shot, "shot " + a.shot_id, [k for k in model.Shot.keys() if getattr(a, "range" if k == "range_s" else k, None) is not None])
-    for key in ("beat", "beats", "size", "angle", "height", "move", "location", "action", "intent", "why", "staging", "cut_out"):
+    for key in ("name", "beat", "beats", "size", "angle", "height", "move", "location", "action", "intent", "why", "staging", "cut_out"):
         if getattr(a, key) is not None:
             shot[key] = getattr(a, key) or None  # "" clears the field
             changed.append(key)
@@ -4018,7 +4049,7 @@ JOB_USAGE = ("fp job <p> <sid> add <jid> ... | set <jid> ... | ref <jid> add <rN
              "segment <jid> add --panel rNNN [--seed N] [--pos k] | segment <jid> set <k> [--panel rNNN] [--seed N] | "
              "segment <jid> remove <k> | segment <jid> clear")
 H3_SET_FLAGS = ("h3_mode", "h3_size", "h3_final", "continuity", "context_from", "frames_per_segment", "steps")
-JOB_SET_FLAGS = ("shots", "duration", "target", "route", "quality", "video", "images", "audio", *H3_SET_FLAGS)
+JOB_SET_FLAGS = ("name", "shots", "duration", "target", "route", "quality", "video", "images", "audio", *H3_SET_FLAGS)
 
 
 def check_job_shots(sc: dict, jid: str, shots: list[str]) -> None:
@@ -4154,6 +4185,9 @@ def _add_job(L: Ledger, a, sc: dict):
     moved = [] if created else ([f"target {target}"] if target != job.get("target") else []) + \
         ([f"duration {num(duration)} s"] if duration != job.get("duration_s") else [])
     job.update({"shots": shots, "route": route, "duration_s": duration, "target": target})
+    if a.name is not None:
+        job["name"] = a.name.strip() or None
+        own(L, job, ["name"])
     if a.quality is not None:
         job["quality"] = a.quality
     inputs = job.setdefault("inputs", {})
@@ -4210,8 +4244,12 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
     if all(getattr(a, k) is None for k in JOB_SET_FLAGS):
         raise refusal(f"Nothing to change: give job {job['id']} at least one new value.",
                       "fields: " + ", ".join("--" + k.replace("_", "-") for k in JOB_SET_FLAGS))
-    check_hand(L, a, job, f"job {job['id']}", [k for k, given in (("target", a.target), ("duration_s", a.duration)) if given is not None])
+    check_hand(L, a, job, f"job {job['id']}", [k for k, given in (("name", a.name), ("target", a.target), ("duration_s", a.duration)) if given is not None])
     changed = []
+    if a.name is not None:
+        job["name"] = a.name.strip() or None
+        own(L, job, ["name"])
+        changed.append(f"name {job['name'] or '-'}")
     if a.shots is not None:
         job["shots"] = job_shots(sc, job["id"], a.shots)
         changed.append(f"shots {','.join(job['shots']) or '-'}")
@@ -5083,6 +5121,14 @@ def cmd_take(a):
         L.save(f"take {job['id']}/{take['n']} price {money(a.usd)} (was {money(was)})"
                + (f": {a.note}" if a.note else ""))
         print(f"take {job['id']}/{take['n']} price {money(a.usd)} (was {money(was)})")
+        return 0
+    if len(args) == 2 and args[1] == "name":
+        if a.name is None:
+            raise UserError("fp take <p> <jid> <N> name --name \"...\"")
+        take = find_take(job, args[0])
+        take["name"] = a.name.strip() or None
+        L.save(f"take {job['id']}/{take['n']} named {take['name'] or '-'}")
+        print(f"take {job['id']}/{take['n']} named {take['name'] or '-'}")
         return 0
     if len(args) != 2 or args[1] not in ("approve", "reject"):
         raise UserError("fp take <p> <jid> <N> approve|reject [--note ...] [--t SEC]   |   <N> price --usd X")
@@ -8599,6 +8645,11 @@ def build_parser() -> Parser:
     s.add_argument("op", choices=["add", "set", "remove"])
     s.add_argument("shot_id")
     s.add_argument("--range", nargs=2, type=finite, metavar=("A", "B"), help="required on add")
+    s.add_argument("--name", help="what it is called on the page, in a few words")
+    s.add_argument("--after", help="add: after this shot; the ones behind it move along")
+    s.add_argument("--length", type=finite, help="its seconds (with --after, or set: the shots behind it move along)")
+    s.add_argument("--step", choices=["earlier", "later"], help="set: change places with the shot before or after it")
+    s.add_argument("--from-runs", action="store_true", help="remove: out of the runs that make it too")
     for flag in ("--beat", "--beats", "--size", "--angle", "--height", "--move", "--location", "--cast", "--action",
                  "--intent", "--cut-out"):
         s.add_argument(flag)
@@ -8668,6 +8719,7 @@ def build_parser() -> Parser:
     s.add_argument("jid")
     s.add_argument("rest", nargs="*", help="ref: add <rNNN> | remove <rNNN> | clear; grade: draft | final; "
                                            "segment: add | set <k> | remove <k> | clear")
+    s.add_argument("--name", help="what the run is called on the page, in a few words")
     s.add_argument("--shots", help="optional on a draft")
     s.add_argument("--pictures", metavar="JSON", help="add: which cast sheets and plates of its shots a new job starts with, "
                                                       "[{\"cast\": NAME}, {\"location\": NAME}] (default: all)")
@@ -8697,7 +8749,8 @@ def build_parser() -> Parser:
     s.add_argument("--new-role", help="ref set: the entry's new role, " + "|".join(REF_ROLES))
 
     s = sub("take", cmd_take, "jid")
-    s.add_argument("args", nargs="+", help="add <path> | <N> approve|reject | <N> price")
+    s.add_argument("--name", help="with <N> name: what the take is called on the page")
+    s.add_argument("args", nargs="+", help="add <path> | <N> approve|reject | <N> name | <N> price")
     s.add_argument("--usd", type=finite)
     s.add_argument("--request-id")
     s.add_argument("--asked", type=int, metavar="N", help="add: --request-id is that of take N, which got no answer")

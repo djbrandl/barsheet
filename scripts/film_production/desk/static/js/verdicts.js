@@ -3,12 +3,13 @@
 // the version dropdown. A take: Approve and Reject with one note (verdictPresses), the dialog in which a rejection can name
 // what went wrong, and what the verdict answers (a repeated failure, where the work goes back to).
 
-import { api, ApiError } from "./api.js";
+import { api } from "./api.js";
 import { h, clear, field, pill, button, fmt, toast, attempt, modal, openFile, refusalWords } from "./ui.js";
 import { compareItem } from "./compare.js";
 import { itemHref } from "./form.js";
 import { stepHref, STEP_LABELS } from "./nav.js";
 import { ruleKey } from "./keys.js";
+import { titleOf } from "./names.js";
 
 // ----------------------------------------------------------------------------- a version
 const isKept = (x) => String((x && x.mark) || "").startsWith("kept");
@@ -81,7 +82,7 @@ export function versionMenu(project, at, slot, done) {
  * puts it on the take and in the take log. rule(verdict, note) resolves the answer, or null: then the note stays in its box.
  */
 export function verdictPresses(rule) {
-  const note = h("textarea", { class: "textarea", rows: 2, placeholder: "What worked, or what did not" });
+  const note = h("textarea", { class: "textarea", rows: 2, placeholder: "What worked, or what did not", attrs: { "aria-label": "A note, if you like" } });
   let busy = false;
   const press = (verdict) => async () => {
     if (busy) return;
@@ -93,45 +94,26 @@ export function verdictPresses(rule) {
       busy = false;
     }
   };
-  return h("div", {}, field("Note (optional)", note),
+  return h("div", {}, note,
     h("div", { class: "row wrap rev-verdict" },
-      ruleKey(button("Approve", { kind: "approve", onClick: press("approve") }), "approve"),
-      ruleKey(button("Reject", { kind: "reject", onClick: press("reject") }), "reject")));
+      ruleKey(button("Use this take", { small: true, onClick: press("approve") }), "approve"),
+      ruleKey(button("Not this one", { small: true, onClick: press("reject") }), "reject")));
 }
 
 /** Approve a take: one press, and Undo beside what it answers (undoVerdict). Resolves the server's answer, or null. */
 export function approveTake(project, jobId, n, note = "") {
-  return attempt(() => api.takeVerdict(project, { job: jobId, take: n, verdict: "approve", ...(note ? { note } : {}) }), `Take ${n} approved.`);
-}
-
-/** The Undo beside a verdict just given (`res`, its answer): the change goes back, and done() is called. */
-export function undoVerdict(project, res, done) {
-  const btn = button("Undo", {
-    small: true,
-    onClick: async () => {
-      btn.disabled = true;
-      const back = await attempt(async () => {
-        const p = await api.revertPreview(project, res.change);
-        if (p.refused) throw new ApiError(p.refused[0], 409);
-        return api.set(project, { op: "change.revert", n: res.change, seen: p.seen });
-      }, "The verdict is taken back.");
-      btn.disabled = false;
-      if (back) await done();
-    },
-  });
-  return btn;
+  return attempt(() => api.takeVerdict(project, { job: jobId, take: n, verdict: "approve", ...(note ? { note } : {}) }));
 }
 
 /**
  * Reject a take: a note (said: the one typed beside the press) and its symptoms from fp's table, both optional. The server
  * keeps both with the verdict; afterwards the take shows where each symptom sends the work. Resolves the server's answer, or null.
  */
-export function rejectTake(project, jobId, n, symptomTable, where = "", said = "") {
+export function rejectTake(project, jobId, n, symptomTable, short = {}, said = "") {
   const note = h("textarea", { class: "textarea", rows: 3, value: said });
   const boxes = symptomTable.map((sy) => h("input", { type: "checkbox", value: sy.key }));
-  const list = h("div", { class: "rev-symptoms", attrs: { role: "group", "aria-label": "Symptoms" } },
-    symptomTable.map((sy, i) => h("label", { class: "rev-symptom" }, boxes[i],
-      h("span", {}, h("span", {}, sy.label), h("span", { class: "small faint" }, ` back to ${STEP_LABELS[sy.step] || sy.step}: ${sy.first}`)))));
+  const list = h("div", { class: "rev-symptoms", attrs: { role: "group", "aria-label": "What is wrong with it" } },
+    symptomTable.map((sy, i) => h("label", { class: "rev-symptom", title: sy.label }, boxes[i], h("span", {}, short[sy.key] || sy.label))));
   const problem = h("div", { class: "hint red", attrs: { role: "alert" } });
   let busy = false;
   let closed = false;
@@ -158,42 +140,33 @@ export function rejectTake(project, jobId, n, symptomTable, where = "", said = "
       return;
     }
     close();
-    toast(`Take ${n} rejected.`, "ok");
     done(res);
   };
   const asked = new Promise((resolve) => { done = resolve; });
   modal({
-    title: `Reject take ${n} of ${jobId}${where}`,
-    wide: true,
+    title: `Not ${titleOf(`take:${jobId}/${n}`)}`,
     onClose: () => {
       closed = true;
       if (!busy) done(null);
     },
     body: [
-      h("p", { class: "muted" }, "All of this is optional. Each symptom names where the work goes back to."),
-      field("Note (optional)", note),
-      h("div", { class: "field" }, h("span", { class: "label" }, "What went wrong"), list),
+      h("div", { class: "field" }, h("span", { class: "label" }, "What is wrong with it?"), list),
+      field("In your words", note),
       problem,
     ],
-    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Reject", kind: "reject", onClick: send }],
+    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Set it aside", kind: "primary", onClick: send }],
   });
   return asked;
 }
 
-// ----------------------------------------------------------------------------- what a verdict answers
-/** The notices fp printed with a verdict (the same failure twice), or null. */
-export function verdictNotices(res) {
-  const notices = Array.isArray(res.notices) ? res.notices.filter((x) => typeof x === "string" && x.trim()) : [];
-  return notices.length ? h("div", { class: "banner amber rev-notices" }, notices.map((l) => h("div", {}, l))) : null;
-}
-
+// ----------------------------------------------------------------------------- where a verdict sends the work
 /** An asset key in words: "rung:s01/blockout" -> "s01's blockout", "cast:Fury" -> "Fury", "lock:K001" -> "lock K001". */
 function itemWords(key) {
   const i = key.indexOf(":");
   const kind = key.slice(0, i);
   const id = key.slice(i + 1);
-  if (kind === "rung") { const [sid, rung] = id.split("/"); return `${sid}'s ${rung === "previs" ? "pre-vis" : rung}`; }
-  return kind === "cast" || kind === "location" ? id : `${kind} ${id}`;
+  if (kind === "rung") { const [sid, rung] = id.split("/"); return `${rung === "previs" ? "Pre-vis" : rung[0].toUpperCase() + rung.slice(1)} of ${titleOf(`scene:${sid}`)}`; }
+  return kind === "cast" || kind === "location" ? id : titleOf(key);
 }
 
 /**
@@ -203,22 +176,6 @@ function itemWords(key) {
 export function routeHref(project, film, r, place) {
   return place ? itemHref(project, keyOf(place), null, film) : stepHref(project, film, r.step);
 }
+/** The place in words: "Tailor", "The storyboard". */
+export const routeWords = (r, place) => (place ? itemWords(keyOf(place)) : STEP_LABELS[r.step] || r.step);
 const keyOf = (place) => (place.includes(":") ? place : `lock:${place}`);
-
-/** Each symptom of a rejected take, the step it sends the work back to, the concrete place and a link to it. */
-export function routeView(project, film, take) {
-  const route = Array.isArray(take.route) ? take.route : [];
-  if (!route.length) return null;
-  return h("div", { class: "rev-route" },
-    h("div", { class: "rev-sub" }, "Where this goes back to"),
-    h("ul", { class: "rev-routelist" }, route.map((r) => {
-      const keys = Array.isArray(r.points_at) && r.points_at.length ? r.points_at : [null];
-      return h("li", {},
-        h("div", { class: "row wrap" },
-          h("span", { class: "card-title" }, r.label),
-          h("span", { class: "small muted" }, `back to ${STEP_LABELS[r.step] || r.step}`)),
-        h("div", { class: "small" }, r.where || r.first),
-        h("div", { class: "row wrap" }, keys.map((k) =>
-          h("a", { class: "btn small", href: routeHref(project, film, r, k) }, `Open ${k ? itemWords(keyOf(k)) : STEP_LABELS[r.step] || r.step}`))));
-    })));
-}

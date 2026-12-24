@@ -3,8 +3,7 @@
 // The words are added to a picture's prompt by the server when it is sent or copied (styles.py); nothing here writes a prompt.
 
 import { api } from "./api.js";
-import { h, add, clear, button, moreMenu, field, emptyState, errorText, modal, mediaThumb } from "./ui.js";
-import { titled } from "./icons.js";
+import { h, add, clear, button, moreMenu, field, errorText, modal, mediaThumb } from "./ui.js";
 import { activityItem } from "./activity.js";
 import { fieldForm, runOp } from "./form.js";
 import { formDialog, removeAction } from "./forms.js";
@@ -83,7 +82,7 @@ const KINDS = {
   own: { title: "A style in your own words", save: "Add the style", lede: "Say what an eye sees: medium, line, brushwork, light, colours." },
 };
 
-function openNew(ctx, how, { model, dropBox }) {
+export function openNewStyle(ctx, how, { model, dropBox }) {
   const K = KINDS[how];
   const name = h("input", { class: "input", type: "text", maxlength: "120" });
   const text = h("textarea", { class: "input", rows: how === "own" ? 6 : 3 });
@@ -181,19 +180,16 @@ function styleCard(ctx, k, { href, library }) {
 }
 
 /** The world's styles, which one is in use, and the ways to start one. */
-export function stylesSection(ctx, assets, { href, model, dropBox }) {
+export function stylesSection(ctx, assets, { href, model }) {
   const out = h("div", { class: "fm-out" });
   const styles = arr(assets.styles);
   const use = assets.style_use || {};
   const films = arr(use.films);
-  const start = (how, words, title) => button(words, { small: true, title, onClick: () => openNew(ctx, how, { model, dropBox }) });
-  return h("div", { class: "section", dataset: { item: "section:style" } },
-    h("div", { class: "section-head" }, h("h2", { class: "section-title" }, titled("Style")), h("div", { class: "row right" },
-      start("show", "From a show or an idea", "Claude writes it"), start("picture", "From a picture", "Gemini reads it off the picture"), start("own", "Write it myself"))),
-    h("p", { class: "small muted as-lede" }, "The art style of your pictures and films. It is added to every picture's prompt, and it takes the place of \"a real photograph\". Any one picture can have another style, or none."),
+  return h("div", { dataset: { item: "section:style" } },
+    h("p", { class: "muted as-lede" }, "The art style of your pictures and films. It is added to every picture's prompt, and it takes the place of \"a real photograph\". Any one picture can have another style, or none."),
     styles.length ? h("div", { class: "as-lookuse" },
       field(films.length > 1 ? "In use in this world" : "In use", styleMenu(ctx, { styles, now: use.world, label: "The style in use", out, model })),
       films.length > 1 ? films.map((f) => field(f.title || f.id, styleMenu(ctx, { styles, now: f.style, above: "the world's", label: `Style of ${f.title || f.id}`, body: { film: f.id }, out, model }))) : null) : null,
     out,
-    styles.length ? h("div", { class: "as-list" }, styles.map((k) => styleCard(ctx, k, { href, library: arr(assets.library) }))) : emptyState("No style: pictures are asked for as real photographs."));
+    styles.length ? h("div", { class: "as-list" }, styles.map((k) => styleCard(ctx, k, { href, library: arr(assets.library) }))) : null);
 }

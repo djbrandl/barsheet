@@ -27,9 +27,10 @@ PAGE = """
   const el = document.createElement('div');
   document.body.appendChild(el);
   const ctx = (item) => ({ project: 'beta', film: 'f01', item, arrival: 1, data: DATA.project, refreshAll: async () => {},
-    refreshProject: async () => {}, navigate() {}, discuss() {} });
+    refreshProject: async () => {}, navigate() {}, discuss() {}, setFocus() {} });
   serve([['/assets', () => DATA.assets], ['/refs', () => DATA.refs], ['/model', () => DATA.model]]);
-  const row = (id) => el.querySelectorAll('[data-item]').find((x) => x.dataset.item === `library:${id}`);
+  const bar = () => document.getElementById('bar');
+  const presses = () => bar().all.filter((x) => x.tagName === 'BUTTON' || x.tagName === 'A').map(text);
 """
 
 
@@ -59,70 +60,53 @@ def wanted(d, n: int, route="krea2") -> None:
         ok(d, {"op": "ref.want", "kind": "image", "about": f"picture {i + 1}", "route": route, "prompt": "a mill"})
 
 
-def test_the_two_counts_of_what_is_wanted_are_one_number(pdesk, page):  # noqa: F811
+def test_what_is_not_made_yet_stands_apart_and_a_person_without_a_picture_says_so(pdesk, page):  # noqa: F811
     d = pdesk
-    ok(d, {"op": "cast.set", "name": "Mara", "about": "sixty"})          # a cast member, a place and three entries
+    ok(d, {"op": "cast.set", "name": "Mara", "about": "sixty"})
     ok(d, {"op": "location.set", "name": "Mill", "about": "a stone mill"})
     wanted(d, 3)
-    data = answers(d)
-    a = data["assets"]
-    n = 3 + sum(1 for x in a["cast"] if not (x["sheet"] or {}).get("exists")) + sum(1 for x in a["places"] if not (x["plate"] or {}).get("exists"))
     got = page(PAGE + """
       await page.mount(el, ctx('pictures'));
-      const section = el.querySelectorAll('.section').find((x) => x.dataset.item === 'section:wanted');
-      const seen = { tab: text(el.querySelector('.as-pages')), section: text(section.querySelector('.count')) };
-      await page.update({ ...ctx(null), arrival: 2 });
-      out({ ...seen, assets: text(el.querySelector('.as-pages')) });
-    """, data)
-    assert n >= 5 and got["section"] == str(n)
-    assert f"Pictures ({n} wanted)" in got["tab"] and f"Pictures ({n} wanted)" in got["assets"]
+      const [first] = el.querySelectorAll('.as-cells');
+      out({ list: el.querySelectorAll('.as-row').map(text), said: text(el.querySelector('.col-p h2') || el), cells: first.children.map(text) });
+    """, answers(d))
+    assert got["cells"] == [f"not made yetpicture {i}" for i in (1, 2, 3)]
+    assert "Marano picture yet" in got["list"] and "Millno picture yet" in got["list"] and "All pictures (3)" in got["list"]
 
 
-def test_what_is_typed_on_one_row_stays_when_a_look_is_chosen_on_another(pdesk, page):  # noqa: F811
+def test_what_is_typed_beside_a_picture_stays_when_its_look_changes(pdesk, page):  # noqa: F811
     d = pdesk
-    wanted(d, 2)
+    wanted(d, 1)
     ok(d, {"op": "look.add", "title": "dusk"})
     before = answers(d)
-    ok(d, {"op": "look.use", "id": "LK001", "ref": "r002"})
+    ok(d, {"op": "look.use", "id": "LK001", "ref": "r001"})
     after = answers(d)
     got = page(PAGE + """
-      const drawn = () => { for (const b of el.querySelectorAll('.as-undrawn')) b.draw(); };
-      await page.mount(el, ctx('pictures'));
-      drawn();
-      const boxes = () => row('r001').querySelectorAll('.as-fill input');
+      await page.mount(el, ctx('library:r001'));
+      const boxes = () => el.querySelectorAll('.as-fill input');
       const [surface, uses] = boxes();
       surface.value = 'Gemini a'; surface.fire('input');
       uses.value = '2'; uses.fire('input');
-      const was = text(row('r002'));
+      const was = text(el);
       DATA.assets = DATA.after.assets; DATA.model = DATA.after.model;
-      await page.update(ctx('pictures'));
-      drawn();
-      out({ same: boxes()[0] === surface, typed: boxes().slice(0, 2).map((x) => x.value), other: row('r002').querySelectorAll('.as-fill input')[0].value,
-            changed: was !== text(row('r002')) });
+      await page.update(ctx('library:r001'));
+      out({ same: boxes()[0] === surface, typed: boxes().map((x) => x.value), changed: was !== text(el) });
     """, {**before, "after": after})
-    assert got == {"same": False, "typed": ["Gemini a", "2"], "other": "", "changed": True}
+    assert got == {"same": False, "typed": ["Gemini a", "2"], "changed": True}
 
 
-def test_with_600_pictures_only_the_rows_near_the_screen_are_drawn(pdesk, page):  # noqa: F811
+def test_with_600_pictures_each_has_its_address_and_none_is_loaded_before_it_is_near(pdesk, page):  # noqa: F811
     d = pdesk
     wanted(d, 1)
     data = answers(d)
     (one,) = data["assets"]["library"]
-    data["assets"]["library"] = [{**one, "id": f"r{i:03d}", "about": f"picture {i}"} for i in range(1, 601)]
+    data["assets"]["library"] = [{**one, "id": f"r{i:03d}", "about": f"picture {i}", "wanted": False, "path": f"refs/{i}.png", "file": picture(str(i))} for i in range(1, 601)]
     got = page(PAGE + """
-      const lists = () => el.querySelector('.as-list').children; // a row is 260 high; the box shows 800 from `top` on
-      let top = 0;
-      globalThis.place = (x) => { const i = lists().indexOf(x); return { top: i * 260 - top, bottom: i * 260 + 260 - top, left: 0, right: 100 }; };
-      Object.getPrototypeOf(el).scrollIntoView = function () { const i = lists().indexOf(this); if (i >= 0) top = i * 260 - 270; };
-      const count = () => el.querySelectorAll('.as-item').filter((x) => /^library:/.test(x.dataset.item)).length;
       await page.mount(el, ctx('pictures'));
-      const undrawn = el.querySelectorAll('.as-undrawn').length;
-      await page.update({ ...ctx('library:r500'), arrival: 2 });
-      out({ undrawn, near: count(), named: row('r500').className, words: text(row('r500')).includes('picture 500'),
-            far: row('r020').className, left: el.querySelectorAll('.as-undrawn').length });
+      const cells = el.querySelectorAll('.as-cell');
+      out({ n: cells.length, lazy: cells.every((x) => x.children[0].getAttribute('loading') === 'lazy'), to: cells[499].getAttribute('href') });
     """, data)
-    assert got["undrawn"] == 600 and got["left"] + got["near"] == 600 and 5 <= got["near"] <= 30
-    assert got["named"] == "as-item as-marked" and got["words"] and got["far"] == "as-undrawn"
+    assert got == {"n": 600, "lazy": True, "to": "#/p/beta/f/f01/assets/library%3Ar500"}
 
 
 def test_a_going_render_leads_to_where_it_is_seen(page):
@@ -136,9 +120,9 @@ def test_a_going_render_leads_to_where_it_is_seen(page):
 
 
 @pytest.mark.parametrize("busy, said", [
-    ({"kind": "still", "key": "library:r002", "project": "beta"}, "A picture is being made for this project (library r002)"),
-    ({"kind": "paid", "job": "j_a", "project": "alpha"}, "A paid take is going for the world alpha (j_a)"),
-    ({"kind": "local", "job": "j1", "project": "beta"}, "A local render is going for this project (j1)")])
+    ({"kind": "still", "key": "library:r002", "project": "beta"}, "A picture is being made now; a start"),
+    ({"kind": "paid", "job": "j_a", "project": "alpha"}, "A paid take is going for the world alpha; a start"),
+    ({"kind": "local", "job": "j1", "project": "beta"}, "A local render is going now: j1; a start")])
 def test_the_busy_line_names_the_kind_of_run_that_is_going(page, busy, said):
     got = page("""
       const { runPanel } = await import('./js/runs.js');
@@ -148,7 +132,7 @@ def test_the_busy_line_names_the_kind_of_run_that_is_going(page, busy, said):
       await settle();
       out(text(p.el));
     """, busy)
-    assert said in got and "a start now would be refused" in got
+    assert said in got and "a start would be refused" in got
 
 
 def test_the_by_hand_press_copies_first_and_says_what_happened(pdesk, page):  # noqa: F811
@@ -163,9 +147,8 @@ def test_the_by_hand_press_copies_first_and_says_what_happened(pdesk, page):  # 
       globalThis.getSelection = () => ({ removeAllRanges() {}, addRange() {} });
       let answer = { folder: 'C:/x/by_hand/r001', opened: true, references: ["Mara's sheet"] };
       serve([['/hand/prepare', (body) => { sent.push(body); return answer; }], ['/assets', DATA.assets], ['/refs', DATA.refs], ['/model', DATA.model]]);
-      await page.mount(el, ctx('pictures'));
-      for (const b of el.querySelectorAll('.as-undrawn')) b.draw();
-      const press = async () => { el.all.find((x) => x.tagName === 'BUTTON' && /^(Copy prompt|Copied)/.test(text(x))).click(); await settle(); said.push(text(row('r001'))); };
+      await page.mount(el, ctx('library:r001'));
+      const press = async () => { el.all.find((x) => x.tagName === 'BUTTON' && /^(Copy prompt|Copied)/.test(text(x))).click(); await settle(); said.push(text(el)); };
       await press();
       copies = false;
       answer = { folder: 'C:/x/by_hand/r001', opened: false, references: [] };
@@ -282,22 +265,6 @@ def chosen(entry: dict, stays=None) -> dict:
     return {**entry, "wanted": False, "path": "refs/c02.png", "file": picture("c02"), "candidates": cs, "stays": stays}
 
 
-def test_more_than_three_wanted_rows_are_one_line_each_until_opened(pdesk, page):  # noqa: F811
-    d = pdesk
-    wanted(d, 5)
-    got = page(PAGE + """
-      await page.mount(el, ctx('pictures'));
-      const drawn = () => { for (const b of el.querySelectorAll('.as-undrawn')) b.draw(); };
-      drawn();
-      const shut = row('r002').querySelectorAll('.as-prompt').length + (/a mill/.test(text(row('r002'))) ? 1 : 0);
-      const press = !!find(row('r002'), 'Make it on this PC');
-      row('r002').querySelector('.as-fold').click();
-      drawn();
-      out({ shut, press, open: /a mill/.test(text(row('r002'))), other: /a mill/.test(text(row('r003'))) });
-    """, answers(d))
-    assert got == {"shut": 0, "press": True, "open": True, "other": False}
-
-
 @pytest.mark.parametrize("stays, presses, said", [(None, 2, "2 others to choose from"), ("j_s01", 0, "A take of j_s01 was made with this picture")])
 def test_the_picture_in_use_stands_first_and_one_a_take_used_has_no_press(pdesk, page, stays, presses, said):  # noqa: F811
     d = pdesk
@@ -333,24 +300,22 @@ def test_review_with_gemini_on_a_picture_to_choose_from_lists_that_very_file(pde
     assert got["presses"] == [False, True, True]  # the one in use has it in the row's own More
 
 
-def test_a_cast_card_names_its_other_pictures_and_new_looks(pdesk, page):  # noqa: F811
+def test_the_new_versions_of_a_picture_are_named_by_their_change(pdesk, page):  # noqa: F811
     d = pdesk
     wanted(d, 1)
     data = answers(d)
     one = {**chosen(data["assets"]["library"][0]), "fills": "cast:Mara"}
     data["library"] = [one, {**one, "id": "r002", "fills": None, "candidates": [], "parent": {"of": "library:r001", "sheet_of": "Mara", "change": "a red wool coat"}}]
     got = page("""
-      const { othersFor, newLooks } = await import('./js/making.js');
-      const href = (a, b) => `${a}/${b}`;
-      out({ others: text(othersFor(DATA.library, { path: 'refs/c02.png' }, { href })), looks: text(newLooks(DATA.library, (p) => p.sheet_of === 'Mara', { href })),
-            none: othersFor(DATA.library, { path: 'refs/zed.png' }, { href }) });
+      const { newLooks } = await import('./js/making.js');
+      out(text(newLooks(DATA.library, (p) => p.sheet_of === 'Mara', { href: (a, b) => `${a}/${b}` })));
     """, data)
-    assert got == {"others": "2 others to choose from", "looks": "New version: a red wool coat", "none": None}
+    assert got == "New version: a red wool coat"
 
 
 @pytest.mark.parametrize("parent, press, said", [
-    ({}, True, "A new version of Mara's sheet"), ({"in_use": True}, False, "It is Mara's sheet now."),
-    ({"locked": True}, False, "Mara is locked, so the sheet stays as it is.")])
+    ({}, True, "A new version of Mara's picture"), ({"in_use": True}, False, "It is Mara's picture now."),
+    ({"locked": True}, False, "Mara is locked, so the picture stays as it is.")])
 def test_a_new_look_can_become_the_sheet_unless_it_is_locked(page, parent, press, said):
     entry = {"id": "r002", "wanted": False, "path": "refs/n.png", "file": picture("n"),
              "parent": {"of": "library:r001", "sheet_of": "Mara", "change": "a red wool coat", "file": picture("m"), **parent}}
@@ -358,7 +323,7 @@ def test_a_new_look_can_become_the_sheet_unless_it_is_locked(page, parent, press
       const { madeFor } = await import('./js/making.js');
       const el = document.createElement('div');
       for (const x of madeFor({ project: 'beta' }, DATA, { href: (a, b) => `${a}/${b}` })) if (x) el.appendChild(x);
-      out({ said: text(el), press: !!find(el, "Use it as Mara's sheet") });
+      out({ said: text(el), press: !!find(el, "Use it as Mara's picture") });
     """, entry)
     assert got["press"] is press and said in got["said"]
 
@@ -392,14 +357,13 @@ def test_a_saved_prompt_closes_and_says_what_the_guide_misses_and_nothing_else(p
       boxes[7].value = 'a lamp above'; boxes[7].fire('input');
       find(document.body, 'Save the prompt').click();
       await settle();
-      out({ before, said: text(document.getElementById('toasts')), open: document.body.querySelectorAll('.modal').length, sent, unedited });
+      out({ before, said: text(document.getElementById('note')), open: document.body.querySelectorAll('.modal').length, sent, unedited });
     """, data)
     assert got["unedited"] == "Nothing changed." and len(got["sent"]) == 1
     assert got["sent"][0]["of"] == next(x for x in data["assets"]["library"])["write"]["of"] and len(got["sent"][0]["fields"]) == 9
     assert "puts its own words in front when the picture is made: misty style." in got["before"] and "touch" not in got["before"]
     misses = sum(not x.get("note") for x in data["said"]["check"])
-    assert misses > 1 and f"The prompt of r001 is saved. The Krea guide misses {misses} things in it: they stand on its card." in got["said"]
-    assert "1 thing does not agree with the rest now" in got["said"]  # its own row, and no other's
+    assert misses > 1 and f"The prompt is saved. The Krea guide misses {misses} things in it: they stand on its page." in got["said"]
     assert "j_a" not in got["said"] and got["sent"][0]["op"] == "ref.set" and got["open"] == 0
 
 
@@ -462,14 +426,15 @@ def test_a_picture_of_ones_own_is_one_press_from_every_place_that_lacks_one(pdes
     wanted(d, 1, route="by-hand")
     ok(d, {"op": "cast.set", "name": "Ana", "about": "a tall woman"})
     got = page(PAGE + """
-      const own = (x) => [...x.querySelectorAll('button')].map(text).filter((w) => w === 'Use my own picture').length;
+      const seen = {};
       await page.mount(el, ctx('pictures'));
-      for (const b of el.querySelectorAll('.as-undrawn')) b.draw();
-      const seen = { made: own(row('r001')), hand: own(row('r002')), box: text(row('r002')).includes('Drop the image here'), top: text(el.querySelector('.as-pages')).includes('Add my own picture') };
-      await page.mount(el, ctx(''));
-      out({ ...seen, card: own([...el.querySelectorAll('[data-item]')].find((x) => x.dataset.item === 'cast:Ana')), top2: text(el.querySelector('.as-pages')).includes('Add my own picture') });
+      for (const at of ['pictures', 'library:r001', 'library:r002', 'cast:Ana']) {
+        await page.update({ ...ctx(at), arrival: at });
+        seen[at] = presses().filter((w) => /my own/.test(w));
+      }
+      out(seen);
     """, answers(d))
-    assert got == {"made": 1, "hand": 0, "box": True, "top": True, "card": 1, "top2": True}
+    assert got == {"pictures": ["Add my own picture"], **{k: ["Use my own file"] for k in ("library:r001", "library:r002", "cast:Ana")}}
 
 
 def test_what_is_for_a_picture_made_elsewhere_is_folded_and_stays_open_once_opened(pdesk, page):  # noqa: F811
@@ -477,16 +442,15 @@ def test_what_is_for_a_picture_made_elsewhere_is_folded_and_stays_open_once_open
     wanted(d, 1)
     wanted(d, 1, route="by-hand")
     got = page(PAGE + """
-      const draw = () => { for (const b of el.querySelectorAll('.as-undrawn')) b.draw(); };
-      await page.mount(el, ctx('pictures'));
-      draw();
-      const fold = () => row('r001').querySelector('.as-elsewhere');
-      const seen = { inside: ['Copy prompt', 'Made on', 'Generations it took', 'Drop the image here'].every((x) => text(fold()).includes(x)), shut: !fold().open, hand: !!row('r002').querySelector('.as-elsewhere') };
+      await page.mount(el, ctx('library:r002'));
+      const fold = () => el.querySelector('.as-elsewhere');
+      const hand = !!fold();
+      await page.update({ ...ctx('library:r001'), arrival: 2 });
+      const seen = { inside: ['Copy prompt', 'Made on', 'Tries it took'].every((x) => text(fold()).includes(x)), shut: !fold().open, hand };
       fold().open = true; fold().fire('toggle');
       DATA.assets.library[0].about = 'changed';
-      await page.update(ctx('pictures'));
-      draw();
-      out({ ...seen, still: fold().open, changed: text(row('r001')).includes('changed') });
+      await page.update({ ...ctx('library:r001'), arrival: 2 });
+      out({ ...seen, still: fold().open, changed: text(el).includes('changed') });
     """, answers(d))
     assert got == {"inside": True, "shut": True, "hand": False, "still": True, "changed": True}
 
@@ -528,7 +492,7 @@ def test_words_typed_in_the_nine_fields_while_they_are_saved_are_saved_next(pdes
     assert got["second"] == {"op": "ref.set", "id": "r001", "fields": {"hair": "red hair"}}
 
 
-def test_add_to_library_on_a_card_and_the_library_are_one_thing(pdesk, page):  # noqa: F811
+def test_a_sheet_the_library_lacks_says_a_run_cannot_send_it_until_it_is_added(pdesk, page):  # noqa: F811
     d = pdesk
     touch(d.projects / "beta/refs/ana.png", b"\x89PNG\r\n\x1a\nana")
     ok(d, {"op": "cast.set", "name": "Ana", "sheet": "refs/ana.png"})
@@ -536,18 +500,15 @@ def test_add_to_library_on_a_card_and_the_library_are_one_thing(pdesk, page):  #
     sheet = d.get("/api/projects/beta/assets")[1]["cast"][0]
     before = answers(d)
     ok(d, {"op": "ref.add", "file": sheet["sheet"]["path"], "tags": ["character"], "cast": [sheet["name"]]})
-    after = answers(d)
-    rid = next(x["id"] for x in after["assets"]["library"] if x["path"] == sheet["sheet"]["path"])
     got = page(PAGE + """
-      const card = () => el.querySelectorAll('.lib-ref').find((x) => x.dataset.item === `cast:${DATA.name}`);
-      await page.mount(el, ctx(null));
-      const first = text(card());
+      await page.mount(el, ctx('cast:Ana'));
+      const first = text(el);
       DATA.assets = DATA.after.assets;
-      await page.update({ ...ctx(null), arrival: 2 });
-      out({ first, then: text(card()), to: card().querySelectorAll('a').map((x) => x.getAttribute('href') || x.href) });
-    """, {**before, "after": after, "name": sheet["name"]})
-    assert "Add to library" in got["first"] and "Add to library" not in got["then"] and f"In the library as {rid}" in got["then"]
-    assert f"#/p/beta/f/f01/assets/library%3A{rid}" in got["to"]  # which opens its row on Pictures
+      await page.update({ ...ctx('cast:Ana'), arrival: 2 });
+      out({ first, then: text(el) });
+    """, {**before, "after": answers(d)})
+    assert "a run cannot send it yet" in got["first"] and "Add to library" in got["first"]
+    assert "Add to library" not in got["then"] and "Sent with every run" in got["then"]
 
 
 def test_words_typed_in_any_form_while_it_is_saved_stay_unsaved(pdesk, page):  # noqa: F811
@@ -597,20 +558,20 @@ def test_a_verdict_takes_the_one_note_and_a_rejection_carries_it_into_its_form(p
       document.body.appendChild(el);
       const box = el.querySelector('textarea');
       box.value = ' the walk ';
-      find(el, 'Approve').click();
+      find(el, 'Use this take').click();
       await settle();
       const after = box.value;
       box.value = 'wrong coat';
-      find(el, 'Reject').click();
+      find(el, 'Not this one').click();
       await settle();
       const form = document.querySelector('.modal');
       const carried = form.querySelector('textarea').value;
       find(form, 'Cancel').click();
       await settle();
       const kept = box.value;
-      find(el, 'Reject').click();
+      find(el, 'Not this one').click();
       await settle();
-      find(document.querySelector('.modal'), 'Reject').click();
+      find(document.querySelector('.modal'), 'Set it aside').click();
       await settle();
       out({ sent, after, carried, kept, last: box.value });
     """)

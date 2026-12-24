@@ -16,7 +16,7 @@ GET  /media-root/<rel>              a media file under the workspace root (never
 GET  /api/health                    {ok, app, claude: {found}, gemini: {found, proven}, rates_date, caps, models, runner: live|test|none}
 GET  /api/health/tools              {tools: [{id, name, use, wired: live|test|none, reach, key, blocked: [{work, why}]}]}:
                                     looked at now (desk/tool_health.py)
-GET  /api/find                      {worlds: [{name, title, films: [{id, title}], items (desk/finder.py), error}]}: what the
+GET  /api/find                      {worlds: [{name, title, films: [{id, title}], items (desk/finder.py), names (GET project's), error}]}: what the
                                     jump box finds in every world
 GET  /api/queue                     the run queue and what is going on this PC (desk/run_queue.py view)
 GET  /api/queue/canvas              {reachable, running, pending, holds, id, lines}: what a local render would replace
@@ -117,7 +117,8 @@ GET  /api/projects/<p>/assets       cast, places, locks, library (wanted first),
                                     readiness (fp.readiness); each scene's guide rungs; asset counts
 GET  /api/symptoms                  {symptoms: [{key, label, step, first}]} (fp.SYMPTOMS)
 POST /api/projects/<p>/set         {op, ...args} -> {ok, lines, rev, change: {id, item, fields: [{field,
-                                    before, after}], n: its number in Activity or null}, affected}: one field op (FIELD_OPS) -> one fp command;
+                                    before, after}], n: its number in Activity or null}, affected, caused (those of affected this save brought
+                                    about; null when that cannot be told), names (GET project's)}: one field op (FIELD_OPS) -> one fp command;
                                     text.new writes the next version file (never over one) and registers it;
                                     text.amend rewrites the current idea, script or song version's own file, when it
                                     is still what `seen` named (base); text.settle {v, base, accept, strike: [line]} accepts
@@ -282,7 +283,7 @@ import genesis  # noqa: E402  (reads a loaded ledger)
 import redraft  # noqa: E402  (reads a loaded ledger)
 import run_queue  # noqa: E402  (keeps an order; starts nothing)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
-from film_production.core import cut, files as files_, happywan, money as money_  # noqa: E402
+from film_production.core import cut, files as files_, happywan, money as money_, names as names_  # noqa: E402
 
 log = logging.getLogger("film-desk")
 
@@ -368,7 +369,9 @@ NEXT_RE = re.compile(r"NEXT: (?P<step>[^|]*?) \| (?P<where>[^\n]+?): (?P<what>.*
 OBJECTS_RULE = ("Scenes, shots, jobs, cast and places are objects; fp with args brief {name} and an id (a shot, scene or job, cast:NAME) "
                 "gives one with all it points to: read it before you write from it. Each property is the director's (hand) or a "
                 "model's (ai). What you decide goes on the object, never only in a text. Change one of the director's only when they "
-                "ask for it here, with --asked; otherwise say what you would change and why. ")
+                "ask for it here, with --asked; otherwise say what you would change and why. The page calls a job a run, and shows a "
+                "code you write as the thing's number and name: say run, and give a shot, run or take you make a name where its "
+                "words would not tell it from the next (--name). ")
 HOUSE_RULES = ("The house rules and the film pipeline's routing and rules follow, each marked with its source path; "
                "they apply unchanged. Keep answers short: the panel is narrow.")
 PROMPT_DOCS = ("_shared/house-rules/process.md", "_shared/house-rules/creative-limits.md", "pipelines/film/CONTEXT.md",
@@ -1027,6 +1030,16 @@ def job_price_route(jb: dict) -> str | None:
     return happywan.QUALITIES[happywan.quality_of(jb)][0] if jb.get("target") == "happywan" else price_route(jb.get("route"))
 
 
+def made_with_view(t: dict) -> dict | None:
+    """What a take was made from, as it was then: {prompt, duration_s, target, refs: [{id, role, sha1}], shots}; None for one added by hand."""
+    m = t.get("made_with")
+    if not m:
+        return None
+    return {"prompt": (m.get("prompt") or {}).get("v"), "duration_s": m.get("duration_s"), "target": t.get("target"), "grade": t.get("grade"),
+            "refs": [{"id": r.get("id"), "role": r.get("role"), "sha1": r.get("sha1")} for r in m.get("refs") or []],
+            "shots": [x.get("id") for x in m.get("shots") or []]}
+
+
 def quality_view(jb: dict) -> dict | None:
     """What a job's quality can be, for a model that has one: {now, res, choices: [[value, words]]}."""
     if jb.get("target") != "happywan":
@@ -1478,7 +1491,9 @@ SCENE_FIELDS = (Arg("order", "int", "--order", lo=-100000, hi=100000),
                 Arg("track", "choice", "--track", choices=fp.TRACKS), Arg("motion", "choice", "--motion", choices=fp.MOTIONS),
                 _text("motion_note", "--motion-note"), _text("value", "--value"), _text("driver", "--driver"), _text("tone", "--tone"),
                 _text("blocking", "--blocking"))
-SHOT_FIELDS = (Arg("range", "range", "--range"), _text("beats", "--beats"), _text("beat", "--beat"),
+SHOT_LENGTH = Arg("length", "num", "--length", above=True)
+NAME_FIELD = _text("name", "--name", 80)
+SHOT_FIELDS = (NAME_FIELD, Arg("range", "range", "--range"), _text("beats", "--beats"), _text("beat", "--beat"),
                _text("size", "--size"), Arg("lens", "num", "--lens", hi=2000, above=True), _text("height", "--height"),
                _text("angle", "--angle"), _text("move", "--move"), _text("intent", "--intent"),
                _text("location", "--location"), Arg("cast", "names", "--cast"), _text("action", "--action"),
@@ -1510,7 +1525,7 @@ LOOK_FIELDS = (_text("build", "--build", 300), Arg("loras", "rows", "--loras", l
                Arg("shift", "num", "--shift", hi=100, clear=True), _text("clip", "--clip", 300), _text("vae", "--vae", 300),
                _text("negative", "--negative", fp.PROMPT_MAX))
 FILM_ARG = Arg("fid", "id", required=True)
-JOB_FIELDS = (Arg("shots", "ids", "--shots"), Arg("duration", "num", "--duration", hi=3600, above=True),
+JOB_FIELDS = (NAME_FIELD, Arg("shots", "ids", "--shots"), Arg("duration", "num", "--duration", hi=3600, above=True),
               Arg("target", "choice", "--target", choices=fp.TARGETS), _text("route", "--route", 120),
               Arg("quality", "choice", "--quality", choices=tuple(happywan.QUALITIES)))
 H3_FIELDS = (Arg("video", "file", "--video", exts=tuple(VIDEO_EXT), to=None, clear=True),
@@ -1624,11 +1639,11 @@ FIELD_OPS = {
                    lambda v, b, a: v["item"]),
     # what is out of date and still fits as it is; for a scene: what was set by hand stays beside its plan
     "still.right": Op(("still-right", P, "{item}"), (Arg("item", "name", required=True),), lambda v, b, a: v["item"]),
-    "shot.add": Op(("shot", P, "{scene}", "add", "{id}"), (JOB_SCENE, JOB_ID, *SHOT_FIELDS),
+    "shot.add": Op(("shot", P, "{scene}", "add", "{id}"), (JOB_SCENE, JOB_ID, Arg("after", "id", "--after"), SHOT_LENGTH, *SHOT_FIELDS),
                    lambda v, b, a: f"shot:{v['id']}"),
-    "shot.set": Op(("shot", P, "{scene}", "set", "{id}"), (JOB_SCENE, JOB_ID, *SHOT_FIELDS),
+    "shot.set": Op(("shot", P, "{scene}", "set", "{id}"), (JOB_SCENE, JOB_ID, SHOT_LENGTH, Arg("step", "choice", "--step", choices=("earlier", "later")), *SHOT_FIELDS),
                    lambda v, b, a: f"shot:{v['id']}"),
-    "shot.remove": Op(("shot", P, "{scene}", "remove", "{id}"), (JOB_SCENE, JOB_ID),
+    "shot.remove": Op(("shot", P, "{scene}", "remove", "{id}"), (JOB_SCENE, JOB_ID, Arg("from_runs", "switch", "--from-runs")),
                       lambda v, b, a: f"shot:{v['id']}"),
     "cast.set": Op(("cast", P, "{verb}", "{name}"), (Arg("name", "name", required=True), *CAST_FIELDS, *REAL_FIELDS),
                    lambda v, b, a: f"cast:{v['name']}",
@@ -1703,6 +1718,9 @@ FIELD_OPS = {
     "job.add": _job_op("add", "{id}", args=(*JOB_FIELDS, Arg("grade", "choice", "--grade", choices=fp.GRADES),
                                                Arg("pictures", "rows", "--pictures", limit=20000))),  # those the form showed
     "job.set": _job_op("set", "{id}", args=(*JOB_FIELDS, *H3_FIELDS)),
+    "take.name": Op(("take", P, "{id}", "{n}", "name"), (
+        JOB_ID, Arg("n", "int", required=True, lo=1, hi=100000), _text("name", "--name", 80, required=True)),
+                    lambda v, b, a: f"take:{v['id']}/{v['n']}"),
     "job.ref.add": _job_op("ref", "{id}", "add", "{ref}", args=(
         Arg("ref", "id", required=True), Arg("role", "choice", "--role", required=True, choices=fp.REF_ROLES),
         Arg("at", "num", "--at"), Arg("pos", "int", "--pos", lo=1, hi=1000))),
@@ -2225,7 +2243,11 @@ class App:
                            films=[{"id": f["id"], "title": f.get("title")} for f in fp.films_in_order(L.data)])
                 waits = self.waiting_view(L, name, base)
                 with files_.for_show(L.dir):  # this is read every few seconds, and a take is large
-                    row["items"] = [{**w, "scene_name": scenes.get(w["scene"]), "gemini": self.take_report(L, w["take"])}
+                    called = names_.book(L.data) if waits else {}
+                    row["items"] = [{**w, "scene_name": scenes.get(w["scene"]), "gemini": self.take_report(L, w["take"]),
+                                     "title": names_.call(called, f"take:{w['job']}/{w['take']['n']}" if w["kind"] == "take" else f"job:{w['job']}"),
+                                     "place": names_.call(called, f"scene:{w['scene']}"),
+                                     "said": "" if w["kind"] in ("take", "unfetched") else w["what"].partition(": ")[2]}
                                     for w in waits]
             except Exception as exc:
                 row["error"] = self.unread(name, exc)
@@ -2238,13 +2260,13 @@ class App:
         """Every world and what the jump box can go to in it, by title; one that cannot be read is named with why."""
         out = []
         for name in self.world_names()[0]:
-            row = {"name": name, "title": name, "films": [], "items": [], "error": None}
+            row = {"name": name, "title": name, "films": [], "items": [], "names": {}, "error": None}
             try:
                 L, base = self.load(name)
                 title = L.data.get("title")
                 row.update(title=title if isinstance(title, str) and title else name,
                            films=[{"id": f["id"], "title": f.get("title")} for f in fp.films_in_order(L.data)],
-                           items=finder.rows(L, lambda stored: self.file_obj(name, base, stored)))
+                           items=finder.rows(L, lambda stored: self.file_obj(name, base, stored)), names=names_.book(L.data))
             except Exception as exc:
                 row["error"] = self.unread(name, exc)
             out.append(row)
@@ -2447,6 +2469,7 @@ class App:
                                      for n in sc.get("notes") or [] if isinstance(n, dict)]})
         bible = data["bible"]
         return {"name": name, "title": data.get("title"), "updated": data.get("updated"), "rev": self.rev(name),
+                "names": names_.book(data),
                 "format": data.get("format"), "format_line": fp.format_line(data), "route": data.get("route"),
                 "background": fp.background_of(data), "models": fp.step_models(data), "bin_days": fp.bin_days(data),
                 "campaign_file": fp.campaign_file(data),
@@ -3047,7 +3070,7 @@ class App:
                 total_usd += usd
                 jobs.append({
                     **self.job_brief(sc, jb, jb["id"] in ladder_ids), "scene": sc["id"], "scene_name": sc.get("name"),
-                    "film": sc.get("film"), "grade": fp.job_grade(jb),
+                    "film": sc.get("film"), "grade": fp.job_grade(jb), "made": dict(jb.get("made_by") or {}),
                     "price_route": job_price_route(jb), "quality": quality_view(jb), "target": jb.get("target"),
                     "same_failure": fp.same_failure_notices_job(jb), "lock_notices": fp.lock_notices(L, jb),
                     "real_notices": fp.real_notices(L.data, jb), "pictures": fp.job_gaps(L, sc, jb), "locks": fp.locks_for_job(L, jb), "run": self.paid.run_view(base.resolve(), L, jb),
@@ -3058,6 +3081,7 @@ class App:
                     "takes": [{"n": t.get("n"), "verdict": t.get("verdict"), "usd": t.get("usd"), "date": t.get("date"),
                                "request_id": t.get("request_id"), "file": self.file_obj(name, base, t.get("path")),
                                "shot_at": fp.shots_in(L, sc, jb, t).timed(),  # where each shot starts in its file
+                               "made_with": made_with_view(t),
                                "failed": bool(t.get("failed")), "error": t.get("error") if t.get("failed") else None,
                                "symptoms": list(t.get("symptoms") or []), "route": fp.take_route(L.data, jb, t),
                                "notes": [{"t": n.get("t"), "text": n.get("text"), "by": n.get("by"),
@@ -3476,7 +3500,13 @@ class App:
             args.append(f"--line={need_id(body, 'line')}")
         moves: list = []
         file = self.claim(base, path, moves, "audio")  # before the options: Python 3.11's argparse takes it nowhere else
-        return self.write_claiming(name, ["audio", str(base), sid, "add", file, *args], moves)
+        out = self.write_claiming(name, ["audio", str(base), sid, "add", file, *args], moves)
+        return {**out, "n": self.sound_change(name, r"\S+ added to " + re.escape(sid))}
+
+    def sound_change(self, name: str, said: str) -> int | None:
+        """The number of the newest change to a sound, `said` as the log says it after "audio ": what an Undo puts back."""
+        return next((e.get("n") for e in reversed(self.load(name)[0].data["log"])
+                     if re.match(f"audio {said}", str(e.get("event")))), None)
 
     def audio_set(self, name: str, body: dict) -> dict:
         base = self.proj_dir(name).resolve()
@@ -3494,15 +3524,14 @@ class App:
             args.append("--mute=" + ("on" if body["mute"] else "off"))
         if len(args) == 5:
             raise bad("give at least one of label, at, in, gain or mute")
-        return {"ok": True, "line": self.write(name, "fp.py", args)}
+        line = self.write(name, "fp.py", args)
+        return {"ok": True, "line": line, "n": self.sound_change(name, re.escape(f"{body['id']} set on {body['scene']}"))}
 
     def audio_remove(self, name: str, body: dict) -> dict:
         base = self.proj_dir(name).resolve()
         sid, ident = need_id(body, "scene"), need_id(body, "id")
         line = self.write(name, "fp.py", ["audio", str(base), sid, "remove", ident])
-        n = next((e.get("n") for e in reversed(self.load(name)[0].data["log"])
-                  if str(e.get("event")).startswith(f"audio {ident} removed from {sid}")), None)
-        return {"ok": True, "line": line, "n": n}  # n: the change an Undo puts back
+        return {"ok": True, "line": line, "n": self.sound_change(name, re.escape(f"{ident} removed from {sid}"))}
 
     # ---- field saves (POST set): one op, one fp command, the item read before and after
     @staticmethod
@@ -3534,6 +3563,7 @@ class App:
         base = self.proj_dir(name).resolve()
         with self.project_lock(name):
             before_l, _ = self.load(name)
+            was_affected = self.affected_before(name)
             # the files it copies; money, like a cap; the switch that starts uploads
             if op_name == "film.fork" or v.get("budget") is not None or v.get("review_arrivals") == "on":
                 self.refuse_during_turn(name)
@@ -3558,6 +3588,8 @@ class App:
                 affected = self.affected_list(name, fresh=True)
             except HttpError:  # the save stands; the list is read again on the next request
                 affected = None
+        seen = {self.affected_sig(x) for x in was_affected or ()}
+        caused = None if affected is None or was_affected is None else [x for x in affected if self.affected_sig(x) not in seen]
         fields = [{"field": k, "before": before.get(k, ""), "after": after.get(k, "")}
                   for k in dict.fromkeys([*before, *after]) if before.get(k, "") != after.get(k, "")]
         change = {"id": "c" + uuid.uuid4().hex[:12], "item": key, "fields": fields}
@@ -3570,7 +3602,7 @@ class App:
                 for m in map(fp.KEPT_LINE.fullmatch, out.splitlines()) if m] if op_name == "text.remove" else []
         check = {"check": fp.krea_check(after_l.data, fp.find_ref(after_l.data, v["id"]))} if op_name == "ref.set" and v.get("fields") else {}
         return {"ok": True, "lines": self.tool_lines(name, out, err), "rev": self.rev(name), "change": {**change, "n": made},
-                "affected": affected, **check, **({"kept": kept} if kept else {})}
+                "affected": affected, "caused": caused, "names": names_.book(after_l.data), **check, **({"kept": kept} if kept else {})}
 
     def words_in_use(self, name: str, base: Path, L: fp.Ledger, op_name: str, v: dict) -> str:
         """The words of the text a save writes, as the version in use holds them; "" for a save of anything else."""
@@ -4011,6 +4043,18 @@ class App:
         with self.change_lock:
             self.affected_cache[key] = (rev, time.monotonic(), found)
         return found
+
+    def affected_before(self, name: str) -> list[dict] | None:
+        """What was out of date before a save, to tell what the save itself caused: the last list read at this rev, whatever
+        its age, else read now; None when it cannot be read."""
+        with self.change_lock:
+            hit = self.affected_cache.get((name, None))
+        if hit and hit[0] == self.rev(name):
+            return hit[2]
+        try:
+            return self.affected_list(name, fresh=True)
+        except HttpError:
+            return None
 
     @staticmethod
     def by_item(affected: list, flags: list) -> dict:
@@ -4596,7 +4640,7 @@ class App:
         world = [] if only else [x for x in found if not any(self.in_film(L, x, f) for f in fp.films_in_order(L.data))]
         pictures = [{**x, "text": self.scrub(x["text"], name)} for x in fp.sources.pictures_behind(L.data)
                     if not only or x["item"].startswith(("cast:", "location:")) or self.in_film(L, x, only)]
-        return {"films": films, "world": world, "pictures": pictures}
+        return {"films": films, "world": world, "pictures": pictures, "names": names_.book(L.data)}
 
     def redraft_turn(self, name: str, message: str, line) -> tuple[str, list[tuple[str, str]] | None]:
         """For a turn that is exactly redraft.message: (what it is told, the only versions it may register: (scope, kind)

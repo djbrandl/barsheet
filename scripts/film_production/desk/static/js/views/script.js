@@ -1,8 +1,8 @@
-// barsheet: the Script step (#/p/<world>/f/<film>/script). The film's script (its `script` slot: versions, text,
-// going back, a new version, Discuss), then the spoken lines of each of the film's scenes, in scene order.
+// barsheet: the Script step (#/p/<world>/f/<film>/script). The film's script (idea.js holds the page), and beside it the
+// spoken lines of each of the film's scenes, in scene order.
 
-import { h, add, clear, emptyState } from "../ui.js";
-import { titled } from "../icons.js";
+import { h, add, clear } from "../ui.js";
+import { titleOf } from "../names.js";
 import { textPage } from "./idea.js";
 import { linesPart } from "./lines.js";
 
@@ -18,14 +18,13 @@ function spokenLines(L) {
       const now = JSON.stringify(scenes.map((s) => [s.id, s.name]));
       if (now !== sig) {
         sig = now;
-        parts = scenes.map((s) => ({ sid: s.id, part: linesPart(L.ctx, `Spoken lines of ${s.name || s.id}`) }));
+        parts = scenes.map((s) => ({ sid: s.id, part: linesPart(L.ctx, titleOf(`scene:${s.id}`)) }));
         clear(el);
-        add(el, parts.length ? parts.map((p) => p.part.el)
-          : [h("h2", { class: "st-title" }, titled("Spoken lines")), emptyState("This film has no scenes yet: lines belong to a scene. Add scenes on the Storyboard step.")]);
+        add(el, h("h2", {}, "What is said"), h("p", { class: "muted" }, "Copy a line into ElevenLabs, then drop the file you get on the line. It goes onto the cut."), parts.length ? parts.map((p) => p.part.el) : h("p", { class: "muted" }, "Lines belong to a scene, and this film has none yet."));
       }
       for (const p of parts) p.part.load(p.sid);
     },
   };
 }
 
-export default textPage(["script"], "the script of the film and its spoken lines", spokenLines);
+export default textPage(["script"], spokenLines);

@@ -34,7 +34,7 @@ async function openByHand(ctx, id, prompt) {
   try {
     const r = await api.handPrepare(ctx.project, { id, prompt });
     const n = arr(r.references).length;
-    toast([there ? `The prompt of ${id} is copied.` : `The browser would not copy the prompt of ${id}: copy it from its row.`,
+    toast([there ? "The prompt is copied." : "The browser would not copy the prompt: copy it from the picture's page.",
       n ? `${r.opened ? "The folder is open" : `The folder ${r.folder} could not be opened`}, with ${n === 1 ? "1 reference" : `${n} references`}.` : ""].filter(Boolean).join(" "), there ? "ok" : "info");
   } catch (e) {
     toast(errorText(e), "error");
@@ -57,14 +57,13 @@ function thenTo(ctx, to) {
 }
 
 /**
- * The press for a cast member (kind cast) or place (location) that has no picture: it makes the wanted entry with the prompt
- * its own words give, and then the picture; a real design goes to the by-hand press. `plan`: the press that has Claude
- * plan its pictures, which then leads. Null when nothing is written about it.
+ * What makes the picture a cast member (kind cast) or place (location) has none of: {label, title, by_hand, press(more)},
+ * for the bar. It makes the wanted entry with the prompt its own words give, and then the picture; a real design is made
+ * by hand. Null when nothing is written about it, or it is locked.
  */
-export function makeMissing(ctx, kind, x, { model, out, href, plan }) {
+export function makeMissing(ctx, kind, x, { model, out, href }) {
   const m = x.make;
   if (!m || !m.prompt || x.state === "locked") return null;
-  const what = kind === "cast" ? "sheet" : "plate";
   let busy = false;
   const press = (more) => async () => {
     if (busy) return;
@@ -80,14 +79,11 @@ export function makeMissing(ctx, kind, x, { model, out, href, plan }) {
     busy = false;
     if (!id) return;
     if (m.by_hand) await openByHand(ctx, id, m.prompt);
-    else start(ctx, id, `${x.name}'s ${what}`, m.mark, more.n ? { ...more, closed: thenTo(ctx, href("assets", `library:${id}`)) } : more);
+    else start(ctx, id, `${x.name}'s picture`, m.mark, more.n ? { ...more, closed: thenTo(ctx, href("assets", `library:${id}`)) } : more);
     ctx.refreshAll().catch(() => {});
   };
-  const lead = plan ? "small" : "small primary";
-  if (m.by_hand) return h("div", { class: "row wrap" }, plan, button("Make it by hand", { small: true, kind: lead, title: "Copies the prompt, and opens a folder with its reference pictures when there are any. Nothing is sent.", onClick: press() }));
-  return h("div", { class: "row wrap" }, plan,
-    button("Make it", { small: true, kind: lead, title: `${ONE} It becomes ${x.name}'s ${what}.`, onClick: press({}) }),
-    moreMenu(`${x.name}'s ${what}`, [[SEVERAL, press({ n: MANY })]]));
+  return { by_hand: !!m.by_hand, press, label: m.by_hand ? "Make it by hand" : "Make its picture",
+    title: m.by_hand ? "Copies the prompt, and opens a folder with its reference pictures when there are any. Nothing is sent." : ONE };
 }
 
 /** The words a missing sheet or plate would be made from, folded. */
@@ -102,8 +98,8 @@ async function ready(ctx, e, route, { out, model }) {
   return !!res;
 }
 
-/** The presses that make a wanted picture on this PC. */
-export function makePresses(ctx, e, { out, model }) {
+/** What makes a wanted picture on this PC: {can, title, press(more)}, for the bar. */
+export function makeWanted(ctx, e, { out, model }) {
   const words = e.prompt || e.own_words;
   let busy = false;
   const press = (more) => async () => {
@@ -114,10 +110,7 @@ export function makePresses(ctx, e, { out, model }) {
     if (ok) start(ctx, e.id, e.about || e.id, e.mark, more);
     if (ok && !(e.prompt && e.route === "krea2")) ctx.refreshAll().catch(() => {});
   };
-  const some = arr(e.candidates).some((c) => !c.removed); // then the next press is to use one of them
-  return h("div", { class: "row wrap" },
-    button("Make it on this PC", { small: true, kind: some ? "small" : "small primary", disabled: !words, title: words ? ONE : "Nothing is written about it yet", onClick: press() }),
-    words ? moreMenu(e.id, [[some ? `Make ${MANY} more to choose from` : SEVERAL, press({ n: MANY })]]) : null);
+  return { can: !!words, title: words ? ONE : "Nothing is written about it yet", press };
 }
 
 /** The by-hand press for an entry without a prompt: the words it copies are written on it first. */
@@ -172,28 +165,21 @@ export function newLooks(library, from, { href }) {
     rows.map((e, i) => [i ? "; " : "", h("a", { href: href("assets", `library:${e.id}`) }, e.parent.change || e.id), e.wanted ? h("span", { class: "muted" }, " (not made yet)") : null])) : null;
 }
 
-/** On a cast member's or place's card: the other pictures that were made for its sheet or plate, when there are. */
-export function othersFor(library, file, { href }) {
-  const e = arr(library).find((x) => !x.wanted && file && x.path === file.path);
-  const n = e ? arr(e.candidates).filter((c) => !c.removed && !c.in_use).length : 0;
-  return n && !e.stays ? h("p", { class: "small" }, h("a", { href: href("assets", `library:${e.id}`) }, `${n} ${n === 1 ? "other" : "others"} to choose from`)) : null;
-}
-
 /** For the picture of a new version: the press that makes it the sheet of the cast member whose sheet it came from. */
 function useAsSheet(ctx, e, { out, model }) {
   const p = e.parent;
   const name = p.sheet_of;
   if (!name || e.wanted || p.gone || !e.file || !e.file.exists) return null;
-  if (p.in_use) return h("div", { class: "small muted" }, `It is ${name}'s sheet now.`);
-  if (p.locked) return h("div", { class: "small muted" }, `${name} is locked, so the sheet stays as it is.`);
+  if (p.in_use) return h("div", { class: "small muted" }, `It is ${name}'s picture now.`);
+  if (p.locked) return h("div", { class: "small muted" }, `${name} is locked, so the picture stays as it is.`);
   let busy = false;
-  return button(`Use it as ${name}'s sheet`, { small: true, kind: "small primary", onClick: async () => {
+  return button(`Use it as ${name}'s picture`, { small: true, kind: "small primary", onClick: async () => {
     if (busy) return;
     busy = true;
     const res = await runOp(ctx.project, { op: "cast.set", name, sheet: e.path }, { host: out, model });
     busy = false;
     if (!res) return;
-    toastUndo(ctx, `${name}'s sheet is this picture now.`, { n: res.change.n });
+    toastUndo(ctx, `${name}'s picture is this one now.`, { n: res.change.n });
     await ctx.refreshAll().catch(() => {});
   } });
 }
@@ -201,14 +187,13 @@ function useAsSheet(ctx, e, { out, model }) {
 /** What an entry's picture becomes, and whose change it is. */
 export function madeFor(ctx, e, { href, model }) {
   const out = h("div", { class: "fm-out" });
-  const [kind, name] = e.fills ? [e.fills.slice(0, e.fills.indexOf(":")), e.fills.slice(e.fills.indexOf(":") + 1)] : [];
-  const what = kind === "cast" ? "sheet" : "plate";
+  const name = e.fills ? e.fills.slice(e.fills.indexOf(":") + 1) : "";
   const p = e.parent;
   return [
-    e.wanted && name ? h("p", { class: "small muted" }, e.taken ? `${name} has a ${what} already, so this one goes to the library only.` : `It becomes ${name}'s ${what}.`) : null,
+    e.wanted && name ? h("p", { class: "small muted" }, e.taken ? `${name} has a picture already, so this one goes to the library only.` : `It becomes ${name}'s picture.`) : null,
     p ? h("div", { class: "row as-parent" },
       p.file && p.file.exists ? mediaThumb(p.file, { onClick: () => openFile(p.file) }) : null,
-      h("div", { class: "small" }, h("div", {}, h("span", { class: "muted" }, "A new version of "), h("a", { href: href("assets", p.of) }, p.sheet_of ? `${p.sheet_of}'s sheet` : String(p.of).replace("library:", ""))), h("div", {}, p.change || ""), useAsSheet(ctx, e, { out, model }), out)) : null];
+      h("div", { class: "small" }, h("div", {}, h("span", { class: "muted" }, "A new version of "), h("a", { href: href("assets", p.of) }, p.sheet_of ? `${p.sheet_of}'s picture` : "another picture")), h("div", {}, p.change || ""), useAsSheet(ctx, e, { out, model }), out)) : null];
 }
 
 /** The pictures made to choose from: side by side on a wanted entry, folded on one that has its picture. */
@@ -269,7 +254,7 @@ export function openNewLook(ctx, of, label, file, { href }) {
           { key: "route", label: "Made", kind: "select", options: [["krea2", "On this PC"], [HAND, "By hand, in Google's app (Nano Banana 3)"]], hint: "By hand: the prompt is copied and a folder opens with the picture. Nothing is sent." }],
         values: { change: "", route: "krea2" },
         onSaved: async (res, sent) => {
-          added({ ...res, affected: [] }, { said: "The new version is in Wanted." });
+          added({ ...res, affected: [] }, { said: "The new version is listed under Not made yet." });
           const id = madeOf(res.lines) || itemOf(res);
           const to = href("assets", `library:${id}`);
           await ctx.refreshAll().catch(() => {});

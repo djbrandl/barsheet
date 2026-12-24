@@ -42,6 +42,6 @@ export function variantForm(ctx, film, close, settings) {
   });
   return h("div", { class: "fm-variant" },
     h("div", { class: "fm-sub" }, "Make a variant"),
-    h("p", { class: "small muted" }, "A second film that starts as this one is: its idea, script, scenes, shots, lines and current jobs, with their versions and your marks. Changing one never changes the other. The cast, places, locks and library stay shared. Takes, spend, the budget and flags stay here; every copied job starts as a draft."),
+    h("p", { class: "small muted" }, "A second film that starts as this one is: its idea, script, scenes, shots, lines and current runs, with their versions and your marks. Changing one never changes the other. The cast, places, locks and library stay shared. Takes, spend, the budget and flags stay here; every copied job starts as a draft."),
     form.el);
 }

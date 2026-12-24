@@ -14,6 +14,16 @@ export function placeIn(project, film) {
   return here.key === keyOf(project, film) ? { scene: here.scene, shot: here.shot, job: here.job } : { ...NOWHERE };
 }
 
+// The last page they were on in a film, kept over a restart: the Film page says where they stood.
+const seenKey = (project, film) => `film-desk.last.${project}|${film}`;
+/** {href, words, at}, or null. */
+export function lastSeen(project, film) {
+  try { return JSON.parse(localStorage.getItem(seenKey(project, film))); } catch { return null; }
+}
+export function see(project, film, href, words) {
+  try { localStorage.setItem(seenKey(project, film), JSON.stringify({ href, words, at: new Date().toISOString() })); } catch { /* private mode: nothing is kept */ }
+}
+
 export function stand(project, film, at) {
   here = { key: keyOf(project, film), ...NOWHERE, ...at };
 }

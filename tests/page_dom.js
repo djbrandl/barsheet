@@ -98,6 +98,9 @@ document.getElementById = (id) => document.body.all.find((x) => x.id === id) || 
 globalThis.window = globalThis;
 globalThis.innerHeight = 800;
 globalThis.addEventListener = () => {};
+globalThis.dispatchEvent = () => true;
+globalThis.requestAnimationFrame = () => 0; // nothing is laid out
+for (const id of ["bar", "note"]) document.body.appendChild(Object.assign(new Element("div"), { id })); // the foot of every page
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
 /** What the server answers: `routes` holds [piece of the address, the answer or a function of the request] pairs. */
 globalThis.serve = (routes) => {

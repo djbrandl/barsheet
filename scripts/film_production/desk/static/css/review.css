@@ -3,21 +3,9 @@
 [hidden] { display: none !important; }
 
 /* ---------------------------------------------------------------- shots and pick: layout */
-.rev-detail { min-width: 0; }
 .rev-sub { font-size: 14px; font-weight: 600; color: var(--text); }
 
-/* ---------------------------------------------------------------- pick: the tests */
-.rev-job { display: block; padding: 7px 8px; border: 1px solid transparent; border-radius: var(--radius-s); color: var(--muted); }
-.rev-job:hover { background: var(--hover); color: var(--text); }
-.rev-job.active { background: var(--raised); border-color: var(--line); color: var(--text); }
-.rev-job.active .rev-job-id { font-weight: 600; }
-.rev-job-id { display: block; }
-.rev-job-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; color: var(--faint); margin-top: 2px; }
-
 /* ---------------------------------------------------------------- runs and pick: job header */
-.rev-head { margin-bottom: 20px; padding: 14px 16px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); display: flex; flex-direction: column; gap: 14px; }
-.rev-job-title { font-size: 20px; font-weight: 600; font-family: var(--mono); }
-.rev-facts { display: flex; flex-direction: column; gap: 8px; }
 .rev-fig { font-size: 20px; font-weight: 600; }
 .rev-price-in { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .rev-price-out { min-height: 20px; }
@@ -35,16 +23,9 @@
 .rev-symptoms { display: flex; flex-direction: column; border-top: 1px solid var(--line-soft); }
 .rev-symptom { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line-soft); cursor: pointer; }
 .rev-symptom > span { display: flex; flex-direction: column; gap: 1px; }
-.rev-route { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-.rev-routelist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.rev-routelist li { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line-soft); }
 
 /* ---------------------------------------------------------------- takes: a new take (the paid path) */
-.rev-new { display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
 /* first in its section it needs no line above it: the title row has one */
-.section > .rev-new { padding-top: 0; border-top: 0; }
-.rev-head > :empty, .rev-head > div:has(> :empty:only-child) { display: none; }
-.rev-new-title { font-size: 15px; font-weight: 600; }
 .rev-strip { display: flex; flex-wrap: wrap; gap: 8px; }
 .rev-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); cursor: pointer; }
 .rev-chip:hover { background: var(--hover); border-color: var(--grey); }
@@ -60,23 +41,14 @@
 .rev-result-title { font-weight: 600; }
 .rev-unfinished { display: flex; flex-direction: column; gap: 6px; }
 .rev-unf-row { padding: 4px 0; border-top: 1px solid var(--line-soft); }
-.rev-ready { gap: 12px; }
 .btn.run-go { margin-top: 8px; padding: 8px 18px; }
 .btn.rev-spend { padding: 10px 20px; font-size: 15px; border-color: var(--red-line); }
 
-/* ---------------------------------------------------------------- takes: strip */
-
 /* ---------------------------------------------------------------- takes side by side */
-.cmp-grid { display: grid; gap: 20px 16px; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); align-items: start; margin-top: 16px; }
 /* a take's four parts share the row's lines, so a name on two lines moves every picture down alike */
-.cmp-col { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; grid-row: span 4; row-gap: 10px; border-radius: var(--radius-s); }
 .cmp-head { gap: 8px; }
 
 /* ---------------------------------------------------------------- takes: review */
-.rev-takehead { margin-bottom: 12px; }
-.rev-takehead .mono { max-width: 14ch; }
-.rev-take-title { font-size: 16px; font-weight: 600; }
-.rev-novideo { padding: 22px; border: 1px dashed var(--line); border-radius: var(--radius); color: var(--muted); text-align: center; margin-bottom: 20px; }
 .rev-player { margin: 12px 0 20px; }
 .rev-videos { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .rev-videos.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -94,18 +66,13 @@
 .rev-opt { display: inline-flex; align-items: center; gap: 8px; }
 .rev-seg { display: inline-flex; gap: 2px; }
 .rev-seg .btn[aria-pressed="true"], .rev-opt > .btn[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
-.rev-under { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); align-items: start; }
 .rev-bullets { margin: 0; padding-left: 18px; }
 .rev-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .rev-recorded { padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-s); background: var(--bg); }
-.rev-notes { gap: 8px; }
-.rev-note { padding: 6px 0; border-top: 1px solid var(--line-soft); }
 .rev-verdict { margin-top: 6px; }
-.rev-ask { margin-top: 20px; }
 
 @media (max-width: 1100px) {
   .rev-videos.two { grid-template-columns: minmax(0, 1fr); }
-  .cmp-grid { grid-template-columns: repeat(min(var(--cols, 2), 2), minmax(0, 1fr)); }
 }
 
 /* ---------------------------------------------------------------- claude panel */

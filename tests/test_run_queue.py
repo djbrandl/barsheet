@@ -136,7 +136,7 @@ def test_one_odd_ledger_value_stays_with_its_row(q):
     led["films"][0]["budget_usd"] = "ten"
     (q.alpha / "production.json").write_text(json.dumps(led), encoding="utf-8")
     a, b = q.view()["rows"]
-    assert a["cannot"] == "the desk could not read this job, or its film's money"
+    assert a["cannot"] == "the desk could not read this run, or its film's money"
     assert (b["cannot"], b["usd"]) == (None, 1.32)
 
 
@@ -186,7 +186,7 @@ def test_a_row_leaves_when_its_take_arrives_wherever_the_run_was_pressed(q):
     v = q.view()
     if v["rows"][0]["world"] == "alpha":  # it may have ended already
         assert v["rows"][0]["state"] == "going" and v["going"][0]["run"] == run["id"]
-        assert "j_a" in v["rows"][1]["blocked"]
+        assert "is going: one paid take" in v["rows"][1]["blocked"]
         assert "is going" in refused(409, lambda: q.app.queue_remove({"id": v["rows"][0]["id"]})).message
     until(lambda: not q.app.paid.busy())
     v = q.view()
@@ -358,4 +358,4 @@ def test_the_top_bar_has_no_queue_link_and_the_world_menu_has_its_count():
     main = (server.STATIC / "js" / "main.js").read_text(encoding="utf-8")
     top, menu = main.split("function renderTop()")[1].split("\nfunction ")[0], main.split("function renderTop()")[0]
     assert "QUEUE_HREF" not in top and "queueLink" not in main
-    assert 'menuItem("Run queue"' in menu and "state.projects.queued" in menu and "String(queued)" in menu
+    assert 'menuItem("What waits to run"' in menu and "state.projects.queued" in menu and "String(queued)" in menu

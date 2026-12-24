@@ -226,9 +226,8 @@ QUOTE = """
     ['/still/start', (body) => { sent.push(body); return { run: { key: 'library:r001', state: 'running', n: 4, made: 1 } }; }],
     ['/run', { still: { run: null, busy: null } }], ['/assets', () => DATA.assets], ['/refs', () => DATA.refs], ['/model', () => DATA.model]]);
   const row0 = () => DATA.assets.library[0];
-  const press = async (words) => { find(el, words).click(); await settle(); };
-  await page.mount(el, ctx('pictures'));
-  for (const b of el.querySelectorAll('.as-undrawn')) b.draw();
+  const press = async (words) => { find(bar(), words).click(); await settle(); };
+  await page.mount(el, ctx('library:r001'));
 """
 
 
@@ -306,20 +305,21 @@ def test_new_look_asks_what_is_different_and_goes_on_by_the_route(sheet, page, r
 
 
 @NODE
-def test_one_row_and_one_count_for_a_sheet_that_is_wanted_twice_over(pdesk, page):  # noqa: F811
+def test_a_sheet_that_is_missing_and_wanted_is_one_page(pdesk, page):  # noqa: F811
     d = pdesk
     ok(d, {"op": "cast.set", "name": "Mara", "about": "sixty, grey plait"})
     was = answers(d)
     ok(d, {"op": "cast.want", "name": "Mara"})
     code = PAGE + """
-      await page.mount(el, ctx('pictures'));
-      for (const b of el.querySelectorAll('.as-undrawn')) b.draw();
-      const at = el.querySelectorAll('[data-item]').find((x) => x.dataset.item === 'wanted:cast:Mara');
-      out({ tab: text(el.querySelector('.as-pages')), row: text(at), rows: el.querySelectorAll('.as-item').filter((x) => text(x).includes("Mara's sheet")).length });
+      await page.mount(el, ctx('cast:Mara'));
+      const mine = presses();
+      const now = () => el.querySelectorAll('.as-row').filter((x) => x.getAttribute('aria-current') === 'true').map(text);
+      await page.update({ ...ctx('library:r001'), arrival: 2 });
+      out({ mine, entry: presses(), now: now() });
     """
     a, b = page(code, was), page(code, answers(d))
-    assert a["tab"] == b["tab"] and a["rows"] == b["rows"] == 1
-    assert "Make it" in a["row"] and "Make 4 to choose from" in b["row"] and "It becomes Mara's sheet." in b["row"]
+    assert a["mine"] == b["mine"] == b["entry"] and b["now"] == ["Marano picture yet"]  # the wanted entry's address opens her own page
+    assert "Make its picture" in a["mine"] and "Make 4 to choose from" in a["mine"]
 
 
 # --------------------------------------------------------------------------- pictures to choose from

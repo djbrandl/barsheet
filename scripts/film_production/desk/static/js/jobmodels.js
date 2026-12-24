@@ -8,7 +8,7 @@ import { h, fmt, pill, button } from "./ui.js";
 const arr = (x) => (Array.isArray(x) ? x : []);
 export const shortName = (m) => m.label.replace(/ \(.*$/, "");
 /** How H3 will use the job's pictures, when the job does not say it itself. */
-export const h3Works = (m) => `H3 works ${m.uses}, going by the job's references. The job's form changes that.`;
+export const h3Works = (m) => `H3 works ${m.uses}, going by the pictures of the run. More, Every setting changes that.`;
 const list = (rows, cls) => h("ul", { class: "pk-problems" }, rows.map((x) => h("li", { class: cls }, x)));
 
 function cost(m) {
@@ -23,7 +23,7 @@ function promptLine(p) {
 
 function aimPart(m, aim) {
   return h("div", { class: "md-aim" },
-    button("Aim the job at it", { small: true, title: `Make ${m.label} this job's target. Nothing is sent or run.`, onClick: () => aim(m) }),
+    button("Use it for this run", { small: true, title: `Make ${m.label} the model of this run. Nothing is sent or run.`, onClick: () => aim(m) }),
     m.uses ? h("div", { class: "small faint" }, h3Works(m)) : null);
 }
 
@@ -31,7 +31,7 @@ function card(m, open, aim) {
   const cannot = arr(m.cannot);
   const leaves = arr(m.leaves);
   return h("div", { class: "md-card", dataset: { model: m.target } },
-    h("div", { class: "row wrap" }, h("b", {}, m.label), m.now ? pill("current", "this job's target") : null),
+    h("div", { class: "row wrap" }, h("b", {}, m.label), m.now ? pill("current", "in use") : null),
     h("div", { class: "small muted" }, cost(m)),
     m.note ? h("div", { class: "small" }, m.note) : null,
     h("div", { class: arr(m.problems).length ? "small amber" : "small" }, m.said),
@@ -47,14 +47,14 @@ function card(m, open, aim) {
 /** models: null when they could not be compared. open: {all, [target]: bool}, kept by the caller. aim(m): the press. */
 export function modelCards(models, open, aim) {
   const all = arr(models);
-  if (!all.length) return [h("div", { class: "fm-sub" }, "Models"), h("p", { class: "small muted" }, "This job could not be held against the models.")];
+  if (!all.length) return [h("div", { class: "fm-sub" }, "Models"), h("p", { class: "small muted" }, "This run could not be held against the models.")];
   const now = all.find((m) => m.now);
   const count = (m) => { const n = arr(m.problems).length; return n ? `${n} ${n === 1 ? "problem" : "problems"}` : "no problem found"; };
   const shared = arr(all[0].shared);
   return h("details", { class: "md-fold", open: !!open.all, on: { toggle: (e) => { if (e.target === e.currentTarget) open.all = e.currentTarget.open; } } },
     h("summary", {},
       h("span", { class: "fm-sub" }, "Models"),
-      h("span", { class: "small" }, ` ${now ? `aimed at ${shortName(now)}` : "aimed at none"}. ${all.map((m) => `${shortName(m)}: ${count(m)}`).join(" · ")}`),
+      h("span", { class: "small" }, ` ${now ? `${shortName(now)} is in use` : "none is set"}. ${all.map((m) => `${shortName(m)}: ${count(m)}`).join(" · ")}`),
       all.flatMap((m) => arr(m.money)).map((x) => h("div", { class: "small amber" }, x))),
     shared.length ? [h("div", { class: "small" }, all.length === 2 ? "On both models:" : "On every model:"), list(shared, "small amber")] : null,
     h("div", { class: "md-cards" }, all.map((m) => card(m, open, aim))));

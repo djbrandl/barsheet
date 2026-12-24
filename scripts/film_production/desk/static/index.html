@@ -16,13 +16,17 @@
 <link rel="stylesheet" href="/static/css/compare.css">
 <link rel="stylesheet" href="/static/css/assumed.css">
 <link rel="stylesheet" href="/static/css/sessions.css">
+<link rel="stylesheet" href="/static/css/desk.css">
 </head>
 <body class="no-project">
 <div id="app">
   <header id="topbar"></header>
-  <div id="head"></div>
   <main id="main">
+    <div id="head"></div>
+    <nav id="path" aria-label="Where this belongs" hidden></nav>
     <section id="view" tabindex="-1"></section>
+    <div id="note" role="status" hidden></div>
+    <footer id="bar" aria-label="What you can do here" hidden></footer>
   </main>
   <aside id="dock" aria-label="Claude"></aside>
 </div>

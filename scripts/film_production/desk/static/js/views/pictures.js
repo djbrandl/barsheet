@@ -1,6 +1,5 @@
-// barsheet desk: the Pictures page inside Assets (#/p/<world>/f/<film>/assets/pictures): what is wanted, the looks and the
-// library. This file holds what a picture says about how it was made, the presses that work from it, and the looks; the
-// other lists are assets.js's, which shows this page for the addresses isPictures names.
+// barsheet: what a picture of the library says about how it was made, the presses that work from it, and the looks: the
+// saved recipes for pictures made on this PC. assets.js shows these on a picture's page and under All pictures.
 
 import { api } from "../api.js";
 import { h, add, clear, button, moreMenu, field, emptyState, errorText, modal, spinner } from "../ui.js";
@@ -11,29 +10,9 @@ import { runOp } from "../form.js";
 import { lookWords, checkRows } from "../runs.js";
 import { draftButton, askDraft } from "../routines.js";
 import { openLookForm, lookMenu } from "../looks.js";
-import { makePresses, handOnly, start } from "../making.js";
+import { handOnly, start } from "../making.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
-const PAGE = /^(pictures|section:(wanted|looks|library)|(wanted|look):.+)$/;
-
-/** Whether an item's address is on the Pictures page. A sound that is there stays with the voices on Assets. */
-export function isPictures(item, assets) {
-  const key = String(item || "");
-  if (PAGE.test(key)) return true;
-  if (!key.startsWith("library:")) return false;
-  const e = arr(assets && assets.library).find((x) => `library:${x.id}` === key);
-  return !!e && (e.wanted || e.kind !== "audio");
-}
-
-/** The two pages of Assets, as links. */
-export function assetPages(href, wanted, here, act) {
-  const link = (id, words, to) => h("a", { href: to, class: here === id ? "on" : "", attrs: here === id ? { "aria-current": "page" } : {} }, words);
-  return h("nav", { class: "as-pages", attrs: { "aria-label": "Pages of Assets" } },
-    link("assets", "Assets", href("assets")),
-    link("pictures", `Pictures${wanted ? ` (${wanted} wanted)` : ""}`, href("assets", "pictures")),
-    act ? h("span", { class: "spacer" }) : null, act);
-}
-
 const none = () => h("span", { class: "faint" }, "not recorded");
 
 /** The settings of a recipe on one line, and its LoRAs on the next. */
@@ -155,7 +134,7 @@ export function makeBlock(ctx, e, { href, looks, model }) {
       look.negative ? [h("dt", {}, "negative"), h("dd", {}, promptView(look.negative))] : null));
     if (arr(looks).length && look.source !== "edit") add(host, field("Look for this picture", lookMenu(ctx, { looks, now: e.look, blank: e.like_look ? `as ${e.like} was made` : "the film's or the world's", label: `Look for ${e.id}`, body: { ref: e.id }, out, model })));
   }
-  return add(host, makePresses(ctx, e, { out, model }), out);
+  return add(host, out);
 }
 
 // ----------------------------------------------------------------------------- looks

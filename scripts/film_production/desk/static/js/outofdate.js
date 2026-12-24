@@ -1,131 +1,116 @@
-// barsheet: Out of date, a section of the film page (its film) and of the world page (#/p/<world>/out-of-date: every film,
-// then what belongs to none). Per film, from GET out-of-date: the texts a routine redrafts, in order, with one press for
-// all of them; what the director set by hand under a plan that says otherwise; what only the director's press makes again; what needs their decision. The press sends one Do turn in the
-// world's conversation; the server reads the list again when that turn begins.
+// barsheet: what a change left behind, one line for each cause (For you, the film's page and the world's). A text written
+// before what it follows, a value set by hand that the plan does not have, a length that no longer fits, a voice that is
+// missing. Claude rewrites the texts in one turn; the server reads the list again when that turn begins. A take that was
+// made before a change is never in it: it says on its own page what it was made from.
 
 import { api } from "./api.js";
-import { h, add, clear, fmt, button, spinner, moreMenu, attempt } from "./ui.js";
-import { affectedList, itemHref } from "./form.js";
-import { stepHref, QUEUE_HREF } from "./nav.js";
-import { sec, reviewAll } from "./views/film.js";
-import { queueButton } from "./views/queue.js";
+import { h, add, clear, button, spinner, attempt } from "./ui.js";
+import { itemHref } from "./form.js";
+import { stepHref } from "./nav.js";
+import { sizeWords } from "./words.js";
+import { say, told, titleOf, withNames, inWords, known as named } from "./names.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const known = new Map(); // world|film -> the last answer, shown at once while it is read again
 
-const versionWords = (v) => [v.v, fmt.date(v.date), v.kept ? "kept" : ""].filter(Boolean).join(", ");
-const HELD = {
-  take: "A take is made on Runs, on your press.",
-  package: "Write it again on Runs; it is free.",
-  voice: "Spoken again on Cut, on your press.",
-  review: "Reviewed again by Gemini, on your press.",
-  guide: "Rendered in a Claude session, on your go.",
-};
+const TEXTS = { beats: ["beats list", "beats lists"], plan: ["shot plan", "shot plans"], prompt: ["prompt", "prompts"], script: ["script", "scripts"], story: ["idea", "ideas"] };
+const list = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const dot = (s) => (/[.!?]$/.test(s) ? s : `${s}.`);
 
-/** The press that says an item still fits as it is; it is then out of the list, and Activity can undo it. */
-const still = (L, item, again, label = "Still right") => button(label, {
-  kind: "small ghost", title: "It fits what is in use now as it is: it leaves this list",
-  onClick: async () => { if (await attempt(() => api.set(L.project, { op: "still.right", item }))) { again(); L.ctx.refreshAll().catch(() => {}); } },
+function row(title, sub, acts, tip = "") {
+  return h("div", { class: "fl-row" }, h("div", { class: "fl-row-text", title: tip }, h("b", {}, title), sub ? h("span", { class: "muted" }, sub) : null), h("div", { class: "fl-row-acts" }, acts));
+}
+
+/** The press that says things still fit as they are; they then leave the list, and Activity can undo it. */
+const leave = (L, items, again) => button("Leave it", {
+  kind: "small ghost", title: "It still fits as it is, and leaves this list",
+  onClick: async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    for (const item of items) if (!(await attempt(() => api.set(L.project, { op: "still.right", item })))) break;
+    b.disabled = false;
+    again();
+    if (L.ctx.refreshAll) L.ctx.refreshAll().catch(() => {});
+  },
 });
 
-function stepRow(L, f, s, again) {
-  const why = [s.since && s.since.changed ? `changed since it was written: ${s.since.what}` : s.since ? `${s.since.back ? "written from another version than the one in use, " : "older than "}${s.since.what}${s.since.v ? ` (${versionWords(s.since)})` : ""}` : "",
-    s.follows ? `${s.since ? "and " : ""}comes after ${s.follows}` : ""].filter(Boolean).join(", ");
-  return h("li", {},
-    h("a", { href: itemHref(L.project, s.key, L.film.model, f.id) }, h("b", {}, cap(s.label))), `: ${why}. `,
-    h("span", { class: "small muted" }, `It stands at ${versionWords(s.current)}.${s.current.said ? ` ${cap(s.current.said)}.` : ""}`),
-    s.since ? [" ", still(L, s.key, again)] : null,
-    s.can ? null : h("div", { class: "small amber" }, s.why_not));
+const ask = (L, label, text, title) => {
+  const there = !L.ctx.health || !L.ctx.health.claude || L.ctx.health.claude.found;
+  return button(label, { small: true, disabled: !there, title: there ? title : "Claude Code was not found on this PC", onClick: () => L.ctx.discuss("project", "The world's conversation", { mode: "do", text, send: true }) });
+};
+
+/** The rows of an out-of-date answer `d`. L: {project, ctx, film: {model}}; again(): read it anew after a press. */
+export const behindRows = (L, d, again) => withNames(d.names, () => arr(d.films).flatMap((f) => filmRows(L, f, again)).concat(pictureRows(L, arr(d.pictures), again)));
+
+function filmRows(L, f, again) {
+  const open = (label, key) => h("a", { class: "btn small", href: itemHref(L.project, key, L.film.model, f.id) }, label);
+  const out = [];
+  const steps = arr(f.steps);
+  if (steps.length) {
+    const roots = steps.filter((s) => s.since);
+    const causes = [...new Set(roots.map((s) => cap(say(s.since.what))))];
+    const kinds = [...new Set(steps.map((s) => s.kind))].map((k) => {
+      const n = steps.filter((s) => s.kind === k).length;
+      const w = TEXTS[k] || [k, k];
+      return n === 1 ? `1 ${w[0]}` : `${n} ${w[1]}`;
+    });
+    out.push(row(causes.length ? `${list(causes)} changed` : "Some texts are behind",
+      `${list(kinds)} ${steps.length === 1 ? "was" : "were"} written before that.${f.press && f.press.n < f.press.of ? ` Claude rewrites the first ${f.press.n} now.` : ""}`,
+      [roots.length ? leave(L, roots.map((s) => s.key), again) : null,
+        f.press ? ask(L, steps.length === 1 ? "Rewrite it" : "Rewrite them", f.press.message, "Claude writes each again, in order. The earlier ones stay. Nothing is started.") : null],
+      steps.map((s) => say(s.label)).join("\n")));
+  }
+  for (const x of arr(f.apart)) {
+    out.push(row(`You changed what the shot plan of ${titleOf(`scene:${x.scene}`)} says`, dot(list(arr(x.why).map((w) => say(w, x.scene).replace(/\b(ecu|cu|mcu|ms|mls|ws|ews)\b/g, (s) => sizeWords(s).toLowerCase())))),
+      [leave(L, [`scene:${x.scene}`], again), ask(L, "Update the plan", x.message, "Claude writes the plan again with your values in it")]));
+  }
+  const voices = new Map();
+  const short = new Set(arr(f.settle).filter((x) => x.kind === "length" && x.item.startsWith("job:")).map((x) => (named(x.item) || {}).scene)); // said by the run itself
+  for (const x of arr(f.settle)) {
+    if (x.kind === "length" && x.item.startsWith("scene:") && short.has(x.item.slice(6)) && /\bjobs run\b/.test(x.text || "")) continue;
+    const voice = x.kind === "missing" && /^voice (.+)$/.exec(x.cause || "");
+    if (voice) voices.set(voice[1], (voices.get(voice[1]) || 0) + 1);
+    else if (x.kind === "length" && x.item.startsWith("job:")) {
+      const n = /runs ([\d.]+) s; its shots span ([\d.]+) s/.exec(x.text || "");
+      out.push(row(cap(inWords(x.item)), n ? `It makes ${n[1]} s, and its shots last ${n[2]} s now.` : dot(cap(told(x.text))), open("Open the run", x.item)));
+    } else out.push(row(dot(cap(told(x.text))), "", open("Open it", x.item)));
+  }
+  for (const [who, n] of voices) out.push(row(`${who} has no voice`, `${n} spoken ${n === 1 ? "line waits" : "lines wait"} for it.`, h("a", { class: "btn small", href: stepHref(L.project, f.id, "assets", `voice:${who}`) }, "Add it")));
+  const guides = arr(f.held).filter((x) => x.act === "guide");
+  if (guides.length) out.push(row(`${cap(list(guides.map((x) => say(x.label))))} ${guides.length === 1 ? "is" : "are"} from before a change`, "It is made again in a Claude session.", leave(L, guides.map((x) => x.key), again)));
+  return out;
 }
 
-function apartRow(L, f, x, claude, again) {
-  return h("div", { class: "fl-row" },
-    h("div", { class: "fl-row-text" },
-      h("a", { href: itemHref(L.project, `scene:${x.scene}`, L.film.model, f.id) }, h("b", {}, cap(x.label))),
-      x.why.map((w) => h("span", { class: "small" }, w))),
-    h("div", { class: "fl-row-acts" },
-      button("Update the plan", { small: true, disabled: !claude, title: "Claude writes the plan's next version with your values in it", onClick: () => L.ctx.discuss("project", "The world's conversation", { mode: "do", text: x.message, send: true }) }),
-      still(L, `scene:${x.scene}`, again, "Leave it")));
-}
+const pictureRows = (L, pictures, again) => pictures.map((x) => row(dot(cap(told(x.text))), "Most still fit.",
+  [leave(L, [x.item], again), h("a", { class: "btn small", href: itemHref(L.project, x.item, L.film.model) }, "Open it")]));
 
-function heldRow(L, f, x, again) {
-  const done = (d) => { if (d) again(); };
-  return h("div", { class: "fl-row" },
-    h("div", { class: "fl-row-text" },
-      h("a", { href: itemHref(L.project, x.key, L.film.model, f.id) }, h("b", {}, cap(x.label))),
-      x.why.map((w) => h("span", { class: "small" }, w)),
-      h("span", { class: "small muted" }, HELD[x.act])),
-    x.act === "take" ? h("div", { class: "fl-row-acts" }, arr(L.queued).includes(x.job)
-      ? h("a", { class: "small", href: QUEUE_HREF }, h("u", {}, "In the run queue")) : queueButton(L.ctx, L.project, x.job, done))
-      : x.act === "guide" ? h("div", { class: "fl-row-acts" }, still(L, x.key, again)) : null);
-}
-
-const entries = (L, list) => affectedList(L.project, list, L.film.model, null);
-
-const sizeOf = (f) => arr(f.steps).length + arr(f.apart).length + arr(f.held).length + arr(f.settle).length;
-
-function filmBody(L, f, again) {
-  const claude = !L.ctx.health || !L.ctx.health.claude || L.ctx.health.claude.found;
-  const p = f.press;
-  const go = p ? button(p.n < p.of ? `Redraft the first ${p.n} of ${p.of}` : p.n === 1 ? "Redraft it" : `Redraft these ${p.n}`, {
-    kind: "primary small", disabled: !claude, title: claude ? "Sends one turn in the world's conversation" : "Claude Code was not found on this PC",
-    onClick: () => L.ctx.discuss("project", "The world's conversation", { mode: "do", text: p.message, send: true }),
-  }) : null;
-  return [
-    f.steps.length ? h("div", { class: "od-part" }, h("h3", {}, "Texts, in the order they are redrafted"),
-      h("ol", { class: "od-steps" }, f.steps.map((s) => stepRow(L, f, s, again))),
-      go ? h("div", { class: "row wrap" }, go, h("span", { class: "small muted" }, `Claude writes each as its next version, which is then the one in use. The earlier ones stay. It may work up to ${Math.max(1, Math.round(p.limit_s / 60))} minutes; checks and runs wait until it ends.`)) : null) : null,
-    arr(f.apart).length ? h("div", { class: "od-part" }, h("h3", {}, "Your changes the plan does not have"), f.apart.map((x) => apartRow(L, f, x, claude, again))) : null,
-    f.held.length ? h("div", { class: "od-part" }, h("h3", {}, "Held for your press"), f.held.map((x) => heldRow(L, f, x, again))) : null,
-    f.settle.length ? h("div", { class: "od-part" }, h("h3", {}, "Yours to settle"), entries(L, f.settle)) : null,
-  ];
-}
-
-/** Pictures from before what they show was changed. Most still fit, so they are closed and not counted. */
-const picturesPart = (L, list, again) => (list.length ? h("details", { class: "od-part" },
-  h("summary", { class: "small" }, `${list.length} ${list.length === 1 ? "picture is" : "pictures are"} from before a change; most still fit`),
-  list.map((x) => h("div", { class: "fl-row" },
-    h("div", { class: "fl-row-text" }, h("a", { class: "small", href: itemHref(L.project, x.item, L.film.model) }, x.text)),
-    h("div", { class: "fl-row-acts" }, still(L, x.item, again))))) : null);
-
-/** The section. L: the page's {project, ctx, film: {model}}; fid: the one film, or null for the whole world. */
+/** The section of a film's page (`fid`) or the world's; nothing while everything agrees. */
 export function outOfDateSec(L, fid = null) {
   const key = `${L.project}|${fid || ""}`;
-  const host = h("div", {});
+  const host = h("div", { dataset: { item: "out-of-date" } });
   let shown = null;
-
   const paint = (d) => {
     const sig = JSON.stringify(d);
     if (sig === shown) return;
     shown = sig;
-    if (!d.films) return void add(clear(host), sec("Out of date", null, null, h("p", { class: "small faint" }, "What is out of date could not be read.")));
-    const films = d.films.filter(sizeOf);
-    const mine = [...films.flatMap((f) => arr(f.entries)), ...arr(d.world)];
-    const n = films.reduce((sum, f) => sum + sizeOf(f), 0) + arr(d.world).length;
-    const page = { ...L, queued: d.queued };
-    add(clear(host), sec("Out of date", n,
-      mine.length ? [moreMenu("what is out of date", [["Have Claude explain these", () => reviewAll(L, mine)]])] : null,
-      films.map((f) => [fid ? null : h("h3", { class: "od-film" }, h("a", { href: stepHref(L.project, f.id) }, f.title || f.id)), filmBody(page, f, read)]),
-      arr(d.world).length ? [fid || !films.length ? null : h("h3", { class: "od-film" }, "The world's own"), entries(L, d.world)] : null,
-      picturesPart(L, arr(d.pictures), read),
-      n ? null : h("p", { class: "muted" }, fid ? "Everything in this film agrees with what it was made from." : "Everything in this world agrees with what it was made from.")));
+    clear(host);
+    if (!d.films) return void add(host, h("p", { class: "small faint" }, "What your changes left behind could not be read."));
+    const rows = behindRows(L, d, read);
+    if (rows.length) add(host, h("h2", {}, "Behind a change"), rows);
   };
-
   async function read() {
     let d;
     try {
-      const [found, queue] = await Promise.all([api.outOfDate(L.project, fid), api.queue().catch(() => null)]);
-      d = { ...found, queued: arr(queue && queue.rows).filter((r) => r.world === L.project).map((r) => r.job) };
+      d = await api.outOfDate(L.project, fid);
     } catch {
       d = {}; // said in the section; the next read of the page asks again
     }
     if (d.films) known.set(key, d);
     paint(d);
   }
-
   if (known.has(key)) paint(known.get(key));
-  else add(host, sec("Out of date", null, null, h("p", { class: "muted" }, spinner(), " Reading what is out of date...")));
+  else add(host, h("p", { class: "small faint" }, spinner()));
   read();
   return host;
 }

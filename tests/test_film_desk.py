@@ -391,7 +391,7 @@ def test_waiting_lists_the_takes_to_pick_and_the_runs_that_failed_and_no_text(de
     assert [f["id"] for f in by["alpha"]["films"]] == ["f01"]
     counts = {p["name"]: p["waiting"] for p in desk.get("/api/projects")[1]["projects"]}
     own = desk.get("/api/projects/alpha")[1]["waiting"]                              # the rows its own page has, no others
-    assert [{k: v for k, v in w.items() if k not in ("scene_name", "gemini")} for w in by["alpha"]["items"]] == own
+    assert [{k: v for k, v in w.items() if k not in ("scene_name", "gemini", "title", "place", "said")} for w in by["alpha"]["items"]] == own
     assert (counts["alpha"], counts["zeta"]) == (len(own), 0)
     (take,) = by["alpha"]["items"]
     assert take["scene_name"] == "One" and take["take"] == {"job": "j_a", "n": 1} and take["file"]["exists"]
@@ -2769,7 +2769,7 @@ def ok(d, body, proj="beta") -> dict:
     status, out = put(d, body, proj)
     assert status == 200, (body, out)
     more = {"check"} if body["op"] == "ref.set" and body.get("fields") else set()
-    assert set(out) == {"ok", "lines", "rev", "change", "affected", *more} and out["ok"] is True
+    assert set(out) == {"ok", "lines", "rev", "change", "affected", "caused", "names", *more} and out["ok"] is True
     assert set(out["change"]) == {"id", "item", "fields", "n"} and out["rev"] == d.app.rev(proj)
     return out
 
@@ -4269,7 +4269,7 @@ def test_the_page_has_words_for_every_next_step():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's own code; it is not on this machine")
 def test_the_films_headline_says_the_next_step_in_words(tmp_path):
-    """The headline itself (film.js statement), run as the page runs it on what the server sends, for every rung."""
+    """The headline itself (film.js nextOf), run as the page runs it on what the server sends, for every rung."""
     data = {"films": [{"id": "f01", "title": "The Hall"}]}
     rungs = ["story", "script", *fp.LADDER]
     films = [{"next": server.parse_next(f"NEXT: step 1/7 {r.replace('story', 'idea')} | s01 {r}: /blender-previs, then fp art p s01 {r} add <x>", data),
@@ -4278,23 +4278,23 @@ def test_the_films_headline_says_the_next_step_in_words(tmp_path):
     shutil.copytree(REPO / "scripts/film_production/desk/static/js", js)
     (js / "package.json").write_text('{"type": "module"}', encoding="utf-8")
     with open(js / "views/film.js", "a", encoding="utf-8") as fh:
-        fh.write("\nexport { statement };\n")
+        fh.write("\nexport { nextOf };\n")
     code = """
       globalThis.location = { hash: '#/p/p/f/f01' };
       globalThis.Node = class { constructor(text = '') { this.text = text; this.kids = []; }
         appendChild(x) { this.kids.push(x); return x; } setAttribute() {} addEventListener() {}
         get words() { return this.text + this.kids.map((x) => x.words).join(''); } };
       globalThis.document = { createElement: () => new Node(), createElementNS: () => new Node(), createTextNode: (t) => new Node(t) };
-      const { statement } = await import(FILM);
-      console.log(JSON.stringify(DATA.map((d) => statement({ project: 'p', fid: 'f01', ctx: {}, routines: [], film: { d, run: {} } })[0].words)));
+      const { nextOf } = await import(FILM);
+      console.log(JSON.stringify(DATA.map((d) => nextOf({ project: 'p', fid: 'f01', ctx: {}, film: { d, run: {} } }).say)));
     """.replace("FILM", json.dumps((js / "views/film.js").as_uri())).replace("DATA", json.dumps(films))
     out = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
     said = json.loads(out.stdout)
-    assert not [x for x in said if re.search(r"(^|\s)/|\bfp\b|<|\.py|_", x) or not re.fullmatch(r"[A-Z].{10,}\.", x)], said
+    assert not [x for x in said if re.search(r"(^|\s)/|\bfp\b|<|\.py|_", x) or not re.fullmatch(r"[a-z].{10,}[a-z]", x)], said
     bare, told = said[:len(rungs)], said[len(rungs):]                                # a film with no scene yet, and with one
-    assert bare == ["Start with the idea.", *told[1:]] and len(set(told)) == len(rungs)
-    assert told[rungs.index("previs")] == "Build the pre-vis and its animatic."
+    assert bare == told and len(set(told)) == len(rungs)
+    assert told[rungs.index("previs")] == "build the pre-vis and its animatic"
 
 
 def test_the_timeline_falls_back_to_the_films_length_and_affected_takes_a_film(pdesk):

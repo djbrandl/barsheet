@@ -142,6 +142,7 @@ class Fact:
     label: str
     value: str
     by: str | None = None
+    counts: bool = True  # whether a change of it leaves behind what was written from the brief
 
 
 @dataclass(frozen=True)
@@ -156,7 +157,7 @@ class Part:
 
     @property
     def sha(self) -> str:
-        return hashlib.sha1("\n".join(f"{f.key}={f.value}" for f in self.facts).encode()).hexdigest()[:12]
+        return hashlib.sha1("\n".join(f"{f.key}={f.value}" for f in self.facts if f.counts).encode()).hexdigest()[:12]
 
 
 @dataclass(frozen=True)
@@ -243,6 +244,7 @@ class Thing:
     """One object: a view of its entry. PROPS: (key, label, whether a blank one is worth filling)."""
     PROPS: tuple = ()
     SAVE = ""
+    CALLED: tuple = ()  # what only names it: nothing written from it is behind when that changes
 
     def __init__(self, world: World, row: dict, path: tuple):
         self.world, self.fp, self.L, self.row, self.path = world, world.fp, world.L, row, path
@@ -270,7 +272,7 @@ class Thing:
         return {k: self.by(k) for k in self.keys()}
 
     def facts(self) -> list[Fact]:
-        return [Fact(k, label, self.words(k), self.by(k)) for k, label, _ in self.PROPS if self.words(k)]
+        return [Fact(k, label, self.words(k), self.by(k), k not in self.CALLED) for k, label, _ in self.PROPS if self.words(k)]
 
     def blank(self) -> list[str]:
         """What nobody has said yet; one the director cleared by hand is meant to be empty."""
@@ -307,7 +309,8 @@ class Place(Character):
 
 
 class Shot(Thing):
-    PROPS = (("size", "Size", True), ("lens", "Lens (mm)", False), ("height", "Camera height", False), ("angle", "Angle", False),
+    CALLED = ("name",)
+    PROPS = (("name", "Name, in a few words", True), ("size", "Size", True), ("lens", "Lens (mm)", False), ("height", "Camera height", False), ("angle", "Angle", False),
              ("move", "Camera move", True), ("staging", "Where the camera stands", False), ("location", "Place", True),
              ("cast", "Who is in it", True), ("action", "What happens", True), ("intent", "Why this framing", False),
              ("why", "Why this shot", False), ("cut_out", "Cut", False), ("range_s", "Time in the scene (s)", False),
@@ -450,7 +453,8 @@ class Scene(Thing):
 
 class Job(Thing):
     """A run of a scene's shots that one model makes in one go."""
-    PROPS = (("target", "Model", True), ("duration_s", "Length (s)", True))
+    CALLED = ("name",)
+    PROPS = (("name", "Name, in a few words", True), ("target", "Model", True), ("duration_s", "Length (s)", True))
     LABELS = {"h3": "<Picture {}>", "seedance": "image_{}", "happywan": "Image {}"}
 
     def __init__(self, world: World, row: dict, path: tuple, scene: Scene):

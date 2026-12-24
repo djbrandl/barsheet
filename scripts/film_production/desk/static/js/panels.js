@@ -9,6 +9,7 @@ import { modelCards, shortName, h3Works } from "./jobmodels.js";
 import { answerWords, factRows, withFacts, withoutWords } from "./facts.js";
 import { stepHref } from "./nav.js";
 import { promptCheck } from "./promptcheck.js";
+import { told, titleOf } from "./names.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 
@@ -74,11 +75,11 @@ export function packagePanel(ctx, jid, out, counted = () => {}) {
     add(body,
       d.package_error ? h("div", { class: "hint red" }, d.package_error) : null,
       facts([
-        ["Target", (arr(d.models).find((m) => m.now) || {}).label || job.target || "not set"],
+        ["Model", (arr(d.models).find((m) => m.now) || {}).label || job.target || "not set"],
         ["Meant as", gradePill(job.grade)], // a job with no stored grade was made before drafts existed: final
         ["Length", pkg && pkg.duration_s !== undefined && pkg.duration_s !== null ? `${pkg.duration_s} s` : job.duration_s ? `${job.duration_s} s` : "not set"],
         ["H3", job.h3 ? [job.h3.mode, job.h3.width && job.h3.height ? `${job.h3.width}x${job.h3.height}` : "", job.h3.final ? "final" : "", job.h3.continuity ? `continuity ${job.h3.continuity}` : ""].filter(Boolean).join(" · ") : null],
-        ["Written package", writtenText],
+        ["What it would send", writtenText],
       ]),
       modelCards(d.models, modelOpen, (m) => aim(d.scene, m)),
       promptBox,
@@ -87,11 +88,11 @@ export function packagePanel(ctx, jid, out, counted = () => {}) {
         ? h("div", { class: "pk-refs" }, arr(d.refs).map((r) =>
             h("div", { class: "pk-ref" },
               r.url ? mediaThumb({ exists: true, url: r.url, kind: r.kind, name: r.path, path: r.path }, { onClick: () => openFile({ exists: true, url: r.url, kind: r.kind, name: r.path, path: r.path }, ctx.project) }) : h("div", { class: "thumb placeholder" }, r.kind || "file"),
-              h("div", { class: "row wrap" }, h("span", { class: "mono small" }, r.id), pill("none", r.role), r.at_s !== null && r.at_s !== undefined ? h("span", { class: "small muted" }, `at ${r.at_s} s`) : null),
+              h("div", { class: "row wrap" }, h("span", { class: "small", title: r.id }, titleOf(`library:${r.id}`)), pill("none", r.role), r.at_s !== null && r.at_s !== undefined ? h("span", { class: "small muted" }, `at ${r.at_s} s`) : null),
               r.about ? h("div", { class: "small muted" }, r.about) : null)))
-        : h("p", { class: "small faint" }, "This job sends no library entries."),
+        : h("p", { class: "small faint" }, "This run sends no pictures or sounds."),
       h("div", { class: "fm-sub" }, `Problems (${problems.length})`),
-      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, p))) : h("p", { class: "small muted" }, "Nothing stands in its way."),
+      problems.length ? h("ul", { class: "pk-problems" }, problems.map((p) => h("li", { class: "small" }, told(p)))) : h("p", { class: "small muted" }, "Nothing stands in its way."),
       promptCheck(d.prompt_check, checkOpen));
   }
 
