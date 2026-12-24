@@ -1,6 +1,6 @@
 // barsheet: a scene's continuity on the Storyboard: its time of day, the props nobody carries and, for each cast member in
 // it, wardrobe, props and injuries, held against the film's earlier scenes by the ledger. A clash names both scenes;
-// the director corrects a value or says why it changes there. The same, to read beside a job's prompt, on Shots.
+// the director corrects a value or says why it changes there. The same, to read beside a job's prompt, on Runs.
 
 import { h, button, modal } from "./ui.js";
 import { fieldForm, ramifyToggle, withDialogRamify } from "./form.js";

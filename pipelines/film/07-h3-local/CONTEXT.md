@@ -1,4 +1,4 @@
-# Shots, local route: the H3 package
+# Runs, local route: the H3 package
 
 Fill one job's fields so the platform can render it on MiniMax H3 here. The director starts the render; I never do.
 

@@ -10,10 +10,6 @@
 .sb-head { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px 16px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); }
 .sb-title { font-size: 20px; font-weight: 600; }
 .sb-purpose { max-width: 90ch; overflow-wrap: anywhere; }
-.sb-scenes { display: flex; flex-wrap: wrap; gap: 6px; }
-.sb-scene { padding: 4px 11px; border: 1px solid var(--line); border-radius: var(--radius-s); color: var(--muted); background: var(--bg); }
-.sb-scene:hover { background: var(--raised); color: var(--text); border-color: var(--grey); }
-.sb-scene.on { color: var(--text); background: var(--raised); border-color: var(--text); }
 .sb-problem { max-width: 90ch; }
 
 .sb-rungs { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }

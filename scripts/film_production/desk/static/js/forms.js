@@ -923,7 +923,8 @@ function picturesOf(data, sc, shots) {
  * Add a job to a scene (job.add); `onAdded(jid)` after the save. The shots no job makes yet are ticked, and with each shot the
  * pictures of its cast and places: what is ticked is what the job sends, no more than its model takes.
  */
-export function openJobAdd(ctx, scene, onAdded) {
+/** only: the shots it begins with; without it, every shot of the scene no job makes yet. */
+export function openJobAdd(ctx, scene, onAdded, only) {
   return formDialog(ctx, "Add a job", {
     build: (data, again, close, added) => {
       const at = { scene: scene || (arr(data.model.scenes)[0] || {}).sid || "", target: "seedance", shots: [], out: new Set() };
@@ -952,7 +953,7 @@ export function openJobAdd(ctx, scene, onAdded) {
             : h("span", { class: "small faint" }, at.shots.length ? "The cast and places of these shots have no sheet or plate yet." : "Tick a shot: the sheets and plates of its cast and places come with it."),
           over.length ? h("div", { class: "small amber" }, limit() ? `The model takes ${limit()} ${limit() === 1 ? "picture" : "pictures"}, so these are not sent: ${over.map((p) => p.name).join(", ")}.` : `A chained take sends its segments' panels only, so these are not sent: ${over.map((p) => p.name).join(", ")}.`) : null);
       };
-      const start = () => { at.shots = free(); at.out = new Set(); paintShots(); paintPictures(); };
+      const start = () => { at.shots = only && at.scene === scene ? only : free(); at.out = new Set(); paintShots(); paintPictures(); };
       start();
       const own = (el, send) => ({ kind: "own", always: true, control: () => ({ el, get: () => null, set: () => {}, focus: () => {} }), send: () => ({ value: send() }) });
       const fields = [
@@ -1110,7 +1111,7 @@ export function openProjectFacts(ctx) {
         ],
       });
       return {
-        el: h("div", {}, form.el, h("p", { class: "small muted" }, "A spend cap is not a field of the project: it is set per job, on Shots.")),
+        el: h("div", {}, form.el, h("p", { class: "small muted" }, "A spend cap is not a field of the project: it is set per job, on Runs.")),
         // the project's own read, not the shell's copy, which catches up only after the save
         refresh: () => api.project(ctx.project).then((pd) => form.refresh(projectValues(pd)), () => {}),
       };

@@ -1,4 +1,4 @@
-// barsheet desk: Shots (#/p/<world>/f/<film>/shots[/<job>]). Per job of the film: its prompt and its versions, the package with
+// barsheet desk: Runs (#/p/<world>/f/<film>/shots[/<job> | scene:<id> | shot:<id>]). Per job of the film: its prompt and its versions, the package with
 // its references, the locks and their notices, the grade, the spend and cap, and the run section up to and including
 // starting a run. The takes are watched and judged on Pick.
 
@@ -13,6 +13,7 @@ import { versionMenu } from "../verdicts.js";
 import { runPanel, quoteFacts, sendsRows, missingView, timeRow, budgetRow, paidRow, routeWords } from "../runs.js";
 import { queueLine } from "./queue.js";
 import { stepHref } from "../nav.js";
+import { carrierOf, sceneOfShot } from "../place.js";
 import { continuityLines } from "../continuity.js";
 import { draftButton } from "../routines.js";
 
@@ -49,11 +50,13 @@ export function patch(box, sig, build) {
   if (content) add(box, content);
 }
 
-/** The job (and take) the address names: params [jid] or [jid, n]; an item may also read job:<jid> or take:<jid>/<n>. */
+/** What the address names: a job (and take), [jid] or [jid, n], also job:<jid> or take:<jid>/<n>; or scene:<id>, shot:<id>. */
 export function parseItem(ctx) {
   const raw = ctx.item || (Array.isArray(ctx.params) ? ctx.params.join("/") : "") || "";
   const it = String(raw).replace(/^(job|take):/, "");
   if (!it) return {};
+  const place = /^(scene|shot):(.+)$/.exec(it);
+  if (place) return { [place[1]]: place[2] };
   const [job, n] = it.split("/");
   return { job: job || undefined, n: n !== undefined && n !== "" && Number.isFinite(Number(n)) ? Number(n) : undefined };
 }
@@ -65,46 +68,22 @@ export function jobHref(ctx, step, job, n) {
   return n !== undefined && n !== null ? `${base}/${enc(n)}` : base;
 }
 
-/** The jobs by scene: those that carry its shots and the open replacements, then the scene's history. */
-function byScene(jobs) {
-  const scenes = new Map();
-  for (const j of jobs) {
-    if (!scenes.has(j.scene)) scenes.set(j.scene, { id: j.scene, name: j.scene_name || j.scene, ladder: [], history: [] });
-    const s = scenes.get(j.scene);
-    (j.on_ladder ? s.ladder : s.history).push(j);
-  }
-  return [...scenes.values()];
+/** The jobs of the film scene by scene: those that carry its shots and the open replacements, and `on` (the one on
+ * screen) even when a newer one took over from it: what N and P go through. */
+export function listedJobs(jobs, on) {
+  const order = [...new Set(jobs.map((j) => j.scene))];
+  return order.flatMap((sid) => jobs.filter((j) => j.scene === sid && (j.on_ladder || j.id === on)));
 }
 
-/** The jobs in the order the list shows them, those of a folded history left out: what N and P go through. */
-export const listedJobs = (jobs, openHist) => byScene(jobs).flatMap((s) => [...s.ladder, ...(openHist.has(s.id) ? s.history : [])]);
-
-/**
- * The jobs of the film as a list, grouped by scene: the jobs that carry its shots and the open replacements (each with
- * what it replaces), then the scene's history (those whose shots another job carries now) folded.
- * opts: {selKey ("job:<id>"), openHist (Set of scene ids), hrefOf(job), rowExtra(job) -> nodes, onNav(hash)}.
- */
-export function jobsList(jobs, { selKey, openHist, hrefOf, rowExtra, onNav }) {
-  const row = (j) => {
-    const active = selKey === `job:${j.id}`;
-    const hash = hrefOf(j);
-    return h("a", {
-      class: `rev-job${active ? " active" : ""}`,
-      href: hash,
-      attrs: active ? { "aria-current": "true" } : {},
-      on: { click: (e) => { e.preventDefault(); onNav(hash); } },
-    },
-      h("span", { class: "rev-job-id mono truncate", title: j.id }, j.id),
-      h("span", { class: "rev-job-meta" }, rowExtra(j)),
-      j.replaces || j.history ? h("span", { class: "rev-job-why" }, j.replaces || j.history) : null);
-  };
-  return h("div", {}, byScene(jobs).map((s) => {
-    const fold = s.history.length ? h("details", { class: "rev-fold", open: openHist.has(s.id) },
-      h("summary", {}, `history (${s.history.length})`),
-      s.history.map(row)) : null;
-    if (fold) fold.addEventListener("toggle", () => { if (fold.open) openHist.add(s.id); else openHist.delete(s.id); });
-    return h("div", { class: "rev-scene" }, h("div", { class: "rev-scene-name" }, s.name), s.ladder.map(row), fold);
-  }));
+/** The job an address stands for: the one it names, the one that carries its shot, or its scene's first (`first`: which
+ * of them comes before the rest). null when that shot or scene has none; undefined when the address names no place. */
+export function jobAt(jobs, want, first = () => true) {
+  if (want.shot) return carrierOf(jobs, want.shot);
+  if (want.scene) {
+    const mine = jobs.filter((j) => j.scene === want.scene && j.on_ladder);
+    return mine.find((j) => !j.replaces && first(j)) || mine.find(first) || mine[0] || null;
+  }
+  return want.job ? jobs.find((j) => j.id === want.job) : undefined;
 }
 
 /** What the job itself has against a run: the same failure twice, each locked lock its prompt lacks, each real design with no source picture. */
@@ -144,14 +123,12 @@ export default {
       data: null,
       seq: 0,
       sel: null,
-      openHist: new Set(),
       openFolds: new Set(), // Locks, Package
       jobKey: null,
       pane: null,
       focusKey: null,
       priceTimer: 0,
       priceSeq: 0,
-      listEl: null,
       detail: null,
       tk: null, // the "A new take" state of the job on screen; dropped with the job, quote included
       runStatus: null, // the last answer of api.run, shared by every job of this project
@@ -179,9 +156,7 @@ export default {
     if (S !== mine) return;
     mine.data = data;
     add(clear(el),
-      h("div", { class: "rev-layout" },
-        (mine.listEl = h("nav", { class: "rev-list", attrs: { "aria-label": "Jobs" } })),
-        (mine.detail = h("div", { class: "rev-detail" }))));
+      (mine.detail = h("div", { class: "rev-detail" })));
     render();
     loadRun();
   },
@@ -196,11 +171,11 @@ export default {
     await refetch();
   },
 
-  /** The next or previous job of the list. */
+  /** The next or previous job of the film. */
   step(dir) {
     if (!S || !S.data) return null;
-    const jobs = listedJobs(S.data.jobs, S.openHist);
     const { job } = resolveSelection();
+    const jobs = listedJobs(S.data.jobs, job && job.id);
     const to = jobs[jobs.findIndex((j) => job && j.id === job.id) + dir];
     if (!to) return jobs.length ? `That is the ${dir > 0 ? "last" : "first"} job.` : "No jobs in this film yet.";
     S.ctx.navigate(jobHref(S.ctx, "shots", to));
@@ -256,9 +231,10 @@ async function afterWrite(project) {
 function resolveSelection() {
   const { jobs } = S.data;
   const want = parseItem(S.ctx);
-  let job = want.job ? jobs.find((j) => j.id === want.job) : null;
-  if (!job) job = jobs.find((j) => j.on_ladder) || jobs[0] || null;
-  return job ? { kind: "job", job } : { kind: "none" };
+  const at = jobAt(jobs, want);
+  if (at === null) return { kind: "none", shot: want.shot || null, scene: want.scene || (sceneOfShot((S.ctx.data || {}).scenes, want.shot) || {}).id || null };
+  const job = at || jobs.find((j) => j.on_ladder) || jobs[0] || null;
+  return job ? { kind: "job", job } : { kind: "none", shot: null, scene: null };
 }
 
 function announceFocus() {
@@ -272,48 +248,25 @@ function announceFocus() {
 
 function render() {
   S.sel = resolveSelection();
-  renderList();
   renderDetail();
   announceFocus();
 }
 
-// ----------------------------------------------------------------------------- left: the jobs
-function renderList() {
-  const { jobs } = S.data;
-  const sel = S.sel;
-  const selKey = sel.kind === "job" ? `job:${sel.job.id}` : "";
-  if (sel.kind === "job" && !sel.job.on_ladder) S.openHist.add(sel.job.scene);
-  const sig = JSON.stringify([selKey, jobs.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.duration_s, j.history, j.replaces, j.grade, j.prompt && j.prompt.v, j.takes.length])]);
-  patch(S.listEl, sig, () => {
-    const addJob = h("div", { class: "row" }, button("Add a job", {
-      small: true,
-      onClick: () => openJobAdd(S.ctx, S.sel && S.sel.kind === "job" ? S.sel.job.scene : null, (jid) => S && S.ctx.navigate(jobHref(S.ctx, "shots", { id: jid }))),
-    }));
-    if (!jobs.length) return h("div", {}, addJob, h("p", { class: "muted small" }, "No jobs yet."));
-    return h("div", {}, addJob, jobsList(jobs, {
-      selKey,
-      openHist: S.openHist,
-      hrefOf: (j) => jobHref(S.ctx, "shots", j),
-      onNav: (hash) => S.ctx.navigate(hash),
-      rowExtra: (j) => [
-        j.duration_s ? h("span", {}, `${j.duration_s} s`) : null,
-        h("span", {}, j.grade || "final"),
-        j.prompt ? h("span", {}, `prompt ${j.prompt.v}`) : h("span", {}, "no prompt"),
-        j.takes.length ? h("span", {}, j.takes.length === 1 ? "1 take" : `${j.takes.length} takes`) : null,
-      ],
-    }));
-  });
-}
-
-// ----------------------------------------------------------------------------- right: the job
+// ----------------------------------------------------------------------------- the job
 function renderDetail() {
   const { sel } = S;
   if (sel.kind === "none") {
     resetPane();
-    const scene = ((S.ctx.data && S.ctx.data.scenes) || []).find((s) => s.shots > 0); // in the film's order
-    patch(S.detail, `none ${scene ? scene.id : ""}`, () => h("div", { class: "col" },
-      scene ? h("div", { class: "row wrap st-routines" }, draftButton(S.ctx, "scenes-to-prompt", scene.id, "Draft a prompt from the storyboard")) : null,
-      emptyState("No jobs in this film yet. Add a job to give a shot its prompt and its run.")));
+    const scenes = (S.ctx.data && S.ctx.data.scenes) || [];
+    const scene = sel.scene ? scenes.find((s) => s.id === sel.scene) : scenes.find((s) => s.shots > 0); // in the film's order
+    patch(S.detail, JSON.stringify(["none", sel.shot, scene && [scene.id, scene.name, scene.shots]]), () => h("div", { class: "col" },
+      emptyState(sel.shot ? `No run makes shot ${sel.shot.replace(/^[^_]*_/, "")} yet. Add a job to give it its prompt and its run.`
+        : scene && !scene.shots ? `${scene.name || scene.id} has no shots yet: they come from its plan, on the Storyboard.`
+          : `No runs ${sel.scene ? `in ${scene ? scene.name || scene.id : sel.scene}` : "in this film"} yet. Add a job to give a shot its prompt and its run.`),
+      h("div", { class: "row wrap st-routines" },
+        scene && scene.shots && !sel.shot ? draftButton(S.ctx, "scenes-to-prompt", scene.id, "Draft a prompt from the storyboard") : null,
+        scene && !scene.shots ? h("a", { class: "btn small", href: stepHref(S.project, S.film, "storyboard", scene.id) }, face("Open the Storyboard")) : null,
+        sel.shot ? button("Add a job for it", { onClick: () => openJobAdd(S.ctx, scene ? scene.id : null, (jid) => S && S.ctx.navigate(jobHref(S.ctx, "shots", { id: jid })), [sel.shot]) }) : null)));
     return;
   }
   const { job } = sel;
@@ -560,7 +513,7 @@ function factsView(job) {
 
 /** After a press in the prompt's version menu. */
 async function promptMoved() {
-  if (!S) return; // the director left Shots while the answer was on its way
+  if (!S) return; // the director left Runs while the answer was on its way
   if (S.tk) { S.tk.refused = null; S.tk.facts = null; }
   await afterWrite(S.project);
 }

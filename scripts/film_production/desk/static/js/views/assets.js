@@ -294,7 +294,7 @@ function needState(n) {
   return { cls: "ok", word: n.state || "there" };
 }
 
-/** Where a need is worked on: an asset on this page, the shot's job on Shots, the storyboard or the script. */
+/** Where a need is worked on: an asset on this page, the shot's job on Runs, the storyboard or the script. */
 function needHref(n, shot) {
   const k = String(n.key);
   const kind = k.slice(0, k.indexOf(":"));
@@ -437,7 +437,7 @@ function inLibrary(file, fields, what) {
     const res = await runOp(L.project, { op: "ref.add", file: file.path, ...fields }, { host: out, model: L.data.model });
     btn.disabled = false;
     if (!res) return;
-    toast(`${what} is in the library. Choose it under Edit the job on Shots.`);
+    toast(`${what} is in the library. Choose it under Edit the job on Runs.`);
     await refresh(true);
   } });
   return [btn, out];

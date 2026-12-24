@@ -3,28 +3,18 @@
 [hidden] { display: none !important; }
 
 /* ---------------------------------------------------------------- shots and pick: layout */
-.rev-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 24px; align-items: start; }
 .rev-detail { min-width: 0; }
 .rev-sub { font-size: 14px; font-weight: 600; color: var(--text); }
 
-/* ---------------------------------------------------------------- shots and pick: job list */
-.rev-list { position: sticky; top: 0; max-height: calc(100vh - 200px); overflow-y: auto; padding: 12px 8px; background: var(--side); border: 1px solid var(--line); border-radius: var(--radius-m); }
-.rev-scene { margin-bottom: 18px; }
-.rev-scene-name { font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 8px 4px; }
+/* ---------------------------------------------------------------- pick: the tests */
 .rev-job { display: block; padding: 7px 8px; border: 1px solid transparent; border-radius: var(--radius-s); color: var(--muted); }
 .rev-job:hover { background: var(--hover); color: var(--text); }
 .rev-job.active { background: var(--raised); border-color: var(--line); color: var(--text); }
 .rev-job.active .rev-job-id { font-weight: 600; }
 .rev-job-id { display: block; }
 .rev-job-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; color: var(--faint); margin-top: 2px; }
-.rev-dots { display: inline-flex; gap: 3px; }
-.rev-wait { color: var(--amber); }
-.rev-job-why { display: block; font-size: 12px; color: var(--faint); margin-top: 2px; }
-.rev-fold { margin-top: 4px; }
-.rev-fold > summary { cursor: pointer; padding: 4px 8px; font-size: 12px; color: var(--faint); }
-.rev-fold > summary:hover { color: var(--muted); }
 
-/* ---------------------------------------------------------------- shots and pick: job header */
+/* ---------------------------------------------------------------- runs and pick: job header */
 .rev-head { margin-bottom: 20px; padding: 14px 16px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); display: flex; flex-direction: column; gap: 14px; }
 .rev-job-title { font-size: 20px; font-weight: 600; font-family: var(--mono); }
 .rev-facts { display: flex; flex-direction: column; gap: 8px; }
@@ -37,8 +27,6 @@
 .rev-line.muted { color: var(--muted); }
 .rev-check-out:empty { display: none; }
 .rev-notices { display: flex; flex-direction: column; gap: 4px; }
-.rev-list-note { padding: 0 8px; margin-bottom: 14px; }
-.rev-list-note a { text-decoration: underline; }
 .rev-locks { display: flex; flex-direction: column; }
 .rev-lockrow { gap: 4px 14px; padding: 6px 0; border-top: 1px solid var(--line-soft); }
 .rev-lockrow a:hover { text-decoration: underline; }
@@ -56,8 +44,12 @@
 /* first in its section it needs no line above it: the title row has one */
 .section > .rev-new { padding-top: 0; border-top: 0; }
 .rev-head > :empty, .rev-head > div:has(> :empty:only-child) { display: none; }
-.rev-list > div > .row { margin-bottom: 12px; }
 .rev-new-title { font-size: 15px; font-weight: 600; }
+.rev-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.rev-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); cursor: pointer; }
+.rev-chip:hover { background: var(--hover); border-color: var(--grey); }
+.rev-chip.active { border-color: var(--text); background: var(--hover); }
+.rev-chip[aria-disabled="true"] { cursor: default; }
 .rev-testline { padding: 8px 12px; border: 1px dashed var(--grey); border-radius: var(--radius-s); font-weight: 600; }
 .rev-out { max-height: 240px; overflow: auto; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-s); }
 .rev-out-line { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
@@ -73,12 +65,6 @@
 .btn.rev-spend { padding: 10px 20px; font-size: 15px; border-color: var(--red-line); }
 
 /* ---------------------------------------------------------------- takes: strip */
-.rev-strip { display: flex; flex-wrap: wrap; gap: 8px; }
-.rev-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); cursor: pointer; }
-.rev-chip:hover { background: var(--hover); border-color: var(--grey); }
-.rev-chip.active { border-color: var(--text); background: var(--hover); }
-.rev-chip[aria-disabled="true"] { cursor: default; }
-.rev-compare { align-self: center; }
 
 /* ---------------------------------------------------------------- takes side by side */
 .cmp-grid { display: grid; gap: 20px 16px; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); align-items: start; margin-top: 16px; }
@@ -118,8 +104,6 @@
 .rev-ask { margin-top: 20px; }
 
 @media (max-width: 1100px) {
-  .rev-layout { grid-template-columns: minmax(0, 1fr); }
-  .rev-list { position: static; max-height: none; }
   .rev-videos.two { grid-template-columns: minmax(0, 1fr); }
   .cmp-grid { grid-template-columns: repeat(min(var(--cols, 2), 2), minmax(0, 1fr)); }
 }

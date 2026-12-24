@@ -11,7 +11,7 @@ A local browser app over the film pipeline. An agent fills in the world's data m
 
 ## Pages
 
-A **world** is one project folder and one ledger: cast, places, look, locks, library, song, learnings, money. A **film** is one script inside it: idea, script, scenes, shots, takes, cut. The top bar holds the world menu, the film menu ("All films", "New film"), the steps, the spend (red when a film is over its budget; it opens the world's Spend section), what each tool is wired to, and the links to Waiting on you (with its count), Health and Platform. The world menu also opens the run queue and says how many jobs are in it. A slim strip of the film stays under it on every step.
+A **world** is one project folder and one ledger: cast, places, look, locks, library, song, learnings, money. A **film** is one script inside it: idea, script, scenes, shots, takes, cut. The top bar holds the world menu, the film menu ("All films", "New film"), the steps, the spend (red when a film is over its budget; it opens the world's Spend section), what each tool is wired to, and the links to Waiting on you (with its count), Health and Platform. The world menu also opens the run queue and says how many jobs are in it. Under it stands a slim strip of the film; on Storyboard, Runs and Pick the scene view stands there instead.
 
 The steps are the navigation, in the order a film is usually made. The order is a recommendation, never a wall: any step opens at any time, the newest version of each text and picture is the one in use, and nothing waits for an approval. Each step shows its state for this film (done, current, none yet, or how many things wait on the director). The current step is the step of the film's next work, the same one with the same number in the film menu, on the world page and in the sentence above the strip; a take to pick is always the next work, so it puts the film at Pick while an earlier step is still open. When scenes stand at different steps the film is at the step of the first scene, in order, with work left, and an earlier step where another scene still has work carries no mark. The world's song sets no film's step.
 
@@ -21,10 +21,10 @@ The steps are the navigation, in the order a film is usually made. The order is 
 | Film (the strip) | one strip across the window in the film's own bars: scenes in order, each current job a stretch on its shots' range, each showing the furthest picture made for it. Above it one sentence: what waits on the director, what is running, or the next step, each a link to its place, with the Draft button of the next step beside it (also while takes wait); and planned length against the film's target. Below: this film's takes to pick, runs that failed and what is out of date, or the selected stretch | clearing a failed run; one press to redraft what is out of date; every Edit and Add below |
 | Idea | the film's idea, by version, the film's finished song and the world's song brief | drop, replace or take off the song, new versions, an edit in place, going back to a version, keeping one, removals |
 | Script | the film's script, by version, and the spoken lines scene by scene | new versions, an edit in place, going back to a version, keeping one, removals, lines |
-| Storyboard | one scene: rungs with their version menus, structure, continuity, shots, notes, history | scene and shot forms, continuity, boards, notes, going back to a version, keeping one |
+| Storyboard | under the scene view, one scene: rungs with their version menus, structure, continuity, shots, notes, history | scene and shot forms, continuity, boards, notes, going back to a version, keeping one |
 | Assets | first, readiness by shot: what each shot needs, what exists, its state, the earliest missing thing. Then cast, places, look and locks, voices and sound, guides (pre-vis and blockout, each its own job), the inbox. Its second page, **Pictures** (`.../assets/pictures`): what is wanted, the looks and the library, each picture with what made it | uploads, tags, descriptions, voices; state (draft, tested, locked); a lock's exact words; a cast member or place in words, its picture later; a wanted picture and the file that fills it; a picture made on this PC; another like one that is there, or its look on another subject; looks opened from a ComfyUI recipe, edited, copied and chosen |
-| Shots | a job: first its run, with what stands against it listed once, beside Start; folded below it, each with its count of problems, its locks and its package; the job against each model, the prompt check, what a run would send, what a take costs and how long such takes took, spend against the cap and the film's budget, the run section | job form, references and roles, draft or final, caps, a run, going back to a prompt, keeping one |
-| Pick | the takes of the film's jobs: watch one, or two to four of a shot side by side; the Gemini review, approve or reject | verdicts; on a rejection, what was wrong |
+| Runs | under the scene view, a job: first its run, with what stands against it listed once, beside Start; folded below it, each with its count of problems, its locks and its package; the job against each model, the prompt check, what a run would send, what a take costs and how long such takes took, spend against the cap and the film's budget, the run section | job form, references and roles, draft or final, caps, a run, going back to a prompt, keeping one |
+| Pick | under the scene view, the takes of the film's jobs, with the tests folded at the end: watch one, or two to four of a shot side by side; the Gemini review, approve or reject | verdicts; on a rejection, what was wrong |
 | Cut | one scene's cut on a time axis with sound, and a line where several jobs have an approved take of one shot; the whole cut watched by Gemini, each shot's time against the plan; the film's cut as an edit list; the film's finish | sounds, notes, a voice run, "This film is finished" (one press, and Undo) |
 | Waiting on you | the takes to pick and the runs that failed or are paid for and not fetched, of every world and film: each row names the item (the link to its own page), its film, scene and step, opens a take's file and says whether Gemini has reviewed it | approve or reject a take, clear a failed run or a request that was not made |
 | Run queue | what is running on this PC, then the jobs lined up from every world, in the director's order: cost, time, the film's budget, what ComfyUI's canvas would lose | the order, a removal; a check opens the job's own |
@@ -47,7 +47,7 @@ A film's Settings has "Make a variant": a second film that starts as the first o
 
 ## Versions
 
-The newest version of a text or picture is the one in use, unless the director went back to another. Nothing waits for an approval and no version is counted. The versions stay behind the menu that shows the one in use ("v3", or "v3, kept"): beside the name on Idea and Script, on each rung and board of the Storyboard, and on a job's prompt on Shots.
+The newest version of a text or picture is the one in use, unless the director went back to another. Nothing waits for an approval and no version is counted. The versions stay behind the menu that shows the one in use ("v3", or "v3, kept"): beside the name on Idea and Script, on each rung and board of the Storyboard, and on a job's prompt on Runs.
 
 - **Use this version** goes back to an earlier one, or forward again, in one press. A plan that comes into use sets the scene's track, unless you chose the track yourself, and is checked; what does not add up is said and stops nothing.
 - **Protect this version from Claude** (Idea and Script, under More; "Keep this one" in the version menu elsewhere) marks a version the director likes, and a second press takes the mark off. It is never asked for. Claude does not write over a kept version, nor remove any. While Claude works in the world, Keep waits until Claude is done.
@@ -60,8 +60,8 @@ The top bar's "Waiting on you" counts what needs the director in every world and
 - **Approve** is one press. **Reject** opens a small form: a note and what went wrong, both optional; the page then shows where the work goes back to. Undo stands beside either answer, here and on Pick.
 - **One verdict, one note.** On Pick and in Compare takes one note, optional, stands above the two presses; Reject takes it into its form. The note is kept on the take and in the take log, as WIN with Approve and as FAIL with Reject, where the next prompt reads it; Undo takes it out of both. WIN and FAIL apart from a verdict are under the take's More. The row leaves and the counts follow.
 - **Compare takes** (Pick, where a shot has two takes or more with a video): the takes of the job and of the other jobs that cover one of its shots, up to four at once, the newest two of the job first. One clock moves all of them: play, a frame, the speed, the bar; one take's sound at a time. Takes of different jobs line up where the shot they share starts, when every shot of those jobs has a time; else the page says they are not lined up. Under each stand what Gemini lists, a time going to that place in every take, and the note, Approve and Reject as on the take's own page. They stand in the order they were made; nothing ranks them. A take with no video on this PC is counted, not shown.
-- **A failed run** says why and leaves on "Clear", or when the job runs again. A failed review or voice run is told where it was started. **A paid take that is not here** is fetched on Shots, at no new charge.
-- **A paid request that got no answer** (the connection broke, the provider's gateway failed, the run was killed while it asked) may have been charged. The row says what was asked for, at what price and when, and that the provider's own page has the answer. "It was not made" closes it. On Shots there is also "It was made: fetch it", with the request's id from that page (filled in when the run left it): the take arrives as the one that was asked for, at its price. While its run still waits, the row says "still running" and takes neither answer. A run's record that cannot be read is named too, and the job does not run again until it reads ("Look again") or the director says the run was not made, which sets a damaged record aside under another name.
+- **A failed run** says why and leaves on "Clear", or when the job runs again. A failed review or voice run is told where it was started. **A paid take that is not here** is fetched on Runs, at no new charge.
+- **A paid request that got no answer** (the connection broke, the provider's gateway failed, the run was killed while it asked) may have been charged. The row says what was asked for, at what price and when, and that the provider's own page has the answer. "It was not made" closes it. On Runs there is also "It was made: fetch it", with the request's id from that page (filled in when the run left it): the take arrives as the one that was asked for, at its price. While its run still waits, the row says "still running" and takes neither answer. A run's record that cannot be read is named too, and the job does not run again until it reads ("Look again") or the director says the run was not made, which sets a damaged record aside under another name.
 - **It never picks for the director.** Nothing is prefilled or ordered by merit, and there is no press for several at once.
 
 ## Out of date, and the redraft
@@ -80,11 +80,11 @@ A section of a film's home and of the world page (`#/p/<world>/out-of-date`: eve
 | Key | Does |
 |---|---|
 | A, R | Approve or Reject a take, on Pick and Waiting on you: A is the press itself, R opens its form; on the film page they choose the take, and Enter opens it |
-| N, P | next, previous: the take on Pick (every listed take, on into the next job), the job on Shots, elsewhere the next thing that waits on the director |
+| N, P | next, previous: the take on Pick (every listed take, on into the next job), the job on Runs, elsewhere the next thing that waits on the director |
 
 - **A key acts on one take.** What A does has its Undo beside it; R rules nothing before the press in its form. Where several things wait and none is chosen, the first A or R only chooses one, and a white outline shows which. When the chosen one was ruled meanwhile, A or R chooses another and says so, also when only one is left.
 - **When no key counts:** the cursor is in a field, Ctrl, Alt or the Windows key is held, a dialog with nothing to rule on is open (J still opens over a shot's dialog, which has its own address), or the cursor is in the conversation. If the page took away the field being typed in, the keys wait for a click or Tab.
-- N and P stay put on Pick and Shots while the page holds something typed, words or a number, that is not saved; on every page the box says that going loses it.
+- N and P stay put on Pick and Runs while the page holds something typed, words or a number, that is not saved; on every page the box says that going loses it.
 - The keys act on takes only. A learning on Platform is ruled by click.
 
 ## The film's song
@@ -129,13 +129,24 @@ A scene, a shot, a job, a cast member and a place are objects, and each of their
 
 A prompt is written from the job's brief: the job, its shots with their beats and lines, the scene, its people and places, the style, the pictures, always in the same words (`fp brief`). The prompt is held against it: a shot, a picture, spoken words or the style's words it leaves out are said beside Start, and the first button there has Claude write it again with all of it. It remembers the brief it came from, so what changed since is named on the film's page.
 
+## Storyboard, Runs and Pick: one scene view
+
+The three pages stand under the same picture of the scene chosen: its beats, shots, runs and takes in four rows on one clock, each as wide as its time. A beat stands where the shots that show it stand.
+
+- **It is the way around.** Press a beat, a shot, a run or a take to go to it; what belongs together is lit through every row. The scenes are the tabs above. The chosen scene and shot stay from step to step, also over Assets and into Cut.
+- **What is missing is a hole:** a stretch with no shot, a shot no run makes. A press on it opens the form that fills it. Beats with no shot are counted beside the tabs.
+- **Rows come as they are needed.** On Storyboard the runs and takes show once the scene has a run. A replacement stands under the run it is for; runs a newer one took over from are behind "earlier runs".
+- Tab goes from row to row, Left and Right along one.
+- Addresses: `.../shots/<job>`, also `.../shots/shot:<id>` and `.../shots/scene:<id>`; the same on Pick. The page is called Runs; its address and its step in the ledger are still `shots`.
+- One home: `sceneview.js` (the rows), `place.js` (where the director stands).
+
 ## Storyboard: beats with no shot
 
 Above the shots one line says how many beats of the scene have no shot yet, and opens to those beats, each with "Add a shot for it"; it is gone when every beat has one, and open from the start while the scene has no shot. A shot added by hand beside a plan stands among the plan's shots and covers its beats until another version of the plan is in use; then it is one of the earlier shots, as is any shot the plan in use does not name.
 
 ## Storyboard: continuity
 
-Under a scene's head, "Continuity" holds its time of day, the props nobody carries and, for each cast member in its shots or lines, wardrobe, props and injuries. "Add someone" takes in a cast member that no shot or line of the scene names. A job's page on Shots shows the same beside the prompt, a line each, to read only. The folded line says how many clashes there are. Each is named with both scenes and both values, and is listed with what is out of date on the film's page.
+Under a scene's head, "Continuity" holds its time of day, the props nobody carries and, for each cast member in its shots or lines, wardrobe, props and injuries. "Add someone" takes in a cast member that no shot or line of the scene names. A job's page on Runs shows the same beside the prompt, a line each, to read only. The folded line says how many clashes there are. Each is named with both scenes and both values, and is listed with what is out of date on the film's page.
 
 - A value is held against the last earlier scene of the same film that says something of the same thing. A scene that says nothing is not held against anything: write "none" for no props or no injury left. Case, spacing and the order between commas do not matter; other words do.
 - A time of day clashes when it runs back within the day (dawn, morning, noon, afternoon, dusk, evening, night). "A new day" on the scene starts another one, and a dawn or morning after a night is the next day by itself. A turn may set it when the script says so. It speaks for the hour only: another coat is still named.
@@ -168,7 +179,7 @@ Under a scene's head, "Continuity" holds its time of day, the props nobody carri
 - **A picture opens in ComfyUI.** A picture made on this PC carries the graph that made it: drop the file on ComfyUI's canvas. If ComfyUI writes no graph into its files, the picture says so.
 - **Readiness** asks nothing new of a draft. It says whether a shot's final could run, what is missing or changed for it, and reads a lock that does not exist as "none yet".
 
-## Shots: one job, any model
+## Runs: one job, any model
 
 A job's Package has one line, "Models": what the job is aimed at, and how many problems it has on each model the platform knows (Seedance 2.5, paid; H3, on this PC). The same line says when a take would pass the job's cap or its film's budget. It opens on a click: what both refuse alike, then a card per model with what stands against a take of this job on it, what would be left behind (a guide video, a chain, a size), how many of its prompt rules the prompt breaks, and about what a take costs. "What it takes" opens its capabilities, the same questions for each. Nothing is checked, priced or sent by it.
 
@@ -179,13 +190,13 @@ A job's Package has one line, "Models": what the job is aimed at, and how many p
 - The price is the one in the hand-written file, else the rate on file, with a guide video counted as long as the take; the check prices the real one.
 - One home: `scripts/film_production/targets.py`. A model is a row of `TARGETS` with its capabilities, an adapter in `ADAPTERS`, and its name in `fp.TARGETS`; no page names one. A turn reads the same with `fp package <p> <jid> --models`.
 
-## Shots: the pictures a job sends
+## Runs: the pictures a job sends
 
 - **They come by themselves.** A plan gives each shot the cast and place the plan names for it (what the director set or cleared stays). A new job sends the sheet of each cast member, the plate of each place and the example pictures of the style in use; a sheet or plate that comes later joins the jobs whose shots show it, and a new one takes the old one's place there. A job with a picked take is left as it is, and so is a picture the director took off a job.
 - **What is missing is said beside Start**: a picture the job does not send, and for H3 a picture its prompt never names (Seedance's prompt check says that itself). The first button there then mends it: it adds the pictures and has Claude name each in a new version of the prompt. The start stands behind it and still works.
 - One home: `scripts/film_production/casting.py`.
 
-## Shots: the prompt check
+## Runs: the prompt check
 
 A job's Package ends with its current prompt against the director's prompt laws, as a checklist folded to one line with the count of broken ones; it opens on a click. A law is kept, broken or not judged; one that is only a word list says "none found", which is not "kept". A broken law names each line that breaks it, with the words there; something missing names the line it should follow. Nothing asks for it: it is read again with the page. With a hand-written `job.json` the file it names is checked, the one the runner sends; a prompt whose file is gone says so.
 
@@ -284,9 +295,9 @@ Five kinds, each started only by the director on the desk: a paid Seedance take,
 
 ## Run queue
 
-`#/runs`, from the world menu, which says how many jobs are in it. A job is added from its Run section on Shots ("Add to the run queue"), or from what is out of date. One that cannot run at all is refused with the reason; so is one whose own run or fetch is going, until that ends.
+`#/runs`, from the world menu, which says how many jobs are in it. A job is added from its Run section on Runs ("Add to the run queue"), or from what is out of date. One that cannot run at all is refused with the reason; so is one whose own run or fetch is going, until that ends.
 
-- **It is an order, not a go.** Nothing in it starts by itself. Check opens the job's own check, for a paid take on Shots; its price, cap and press are the same as without the queue, and a price that ran out is asked for again.
+- **It is an order, not a go.** Nothing in it starts by itself. Check opens the job's own check, for a paid take on Runs; its price, cap and press are the same as without the queue, and a price that ran out is asked for again.
 - A picture being made on this PC shows there while it is going, as a render does; pictures are not queued.
 - **A row** says the cost on file, the time such runs took, and for a paid take the film's budget with a take that is going and what is queued before it, each counted once. One take or render runs at a time, and none is checked while Claude works in its world or the world is being saved: the page says which it is.
 - **A row leaves** when its run ends with a take, wherever that run was pressed. A run that ends without one leaves the row with the reason; so does a paid request that still has to be fetched.
@@ -334,7 +345,7 @@ Five kinds, each started only by the director on the desk: a paid Seedance take,
 - What a draft assumed: `scripts/film_production/desk/assumed.py` (finds and settles the lines), `static/js/assumed.js` (the card; `pickcard.js` holds the picks and the Save it shares with the session notes). The marks are the first-draft routines' own.
 - Session notes: `scripts/film_production/sessions.py` (the form of a draft, `fp session`, every check of the campaign file), `static/js/sessions.js` (the section). `write_over` in `core/files.py` writes the campaign file in place.
 - Two texts side by side: `scripts/film_production/desk/compare.py` (the lines), `static/js/compare.js` (the page).
-- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`, `waiting`, `queue`); `forms.js` holds every form; `verdicts.js` the version menu with its presses, and the dialogs for a take's verdict; `keys.js` the keys and the marks a page puts on what they act on; `jump.js` the jump box; `activity.js` the Activity dialog; `backups.js` the Backup section and "Open an archive"; `sessions.js` the Session notes section; `runs.js` the run section; `claude.js` the conversation, `nextmessage.js` when the message held behind a turn may go, `models.js` who answers and what a model is called. The page never decides whether a job can run or by which route: the server says. An item's buttons come in one order: Edit, Flag, Activity, Discuss.
+- Page: `scripts/film_production/desk/static/`. `main.js` is the shell and the router; `nav.js` builds every address; `filmstrip.js` and the views folder's `film.js` are the strip; one file per page in the views folder (`world`, `idea`, `script`, `storyboard`, `assets`, `shots`, `pick`, `cut`, `platform`, `health`, `waiting`, `queue`); `sceneview.js` the rows of a scene and `place.js` where the director stands; `forms.js` holds every form; `verdicts.js` the version menu with its presses, and the dialogs for a take's verdict; `keys.js` the keys and the marks a page puts on what they act on; `jump.js` the jump box; `activity.js` the Activity dialog; `backups.js` the Backup section and "Open an archive"; `sessions.js` the Session notes section; `runs.js` the run section; `claude.js` the conversation, `nextmessage.js` when the message held behind a turn may go, `models.js` who answers and what a model is called. The page never decides whether a job can run or by which route: the server says. An item's buttons come in one order: Edit, Flag, Activity, Discuss.
 - Run times: `scripts/film_production/desk/run_times.py` keeps them and writes the sentence. The money of a world: `fp.spend_facts` and `fp.film_budget`.
 - What is removed: `scripts/film_production/backups.py` is the one store. `Ledger.save` asks it before a save that takes an entry out; a command that deletes files names them in `save(deletes=...)` and deletes them after it; one that writes over a file hands the bytes to `save(writes=...)`, which keeps the old ones, writes the file with the ledger and puts it back when the ledger cannot be saved.
 - A new ledger field: the command in `fp.py`, the field operation in the server, the form, then the forms audit.

@@ -200,14 +200,14 @@ export function lookButton(file, project) {
   return button(file.kind === "text" ? "Read" : file.kind === "folder" ? "Open files" : "Open", { small: true, onClick: () => openFile(file, project) });
 }
 
-/** What a waiting item offers: a take is watched and picked on Pick, a failed run or a request that was not made cleared here, a paid one fetched on Shots. */
+/** What a waiting item offers: a take is watched and picked on Pick, a failed run or a request that was not made cleared here, a paid one fetched on Runs. */
 function waitActions(L, w) {
   if (w.kind === "take") {
     return [lookButton(w.file, L.project),
       ruleThere(h("a", { class: "btn small approve", href: pickHref(L.project, w.take.job, w.take.n) }, face(`Watch take ${w.take.n} in Pick`)))];
   }
   return [
-    ruleThere(h("a", { class: "btn small", href: shotsHref(L.project, w.job) }, w.kind === "unfetched" ? "Fetch it on Shots" : "Open it on Shots")),
+    ruleThere(h("a", { class: "btn small", href: shotsHref(L.project, w.job) }, w.kind === "unfetched" ? "Fetch it on Runs" : "Open it on Runs")),
     w.kind === "failed" || (w.kind === "unanswered" && notMadeLabel(w)) ? button(w.kind === "failed" ? "Clear" : notMadeLabel(w), { small: true, onClick: async () => { if (await clearFailed(L.project, w)) await L.ctx.refreshAll().catch((e) => toast(errorText(e), "error")); } }) : null,
   ];
 }
@@ -591,7 +591,7 @@ function priceFor(L, st) {
   const mine = ++L.priceSeq;
   api.price({ seconds, res: "480p", guide, runs: 1, route: tj.price_route }).then((r) => {
     if (live !== L || mine !== L.priceSeq) return;
-    L.price = `${fmt.money(r.usd_each)} for one ${seconds} s take at 480p (rates of ${r.rates_date}); the check on Shots gives the exact price`;
+    L.price = `${fmt.money(r.usd_each)} for one ${seconds} s take at 480p (rates of ${r.rates_date}); the check on Runs gives the exact price`;
     if (L.priceEl) L.priceEl.textContent = L.price;
   }, () => {});
   return "reading the price list...";
@@ -637,7 +637,7 @@ function piece(L, st) {
     h("nav", { class: "fl-links", attrs: { "aria-label": "The same piece elsewhere" } },
       h("a", { href: storyHref(L.project, st.sid) }, "Storyboard"),
       h("a", { href: stepHref(L.project, L.fid, "assets") }, "Assets"),
-      st.kind === "job" ? h("a", { href: shotsHref(L.project, st.job.id) }, "Shots") : h("a", { href: stepHref(L.project, L.fid, "shots") }, "Shots"),
+      st.kind === "job" ? h("a", { href: shotsHref(L.project, st.job.id) }, "Runs") : h("a", { href: stepHref(L.project, L.fid, "shots") }, "Runs"),
       st.kind === "job" ? h("a", { href: stepHref(L.project, L.fid, "pick", st.job.id) }, "Pick") : null,
       h("a", { href: cutHref(L.project, st.sid) }, "Cut")));
 }

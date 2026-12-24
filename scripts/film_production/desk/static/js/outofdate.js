@@ -16,8 +16,8 @@ const known = new Map(); // world|film -> the last answer, shown at once while i
 
 const versionWords = (v) => [v.v, fmt.date(v.date), v.kept ? "kept" : ""].filter(Boolean).join(", ");
 const HELD = {
-  take: "A take is made on Shots, on your press.",
-  package: "Write it again on Shots; it is free.",
+  take: "A take is made on Runs, on your press.",
+  package: "Write it again on Runs; it is free.",
   voice: "Spoken again on Cut, on your press.",
   review: "Reviewed again by Gemini, on your press.",
   guide: "Rendered in a Claude session, on your go.",

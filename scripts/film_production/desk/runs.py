@@ -1223,7 +1223,7 @@ class RunManager:
         try:
             spec = json.loads(jf.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            raise RunError(409, f"the files job {job} runs on are not written yet: open it on Shots")
+            raise RunError(409, f"the files job {job} runs on are not written yet: open it on Runs")
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             raise RunError(409, f"job {job} has no job.json that reads")
         if not isinstance(spec, dict):

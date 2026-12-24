@@ -1,4 +1,4 @@
-// barsheet desk: Pick (#/p/<world>/f/<film>/pick[/<job>[/<take n>]], or /pick/compare:<job>: compare.js). The takes of the film's jobs: watch the take beside
+// barsheet desk: Pick (#/p/<world>/f/<film>/pick[/<job>[/<take n>] | scene:<id> | shot:<id>], or /pick/compare:<job>: compare.js). The takes of the film's jobs: watch the take beside
 // its guide, the Gemini review, the notes and the verdict (Approve or Reject, with one note). A rejection names its symptoms
 // and then shows where each one sends the work, with a link to that place. WIN and FAIL by themselves are under More. update() patches the lists around the player and never rebuilds the two <video> elements while the take is
 // unchanged.
@@ -14,7 +14,7 @@ import { stepHref } from "../nav.js";
 import { verdictPresses, approveTake, rejectTake, undoVerdict, verdictNotices, routeView } from "../verdicts.js";
 import { ruleItem } from "../keys.js";
 import { compareView, compareHref, takesOfShots } from "./compare.js";
-import { verdictClass, verdictWords, patch, parseItem, jobHref, jobsList, listedJobs, noticesView, countLine } from "./shots.js";
+import { verdictClass, verdictWords, patch, parseItem, jobAt, jobHref, listedJobs, noticesView, countLine } from "./shots.js";
 
 const SPEEDS = [0.25, 0.5, 1];
 const DRIFT_S = 0.25; // while playing, the guide is re-seeked only past this; play, pause, seek and rate change resync exactly
@@ -62,7 +62,6 @@ export default {
       sel: null,
       pin: null, // the take being shown for a job whose address names no take
       itemKey: null,
-      openHist: new Set(),
       jobKey: null,
       pane: null,
       compare: null, // {key, view}: the takes side by side, while they are what is shown
@@ -71,7 +70,7 @@ export default {
       rev: null,
       player: null,
       focusKey: null,
-      listEl: null,
+      testsEl: null,
       detail: null,
     };
     S = mine;
@@ -97,9 +96,8 @@ export default {
       if (S !== mine) return;
     }
     add(clear(el),
-      h("div", { class: "rev-layout" },
-        (mine.listEl = h("nav", { class: "rev-list", attrs: { "aria-label": "Jobs with takes" } })),
-        (mine.detail = h("div", { class: "rev-detail" }))));
+      (mine.detail = h("div", { class: "rev-detail" })),
+      (mine.testsEl = h("div", {})));
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("keyup", onKeyUp);
     render();
@@ -116,13 +114,13 @@ export default {
     if (S && S.rev) S.rev.reports.reload(); // a review that came in; the comparison reads its own
   },
 
-  /** The next or previous take, in the order of the list, on into the next job. */
+  /** The next or previous take, on into the next job. */
   step(dir) {
     if (!S || !S.data) return null;
     if (S.compare) return S.compare.view.step(dir);
-    const takes = listedJobs(S.data.jobs, S.openHist).flatMap((job) => job.takes.map((t) => ({ job, n: t.n })));
-    if (!takes.length) return "No takes in this film yet.";
     const sel = resolveSelection();
+    const takes = listedJobs(S.data.jobs, sel.job && sel.job.id).flatMap((job) => job.takes.map((t) => ({ job, n: t.n })));
+    if (!takes.length) return "No takes in this film yet.";
     const at = sel.kind === "test" ? takes.length // the tests are listed after the takes, and hold no verdict
       : takes.findIndex((t) => sel.take && t.job.id === sel.job.id && t.n === sel.take.n);
     const to = takes[at + dir];
@@ -181,7 +179,8 @@ function resolveSelection() {
   if (compare && takesOfShots(jobs, compare).length > 1) return { kind: "compare", job: compare };
   const want = compare ? { job: compare.id } : parseItem(S.ctx); // fewer than two takes with a video: the job itself
   const withTakes = jobs.filter((j) => j.takes.length);
-  let job = want.job ? jobs.find((j) => j.id === want.job) : null;
+  let job = jobAt(jobs, want, (j) => j.takes.length > 0);
+  if (job === null) return { kind: "none", place: true };
   if (!job) job = withTakes.find((j) => j.on_ladder) || withTakes[0] || null;
   if (!job) return tests.length ? { kind: "test", log: tests[0] } : { kind: "none" };
   let take = null;
@@ -214,47 +213,21 @@ function announceFocus() {
 
 function render() {
   S.sel = resolveSelection();
-  renderList();
+  renderTests();
   renderDetail();
   announceFocus();
 }
 
-// ----------------------------------------------------------------------------- left: the jobs with takes
-function renderList() {
-  const { jobs, tests } = S.data;
-  const sel = S.sel;
-  const selKey = sel.job ? `job:${sel.job.id}` : sel.kind === "test" ? `test:${sel.log.job}:${sel.log.take}` : "";
-  if (sel.kind === "job" && !sel.job.on_ladder) S.openHist.add(sel.job.scene);
-  const withTakes = jobs.filter((j) => j.takes.length || (sel.kind === "job" && sel.job.id === j.id));
-  const sig = JSON.stringify([selKey, withTakes.map((j) => [j.id, j.scene, j.scene_name, j.on_ladder, j.history, j.replaces, j.spend && j.spend.usd, j.same_failure, j.takes.map((t) => [t.n, t.verdict])]), tests.map((t) => [t.job, t.take, t.passed])]);
-  patch(S.listEl, sig, () => {
-    const noTakes = jobs.length - jobs.filter((j) => j.takes.length).length;
-    return h("div", {},
-      withTakes.length
-        ? jobsList(withTakes, {
-            selKey,
-            openHist: S.openHist,
-            hrefOf: (j) => takeHash(j),
-            onNav: (hash) => S.ctx.navigate(hash),
-            rowExtra: (j) => {
-              const waiting = j.takes.some((t) => verdictClass(t.verdict) === "pending");
-              return [
-                h("span", {}, j.takes.length === 1 ? "1 take" : `${j.takes.length} takes`),
-                h("span", { class: "rev-dots" }, j.takes.map((t) => h("span", { class: `dot ${verdictClass(t.verdict)}`, title: `take ${t.n}: ${verdictWords(t.verdict)}` }))),
-                h("span", {}, fmt.money(j.spend && j.spend.usd)),
-                waiting ? h("span", { class: "rev-wait" }, "waiting on you") : null,
-                (j.same_failure || []).length ? h("span", { class: "amber" }, "same failure twice") : null,
-              ];
-            },
-          })
-        : h("p", { class: "muted small" }, "No takes in this film yet."),
-      noTakes ? h("p", { class: "small faint rev-list-note" }, `${noTakes} ${noTakes === 1 ? "job has" : "jobs have"} no takes yet: `, h("a", { href: stepHref(S.project, S.film, "shots") }, "run them on Shots")) : null,
-      tests.length
-        ? h("div", { class: "rev-scene" },
-            h("div", { class: "rev-scene-name" }, "Tests"),
-            tests.map((t) => testRow(t, selKey)))
-        : null);
-  });
+// ----------------------------------------------------------------------------- the tests: takes of no job
+function renderTests() {
+  const { tests } = S.data;
+  const { sel } = S;
+  const selKey = sel.kind === "test" ? `test:${sel.log.job}:${sel.log.take}` : "";
+  patch(S.testsEl, JSON.stringify([selKey, tests.map((t) => [t.job, t.take, t.passed])]), () => (tests.length
+    ? h("details", { class: "section fold", open: !!selKey },
+        h("summary", { class: "section-head" }, h("h2", { class: "section-title" }, "Tests"), h("span", { class: "count" }, String(tests.length))),
+        h("div", { class: "rev-tests" }, tests.map((t) => testRow(t, selKey))))
+    : null));
 }
 
 function testRow(t, selKey) {
@@ -273,12 +246,12 @@ function testRow(t, selKey) {
       t.date ? h("span", {}, fmt.date(t.date)) : null));
 }
 
-// ----------------------------------------------------------------------------- right: what is selected
+// ----------------------------------------------------------------------------- what is selected
 function renderDetail() {
   const { sel } = S;
   if (sel.kind === "none") {
     resetPane();
-    patch(S.detail, "none", () => emptyState("No takes in this film yet. A take appears here once a run on Shots brings one in."));
+    patch(S.detail, `none${sel.place ? " here" : ""}`, () => emptyState(`No takes ${sel.place ? "of this" : "in this film"} yet. A take appears here once a run brings one in.`));
     return;
   }
   if (sel.kind === "test") {
@@ -290,11 +263,10 @@ function renderDetail() {
   const { job, take } = sel;
   if (S.jobKey !== job.id) buildJobPane(job);
   const P = S.pane;
-  patch(P.head, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.replaces, job.grade, job.prompt && job.prompt.v]), () => jobHeadView(job));
+  const several = takesOfShots(S.data.jobs, job).length > 1;
+  patch(P.head, JSON.stringify([job.id, job.scene_name, job.on_ladder, job.history, job.replaces, job.grade, job.prompt && job.prompt.v, several]), () => jobHeadView(job, several));
   patch(P.notices, JSON.stringify([job.same_failure, job.lock_notices, job.real_notices]), () => noticesView(job));
   patch(P.count, JSON.stringify([job.takes.length, S.data.caps]), () => countLine(job, S.data.caps));
-  const several = takesOfShots(S.data.jobs, job).length > 1;
-  patch(P.strip, JSON.stringify([job.takes.map((t) => [t.n, t.verdict]), take && take.n, several]), () => stripView(job, take, several));
   renderReview(job, take);
 }
 
@@ -327,15 +299,14 @@ function buildJobPane(job) {
   resetPane();
   S.jobKey = job.id;
   delete S.detail.dataset.sig;
-  const P = { head: h("div", {}), notices: h("div", {}), count: h("div", {}), strip: h("div", {}), review: h("div", {}) };
+  const P = { head: h("div", {}), notices: h("div", {}), count: h("div", {}), review: h("div", {}) };
   S.pane = P;
   add(clear(S.detail),
     h("div", { class: "rev-head" }, P.head, P.notices, P.count),
-    section("Takes", {}, P.strip),
     section("The take", {}, P.review));
 }
 
-function jobHeadView(job) {
+function jobHeadView(job, several) {
   const p = job.prompt;
   return h("div", { class: "rev-facts" },
     h("div", { class: "row wrap" },
@@ -345,7 +316,8 @@ function jobHeadView(job) {
       h("span", { class: "muted small" }, job.grade || "final"),
       p ? h("span", { class: "muted small" }, `prompt ${p.v}`) : h("span", { class: "muted small" }, "no prompt"),
       h("span", { class: "spacer" }),
-      h("a", { class: "btn small", href: jobHref(S.ctx, "shots", job) }, "The job on Shots"),
+      several ? h("a", { class: "btn small", href: compareHref(S.ctx, job) }, face("Compare takes")) : null,
+      h("a", { class: "btn small", href: jobHref(S.ctx, "shots", job) }, "The job on Runs"),
       moreMenu(`the job ${job.id}`, [activityItem(S.ctx, `job:${job.id}`, `the job ${job.id}`)])),
     job.replaces || job.history ? h("p", { class: "muted small" }, job.replaces ? `It ${job.replaces}.` : job.history) : null);
 }
@@ -357,20 +329,6 @@ function testView(log) {
     h("div", { class: "two-col" },
       section("What was logged", {}, loggedView(log)),
       section("Recorded call", {}, recordedView(log))));
-}
-
-function stripView(job, take, several) {
-  if (!job.takes.length) return emptyState("No takes on this job yet.");
-  return h("div", { class: "rev-strip" }, job.takes.map((t) => {
-    const active = take && t.n === take.n;
-    return h("button", {
-      class: `rev-chip${active ? " active" : ""}`,
-      type: "button",
-      title: `take ${t.n}: ${verdictWords(t.verdict)}${t.date ? `, ${fmt.date(t.date)}` : ""}`,
-      attrs: { "aria-pressed": active ? "true" : "false" },
-      on: { click: () => S.ctx.navigate(takeHash(job, t.n)) },
-    }, h("span", { class: `dot ${verdictClass(t.verdict)}` }), `take ${t.n}`);
-  }), several ? h("a", { class: "btn small rev-compare", href: compareHref(S.ctx, job) }, face("Compare takes")) : null);
 }
 
 // ----------------------------------------------------------------------------- the review

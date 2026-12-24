@@ -1,7 +1,7 @@
 // barsheet: Waiting on you (#/waiting), outside any world: what needs the director and nothing else, world by world. A
 // take to pick opens its file, says whether Gemini has reviewed it, and takes Approve or Reject through the same dialogs
 // as Pick (verdicts.js). A run that failed says why and is cleared here, and so is a request that got no answer and was not made; a take that is paid for and not here is fetched on
-// Shots. After a press the row goes and the answer stays on top.
+// Runs. After a press the row goes and the answer stays on top.
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, errorText, emptyState, spinner, toast, attempt } from "../ui.js";
@@ -105,7 +105,7 @@ function row(L, world, w) {
       w.kind === "take" ? [act("approve", "Approve", "approve"), act("reject", "Reject", "")] : null,
       w.kind === "failed" ? act("clear", "Clear", "") : null,
       w.kind === "unanswered" && notMadeLabel(w) ? act("clear", notMadeLabel(w), "") : null,
-      w.kind === "unfetched" ? h("a", { class: "btn small", href: pageOf(world, w) }, "Fetch it on Shots") : null)), key, `${name}, ${placeOf(world, w)}`);
+      w.kind === "unfetched" ? h("a", { class: "btn small", href: pageOf(world, w) }, "Fetch it on Runs") : null)), key, `${name}, ${placeOf(world, w)}`);
 }
 
 function draw(L) {

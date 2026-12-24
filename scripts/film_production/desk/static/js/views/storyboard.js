@@ -14,6 +14,7 @@ import { reviewItem } from "../runs.js";
 import { draftButton } from "../routines.js";
 import { madeSwitch } from "../made.js";
 import { stepHref } from "../nav.js";
+import { placeIn } from "../place.js";
 import { continuityBlock } from "../continuity.js";
 
 const enc = encodeURIComponent;
@@ -152,7 +153,18 @@ function apply(L) {
     render(L, scene, missing ? want : null);
   }
   syncDetail(L, scene, want, missing);
+  light(L);
   syncFocus(L, scene);
+}
+
+/** The card of the shot chosen in the scene view stands out. */
+function light(L, bring = false) {
+  const { shot } = placeIn(L.project, L.film);
+  for (const c of L.el.querySelectorAll(".sb-card")) {
+    const on = c.dataset.shot === shot;
+    c.classList.toggle("lit", on);
+    if (on && bring) c.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
 }
 
 function syncFocus(L, scene) {
@@ -203,13 +215,8 @@ function page(L, scene, missingShot) {
 }
 
 function head(L, scene) {
-  const scenes = L.data.scenes;
   const contact = scene.contact && scene.contact.exists ? scene.contact : null;
   return h("div", { class: "sb-head" },
-    scenes.length > 1
-      ? h("nav", { class: "sb-scenes", attrs: { "aria-label": "Scenes" } }, scenes.map((s) =>
-          keyed(h("a", { class: `sb-scene${s.id === scene.id ? " on" : ""}`, href: storyHref(L.project, s.id), attrs: s.id === scene.id ? { "aria-current": "page" } : {} }, s.name || s.id), `scene:${s.id}`)))
-      : null,
     h("div", { class: "row wrap" },
       h("h2", { class: "sb-title" }, scene.name || scene.id),
       h("span", { class: "mono muted small" }, scene.id),
@@ -287,7 +294,7 @@ function holds(block, n) {
 }
 
 /** Items under the structure heading that holds their number; the rest last. Without a structure: one group, no heading. */
-function placeIn(scene, items, numOf) {
+function underHeads(scene, items, numOf) {
   if (!scene.structure.length) return items.length ? [{ block: null, other: false, items }] : [];
   const groups = scene.structure.map((block) => ({ block, other: false, items: [] }));
   const rest = { block: null, other: true, items: [] };
@@ -373,7 +380,7 @@ function paintPicture(L, host, shot, focusKey) {
 function jobChip(L, shot) {
   const job = shot.job;
   if (!job) return h("span", { class: "small faint" }, "no job yet");
-  return h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: job.on_ladder === false ? `${job.id}: another job carries this shot` : `${job.id}: open in Shots` },
+  return h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: job.on_ladder === false ? `${job.id}: another job carries this shot` : `${job.id}: open in Runs` },
     h("span", { class: "mono" }, job.id),
     job.takes.length
       ? h("span", { class: "sb-dots" }, job.takes.map((t) => h("span", { class: `dot ${t.verdict === "approved" || t.verdict === "rejected" || t.verdict === "pending" ? t.verdict : ""}`.trim(), title: `take ${t.n}: ${t.verdict || "no verdict"}` })))
@@ -391,7 +398,7 @@ function shotCard(L, scene, shot, withJob) {
   const notes = shot.notes.length;
   const link = keyed(h("a", { class: "sb-short mono", href, title: shot.id }, shot.short), `shot:${shot.id}`);
   return h("div", {
-    class: "card sb-card",
+    class: "card sb-card", dataset: { shot: shot.id },
     on: { click: (e) => { if (!e.target.closest("a, button, .thumb, summary")) L.ctx.navigate(href); } },
   },
     pic,
@@ -409,7 +416,7 @@ function shotCard(L, scene, shot, withJob) {
 function boardsBody(L, scene) {
   if (!scene.shots.length) return emptyState("No shots in the plan yet.");
   // a part is as wide as its shots, so short parts stand side by side
-  return h("div", { class: "sb-groups sb-boards" }, placeIn(scene, scene.shots, firstBeat).map((g) =>
+  return h("div", { class: "sb-groups sb-boards" }, underHeads(scene, scene.shots, firstBeat).map((g) =>
     h("div", { class: "sb-group", attrs: { style: `--n: ${g.items.length}` } },
       groupHead(g),
       h("div", { class: "grid sb-cards" }, g.items.map((s) => shotCard(L, scene, s, true))))));
@@ -642,7 +649,7 @@ function jobBlock(L, shot) {
   if (!job) return block("Job", h("p", { class: "small faint" }, "No job covers this shot yet."));
   return block("Job",
     h("div", { class: "row wrap" },
-      h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: `${job.id}: open in Shots` }, h("span", { class: "mono" }, job.id)),
+      h("a", { class: "sb-job", href: takesHref(L.project, job.id), title: `${job.id}: open in Runs` }, h("span", { class: "mono" }, job.id)),
       job.on_ladder === false ? pill("history", "another job carries it") : null,
       job.prompt ? h("span", { class: "small nowrap" }, `prompt ${[job.prompt.v, job.prompt.mark].filter(Boolean).join(", ")}`) : h("span", { class: "small faint" }, "no prompt yet")),
     job.takes.length
@@ -809,6 +816,19 @@ export default {
     L.ctx = ctx;
     if (L.data) apply(L); // a route change shows at once from what is held; the refetch updates it after
     await refresh(L);
+  },
+
+  /** A shot was chosen in the scene view. */
+  show() {
+    if (live) light(live, true);
+  },
+
+  /** The beats with no shot, opened and brought into view. */
+  showLoose() {
+    const fold = live && live.el.querySelector(".sb-uncovered");
+    if (!fold) return;
+    fold.open = true;
+    fold.scrollIntoView({ block: "center", behavior: "smooth" });
   },
 
   unmount() {

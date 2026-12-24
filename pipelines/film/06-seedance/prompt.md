@@ -3,7 +3,7 @@
 One grammar. It is the prompt of the "Haunted Subway" Seedance 2.5 job (4 stills + a 21 s 3D blockout video, result the
 director admires), reproduced verbatim in `pipelines/film/06-seedance/references/example-haunted-subway.md`. Director's ruling, 2026-11-01: rewrite
 the prompt skill to that grammar, retire the Dyy prompt layout (the old square-1 prompt shape) and the 1,000-word cap, keep our voice and reference-format
-rules. The square-1 layout in `projects/dnd_mv_dragon_waltz/SEEDANCE_RECIPE.md` is history. The Shots step of `film-production` (stage 7 of its ladder). This skill writes prompts
+rules. The square-1 layout in `projects/dnd_mv_dragon_waltz/SEEDANCE_RECIPE.md` is history. The Runs step of `film-production` (stage 7 of its ladder). This skill writes prompts
 and job inputs only. It never submits a paid job: the director starts it, seeing the price.
 
 ## Who decides what

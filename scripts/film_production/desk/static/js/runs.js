@@ -23,7 +23,7 @@ const KIND = {
     start: (p, q) => api.localStart(p, { quote: q.quote, confirm: q.job }),
     go: () => "Start the render",
     mine: (run, it) => run.job === it.item,
-    link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the job on Shots"],
+    link: (p, it, model) => [itemHref(p, `job:${it.item}`, model), "Open the job on Runs"],
   },
   voice: {
     title: "Speak these lines",
@@ -101,7 +101,7 @@ export function missingView(notices) {
   return arr(notices).length ? h("div", { class: "rn-missing small" }, h("b", {}, "Missing or changed (the run starts all the same)"), listOr(arr(notices).map(String), "")) : null;
 }
 
-/** The facts of a quote, as rows [label, value]; a null row is left out. Shared with the paid take on Shots. */
+/** The facts of a quote, as rows [label, value]; a null row is left out. Shared with the paid take on Runs. */
 export const quoteFacts = (rows) => h("dl", { class: "kv rn-facts" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
 export { listOr };
 
@@ -430,7 +430,7 @@ export function reviewButton(ctx, key, label) {
 /** The same, as a row of the item's More. file: one picture of several. */
 export const reviewItem = (ctx, key, label, file) => ["Review with Gemini", () => openRun(ctx, { kind: "review", item: key, label, file })];
 
-/** A READY entry from a turn: the button that opens that item's run panel (paid: the job on Shots). */
+/** A READY entry from a turn: the button that opens that item's run panel (paid: the job on Runs). */
 export function readyButton(ctx, r) {
   const words = { review: "Review with Gemini", local: "Check local render", paid: "Check paid take", voice: "Speak these lines" }[r.kind];
   if (!words || typeof r.key !== "string") return null;

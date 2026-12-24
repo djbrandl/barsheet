@@ -65,7 +65,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 
 | Capability | Grade | Note |
 |---|---|---|
-| World page, the film's strip, and a page per step (idea, script, storyboard, assets, shots, pick, cut); platform; a discussion on every item | built, unproven | 2026-12-21: clicked through on the scratch desk with stand-in tools. No real film has been taken through it. |
+| World page, the film's strip, and a page per step (idea, script, storyboard, assets, runs, pick, cut); platform; a discussion on every item | built, unproven | 2026-12-21: clicked through on the scratch desk with stand-in tools. No real film has been taken through it. |
 | A form for every field; flags, learnings, lines, the package, the platform inbox | built, unproven | 2026-12-21. |
 | The conversation leading: change cards, the screen following, routines by name, a button handed over for each run | built, unproven | 2026-12-21. Routine files: `pipelines/film/routines/CONTEXT.md`. |
 | What a save touches, checked by Claude | built, unproven | 2026-12-21. |

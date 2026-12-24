@@ -1,0 +1,201 @@
+// barsheet: one scene, on one clock: its beats, the shots that show them, the runs that make the shots, and the takes
+// that came. It stands on top of Storyboard, Runs and Pick, the same on each; the page under it is what is worked on.
+// What is chosen (a shot, or a job with its shots) is lit through every row. What is missing is a hole in its row, and
+// pressing the hole is the way to fill it. Runs and Takes come in when the scene has some.
+
+import { h, add } from "./ui.js";
+
+const arr = (x) => (Array.isArray(x) ? x : []);
+const num = (x) => typeof x === "number" && Number.isFinite(x);
+const round = (x) => Math.round(x * 100) / 100;
+
+// ----------------------------------------------------------------------------- the clock
+/** The shots end to end: on their own times when every one has them, else one after another by length. */
+function shotsOnClock(shots, planned) {
+  const timed = shots.length && shots.every((s) => arr(s.range_s).length === 2 && s.range_s.every(num) && s.range_s[1] > s.range_s[0]);
+  if (timed) return shots.map((s) => ({ shot: s, a: s.range_s[0], b: s.range_s[1] }));
+  const known = shots.map((s) => (num(s.dur_s) && s.dur_s > 0 ? s.dur_s : null));
+  const left = (planned || 0) - known.reduce((sum, d) => sum + (d || 0), 0);
+  const each = left > 0 && known.includes(null) ? left / known.filter((d) => d === null).length : 2;
+  let at = 0;
+  return shots.map((shot, i) => { const a = at; at += known[i] || each; return { shot, a, b: at }; });
+}
+
+/** Stretches of one run over the shots it makes: neighbours stand together. */
+function piecesOf(ids, laid) {
+  const out = [];
+  laid.forEach((x, i) => {
+    if (!ids.includes(x.shot.id)) return;
+    const last = out[out.length - 1];
+    if (last && last.i === i - 1) Object.assign(last, { b: x.b, i });
+    else out.push({ a: x.a, b: x.b, i });
+  });
+  return out.map(({ a, b }) => ({ a: round(a), b: round(b) }));
+}
+
+/**
+ * A scene laid out: {length, beats: [{beat, a, b}], loose (beats with no shot), shots: [{shot, a, b}], gaps (time with no
+ * shot), lanes: [[{job, a, b, first}]], holes: [{a, b, shots}] (shots with no run), earlier (count)}.
+ * scene: of the storyboard; jobs: the scene's, as the takes list has them. The first lane holds the runs that carry its
+ * shots; a run that would replace one stands under it, and those it replaced under that when `earlier` asks for them.
+ */
+export function layScene(scene, jobs, { earlier = false } = {}) {
+  const planned = num(scene.planned_s) && scene.planned_s > 0 ? scene.planned_s : 0;
+  const shots = shotsOnClock(arr(scene.shots), planned);
+  const end = shots.reduce((m, x) => Math.max(m, x.b), 0);
+  const length = Math.max(planned, end) || arr(scene.beats).length || 1;
+  // a shot with several beats shows them one after another; a beat over several shots runs through them
+  const spans = new Map();
+  for (const x of shots) {
+    const ns = [...arr(x.shot.beats)].sort((p, q) => p - q);
+    ns.forEach((n, i) => {
+      const [a, b] = [x.a + ((x.b - x.a) * i) / ns.length, x.a + ((x.b - x.a) * (i + 1)) / ns.length];
+      const was = spans.get(n);
+      spans.set(n, was ? { a: Math.min(was.a, a), b: Math.max(was.b, b) } : { a, b });
+    });
+  }
+  const all = arr(scene.beats);
+  const beats = shots.length
+    ? all.filter((b) => spans.has(b.n)).map((beat) => ({ beat, a: round(spans.get(beat.n).a), b: round(spans.get(beat.n).b) }))
+    : all.map((beat, i) => ({ beat, a: round((length * i) / all.length), b: round((length * (i + 1)) / all.length) }));
+  const gaps = [];
+  let at = 0;
+  for (const x of [...shots].sort((p, q) => p.a - q.a)) {
+    if (x.a - at >= 0.5) gaps.push({ a: at, b: x.a });
+    at = Math.max(at, x.b);
+  }
+  if (length - at >= 0.5) gaps.push({ a: at, b: length });
+
+  const live = jobs.filter((j) => j.on_ladder && !j.replaces);
+  const carrier = (id) => live.filter((j) => arr(j.shots).includes(id)).pop() || null;
+  const lay = (job, ids) => {
+    const own = piecesOf(ids, shots);
+    const at_ = own.length ? own : [{ a: 0, b: num(job.duration_s) ? Math.min(length, job.duration_s) : length }];
+    const widest = at_.reduce((w, p) => (p.b - p.a > w.b - w.a ? p : w));
+    return at_.map((p) => ({ job, ...p, first: p === widest })); // its takes stand under its widest stretch
+  };
+  // a run whose shots all went to newer ones has nothing left in the first lane
+  const lanes = [live.flatMap((j) => { const ids = arr(j.shots).filter((id) => carrier(id) === j); return ids.length ? lay(j, ids) : []; })];
+  const under = (some) => {
+    for (const j of some) {
+      const mine = lay(j, arr(j.shots));
+      const free = lanes.slice(1).find((lane) => mine.every((p) => lane.every((q) => p.b <= q.a || p.a >= q.b)));
+      if (free) free.push(...mine);
+      else lanes.push(mine);
+    }
+  };
+  under([...live.filter((j) => !lanes[0].some((p) => p.job === j)), ...jobs.filter((j) => j.on_ladder && j.replaces)]);
+  const old = jobs.filter((j) => !j.on_ladder);
+  if (earlier) under(old);
+  const holes = [];
+  shots.forEach((x, i) => {
+    if (carrier(x.shot.id)) return;
+    const last = holes[holes.length - 1];
+    if (last && last.i === i - 1) { last.b = x.b; last.i = i; last.shots.push(x.shot); }
+    else holes.push({ a: x.a, b: x.b, i, shots: [x.shot] });
+  });
+  return { length, beats, loose: shots.length ? all.filter((b) => !spans.has(b.n)) : [], shots, gaps, lanes, holes: holes.map(({ a, b, shots: s }) => ({ a, b, shots: s })), earlier: old.length };
+}
+
+/** What a place lights: {shots, beats, jobs}, sets of ids; all empty when nothing in the scene is chosen. */
+export function litBy(at, scene, jobs) {
+  const job = jobs.find((j) => j.id === at.job) || null;
+  const ids = at.shot ? [at.shot] : job ? arr(job.shots) : [];
+  const shots = arr(scene.shots).filter((s) => ids.includes(s.id));
+  return { shots: new Set(shots.map((s) => s.id)), beats: new Set(shots.flatMap((s) => arr(s.beats))), jobs: new Set(job ? [job.id] : []) };
+}
+
+// ----------------------------------------------------------------------------- the picture
+const VERDICTS = { approved: "picked", rejected: "rejected", pending: "waiting on you", superseded: "superseded", retired: "retired" };
+const verdictOf = (v) => (v in VERDICTS ? v : v ? "none" : "pending");
+const secs = (x) => String(Math.round(x * 10) / 10);
+
+/** A row is one stop of the Tab key: Left and Right go along it. */
+function oneStop(lane) {
+  const all = [...lane.querySelectorAll("button")].sort((p, q) => parseFloat(p.style.left || 0) - parseFloat(q.style.left || 0));
+  const hold = (b) => all.forEach((x) => { x.tabIndex = x === b ? 0 : -1; });
+  hold(all.find((b) => b.classList.contains("shown")) || all.find((b) => b.classList.contains("lit")) || all[0]);
+  lane.addEventListener("keydown", (e) => {
+    const dir = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    const to = dir && all[all.indexOf(document.activeElement) + dir];
+    if (!dir) return;
+    e.preventDefault();
+    e.stopPropagation(); // on Pick these keys step the player
+    if (!to) return;
+    hold(to);
+    to.focus();
+  });
+  return lane;
+}
+
+/**
+ * opts: {scenes: [{id, name}], lampOfScene(id), scene (of the storyboard), jobs, at ({scene, shot, job}), take (the one shown),
+ * lampOf(job id), step, earlier (bool), end (nodes at the bar's right end)} and what a press does: onScene(id),
+ * onShot(shot), onJob(job), onTake(job, n), onNoShot(), onNoRun(shots), onLoose(), onEarlier().
+ */
+export function sceneView(o) {
+  const { scene, jobs, at } = o;
+  const V = layScene(scene, jobs, { earlier: o.earlier });
+  const lit = litBy(at, scene, jobs);
+  const pos = (x) => ({ left: `${(x.a / V.length) * 100}%`, width: `${((x.b - x.a) / V.length) * 100}%` });
+  /** One thing on the clock. */
+  const cell = (x, { key, cls = "", title, on = false, press }, ...inside) => h("button", {
+    type: "button", class: `sv-cell ${cls}${on ? " lit" : ""}`, style: pos(x), title, dataset: { key },
+    attrs: { "aria-label": title, ...(cls.includes("hole") ? {} : { "aria-pressed": on ? "true" : "false" }) }, on: { click: press },
+  }, inside);
+  const row = (name, cls, inside) => h("div", { class: `sv-row ${cls}`, attrs: { role: "group", "aria-label": name } },
+    h("div", { class: "sv-label" }, name), oneStop(h("div", { class: "sv-lane" }, inside)));
+  const lamp = (l) => (l ? h("span", { class: `fs-lamp ${l[0]}`, title: l[1] }) : null);
+
+  const shotCell = (x) => {
+    const s = x.shot;
+    const p = s.pictures || {};
+    const pic = [p.board && p.board.file, p.still, arr(p.previs)[0]].find((f) => f && f.exists && f.url && f.kind === "image");
+    return cell(x, { key: `sv:shot:${s.id}`, cls: "sv-shot", on: lit.shots.has(s.id), press: () => o.onShot(s), title: `Shot ${s.short}, ${secs(x.a)} to ${secs(x.b)} s${s.size ? `, ${s.size}` : ""}` },
+      pic ? h("img", { src: pic.url, alt: "", loading: "lazy" }) : null, h("b", {}, s.short), h("span", {}, s.size || ""));
+  };
+  const jobCell = (x) => {
+    const j = x.job;
+    const old = !j.on_ladder;
+    const l = o.lampOf(j.id);
+    return cell(x, { key: `sv:job:${j.id}:${x.a}`, cls: `sv-job${old ? " old" : ""}`, on: lit.jobs.has(j.id), press: () => o.onJob(j),
+      title: [`Job ${j.id}`, j.grade || "final", j.prompt ? `prompt ${j.prompt.v}` : "no prompt yet", j.replaces ? `it ${j.replaces}` : "", old ? "earlier: another job carries its shots now" : "", l ? l[1] : ""].filter(Boolean).join(", ") },
+      lamp(l), h("b", {}, j.id), h("span", {}, [j.grade || "final", j.prompt ? `prompt ${j.prompt.v}` : "no prompt yet"].join(", ")));
+  };
+  const takesUnder = (x) => (x.first && arr(x.job.takes).length ? h("div", { class: `sv-takes${x.job.takes.length * 48 > ((x.b - x.a) / V.length) * 900 ? " tight" : ""}`, style: pos(x) }, x.job.takes.map((t) => {
+    const v = verdictOf(t.verdict);
+    const shown = !!o.take && o.take.job === x.job.id && o.take.n === t.n;
+    const words = `Take ${t.n} of ${x.job.id}: ${VERDICTS[v] || t.verdict}`;
+    return h("button", { type: "button", class: `sv-take${shown ? " shown" : ""}${lit.jobs.has(x.job.id) ? " lit" : ""}`, title: words, dataset: { key: `sv:take:${x.job.id}/${t.n}` },
+      attrs: { "aria-label": words, "aria-pressed": shown ? "true" : "false" }, on: { click: () => o.onTake(x.job, t.n) } }, h("span", { class: `dot ${v}` }), h("span", { class: "sv-n" }, String(t.n)));
+  })) : null);
+
+  const rows = [];
+  if (arr(scene.beats).length) {
+    rows.push(row("Beats", "sv-beats", V.beats.map((x) => cell(x, { key: `sv:beat:${x.beat.n}`, cls: "sv-beat", on: lit.beats.has(x.beat.n), title: `Beat ${x.beat.n}: ${x.beat.text || ""}`,
+      press: () => { const s = arr(scene.shots).find((y) => arr(y.beats).includes(x.beat.n)); if (s) o.onShot(s); else o.onLoose(); } },
+    h("span", {}, `${x.beat.n}. ${x.beat.text || ""}`)))));
+  }
+  rows.push(row("Shots", "sv-shots", [V.shots.map(shotCell),
+    V.gaps.map((g) => cell(g, { key: `sv:gap:${g.a}`, cls: "hole", title: `${secs(g.a)} to ${secs(g.b)} s: no shot yet. Add one`, press: () => o.onNoShot() }, h("span", {}, "no shot yet")))]));
+  if (scene.shots.length && (jobs.length || o.step !== "storyboard")) {
+    V.lanes.forEach((lane, i) => {
+      rows.push(row("Runs", `sv-runs${i ? " more" : ""}`, [lane.map(jobCell), i ? null : V.holes.map((g) => cell(g, {
+        key: `sv:hole:${g.shots[0].id}`, cls: "hole", title: `${g.shots.map((s) => s.short).join(", ")}: no run yet. Add one`, press: () => o.onNoRun(g.shots) }, h("span", {}, "no run yet")))]));
+      if (lane.some((x) => arr(x.job.takes).length)) rows.push(row("Takes", `sv-takerow${i ? " more" : ""}`, lane.map(takesUnder)));
+    });
+  }
+
+  const tab = (s) => {
+    const on = s.id === scene.id;
+    return h("button", { type: "button", class: `sv-tab${on ? " on" : ""}`, dataset: { key: `sv:scene:${s.id}` }, attrs: on ? { "aria-current": "true" } : {}, on: { click: () => o.onScene(s.id) } }, lamp(o.lampOfScene(s.id)), s.name || s.id);
+  };
+  const note = (words, press, key) => h("button", { type: "button", class: "sv-note", dataset: { key }, on: { click: press } }, words);
+  const el = h("section", { class: "sv", attrs: { "aria-label": `The scene ${scene.name || scene.id}` } },
+    h("div", { class: "sv-bar" },
+      h("nav", { class: "sv-tabs", attrs: { "aria-label": "Scenes" } }, o.scenes.map(tab)),
+      V.loose.length ? note(`${V.loose.length} ${V.loose.length === 1 ? "beat has" : "beats have"} no shot yet`, () => o.onLoose(), "sv:loose") : null,
+      V.earlier && o.step !== "storyboard" ? note(o.earlier ? "Hide earlier runs" : `${V.earlier} earlier ${V.earlier === 1 ? "run" : "runs"}`, () => o.onEarlier(), "sv:earlier") : null,
+      h("span", { class: "spacer" }), o.end || null));
+  return add(el, h("div", { class: "sv-scroll" }, h("div", { class: "sv-rows", style: { minWidth: `${72 + Math.max(V.shots.length, 1) * 64}px` } }, rows)));
+}

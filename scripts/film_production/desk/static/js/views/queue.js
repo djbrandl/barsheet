@@ -1,6 +1,6 @@
 // barsheet: the run queue (#/runs), outside any world: what is going on this PC, then the jobs lined up for a paid take or a
 // local render, in the director's order. Nothing here starts a run: Check opens the job's own check, and its press is
-// there. Also queueLine, the row on Shots that puts a job in the queue.
+// there. Also queueLine, the row on Runs that puts a job in the queue.
 
 import { api } from "../api.js";
 import { h, add, clear, fmt, button, errorText, emptyState, spinner, attempt } from "../ui.js";
@@ -55,7 +55,7 @@ function row(L, rows, r, i, shared) {
   return h("div", { class: "fl-row rq-row" },
     h("span", { class: "rq-n", attrs: { "aria-hidden": "true" } }, String(i + 1)),
     h("div", { class: "fl-row-text" },
-      keyed(h("a", { href: jobHref(r), title: "Open the job on Shots" }, h("b", {}, r.job)), "open"),
+      keyed(h("a", { href: jobHref(r), title: "Open the job on Runs" }, h("b", {}, r.job)), "open"),
       h("span", { class: "small muted" }, [...new Set([r.scene, r.film_title, r.title].filter(Boolean))].join(" · ")),
       r.kind ? h("span", {}, r.kind === "paid" ? `Paid take on ${routeWords(r.route)}` : "Local render on this PC", r.grade ? `, ${r.grade}` : "",
         r.kind === "paid" ? [": ", h("b", {}, r.usd === null ? "no price on file" : fmt.money(r.usd)), r.usd === null ? "; its check asks for it" : `, ${SOURCE[r.usd_source] || "on file"}; its check gives the exact price`] : ": no charge") : null,
@@ -88,7 +88,7 @@ function draw(L) {
     sec("Queued", rows.length, null,
       lines.length ? h("div", { class: "banner amber", attrs: { role: "status" } }, lines.map((x) => h("p", {}, x))) : null,
       shared ? h("p", { class: "amber" }, shared) : null,
-      rows.length ? rows.map((r, i) => row(L, rows, r, i, shared)) : emptyState("No job is queued. Add one from its Run section on Shots."),
+      rows.length ? rows.map((r, i) => row(L, rows, r, i, shared)) : emptyState("No job is queued. Add one from its Run section on Runs."),
       totals(total)));
   if (held) {
     const [id, what] = held.split(" ");
@@ -178,7 +178,7 @@ export function queueButton(ctx, project, job, done, label = "Add to the run que
   return b;
 }
 
-/** On Shots: where the job stands in the run queue, or the button that puts it there. */
+/** On Runs: where the job stands in the run queue, or the button that puts it there. */
 export function queueLine(ctx, job) {
   const el = h("div", { class: "row wrap rq-line" });
   const show = (d) => {

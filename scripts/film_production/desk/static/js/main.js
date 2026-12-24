@@ -32,6 +32,9 @@ import pick from "./views/pick.js";
 import cut from "./views/cut.js";
 import { mountPanel, PLATFORM_SPACE } from "./claude.js";
 import { loadFilm, layFilm, buildStrip } from "./filmstrip.js";
+import { sceneView } from "./sceneview.js";
+import { placeIn, stand, placeOf, placeHref, itemAt, carrierOf } from "./place.js";
+import { openJobAdd, openShotAdd } from "./forms.js";
 
 // a film's pages: "" is its strip (Film); the rest are the steps in order
 const PAGES = {
@@ -40,7 +43,7 @@ const PAGES = {
   script: { view: script, focus: "the script and its spoken lines" },
   storyboard: { view: storyboard, focus: "the storyboard" },
   assets: { view: assets, focus: "the assets" },
-  shots: { view: shots, focus: "the shots" },
+  shots: { view: shots, focus: "the runs" },
   pick: { view: pick, focus: "the takes to pick from" },
   cut: { view: cut, focus: "the cut" },
 };
@@ -69,6 +72,8 @@ const state = {
   focus: null,
   run: false, // a render is going for the open world (from the rev poll)
   still: false, // and what it makes is a picture for the library, not a take
+  take: null, // the take Pick shows: {job, n}
+  earlier: false, // the scene view shows the runs that newer ones took over from
 };
 let panel = null;
 let routeSeq = 0;
@@ -296,6 +301,12 @@ async function route() {
   }
   state.tab = r.tab;
   state.params = r.params;
+  if (r.film && IN_SCENE.includes(r.tab)) {
+    const at = placeOf(r.tab, r.params, sceneRows(), placeIn(r.project, r.film));
+    if (at) stand(r.project, r.film, at);
+    else if (!r.params.length) state.params = [itemAt(r.tab, placeIn(r.project, r.film))].filter(Boolean); // no place named: where they stood
+  }
+  state.take = null;
   renderTop();
 
   if (projectChanged || filmChanged || module !== state.view) {
@@ -355,6 +366,7 @@ function defaultFocus() {
 /** What Claude is told the director is looking at; the film is named in every label on a film's page. */
 function setFocus(focus) {
   let f = focus;
+  if (f && f.job && (state.tab === "shots" || state.tab === "pick")) shown(f);
   const ff = filmFacts();
   if (f && ff && typeof f.label === "string") {
     const step = state.tab ? STEP_LABELS[state.tab] : "Film";
@@ -663,7 +675,7 @@ function stepNav() {
     const words = [STEP_LABELS[key], s ? STATE_WORDS[s] : "", waiting ? `${waiting} waiting on you` : ""].filter(Boolean);
     return h("a", {
       class: `top-step${s ? ` ${s}` : ""}`,
-      href: stepHref(state.project, fid, key === "film" ? "" : key),
+      href: IN_SCENE.includes(key) ? placeHref(state.project, fid, key) : stepHref(state.project, fid, key === "film" ? "" : key),
       title: words.join(", "),
       attrs: { "aria-label": words.join(", "), ...(here ? { "aria-current": "page" } : {}) },
     },
@@ -720,6 +732,76 @@ function renderTop() {
   if (panel) panel.repaint(); // the panel may have come or gone
 }
 
+// ----------------------------------------------------------------------------- the place in the film
+const IN_SCENE = ["storyboard", "shots", "pick", "cut"]; // the steps that look at one scene
+const sceneRows = () => (state.data && Array.isArray(state.data.scenes) ? state.data.scenes : []);
+const here = () => placeIn(state.project, state.film);
+
+/** Stand somewhere else without leaving the page: the links to the other steps and the scene view follow. */
+function moveTo(at) {
+  stand(state.project, state.film, at);
+  renderTop();
+  renderHead();
+}
+
+/** Runs and Pick say which job, and which take, they show: the place follows when the address left it open. */
+function shown({ job, take }) {
+  const was = here();
+  const n = take === undefined ? null : take;
+  if (was.job === job && (state.take ? state.take.job === job && state.take.n === n : n === null)) return;
+  state.take = n === null ? null : { job, n };
+  const at = was.job === job ? was : placeOf("shots", [job], sceneRows(), was);
+  if (at) moveTo(at);
+}
+
+/** The scene view on top of Storyboard, Runs and Pick; null when the film has no scene. */
+function buildScene(F) {
+  const [name, fid, tab] = [state.project, state.film, state.tab];
+  const board = (F.board && F.board.scenes) || [];
+  const at0 = here();
+  const scene = board.find((s) => s.id === at0.scene) || board[0];
+  if (!scene) return null;
+  if (at0.scene !== scene.id) stand(name, fid, { scene: scene.id });
+  const at = here();
+  const jobs = ((F.takes && F.takes.jobs) || []).filter((j) => j.scene === scene.id);
+  const lay = layFilm(F);
+  const lamps = new Map(lay.scenes.flatMap((s) => s.stretches).filter((st) => st.job && st.lamp).map((st) => [st.job.id, st.lamp]));
+  const lampOfScene = (sid) => {
+    const s = lay.scenes.find((x) => x.sid === sid);
+    const all = s ? [s.lamp, ...s.stretches.map((st) => st.lamp)].filter(Boolean) : [];
+    return all.find((l) => l[0] === "you") || all.find((l) => l[0] === "stop") || all.find((l) => l[0] === "machine") || null;
+  };
+  const go = (step, item) => navigate(stepHref(name, fid, step, item));
+  const jobStep = tab === "pick" ? "pick" : "shots";
+  const addJob = (shotIds) => openJobAdd(ctx(), scene.id, (jid) => go("shots", jid), shotIds);
+  return sceneView({
+    scenes: board, scene: scene, jobs, at, take: state.take, step: tab, earlier: state.earlier || jobs.some((j) => j.id === at.job && !j.on_ladder),
+    lampOf: (jid) => lamps.get(jid) || null, lampOfScene,
+    onScene: (sid) => go(tab, tab === "storyboard" ? sid : `scene:${sid}`),
+    onShot: (s) => {
+      const off = at.shot === s.id; // pressed again: let go
+      const jb = carrierOf(jobs, s.id);
+      if (tab !== "storyboard" && (jb ? jb.id : null) !== at.job) return go(tab, `shot:${s.id}`);
+      moveTo({ scene: scene.id, shot: off ? null : s.id, job: off && tab === "storyboard" ? null : jb && jb.id });
+      if (state.view && state.view.show) state.view.show();
+      return undefined;
+    },
+    onJob: (j) => {
+      stand(name, fid, { scene: scene.id, job: j.id });
+      go(jobStep, j.id);
+    },
+    onTake: (j, n) => navigate(`${stepHref(name, fid, "pick", j.id)}/${n}`),
+    onNoShot: () => openShotAdd(ctx(), scene.id),
+    onNoRun: (some) => addJob(some.map((s) => s.id)),
+    onLoose: () => {
+      if (tab !== "storyboard") go("storyboard", scene.id);
+      else if (state.view && state.view.showLoose) state.view.showLoose();
+    },
+    onEarlier: () => { state.earlier = !state.earlier; renderHead(); },
+    end: tab === "shots" ? button("Add a job", { small: true, onClick: () => addJob() }) : null,
+  });
+}
+
 // ----------------------------------------------------------------------------- the slim strip
 let headStrip = null;
 let headSeq = 0;
@@ -729,7 +811,8 @@ function stopHead() {
   headStrip = null;
 }
 
-/** The slim strip under the top bar on every step of a film but Film (Film draws its statement and the big strip). */
+/** Under the top bar: the scene view on Storyboard, Runs and Pick; the slim strip of the film on the other steps but
+    Film, which draws its statement and the big strip. */
 async function renderHead(fresh = false) {
   const name = state.project;
   const fid = state.film;
@@ -749,15 +832,27 @@ async function renderHead(fresh = false) {
   }
   if (mine !== headSeq || name !== state.project || fid !== state.film || state.tab === "") return;
   const tab = state.tab;
+  if (tab !== "cut" && IN_SCENE.includes(tab)) {
+    const el = buildScene(F);
+    const old = els.head.querySelector(".sv");
+    const [key, left] = [old && old.contains(document.activeElement) ? document.activeElement.dataset.key : null, old ? old.querySelector(".sv-scroll").scrollLeft : 0];
+    stopHead();
+    clear(els.head);
+    if (!el) return;
+    els.head.appendChild(el);
+    el.querySelector(".sv-scroll").scrollLeft = left;
+    const again = key && [...el.querySelectorAll("[data-key]")].find((x) => x.dataset.key === key);
+    if (again) again.focus({ preventScroll: true });
+    return;
+  }
   const p = state.params;
-  const selected = (tab === "shots" || tab === "pick") && p[0] ? `job:${p[0]}` : (tab === "storyboard" || tab === "cut") && p[0] ? `scene:${p[0]}` : null;
+  const selected = tab === "cut" && p[0] ? `scene:${p[0]}` : null;
   stopHead();
   headStrip = buildStrip(layFilm(F), {
     slim: true,
     selected,
     onPick: (st) => {
-      if (state.tab === "storyboard" || state.tab === "cut") navigate(stepHref(name, fid, state.tab, st.sid));
-      else if ((state.tab === "shots" || state.tab === "pick") && st.kind === "job") navigate(stepHref(name, fid, state.tab, st.job.id));
+      if (state.tab === "cut") navigate(stepHref(name, fid, state.tab, st.sid));
       else navigate(stepHref(name, fid, "film", st.select));
     },
   });
