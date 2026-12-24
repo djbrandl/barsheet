@@ -4023,3 +4023,15 @@ def test_status_and_next_stand_on_the_same_job_as_the_cut(capsys, proj):
     assert said.count("(its shots are carried by another job)") == 1 and "(replaces sh010 once a take of it is approved)" in said
     ok(capsys, "take", proj, "j3", "1", "reject")  # the next newest picked one takes its place
     assert [jb["id"] for jb in fp.ladder_jobs(scene(proj))] == ["j1", "j2"]
+
+
+def test_a_rejected_take_is_not_listed_as_out_of_date(capsys, proj):
+    init(capsys, proj)
+    h3_job(capsys, proj)
+    ok(capsys, "take", proj, "d1", "add", touch(proj / "jobs" / "d1" / "take_1.mp4", "t1"))
+    ok(capsys, "art", proj, "d1", "prompt", "add", touch(proj / "jobs" / "d1" / "prompt_v2.txt", "words two"))
+    assert "take:d1/1" in {x["item"] for x in affected(capsys, proj)}
+    data = json.loads((proj / "production.json").read_text(encoding="utf-8"))
+    data["scenes"][0]["jobs"][0]["takes"][0]["verdict"] = "rejected"
+    (proj / "production.json").write_text(json.dumps(data), encoding="utf-8")
+    assert "take:d1/1" not in {x["item"] for x in affected(capsys, proj)}

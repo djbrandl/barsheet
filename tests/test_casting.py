@@ -181,3 +181,19 @@ def test_the_runs_page_puts_the_mending_press_before_start():
     shots = (ROOT / "scripts/film_production/desk/static/js/views/shots.js").read_text(encoding="utf-8")
     assert 'op: "job.ref.fill"' in shots and 'label: unsent.length ? "Send its pictures"' in shots
     assert "first: !!(unsent.length || unnamed.length)" in shots  # then it is the main press, and Start stands beside it
+
+
+def test_a_scene_sends_the_picture_of_a_person_chosen_for_it(made):
+    """The person's sheet stays what every other scene sends; a new sheet does not push the scene's own picture out."""
+    run(made, "ref", "add", str(touch(made / "refs/wet.png", png(9, 9))), "--cast", "Tailor")
+    lib = {e["path"]: e["id"] for e in load(made)["library"]}
+    jid = scene(made)["jobs"][0]["id"]
+    assert "refs/tailor.png" in sends(made, jid)
+    run(made, "continuity", "set", "s09", "--cast", "Tailor", "--picture", lib["refs/wet.png"])
+    assert "refs/wet.png" in sends(made, jid) and "refs/tailor.png" not in sends(made, jid)
+    assert not gaps(made, jid)["unsent"]
+    run(made, "cast", "set", "Tailor", "--sheet", str(touch(made / "refs/tailor2.png", png(10, 9))))
+    assert "refs/wet.png" in sends(made, jid) and "refs/tailor2.png" not in sends(made, jid)
+    assert fp.main(["continuity", str(made), "set", "s09", "--cast", "Tailor", "--picture", lib["refs/shop.png"]]) == 1  # not of them
+    run(made, "continuity", "set", "s09", "--cast", "Tailor", "--picture", "")
+    assert "refs/tailor2.png" in sends(made, jid) and "refs/wet.png" not in sends(made, jid) and "continuity" not in scene(made)

@@ -157,6 +157,7 @@ function normalize(raw) {
       const sp = spanOf(s);
       return sp && { id: str(s.id), short: str(s.short) || str(s.id), size: str(s.size), lens: s.lens, move: str(s.move), thumb: s.thumb && typeof s.thumb === "object" ? s.thumb : null, ...sp };
     }).filter(Boolean).sort(byStart),
+    byHand: { moved: !!(d.by_hand && d.by_hand.moved), off: d.by_hand && Array.isArray(d.by_hand.off) ? d.by_hand.off.map(str) : [] },
     guide: versionOf(d.guide),
     animatic: versionOf(d.animatic),
     jobs: objs(d.jobs).map((j) => {
@@ -1074,7 +1075,7 @@ function renderFacts(mine) {
   const scene = titleOf(`scene:${D.scene.id}`);
   const name = !now ? null : now.kind === "audio" ? now.x.label || "Sound" : now.kind === "shot" ? titleOf(`shot:${now.id}`) : now.x.take ? titleOf(`take:${now.id}/${now.x.take.n}`) : titleOf(`job:${now.id}`);
   onPath([["Cut", hashTo(mine.project, "cut")], [scene, now ? hashTo(mine.project, "cut", D.scene.id) : null], now ? [name] : null]);
-  redraw(mine.els.facts, [mine.selected, now ? [now.x, D.shots.length] : [D.scene, D.jobs, D.shots.length, D.said, D.notes, gapsOf(D, mine.source, mine.lens), D.audio.map((a) => [a.id, a.label, a.kind, a.at, a.mute])]], () => {
+  redraw(mine.els.facts, [mine.selected, now ? [now.x, D.shots.length] : [D.scene, D.jobs, D.shots.length, D.byHand, D.said, D.notes, gapsOf(D, mine.source, mine.lens), D.audio.map((a) => [a.id, a.label, a.kind, a.at, a.mute])]], () => {
     const back = now ? button("Back to the scene", { small: true, kind: "ghost", onClick: () => select(mine, mine.selected) }) : null;
     return [h("div", { class: "tl-facts-head" }, plainHead(name || scene), back),
       !now ? sceneFacts(mine) : now.kind === "audio" ? soundFacts(mine, now.x) : now.kind === "shot" ? shotFacts(mine, now.x) : takeFacts(mine, now.x)];
@@ -1093,6 +1094,8 @@ function sceneFacts(mine) {
     without.length ? h("p", {}, `${without.length === 1 ? `${titleOf(`job:${without[0].id}`)} has` : `${without.length} runs have`} no take in the cut yet. `, without.some((j) => j.counts.pending) ? h("a", { class: "chip", href: hashTo(mine.project, "pick", without.find((j) => j.counts.pending).id) }, "Pick one") : null) : null,
     gapsOf(D, mine.source, mine.lens).map((g) => h("p", {}, `${titleOf(`take:${g.job}/${g.n}`)} ends ${round(g.end - g.start, 1)} s before its shots do. The picture is empty from ${fmt.tc(g.start)}.`)),
     D.said.map((x) => h("p", { class: "muted" }, say(x))),
+    !D.byHand.moved ? null : h("p", {}, "You changed which shots play here, or their order. ", button("Play it as planned", { small: true, onClick: () => arrange(mine, { step: "planned" }, "It plays as planned.") })),
+    D.byHand.off.map((id) => h("p", {}, `${titleOf(`shot:${id}`)} is left out. `, button("Put it back", { small: true, onClick: () => arrange(mine, { step: "on", shot: id }, "It is back in the cut.") }))),
     h("h2", {}, "Add a sound"), mine.els.sound,
     D.notes.length ? [h("h2", {}, "Notes"), D.notes.map((n) => h("div", { class: "st-note" }, button(fmt.tc(n.t), { small: true, kind: "ghost", title: "Go to this moment", onClick: () => seek(mine, n.t) }), " ", say(n.text)))] : null,
     h("h2", {}, "The whole film"), mine.els.editList, mine.watch.el];
@@ -1165,6 +1168,15 @@ async function dropSound(mine, a) {
   await afterWrite(mine, mine.project);
 }
 
+/** One change of the order the cut plays its shots in, with its Undo. The sounds stay where they are. */
+async function arrange(mine, how, said) {
+  const res = await attempt(() => api.set(mine.project, { op: "scene.cut", sid: mine.D.scene.id, ...how }));
+  if (!res) return;
+  if (T === mine && how.step === "off") mine.selected = null;
+  afterSave(mine.ctx, res, `${said}${mine.D.audio.length ? " Sounds stay where they are." : ""}`, { after: () => afterWrite(mine, mine.project) });
+  await afterWrite(mine, mine.project);
+}
+
 /** The film's song laid by hand on this scene alone: the other scenes keep the film's. */
 async function ownSong(mine, a) {
   const ok = await attempt(() => api.audioAdd(mine.project, { scene: mine.D.scene.id, file: a.file.path, kind: "song", label: a.label, at: a.at, in: a.in }));
@@ -1189,7 +1201,15 @@ function renderBar(mine) {
       : { state: a.mute ? "Muted in the cut." : `Starts at ${fmt.tc(Math.max(0, a.at))}.`, what: "this sound", others: [mute, { label: "Take it off the cut", icon: "remove", onClick: () => dropSound(mine, a) }],
           more: [activityItem(mine.ctx, `audio:${D.scene.id}/${a.id}`, a.label || "this sound")] });
   }
-  if (now && now.kind === "shot") return setBar({ state: span(now.x), what: "this shot", main: { label: "Open it on Storyboard", icon: "storyboard", href: hashTo(mine.project, "storyboard", D.scene.id, now.id) }, more: [moment] });
+  if (now && now.kind === "shot") {
+    const i = D.shots.findIndex((s) => s.id === now.id);
+    const move = (step, said) => () => arrange(mine, { step, shot: now.id }, said);
+    return setBar({ state: span(now.x), what: "this shot", main: { label: "Open it on Storyboard", icon: "storyboard", href: hashTo(mine.project, "storyboard", D.scene.id, now.id) },
+      others: [{ label: "Play it earlier", disabled: i <= 0, title: "On the cut alone: the storyboard and the runs keep their order", onClick: move("earlier", "It plays earlier.") },
+        { label: "Play it later", disabled: i < 0 || i === D.shots.length - 1, title: "On the cut alone: the storyboard and the runs keep their order", onClick: move("later", "It plays later.") },
+        { label: "Leave it out", icon: "remove", disabled: D.shots.length < 2, title: "Out of the cut. Its takes stay.", onClick: move("off", "It is left out of the cut. Its takes stay.") }],
+      more: [moment] });
+  }
   if (now) {
     const t = now.x.take || now.x.newest;
     const run = { label: "Open the run", icon: "shots", href: hashTo(mine.project, "shots", now.id) };

@@ -35,7 +35,7 @@ Holds on every step; most of it bites at Shots. Its aim is fewer wasted generati
 
 ## Breaking a scene into generations
 
-For each generation the plan states: its label (PERFORMANCE or BLOCKING / ACTION); what it must deliver; its duration with room for pauses; draft, 720p or finishing resolution; its price. The source plans 15 to 30 s generations; the standing rule here is 10 to 15 s guide clips (`pipelines/film/06-seedance/prompt.md`, rule 7).
+For each generation the plan states: its label (PERFORMANCE or BLOCKING / ACTION); what it must deliver; its duration with room for pauses; draft, 720p or finishing resolution; its price. A run ends at a turn of the scene's beats (an act of it), never inside a line or an action, and is no longer than you can afford to make again: a run is made again whole, so one bad shot costs all of it (inbox P0005; a planning rule from a published workflow, not measured here). The source plans 15 to 30 s generations; the standing rule here is 10 to 15 s guide clips (`pipelines/film/06-seedance/prompt.md`, rule 7).
 
 ```
 PERFORMANCE GENERATION, [scene], [N] s

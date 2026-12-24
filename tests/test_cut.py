@@ -93,3 +93,37 @@ def test_the_newest_take_of_a_shot_is_of_the_newest_job_whose_file_holds_it():
     at = lambda shot: (got := cut.newest(sc, shot, last)) and got[0]["id"]
     assert (at("a"), at("b"), at("c")) == ("j2", "j1", None)
     assert cut.carried(sc, "a") == (sc["jobs"][2], None) and cut.on_the_cut(sc, "a") is None  # nothing is picked
+
+
+def plays(sc) -> list:
+    return [([cut.short_id(sc, s) for s in x["shots"]], x["start_s"], x["end_s"], x["in_s"]) for x in cut.lay(sc, sc["shots"])]
+
+
+def test_shots_are_moved_and_left_out_on_the_cut_alone():
+    """The take stays whole: its pieces are played from where they stand in its file. The shots keep their own times."""
+    sc = scene(("j1", ["a", "b", "c"], [take(1, "approved", [("a", 3), ("b", 3), ("c", 3)])]))
+    planned = [dict(s) for s in sc["shots"]]
+    assert plays(sc) == [(["a", "b", "c"], 0, 9, 0)] and cut.arranged(sc, sc["shots"]) is sc["shots"]
+    assert cut.arrange(sc, sc["shots"], "earlier", "s01_c")
+    assert plays(sc) == [(["a"], 0, 3, 0), (["c"], 3, 6, 6), (["b"], 6, 9, 3)]
+    assert cut.arrange(sc, sc["shots"], "off", "s01_a")
+    assert plays(sc) == [(["c"], 0, 3, 6), (["b"], 3, 6, 3)]
+    assert not cut.arrange(sc, sc["shots"], "earlier", "s01_c")  # it is the first that plays: the one left out does not count
+    assert cut.arrange(sc, sc["shots"], "on", "s01_a") and plays(sc)[0] == (["a"], 0, 3, 0)
+    assert cut.arrange(sc, sc["shots"], "later", "s01_c") and "cut_order" not in sc  # back where the plan has it
+    assert cut.arrange(sc, sc["shots"], "later", "s01_a") and cut.arrange(sc, sc["shots"], "planned", None)
+    assert plays(sc) == [(["a", "b", "c"], 0, 9, 0)] and sc["shots"] == planned and not {"cut_order", "cut_off"} & set(sc)
+
+
+def test_a_shot_the_plan_gains_or_loses_finds_its_place_in_a_cut_made_by_hand():
+    sc = scene(("j1", ["a", "b", "c"], []))
+    sc["cut_order"], sc["cut_off"] = ["c", "a", "gone"], ["gone"]
+    assert cut.cut_order(sc, sc["shots"]) == ["s01_c", "s01_a", "s01_b"]
+    assert [s["range_s"] for s in cut.arranged(sc, sc["shots"])] == [[0, 3], [3, 6], [6, 9]]
+
+
+def test_a_take_whose_shots_are_all_left_out_says_so():
+    sc = scene(("j1", ["a"], [take(1, "approved")]), ("j2", ["b"], [take(1, "approved")]))
+    sc["cut_off"] = ["a"]
+    laid = {x["job"]["id"] for x in cut.lay(sc, sc["shots"])}
+    assert laid == {"j2"} and cut.off_the_cut(sc, sc["jobs"][0], sc["jobs"][0]["takes"][0], laid) == "its shots are left out of the cut"

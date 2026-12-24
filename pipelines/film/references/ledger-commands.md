@@ -49,12 +49,14 @@ fp scene <p> set <sid> [--name N] [--purpose T] [--order k] [--film F] [--track 
 fp continuity <p> set <sid> [--time dawn|morning|noon|afternoon|dusk|evening|night] [--time-why W] [--new-day on|off]
     # [--scene-props P [--scene-props-why W]]: props nobody carries, held against the last earlier scene in the same place
     # [--cast <Name> --wardrobe W --props P --injuries I, each with its -why]; a few words each, parts apart by commas; "" clears
+    # [--cast <Name> --picture rNNN]: another picture of them this scene's runs send in place of their sheet; "" the sheet again
     # --new-day: the scene starts another day (a dawn or morning after a night does by itself), so an earlier hour is no clash
     # a value is held against the last earlier scene of the film that says something of the same thing; another one is a
     #   clash until its -why says the change is meant (the director's; a new value drops it). A notice
 fp continuity <p> list [--film F] [--json]
 fp scene <p> remove <sid>                                   # only an empty scene (no versions, shots, jobs, audio)
 fp scene <p> track <sid> quick|full|direct                  # the director's track
+fp scene <p> cut <sid> earlier|later|off|on --shot S | planned   # the order on the cut alone
 fp plan <p> <sid> add <plan.md> [--note "..."]   # reads Track:, sets the track and the shots (the director's own values stay); each beats_check problem is a notice
 fp brief <p> <sid|shot|jid|cast:NAME|location:NAME> [--json]    # all that is known of it and of what it points to; of a job, also what its prompt must hold
 fp made <p> <scene:|shot:|job:|cast:|location:ID> [<property,...> hand|ai] [--json]   # who made each property; hand is kept as it is, ai may be reworked

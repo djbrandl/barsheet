@@ -5,6 +5,7 @@
 import { h, button, modal } from "./ui.js";
 import { fieldForm } from "./form.js";
 import { draftButton } from "./routines.js";
+import { titleOf } from "./names.js";
 
 const FIELDS = [["wardrobe", "Wardrobe"], ["props", "Props"], ["injuries", "Injuries"]];
 const earlier = (b, none) => (b ? `Before this, in ${b.scene} (${b.name}): ${b.value}.` : none || "No earlier scene says.");
@@ -43,8 +44,10 @@ const editProps = (ctx, sc, c) => edit(ctx, `Props nobody carries in ${sc.name |
 });
 
 const editPerson = (ctx, sc, e) => edit(ctx, `${e.name} in ${sc.name || sc.id}`, {
-  fixed: { sid: sc.id, cast: e.name }, values: e,
-  fields: FIELDS.flatMap(([k, label]) => pair(k, label, e[k], e[`${k}_why`], e.before[k])),
+  fixed: { sid: sc.id, cast: e.name }, values: { picture: "", ...e },
+  fields: [...FIELDS.flatMap(([k, label]) => pair(k, label, e[k], e[`${k}_why`], e.before[k])),
+    ...((e.pictures || []).length ? [{ key: "picture", label: "Picture the runs send", kind: "select", options: [["", "The one in use everywhere"], ...e.pictures.map((p) => [p.id, titleOf(`library:${p.id}`) || p.about || p.id])],
+      hint: "Another look of theirs for this scene alone: another dress, age or state. The scene's runs send it in place of the one in use; a run with a picked take stays as it is." }] : [])],
 });
 
 /** Who else is in the scene: one of the cast that no shot or line of it names. Their fields open next. */
@@ -67,7 +70,7 @@ export function continuityBlock(ctx, sc, { open, film, hasText }) {
   const c = sc.continuity;
   if (!c) return null;
   const clash = new Set(c.clashes.map((x) => x.key));
-  const said = c.time || c.new_day || c.scene_props || c.cast.some((e) => FIELDS.some(([k]) => e[k]));
+  const said = c.time || c.new_day || c.scene_props || c.cast.some((e) => e.picture || FIELDS.some(([k]) => e[k]));
   const cell = (value, why, bad) => h("td", { class: bad ? "amber" : "" }, value || h("span", { class: "faint" }, "not said"), why ? h("div", { class: "small muted" }, `changes here: ${why}`) : null);
   const key = `continuity:${sc.id}`;
   const words = c.clashes.length ? `${c.clashes.length} ${c.clashes.length === 1 ? "clash" : "clashes"}` : said ? "no clash" : "nothing said yet";
@@ -87,7 +90,7 @@ export function continuityBlock(ctx, sc, { open, film, hasText }) {
     !c.cast.length ? null : h("div", { class: "ct-scroll" }, h("table", { class: "ct-table small" },
       h("thead", {}, h("tr", {}, ["", ...FIELDS.map(([, l]) => l), ""].map((x) => h("th", { attrs: { scope: "col" } }, x)))),
       h("tbody", {},
-        c.cast.map((e) => h("tr", {}, h("th", { attrs: { scope: "row" } }, e.name), FIELDS.map(([k]) => cell(e[k], e[`${k}_why`], clash.has(`${e.name}/${k}`))),
+        c.cast.map((e) => h("tr", {}, h("th", { attrs: { scope: "row" } }, e.name, e.picture ? h("div", { class: "small muted" }, `as in ${titleOf(`library:${e.picture}`)}`) : null), FIELDS.map(([k]) => cell(e[k], e[`${k}_why`], clash.has(`${e.name}/${k}`))),
           h("td", {}, act(button("Edit", { small: true, title: `Edit the continuity of ${e.name}`, onClick: () => editPerson(ctx, sc, e) }), e.name))))))),
     c.cast.length ? null : h("p", { class: "small muted" }, c.others.length ? "No cast member is in this scene's shots or lines yet." : "This world has no cast member yet."),
     c.others.length ? h("div", { class: "row wrap" }, act(button("Add someone", { small: true, title: `Add a cast member to the continuity of ${sc.name || sc.id}`, onClick: () => addPerson(ctx, sc, c) }), "add")) : null,

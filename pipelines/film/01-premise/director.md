@@ -81,7 +81,7 @@ Design each shot from its beats. Never lay shots over a finished performance.
    camera height, **hold or one move** defaulted by rule 1 — a move names its motivation (character movement, attention
    shift, reveal, emotional change); an action-beat hold names its reason — duration in whole seconds on the bar grid,
    **intent** (the reason for any non-neutral choice, `neutral` otherwise) and the cut trigger and type. Below the table,
-   one prose entry per shot with its action, screen sides and one line **"because ___"**; flag shots whose meaning
+   one prose entry per shot with its action and how it is played (`pipelines/film/references/craft/performance-direction.md`), screen sides and one line **"because ___"**; flag shots whose meaning
    depends on exact framing as **keyframe candidates**.
 6. **Floor plan** — the action line (all cameras on one side), the journeys, where each camera stands, in words.
 7. **Inspiration** — `pipelines/film/01-premise/references/inspirations.md`. Reach for a named shot idea only when its earning condition is met.

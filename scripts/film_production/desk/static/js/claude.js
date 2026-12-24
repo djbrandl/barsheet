@@ -14,6 +14,7 @@ import { itemHref, itemLabel } from "./form.js";
 import { readyButton } from "./runs.js";
 import { openRoutines, routineMessage } from "./routines.js";
 import { stepHref, modelsHref, STEP_LABELS } from "./nav.js";
+import { notice } from "./notices.js";
 import { tipsOf, setTips, dropTips } from "./tips.js";
 import { GEMINI, READS, MODELS, ALLOWANCE, UNPROVEN, stepOf, answering, goesTo, switched, whoOf, modelName } from "./models.js";
 import { nextMessages, WHY } from "./nextmessage.js";
@@ -1301,6 +1302,9 @@ export function mountPanel(el, shell) {
         const did = doneEv ? doneWords(doneEv.changes) : "";
         ends.set(t.project, { t, bad: halted === "error", words: halted === "error" ? t.notice || errorWords(doneEv || {}) : `${who} ${halted ? "was stopped" : "is done"}.${did ? ` It ${did}${halted ? " before that" : ""}.` : ""}` });
       }
+      if (t.question) notice(`${who} asks`, told(t.question.text), location.hash);
+      else if (!opinion && !halted && !building.has(t.project)) notice(`${who} is done`, String((ends.get(t.project) || {}).words || "").replace(`${who} is done. `, ""), location.hash);
+      else if (halted === "error") notice(`${who} could not finish`, t.notice || errorWords(doneEv || {}), location.hash);
       let drawn = null;
       if (!destroyed) {
         if (halted) next.halt(t.project, halted);
@@ -1353,6 +1357,7 @@ export function mountPanel(el, shell) {
       if (stuck) ends.set(p, { t, bad: true, words: `Claude did not write ${d.next.what}, so it stopped there.`, read: "See why" });
       else if (d && !d.next) ends.set(p, d.cannot ? { bad: true, words: d.cannot } : b.to === "storyboard" ? { words: "The storyboard is written. Change what you like, then go on to the pictures.", href: stepHref(p, b.film, "storyboard"), go: "Open the storyboard" }
         : { words: `${b.title} is written up to its prompts. Nothing is started.`, href: stepHref(p, b.film, "shots"), go: "Open the runs" });
+      if (d && ends.has(p)) notice(stuck || d.cannot ? "Claude stopped" : "Claude is done", ends.get(p).words, ends.get(p).href || location.hash);
       updateControls();
       return;
     }

@@ -129,11 +129,36 @@ def subjects(fp, L, sc: dict, shots: list[str], job: dict | None = None) -> list
         said = finder(known, text)(text)
         cast, places = [x for x in said if x in (book.get("cast") or {})], [x for x in said if x in (book.get("locations") or {})]
     there = [(what, x) for what, x in dict.fromkeys([("cast", x) for x in cast] + [("location", x) for x in places])
-             if fp.picture_there(L, ((book.get(fp.OWNED[what][0]) or {}).get(x) or {}).get(fp.OWNED[what][1]))]
+             if what == "cast" and scene_picture(fp, L, sc, x) or fp.picture_there(L, ((book.get(fp.OWNED[what][0]) or {}).get(x) or {}).get(fp.OWNED[what][1]))]
     film = next((f for f in L.data.get("films") or [] if f["id"] == sc.get("film")), None)
     style = fp.styles.chosen(L.data, film)[0]
     lib = {e["id"]: e for e in fp.library_of(L.data)}
     return there + [("style", r) for r in (style or {}).get("refs") or [] if r in lib and fp.picture_there(L, lib[r].get("path"))]
+
+
+def scene_picture(fp, L, sc: dict, name: str) -> dict | None:
+    """The library picture of a cast member the director chose for this scene; None: their sheet, as everywhere."""
+    rid = (fp.continuity.view(sc)["cast"].get(name) or {}).get("picture")
+    return next((e for e in fp.library_of(L.data) if rid and e["id"] == rid and e.get("kind") == "image" and not e.get("wanted")
+                 and name in fp.links(e, "cast") and fp.picture_there(L, e.get("path"))), None)
+
+
+def pictured(fp, L, sc: dict, what: str, name: str) -> dict | None:
+    """The library entry a run of this scene sends for a subject."""
+    return (scene_picture(fp, L, sc, name) if what == "cast" else None) or fp.owned_entry(L, what, name)[0]
+
+
+def swap(fp, L, sc: dict, name: str, was: dict | None) -> list[str]:
+    """After another picture was chosen for the scene: its runs send that one where they sent the one before; those with a
+    picked take stay as they are. Their ids."""
+    new, told = pictured(fp, L, sc, "cast", name), []
+    for job in sc["jobs"] if new and was and new["id"] != was["id"] else []:
+        refs = job.get("refs") or []
+        hit = next((r for r in refs if r.get("ref") == was["id"] and r.get("role") == fp.OWNED["cast"][2]), None)
+        if hit and not cut.all_picked(job) and not any(r.get("ref") == new["id"] for r in refs):
+            hit["ref"] = new["id"]
+            told.append(job["id"])
+    return told
 
 
 def key(what: str, name: str) -> str:
@@ -215,7 +240,7 @@ def add(fp, L, sc: dict, target: str, refs: list[dict], wanted) -> tuple[list[st
         if what == "style":
             ref = {"ref": x, "role": "look", "at_s": None}
         else:
-            entry, _ = fp.owned_entry(L, what, x)
+            entry = pictured(fp, L, sc, what, x)
             ref = entry and {"ref": entry["id"], "role": fp.OWNED[what][2], "at_s": None}
         if ref and not any(r["ref"] == ref["ref"] for r in refs):
             refs.append(ref)

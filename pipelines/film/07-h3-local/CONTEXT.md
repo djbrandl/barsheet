@@ -11,9 +11,9 @@ Fill one job's fields so the platform can render it on MiniMax H3 here. The dire
 |---|---|
 | Mode, anchors, clip length | `_shared/models/h3/modes-anchors.md`; a bridge: `_shared/models/h3/bridges-keyframes.md` |
 | Which pictures, in what role | `_shared/models/h3/ref2va-references.md` |
-| The prompt | skill **h3-prompt-writing** (`.claude/skills/h3-prompt-writing/SKILL.md` in the ComfyUI workspace); `_shared/models/h3/prompting.md`; `_shared/models/h3/fight-shots.md`; `_shared/models/h3/audio-lipsync.md` |
+| The prompt | skill **h3-prompt-writing** (`.claude/skills/h3-prompt-writing/SKILL.md` in the ComfyUI workspace); `_shared/models/h3/prompting.md`; `_shared/models/h3/fight-shots.md`; `_shared/models/h3/audio-lipsync.md`; what somebody does and how they say it: `pipelines/film/references/craft/performance-direction.md` |
 | Draft or final settings | `_shared/models/h3/ladder-loras-drift.md` |
-| Longer than one job, or jobs that must join | `_shared/models/h3/memory-offload.md`; `pipelines/long-take/CONTEXT.md` (a take from panels); `map/h3/geiru.md`, `map/h3/notes/geiru-suite.md` (a chain) |
+| Longer than one job, or jobs that must join | `_shared/models/h3/memory-offload.md`; `.claude/skills/h3-long-take/SKILL.md`, `pipelines/long-take/CONTEXT.md` (a take from panels); `map/h3/geiru.md`, `map/h3/notes/geiru-suite.md` (a chain; a desk turn cannot open these two) |
 
 ## Do NOT load
 

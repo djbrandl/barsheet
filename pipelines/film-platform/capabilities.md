@@ -30,6 +30,12 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 |---|---|---|
 | A paid Seedance take through the runners | proven outside the desk | Dragon Waltz takes were made this way. From the desk's button: built, unproven. |
 | A paid HappyWan take over Replicate, at a chosen quality, its prompt checked against HappyWan's own guide | built, unproven | 2026-12-23. Tried with a stand-in for Replicate; no real take yet. The prompt rules come from two published guides (Higgsfield, Pika), not from takes of ours. Not built: a start and an end picture, editing and extending a clip. |
+| The guide of a run's model, the acting guide and the design guide named to Claude whatever button or sentence asks for the work | built, unproven | 2026-12-24. Seen in real turns on a test copy: a Seedance and a HappyWan prompt and six designs were each written after reading their guides. No take has been made from them. |
+| Six designs of one cast member to choose from, then merged | built, unproven | 2026-12-24. The six prompts were written by a real turn; no picture has been made of them. |
+| A Seedance job with no guide clip has a prompt form of its own, and the check holds it to that | built, unproven | 2026-12-24. From one published example (P0001); no take of ours. |
+| Shots of a take played in another order, or left out, on the cut alone | built, unproven | 2026-12-24. Clicked through on a test copy. Sounds do not move along. |
+| Another picture of a cast member for one scene | built, unproven | 2026-12-24 |
+| A notice from this PC when Claude asks or is done, or a run ends | built, unproven | 2026-12-24. For the open world, while the desk's page stays open. |
 | A Seedance job with no guide clip | built, unproven | 2026-12-21: a draft or a final, on any track; a guided track says that the clip is missing. No real run yet. |
 | A draft priced and run from the desk | built, unproven | 2026-12-21. Same check, price and cap as a final. |
 | A still through Nano Banana 3 | by hand | The platform writes the prompt; one press copies it and opens a folder with its references, numbered (built, unproven, 2026-12-22: the press opened no real folder yet); the director runs it in Google's app and drops the file in. The references include the source pictures of a real design. Calling it from code would bill an API key per picture: not built. |

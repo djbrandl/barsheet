@@ -33,6 +33,7 @@ from pathlib import Path
 SECTIONS = ["Subject", "Action", "Camera", "Style", "Constraints"]
 GROUPS = ["Blockout fidelity and timing", "Reference fidelity", "Character and environmental continuity",
           "Audio and dialogue performance", "Final frame"]  # mechanic groups may sit between Reference fidelity and Final frame
+TIMING = "Timing"  # the first group of a job with no guide clip (prompt.md, With no guide clip)
 KINDS = ("image", "video", "audio")
 NEGATIVE_ITEMS = ["no subtitles", "no captions", "no text overlays", "no extra shots", "no altered event order"]
 
@@ -167,7 +168,9 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
     text = text.replace("\r\n", "\n")
     lines = text.split("\n")
     counts = {"image": images, "video": videos, "audio": audios}
+    clock = GROUPS[0] if videos else TIMING  # with no guide clip there is no blockout to be faithful to
     attached = [(k, n) for k in KINDS for n in range(1, counts[k] + 1)]
+    asked_groups = [clock, *GROUPS[1:]]
     checks = []
 
     def add(name, fails, skip=None):
@@ -311,18 +314,18 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
             elif cur is not None:
                 cur[1].append(l)
         gnames = [g[0].lower() for g in groups]
-        for g in GROUPS:
+        for g in asked_groups:
             at = [x[2] for x in groups if x[0].lower() == g.lower()]
             if not at:
                 fails_groups.append(_at(f"Constraints group '{g}' is missing", c0 + 1))
             elif len(at) > 1:
                 fails_groups.append(_said(f"Constraints group '{g}' appears {len(at)} times (lines "
                                           f"{', '.join(map(str, at))})", at))
-        order = [g for g in GROUPS if g.lower() in gnames]
+        order = [g for g in asked_groups if g.lower() in gnames]
         pos = [gnames.index(g.lower()) for g in order]
         if pos != sorted(pos):
             wrong = next(p for p, q in zip(pos, sorted(pos)) if p != q)
-            fails_groups.append(_at("Constraints groups out of order; expected " + " > ".join(GROUPS), groups[wrong][2]))
+            fails_groups.append(_at("Constraints groups out of order; expected " + " > ".join(asked_groups), groups[wrong][2]))
         if "negative prompts" in gnames and "final frame" in gnames and \
                 gnames.index("negative prompts") < gnames.index("final frame"):
             fails_groups.append(_at("'Negative prompts' must come after the 'Final frame' group",
@@ -344,10 +347,10 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
                 fails_ref.append(_at("'Reference fidelity' does not restate " + ", ".join(miss), ref[2]))
         elif attached:
             fails_ref.append(_at("no 'Reference fidelity' group to restate the attached files", c0 + 1))
-        blk = next((g for g in groups if g[0].lower() == "blockout fidelity and timing"), None)
-        if blk is not None and duration is not None and videos:
+        blk = next((g for g in groups if g[0].lower() == clock.lower()), None)
+        if blk is not None and duration is not None:
             if not re.search(rf"(?<![\d.]){re.escape(_num(float(duration)))}\s*seconds", "\n".join(blk[1])):
-                fails_groups.append(_at(f"'Blockout fidelity and timing' must state 'Total video duration: exactly "
+                fails_groups.append(_at(f"'{clock}' must state 'Total video duration: exactly "
                                         f"{_num(float(duration))} seconds.'", blk[2]))
         neg = next((g for g in groups if g[0].lower() == "negative prompts"), None)
         if neg is None:
@@ -356,7 +359,7 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
             neg_text = " ".join(l.strip() for l in neg[1] if l.strip()).lower()
             miss = [i for i in NEGATIVE_ITEMS if i not in neg_text]
             if not re.search(r"no changes to the .{0,40}timing", neg_text):
-                miss.append("no changes to the blockout timing")
+                miss.append(f"no changes to the {'blockout' if videos else 'shot'} timing")
             if miss:
                 fails_neg.append(_at("'Negative prompts' lacks: " + ", ".join(miss), neg[2]))
     no_c = None if "Constraints" in sec else "'## Constraints' is missing"
@@ -378,7 +381,7 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
         if videos and "absolute authority" not in lead_text:
             fails.append(_at("Action must open by naming the video 'the absolute authority for all animation, action "
                              "timing, ...'", a0 - 1))
-        if "visual content, identity, audio, and performance only" not in lead_text:
+        if videos and "visual content, identity, audio, and performance only" not in lead_text:
             fails.append(_at("Action must state that what follows establishes 'visual content, identity, audio, and "
                              "performance only'", a0 - 1))
         heads = [(a0 + i, l) for i, l in enumerate(sec["Action"][1]) if l.startswith("###")]
@@ -389,7 +392,10 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
                 fails.append(_at(f"Action phase heading must open with its timestamp (00:00.000): '{h.strip()[:60]}'", n))
     if "Camera" in sec and videos and not re.search(r"\bvideo_1\b", "\n".join(sec["Camera"][1])):
         fails.append(_at("Camera must delegate to video_1", sec["Camera"][0] + 1))
-    add("Action and Camera delegate to the video", fails,
+    if not videos:
+        fails += [_at(f"this job sends no guide clip, so its prompt cannot name one: '{m.group(0)}'", ln)
+                  for ln, m in _scan(r"\b(?:3D )?blockout\b", lines, re.I)]
+    add("Action and Camera delegate to the video" if videos else "Action and Camera give the shots themselves", fails,
         None if "Action" in sec and "Camera" in sec else "'## Action' or '## Camera' is missing")
 
     # ---- banned words
@@ -439,7 +445,7 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
             stamps.setdefault(m.group(0), []).append((ln, m))
     shown = sorted(stamps.items(), key=lambda kv: min(n for n, _ in kv[1]))
     for tag, hits in shown[:8]:
-        fails.append(_hits(f"time figure '{tag}' x{len(hits)} ({_where(hits)}); write time only as the video's "
+        fails.append(_hits(f"time figure '{tag}' x{len(hits)} ({_where(hits)}); write time only as "
                            f"timestamps (00:02.000)", hits))
     if len(shown) > 8:
         rest = [x for _, hits in shown[8:] for x in hits]
@@ -447,9 +453,8 @@ def lint(text, images=0, videos=0, audios=0, duration=None, conceit=None):
     if d is not None:
         totals = [float(m.group(1)) for _, m in _scan(NUM_SEC_RE, lines)]
         if not any(_same(t, d) for t in totals):
-            at = next((x[2] for x in groups if x[0].lower() == "blockout fidelity and timing"), written[-1])
-            fails.append(_at(f"the total duration '{_num(d)} seconds' is never stated; it belongs in 'Blockout fidelity "
-                             f"and timing'", at))
+            at = next((x[2] for x in groups if x[0].lower() == clock.lower()), written[-1])
+            fails.append(_at(f"the total duration '{_num(d)} seconds' is never stated; it belongs in '{clock}'", at))
     add("time only as the video's timestamps, inside the duration", fails)
 
     # ---- the scene's conceit: each tagged shot's move is stated in Action as visible action (director 2026-11-08)

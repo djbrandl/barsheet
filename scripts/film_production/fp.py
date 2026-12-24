@@ -2721,6 +2721,10 @@ def cmd_scene(a):
         L.save(event)
         print(f"scene {a.sid} track {a.value_}")
         return 0
+    if a.op == "cut":
+        return _arrange_cut(L, a)
+    if a.shot is not None:
+        raise UserError("--shot goes with `fp scene P cut SID ...`")
     if a.value_ is not None:
         raise UserError(f"unexpected argument '{a.value_}'")
     if not a.sid:
@@ -2751,6 +2755,29 @@ def cmd_scene(a):
     print(f"scene {a.sid} updated")
 
 
+def _arrange_cut(L, a) -> int:
+    """The scene's shots moved, left out or put back on the cut alone: the plan, the runs and the sounds stay as they are."""
+    if not a.sid or a.value_ not in cut.STEPS or (a.value_ != "planned") != bool(a.shot):
+        raise refusal("Name the scene, what to do and the shot.",
+                      f"fp scene {L.cli} cut SID earlier|later|off|on --shot SHOT | fp scene {L.cli} cut SID planned")
+    sc = find_scene(L.data, a.sid)
+    shots = sibling("cut_reel").shots_of(L, sc)[0]
+    timed = {short_id(sc, s["id"]): s["id"] for s in shots if cut.range_of(s)}
+    sid = timed.get(short_id(sc, a.shot)) if a.shot else None
+    if a.shot and not sid:
+        raise refusal(f"Scene {sc['id']} has no shot {a.shot} with a time.", ", ".join(timed) or "no shot has a time yet")
+    if a.value_ == "off" and not set(timed.values()) - cut.left_off(sc, shots) - {sid}:
+        raise refusal("It is the only shot left on the cut.", f"fp scene {L.cli} cut {sc['id']} planned")
+    said = {"earlier": f"{sid} plays earlier", "later": f"{sid} plays later", "off": f"{sid} is left out", "on": f"{sid} is back",
+            "planned": "plays as planned"}[a.value_]
+    if not cut.arrange(sc, shots, a.value_, sid):
+        print("nothing changed")
+        return 0
+    L.save(f"cut of {sc['id']}: {said}")
+    print(f"cut of {sc['id']}: {said}")
+    return 0
+
+
 def cmd_continuity(a):
     """What each scene says of its time of day, wardrobe, props and injuries, and where two scenes clash
     (continuity.py). A clash is a notice, never a gate."""
@@ -2777,7 +2804,8 @@ def cmd_continuity(a):
             if x["scene_props"]:
                 print(f"  props nobody carries: {x['scene_props']}{why(x['scene_props_why'])}")
             for who, e in x["cast"].items():
-                print(f"  {who}: " + "; ".join(f"{k} {e[k] or '-'}{why(e[k + '_why'])}" for k in continuity.FIELDS))
+                print(f"  {who}: " + "; ".join(f"{k} {e[k] or '-'}{why(e[k + '_why'])}" for k in continuity.FIELDS)
+                      + (f"; its runs send {e['picture']}" if e.get("picture") else ""))
             for text in x["contradictions"]:
                 print(f"  clash: {text}")
         print(f"clashes: {sum(len(x['contradictions']) for x in out)}")
@@ -2787,10 +2815,10 @@ def cmd_continuity(a):
     if a.film or a.json:
         raise refusal("A film and the JSON form are for the list only.")
     sc = find_scene(data, a.sid)
-    its = [k for k in given if k.removesuffix("_why") in continuity.FIELDS]
+    its = [k for k in given if k.removesuffix("_why") in continuity.FIELDS] + (["picture"] if a.picture is not None else [])
     if a.cast is not None and not its:
-        raise refusal(f"Say what {a.cast} wears, carries or suffers in this scene.", "--wardrobe, --props, --injuries")
-    if not given and a.new_day is None:
+        raise refusal(f"Say what {a.cast} wears, carries or suffers in this scene, or which picture of them it sends.", "--wardrobe, --props, --injuries, --picture rNNN")
+    if not given and a.new_day is None and a.picture is None:
         raise refusal(f"Nothing to change: give scene {sc['id']} at least one value.",
                       "fields: --time, --new-day, --scene-props; with --cast NAME: --wardrobe, --props, --injuries; each but "
                       "--new-day with its -why")
@@ -2819,6 +2847,19 @@ def cmd_continuity(a):
                                   f"it is before why it changes.")
             if not entry.get(k):
                 entry[f"{k}_why"] = ""
+    pic = None  # the picture the scene's runs sent of them until now
+    if a.picture is not None:
+        entry = now_["cast"].setdefault(a.cast, {})
+        if a.picture:
+            check_named(data, "cast", [a.cast])
+            ref = next((x for x in library_of(data) if x["id"] == a.picture), None)
+            if not ref or ref.get("kind") != "image" or ref.get("wanted") or a.cast not in links(ref, "cast"):
+                raise refusal(f"{a.picture} is not a picture of {a.cast} in the library.", f"fp ref {L.cli} list")
+            pic = casting.pictured(sys.modules[__name__], L, sc, "cast", a.cast)
+            entry["picture"] = a.picture
+        else:
+            pic = casting.pictured(sys.modules[__name__], L, sc, "cast", a.cast) if a.cast in data["bible"]["cast"] else None
+            entry.pop("picture", None)
     cast = {who: kept for who, e in now_["cast"].items() if (kept := {k: v for k, v in e.items() if v})}
     if its and any(cast.get(a.cast, {}).get(k) for k in continuity.FIELDS):
         check_named(data, "cast", [a.cast])
@@ -2828,7 +2869,10 @@ def cmd_continuity(a):
     else:
         sc.pop("continuity", None)
     said = ", ".join([f"{k.replace('_', ' ')} {v or '(cleared)'}" for k, v in given.items()]
-                     + ([f"a new day {a.new_day}"] if a.new_day is not None else []))
+                     + ([f"a new day {a.new_day}"] if a.new_day is not None else [])
+                     + ([f"picture {a.picture or '(their sheet)'}"] if a.picture is not None else []))
+    if a.picture is not None and (told := casting.swap(sys.modules[__name__], L, sc, a.cast, pic)):
+        said += f"; sent by job{'s' if len(told) > 1 else ''} {', '.join(told)}"
     L.save(f"continuity of {sc['id']} set" + (f" for {a.cast}" if its else "") + f": {said}")
     print(f"continuity of {sc['id']} set" + (f" for {a.cast}" if its else "") + f": {said}")
     film = next((f for f in data["films"] if f["id"] == sc.get("film")), None)
@@ -5653,7 +5697,7 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
         said = lambda rows: ", ".join(f"{sid} {f'{num(s)} s' if s is not None else '(no time)'}" for sid, s in rows)
         now_ = None
         for t in jb["takes"]:
-            if not (then := cut.filmed(t).short(sc)):
+            if t.get("verdict") == "rejected" or not (then := cut.filmed(t).short(sc)):  # a rejected take has no use left to warn of
                 continue
             now_ = _to_film(L, sc, jb).short(sc) if now_ is None else now_
             then = [x for x in then if x[1] is not None or x[0] in {sid for sid, _ in now_}]
@@ -5669,7 +5713,7 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
             now_ = sends_now(L, jb, pkg)
         except Exception:  # the executor's own failure: the job is not compared, never a traceback
             continue
-        for t in jb["takes"]:
+        for t in (t for t in jb["takes"] if t.get("verdict") != "rejected"):
             made, aimed = (x if isinstance(x, str) else None for x in (t.get("target"), jb.get("target")))
             if made and aimed and made != aimed and OWN not in (made, aimed):
                 was, is_ = ((targets.TARGETS.get(m) or {}).get("label", m) for m in (made, aimed))
@@ -8655,6 +8699,7 @@ def build_parser() -> Parser:
     s.add_argument("--cast", help="the cast member the wardrobe, props and injuries are of")
     for field in continuity.FIELDS:
         s.add_argument(f"--{field}", help=f"their {field} in this scene, a few words; \"\" clears")
+    s.add_argument("--picture", metavar="rNNN", help="with --cast: the library picture of them this scene's runs send in place of their sheet; \"\" clears")
     s.add_argument("--new-day", choices=["on", "off"], help="the scene starts another day: its time of day runs from there")
     s.add_argument("--scene-props", help="the props in the scene that nobody carries, a few words; \"\" clears")
     for field in (*continuity.KEYS, *continuity.FIELDS):
@@ -8727,9 +8772,10 @@ def build_parser() -> Parser:
     s.set_defaults(fn=cmd_symptoms, project="")
 
     s = sub("scene", cmd_scene)
-    s.add_argument("op", choices=["add", "set", "remove", "list", "track"])
+    s.add_argument("op", choices=["add", "set", "remove", "list", "track", "cut"])
     s.add_argument("sid", nargs="?")
-    s.add_argument("value_", metavar="value", nargs="?", help=f"track: {' | '.join(TRACKS)}")
+    s.add_argument("value_", metavar="value", nargs="?", help=f"track: {' | '.join(TRACKS)} | cut: {' | '.join(cut.STEPS)}, on the cut alone")
+    s.add_argument("--shot", help="cut: the shot to move, leave out or put back")
     s.add_argument("--name")
     s.add_argument("--purpose")
     s.add_argument("--value", help="what turns in the scene: how it opens -> how it closes")

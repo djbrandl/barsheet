@@ -63,6 +63,7 @@ const ROUTINES = {
   "assets-from-script": ["List the cast and the places", "listing the cast and the places"],
   "scenes-to-prompt": ["Set up the run of %, with its prompt", "setting up the run of % and its prompt"],
   "asset-pictures": ["Write what the pictures of % show", "writing what the pictures of % show"],
+  "cast-designs": ["Propose six designs of %", "thinking up six designs of %"],
   "krea-prompt": ["Write the prompt of %", "writing the prompt of %"],
   "style-words": ["Put the style % into words", "putting the style % into words"],
   "sound-for-a-scene": ["Set up the sound of %", "setting up the sound of %"],

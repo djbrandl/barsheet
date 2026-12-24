@@ -7,7 +7,7 @@ Writes the prompt of one wanted picture on the Krea 2 route as the nine fields t
 ## Inputs
 
 - **Working:** the entry (`fp ref <p> list`; its id is in the request); the entries of the cast and places it names; `fp lock <p> list`; `fp background <p> [--film F]`.
-- **Reference:** `_shared/models/krea/prompting.md` under `comfy_home`, the one guide. Read it, change nothing there.
+- **Reference:** `_shared/models/krea/prompting.md` under `comfy_home`, the one guide of the form. Read it, change nothing there. For somebody designed here `pipelines/film/references/craft/design-method.md` says what makes them more than the model's average.
 
 ## Do NOT load
 

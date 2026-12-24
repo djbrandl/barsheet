@@ -3,7 +3,8 @@ wardrobe, props and injuries, and where two scenes of a film contradict each oth
 fp.py checks and writes (fp continuity).
 
 A scene's `continuity`: {"time", "time_why", "new_day", "scene_props", "scene_props_why", "cast": {name: {"wardrobe",
-"wardrobe_why", "props", "props_why", "injuries", "injuries_why"}}}, every key optional. Each value is held against the last
+"wardrobe_why", "props", "props_why", "injuries", "injuries_why", "picture"}}}, every key optional; picture: the library
+picture of them that this scene's runs send in place of their sheet. Each value is held against the last
 earlier scene of the same film that says something of the same thing; props nobody carries, against the last earlier one
 in the same place. Another value is a contradiction unless the scene says why it changes there (*_why). A time of day
 runs forward within a day; new_day (true) says that the scene starts another one. What a scene does not say is not held
@@ -29,7 +30,8 @@ def view(sc: dict) -> dict:
     c = c if isinstance(c, dict) else {}
     cast = c.get("cast")
     return {**{k: _text(c.get(k)) for f in KEYS for k in (f, f"{f}_why")}, "new_day": c.get("new_day") is True,
-            "cast": {str(name): {k: _text(e.get(k)) for f in FIELDS for k in (f, f"{f}_why")}
+            "cast": {str(name): {**{k: _text(e.get(k)) for f in FIELDS for k in (f, f"{f}_why")},
+                                 **({"picture": pic} if (pic := _text(e.get("picture"))) else {})}
                      for name, e in (cast if isinstance(cast, dict) else {}).items() if isinstance(e, dict)}}
 
 

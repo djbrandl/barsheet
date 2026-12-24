@@ -4,10 +4,10 @@ For the project: the story, then the script. For each scene: the beats list, the
 
 | Doing | Load |
 |---|---|
-| The story or the script | `pipelines/film/01-premise/story.md` (nothing else here) |
+| The story or the script | `pipelines/film/01-premise/story.md` (nothing else here); the opening: `pipelines/film/references/craft/story-hook.md` |
 | Beats or plan | `pipelines/film/01-premise/stage.md` (ledger side) and `pipelines/film/01-premise/director.md` (method) |
 | Beats | `pipelines/film/01-premise/references/beats.md` |
-| Plan | `pipelines/film/01-premise/director-rules.md`, `pipelines/film/01-premise/references/plan-format.md`, `pipelines/film/01-premise/references/shot-language.md` |
+| Plan | `pipelines/film/01-premise/director-rules.md`, `pipelines/film/01-premise/references/plan-format.md`, `pipelines/film/01-premise/references/shot-language.md`; how a shot is played: `pipelines/film/references/craft/performance-direction.md` |
 | Blocking, the height gap, wording a move | `pipelines/film/01-premise/references/staging.md` |
 | Only when I ask for an example or influences | `pipelines/film/01-premise/references/example-tavern.md`, `pipelines/film/01-premise/references/inspirations.md` |
 

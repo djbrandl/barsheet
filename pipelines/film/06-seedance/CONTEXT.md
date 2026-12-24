@@ -5,7 +5,7 @@ The prompt is written from the blockout hand-off sheet and the locked sheets, in
 | Doing | Load | Then, only when needed |
 |---|---|---|
 | Any of it | `pipelines/film/06-seedance/stage.md` (ledger side, runners) | |
-| Write the prompt | `pipelines/film/06-seedance/prompt.md`, `pipelines/film/06-seedance/prompt-from-sheet.md`, `pipelines/film/06-seedance/prompt-workflow.md` | `pipelines/film/06-seedance/references/framework.md` (Subject, Action, Camera); `pipelines/film/06-seedance/references/framework-constraints.md`; `pipelines/film/06-seedance/references/framework-handoff.md` (sheet layout, skeleton) |
+| Write the prompt | `pipelines/film/references/craft/performance-direction.md`, `pipelines/film/06-seedance/prompt.md` (a job with no guide clip: its last section), `pipelines/film/06-seedance/prompt-from-sheet.md`, `pipelines/film/06-seedance/prompt-workflow.md` | `pipelines/film/06-seedance/references/framework.md` (Subject, Action, Camera); `pipelines/film/06-seedance/references/framework-constraints.md`; `pipelines/film/06-seedance/references/framework-handoff.md` (sheet layout, skeleton) |
 | Voices, sound, singing | `pipelines/film/06-seedance/references/audio-voice.md` | |
 | Job limits, price, a failed job | `pipelines/film/06-seedance/references/replicate.md` | |
 

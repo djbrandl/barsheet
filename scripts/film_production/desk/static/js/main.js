@@ -16,6 +16,7 @@ import { STEPS, STEP_LABELS, stepHref, pieceHref, spendHref, runningHref, QUEUE_
 import { bindKeys } from "./keys.js";
 import { openJump } from "./jump.js";
 import { openUndo } from "./activity.js";
+import { notice, noticesOn, setNotices } from "./notices.js";
 import { setNames, setScene, say } from "./names.js";
 import { setBar, note } from "./bar.js";
 import { crumbs, onPath } from "./path.js";
@@ -477,13 +478,14 @@ async function refreshAll() {
 }
 
 async function poll() {
-  if (polling || document.hidden || !state.project || !state.data) return;
+  if (polling || (document.hidden && !(noticesOn() && state.run)) || !state.project || !state.data) return; // out of sight it only waits for a run to end
   polling = true;
   try {
     const name = state.project;
     const { rev, run, still } = await api.rev(name);
     if (name !== state.project) return;
     if (Boolean(run) !== state.run || Boolean(still) !== state.still) {
+      if (state.run && !run) notice(state.still ? "The pictures are made" : "A run has ended", worldTitle(), "#/waiting");
       state.run = Boolean(run);
       state.still = Boolean(still);
       renderTop();
@@ -720,7 +722,10 @@ function settingsMenu() {
       menuItem("Runs waiting to start", { lead: "queue", on: state.tab === "runs", href: QUEUE_HREF, act: close, end: queued ? h("span", { class: "count" }, String(queued)) : null }),
       menuItem("Tools and keys", { lead: "health", on: state.tab === "health", href: "#/health", act: close }),
     ]),
-    d ? menuGroup("Do", [menuItem("Undo the last change", { lead: "revert", act: () => { close(); openUndo(ctx(), { item: "project", label: worldTitle() }); } })]) : null,
+    menuGroup("Do", [
+      d ? menuItem("Undo the last change", { lead: "revert", act: () => { close(); openUndo(ctx(), { item: "project", label: worldTitle() }); } }) : null,
+      menuItem(noticesOn() ? "Turn notices off" : "Notify me when I am away", { lead: "waiting", sub: noticesOn() ? "" : "When Claude asks or is done, or a run ends", act: async () => { close(); toast(await setNotices(!noticesOn())); renderTop(); } }),
+    ]),
     toolLines(),
   ]);
   menu.classList.add("right");

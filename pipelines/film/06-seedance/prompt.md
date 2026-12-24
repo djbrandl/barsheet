@@ -96,3 +96,13 @@ Full rules, wording templates and a fill-in skeleton: `pipelines/film/06-seedanc
    ending with no subtitles, no captions, no text overlays, no extra shots, no altered event order, no changes to the
    blockout timing). Then one paragraph, *Highest-priority instruction:*, restating the whole piece: video = motion,
    camera and timing blueprint, each image's role, the key order of events, the ending.
+
+## With no guide clip
+
+A job of the direct track, or a draft: no `video_1`, so the pictures give look and identity and the words give all the rest. The five sections and rules 1, 2, 4, 5 and 6 hold; what is said above of the video does not. Never name a blockout or a clip that is not sent. The lint asks for this form when no video goes along. It is taken from a published multi-shot prompt that was made with pictures only (inbox P0001) and from `pipelines/film/references/craft/shot-block-grammar.md`; no take of ours has been made with it yet.
+
+1. **Subject:** the definitions as above. A run starts with at least one picture: with none made yet, write the prompt and name in the report the pictures it needs. Then each character once, in the words of their entry, with the version seen here (dress, age, state) and their size beside each other; then one line of where everyone and everything stands ("the baker left of the counter, the door behind her on the right") that holds for every shot.
+2. **Action:** opens with "What follows establishes the shots in order, each at its time." Then one `###` heading a shot, in playing order: its time range from the plan, its size, its name (`### 00:03.000–00:07.000 - Close-up: the baker looks up`). Under it: what is in frame at the first moment, front to back; the action as the body does it, each beat at its timestamp, to how it ends; where the eyes are; how the next shot is joined ("Hard cut."). The first starts at 00:00.000 and the last ends at the job's length. Spoken lines have their **Spoken language lock** as above. The ending is a hold: say what everyone keeps doing.
+3. **Camera:** one line a shot: its size and lens, the camera's height and side, and one move with where it starts and ends, or a locked camera. Nothing else moves the camera.
+4. **Style:** as above.
+5. **Constraints:** the same groups, the first one headed *Timing* ("Total video duration: exactly <N> seconds", the number of shots, the cuts at their times, no other cuts); *Audio and dialogue performance* names each sound with its source, and no music. *Negative prompts* ends on "no changes to the shot timing".

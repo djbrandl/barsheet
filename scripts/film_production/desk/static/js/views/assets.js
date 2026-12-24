@@ -335,6 +335,13 @@ const planned = (kind, x) => arr(live.data.assets.library).some((e) => arr(e.tag
 const PLAN = "asset-pictures";
 /** The row of More that has Claude plan them; none once they are, or with nothing written to plan from. */
 const planItem = (kind, x) => (x.about && x.state !== "locked" && !planned(kind, x) ? ["Have Claude plan its pictures", () => askDraft(live.ctx, PLAN, `${kind}:${x.name}`)] : null);
+/** The row of More for a look that is not settled: six designs to see side by side, then the parts the director likes made one. */
+const designItem = (kind, x) => {
+  if (kind !== "cast" || !x.about || x.state === "locked" || x.real) return null;
+  const drawn = arr(live.data.assets.library).some((e) => arr(e.tags).includes("design") && arr(e.cast).includes(x.name));
+  return drawn ? ["Merge the designs I like", () => live.ctx.discuss(keyOf(kind, x), x.name, { mode: "do", text: `Merge the designs of ${x.name}, by the routine cast-designs. What I like: ` })]
+    : ["Have Claude propose six designs", () => askDraft(live.ctx, "cast-designs", `cast:${x.name}`)];
+};
 
 /** A job sends library entries only: the entry this card's picture has, or the one press that makes it one. */
 function inLibrary(file, fields, what) {
@@ -1096,7 +1103,7 @@ function personBar(kind, x) {
     state: locked ? "Locked. It cannot change until you unlock it." : there ? "The picture in use is sent with the runs." : x.about ? h("span", { class: "you" }, "No picture yet.") : h("span", { class: "you" }, "Nothing is written about it yet."),
     others: main ? [own] : [], main: main || { ...own, label: "Use my own picture" }, what: x.name,
     more: [make && !make.by_hand ? ["Make 4 to choose from", make.press({ n: 4 })] : null,
-      planItem(kind, x),
+      planItem(kind, x), designItem(kind, x),
       there ? reviewItem(live.ctx, keyOf(kind, x), `${x.name}'s picture`) : null,
       there && file.kind === "image" ? describeItem(live.ctx, kind, x.name) : null,
       ["Ask Claude to change it", () => live.ctx.discuss(keyOf(kind, x), x.name, { mode: "do", text: `Change ${x.name}: ` })],

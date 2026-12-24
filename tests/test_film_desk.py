@@ -1696,6 +1696,24 @@ def test_timeline_has_the_cut_the_guide_the_animatic_jobs_audio_and_notes(desk, 
                                                                   (6, "music lands here", "director")]
 
 
+def test_the_cut_plays_its_shots_in_the_order_the_director_gives_them(pdesk):
+    d = pdesk
+    at = lambda: d.get("/api/projects/beta/timeline?scene=s01")[1]
+    rows = lambda t: [(s["short"], s["start_s"], s["end_s"]) for s in t["shots"]]
+    first = at()
+    assert rows(first) == [("sh010", 0, 4), ("sh020", 4, 8)] and first["by_hand"] == {"moved": False, "off": []}
+    ok(d, dict(op="scene.cut", sid="s01", step="later", shot="s01_sh010"))
+    t = at()
+    assert rows(t) == [("sh020", 0, 4), ("sh010", 4, 8)] and t["length_s"] == 8 and t["by_hand"]["moved"]
+    assert [(p["start_s"], p["in_s"]) for p in t["cut"]] == [(0, 4), (4, 0)]
+    ok(d, dict(op="scene.cut", sid="s01", step="off", shot="s01_sh010"))
+    t = at()
+    assert rows(t) == [("sh020", 0, 4)] and t["length_s"] == 4 and t["by_hand"]["off"] == ["s01_sh010"]
+    assert "only shot left" in refused(d, dict(op="scene.cut", sid="s01", step="off", shot="s01_sh020"))  # something has to play
+    ok(d, dict(op="scene.cut", sid="s01", step="planned"))
+    assert {k: v for k, v in at().items() if k != "audio"} == {k: v for k, v in first.items() if k != "audio"}
+
+
 def test_timeline_without_a_plan_uses_the_ledger_and_the_film_length(desk):
     status, t, _ = desk.get("/api/projects/alpha/timeline")
     assert status == 200 and t["scene"]["id"] == "s01" and t["shots"] == [] and t["structure"] == []
@@ -2176,7 +2194,8 @@ def test_a_turn_runs_restricted_with_file_tools_its_own_tool_server_and_its_own_
     assert desk.app.turn_cwd("alpha") == desk.alpha.resolve()
     added = cmd[cmd.index("--add-dir") + 1:cmd.index("--append-system-prompt")]
     docs = [str(d) for d in desk.app.turn_dirs("alpha")]
-    outside = {str(fp.COMFY_HOME / "_shared" / "models"), str(fp.COMFY_HOME / ".claude" / "skills" / "h3-prompt-writing")}
+    outside = {str(fp.COMFY_HOME / "_shared" / "models"), *(str(fp.COMFY_HOME / ".claude" / "skills" / x) for x in ("h3-prompt-writing", "h3-long-take")),
+               str(fp.COMFY_HOME / "pipelines" / "long-take")}
     assert all(d.startswith(str(server.ROOT)) or d in outside for d in docs)  # of ComfyUI's folder these two, no other
     assert added == docs and f"{server.ROOT}\\pipelines\\film\\references" in added
     for never in ("", "pipelines/film", "pipelines/film/tools", "scripts", "user", "custom_nodes", ".claude"):
@@ -2631,9 +2650,9 @@ def test_a_huge_scene_name_never_cuts_the_contract_or_mode_line(claude_desk, cbe
     assert len(item.label) == server.MAX_LABEL and len(item.context) <= server.MAX_CONTEXT
     prompt = prompt_of(d.sse({"project": "beta", "message": "x", "thread": "scene:s01", "mode": "ask"})[1])
     assert prompt.endswith(" " + server.MODE_LINES["ask"])
-    assert ("Before answering, read pipelines/film/01-premise/CONTEXT.md and load only what it names for this item. "
-            "Do not load other steps' folders. " + server.App.rules_line("beta", "ask") + " "
-            + server.MODE_LINES["ask"]) in prompt
+    contract, rules = ("Before answering, read pipelines/film/01-premise/CONTEXT.md and load only what it names for this item. "
+                       "Do not load other steps' folders. "), server.App.rules_line("beta", "ask") + " " + server.MODE_LINES["ask"]
+    assert contract + d.app.guide_line("beta", item, "x") + " " + rules in prompt and item.guides  # whole, the guides between them
     assert "N" * 201 not in prompt
 
 

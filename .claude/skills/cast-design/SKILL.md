@@ -5,4 +5,4 @@ description: Design an original character, creature or prop for a film as refere
 
 # Cast design
 
-Method: `pipelines/film/references/craft/design-method.md` (index: `pipelines/film/references/craft/CONTEXT.md`). Ask its four questions in one message, then one step per turn. A render or a paid motion test needs the director's go; the director judges every picture.
+Method: `pipelines/film/references/craft/design-method.md` (index: `pipelines/film/references/craft/CONTEXT.md`). Ask its four questions in one message, then one step per turn. In a barsheet world the six are entered as wanted pictures by `pipelines/film/routines/cast-designs.md`. A render or a paid motion test needs the director's go; the director judges every picture.

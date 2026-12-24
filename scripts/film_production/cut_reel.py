@@ -82,8 +82,8 @@ def layout(L, film: dict, probe=None) -> dict:
     off = 0.0
     for sc in fp.film_scenes(data, film):
         sid, (shots, older) = sc["id"], shots_of(L, sc)
-        pieces = cut_.lay(sc, shots, older)
-        ends = [s["range_s"][1] for s in shots if s["range_s"]] or [x["end_s"] for x in cut_.lay(sc, shots, older, cut_.carried)]
+        pieces, played = cut_.lay(sc, shots, older), cut_.arranged(sc, shots)
+        ends = [s["range_s"][1] for s in played if s["range_s"]] or [x["end_s"] for x in cut_.lay(sc, shots, older, cut_.carried)]
         last = at(max(ends, default=0.0))  # in frames, as everything up to `off`
         length = last / fps
         out["scene_s"][sid] = length
@@ -141,7 +141,7 @@ def layout(L, film: dict, probe=None) -> dict:
                 laid[-1]["end_s"] = off + length
             else:
                 out["gaps"][-1][1] = off + length
-        for sh in [*shots, *older]:
+        for sh in [*played, *(older if played is shots else ())]:
             s = sh["range_s"]
             on_ = [(t, min(t["end_s"], off + s[1]) - max(t["at_s"], off + s[0])) for t in laid] if s else []
             on_ = [(t, n) for t, n in on_ if n > EDGE_S]
