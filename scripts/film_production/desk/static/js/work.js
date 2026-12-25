@@ -93,9 +93,14 @@ export function askedFor(message, mode = "do") {
     const own = /In my words: "([\s\S]*?)"\n/.exec(text);
     return [`${first ? "Write" : "Rewrite"} the prompt of ${runs.join(" and ")}${settings ? ", and choose its settings" : ""}.${own ? ` ${own[1]}` : ""}`.replace(/\.$/, own ? "." : ""), `${first ? "writing" : "rewriting"} the prompt of ${runs.join(" and ")}`];
   }
+  m = REHEARSED.exec(text);
+  if (m) return [`Change what I saw in ${inWords(`take:${m[2]}/${m[1]}`)}. ${m[3].trim()}`, `changing what you saw in ${inWords(`job:${m[2]}`)}`];
   if (/^Redraft what is out of date in /.test(text)) return ["Bring what is out of date up to date", "bringing what is out of date up to date"];
   return null;
 }
+
+/** What the director says of a rehearsal's take (views/take.js, tellRehearsal). */
+const REHEARSED = /^I watched take (\d+) of job ([\w-]+), the H3 rehearsal of job [\w-]+\. ([^\n]*)/;
 
 /** Whether a message has Claude write the prompt of this run. */
 export const writesPrompt = (message, job) => {
