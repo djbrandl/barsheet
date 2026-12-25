@@ -61,6 +61,7 @@ Kept by the platform specialist. Three grades, stated as facts: **proven** (a re
 | A job that starts from an earlier take's frames | not built | A chain is the built way to hold continuity. |
 | A Geiru chain | not built | Started by hand in ComfyUI (`map/h3/geiru.md`). |
 | Spoken lines through ElevenLabs | built, unproven | Needs the owner's key file (elevenlabs_key.txt in the film tools folder) and one real line. The desk's Speak these lines asks for the character count typed back before it starts. |
+| A line cut from a recording by eye and ear, and sent as reference sound with the runs that film it | built, unproven | 2026-12-25. Clicked through on a test copy. No paid run has been sent one yet, so how closely a model keeps the voice and the timing is not known. H3 takes no sounds. |
 | Music | by hand | The platform writes the brief; the director makes the track and drops it in. Suno has no public interface. |
 
 ## Review

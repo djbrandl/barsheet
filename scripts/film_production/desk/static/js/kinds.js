@@ -37,7 +37,7 @@ export function stateSays(key) {
   return s ? h("span", { class: `st ${s.mark}` }, mark(key), s.words, (known(key) || {}).locked ? [icon("lock"), "locked"] : null) : null;
 }
 
-export const kindIcon = (key) => icon((KINDS[kindOf(key)] || {}).icon || "");
+export const kindIcon = (key) => icon((KINDS[(known(key) || {}).as || kindOf(key)] || {}).icon || "");
 
 /** One thing named on a page, always the same: its kind's icon, its number and name, and where it stands when `state` asks for it.
     to: an address, or what a press does. */

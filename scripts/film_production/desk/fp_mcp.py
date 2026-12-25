@@ -382,6 +382,8 @@ def fp_argv(cfg: Config, args: list[str], words=None) -> tuple[list[str], str, b
             checked.append(v)
     if a.cmd in ("ref", "audio") and getattr(a, "op", None) == "add" and isinstance(a.target, str):
         checked.append(a.target)
+    if a.cmd == "line" and isinstance(a.source, str):  # the recording a line is cut from
+        checked.append(a.source)
     if a.cmd in ("ref", "cast", "location") and a.op == "fill" and isinstance(a.value, str):
         checked.append(a.value)
     if a.cmd == "take" and a.args and a.args[0] == "add" and len(a.args) > 1:

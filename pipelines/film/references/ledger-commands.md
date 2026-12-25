@@ -175,6 +175,8 @@ fp take <p> <jid> <N> price --usd X [--note "..."]           # a failed run's ch
 fp audio <p> <sid> add <path> --kind song|voice|sfx [--label T] [--at SEC] [--in SEC] [--gain DB] [--line lNN [--voice-id ID] [--model M]]   # also: list
 fp line <p> <sid> add --who <Name|narrator> --text T [--voice-id ID] [--at SEC] [--note T] [--pos k]   # ledger-sound.md
 fp line <p> <sid> set <lNN> [same flags] | remove <lNN> [--keep-audio | --with-audio] | list [--json]
+fp line <p> <sid> cut [lNN] --from <rNNN|FILE> --in SEC --out SEC [flags of add]   # the line's own recording, sent with its runs, on no cut
+fp line <p> <sid> set <lNN> --clip <rNNN|FILE|"">              # a file that holds the line alone; "" takes it off
 fp audio <p> <sid> set <aNN> [--label T] [--at SEC] [--in SEC] [--gain DB] [--mute on|off]
 fp audio <p> <sid> remove <aNN>                              # the entry goes, the file stays; an id is never reused
 fp cost <p> add --usd X --what "..." [--route R] [--job J]

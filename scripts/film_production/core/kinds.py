@@ -24,6 +24,7 @@ KINDS = {  # key: (word, plural, icon, the kind it belongs to)
     "look": ("Look", "Looks", "look", "world"),
     "lock": ("Fixed words", "Fixed words", "lock", "world"),
     "voice": ("Voice", "Voices", "voice", "cast"),
+    "recording": ("Recording", "Recordings", "wave", "world"),
     "flag": ("Reminder", "Reminders", "flag", None),
     "story": ("Idea", "Ideas", "idea", "film"),
     "script": ("Script", "Scripts", "script", "film"),
@@ -66,6 +67,7 @@ LINKS = {  # {a thing: {what it has to do with: the words before it}}
     "cast": {"shot": "Seen in", "job": "Sent by", "take": "Made into", "style": "Drawn in", "world": "Belongs to"},
     "library": {"cast": "Shows", "job": "Sent by"},
     "voice": {"cast": "Voice of", "line": "Speaks"},
+    "recording": {"line": "Cut into"},
     "audio": {"line": "Comes from", "song": "Comes from"},
 }
 
@@ -94,6 +96,7 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "move_later": ("Move later", "later"),
     "leave_out": ("Leave out", "strike"),
     "put_back": ("Put back", "backup"),
+    "cut_line": ("Cut this line", "cut"),
     "start_here": ("Start it here", "startHere"),
     "end_here": ("End it here", "endHere"),
     "lock": ("Lock", "lock"),
@@ -149,7 +152,7 @@ RUNG_STEP = {  # what is made on the way (a rung, or a part of a film), and the 
     "previs": "assets", "blockout": "assets", "refs": "assets", "paint": "assets", "prompt": "shoot", "draft": "shoot", "final": "shoot", "take": "shoot", "finish": "cut"}
 KIND_STEP = {  # the step whose page shows a kind of thing
     "story": "idea", "song": "idea", "script": "script", "line": "script", "scene": "storyboard", "beat": "storyboard", "shot": "storyboard",
-    "cast": "assets", "location": "assets", "voice": "assets", "library": "assets", "ref": "assets", "look": "assets", "style": "assets", "lock": "assets",
+    "cast": "assets", "location": "assets", "voice": "assets", "recording": "assets", "library": "assets", "ref": "assets", "look": "assets", "style": "assets", "lock": "assets",
     "job": "shoot", "take": "shoot", "timeline": "cut", "audio": "cut"}
 
 # ----------------------------------------------------------------------------- fields
@@ -258,8 +261,8 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "context_from": ("Continues from", "The take it goes on from"),
         "continuity": ("Joins on", None),
         "frames_per_segment": ("Frames per part", None),
-        "refs": ("Pictures sent", "In the order the prompt names them"),
-        "pictures": ("Pictures sent", "In the order the prompt names them"),
+        "refs": ("Sent with it", "In the order the prompt names them"),
+        "pictures": ("Sent with it", "In the order the prompt names them"),
         "images": ("Extra pictures", None),
         "audio": ("Extra sounds", None),
         "route": ("Provider", None),
@@ -276,7 +279,7 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "notes": ("Notes", None),
         "prompt": ("Prompt", None),
         "shots": ("Shots", None),
-        "pictures": ("Pictures sent", "In the order the prompt names them"),
+        "pictures": ("Sent with it", "In the order the prompt names them"),
     },
     "line": {
         "who": ("Speaker", None),
@@ -284,6 +287,7 @@ FIELDS = {  # {kind: {field: (label, the one line under it or None)}}
         "voice_id": ("Voice", "Empty: the character's own"),
         "at": ("Starts at", "Seconds into the scene"),
         "note": ("Delivery", "How it is said"),
+        "clip": ("Recording", "Its own sound, sent with the runs that film it"),
         "pos": ("Order", None),
     },
     "audio": {

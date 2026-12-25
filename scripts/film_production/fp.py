@@ -1898,7 +1898,7 @@ def readiness(L: Ledger, film: str | None = None, scene: str | None = None, job:
 
     def voice_needs(sc, ln):
         v, who = line_voice(data, ln), ln.get("who")
-        sound = any(sound_is_current(data, ln, x) for x in line_sounds(sc, ln["id"]))
+        sound = line_heard(data, sc, ln)
         return [_need(f"voice:{who}", "voice", f"{who}'s voice", v or sound, None, None, v or ("its own file" if sound else "no voice")),
                 _need(f"line:{sc['id']}/{ln['id']}", "line", f"{who}: {ln['text'][:50]}", sound, None, None,
                       "a current sound" if sound else "no sound made from this text and voice")]
@@ -2067,6 +2067,7 @@ forks = sibling("forks")
 continuity = sibling("continuity")
 pictures = sibling("pictures")
 casting = sibling("casting")
+recordings = sibling("recordings")
 things = sibling("things")
 naming = sibling("naming")
 
@@ -4143,10 +4144,15 @@ def sound_is_current(data, line: dict, sound: dict) -> bool:
     return mf.get("text_sha1") == text_sha1(line["text"]) and mf.get("voice_id") == line_voice(data, line)
 
 
+def line_heard(data, sc: dict, line: dict) -> bool:
+    """Whether a line has its sound: its own recording, or one placed on the cut that was made from its text and voice as they are now."""
+    return recordings.of(data, line) is not None or any(sound_is_current(data, line, x) for x in line_sounds(sc, line["id"]))
+
+
 def line_counts(data, sc: dict) -> tuple[int, int]:
-    """(lines, lines with a current sound: one placed sound made from the line's text and voice as they are now)."""
+    """(lines, lines with a sound as they are now)."""
     lines = sc.get("lines") or []
-    return len(lines), sum(1 for ln in lines if any(sound_is_current(data, ln, x) for x in line_sounds(sc, ln["id"])))
+    return len(lines), sum(1 for ln in lines if line_heard(data, sc, ln))
 
 
 def next_line(sc: dict) -> int:
@@ -4156,7 +4162,8 @@ def next_line(sc: dict) -> int:
 
 
 def cmd_line(a):
-    """fp line <p> <sid> add --who N --text T [--voice-id ID] [--at SEC] [--note T] [--pos k] | set <lNN> [...] |
+    """fp line <p> <sid> add --who N --text T [--voice-id ID] [--at SEC] [--note T] [--pos k] | set <lNN> [...] [--clip rNNN|FILE|""] |
+    cut [<lNN>] --from rNNN|FILE [--in SEC] [--out SEC] [the fields of add]: its recording, out of a longer one; with no lNN a new line |
     copy <lNN> | remove <lNN> [--keep-audio] | list [--json]: the scene's spoken lines, in order."""
     L = Ledger(a.project).load()
     data, sc = L.data, find_scene(L.data, a.sid)
@@ -4172,13 +4179,19 @@ def cmd_line(a):
             print(f"no lines on {sc['id']}")
         for ln in lines:
             v = line_voice(data, ln)
-            cur = any(sound_is_current(data, ln, x) for x in line_sounds(sc, ln["id"]))
+            cur, clip = line_heard(data, sc, ln), recordings.of(data, ln)
             print(f"{ln['id']} {ln['who']}" + (f" at {num(ln['at_s'])} s" if ln.get("at_s") is not None else "")
-                  + f" [voice {v or 'none'}{', sound current' if cur else ''}]: {ln['text']}"
+                  + f" [voice {v or 'none'}{f", recording {clip['id']}" if clip else ', sound current' if cur else ''}]: {ln['text']}"
                   + (f" | note {ln['note']}" if ln.get("note") else ""))
         return 0
     if a.json:
         raise refusal("The JSON form is for the list only.")
+    if a.op == "cut" and not a.source or a.op != "cut" and any(x is not None for x in (a.source, a.in_s, a.out_s)):
+        raise refusal("Say what recording the line is cut from." if a.op == "cut" else "A recording and its times go with cutting a line.",
+                      f"fp line {L.cli} {sc['id']} cut [lNN] --from rNNN --in SEC --out SEC")
+    if a.clip is not None and a.op != "set":
+        raise refusal("A line gets its own sound file once it is there.", f"fp line {L.cli} {sc['id']} set lNN --clip FILE")
+    me = sys.modules[__name__]
     if a.op != "remove" and (a.keep_audio or a.with_audio):
         raise refusal("Keeping the placed sound applies when a line is removed.")
 
@@ -4206,7 +4219,7 @@ def cmd_line(a):
         if a.note is not None:
             ln["note"] = free_text(a.note, "the note", ABOUT_MAX)
 
-    if a.op == "add":
+    if a.op == "add" or a.op == "cut" and not a.lid:
         if a.lid:
             raise UserError(f"unexpected argument '{a.lid}': add numbers the line itself")
         if a.who is None or a.text is None:
@@ -4221,7 +4234,9 @@ def cmd_line(a):
         lines.insert(pos - 1, ln)
         sc["lines"], sc["lines_seq"] = lines, n
         done = f"line {ln['id']} added to {sc['id']} at {pos} of {len(lines)}: {ln['who']}: {ln['text'][:60]}"
-        if not line_voice(data, ln):
+        if a.op == "cut":
+            done += recordings.cut_line(me, L, sc, ln, a.source, a.in_s, a.out_s)
+        elif not line_voice(data, ln):
             print(f"warning: {ln['who']} has no voice yet (fp cast {L.cli} set {ln['who']} --voice-id ID, or "
                   f"--voice-id on the line)", file=sys.stderr)
     else:
@@ -4243,20 +4258,29 @@ def cmd_line(a):
                                   f"that sound first, or keep it.", f"fp audio {L.cli} {sc['id']} remove aNN | "
                                   f"fp line {L.cli} {sc['id']} remove {ln['id']} --keep-audio")
             sc["lines"] = [x for x in lines if x is not ln]
+            recordings.take_off(me, L, sc, ln)
             done = f"line {ln['id']} removed from {sc['id']}" + (
                 f" (sound {', '.join(x['id'] for x in made)} {'with it, the files stay' if a.with_audio else 'kept'})" if made else "")
         else:
-            if all(getattr(a, k) is None for k in fields) and a.pos is None:
+            if all(getattr(a, k) is None for k in (*fields, "clip", "source")) and a.pos is None:
                 raise refusal(f"Nothing to change: give line {ln['id']} at least one new value.",
-                          "fields: --who, --text, --voice-id, --at, --note, --pos")
+                          "fields: --who, --text, --voice-id, --at, --note, --pos, --clip")
             apply(ln)
+            also = ""
+            if a.source:
+                also = recordings.cut_line(me, L, sc, ln, a.source, a.in_s, a.out_s)
+            elif a.clip:
+                also = recordings.own_file(me, L, sc, ln, a.clip)
+            elif a.clip == "" and ln.get("clip"):
+                recordings.take_off(me, L, sc, ln)
+                also = ", its recording taken off"
             if a.pos is not None:
                 if not 1 <= a.pos <= len(lines):
                     raise refusal(f"The position is 1 to {len(lines)}.")
                 lines.remove(ln)
                 lines.insert(a.pos - 1, ln)
                 sc["lines"] = lines
-            done = f"line {ln['id']} set on {sc['id']}: {ln['who']}: {ln['text'][:60]}"
+            done = f"line {ln['id']} set on {sc['id']}: {ln['who']}: {ln['text'][:60]}{also}"
     L.save(done)
     print(done)
     return 0
@@ -4555,6 +4579,8 @@ def _add_job(L: Ledger, a, sc: dict):
     if not created:
         moved += aim_at(job, target)
     job.update({"shots": shots, "route": route, "duration_s": duration, "target": target})
+    if not created:
+        casting.aimed(sys.modules[__name__], L, sc, job)
     if a.name is not None:
         job["name"] = a.name.strip() or None
         own(L, job, ["name"])
@@ -4589,7 +4615,7 @@ def first_refs(L: Ledger, sc: dict, shots: list[str], target: str, given: str | 
     """What a new job sends: (its refs, notices). The sheets, then the plates, of its shots' cast and places, then the
     example pictures of the style in use; or, of the cast and places, those that are given ([{"cast": NAME}, {"location": NAME}] as JSON), as many as its model takes."""
     me = sys.modules[__name__]
-    there = casting.subjects(me, L, sc, shots)
+    there = [*casting.subjects(me, L, sc, shots), *casting.heard(me, L, sc, {"target": target, "shots": shots})]
     if given is not None:
         try:
             want = [next(iter(x.items())) for x in json.loads(given)]
@@ -4598,7 +4624,7 @@ def first_refs(L: Ledger, sc: dict, shots: list[str], target: str, given: str | 
         odd = [x for x in want if x not in there]
         if odd:
             raise refusal(f"{odd[0][1]} has no picture in the shots of this job. Look again.")
-        there = [x for x in there if x in want or x[0] == "style"]
+        there = [x for x in there if x in want or x[0] in ("style", "line")]
     limit, refs = picture_limit(sc, target), []
     _, left = casting.add(me, L, sc, target, refs, there)
     return refs, [f"The model takes {limit or 'no'} reference picture{'' if limit == 1 else 's'} for this job, so these are "
@@ -4633,6 +4659,8 @@ def _set_job(L: Ledger, a, sc: dict, job: dict):
     if a.target is not None:
         new = aimed_route(job, a.target)
         changed += [f"target {a.target}", *aim_at(job, a.target)]
+        if came := casting.aimed(sys.modules[__name__], L, sc, job):
+            changed.append(f"it sends {', '.join(came)} too")
         # the route follows the target when it was the old target's; an h3 block stays (kept for a switch back,
         # ignored by the seedance compile, which reads no h3 settings)
         if a.route is None and job.get("route") != new:
@@ -4765,7 +4793,7 @@ def _job_ref(L: Ledger, a, sc: dict, job: dict):
         casting.write_down(me, L, sc)
         came = casting.attach(me, L, sc, job)
         if not came:
-            print(f"job {jid} sends every picture of its shots already"
+            print(f"job {jid} sends every picture and recording of its shots already"
                   + (f", but for those left out by hand: {', '.join(job['without'])}" if job.get("without") else ""))
             return 0
         L.save(f"job {jid} sends {', '.join(came)} too")
@@ -6075,7 +6103,7 @@ def _affected(L: Ledger, film: dict | None) -> list[dict]:
                 add(f"line:{sid}/{ln['id']}", "stale-voice", f"sound {x['id']} of line {ln['id']} was spoken with "
                     f"voice {mf.get('voice_id') or 'none'}; the line's voice is {now_voice or 'none'} now", "voice")
         for ln in lines.values():  # one spoken outside the desk, its file dropped in, needs no voice here
-            if not line_voice(data, ln) and not any(sound_is_current(data, ln, x) for x in line_sounds(sc, ln["id"])):
+            if not line_voice(data, ln) and not line_heard(data, sc, ln):
                 who = ln.get("who")
                 add(f"line:{sid}/{ln['id']}", "missing", f"line {ln['id']}'s speaker {who} has no voice"
                     + ("" if who == NARRATOR or who in cast else f" ({who} is not in the cast)"), f"voice {who}")
@@ -6881,6 +6909,9 @@ def cmd_ref(a):
         return 0
     if a.op == "remove":
         check_unlocked("library", entry["id"], entry)
+        if said := [f"{sc['id']}/{ln['id']}" for sc in L.data["scenes"] for ln in sc.get("lines") or [] if ln.get("clip") == entry["id"]]:
+            raise refusal(f"Library {entry['id']} is the recording of a spoken line ({', '.join(said)}). Take it off there first.",
+                          f"fp line {L.cli} {said[0].split('/')[0]} set {said[0].split('/')[1]} --clip \"\"")
         users = [jb["id"] for sc in L.data["scenes"] for jb in sc["jobs"]
                  if any(r.get("ref") == entry["id"] for r in jb.get("refs") or [])]
         if users:
@@ -8166,6 +8197,8 @@ def ledger_problems(L: Ledger, data: dict) -> dict[tuple, str]:
             rule(("continuity", sid, who), f"the continuity of scene {sid}", check_named, data, "cast", [who])
         for ln in sc.get("lines") or []:
             rule(("speaker", sid, ln["id"], ln.get("who")), f"line {sid}/{ln['id']}", check_speaker, data, ln.get("who"))
+            if ln.get("clip"):
+                rule(("clip", sid, ln["id"], ln["clip"]), f"line {sid}/{ln['id']}", find_ref, data, ln["clip"])
         for au in sc.get("audio") or []:
             if (au.get("made_from") or {}).get("line"):
                 rule(("line", sid, au["id"]), f"sound {sid}/{au['id']}", find_line, sc, au["made_from"]["line"])
@@ -9212,14 +9245,18 @@ def build_parser() -> Parser:
     s.add_argument("--model", help="add --line: the provider's model")
 
     s = sub("line", cmd_line, "sid")
-    s.add_argument("op", choices=["add", "set", "copy", "remove", "list"])
-    s.add_argument("lid", nargs="?", help="set, copy, remove: the line id lNN")
+    s.add_argument("op", choices=["add", "set", "cut", "copy", "remove", "list"])
+    s.add_argument("lid", nargs="?", help="set, copy, remove: the line id lNN | cut: the line that gets the recording; without it a new line")
     s.add_argument("--who", help="a cast name or narrator")
     s.add_argument("--text")
     s.add_argument("--voice-id", help="this line's voice, over the speaker's; \"\" clears")
     s.add_argument("--at", dest="at_s", help="seconds on the scene's clock; \"\" clears")
     s.add_argument("--note")
     s.add_argument("--pos", type=int)
+    s.add_argument("--from", dest="source", help="cut: the recording, a library sound rNNN or a sound file")
+    s.add_argument("--in", dest="in_s", type=finite, help="cut: where the line starts in the recording, in seconds")
+    s.add_argument("--out", dest="out_s", type=finite, help="cut: where it ends")
+    s.add_argument("--clip", help="set: the line's own recording, a library sound rNNN or a sound file; \"\" takes it off")
     keep = s.add_mutually_exclusive_group()
     keep.add_argument("--keep-audio", action="store_true", help="remove: the sounds made from the line stay placed")
     keep.add_argument("--with-audio", action="store_true", help="remove: they leave the timeline too")

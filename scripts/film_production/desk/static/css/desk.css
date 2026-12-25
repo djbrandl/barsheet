@@ -124,6 +124,7 @@ select.f { padding-right: 28px; cursor: pointer; background-image: linear-gradie
 .sent .plus { width: 112px; height: 84px; border: 1px dashed var(--line); border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer; }
 .sent .plus:hover { color: var(--text); border-color: var(--grey); }
 .sent-file { display: grid; place-content: center; width: 112px; height: 84px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); color: var(--muted); }
+.sent-file audio { width: 104px; height: 40px; }
 .sent-pick { width: 132px; padding: 9px; background: none; border: 1px solid transparent; border-radius: var(--radius); cursor: pointer; text-align: left; font-size: 13px; overflow-wrap: anywhere; }
 .sent-pick:hover, .sent-pick:focus-visible { background: var(--hover); border-color: var(--line); }
 .sent-pick img { display: block; margin-bottom: 5px; }
@@ -276,3 +277,22 @@ del.old { color: var(--faint); }
 .tc-head .you { color: var(--you); }
 .tc-col .rev-video { display: block; width: 100%; max-height: 44vh; background: #000; border-radius: var(--radius); }
 @media (max-width: 760px) { .tc-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------------------------------------------------------------- a recording, and the lines cut from it */
+.rc-wave { position: relative; margin: 6px 0 8px; overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); touch-action: none; cursor: text; }
+.rc-wave:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rc-inner { position: relative; height: 164px; min-width: 100%; }
+.rc-seen { position: absolute; top: 0; pointer-events: none; }
+.rc-seen canvas { display: block; }
+.rc-said { position: absolute; top: 122px; height: 3px; border-radius: 2px; background: var(--muted); pointer-events: none; }
+.rc-piece { position: absolute; bottom: 4px; height: 28px; min-width: 6px; padding: 0 6px; display: flex; align-items: center; overflow: hidden; font: inherit; font-size: 13px; color: var(--text); background: var(--hover); border: 1px solid var(--line); border-radius: 3px; cursor: pointer; }
+.rc-kept { height: 120px; bottom: auto; pointer-events: none; }
+.rc-wave .tl-grip { height: 120px; bottom: auto; }
+.rc-under { gap: 6px 12px; }
+.rc-under label { gap: 8px; }
+.rc-secs { width: 92px; }
+.rc-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 16px; }
+.rc-line { max-width: 720px; }
+.rc-list { list-style: none; margin: 0; padding: 0; }
+.rc-list li { gap: 10px; padding: 8px 0; border-top: 1px solid var(--line-soft); }
+.rc-words { flex: 1; min-width: 160px; }

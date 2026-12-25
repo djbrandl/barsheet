@@ -106,16 +106,19 @@ def book(data: dict) -> dict:
             out[f"audio:{sid}/{x['id']}"] = {"n": None, "name": f"Voice: {of}" if of else str(x.get("label") or x.get("title") or file or x.get("kind") or "Sound"),
                                              "own": True, "scene": sid}
     used: dict = {}
+    heard = {ln["clip"]: short(ln.get("text")) for sc in data.get("scenes") or [] for ln in sc.get("lines") or [] if ln.get("clip")}
     shots = {shot_mark(k[5:]): x["name"] for k, x in out.items() if k.startswith("shot:")}
     for e in data.get("library") or []:
         who = [x for k in ("cast", "locations") for x in (e.get(k) if isinstance(e.get(k), list) else []) if isinstance(x, str)]
         change = (e.get("parent") or {}).get("change") if isinstance(e.get("parent"), dict) else None
         of = next((shots[t] for t in e.get("tags") or [] if t in shots), None)  # made for one shot: called after it
         own = str(e.get("name") or "").strip()
+        if e.get("kind") == "audio" and not own:  # a line's recording after the line, another after its file
+            own = f"Recording: {heard[e['id']]}" if e["id"] in heard else re.sub(r"\.\w+$", "", str(e.get("path") or "").replace("\\", "/").rpartition("/")[2])
         name = own or short(change) or (f"Picture of {of}" if of else "") or (", ".join(who) + "'s picture" if who and isinstance(e.get("cast"), list) and e["cast"] else ", ".join(who)) or short(e.get("about")) or "Picture"
         if not own:
             used.setdefault(name, []).append(f"library:{e['id']}")
-        out[f"library:{e['id']}"] = {"n": None, "name": name, "own": bool(own), "scene": None}
+        out[f"library:{e['id']}"] = {"n": None, "name": name, "own": bool(own), "scene": None, **({"as": "recording"} if e.get("kind") == "audio" else {})}
     for name, keys in used.items():  # several of one name are numbered, the first too
         for n, key in enumerate(keys, 1):
             out[key]["name"] = name if len(keys) == 1 else f"{name} {n}"

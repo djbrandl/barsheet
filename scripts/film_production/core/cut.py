@@ -54,6 +54,11 @@ def last_n(jb: dict) -> int:
     return max([jb.get("takes_seq") or 0, *numbers(jb)])
 
 
+def was_sent(jb: dict, rid: str) -> bool:
+    """Whether a take of the job was made with this file of the library."""
+    return any(r.get("id") == rid for t in jb["takes"] for r in (t.get("made_with") or {}).get("refs") or [])
+
+
 def only(jb: dict, take: dict) -> dict:
     """The job with that take alone: what goes when a take is removed."""
     return {"id": jb["id"], "takes": [take]}

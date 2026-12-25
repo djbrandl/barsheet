@@ -23,6 +23,7 @@ import { titleOf, shortTitle, known, say } from "../names.js";
 import { sizeWords } from "../words.js";
 import { cutWatch } from "../cutwatch.js";
 import { trimmer } from "../trimmer.js";
+import { waveFor, drawWave } from "../wave.js";
 
 const DEFAULT_FPS = 24;
 const SPEEDS = [0.5, 1];
@@ -35,8 +36,6 @@ const ZOOM_MIN = 2; // px per second
 const ZOOM_MAX = 600;
 const ZOOM_STEP = 1.5;
 const WAVE_MAX_BYTES = 60 * 1024 * 1024;
-const WAVE_PPS = 100; // waveform peaks per second of sound
-const WAVE_MAX_PX = 8000;
 const AT_MIN = -600;
 const AT_MAX = 36000;
 const AUDIO_EXT = [".wav", ".mp3", ".flac", ".ogg", ".m4a"];
@@ -47,7 +46,6 @@ const NOT_PLAYED = "this file could not be played";
 const NOTHING = "Nothing here yet";
 const SHORT_S = 0.1; // a file that ends this much before its place does leaves a gap that is shown
 
-const WAVES = new Map(); // "<url>|<bytes>" -> Promise<{dur, pps, peaks} | null>; decoded once per file, kept across visits
 
 let T = null; // the mounted view's state; null while unmounted
 
@@ -809,55 +807,6 @@ function reconcileAudio(mine) {
   }
 }
 
-function waveFor(url, bytes) {
-  const key = `${url}|${bytes}`;
-  if (!WAVES.has(key)) WAVES.set(key, decodeWave(url).catch(() => null));
-  return WAVES.get(key);
-}
-
-async function decodeWave(url) {
-  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-  if (!OAC) return null;
-  const res = await fetch(url, { credentials: "same-origin" });
-  if (!res.ok) return null;
-  const data = await res.arrayBuffer();
-  const ac = new OAC(1, 1, 44100);
-  const buf = await ac.decodeAudioData(data);
-  const n = Math.max(1, Math.ceil(buf.duration * WAVE_PPS));
-  const peaks = new Float32Array(n);
-  const per = buf.sampleRate / WAVE_PPS;
-  for (let ch = 0; ch < Math.min(buf.numberOfChannels, 2); ch++) {
-    const s = buf.getChannelData(ch);
-    for (let i = 0; i < s.length; i++) {
-      const k = Math.min(n - 1, Math.floor(i / per));
-      const v = s[i] < 0 ? -s[i] : s[i];
-      if (v > peaks[k]) peaks[k] = v;
-    }
-  }
-  return { dur: buf.duration, pps: WAVE_PPS, peaks };
-}
-
-function waveCanvas(rec, widthPx) {
-  const w = rec.wave;
-  const cw = Math.max(1, Math.min(Math.round(widthPx), WAVE_MAX_PX));
-  const ch = 40;
-  const c = h("canvas", { class: "tl-wave", width: cw, height: ch });
-  const g = c.getContext("2d");
-  const dur = rec.dur > 0 ? rec.dur : w.dur;
-  const span = dur - rec.in;
-  if (!g || !(span > 0)) return c;
-  g.fillStyle = "#8a9099";
-  for (let x = 0; x < cw; x++) {
-    const a = Math.floor((rec.in + (x / cw) * span) * w.pps);
-    const b = Math.max(a + 1, Math.floor((rec.in + ((x + 1) / cw) * span) * w.pps));
-    let m = 0;
-    for (let i = a; i < b && i < w.peaks.length; i++) if (w.peaks[i] > m) m = w.peaks[i];
-    const y = Math.min(1, m) * (ch / 2);
-    g.fillRect(x, ch / 2 - y, 1, Math.max(1, y * 2));
-  }
-  return c;
-}
-
 /** How long an entry runs on the scene's clock; unknown until its file's length is read. */
 function recSpan(mine, rec) {
   if (rec.dur > 0) return Math.max(0, rec.dur - rec.in);
@@ -1095,7 +1044,7 @@ function build(mine) {
     },
     wave: async (x) => {
       const w = Number.isFinite(x.bytes) && x.bytes <= WAVE_MAX_BYTES ? await waveFor(x.url, x.bytes) : null;
-      return w && waveCanvas({ wave: w, dur: w.dur, in: 0 }, 1200);
+      return w && drawWave(w, 0, w.dur, 1200);
     },
   });
   els.facts = h("div", { class: "col-p tl-facts" });
@@ -1619,7 +1568,7 @@ function audioRow(mine, a, rec, track, z) {
     attrs: { tabindex: "0", role: "button", "aria-label": `${a.label || a.id}, ${a.kind}, starts at ${fmt.tc(Math.max(0, rec.at))}${rec.at < 0 ? " before the scene" : ""}. ${a.ofFilm ? "The film's song." : "Drag sideways to move it."}` },
     title: `${a.label || a.id}: starts at ${rec.at < 0 ? "-" : ""}${fmt.tc(Math.abs(rec.at))}`,
   },
-    rec.wave && span > 0 ? waveCanvas(rec, widthPx) : null,
+    rec.wave && span > 0 ? drawWave(rec.wave, rec.in, rec.dur > 0 ? rec.dur : rec.wave.dur, widthPx) : null,
     state ? h("span", { class: "tl-audio-state red" }, state) : a.mute ? h("span", { class: "tl-audio-state" }, "muted in the cut") : null);
   if (a.ofFilm) block.addEventListener("click", () => select(mine, `audio:${a.id}`)); // it keeps step with the film: not dragged
   else block.addEventListener("pointerdown", (e) => dragDown(mine, e, a.id, block));

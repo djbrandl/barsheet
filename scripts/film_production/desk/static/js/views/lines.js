@@ -2,7 +2,8 @@
 // text, the voice it is spoken with (its own override marked, else the speaker's), time, note, and the out-of-date and
 // missing-voice marks from GET affected; then what the script in use says there that is not among them yet. Lines are added,
 // edited, removed and ordered through the field ops line.add / line.set / line.remove. No voice is made here: the words
-// are copied for ElevenLabs, and the file it gives is dropped on its line, which lays it on the scene's cut.
+// are copied for ElevenLabs, and the file it gives is dropped on its line: that is the line's recording, which the runs that
+// film it send. It is on no cut unless More lays it there.
 
 import { act } from "../icons.js";
 import { api } from "../api.js";
@@ -14,6 +15,9 @@ import { openRun } from "../runs.js";
 import { say, titleOf } from "../names.js";
 import { stateSays } from "../kinds.js";
 import { copyItem, removeItem } from "../things.js";
+import { stepHref } from "../nav.js";
+import { afterSave } from "../bar.js";
+import { cutFor, sentWith } from "./recordings.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
 const SOUND = /\.(wav|mp3|flac|ogg|m4a)$/i;
@@ -66,7 +70,7 @@ export function linesPart(ctx, title = "Lines", who = null) {
     return true;
   }
 
-  /** Lay a file on the scene's cut as the sound of a line; the ones it had before go silent. */
+  /** A sound that holds the line alone becomes its recording. One that is heard on the cut already gives its place there to it. */
   async function addSound(ln, had, waiting, file) {
     if (!file) return;
     if (P.busy) return void toast("The last change is still being saved: drop it again in a moment.", "info");
@@ -77,11 +81,11 @@ export function linesPart(ctx, title = "Lines", who = null) {
     try {
       if (ln.id || await takeIn(waiting)) {
         const up = await api.uploadBeside(ctx.project, file);
-        const at = Number(ln.at_s) || 0;
-        await api.audioAdd(ctx.project, { scene: P.scene, file: up.file.path, kind: "voice", line: ln.id, at });
-        for (const a of had) if (!a.mute) await api.audioSet(ctx.project, { scene: P.scene, id: a.id, mute: true });
+        const res = await api.set(ctx.project, { op: "line.set", scene: P.scene, id: ln.id, clip: up.file.path });
+        const heard = had.filter((a) => !a.mute);
+        if (heard.length) await onCut(ln.id, heard);
         done = true;
-        toast(`${file.name} is added. It starts at ${fmt.tc(at)} on the cut${ln.at_s === null || ln.at_s === undefined || ln.at_s === "" ? "; drag it there to where it is said" : ""}.`, "ok", 8000);
+        afterSave(ctx, res, `Saved. ${heard.length ? "The cut plays it in place of the one before. " : ""}${sentWith(res)}`);
       }
     } catch (e) {
       clear(out).appendChild(h("div", { class: "hint red", attrs: { role: "alert" } }, errorText(e)));
@@ -90,6 +94,41 @@ export function linesPart(ctx, title = "Lines", who = null) {
     if (ctx.refreshAll) await ctx.refreshAll().catch(() => {});
     await load(); // busy until the rows are the new ones: a drop on an old row would not know this sound
     P.busy = false;
+  }
+
+  /** The line's recording laid on the cut, where the line is said, or where the sounds were that it takes the place of. */
+  async function onCut(id, before = []) {
+    const model = await api.model(ctx.project, ctx.film);
+    const ln = arr((arr(model.scenes).find((x) => x.sid === P.scene) || {}).lines).find((x) => x.id === id);
+    const at = before.length ? Number(before[0].at_s) || 0 : Number(ln.at_s) || 0;
+    await api.audioAdd(ctx.project, { scene: P.scene, file: ln.recording.file.path, kind: "voice", line: id, at });
+    for (const a of before) await api.audioSet(ctx.project, { scene: P.scene, id: a.id, mute: true });
+    return at;
+  }
+
+  async function press(work) {
+    if (P.busy) return;
+    P.busy = true;
+    clear(out);
+    try {
+      await work();
+    } catch (e) {
+      clear(out).appendChild(h("div", { class: "hint red", attrs: { role: "alert" } }, errorText(e)));
+    }
+    if (ctx.refreshAll) await ctx.refreshAll().catch(() => {});
+    await load();
+    P.busy = false;
+  }
+
+  /** What More has for a line's sound. */
+  function soundItems(ln, had) {
+    const heard = had.find((a) => !a.mute && a.file && a.file.exists);
+    const go = (item) => ctx.navigate(stepHref(ctx.project, ctx.film, "assets", item));
+    return ln.recording ? [
+      heard ? null : [act("add", "Put it on the cut too"), () => press(async () => { const at = await onCut(ln.id); toast(`It is on the cut at ${fmt.tc(at)}.`, "ok"); })],
+      [act("remove", "Take its recording off"), () => press(async () => afterSave(ctx, await api.set(ctx.project, { op: "line.set", scene: P.scene, id: ln.id, clip: "" }), "Saved. No run sends it any more."))]]
+      : [heard ? [act("use", "Send its sound with the runs"), () => press(async () => { const res = await api.set(ctx.project, { op: "line.set", scene: P.scene, id: ln.id, clip: heard.file.path }); afterSave(ctx, res, `Saved. ${sentWith(res)}`); })] : null,
+        [act("cut_line", "Cut it from a recording"), () => { cutFor(`${P.scene}/${ln.id}`); go("recording"); }]];
   }
 
   /** A row a sound file can be dropped on, and its two presses: the words out, the file in. */
@@ -109,7 +148,8 @@ export function linesPart(ctx, title = "Lines", who = null) {
       dragleave: (e) => { if (!row.contains(e.relatedTarget)) row.classList.remove("over"); },
       drop: (e) => { row.classList.remove("over"); addSound(ln, had, waiting, e.dataTransfer.files[0]); },
     } }, inside, h("div", { class: "row wrap ln-acts" }, copy,
-      button(act("upload", had.length ? "Replace its sound" : "Add its sound"), { small: true, title: "Choose the file, or drop it on this line", onClick: () => input.click() }), input));
+      ln.recording ? button(act("cut_line", "Trim it"), { small: true, title: "Opens it on the wave, to move where it starts and ends", onClick: () => { cutFor(`${P.scene}/${ln.id}`); ctx.navigate(stepHref(ctx.project, ctx.film, "assets", `library:${ln.recording.id}`)); } }) : null,
+      button(act("upload", ln.recording || had.length ? "Replace its sound" : "Add its sound"), { small: true, title: "Choose a file that holds this line alone, or drop it here", onClick: () => input.click() }), input));
     return row;
   }
 
@@ -135,7 +175,7 @@ export function linesPart(ctx, title = "Lines", who = null) {
       const voiceName = !own && speaker && speaker.voice_name ? ` (${speaker.voice_name})` : "";
       const voice = ln.voice
         ? h("span", { class: "small" }, h("span", { class: "mono" }, ln.voice), voiceName, own ? h("span", { class: "pill draft", title: "This line has its own voice, over the speaker's" }, "own voice") : h("span", { class: "faint" }, " from the cast"))
-        : soundsOf(ln.id).length ? null : h("span", { class: "small faint" }, "no voice yet");
+        : ln.recording || soundsOf(ln.id).length ? null : h("span", { class: "small faint" }, "no voice yet");
       const edit = button(act("write"), { small: true, onClick: () => openLineForm(ctx, P.scene, ln.id, after) });
       edit.dataset.focus = `${ln.id}-edit`;
       return speakable(ln, soundsOf(ln.id), waiting,
@@ -145,10 +185,12 @@ export function linesPart(ctx, title = "Lines", who = null) {
           voice,
           stateSays(key),
           h("span", { class: "spacer" }),
-          edit, moreMenu("this line", [!who && i > 0 ? [act("move_earlier"), () => move(ln, i)] : null, !who && i < lines.length - 1 ? [act("move_later"), () => move(ln, i + 2)] : null, activityItem(ctx, key, "this line"),
+          edit, moreMenu("this line", [!who && i > 0 ? [act("move_earlier"), () => move(ln, i)] : null, !who && i < lines.length - 1 ? [act("move_later"), () => move(ln, i + 2)] : null, ...soundItems(ln, soundsOf(ln.id)), activityItem(ctx, key, "this line"),
             copyItem(ctx, { op: "line.copy", scene: P.scene, id: ln.id }), removeItem(ctx, "line", key, { op: "line.remove", scene: P.scene, id: ln.id, with_audio: true })])),
         h("div", { class: "ln-text" }, ln.text || ""),
         ln.note ? h("div", { class: "small muted" }, say(ln.note, P.scene)) : null,
+        ln.recording ? h("div", { class: "row wrap small ln-sound" }, ln.recording.file && ln.recording.file.exists ? h("audio", { src: ln.recording.file.url, controls: true, preload: "none" }) : h("span", { class: "red" }, "its file is not there"),
+          `Its recording${ln.recording.seconds ? `, ${Math.round(ln.recording.seconds * 10) / 10} s` : ""}`) : null,
         soundsOf(ln.id).length
           ? h("div", { class: "row wrap small" }, soundsOf(ln.id).filter((a) => !a.mute || soundsOf(ln.id).length === 1).map((a) =>
               h("span", { class: "row wrap ln-sound" }, a.file && a.file.exists && a.file.url ? h("audio", { src: a.file.url, controls: true, preload: "none" }) : null,

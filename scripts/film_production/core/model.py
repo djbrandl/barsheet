@@ -522,9 +522,13 @@ class Job(Thing):
 
     def pictures(self) -> Part:
         lib = {e["id"]: e for e in self.fp.library_of(self.L.data)}
-        n, out = 0, []
+        n, heard, out = 0, 0, []
         for r in self.row.get("refs") or []:
             e = lib.get(r.get("ref")) or {}
+            if r.get("role") in self.fp.casting.SOUNDS and self.row.get("target") in PAID:
+                heard += 1
+                out.append(Fact(str(r.get("ref")), PAID[self.row["target"]].file_name("audio", heard), self.sound_words(r, e)))
+                continue
             of = ", ".join([*self.fp.links(e, "cast"), *self.fp.links(e, "locations")])
             if r.get("role") in self.fp.casting.PICTURES:
                 n += 1
@@ -532,6 +536,14 @@ class Job(Thing):
             out.append(Fact(str(r.get("ref")), name, " | ".join(x for x in (of, str(r.get("role")), str(e.get("about") or "")) if x)))
         return Part("pictures", "The pictures it sends, in this order", tuple(out), () if out else ("which pictures it sends",),
                     f"fp job {self.L.cli} {self.scene.id} ref {self.id} fill")
+
+    def sound_words(self, r: dict, e: dict) -> str:
+        """What a sound it sends is, for its brief: a line's own recording with whose it is and its words."""
+        ln = next((x for x in self.scene.row.get("lines") or [] if x.get("clip") and x["clip"] == r.get("ref")), None)
+        long = f", {self.fp.recordings.sent_s(e):g} s" if e.get("seconds") else ""
+        if ln is None:
+            return " | ".join(x for x in (", ".join(self.fp.links(e, "cast")), f"{r.get('role')}{long}", str(e.get("about") or "")) if x)
+        return f"{ln['who']} | the recording of the line \"{ln['text']}\"{long}: this very voice, these words, this timing, once"
 
     def parts(self) -> list[Part]:
         form, times, shots = self.L.data.get("format") or {}, self.times(), self.shots
@@ -560,6 +572,8 @@ class Job(Thing):
             "the light and the wording are yours; these must be in it:",
             "- every shot, in this order, each at its own time;", "- every picture by its label, and what it is for;",
             "- every spoken word, exactly;",
+            *(["- every recording of a line by its label: who says it and when, that the words are heard as they are recorded, once, and that the lips follow them;"]
+              if any(x.get("clip") in {r.get("ref") for r in self.row.get("refs") or []} - {None} for x in self.scene.row.get("lines") or []) else []),
             *(["- what each shot says of its acting (want, what changes, reaction), as what the face, eyes, hands and body do and when, never as a feeling;"]
               if any(s.words(k) for s in self.shots for k in ACTING[:3]) else []),
             *(["- every pause, at its place and with its length in seconds: what stops, and the one small thing that still moves;"]

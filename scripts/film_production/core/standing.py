@@ -161,8 +161,10 @@ class Things:
         return "has_run" if cut.shot_job(sc, sh["id"]) else "no_run"
 
     def line(self, sc: dict, ln: dict) -> str:
-        if made := self.fp.line_sounds(sc, ln["id"]):
-            return "recorded" if any(self.fp.sound_is_current(self.data, ln, x) for x in made) else "changed"
+        if self.fp.line_heard(self.data, sc, ln):
+            return "recorded"
+        if self.fp.line_sounds(sc, ln["id"]):
+            return "changed"
         return "in_take" if self.said_in_take(sc, ln) else "not_recorded"
 
     def said_in_take(self, sc: dict, ln: dict) -> bool:
@@ -378,6 +380,8 @@ class Things:
                 out[key] = {"n": None, "name": name, "own": True, "scene": None, "state": "has_picture" if self.pictured(key) else "no_picture"}
         sent = {r.get("ref") for sc in self.data["scenes"] for jb in sc["jobs"] for r in jb.get("refs") or []}
         faces = {(row or {}).get(slot) for book, slot, *_ in (self.fp.OWNED["cast"], self.fp.OWNED["location"]) for row in (bible.get(book) or {}).values()}
+        heard = {ln.get("clip") for sc in self.data["scenes"] for ln in sc.get("lines") or []}
+        sent |= heard | {(e.get("cut_from") or {}).get("ref") for e in self.data.get("library") or [] if e["id"] in heard}  # what lines are cut from
         for e in self.data.get("library") or []:
             put(f"library:{e['id']}", "not_made" if e.get("wanted") else "missing" if not self.fp.picture_there(self.L, e.get("path")) else
                 "in_use" if e["id"] in sent or e.get("path") in faces else "not_in_use")

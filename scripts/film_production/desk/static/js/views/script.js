@@ -20,7 +20,7 @@ function spokenLines(L) {
         sig = now;
         parts = scenes.map((s) => ({ sid: s.id, part: linesPart(L.ctx, titleOf(`scene:${s.id}`)) }));
         clear(el);
-        add(el, h("h2", {}, "What is said"), h("p", { class: "muted" }, "Copy a line into ElevenLabs, then drop the file you get on the line. It goes onto the cut."), parts.length ? parts.map((p) => p.part.el) : h("p", { class: "muted" }, "Lines belong to a scene, and this film has none yet."));
+        add(el, h("h2", {}, "What is said"), h("p", { class: "muted" }, "Drop a sound file on the line it holds, or cut the line from a longer recording (under More). The runs that film the line send it; it is not on the cut."), parts.length ? parts.map((p) => p.part.el) : h("p", { class: "muted" }, "Lines belong to a scene, and this film has none yet."));
       }
       for (const p of parts) p.part.load(p.sid);
     },

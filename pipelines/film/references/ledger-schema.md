@@ -147,7 +147,7 @@ Each film may hold `review_arrivals`: `{"on_since", "go"}` while its review on a
 
 Each film may hold `song`: `{path, label, sha1, bytes, seconds (null: not known), date}`, its finished song, played under every scene that has no `song` sound of its own (added with no schema bump). Each film may hold `budget_usd`: dollars above 0, or null; absent reads as none (added with no schema bump). A variant holds `forked_from: {"film": "f01", "title": "...", "films": ["f01"]}` (the parent, its title then; the films it comes from, the nearest first, absent in one made before they were kept), its scenes `forked_from: {"film": "f02", "scenes": ["s03", "s01"]}` (the variant it was copied for; the scenes it comes from, the nearest first; added with no schema bump). How long runs took is not in the ledger: `takes/runs/times.jsonl`, one JSON line per run (`{kind, runner, run, item, size, seconds, at}`).
 
-Spoken lines, cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
+Spoken lines and their recordings (`clip`, `cut_from`), cast voices, a voice sound's `made_from` and the song brief: `ledger-sound.md`.
 
 A `story`, `script` or `song` version may hold `edited` (when its file was last edited in place, `fp art ... amend`) and
 `edited_by` (`claude|director`); `sources` holds what it was made from ({"script": {"v", "sha1"}}; a shot's picture {"shot": mark}), kept by every save (`core/sources.py`); the out-of-date checks compare it, and use the later of `date` and `edited` for a version without it. A sheet or plate has `drawn_from`, a mark of the description it was made for; a scene has `left_apart`, what the director left beside its plan. Removing versions

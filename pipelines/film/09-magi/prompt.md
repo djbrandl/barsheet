@@ -30,6 +30,7 @@ Inside a shot: who, where, what they do, the light, the camera, then what is hea
 1. **Files by type and number, in the order the job sends them:** `Image 1`, `Video 1`, `Audio 1`. Every file that is sent is named; none that is not.
 2. **One job for each file, and what not to take from it.** Who it is, or the place, a prop, the look, the camera's path, a voice, the score. Several pictures of one person show the same clothes in a similar light.
    - The guide clip (our blockout: plain moving blocks and a moving camera): "The green block in Video 1 is the Baker. Follow its path, the camera and the timing. Take nothing of how Video 1 looks."
+   - A recording of one line: "Audio 1 is the Baker saying 'We are closed.' in shot 2: this voice, these words, this timing, once. Her lips follow it. Take no room noise from it."
    - A score that is sent: "Audio 1 is the only music", so that no other is added.
    - A label or lettering that has to be read: its exact words, and that it stays sharp and in its place.
 3. **A header with its time before every shot,** `Shot 1 | 0-4 seconds | title`. The first begins at 0, each begins where the last one ended, the last ends at the job's length. Times that do not add up are squeezed. A shot that matters has 3 seconds or more; an insert can have 1. Over 15 seconds: timed shots, or one continuous take that says so.

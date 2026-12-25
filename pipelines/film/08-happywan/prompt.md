@@ -32,6 +32,7 @@ A single short shot needs only the files, one paragraph and the Sound line.
    - A look: "match the colour and brushwork of Image 4; do not copy what is in it."
    - The guide clip (our blockout: plain moving blocks and a moving camera): "The green block in Video 1 is the Baker. Follow its path, the camera and the timing. Take nothing of how Video 1 looks."
    - A voice: "Audio 1 is the Baker's voice, for every line she says."
+   - A recording of one line: "Audio 1 is the Baker saying 'We are closed.' in shot 2: this voice, these words, this timing, once. Her lips follow it." The words stand in the prompt exactly as in the recording, and the shot is long enough for them.
 3. **A time range before every shot,** `0-4s:`. The first begins at 0, each begins where the last one ended, and the last ends at the job's length: a shorter last shot is stretched. Over 15 seconds this is a must; with cuts, always.
 4. **One main action and one camera move in a shot.** Name the move in plain film words, where it starts and where it ends: "slow push-in from a medium shot to her eyes". Several moves in one shot shake. For one long take: "one continuous take, no cuts", and what the camera passes, in order.
 5. **Say how a shot ends,** and open the next one from there: the same pose, the same side of the room.

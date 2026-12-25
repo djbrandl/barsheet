@@ -20,6 +20,7 @@ import { stepHref } from "../nav.js";
 import { sourceLine } from "../sources.js";
 import { makeMissing, makeWanted, newLooks, missingWords, ownWords, handOwn, madeWith, madeFor, choices, openNewLook } from "../making.js";
 import { linesPart } from "./lines.js";
+import { recordingView, recordingsOf, choosePiece } from "./recordings.js";
 import { queueButton } from "./queue.js";
 import { setBar, note, undoButton, afterSave, carryNote } from "../bar.js";
 import { removeItem, copyItem, lockItem } from "../things.js";
@@ -863,7 +864,7 @@ function speakers(d) {
       if (!ln.who) continue;
       const x = put(ln.who);
       x.lines += 1;
-      const spoken = arr(sc.audio).some((a) => a && a.made_from && a.made_from.line === ln.id && !a.mute);
+      const spoken = ln.recording || arr(sc.audio).some((a) => a && a.made_from && a.made_from.line === ln.id && !a.mute);
       if (!spoken && !ln.voice && !(x.voice && (x.voice.voice_id || (x.voice.voice && x.voice.voice.exists)))) x.bare += 1;
     }
   }
@@ -887,6 +888,7 @@ function choiceOf(L) {
     case "place":
     case "location": return person(a.places, "location") || first();
     case "voice": { const x = called(a.voices); return { kind: "voice", name: x ? x.name : id, item, moved: Boolean(x) && x.name !== id }; }
+    case "recording": return { kind: "recording", e: arr(a.library).find((y) => y.id === id) || recordingsOf(a.library)[0] || null, item };
     case "style": return { kind: "style", item };
     case "look": return { kind: "pictures", item };
     case "lock": return { kind: "locks", item };
@@ -895,6 +897,12 @@ function choiceOf(L) {
     case "library": {
       const e = arr(a.library).find((y) => y.id === id);
       if (!e) return { kind: "pictures", item };
+      if (e.kind === "audio" && !e.wanted) {
+        const from = e.cut_from && arr(a.library).find((y) => y.id === e.cut_from.ref);
+        if (from && L.pieced !== item) choosePiece(e);
+        L.pieced = item;
+        return { kind: "recording", e: from || e, item };
+      }
       const of = missing(a).find(([, x]) => (standsFor(a, x) || {}).id === id);
       return of ? { kind: of[0] === "cast" ? "cast" : "location", x: of[1], item } : { kind: "library", e, item };
     }
@@ -911,7 +919,7 @@ function choiceOf(L) {
 // ----------------------------------------------------------------------------- the list
 function listView(d, now) {
   const a = d.assets;
-  const at = now.x ? hrefFor(now.kind, now.x) : now.kind === "voice" ? href("assets", `voice:${now.name}`) : now.kind === "library" ? href("assets", "pictures") : href("assets", now.kind);
+  const at = now.x ? hrefFor(now.kind, now.x) : now.kind === "voice" ? href("assets", `voice:${now.name}`) : now.kind === "library" ? href("assets", "pictures") : now.kind === "recording" && now.e ? href("assets", `recording:${now.e.id}`) : href("assets", now.kind);
   const row = (words, to, { file, sub, plain } = {}) => h("a", { class: `as-row${plain ? " plain" : ""}`, href: to, dataset: { key: `row:${to}` }, attrs: to === at ? { "aria-current": "true" } : {} },
     plain ? null : file && file.exists && file.kind === "image" ? h("img", { src: file.url, alt: "", loading: "lazy" }) : h("span", { class: "as-row-none" }),
     h("span", { class: "as-row-words" }, h("span", {}, words), sub ? h("span", { class: "small muted" }, sub) : null));
@@ -923,13 +931,38 @@ function listView(d, now) {
   const example = style && arr(style.refs).map((id) => arr(a.library).find((e) => e.id === id)).find((e) => e && e.file && e.file.exists);
   const more = { pictures: arr(a.library).filter((e) => e.kind !== "audio").length, files: arr(d.refs.inbox).length };
   const group = (title, rows, plus = null) => (rows.length || plus ? [h("h2", {}, title), rows, plus] : null);
+  const recording = (e) => row(nameOf(`library:${e.id}`), href("assets", `recording:${e.id}`), { plain: true });
   const plus = (kind, go) => button(act("add", KINDS[kind].word), { small: true, kind: "ghost", title: `Add a ${KINDS[kind].word.toLowerCase()}`, onClick: go });
   return h("nav", { class: "as-list-p", attrs: { "aria-label": "What this film has" } },
     group(KINDS.cast.plural, arr(a.cast).map(person("cast")), plus("cast", () => addOne("cast"))),
     group(KINDS.location.plural, arr(a.places).map(person("location")), plus("location", () => addOne("location"))),
     group(KINDS.voice.plural, spoken.map((v) => row(`${v.name}'s voice`, href("assets", `voice:${v.name}`), { ...(v.bare ? { sub: "no voice yet" } : v.voice && v.voice.voice_name ? { sub: v.voice.voice_name } : {}), plain: !v.bare }))),
+    group(KINDS.recording.plural, recordingsOf(a.library).map(recording), plus("recording", () => pickFile("audio", addRecording))),
     group(KINDS.style.plural, style ? [row(style.title, href("assets", "style"), { file: example && example.file, plain: !example })] : [], plus("style", () => live.ctx.navigate(href("assets", "style")))),
     group("Also", PAGES.filter(([k]) => k !== "files" || more.files || arr(d.refs.loose).length).map(([k, words]) => row(`${words}${more[k] ? ` (${more[k]})` : ""}`, href("assets", k), { plain: true }))));
+}
+
+/** A sound file of somebody speaking, then its own page, where lines are cut from it. */
+function addRecording(file) {
+  const L = live;
+  fillWith(file, (path) => ({ op: "recording.add", file: path }), "The recording is here. Choose a line on it.", L.out || h("div", {}), (res) => { setNames(res.names); L.ctx.navigate(href("assets", `recording:${res.change.item.slice(8)}`)); return true; });
+}
+
+function recordingPage(e) {
+  const L = live;
+  const d = L.data;
+  const out = h("div", { class: "fm-out" });
+  L.out = out;
+  const view = recordingView(e, { ctx: L.ctx, project: L.project, film: L.film, model: d.model, library: d.assets.library, cast: d.assets.cast, out, refresh: () => refresh(true),
+    bar: (spec) => { L.cutBar = spec; if (live === L && L.now && L.now.kind === "recording") recordingBar(L.now.e); } });
+  return takesDrop(view, addRecording);
+}
+
+function recordingBar(e) {
+  if (!e) return void setBar({ what: "recordings", main: { label: act("upload", "Add a recording"), onClick: () => pickFile("audio", addRecording) } });
+  setBar({ ...live.cutBar, what: "this recording", more: [[act("upload", "Add another recording"), () => pickFile("audio", addRecording)], [act("settings", "All its details"), () => openLibraryForm(formCtx(), e.id)],
+    activityItem(live.ctx, `library:${e.id}`, nameOf(`library:${e.id}`)),
+    removeItem(live.ctx, "recording", `library:${e.id}`, { op: "ref.remove", id: e.id }, href("assets", "recording"), " The lines cut from it keep their pieces, and its file stays on disk.")] });
 }
 
 /** One file from this PC. */
@@ -1254,15 +1287,15 @@ function render(force) {
     location.replace(href("assets", `${now.item.slice(0, now.item.indexOf(":"))}:${is.name}`));
   }
   L.seen = (L.seen || 0) + (force ? 1 : 0);
-  const key = now.x ? keyOf(now.kind, now.x) : now.kind === "library" ? `library:${now.e.id}` : now.kind === "voice" ? `voice:${now.name}` : now.kind;
-  const words = now.x ? now.x.name : now.kind === "library" ? nameOf(`library:${now.e.id}`) : now.kind === "voice" ? `${now.name}'s voice` : WIDE_NAME[now.kind];
-  L.ctx.setFocus({ view: "assets", label: words, thread: now.x || now.kind === "library" ? key : now.kind === "voice" && arr(d.assets.voices).some((v) => v.name === now.name) ? `cast:${now.name}` : null });
+  const key = now.x ? keyOf(now.kind, now.x) : now.kind === "library" ? `library:${now.e.id}` : now.kind === "voice" ? `voice:${now.name}` : now.kind === "recording" ? `recording:${now.e ? now.e.id : ""}` : now.kind;
+  const words = now.x ? now.x.name : now.kind === "library" ? nameOf(`library:${now.e.id}`) : now.kind === "voice" ? `${now.name}'s voice` : now.kind === "recording" ? (now.e ? nameOf(`library:${now.e.id}`) : KINDS.recording.plural) : WIDE_NAME[now.kind];
+  L.ctx.setFocus({ view: "assets", label: words, thread: now.x || now.kind === "library" ? key : now.kind === "recording" && now.e ? `library:${now.e.id}` : now.kind === "voice" && arr(d.assets.voices).some((v) => v.name === now.name) ? `cast:${now.name}` : null });
   const moved = L.key !== key;
   L.key = key;
   redraw(L.main, [key, L.sig, L.seen], () => {
     L.parts = [];
     L.out = null;
-    const cols = now.x ? personView(now.kind, now.x) : now.kind === "library" ? libraryView(now.e) : now.kind === "voice" ? voiceView(now.name) : [WIDE[now.kind](d)];
+    const cols = now.x ? personView(now.kind, now.x) : now.kind === "library" ? libraryView(now.e) : now.kind === "voice" ? voiceView(now.name) : now.kind === "recording" ? [recordingPage(now.e)] : [WIDE[now.kind](d)];
     const box = columns(listView(d, now), ...cols);
     if (cols.length === 1) box.className = "cols cl";
     return box;
@@ -1272,6 +1305,7 @@ function render(force) {
   if (now.x) personBar(now.kind, now.x);
   else if (now.kind === "library") libraryBar(now.e);
   else if (now.kind === "voice") voiceBar(now.name);
+  else if (now.kind === "recording") recordingBar(now.e);
   else wideBar(now.kind, d);
   markItem();
 }

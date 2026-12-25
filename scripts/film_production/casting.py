@@ -5,13 +5,15 @@ from __future__ import annotations
 import functools
 import re
 
-from film_production.core import cut, model
+from film_production.core import cut, model, names
+from film_production.core.paid import PAID
 
 SAID = {"she": "she", "her": "she", "hers": "she", "herself": "she", "he": "he", "him": "he", "his": "he", "himself": "he",
         "they": "they", "them": "they", "their": "they", "themselves": "they"}
 KEYS = ("cast", "location")
 PICTURES = ("character", "location", "look", "prop")  # targets.PICTURE_ROLES: what an H3 prompt counts as <Picture N>
 ALONE = ("i2v", "fl2v", "t2v")  # H3 modes that take no reference pictures
+SOUNDS = ("voice", "music", "sound")  # targets.AUDIO_ROLES
 
 
 # ----------------------------------------------------------------------------- who is in a shot
@@ -161,13 +163,74 @@ def swap(fp, L, sc: dict, name: str, was: dict | None) -> list[str]:
     return told
 
 
+# ----------------------------------------------------------------------------- the recordings of its lines
+def takes_sound(job: dict) -> bool:
+    """Whether the job's model takes a sound with it, and the job makes one: the only runs a line's recording is of use to."""
+    m = PAID.get(job.get("target"))
+    return bool(m and m.most.get("audio")) and job.get("sound") is not False
+
+
+def recorded(fp, L, sc: dict, shots: list[str]) -> list[dict]:
+    """The scene's lines with a recording that are said in these shots: in whose seconds a line starts, else whose words hold it.
+    One that nothing places is said in the scene, so a run of the whole scene has it."""
+    lines = [ln for ln in sc.get("lines") or [] if fp.recordings.there(fp, L, ln)]
+    if not lines:
+        return []
+    flat = lambda t: model.flat(t).strip(" .,!?")  # noqa: E731
+    says = {s.id: {flat(x) for x in s.says()} for s in model.World(fp, L).scene(sc["id"]).shots}
+    at = lambda ln: fp.line_shot(sc, ln) or next((k for k, v in says.items() if flat(ln["text"]) in v), None)  # noqa: E731
+    return [ln for ln in lines if (hit := at(ln)) in shots or hit is None and set(says) <= set(shots)]
+
+
+def heard(fp, L, sc: dict, job: dict) -> list[tuple[str, str]]:
+    """The recordings of the lines a job films, as subjects()."""
+    return [("line", f"{sc['id']}/{ln['id']}") for ln in recorded(fp, L, sc, job.get("shots") or [])] if takes_sound(job) else []
+
+
+def clip_of(fp, L, name: str) -> dict:
+    """The library entry of a line's recording. name: <scene>/<line>."""
+    sid, _, lid = name.partition("/")
+    return fp.recordings.of(L.data, fp.find_line(fp.find_scene(L.data, sid), lid)) or {}
+
+
+def no_room(fp, L, target: str, refs: list[dict], name: str) -> str | None:
+    """Why a job's model takes no such recording beside the sounds the job sends already; None when it does."""
+    m, lib = PAID[target], {e["id"]: e for e in fp.library_of(L.data)}
+    sent, new = [lib.get(r.get("ref")) or {} for r in refs if r.get("role") in SOUNDS], fp.recordings.sent_s(clip_of(fp, L, name))
+    if new > m.limits.sound_s[1]:
+        return f"it lasts {new:g} s, and {m.name} takes sounds of up to {m.limits.sound_s[1]:g} s"
+    if len(sent) >= m.most["audio"]:
+        return f"the job sends {len(sent)} sounds already, as many as {m.name} takes"
+    most = m.limits.sounds_s or m.limits.sound_s[1]
+    return f"{m.name} takes {most:g} s of sound together" if sum(map(fp.recordings.sent_s, sent)) + new > most else None
+
+
+def hear(fp, L, sc: dict, job: dict, lines: list[dict] | None = None) -> list[str]:
+    """Give a job the recordings of its lines (or of these alone) it does not send yet and its model has room for: their words."""
+    only = None if lines is None else {f"{sc['id']}/{ln['id']}" for ln in lines}
+    want = [x for x in unsent(fp, L, sc, job) if x[0] == "line" and (only is None or x[1] in only)]
+    return add(fp, L, sc, job.get("target"), job.setdefault("refs", []), want)[0]
+
+
+def aimed(fp, L, sc: dict, job: dict) -> list[str]:
+    """After another model was chosen: it gets the recordings when it takes sounds, and does not keep them when it takes none."""
+    if takes_sound(job):
+        return hear(fp, L, sc, job)
+    clips = {ln.get("clip") for ln in sc.get("lines") or []} - {None}
+    if any(r.get("ref") in clips and r.get("role") == "voice" for r in job.get("refs") or []):
+        job["refs"] = [r for r in job["refs"] if not (r.get("ref") in clips and r.get("role") == "voice")]
+    return []
+
+
 def key(what: str, name: str) -> str:
     return f"{what}:{name}"
 
 
 def shows(fp, data, rid: str) -> set[str]:
-    """What a library picture is of, as keys."""
+    """What a library picture is of, or which line a recording holds, as keys."""
     e = next((x for x in fp.library_of(data) if x["id"] == rid), {})
+    if e.get("kind") == "audio":
+        return {key("line", f"{sc['id']}/{ln['id']}") for sc in data["scenes"] for ln in sc.get("lines") or [] if ln.get("clip") == rid}
     if e.get("kind") != "image":
         return set()
     return {key("style", rid), *(key("cast", n) for n in fp.links(e, "cast")), *(key("location", n) for n in fp.links(e, "locations"))}
@@ -183,14 +246,18 @@ def takes_pictures(sc: dict, job: dict) -> bool:
 
 
 def unsent(fp, L, sc: dict, job: dict) -> list[tuple[str, str]]:
-    """The subjects of the job's shots that have a picture and of which the job sends none, but for those left out by hand."""
+    """The subjects of the job's shots that have a picture, and its lines that have a recording, of which the job sends none, but for
+    those left out by hand."""
     if not takes_pictures(sc, job):
         return []
     sent = set().union(*(shows(fp, L.data, r.get("ref")) for r in job.get("refs") or [])) | set(job.get("without") or [])
-    return [x for x in subjects(fp, L, sc, job.get("shots") or [], job) if key(*x) not in sent]
+    return [x for x in [*subjects(fp, L, sc, job.get("shots") or [], job), *heard(fp, L, sc, job)] if key(*x) not in sent]
 
 
-def words(what: str, name: str) -> str:
+def words(fp, L, what: str, name: str) -> str:
+    if what == "line":
+        sid, _, lid = name.partition("/")
+        return f"the recording of \"{names.short(fp.find_line(fp.find_scene(L.data, sid), lid)['text'])}\""
     return f"the style's example {name}" if what == "style" else f"{name}'s {'sheet' if what == 'cast' else 'plate'}"
 
 
@@ -218,22 +285,33 @@ def gaps(fp, L, sc: dict, job: dict) -> dict:
     hand = reg.read_job_json(L, job)
     if hand is not None and reg.by_hand(hand):
         return {"unsent": [], "unnamed": [], "lines": []}
-    a, b = [words(*x) for x in unsent(fp, L, sc, job)], unnamed(fp, L, sc, job)
+    out = unsent(fp, L, sc, job)
+    a, b = [words(fp, L, *x) for x in out if x[0] != "line"], unnamed(fp, L, sc, job)
+    sounds = [(words(fp, L, *x), no_room(fp, L, job["target"], job.get("refs") or [], x[1])) for x in out if x[0] == "line"]
     limit = fp.picture_limit(sc, job.get("target"), reg) if job.get("target") in reg.TARGETS else None
     full = limit is not None and sum(r.get("role") in PICTURES for r in job.get("refs") or []) >= limit
     lines = []
     if a:
         lines.append(f"This job does not send {', '.join(a)}: " + (
             f"it sends {limit} pictures already, as many as its model takes." if full else "the model makes up what it is not shown."))
+    if free := [w for w, why in sounds if not why]:
+        lines.append(f"This job does not send {', '.join(free)}: the model makes up how {'they are' if len(free) > 1 else 'it is'} said.")
+    lines += [f"This job does not send {w}: {why}." for w, why in sounds if why]
     if b:
         lines.append(f"The prompt never names {', '.join(b)}, so the model is not told what {'they are' if len(b) > 1 else 'it is'} for.")
-    return {"unsent": [] if full else a, "unnamed": b, "lines": lines}
+    return {"unsent": [*([] if full else a), *free], "unnamed": b, "lines": lines}
 
 
 def add(fp, L, sc: dict, target: str, refs: list[dict], wanted) -> tuple[list[str], list[str]]:
-    """Put the pictures of the subjects at the end of refs, as many as the model takes: (their words, those left)."""
+    """Put the pictures of the subjects, and the recordings of lines, at the end of refs, as many as the model takes: (their words,
+    the pictures left)."""
     limit, done, left = fp.picture_limit(sc, target), [], []
     for what, x in wanted:
+        if what == "line":
+            if not no_room(fp, L, target, refs, x) and not any(r["ref"] == clip_of(fp, L, x)["id"] for r in refs):
+                refs.append({"ref": clip_of(fp, L, x)["id"], "role": "voice", "at_s": None})
+                done.append(words(fp, L, what, x))
+            continue
         if limit is not None and sum(r.get("role") in PICTURES for r in refs) >= limit:
             left.append(x)
             continue
@@ -244,7 +322,7 @@ def add(fp, L, sc: dict, target: str, refs: list[dict], wanted) -> tuple[list[st
             ref = entry and {"ref": entry["id"], "role": fp.OWNED[what][2], "at_s": None}
         if ref and not any(r["ref"] == ref["ref"] for r in refs):
             refs.append(ref)
-            done.append(words(what, x))
+            done.append(words(fp, L, what, x))
     return done, left
 
 
@@ -255,7 +333,7 @@ def attach(fp, L, sc: dict, job: dict) -> list[str]:
 
 def left_out(fp, L, sc: dict, job: dict, rids=()) -> None:
     """After a reference was removed by hand: what the job then no longer shows is not put back by itself."""
-    mine = {key(*x) for x in subjects(fp, L, sc, job.get("shots") or [], job)}
+    mine = {key(*x) for x in [*subjects(fp, L, sc, job.get("shots") or [], job), *heard(fp, L, sc, job)]}
     gone = set().union(set(), *(shows(fp, L.data, r) for r in rids)) & mine
     kept = set().union(set(), *(shows(fp, L.data, r.get("ref")) for r in job.get("refs") or []))
     out = sorted((set(job.get("without") or []) | gone) - kept)

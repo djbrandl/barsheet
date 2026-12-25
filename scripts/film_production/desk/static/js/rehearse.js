@@ -69,7 +69,7 @@ export function rehearsal(host) {
   const zoom = () => Math.max(20, (lanes.clientWidth || 900) - LABEL_W - 16) / Math.max(length(), 1);
   const time = () => (R.playing ? R.t0 + (performance.now() - R.p0) / 1000 : R.t);
   const shotAt = (t) => arr(R.D && R.D.shots).find((s) => t >= s.start_s - 1e-6 && t < s.end_s - 1e-6) || arr(R.D && R.D.shots).at(-1) || null;
-  const lasts = (ln) => { const s = ln.sound && R.sounds.get(ln.sound.url); return s && s.duration > 0 ? s.duration - ln.in_s : ln.len_s; };
+  const lasts = (ln) => { if (ln.timed) return ln.len_s; const s = ln.sound && R.sounds.get(ln.sound.url); return s && s.duration > 0 ? s.duration - ln.in_s : ln.len_s; };
 
   /** The rehearsal take that shows a shot, when that is what is asked for. */
   const acting = (s) => (R.acted && s && s.played && s.played.file && s.played.file.exists ? s.played : null);

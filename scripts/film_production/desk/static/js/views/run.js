@@ -59,14 +59,14 @@ function mendOf(job, mend = false) {
     if (has || !unsent.length) return null;
   }
   return {
-    label: unsent.length ? act("add", "Send its pictures") : act("write_ai", unnamed.length ? "Have Claude name the pictures" : "Have Claude fix the prompt"), first: !!(unsent.length || unnamed.length),
+    label: unsent.length ? act("add", "Send what is missing") : act("write_ai", unnamed.length ? "Have Claude name the pictures" : "Have Claude fix the prompt"), first: !!(unsent.length || unnamed.length),
     onClick: async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
       if (unsent.length) {
         const res = await attempt(() => api.set(S.project, { op: "job.ref.fill", scene: job.scene, id: job.id }));
         if (!res) { b.disabled = false; return; }
-        afterSave(S.ctx, res, "Saved. It sends the pictures of its shots now.");
+        afterSave(S.ctx, res, "Saved. It sends everything its shots have now.");
       }
       if (has) rewrite(job);
       if (S) await afterWrite(S.project);
@@ -325,7 +325,7 @@ function picturesView(job, refs) {
     const called = sort ? `${sort === "image" && job.target === "h3" ? "Picture" : KIND_WORDS[sort]} ${count[sort]}` : "";
     return h("figure", {},
       f && f.exists && f.kind === "image" ? h("button", { type: "button", class: "sent-open", title: `${name}: look at it, or send another in its place`, on: { click: () => openSent(job, r, called) } }, h("img", { src: f.url, alt: name, loading: "lazy" }))
-        : h("div", { class: "sent-file" }, f && f.exists ? h("button", { type: "button", class: "linkish", on: { click: () => openFile(f, S.project) } }, f.kind) : "not on disk"),
+        : h("div", { class: "sent-file" }, f && f.exists ? f.kind === "audio" ? h("audio", { src: f.url, controls: true, preload: "none", attrs: { "aria-label": name } }) : h("button", { type: "button", class: "linkish", on: { click: () => openFile(f, S.project) } }, f.kind) : "not on disk"),
       h("button", { type: "button", class: "x", title: `Do not send ${name}`, attrs: { "aria-label": `Do not send ${name}` }, on: { click: drop(r) } }, icon("reject")),
       h("figcaption", {}, called ? h("b", {}, `${called} `) : null, name, ROLE_WORDS[r.role] ? h("span", { class: "faint" }, `, ${ROLE_WORDS[r.role]}`) : null));
   }), h("button", { type: "button", class: "plus", on: { click: () => addPicture(job, refs) } }, face(act("add"))));

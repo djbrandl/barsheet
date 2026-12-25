@@ -23,6 +23,18 @@ A scene may hold `lines`, in speaking order, and `lines_seq` (the highest id iss
   the line), `list [--json]` (`--json` prints the `lines` array as stored).
 - A cast member named by a line is not removed (`fp cast remove` names the lines).
 
+## A line's own recording
+Added 2026-12-25, no schema bump (`recordings.py`). A line may hold `clip`: a sound of the library, the line as somebody said it. It is a
+reference for the video model and on no cut.
+- `fp line <p> <sid> cut [lNN] --from rNNN|FILE --in SEC --out SEC [the fields of add]` cuts it from a longer recording; without `lNN` a new
+  line is made (`--who`, `--text`). 0.2 to 30 s; a piece under 2 s has silence put behind it, since no model takes a shorter sound.
+- `fp line <p> <sid> set lNN --clip rNNN|FILE` for a file that holds the line alone; `""` takes it off.
+- The recording is a library sound tagged `recording`; the piece one tagged `line`, with `seconds` and `cut_from: {"ref", "in_s", "out_s"}`,
+  its file in `audio/lines/`. The recording's file never changes. A piece that no line, run or take uses leaves the library.
+- The runs that film the line (its `at_s` lies in one of their shots) send the piece, when their model takes sounds and has room for it. A run
+  with a picked take is left as it is, and said. A model without sounds (H3) sends none.
+- A line with a recording wants no voice and counts as recorded.
+
 ## A voice sound and what it was made from
 `fp audio <p> <sid> add <file> --kind voice --line lNN [--voice-id ID] [--model M] [--at SEC] [--label T]` stores on
 the audio entry `made_from: {"line": "l01", "text_sha1": "<sha1 of the line's text at that moment, UTF-8>",

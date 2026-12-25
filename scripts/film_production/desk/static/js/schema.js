@@ -96,6 +96,12 @@ export const KINDS = {
   "icon": "voice",
   "of": "cast"
  },
+ "recording": {
+  "word": "Recording",
+  "plural": "Recordings",
+  "icon": "wave",
+  "of": "world"
+ },
  "flag": {
   "word": "Reminder",
   "plural": "Reminders",
@@ -473,6 +479,9 @@ export const LINKS = {
   "cast": "Voice of",
   "line": "Speaks"
  },
+ "recording": {
+  "line": "Cut into"
+ },
  "audio": {
   "line": "Comes from",
   "song": "Comes from"
@@ -520,6 +529,7 @@ export const KIND_STEP = {
  "cast": "assets",
  "location": "assets",
  "voice": "assets",
+ "recording": "assets",
  "library": "assets",
  "ref": "assets",
  "look": "assets",
@@ -628,6 +638,10 @@ export const ACTS = {
  "put_back": {
   "words": "Put back",
   "icon": "backup"
+ },
+ "cut_line": {
+  "words": "Cut this line",
+  "icon": "cut"
  },
  "start_here": {
   "words": "Start it here",
@@ -1140,11 +1154,11 @@ export const FIELDS = {
    "label": "Frames per part"
   },
   "refs": {
-   "label": "Pictures sent",
+   "label": "Sent with it",
    "help": "In the order the prompt names them"
   },
   "pictures": {
-   "label": "Pictures sent",
+   "label": "Sent with it",
    "help": "In the order the prompt names them"
   },
   "images": {
@@ -1195,7 +1209,7 @@ export const FIELDS = {
    "label": "Shots"
   },
   "pictures": {
-   "label": "Pictures sent",
+   "label": "Sent with it",
    "help": "In the order the prompt names them"
   }
  },
@@ -1217,6 +1231,10 @@ export const FIELDS = {
   "note": {
    "label": "Delivery",
    "help": "How it is said"
+  },
+  "clip": {
+   "label": "Recording",
+   "help": "Its own sound, sent with the runs that film it"
   },
   "pos": {
    "label": "Order"

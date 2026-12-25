@@ -179,7 +179,7 @@ def test_a_job_that_starts_from_a_frame_or_was_written_by_hand_is_not_asked_for_
 
 def test_a_run_puts_the_mending_press_before_start():
     shots = (ROOT / "scripts/film_production/desk/static/js/views/run.js").read_text(encoding="utf-8")
-    assert 'op: "job.ref.fill"' in shots and 'label: unsent.length ? act("add", "Send its pictures")' in shots
+    assert 'op: "job.ref.fill"' in shots and 'label: unsent.length ? act("add", "Send what is missing")' in shots
     assert "first: !!(unsent.length || unnamed.length)" in shots  # then it is the main press, and Start stands beside it
 
 

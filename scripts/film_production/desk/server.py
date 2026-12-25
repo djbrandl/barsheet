@@ -1538,6 +1538,8 @@ REAL_FIELDS = (_text("real", "--real", fp.real_designs.NAME_MAX), Arg("real_refs
 LINE_FIELDS = (Arg("who", "name", "--who"), _text("text", "--text", fp.LINE_TEXT_MAX),
                _text("voice_id", "--voice-id", 64), Arg("at", "num", "--at", clear=True), _text("note", "--note"),
                Arg("pos", "int", "--pos", lo=1, hi=10000))
+LINE_CLIP = Arg("clip", "file", "--clip", exts=tuple(AUDIO_EXT), to="audio", clear=True)
+CUT_FROM = (Arg("from", "id", "--from", required=True), Arg("in", "num", "--in", required=True), Arg("out", "num", "--out", required=True))
 REF_FIELDS = (_text("name", "--name", 80), Arg("tags", "tags", "--tags"), _text("about", "--about"), Arg("cast", "names", "--cast"),
               Arg("locations", "names", "--location"), Arg("scenes", "ids", "--scene"),
               Arg("route", "choice", "--route", choices=fp.LIB_ROUTES, clear=True),
@@ -1856,7 +1858,13 @@ FIELD_OPS = {
     "line.add": Op(("line", P, "{scene}", "add"),
                    (JOB_SCENE, Arg("who", "name", "--who", required=True),
                     _text("text", "--text", fp.LINE_TEXT_MAX, required=True), *LINE_FIELDS[2:]), _added_line),
-    "line.set": Op(("line", P, "{scene}", "set", "{id}"), (JOB_SCENE, JOB_ID, *LINE_FIELDS), _line_key),
+    "line.set": Op(("line", P, "{scene}", "set", "{id}"), (JOB_SCENE, JOB_ID, *LINE_FIELDS, LINE_CLIP), _line_key),
+    # a line's recording out of a longer one: of a line that is there, or of a new one
+    "line.cut": Op(("line", P, "{scene}", "cut", "{id}"), (JOB_SCENE, JOB_ID, *CUT_FROM, *LINE_FIELDS), _line_key),
+    "line.cut_new": Op(("line", P, "{scene}", "cut"), (JOB_SCENE, *CUT_FROM, Arg("who", "name", "--who", required=True),
+                                                       _text("text", "--text", fp.LINE_TEXT_MAX, required=True), *LINE_FIELDS[2:]), _added_line),
+    "recording.add": Op(("ref", P, "add", "{file}", "--tags=recording"),
+                        (Arg("file", "file", required=True, exts=tuple(AUDIO_EXT), to="audio"), _text("name", "--name", 80)), _added_ref),
     "line.copy": Op(("line", P, "{scene}", "copy", "{id}"), (JOB_SCENE, JOB_ID), _added_line),
     "line.remove": Op(("line", P, "{scene}", "remove", "{id}"),
                       (JOB_SCENE, JOB_ID, Arg("keep_audio", "switch", "--keep-audio"),
@@ -3204,11 +3212,15 @@ class App:
         for ln in sorted(sc.get("lines") or [], key=lambda x: (x.get("at_s") is None, x.get("at_s") or 0)):
             made = [x for x in fp.line_sounds(sc, ln["id"]) if fp.sound_is_current(L.data, ln, x)]
             sound = self.file_obj(name, base, made[-1].get("path")) if made else None
+            clip = self.recording_view(name, base, L.data, ln)
+            if clip and clip["file"] and clip["file"]["exists"]:  # what the runs are sent
+                made, sound = [], clip["file"]
             at, shot = ln.get("at_s"), of(ln["text"])
             told.add(flat(ln["text"]))
             lines.append({"id": ln["id"], "who": ln.get("who"), "text": ln["text"], "note": ln.get("note"), "placed": at is not None,
                           "at_s": fp.num(round(after(shot["start_s"] + 0.3 if shot else 0) if at is None else at, 3)),
-                          "len_s": pace.line_s(ln["text"]), "sound": sound, "in_s": made[-1].get("in_s") or 0 if made else 0})
+                          "len_s": clip["seconds"] if clip and sound is clip["file"] and clip["seconds"] else pace.line_s(ln["text"]),
+                          "timed": bool(clip and sound is clip["file"] and clip["seconds"]), "sound": sound, "in_s": made[-1].get("in_s") or 0 if made else 0})
         for s in shots:  # words that stand in a shot's action alone
             for words in objects[s["id"]].says() if s["id"] in objects else ():
                 if flat(words) not in told:
@@ -4397,7 +4409,7 @@ class App:
                            "order": sc.get("order"), **{k: one.words(k) for k in ("value", "driver", "tone", "blocking")},
                            "track": fp.track(sc), "motion": fp.motion(sc), "shots": shots, "jobs": jobs,
                            "pictures": {t: fp.picture_limit(sc, t, reg) for t in fp.TARGETS},  # how many a new job can send
-                           "lines": [{**ln, "voice": fp.line_voice(data, ln)} for ln in sc.get("lines") or []],
+                           "lines": [{**ln, "voice": fp.line_voice(data, ln), "recording": self.recording_view(name, base, data, ln)} for ln in sc.get("lines") or []],
                            "script_lines": fp.spoken.waiting(said.get(str(sc["id"]).lower()) or [], sc.get("lines") or []),
                            "audio": [{"id": x.get("id"), "kind": x.get("kind"), "label": x.get("label"),
                                       "at_s": x.get("at_s") or 0, "in_s": x.get("in_s") or 0,
@@ -4440,11 +4452,16 @@ class App:
         return {"scene": fp.free_id(L, [x["id"] for x in world], "s01", taken),
                 "job": fp.free_id(L, [jb["id"] for sc in world for jb in sc["jobs"]], "j1", taken), "shots": shots}
 
+    def recording_view(self, name: str, base: Path, data: dict, ln: dict) -> dict | None:
+        """A line's own recording: its file, how long the line lasts in it, and where it was cut from."""
+        e = fp.recordings.of(data, ln)
+        return e and {"id": e["id"], "file": self.file_obj(name, base, e.get("path")), "seconds": e.get("seconds"), "cut_from": e.get("cut_from")}
+
     def library_row(self, name: str, base: Path, L, x: dict, used: dict) -> dict:
         data = L.data
         f = self.file_obj(name, base, x.get("path"))
         return {"id": x.get("id"), "path": x.get("path"), "url": f["url"] if f else None, "file": f,
-                "kind": x.get("kind"), "name": x.get("name") or "", "tags": x.get("tags") or [], "about": x.get("about") or "",
+                "kind": x.get("kind"), "seconds": x.get("seconds"), "cut_from": x.get("cut_from"), "name": x.get("name") or "", "tags": x.get("tags") or [], "about": x.get("about") or "",
                 "cast": x.get("cast") or [], "locations": x.get("locations") or [],
                 "scenes": x.get("scenes") or [], "used_by": used.get(x.get("id"), []),
                 "wanted": bool(x.get("wanted")), "route": x.get("route"), "surface": x.get("surface"),
@@ -6098,12 +6115,13 @@ class App:
         if ln is None:
             return None
         voice = fp.line_voice(L.data, ln)
-        sounds = fp.line_sounds(sc, lid)
+        sounds, clip = fp.line_sounds(sc, lid), fp.recordings.of(L.data, ln)
         lines = [f"line {q(lid)} of scene {q(sid)}, spoken by {q(ln.get('who'))}", f"text {q(ln.get('text'))}",
                  (f"voice {q(voice)}" + (" (the line's own)" if ln.get("voice_id") else " (the speaker's)"))
                  if voice else "no voice",
                  f"at {q(ln['at_s'])} s" if ln.get("at_s") is not None else "no time on the scene's clock",
                  f"note {q(ln['note'])}" if ln.get("note") else "",
+                 f"its own recording is library {q(clip['id'])}, {q(clip.get('path'))}: the paid runs that film it send it" if clip else "",
                  ("sounds made from it " + ", ".join(
                      q(x.get("id")) + (" current" if fp.sound_is_current(L.data, ln, x) else " out of date")
                      for x in sounds)) if sounds else "no sound made from it"]
