@@ -35,7 +35,7 @@ function setCampaignFile(ctx, now) {
   promptDialog({
     title: "Campaign file", label: "Campaign file", initial: now || "", placeholder: "C:\\Notes\\campaign.md", required: !now,
     text: "The full path of your own campaign file on this PC, a .md or .txt outside this platform. Claude drafts on a copy; the file is written only when you press Write.",
-    act: (v) => api.set(ctx().project, { op: "project.set", campaign_file: v }),
+    save: (v) => api.set(ctx().project, { op: "project.set", campaign_file: v }),
   }).then((v) => (v === null ? null : ctx().refreshAll().catch(() => {})));
 }
 

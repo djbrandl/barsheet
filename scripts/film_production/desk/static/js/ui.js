@@ -348,11 +348,11 @@ export function confirmDialog({ title = "Confirm", text = "", confirmLabel = "Co
 
 /** Ask for one piece of text. Resolves with the text (trimmed), or null when cancelled. */
 /**
- * A one-field dialog. Resolves the typed value, or null when backed out. With `act` (async value -> anything), the
+ * A one-field dialog. Resolves the typed value, or null when backed out. With `save` (async value -> anything), the
  * dialog does the write itself: a refusal shows its sentence (and any further lines) under the field, and the dialog
  * stays open with what was typed.
  */
-export function promptDialog({ title = "", text = "", label = "", required = false, multiline = false, confirmLabel = "Save", kind = "primary", initial = "", placeholder = "", type = "text", act = null } = {}) {
+export function promptDialog({ title = "", text = "", label = "", required = false, multiline = false, confirmLabel = "Save", kind = "primary", initial = "", placeholder = "", type = "text", save = null } = {}) {
   return new Promise((resolve) => {
     let answer = null;
     let busy = false;
@@ -371,10 +371,10 @@ export function promptDialog({ title = "", text = "", label = "", required = fal
         control.focus();
         return;
       }
-      if (act) {
+      if (save) {
         busy = true;
         try {
-          await act(value);
+          await save(value);
         } catch (e) {
           busy = false;
           add(problem, h("div", {}, errorText(e)),
