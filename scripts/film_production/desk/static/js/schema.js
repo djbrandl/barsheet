@@ -538,7 +538,7 @@ export const ACTS = {
  },
  "check_gemini": {
   "words": "Check with Gemini",
-  "icon": "look"
+  "icon": "find"
  },
  "describe": {
   "words": "Describe picture",

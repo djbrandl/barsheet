@@ -83,7 +83,7 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "unlock": ("Unlock", "lock"),
     "ask": ("Ask Claude", "chat"),
     "check": ("Check with Claude", "touches"),
-    "check_gemini": ("Check with Gemini", "look"),
+    "check_gemini": ("Check with Gemini", "find"),
     "describe": ("Describe picture", "picture"),
     "update": ("Update", "refresh"),
     "price": ("Get price", "money"),
