@@ -1680,7 +1680,9 @@ FIELD_OPS = {
                                                   *SCENE_FIELDS, Arg("film", "id", "--film")), _scene_key),
     "scene.copy": Op(("scene", P, "copy", "{sid}"), (SCENE_ARG,), _added("scenes", "scene")),
     "scene.remove": Op(("scene", P, "remove", "{sid}"), (SCENE_ARG,), _scene_key),
-    "scene.cut": Op(("scene", P, "cut", "{sid}", "{step}"), (SCENE_ARG, Arg("step", "choice", required=True, choices=cut.STEPS), Arg("shot", "id", "--shot")),
+    "scene.cut": Op(("scene", P, "cut", "{sid}", "{step}"), (SCENE_ARG, Arg("step", "choice", required=True, choices=cut.STEPS), Arg("shot", "id", "--shot"),
+                                                             Arg("from", "num", "--from"), Arg("to", "num", "--to"),
+                                                             Arg("lead", "num", "--lead", lo=-3600.0), Arg("tail", "num", "--tail", lo=-3600.0)),
                     lambda v, b, a: f"timeline:{v['sid']}"),
     # who makes a property: hand (kept as it is) or ai (may be reworked)
     "made.set": Op(("made", P, "{item}", "{keys}", "{by}"), (Arg("item", "name", required=True), Arg("keys", "name", required=True),
@@ -3076,8 +3078,10 @@ class App:
         story = self.story_scene(L, name, base, sc)
         timed = [s for s in cut.arranged(sc, story["shots"]) if s["range_s"]]
         off = cut.left_off(sc, story["shots"])
-        by_hand = {"moved": bool(sc.get("cut_order") or off), "off": [s["id"] for s in story["shots"] if s["id"] in off]}
-        shots = [{"id": s["id"], "short": s["short"], "start_s": s["range_s"][0], "end_s": s["range_s"][1],
+        trimmed = [s["id"] for s in timed if (on := cut.on_the_cut(sc, s["id"])) and cut.trim_of(sc, on[1], s["id"])]
+        by_hand = {"moved": bool(sc.get("cut_order") or off), "trimmed": trimmed, "off": [s["id"] for s in story["shots"] if s["id"] in off]}
+        planned = {s["id"]: s["range_s"][1] - s["range_s"][0] for s in story["shots"] if s["range_s"]}
+        shots = [{"id": s["id"], "short": s["short"], "start_s": s["range_s"][0], "end_s": s["range_s"][1], "planned_s": planned[s["id"]],
                   "size": s["size"], "lens": s["lens"], "move": s["move"],
                   "thumb": (s["pictures"]["still"] or s["pictures"]["plate"]
                             or (s["pictures"]["previs"] or [None])[0])} for s in timed]
@@ -3089,10 +3093,29 @@ class App:
 
         def lay(carrier) -> list[dict]:
             """cut.lay as the page plays it: each piece with its take, playable or not."""
-            return [{"job": x["job"]["id"], **{k: x[k] for k in ("start_s", "end_s", "in_s", "shots")},
+            return [{"job": x["job"]["id"], **{k: x[k] for k in ("start_s", "end_s", "in_s", "lead_s", "tail_s", "shots")},
                      "take": x["take"] and {**{k: x["take"].get(k) for k in ("n", "verdict", "usd", "date")},
                                             "file": self.file_obj(name, base, x["take"].get("path"))}}
                     for x in cut.lay(sc, story["shots"], story["history"], carrier)]
+
+        def heard(length) -> list[dict]:
+            """cut.heard of the cut: the takes' own sound that starts or ends apart from its picture."""
+            return [{**{k: x[k] for k in ("start_s", "end_s", "in_s", "of")}, "job": x["job"]["id"], "n": x["take"]["n"],
+                     "file": self.file_obj(name, base, x["take"].get("path"))}
+                    for x in cut.heard(cut.lay(sc, story["shots"], story["history"]), length)]
+
+        def trim(shot_id) -> dict | None:
+            """The part of its take's file a shot plays on the cut, and what the director set by eye; None: no take of it is there."""
+            at = cut.source_of(sc, story["shots"], shot_id)
+            if not at:
+                return None
+            jb, t = cut.on_the_cut(sc, shot_id)
+            f = self.file_obj(name, base, t.get("path"))
+            set_ = cut.trim_of(sc, t, shot_id)
+            others = [(s["id"], p) for s in story["shots"] if s["id"] != shot_id and (on := cut.on_the_cut(sc, s["id"])) and on[1] is t
+                      and (p := cut.source_of(sc, story["shots"], s["id"]))]
+            return {"job": jb["id"], "n": t["n"], "in_s": at[0], "out_s": at[1], "lead_s": set_.get("lead_s") or 0, "tail_s": set_.get("tail_s") or 0,
+                    "set": bool(set_), "file": f, "others": [{"shot": s, "in_s": p[0], "out_s": p[1]} for s, p in others]}
 
         pieces, by_job = lay(cut.carried), {jb["id"]: jb for jb in sc["jobs"]}
         jobs = []
@@ -3138,7 +3161,8 @@ class App:
                 "scenes": [{"id": s["id"], "name": s.get("name"), "film": s.get("film")} for s in scenes],
                 "fps": fmt.get("fps") or 24, "aspect": fmt.get("aspect"), "bar_s": bar_s, "bpm": fmt.get("bpm"),
                 "meter": fmt.get("meter"), "length_s": length, "structure": structure, "shots": shots, "by_hand": by_hand,
-                "guide": guide, "animatic": animatic, "jobs": jobs, "cut": (cut_ := lay(cut.on_the_cut)),
+                "guide": guide, "animatic": animatic, "jobs": jobs, "cut": (cut_ := lay(cut.on_the_cut)), "heard": heard(length),
+                "trims": {s["id"]: x for s in timed if (x := trim(s["id"]))},
                 "newest": lay(lambda sc_, shot: cut.newest(sc_, shot, newest_of)),
                 "said": self.cut_said(sc, cut_), "audio": audio, "notes": notes}
 
@@ -3431,13 +3455,16 @@ class App:
             t = self.timeline(name, sc["id"], film["id"])
             off += self.takes_off_the_cut(name, base, sc, t["cut"])
             full = lambda f: posix(fp.abs_path(L, f["path"]).resolve()) if f and f["exists"] else None
-            takes_ = [{"job": x["job"], "n": x["take"]["n"], **{k: x[k] for k in ("start_s", "end_s", "in_s")},
+            apart = {i for x in t["heard"] for i in x["of"]}
+            takes_ = [{"job": x["job"], "n": x["take"]["n"], "apart": i in apart, **{k: x[k] for k in ("start_s", "end_s", "in_s")},
                        "shots": [cut.short_id(sc, s) for s in x["shots"]], "file": full(x["take"]["file"])}
-                      for x in t["cut"] if self.plays(x)]
+                      for i, x in enumerate(t["cut"]) if self.plays(x)]
+            own = [{"id": f"{x['job']}/{x['n']}", "label": f"the own sound of take {x['n']} of {x['job']}", "at_s": x["start_s"], "in_s": x["in_s"], "end_s": x["end_s"],
+                    "gain_db": 0, "mute": False, "own": True, "file": full(x["file"])} for x in t["heard"]]
             scenes.append({"id": sc["id"], "length_s": t["length_s"] if t["shots"] or t["jobs"] else 0,
                            "takes": takes_,
-                           "sounds": [{**{k: x[k] for k in ("id", "label", "at_s", "in_s", "gain_db", "mute")},
-                                       "file": full(x["file"])} for x in t["audio"]]})
+                           "sounds": [*own, *({**{k: x[k] for k in ("id", "label", "at_s", "in_s", "gain_db", "mute")},
+                                               "file": full(x["file"])} for x in t["audio"])]})
         if not any(s["takes"] for s in scenes):
             if off:
                 raise HttpError(400, "None of this film's approved takes is on its cut, so there is no cut to export.", off)
@@ -3449,7 +3476,9 @@ class App:
         with ThreadPoolExecutor(8) as pool:
             facts = dict(zip(files, pool.map(lambda f: review_run.probe(tool, Path(f)) or {}, files)))
         for x in rows:
-            x["dur_s"], x["sound"] = facts.get(x["file"], {}).get("duration"), facts.get(x["file"], {}).get("sound")
+            x["dur_s"], x["sound"] = facts.get(x["file"], {}).get("duration"), facts.get(x["file"], {}).get("sound") and not x.get("apart")
+        for s in scenes:  # a silent take has no sound to lay apart
+            s["sounds"] = [x for x in s["sounds"] if not x.get("own") or x["sound"]]
         titles = dict.fromkeys((str(L.data.get("title") or name), str(film.get("title") or film["id"])))  # often the same
         out = edit_list.build(": ".join(titles),
                               positive_number((L.data.get("format") or {}).get("fps")) or 24, scenes)

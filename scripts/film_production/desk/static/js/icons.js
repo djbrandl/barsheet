@@ -48,6 +48,8 @@ const PATHS = {
   pause: "M8 5v14 M16 5v14",
   toStart: "M6 5v14 M18 5.5v13L9 12z",
   back: "M15 5l-7 7 7 7",
+  startHere: "M9 4H5v16h4 M10 12h10 M16 8l4 4-4 4",
+  endHere: "M15 4h4v16h-4 M14 12H4 M8 8l-4 4 4 4",
   forward: "M9 5l7 7-7 7",
   loop: "M4 11.5V10a3.5 3.5 0 0 1 3.5-3.5H20 M16.5 3L20 6.5 16.5 10 M20 12.5V14a3.5 3.5 0 0 1-3.5 3.5H4 M7.5 14L4 17.5 7.5 21",
   mute: "M3 9.5h3.5L11 5.5v13l-4.5-4H3z M15 9l6 6 M21 9l-6 6",

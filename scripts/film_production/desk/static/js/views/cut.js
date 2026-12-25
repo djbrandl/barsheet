@@ -22,6 +22,7 @@ import { ref, isIn, mark, stateSays, fieldOf } from "../kinds.js";
 import { titleOf, shortTitle, known, say } from "../names.js";
 import { sizeWords } from "../words.js";
 import { cutWatch } from "../cutwatch.js";
+import { trimmer } from "../trimmer.js";
 
 const DEFAULT_FPS = 24;
 const SPEEDS = [0.5, 1];
@@ -134,7 +135,11 @@ function normalize(raw) {
   const bpm = num(d.bpm, 0);
   const sc = d.scene && typeof d.scene === "object" ? d.scene : {};
   const byStart = (a, b) => a.start - b.start || a.end - b.end;
-  const pieces = (list) => objs(list).map((p) => { const sp = spanOf(p); return sp && { job: str(p.job), ...sp, in: num(p.in_s), take: takeOf(p.take) }; }).filter(Boolean);
+  const pieces = (list) => objs(list).map((p) => { const sp = spanOf(p); return sp && { job: str(p.job), ...sp, in: num(p.in_s), apart: false, take: takeOf(p.take) }; }).filter(Boolean);
+  // the takes' own sound where it starts or ends apart from its picture: those pieces are silent themselves
+  const heard = objs(d.heard).map((x) => { const sp = spanOf(x); return sp && { ...sp, in: num(x.in_s), file: x.file && typeof x.file === "object" ? x.file : null }; }).filter(Boolean);
+  const apart = new Set(objs(d.heard).flatMap((x) => (Array.isArray(x.of) ? x.of : [])));
+  const cut = objs(d.cut).flatMap((p, i) => pieces([p]).map((x) => ({ ...x, apart: apart.has(i) })));
   return {
     scene: { id: str(sc.id), name: str(sc.name) },
     scenes: objs(d.scenes).map((s) => ({ id: str(s.id), name: str(s.name) })).filter((s) => s.id),
@@ -151,9 +156,13 @@ function normalize(raw) {
     }).filter(Boolean).sort(byStart),
     shots: objs(d.shots).map((s) => {
       const sp = spanOf(s);
-      return sp && { id: str(s.id), short: str(s.short) || str(s.id), size: str(s.size), lens: s.lens, move: str(s.move), thumb: s.thumb && typeof s.thumb === "object" ? s.thumb : null, ...sp };
+      return sp && { id: str(s.id), short: str(s.short) || str(s.id), size: str(s.size), lens: s.lens, move: str(s.move), thumb: s.thumb && typeof s.thumb === "object" ? s.thumb : null, planned: num(s.planned_s, sp.end - sp.start), ...sp };
     }).filter(Boolean).sort(byStart),
-    byHand: { moved: !!(d.by_hand && d.by_hand.moved), off: d.by_hand && Array.isArray(d.by_hand.off) ? d.by_hand.off.map(str) : [] },
+    byHand: { moved: !!(d.by_hand && d.by_hand.moved), off: d.by_hand && Array.isArray(d.by_hand.off) ? d.by_hand.off.map(str) : [], trimmed: d.by_hand && Array.isArray(d.by_hand.trimmed) ? d.by_hand.trimmed.map(str) : [] },
+    trims: new Map(Object.entries(d.trims && typeof d.trims === "object" ? d.trims : {}).filter(([, x]) => x && x.file && playable(x.file, "video")).map(([id, x]) => [id, {
+      job: str(x.job), n: x.n, in: num(x.in_s), out: num(x.out_s), lead: num(x.lead_s), tail: num(x.tail_s), set: x.set === true, url: x.file.url, bytes: num(x.file.bytes, NaN),
+      others: objs(x.others).map((o) => ({ shot: str(o.shot), in: num(o.in_s), out: num(o.out_s) })),
+    }])),
     guide: versionOf(d.guide),
     animatic: versionOf(d.animatic),
     jobs: objs(d.jobs).map((j) => {
@@ -164,7 +173,8 @@ function normalize(raw) {
         counts: { total: num(c.total), pending: num(c.waits), approved: num(c.approved), rejected: num(c.rejected) },
       };
     }).filter(Boolean),
-    cut: pieces(d.cut),
+    cut,
+    heard,
     newest: pieces(d.newest),
     said: texts(d.said),
     audio: objs(d.audio).map((a) => ({
@@ -246,7 +256,7 @@ function buildSegments(D, mode, lens) {
       if (e - s <= 1e-3) continue;
       fill(c, s);
       const over = e - p.last > SHORT_S ? clamp(p.last, s, e) : e;
-      push({ start: s, end: over, kind: "video", url: p.take.file.url, mediaAt: p.in + (s - p.start), label: `${titleOf(`take:${p.job}/${p.take.n}`)}${p.waits ? ", not in the cut yet" : ""}` });
+      push({ start: s, end: over, kind: "video", url: p.take.file.url, mediaAt: p.in + (s - p.start), apart: mode === "cut" && p.apart, label: `${titleOf(`take:${p.job}/${p.take.n}`)}${p.waits ? ", not in the cut yet" : ""}` });
       if (over < e) push({ start: over, end: e, kind: "none", url: null, mediaAt: 0, label: `${titleOf(`take:${p.job}/${p.take.n}`)} is over: it is ${round(e - over, 1)} s shorter than its shots` });
       c = e;
     }
@@ -258,7 +268,7 @@ function buildSegments(D, mode, lens) {
   for (const seg of out) {
     const last = merged[merged.length - 1];
     if (last && last.kind === seg.kind && last.url === seg.url && last.label === seg.label && Math.abs(last.end - seg.start) < 1e-6 &&
-        (seg.kind !== "video" || Math.abs((last.mediaAt - last.start) - (seg.mediaAt - seg.start)) < 1e-6)) {
+        !last.apart === !seg.apart && (seg.kind !== "video" || Math.abs((last.mediaAt - last.start) - (seg.mediaAt - seg.start)) < 1e-6)) {
       last.end = seg.end;
     } else {
       merged.push({ ...seg });
@@ -355,7 +365,8 @@ function sync(mine, force) {
   const L = D.length;
   const t = Math.min(clockNow(E), L);
   const playing = E.playing;
-  const seg = segmentAt(E.segs, t, L);
+  const look = !playing && E.look; // a frame of a take looked at while it is trimmed, wherever the playhead is
+  const seg = look ? { start: t, end: t, kind: "video", url: look.url, mediaAt: look.at, label: look.label } : segmentAt(E.segs, t, L);
   const [va, vb] = E.vids;
   let shown = null;
   let showImg = false;
@@ -378,7 +389,7 @@ function sync(mine, force) {
     const other = E.vids[1 - E.cur];
     if (!other.paused) other.pause();
     if (!other.muted) other.muted = true;
-    if (v.muted !== !E.ownSound) v.muted = !E.ownSound;
+    if (v.muted !== (!E.ownSound || !!seg.apart)) v.muted = !E.ownSound || !!seg.apart;
     setRateOn(v, E.rate);
     const target = seg.mediaAt + (t - seg.start);
     if (v._failed) {
@@ -390,7 +401,7 @@ function sync(mine, force) {
     }
     shown = v;
     // park the other element on the next piece of video so the cut is a swap
-    const next = nextVideoAfter(E.segs, seg);
+    const next = look ? null : nextVideoAfter(E.segs, seg);
     if (next) {
       if (other._url !== next.url) loadInto(other, next.url, next.mediaAt);
       else if (!other._failed && other.readyState >= 1 && !other.seeking && Math.abs(other.currentTime - next.mediaAt) > DRIFT_S) other.currentTime = next.mediaAt;
@@ -436,6 +447,31 @@ function sync(mine, force) {
     const target = started ? t - rec.at + rec.in : rec.in;
     drive(rec.el, target, playing && started, force);
   }
+  for (const own of E.own.values()) {
+    const on = mine.source === "cut" && t >= own.start && t < own.end;
+    if (own.el.muted !== !E.ownSound) own.el.muted = !E.ownSound;
+    setRateOn(own.el, E.rate);
+    drive(own.el, own.in + (on ? t - own.start : 0), playing && on, force);
+  }
+}
+
+/** One sound element for each stretch of a take's own sound that does not simply go with its picture. */
+function reconcileOwn(mine) {
+  const E = mine.eng;
+  const want = new Map(mine.D.heard.filter((x) => playable(x.file, "video")).map((x) => [JSON.stringify([x.file.url, x.start, x.end, x.in]), x]));
+  for (const [key, own] of E.own) if (!want.has(key)) { silence(own.el); E.own.delete(key); }
+  for (const [key, x] of want) {
+    if (E.own.has(key)) continue;
+    const el = h("audio", { preload: "auto" });
+    el.src = x.file.url;
+    E.own.set(key, { ...x, el });
+  }
+}
+
+function silence(el) {
+  el.pause();
+  el.removeAttribute("src");
+  el.load();
 }
 
 // ----------------------------------------------------------------------------- transport
@@ -450,6 +486,7 @@ function play(mine) {
   E.t0 = t;
   E.p0 = performance.now();
   E.playing = true;
+  E.look = null;
   sync(mine, true);
   paint(mine);
   reflect(mine);
@@ -479,6 +516,7 @@ function seek(mine, x) {
   const E = mine.eng;
   const L = mine.D ? mine.D.length : 0;
   const t = clamp(Number(x) || 0, 0, L);
+  E.look = null;
   if (!E.playing) return halt(mine, t);
   if (t >= L) return halt(mine, L); // a seek to the end is the end of the scene
   E.t0 = t;
@@ -561,6 +599,7 @@ function readLengths(mine) {
       mine.eng.mediaSig = JSON.stringify(mine.eng.segs);
       renderRows(mine);
       renderFacts(mine);
+      renderTrim(mine);
       if (!mine.eng.playing) sync(mine, true);
       paint(mine);
     }, { once: true });
@@ -596,6 +635,7 @@ function paint(mine) {
   setText(els.now, E.nowText);
   setText(els.msg, E.msg || "");
   els.msg.classList.toggle("red", !!E.msgRed);
+  if (!E.look) mine.trim.cursor(inTake(mine, t));
   const x = LABEL_W + t * mine.zoom;
   const left = `${x}px`;
   if (els.playhead.style.left !== left) els.playhead.style.left = left;
@@ -834,6 +874,7 @@ function newState(el, ctx) {
     return v;
   };
   return {
+    trim: { draw() {}, cursor() {}, here() {}, flush() {}, busy: () => false }, trimSig: "null", // the trimmer, once the page is built
     root: el, ctx, project: ctx.project, film: ctx.film, D: null, seq: 0, built: false, dead: false,
     lens: new Map(), source: "cut", zoom: null, selected: null, holds: new Map(), drag: null, rowsPending: false,
     focusKey: null, uploading: false, report: [], inbox: null, inboxSeq: 0, kindSeq: 0,
@@ -841,6 +882,7 @@ function newState(el, ctx) {
     eng: {
       playing: false, t: 0, t0: 0, p0: 0, rate: 1, raf: 0, segs: [], mediaSig: "", cur: 0,
       vids: [mkVideo(), mkVideo()], imgUrl: null, imgFailed: false, ownSound: true, actx: null, audio: new Map(),
+      own: new Map(), look: null,
       nowText: "", msg: "", msgRed: false,
     },
   };
@@ -876,6 +918,10 @@ function resetForScene(mine) {
   E.imgFailed = false;
   for (const rec of E.audio.values()) destroyRec(rec);
   E.audio.clear();
+  for (const own of E.own.values()) silence(own.el);
+  E.own.clear();
+  E.look = null;
+  mine.trim.draw(null);
   mine.selected = null;
   mine.holds.clear();
   if (mine.drag) mine.drag.cleanup();
@@ -906,6 +952,7 @@ function apply(mine, D) {
   E.segs = segs;
   E.mediaSig = sig;
   reconcileAudio(mine);
+  reconcileOwn(mine);
   if (!chosen(mine)) mine.selected = null;
 
   renderHead(mine);
@@ -914,6 +961,7 @@ function apply(mine, D) {
   renderSound(mine);
   renderFacts(mine);
   renderBar(mine);
+  renderTrim(mine);
   // playing: the next frame applies any change without a stop; paused: park everything now
   if (!E.playing) sync(mine, true);
   paint(mine);
@@ -1003,8 +1051,7 @@ function build(mine) {
     small: true,
     onClick: () => {
       E.ownSound = !E.ownSound;
-      const v = E.vids[E.cur];
-      v.muted = !E.ownSound;
+      sync(mine, false);
       reflect(mine);
     },
   });
@@ -1022,12 +1069,35 @@ function build(mine) {
     zoomBy(mine, e.deltaY < 0 ? 1.25 : 0.8, e.clientX);
   };
   els.lanes.addEventListener("wheel", mine.onWheel, { passive: false });
-  const zoom = h("div", { class: "row tl-zoom", title: "Space plays, left and right step a frame, shift steps a bar, Home goes to the start. Ctrl and the wheel zoom." },
+  const zoom = h("div", { class: "row tl-zoom", title: "Space plays, left and right step a frame, shift steps a bar, Home goes to the start. With a shot chosen, I starts it and O ends it at the frame you see. Ctrl and the wheel zoom." },
     h("span", { class: "faint small" }, "Zoom"),
     h("div", { class: "tl-seg", attrs: { role: "group", "aria-label": "Zoom" } },
       button(act("zoom_out", "Out"), { small: true, onClick: () => zoomBy(mine, 1 / ZOOM_STEP) }),
       button(act("zoom_in", "In"), { small: true, onClick: () => zoomBy(mine, ZOOM_STEP) }),
       button(act("zoom_fit", "Whole scene"), { small: true, onClick: () => { fitZoom(mine); renderRows(mine); els.lanes.scrollLeft = 0; paint(mine); } })));
+  mine.trim = trimmer({
+    show: (at) => {
+      const s = chosen(mine);
+      const x = s && mine.D.trims.get(s.id);
+      pause(mine);
+      E.look = at === null || !x ? null : { url: x.url, at, label: `${titleOf(`shot:${s.id}`)}, ${round(at, 2)} s into its take` };
+      sync(mine, true);
+      paint(mine);
+    },
+    save: (v, k, shot) => saveTrim(mine, v, k, shot),
+    whole: () => arrange(mine, { step: "whole", shot: chosen(mine).id }, "It plays the part that was planned."),
+    playIt: () => {
+      const s = chosen(mine);
+      if (!s) return;
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); // space then pauses it
+      seek(mine, s.x.start - 1.5);
+      play(mine);
+    },
+    wave: async (x) => {
+      const w = Number.isFinite(x.bytes) && x.bytes <= WAVE_MAX_BYTES ? await waveFor(x.url, x.bytes) : null;
+      return w && waveCanvas({ wave: w, dur: w.dur, in: 0 }, 1200);
+    },
+  });
   els.facts = h("div", { class: "col-p tl-facts" });
   els.sound = h("div", {});
   els.editList = h("div", { class: "fm-out" }, h("p", { class: "muted" }, FILM_WORDS));
@@ -1038,17 +1108,52 @@ function build(mine) {
       h("div", { class: "tl-top" },
         h("div", { class: "col-p tl-watch" }, h("div", { class: "tl-stage" }, els.monitor, els.now), opts),
         els.facts),
-      h("div", { class: "tl-low" }, h("div", { class: "row wrap tl-run" }, els.transport, zoom), els.lanes)));
+      h("div", { class: "tl-low" }, h("div", { class: "row wrap tl-run" }, els.transport, zoom), mine.trim.el, els.lanes)));
   mine.built = true;
 }
 
 // ----------------------------------------------------------------------------- the facts beside the picture
 /** What is chosen on the lanes: `<kind>:<id>` (audio, job, shot), or null for the scene. */
 function select(mine, key) {
+  mine.trim.flush();
   mine.selected = mine.selected === key ? null : key;
+  mine.eng.look = null;
   renderRows(mine);
   renderFacts(mine);
   renderBar(mine);
+  renderTrim(mine);
+  if (!mine.eng.playing) sync(mine, true);
+  paint(mine);
+}
+
+// ----------------------------------------------------------------------------- trimming the chosen shot
+/** Where in its take's file the chosen shot is at a time of the scene; null when the playhead is not on it. */
+function inTake(mine, t) {
+  const s = chosen(mine);
+  const x = s && s.kind === "shot" && mine.D.trims.get(s.id);
+  return x && t >= s.x.start - 1e-6 && t <= s.x.end + 1e-6 ? x.in + (t - s.x.start) : null;
+}
+
+function renderTrim(mine) {
+  const s = chosen(mine);
+  const x = s && s.kind === "shot" && mine.D.trims.get(s.id);
+  const len = x ? mine.lens.get(x.url) : 0; // read once from the file (readLengths)
+  const p = x && { shot: s.id, trim: x, len, fps: mine.D.fps, planned: s.x.planned };
+  const sig = JSON.stringify(len > 0 ? p : null);
+  if (mine.trimSig === sig) return;
+  mine.trimSig = sig;
+  mine.trim.draw(len > 0 ? p : null);
+}
+
+/** One save of a trim, and the picture where the hand left it. */
+async function saveTrim(mine, v, k, shot) {
+  const at = k === "out" ? (s) => s.end - 1 / mine.D.fps : (s) => s.start;
+  const how = k === "lead" ? { lead: v.lead } : k === "tail" ? { tail: v.tail } : { from: v.in, to: v.out, lead: v.lead, tail: v.tail };
+  const sound = k === "lead" || k === "tail";
+  await arrange(mine, { step: "trim", shot, ...how }, sound ? "Its sound is trimmed." : "It is trimmed.", sound);
+  if (T !== mine || mine.trim.busy()) return;
+  const s = mine.D.shots.find((y) => y.id === shot);
+  if (s && !mine.eng.playing) seek(mine, at(s));
 }
 
 /** The chosen thing as the cut has it: {kind, id, x}, or null. */
@@ -1088,7 +1193,7 @@ function sceneFacts(mine) {
     without.length ? h("p", {}, `${without.length === 1 ? `${titleOf(`job:${without[0].id}`)} has` : `${without.length} runs have`} no take in the cut yet. `, without.some((j) => j.counts.pending) ? h("a", { class: "chip", href: hashTo(mine.project, "shoot", without.find((j) => j.counts.pending).id) }, "Choose one") : null) : null,
     gapsOf(D, mine.source, mine.lens).map((g) => h("p", {}, `${titleOf(`take:${g.job}/${g.n}`)} ends ${round(g.end - g.start, 1)} s before its shots do. The picture is empty from ${fmt.tc(g.start)}.`)),
     D.said.map((x) => h("p", { class: "muted" }, say(x))),
-    !D.byHand.moved ? null : h("p", {}, "You changed which shots play here, or their order. ", button(act("put_back", "Put back as planned"), { small: true, onClick: () => arrange(mine, { step: "planned" }, "It plays as planned.") })),
+    !D.byHand.moved && !D.byHand.trimmed.length ? null : h("p", {}, D.byHand.trimmed.length ? `You trimmed ${D.byHand.trimmed.length === 1 ? titleOf(`shot:${D.byHand.trimmed[0]}`) : `${D.byHand.trimmed.length} shots`}${D.byHand.moved ? ", and changed which shots play or their order" : ""}. ` : "You changed which shots play here, or their order. ", button(act("put_back", "Put back as planned"), { small: true, onClick: () => arrange(mine, { step: "planned" }, "It plays as planned.") })),
     D.byHand.off.map((id) => h("p", {}, `${titleOf(`shot:${id}`)} is left out. `, button(act("put_back", "Put it back"), { small: true, onClick: () => arrange(mine, { step: "on", shot: id }, "It is back in the cut.") }))),
     h("h2", {}, "Add a sound"), mine.els.sound,
     D.notes.length ? [h("h2", {}, "Notes"), D.notes.map((n) => h("div", { class: "st-note" }, button(fmt.tc(n.t), { small: true, kind: "ghost", title: "Go to this moment", onClick: () => seek(mine, n.t) }), " ", say(n.text)))] : null,
@@ -1111,7 +1216,8 @@ function takeFacts(mine, j) {
 
 function shotFacts(mine, s) {
   const on = mine.D.jobs.filter((j) => s.start < j.end && s.end > j.start);
-  return [links([LINKS.shot.scene, [ref(`scene:${mine.D.scene.id}`, hashTo(mine.project, "storyboard", mine.D.scene.id))]], [LINKS.shot.job, refList(on.map((j) => `job:${j.id}`), (k) => hashTo(mine.project, "shoot", k.slice(4))), "no run yet"]),
+  return [mine.D.trims.has(s.id) ? h("p", { class: "muted" }, "Trim it above the timeline: drag its ends, or play and press Start it here and End it here.") : h("p", { class: "muted" }, "Once a take of it is used, it can be trimmed here."),
+    links([LINKS.shot.scene, [ref(`scene:${mine.D.scene.id}`, hashTo(mine.project, "storyboard", mine.D.scene.id))]], [LINKS.shot.job, refList(on.map((j) => `job:${j.id}`), (k) => hashTo(mine.project, "shoot", k.slice(4))), "no run yet"]),
     props(mine.ctx, `shot:${s.id}`, [sayRow(fieldOf("shot", "range_s").label, span(s)), s.size ? sayRow(fieldOf("shot", "size").label, sizeWords(s.size)) : null, s.lens ? sayRow("Lens", lensWords(s.lens)) : null, s.move ? sayRow(fieldOf("shot", "move").label, s.move === "HOLD" ? "Holds still" : s.move) : null])];
 }
 
@@ -1165,12 +1271,12 @@ async function dropSound(mine, a) {
   await afterWrite(mine, mine.project);
 }
 
-/** One change of the order the cut plays its shots in, with its Undo. The sounds stay where they are. */
-async function arrange(mine, how, said) {
+/** One change of what the cut plays of its shots, with its Undo. Voices and sounds keep their moment in the picture; the song stays. */
+async function arrange(mine, how, said, still = false) {
   const res = await attempt(() => api.set(mine.project, { op: "scene.cut", sid: mine.D.scene.id, ...how }));
   if (!res) return;
   if (T === mine && how.step === "off") mine.selected = null;
-  afterSave(mine.ctx, res, `${said}${mine.D.audio.length ? " Sounds stay where they are." : ""}`, { after: () => afterWrite(mine, mine.project) });
+  afterSave(mine.ctx, res, `${said}${still || !mine.D.audio.some((a) => a.kind !== "song") ? "" : how.step === "off" ? " Sounds laid under it stay." : " The sounds under the picture keep their moment."}`, { after: () => afterWrite(mine, mine.project) });
   await afterWrite(mine, mine.project);
 }
 
@@ -1834,6 +1940,10 @@ function onKeyDown(e) {
     case "Home":
       seek(mine, 0);
       break;
+    case "i":
+    case "o":
+      mine.trim.here(e.key === "i" ? "in" : "out");
+      break;
     default:
       return;
   }
@@ -1891,6 +2001,7 @@ export default {
 
   unmount() {
     const mine = T;
+    if (mine && mine.trim) mine.trim.flush(); // key presses not saved yet
     T = null;
     document.removeEventListener("keydown", onKeyDown);
     document.removeEventListener("keyup", onKeyUp);
@@ -1910,6 +2021,8 @@ export default {
     for (const v of E.vids) unload(v);
     for (const rec of E.audio.values()) destroyRec(rec);
     E.audio.clear();
+    for (const own of E.own.values()) silence(own.el);
+    E.own.clear();
     if (E.actx) {
       E.actx.close().catch(() => {});
       E.actx = null;

@@ -1726,7 +1726,7 @@ def test_the_cut_plays_its_shots_in_the_order_the_director_gives_them(pdesk):
     at = lambda: d.get("/api/projects/beta/timeline?scene=s01")[1]
     rows = lambda t: [(s["short"], s["start_s"], s["end_s"]) for s in t["shots"]]
     first = at()
-    assert rows(first) == [("sh010", 0, 4), ("sh020", 4, 8)] and first["by_hand"] == {"moved": False, "off": []}
+    assert rows(first) == [("sh010", 0, 4), ("sh020", 4, 8)] and first["by_hand"] == {"moved": False, "trimmed": [], "off": []}
     ok(d, dict(op="scene.cut", sid="s01", step="later", shot="s01_sh010"))
     t = at()
     assert rows(t) == [("sh020", 0, 4), ("sh010", 4, 8)] and t["length_s"] == 8 and t["by_hand"]["moved"]
@@ -1737,6 +1737,26 @@ def test_the_cut_plays_its_shots_in_the_order_the_director_gives_them(pdesk):
     assert "only shot left" in refused(d, dict(op="scene.cut", sid="s01", step="off", shot="s01_sh020"))  # something has to play
     ok(d, dict(op="scene.cut", sid="s01", step="planned"))
     assert {k: v for k, v in at().items() if k != "audio"} == {k: v for k, v in first.items() if k != "audio"}
+
+
+def test_a_shot_is_trimmed_on_the_cut_and_its_sound_apart_from_it(pdesk):
+    d = pdesk
+    at = lambda: d.get("/api/projects/beta/timeline?scene=s01")[1]
+    first = at()
+    assert first["heard"] == [] and {k: (x["in_s"], x["out_s"], x["set"]) for k, x in first["trims"].items()} == {
+        "s01_sh010": (0, 4, False), "s01_sh020": (4, 8, False)}
+    ok(d, {"op": "scene.cut", "sid": "s01", "step": "trim", "shot": "s01_sh020", "from": 5, "to": 7.5, "lead": 0.5})
+    t = at()
+    assert [(s["short"], s["start_s"], s["end_s"]) for s in t["shots"]] == [("sh010", 0, 4), ("sh020", 4, 6.5)] and t["length_s"] == 6.5
+    assert [(p["start_s"], p["in_s"], p["lead_s"]) for p in t["cut"]] == [(0, 0, 0), (4, 5, 0.5)]
+    assert [(x["start_s"], x["end_s"], x["in_s"], x["of"]) for x in t["heard"]] == [(3.5, 6.5, 4.5, [1])]
+    assert t["by_hand"]["trimmed"] == ["s01_sh020"] and t["trims"]["s01_sh020"]["set"] and t["trims"]["s01_sh020"]["others"][0]["out_s"] == 4
+    ok(d, {"op": "scene.cut", "sid": "s01", "step": "trim", "shot": "s01_sh020", "tail": -1})          # what is not given stays
+    assert {k: at()["trims"]["s01_sh020"][k] for k in ("in_s", "out_s", "lead_s", "tail_s")} == {"in_s": 5, "out_s": 7.5, "lead_s": 0.5, "tail_s": -1}
+    assert "at least" in refused(d, {"op": "scene.cut", "sid": "s01", "step": "trim", "shot": "s01_sh020", "from": 7.5})
+    assert "where the shot starts" in refused(d, {"op": "scene.cut", "sid": "s01", "step": "trim", "shot": "s01_sh020"})
+    ok(d, {"op": "scene.cut", "sid": "s01", "step": "whole", "shot": "s01_sh020"})
+    assert at()["trims"] == first["trims"] and at()["length_s"] == 8
 
 
 def test_timeline_without_a_plan_uses_the_ledger_and_the_film_length(desk):

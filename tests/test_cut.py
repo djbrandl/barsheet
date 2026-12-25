@@ -151,3 +151,69 @@ def test_a_take_whose_shots_are_all_left_out_says_so():
     sc["cut_off"] = ["a"]
     laid = {x["job"]["id"] for x in cut.lay(sc, sc["shots"])}
     assert laid == {"j2"} and cut.off_the_cut(sc, sc["jobs"][0], sc["jobs"][0]["takes"][0], laid) == "its shots are left out of the cut"
+
+
+def test_a_shot_trimmed_by_eye_plays_that_part_of_its_take_and_the_rest_closes_up():
+    sc = scene(("j1", ["a", "b", "c"], [take(1, "approved", [("a", 3), ("b", 3), ("c", 3)])]))
+    t = sc["jobs"][0]["takes"][0]
+    assert cut.source_of(sc, sc["shots"], "s01_b") == (3, 6)
+    assert cut.set_trim(sc, t, "s01_b", {"in_s": 3.5, "out_s": 5})
+    assert not cut.set_trim(sc, t, "s01_b", {"in_s": 3.5, "out_s": 5})                    # the same again changes nothing
+    assert plays(sc) == [(["a"], 0, 3, 0), (["b"], 3, 4.5, 3.5), (["c"], 4.5, 7.5, 6)]
+    assert cut.source_of(sc, sc["shots"], "s01_b") == (3.5, 5) and cut.by_hand(sc)
+    cut.set_trim(sc, t, "s01_b", {"in_s": 2, "out_s": 7})                                 # longer than planned: the file has it
+    assert plays(sc) == [(["a"], 0, 3, 0), (["b"], 3, 8, 2), (["c"], 8, 11, 6)]
+    assert cut.arrange(sc, sc["shots"], "planned", None) and "trim" not in t and plays(sc) == [(["a", "b", "c"], 0, 9, 0)]
+
+
+def test_a_trim_is_of_its_take_alone():
+    sc = scene(("j1", ["a"], [take(1, "approved", [("a", 3)]), take(2, shots=[("a", 3)])]))
+    one, two = sc["jobs"][0]["takes"]
+    cut.set_trim(sc, one, "s01_a", {"in_s": 1, "out_s": 2})
+    cut.decide(sc["jobs"][0]["takes"], two, "approved")
+    assert plays(sc) == [(["a"], 0, 3, 0)] and not cut.by_hand(sc)
+    cut.decide(sc["jobs"][0]["takes"], one, "approved")
+    assert plays(sc) == [(["a"], 0, 1, 1)]                                               # used again, it has its trim again
+
+
+def test_a_takes_own_sound_starts_before_its_picture_or_goes_on_after_it():
+    sc = scene(("j1", ["a"], [take(1, "approved", [("a", 3)])]), ("j2", ["b"], [take(1, "approved", [("b", 3)])]))
+    a, b = (jb["takes"][0] for jb in sc["jobs"])
+    said = lambda: [(x["job"]["id"], x["start_s"], x["end_s"], x["in_s"], x["of"]) for x in cut.heard(cut.lay(sc, sc["shots"]), 6)]
+    assert said() == []                                                                  # each is heard with its picture
+    cut.set_trim(sc, b, "s01_b", {"in_s": 1, "out_s": 4, "lead_s": 0.5})
+    assert said() == [("j2", 2.5, 6, 0.5, [1])]
+    cut.set_trim(sc, a, "s01_a", {"in_s": 0, "out_s": 3, "tail_s": -0.5})
+    assert said() == [("j1", 0, 2.5, 0, [0]), ("j2", 2.5, 6, 0.5, [1])]
+    cut.set_trim(sc, b, "s01_b", {"in_s": 1, "out_s": 4, "lead_s": 5, "tail_s": 9})       # never before the file, nor past the scene
+    assert said()[1] == ("j2", 2, 6, 0, [1])
+
+
+def test_one_files_sound_is_not_heard_over_itself():
+    sc = scene(("j1", ["a", "b"], [take(1, "approved", [("a", 3), ("b", 3)])]))
+    cut.set_trim(sc, sc["jobs"][0]["takes"][0], "s01_b", {"in_s": 3, "out_s": 6, "lead_s": 1})
+    assert [(x["start_s"], x["end_s"], x["in_s"], x["of"]) for x in cut.heard(cut.lay(sc, sc["shots"]), 6)] == [(0, 6, 0, [0, 1])]
+
+
+def test_laid_sounds_and_notes_keep_their_moment_in_the_picture():
+    sc = scene(("j1", ["a", "b", "c"], [take(1, "approved", [("a", 3), ("b", 3), ("c", 3)])]))
+    sc["audio"] = [{"id": "song", "kind": "song", "at_s": 0}, {"id": "v", "kind": "voice", "at_s": 4}, {"id": "s", "kind": "sfx", "at_s": 6.5}]
+    sc["notes"] = [{"t": 7, "text": "here"}, {"text": "of the scene"}]
+    at = lambda: [x["at_s"] for x in sc["audio"]] + [sc["notes"][0]["t"]]
+
+    def change(do):
+        before = cut.moments(sc, sc["shots"])
+        do()
+        return cut.follow(sc, before, cut.moments(sc, sc["shots"]))
+
+    t = sc["jobs"][0]["takes"][0]
+    assert change(lambda: cut.set_trim(sc, t, "s01_b", {"in_s": 3.5, "out_s": 6})) == 2 and at() == [0, 3.5, 6, 6.5]
+    assert change(lambda: cut.arrange(sc, sc["shots"], "earlier", "s01_c")) == 2 and at() == [0, 6.5, 3.5, 4]
+    assert change(lambda: cut.arrange(sc, sc["shots"], "planned", None)) == 2 and at() == [0, 4, 6.5, 7]
+    assert change(lambda: cut.arrange(sc, sc["shots"], "off", "s01_b")) == 1 and at() == [0, 4, 3.5, 4]  # a sound of the shot that is gone stays
+    assert change(lambda: cut.arrange(sc, sc["shots"], "earlier", "s01_c")) == 1 and at() == [0, 4, 0.5, 1]
+    assert change(lambda: cut.arrange(sc, sc["shots"], "planned", None)) == 1 and at() == [0, 4, 6.5, 7]  # and is under it again with the shot
+    assert not any("under" in x for x in sc["audio"])
+    change(lambda: cut.arrange(sc, sc["shots"], "off", "s01_b"))
+    sc["audio"][1]["at_s"] = 1                                                            # moved by hand since: it is where the director put it
+    assert change(lambda: cut.arrange(sc, sc["shots"], "planned", None)) == 1 and at() == [0, 1, 6.5, 7]

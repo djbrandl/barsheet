@@ -28,7 +28,7 @@ def _s(x: float) -> str:
 def build(title: str, fps: float, scenes: list[dict]) -> dict:
     """scenes: [{"id", "length_s", "takes": [{"job", "n", "start_s", "end_s", "in_s", "shots", "file", "dur_s", "sound"}], "sounds":
     [{"id", "label", "at_s", "in_s", "gain_db", "mute", "file", "dur_s"}]}], times on the scene's own clock, in_s where a
-    piece starts in its file, shots the names of those it shows, dur_s None when a file's length is not known, file None
+    piece starts in its file, end_s of a sound (when it has one) where it is cut off; shots the names of those it shows, dur_s None when a file's length is not known, file None
     when it is not there; sound is whether a take has any.
     -> {"text", "takes", "sounds", "length_s", "gaps": [sentence], "left_out": [sentence]}."""
     fps = max(1, round(fps))
@@ -82,7 +82,7 @@ def build(title: str, fps: float, scenes: list[dict]) -> dict:
                 continue
             a = max(at(x["at_s"]), 0) if x["at_s"] > 0 else 0
             src = at(x["in_s"] + max(0.0, -x["at_s"]))
-            b = min(end, a + int(x["dur_s"] * fps + 1e-6) - src)
+            b = min(end if x.get("end_s") is None else min(end, at(x["end_s"])), a + int(x["dur_s"] * fps + 1e-6) - src)
             if b <= a:
                 left.append(f"{name} plays outside the scene.")
                 continue

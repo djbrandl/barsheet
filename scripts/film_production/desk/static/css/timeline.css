@@ -4,7 +4,7 @@
 /* Nothing here may move the page on its own: every text that changes while playing has a fixed width and does not
    wrap (so no row reflows), and the view is never used as a scroll anchor. */
 .tl-view { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; overflow-anchor: none; font-variant-numeric: tabular-nums; }
-.tl-hidden { display: none; }
+.tl-hidden, .tl-trim[hidden] { display: none; }
 
 .tl-top { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr); gap: 8px; padding: 0 8px 8px; min-height: 0; }
 .tl-watch { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
@@ -91,6 +91,33 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .tl-tip { display: none; position: absolute; top: 18px; left: 0; z-index: 6; width: max-content; max-width: 320px; padding: 6px 9px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-s); box-shadow: 0 6px 20px rgba(0, 0, 0, .4); font-size: 13px; text-align: left; color: var(--text); white-space: normal; }
 .tl-tip-text { display: block; margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tl-note:hover .tl-tip, .tl-note:focus .tl-tip { display: block; }
+
+/* the trimmer: the chosen shot over the whole of its take, the picture and its sound apart */
+.tl-trim:not([hidden]) + .tl-lanes { max-height: 98px; } /* the picture keeps its room while a shot is trimmed */
+.tl-trim { margin-bottom: 8px; padding: 6px 10px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.tl-trimhead { gap: 6px 10px; margin-bottom: 6px; }
+.tl-trimsays { flex: 1; min-width: 160px; font-size: 13px; color: var(--muted); }
+.tl-trimgrid { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 12px; align-items: center; font-size: 13px; color: var(--muted); }
+.tl-trimgrid > span { grid-column: 1; display: flex; align-items: center; gap: 6px; }
+.tl-trimgrid > :nth-child(-n+2) { grid-row: 1; }
+.tl-trimgrid > :nth-child(3), .tl-trimgrid > :nth-child(4) { grid-row: 2; }
+.tl-trimbox { padding: 0 9px; grid-column: 2; }
+.tl-trimtrack { position: relative; border-radius: 3px; background: var(--bg); touch-action: none; cursor: crosshair; }
+.tl-trimtrack { height: 30px; }
+.tl-other { position: absolute; top: 5px; bottom: 5px; padding: 0 6px; display: flex; align-items: center; overflow: hidden; font-size: 13px; color: var(--faint); border: 1px dashed var(--line); border-radius: 3px; pointer-events: none; }
+.tl-kept { position: absolute; top: 0; bottom: 0; background: var(--hover); border: solid var(--text); border-width: 1px 0; cursor: grab; }
+.tl-kept:active { cursor: grabbing; }
+.tl-kept.sound { background: transparent; border-color: var(--muted); cursor: crosshair; }
+.tl-trimwave { position: absolute; inset: 1px 0; opacity: .7; pointer-events: none; }
+.tl-grip { position: absolute; top: 0; bottom: 0; width: 9px; background: var(--text); cursor: ew-resize; touch-action: none; z-index: 1; }
+.tl-grip::after { content: ""; position: absolute; inset: 0 -7px; }
+.tl-grip::before { content: ""; position: absolute; left: 4px; top: 30%; bottom: 30%; width: 1px; background: var(--bg); }
+.tl-grip.from { margin-left: -9px; border-radius: 4px 0 0 4px; }
+.tl-grip.to { border-radius: 0 4px 4px 0; }
+.sounds .tl-grip { background: var(--muted); }
+.tl-grip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tl-trimlines { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; position: relative; margin: 0 9px; pointer-events: none; }
+.tl-trimline { position: absolute; top: -3px; bottom: -3px; width: 1px; background: var(--you); }
 
 .tl-check { gap: 6px; cursor: pointer; }
 

@@ -2800,11 +2800,38 @@ def cmd_scene(a):
     print(f"scene {a.sid} updated")
 
 
+def _trim(L, a, sc: dict, shots: list[dict], sid: str) -> bool:
+    """A shot plays from --from to --to of its take's file, its own sound from --lead before the picture to --tail after it; what is not
+    given stays as it is. `whole`: as planned again. Kept on the take: another take of the shot has a trim of its own."""
+    on = cut.on_the_cut(sc, sid)
+    now_ = cut.source_of(sc, shots, sid)
+    if not on or not now_:
+        raise refusal("No take of this shot is in the cut yet, so there is nothing to trim.", f"fp review {L.cli} JOB TAKE approve")
+    if a.value_ == "whole":
+        return cut.set_trim(sc, on[1], sid, None)
+    was = cut.trim_of(sc, on[1], sid)
+    pick = lambda given, old: old if given is None else round(given, 3)  # noqa: E731
+    lo, hi = pick(a.from_, now_[0]), pick(a.to, now_[1])
+    lead, tail = pick(a.lead, was.get("lead_s") or 0), pick(a.tail, was.get("tail_s") or 0)
+    if lo < 0 or hi - lo < cut.TRIM_LEAST_S - 1e-6:
+        raise refusal(f"A shot starts at 0 s of its take or later, and plays at least {cut.TRIM_LEAST_S} s.")
+    lead = min(lead, lo)  # there is no sound before the file starts
+    if -lead - tail > hi - lo - 1e-6:
+        raise refusal("Its sound would end before it starts.")
+    return cut.set_trim(sc, on[1], sid, {"in_s": num(lo), "out_s": num(hi), **{k: num(v) for k, v in (("lead_s", lead), ("tail_s", tail)) if v}})
+
+
 def _arrange_cut(L, a) -> int:
-    """The scene's shots moved, left out or put back on the cut alone: the plan, the runs and the sounds stay as they are."""
+    """The scene's shots moved, left out, trimmed or put back on the cut alone: the plan and the runs stay as they are. A laid voice or
+    sound keeps its moment in the picture; a song stays."""
     if not a.sid or a.value_ not in cut.STEPS or (a.value_ != "planned") != bool(a.shot):
         raise refusal("Name the scene, what to do and the shot.",
-                      f"fp scene {L.cli} cut SID earlier|later|off|on --shot SHOT | fp scene {L.cli} cut SID planned")
+                      f"fp scene {L.cli} cut SID earlier|later|off|on|whole --shot SHOT | fp scene {L.cli} cut SID trim --shot SHOT "
+                      f"--from S --to S --lead S --tail S | fp scene {L.cli} cut SID planned")
+    given = [x for x in (a.from_, a.to, a.lead, a.tail) if x is not None]
+    if bool(given) != (a.value_ == "trim"):
+        raise refusal("A trim says where the shot starts and ends in its take, in seconds, or where its sound does.",
+                      f"fp scene {L.cli} cut SID trim --shot SHOT --from S --to S --lead S --tail S")
     sc = find_scene(L.data, a.sid)
     shots = sibling("cut_reel").shots_of(L, sc)[0]
     timed = {short_id(sc, s["id"]): s["id"] for s in shots if cut.range_of(s)}
@@ -2814,10 +2841,13 @@ def _arrange_cut(L, a) -> int:
     if a.value_ == "off" and not set(timed.values()) - cut.left_off(sc, shots) - {sid}:
         raise refusal("It is the only shot left on the cut.", f"fp scene {L.cli} cut {sc['id']} planned")
     said = {"earlier": f"{sid} plays earlier", "later": f"{sid} plays later", "off": f"{sid} is left out", "on": f"{sid} is back",
-            "planned": "plays as planned"}[a.value_]
-    if not cut.arrange(sc, shots, a.value_, sid):
+            "planned": "plays as planned", "trim": f"{sid} is trimmed", "whole": f"{sid} plays its planned part"}[a.value_]
+    before = cut.moments(sc, shots)
+    if not (_trim(L, a, sc, shots, sid) if a.value_ in ("trim", "whole") else cut.arrange(sc, shots, a.value_, sid)):
         print("nothing changed")
         return 0
+    if moved := cut.follow(sc, before, cut.moments(sc, shots)):
+        said += f", {moved} {'sound' if moved == 1 else 'sounds'} moved along"
     L.save(f"cut of {sc['id']}: {said}")
     print(f"cut of {sc['id']}: {said}")
     return 0
@@ -8945,7 +8975,11 @@ def build_parser() -> Parser:
     s.add_argument("op", choices=["add", "set", "copy", "remove", "list", "track", "cut"])
     s.add_argument("sid", nargs="?")
     s.add_argument("value_", metavar="value", nargs="?", help=f"track: {' | '.join(TRACKS)} | cut: {' | '.join(cut.STEPS)}, on the cut alone")
-    s.add_argument("--shot", help="cut: the shot to move, leave out or put back")
+    s.add_argument("--shot", help="cut: the shot to move, leave out, trim or put back")
+    s.add_argument("--from", dest="from_", type=finite, help="cut trim: where it starts in its take's file, in seconds")
+    s.add_argument("--to", type=finite, help="cut trim: where it ends in its take's file")
+    s.add_argument("--lead", type=finite, help="cut trim: its own sound is heard this long before its picture (minus: it starts later)")
+    s.add_argument("--tail", type=finite, help="cut trim: its own sound goes on this long after its picture (minus: it ends sooner)")
     s.add_argument("--name")
     s.add_argument("--purpose")
     s.add_argument("--value", help="what turns in the scene: how it opens -> how it closes")

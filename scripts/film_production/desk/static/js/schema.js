@@ -619,6 +619,14 @@ export const ACTS = {
   "words": "Put back",
   "icon": "backup"
  },
+ "start_here": {
+  "words": "Start it here",
+  "icon": "startHere"
+ },
+ "end_here": {
+  "words": "End it here",
+  "icon": "endHere"
+ },
  "lock": {
   "words": "Lock",
   "icon": "lock"

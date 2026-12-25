@@ -94,6 +94,8 @@ ACTS = {  # key: (words, icon). A menu has its rows in this order; "remove" is t
     "move_later": ("Move later", "later"),
     "leave_out": ("Leave out", "strike"),
     "put_back": ("Put back", "backup"),
+    "start_here": ("Start it here", "startHere"),
+    "end_here": ("End it here", "endHere"),
     "lock": ("Lock", "lock"),
     "unlock": ("Unlock", "lock"),
     "ask": ("Ask Claude", "chat"),

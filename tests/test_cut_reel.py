@@ -384,3 +384,35 @@ def test_ffmpeg_joins_it_to_the_frame_with_its_sound(tmp_path):
     assert [pixel(t) for t in (0.5, 1.9, 2.1, 3.1, 3.9, 4.2)] == [
         (True, False, False), (True, False, False), (False,) * 3, (False, False, True), (False, False, True), (False,) * 3]
     assert [loud(*x) for x in ((0.2, 1.8), (2.3, 3.3), (3.7, 4.3), (4.7, 5.0))] == [True, False, True, False]
+
+
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg is not on this PC")
+def test_a_trimmed_shots_sound_comes_in_under_the_shot_before_it(env, tmp_path):
+    """The next shot is heard half a second before it is seen, in the film that is saved as in the edit list's numbers."""
+    def trimmed(d):
+        sc = d["scenes"][1]
+        sc["shots"][0]["range_s"], sc["shots"][1]["range_s"] = [0, 2], [2, 4]
+        sc["jobs"].append({**sc["jobs"][0], "id": "j_c", "shots": ["s02_02"], "refs": [], "takes": [
+            {"n": 1, "path": "jobs/j_c/take_1.mp4", "verdict": "approved", "sha1": "1", "bytes": 200,
+             "trim": {"02": {"in_s": 1, "out_s": 2, "lead_s": 0.5}}}]})
+        d["scenes"] = [{**sc, "order": 1}]
+    L, film = film_of(env.p, trimmed)
+    for name, tone in (("j_b", "anullsrc=r=48000:cl=stereo:d=3"), ("j_c", "sine=f=440:r=48000:d=3")):
+        f = env.p / f"jobs/{name}/take_1.mp4"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=red:s=320x240:r=24:d=3", "-f", "lavfi", "-i", tone,
+                        "-shortest", "-pix_fmt", "yuv420p", str(f)], check=True)
+    c = lay(L, film, lambda f: {"duration": 3.0, "sound": True})
+    assert c["length_s"] == 3 and [(t["job"], t["at_s"], t["end_s"], t["src_s"], t["sound"]) for t in c["laid"]] == [("j_b", 0, 2, 0, True), ("j_c", 2, 3, 1, False)]
+    assert [(x["at_s"], x["end_s"], x["src_s"]) for x in c["own"]] == [(1.5, 3, 0.5)]
+    out = tmp_path / "film.mp4"
+    join(c, out)
+
+    def loud(a, b):
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-ss", str(a), "-t", str(b - a), "-i", str(out), "-af", "volumedetect", "-vn", "-f", "null", "-"],
+                           capture_output=True, text=True)
+        return float(r.stderr.split("max_volume: ")[1].split(" dB")[0])
+    assert loud(0.2, 1.3) < -60 and loud(1.6, 1.9) > -30 and loud(2.2, 2.8) > -30
+    was = cut_reel.mark(c)
+    L.data["scenes"][0]["jobs"][1]["takes"][0]["trim"]["02"]["lead_s"] = 0.25
+    assert cut_reel.mark(lay(L, film)) != was                                             # a saved film knows that the cut has changed
