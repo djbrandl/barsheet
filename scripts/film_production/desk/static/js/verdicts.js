@@ -17,14 +17,14 @@ import { MODELS } from "./words.js";
 const isKept = (x) => String((x && x.mark) || "").startsWith("kept");
 const DONE = { keep: "is kept.", unkeep: "is no longer marked.", use: "is the one in use.", note: "has your note." };
 
-/** send(act, text) -> the press that says it of version `x`, one at a time. */
+/** send(verdict, text) -> the press that says it of version `x`, one at a time. */
 function sender(project, at, x, done) {
   let busy = false;
   const of = { scope: at.scope, kind: at.kind, v: x.v };
-  return (act, text) => async () => {
+  return (verdict, text) => async () => {
     if (busy) return;
     busy = true;
-    const res = await attempt(() => (act === "note" ? api.note(project, { ...of, text: text() }) : api.review(project, { ...of, act })), `${x.v} of ${at.what} ${DONE[act]}`);
+    const res = await attempt(() => (verdict === "note" ? api.note(project, { ...of, text: text() }) : api.review(project, { ...of, act: verdict })), `${x.v} of ${at.what} ${DONE[verdict]}`);
     busy = false;
     if (!res) return;
     for (const line of Array.isArray(res.notices) ? res.notices : []) toast(line, "info");

@@ -46,7 +46,7 @@ export function placeOf(step, params, scenes, was = NOWHERE) {
       const of = sceneOfShot(scenes, item);
       return of ? { scene: of.id, shot: step === "storyboard" ? item : null, job: null } : null;
     }
-    return { scene: item, shot: (step === "storyboard" && second) || null, job: was.scene === item ? was.job : null }; // the scene alone: no shot of it is chosen
+    return { scene: item, shot: (step === "storyboard" && second !== "rehearse" && second) || null, job: was.scene === item ? was.job : null }; // the scene alone: no shot of it is chosen
   }
   if (step !== "shoot") return null;
   if (item.startsWith("test:")) return null;

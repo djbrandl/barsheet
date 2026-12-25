@@ -43,9 +43,10 @@ function piecesOf(ids, laid) {
  * A scene laid out: {length, beats: [{beat, a, b}], loose (beats with no shot), shots: [{shot, a, b}], gaps (time with no
  * shot), lanes: [[{job, a, b, first}]], holes: [{a, b, shots}] (shots with no run), earlier (count)}.
  * scene: of the storyboard; jobs: the scene's, as the takes list has them. The first lane holds the runs that carry its
- * shots; a run that would replace one stands under it, and those it replaced under that when `earlier` asks for them.
+ * shots; a run that would replace one stands under it, and those it replaced under that when `earlier` asks for them; its rehearsals between them
+ * when `rehearsals` does.
  */
-export function layScene(scene, jobs, { earlier = false } = {}) {
+export function layScene(scene, jobs, { earlier = false, rehearsals = false } = {}) {
   const planned = num(scene.planned_s) && scene.planned_s > 0 ? scene.planned_s : 0;
   const shots = shotsOnClock(arr(scene.shots), planned);
   const end = shots.reduce((m, x) => Math.max(m, x.b), 0);
@@ -91,7 +92,9 @@ export function layScene(scene, jobs, { earlier = false } = {}) {
     }
   };
   under([...live.filter((j) => !lanes[0].some((p) => p.job === j)), ...jobs.filter((j) => j.on_ladder && j.replaces)]);
-  const old = jobs.filter((j) => !j.on_ladder);
+  const played = jobs.filter((j) => j.rehearses && jobs.some((x) => x.id === j.rehearses && x.on_ladder));
+  if (rehearsals) under(played);
+  const old = jobs.filter((j) => !j.on_ladder && !played.includes(j));
   if (earlier) under(old);
   const holes = [];
   shots.forEach((x, i) => {
@@ -152,7 +155,7 @@ const OPEN = { storyboard: ["beat", "shot"], shoot: ["job", "take"] };
  */
 export function sceneView(o) {
   const { scene, jobs, at } = o;
-  const V = layScene(scene, jobs, { earlier: o.earlier });
+  const V = layScene(scene, jobs, { earlier: o.earlier, rehearsals: o.step === "shoot" });
   const each = Math.max(1.5, V.length / 8); // beats no shot shows yet stand after the clock's end, each with a place for its shot
   const waits = V.loose.map((beat, i) => ({ beat, a: V.length + i * each, b: V.length + (i + 1) * each }));
   V.length += waits.length * each;
@@ -171,7 +174,7 @@ export function sceneView(o) {
     said.add(kind);
     return m ? h("button", { type: "button", class: "sv-more", title: m[1], dataset: { key: `sv:more:${kind}` }, on: { click: m[2] } }, icon("add"), m[0]) : h("span", {});
   };
-  const count = { beat: arr(scene.beats).length, shot: arr(scene.shots).length, job: jobs.filter((j) => j.on_ladder).length, take: jobs.reduce((n, j) => n + arr(j.takes).length, 0) };
+  const count = { beat: arr(scene.beats).length, shot: arr(scene.shots).length, job: jobs.filter((j) => j.on_ladder).length, take: jobs.reduce((n, j) => n + (j.rehearses ? 0 : arr(j.takes).length), 0) };
   const row = (kind, cls, inside) => h("div", { class: `sv-row ${cls}${arr(OPEN[o.step]).includes(kind) ? "" : " thin"}`, attrs: { role: "group", "aria-label": KINDS[kind].plural } },
     h("div", { class: `sv-label${kind === chosen || (chosen === "job" && kind === "take" && o.take) ? " now" : ""}` }, icon(KINDS[kind].icon), KINDS[kind].plural, count[kind] ? h("span", { class: "sv-count" }, String(count[kind])) : null), oneStop(h("div", { class: "sv-lane" }, inside)), oneMore(kind));
 
@@ -187,11 +190,11 @@ export function sceneView(o) {
   };
   const jobCell = (x) => {
     const j = x.job;
-    const old = !j.on_ladder;
+    const old = !j.on_ladder && !j.rehearses;
     const key = `job:${j.id}`;
     const made = arr(j.shots).filter((id) => shotAt.has(id)).map((id) => shotAt.get(id));
     const makes = made.length === V.shots.length && made.length > 1 ? "the whole scene" : made.length ? `${made.length === 1 ? "shot" : "shots"} ${made.join(", ")}` : "no shots yet";
-    const said = [nameOf(key).toLowerCase() === makes || /^Shots? \d/.test(nameOf(key)) ? "" : `makes ${makes}`, MODELS[j.target] || "", stateWords(key)].filter(Boolean).join(", ");
+    const said = [j.rehearses || nameOf(key).toLowerCase() === makes || /^Shots? \d/.test(nameOf(key)) ? "" : `makes ${makes}`, MODELS[j.target] || "", stateWords(key)].filter(Boolean).join(", ");
     return cell(x, { key: `sv:job:${j.id}:${x.a}`, cls: `sv-job${old ? " old" : ""}`, on: lit.jobs.has(j.id), open: chosen === "job" && at.job === j.id, press: () => o.onJob(j),
       title: [titleOf(key), said].filter(Boolean).join(", ") },
       mark(key), h("span", {}, h("b", {}, shortTitle(key)), said ? `, ${said}` : ""));

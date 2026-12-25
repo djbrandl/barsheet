@@ -623,11 +623,11 @@ function topMenu(label, ariaLabel, items, { title = "" } = {}) {
 
 /** One line of a menu: what it is (an icon or a picture), its words with a quiet line under them, and what stands at its
     right end (a count, a key, a tick on the one that is open). A link with href, else a button. */
-function menuItem(label, { lead, sub = "", end = null, waiting = 0, on = false, href = "", title = "", act }) {
+function menuItem(label, { lead, sub = "", end = null, waiting = 0, on = false, href = "", title = "", act: press }) {
   const tail = [waiting ? h("span", { class: "wait" }, `${waiting} ${waiting === 1 ? "waits" : "wait"}`) : null, end,
     on ? h("span", { class: "here" }, icon("check")) : null].filter(Boolean);
   return h(href ? "a" : "button", {
-    ...(href ? { href } : { type: "button" }), class: `top-menu-item${on ? " on" : ""}`, title, on: { click: act },
+    ...(href ? { href } : { type: "button" }), class: `top-menu-item${on ? " on" : ""}`, title, on: { click: press },
     attrs: on ? { "aria-current": "true" } : {},
   },
   typeof lead === "string" ? h("span", { class: "lead" }, icon(lead)) : lead,
@@ -824,7 +824,7 @@ function buildScene(F) {
   const go = (step, item) => navigate(stepHref(name, fid, step, item));
   const addJob = (shotIds) => openJobAdd(ctx(), scene.id, (jid) => go("shoot", jid), shotIds);
   // the runs a newer one took over from are out of sight, but not the one that is open, nor while the newer one has no take
-  const keep = jobs.some((j) => (j.on_ladder ? !(j.takes || []).length : j.id === at.job));
+  const keep = jobs.some((j) => (j.on_ladder ? !(j.takes || []).length : !j.rehearses && j.id === at.job));
   return sceneView({
     scenes: board, scene: scene, jobs, at, take: state.take, step: tab, earlier: state.earlier || keep, keep,
     // another scene opens on the same step; the one that is open opens as itself

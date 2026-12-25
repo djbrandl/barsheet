@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 
-from . import base
+from . import base, rehearsals
 
 PICKED, WAS_PICKED = "approved", "superseded"  # how the ledger stores the take in use and one picked before it
 
@@ -128,8 +128,8 @@ def videos(jb: dict) -> list[dict]:
 def to_pick(sc: dict, jb: dict) -> list[dict]:
     """The takes that wait for the director: those nothing was said about that came after the job's last pick, but for those
     whose every shot a later take, of another job, already shows on the cut. One that was passed over can still be picked,
-    and waits no more."""
-    return [t for t in since_picked(jb) if t.get("verdict") in (None, "pending") and not no_video(t) and not _passed_over(sc, jb, t)]
+    and waits no more. A rehearsal is watched, and nothing of it waits."""
+    return [] if jb.get("rehearses") else [t for t in since_picked(jb) if t.get("verdict") in (None, "pending") and not no_video(t) and not _passed_over(sc, jb, t)]
 
 
 def _passed_over(sc: dict, jb: dict, t: dict) -> bool:
@@ -234,7 +234,7 @@ def shows(sc: dict, t: dict | None, shot_id: str) -> bool:
 
 def shot_job(sc: dict, shot_id: str) -> dict | None:
     """The job that carries a shot: the newest whose picked take shows it, else the newest that holds it."""
-    holding = [jb for jb in reversed(sc["jobs"]) if holds(sc, jb, shot_id)]
+    holding = [jb for jb in reversed(rehearsals.runs(sc)) if holds(sc, jb, shot_id)]
     return next((jb for jb in holding if shows(sc, picked_take(jb), shot_id)), holding[0] if holding else None)
 
 
@@ -252,12 +252,12 @@ def on_the_cut(sc: dict, shot_id: str) -> tuple[dict, dict] | None:
 
 def newest(sc: dict, shot_id: str, newest_of) -> tuple[dict, dict] | None:
     """(job, take) of the newest take of a shot, picked or not. newest_of(job) -> the take of it that counts, or None."""
-    return next(((jb, t) for jb in reversed(sc["jobs"]) if holds(sc, jb, shot_id) and shows(sc, t := newest_of(jb), shot_id)), None)
+    return next(((jb, t) for jb in reversed(rehearsals.runs(sc)) if holds(sc, jb, shot_id) and shows(sc, t := newest_of(jb), shot_id)), None)
 
 
 def also_picked(sc: dict, shot_id: str, jid: str) -> list[tuple[dict, dict]]:
     """(job, take) of the picked takes that show a shot too, beside the one of the job jid; the newest job first."""
-    return [(jb, t) for jb in reversed(sc["jobs"])
+    return [(jb, t) for jb in reversed(rehearsals.runs(sc))
             if jb["id"] != jid and holds(sc, jb, shot_id) and shows(sc, t := picked_take(jb), shot_id)]
 
 
@@ -491,7 +491,7 @@ def heard(pieces: list[dict], length: float) -> list[dict]:
 def replacing(sc: dict, jb: dict) -> list[str]:
     """The shots (short ids) an open replacement would take over: it is newer than the job that carries them, and no take
     of it is picked yet."""
-    if picked_take(jb):
+    if picked_take(jb) or jb.get("rehearses"):
         return []
     older = {x["id"] for x in sc["jobs"][:next(i for i, x in enumerate(sc["jobs"]) if x is jb)]}
     return [short_id(sc, s) for s in jb.get("shots") or [] if (on := on_the_cut(sc, s)) and on[0]["id"] in older]
@@ -511,6 +511,7 @@ def stands_on(sc: dict) -> list[dict]:
 
 def standing(sc: dict) -> list[dict]:
     """What is out of date is asked of these, none of them history: the jobs the scene stands on, the open replacements,
-    and those that name no shot."""
+    those that name no shot, and the rehearsals of one the scene stands on."""
     live = {jb["id"] for jb in stands_on(sc)}
-    return [jb for jb in sc["jobs"] if jb["id"] in live or not jb.get("shots") or replacing(sc, jb)]
+    live |= {jb["id"] for jb in sc["jobs"] if not jb.get("shots") or replacing(sc, jb)}
+    return [jb for jb in sc["jobs"] if jb["id"] in live or jb.get("rehearses") in live]

@@ -1,4 +1,4 @@
-// barsheet: the Storyboard step (#/p/<world>/f/<film>/storyboard[/<scene>[/<shot>]]). The scene's rows above choose; the
+// barsheet: the Storyboard step (#/p/<world>/f/<film>/storyboard[/<scene>[/<shot>|/rehearse]]). The scene's rows above choose; the
 // page under them is the one thing chosen: a shot (its picture, what it is made from and used in, its properties), or the
 // scene itself (its beats and which shot shows each, its properties, its texts). Nothing is read in one place and
 // changed in another.
@@ -21,11 +21,12 @@ import { setBar, afterSave, note } from "../bar.js";
 import { redraw, control, props, whoKey, nameHead, links, refList, columns } from "../thing.js";
 import { ref } from "../kinds.js";
 import { titleOf, inWords, known, numberOf } from "../names.js";
-import { addBeat, moveBeat, removeBeat, copyItem, removeItem, spentStays } from "../things.js";
+import { addBeat, moveBeat, removeBeat, copyItem, removeItem, spentStays, rehearseRun } from "../things.js";
 import { addShot, makePicture, ownPicture, chooseFile, PICTURES } from "../newshot.js";
 import { SIZES, LENSES, HEIGHTS, MOVES } from "../words.js";
 import { lastFilm, readFilm } from "../filmdata.js";
 import { frameOf } from "../sceneview.js";
+import { rehearsal } from "../rehearse.js";
 
 const enc = encodeURIComponent;
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -57,6 +58,8 @@ const again = (L) => L.ctx.refreshAll().catch((e) => note(errorText(e)));
 function paint(L, fresh = false) {
   const sc = sceneNow(L);
   const id = L.ctx.params[1] || null;
+  if (sc && id === "rehearse") return paintRehearsal(L, sc);
+  if (L.stage) endRehearsal(L);
   const shot = sc && id ? sc.shots.find((s) => s.id === id) || sc.history.find((s) => s.id === id) : null;
   if (!sc) return paintNone(L);
   if (shot) return paintShot(L, sc, shot);
@@ -133,28 +136,35 @@ function notesOf(L, shot) {
     list.map((n) => h("div", { class: "st-note" }, h("div", {}, n.text || ""), h("div", { class: "small faint" }, [n.by === "director" ? "You" : n.by || "", n.date ? fmt.datetime(n.date) : ""].filter(Boolean).join(", "))))];
 }
 
+const rowOf = (sc, shot) => (key, kind, more = {}) => ({ key, kind, value: shot[key], by: (shot.made || {})[key], body: (v) => ({ op: "shot.set", scene: sc.id, id: shot.id, [key]: v }), ...more });
+const number = (what) => (v) => { const n = Number(String(v).replace(/\s*(mm|s)$/i, "").replace(",", ".")); if (!(n > 0)) throw new Error(`${what} is a number above 0.`); return n; };
+
+/** What a shot's playing is made of: its action, its length and the four answers of its acting. The rehearsal shows the same. */
+const actingRows = (shot, row) => ({
+  action: row("action", "area", { placeholder: "What we see, and how it is played" }),
+  length: row("length", "text", { value: shot.range_s ? `${num(shot.range_s[1] - shot.range_s[0])} s` : "", by: (shot.made || {}).range_s, made: "range_s", parse: number("The length"), said: "Saved. The shots after it moved along." }),
+  played: [
+    row("want", "area", { placeholder: "To be asked to stay" }),
+    row("turn", "area", { placeholder: "When the clasp shuts, her smile goes and her eyes drop to it" }),
+    row("reaction", "area", { placeholder: "He hears it before he looks: his hands stop" }),
+    row("pause", "text", { placeholder: "1.5 s after the clasp shuts" }),
+  ],
+});
+const playedHead = (L, sc, shot) => h("div", { class: "row wrap st-played" }, h("h2", {}, "How it is played"), button(act("write_ai", "Have Claude work it out"), { small: true, title: "Claude fills in what is empty here, from the script and the shots around it. What you wrote stays.", onClick: () => askActing(L, sc, [shot]) }));
+
 function shotProps(L, sc, shot) {
   const item = `shot:${shot.id}`;
-  const made = shot.made || {};
-  const set = (key) => (v) => ({ op: "shot.set", scene: sc.id, id: shot.id, [key]: v });
-  const row = (key, kind, more = {}) => ({ key, kind, value: shot[key], by: made[key], body: set(key), ...more });
-  const number = (what) => (v) => { const n = Number(String(v).replace(/\s*(mm|s)$/i, "").replace(",", ".")); if (!(n > 0)) throw new Error(`${what} is a number above 0.`); return n; };
+  const row = rowOf(sc, shot);
   const places = [["", "None"], ...arr(L.model && L.model.locations).map((x) => [x.name, x.name])];
+  const { action, length, played } = actingRows(shot, row);
   const first = [
-    row("action", "area", { placeholder: "What we see, and how it is played" }),
     row("cast", "checks", { options: arr(L.model && L.model.cast).map((c) => c.name), empty: "No characters in this world yet: add one on Assets" }),
     row("location", "select", { options: places }),
     row("size", "pick", { options: SIZES }),
     row("lens", "pick", { options: LENSES, show: (v) => `${v} mm`, parse: number("The lens") }),
     row("height", "pick", { options: HEIGHTS }),
     row("move", "pick", { options: MOVES }),
-    { key: "length", kind: "text", value: shot.range_s ? `${num(shot.range_s[1] - shot.range_s[0])} s` : "", by: made.range_s, made: "range_s", parse: number("The length"), body: set("length"), said: "Saved. The shots after it moved along." },
-  ];
-  const played = [
-    row("want", "area", { placeholder: "To be asked to stay" }),
-    row("turn", "area", { placeholder: "When the clasp shuts, her smile goes and her eyes drop to it" }),
-    row("reaction", "area", { placeholder: "He hears it before he looks: his hands stop" }),
-    row("pause", "text", { placeholder: "1.5 s after the clasp shuts" }),
+    length,
   ];
   const rest = [
     row("staging", "area"),
@@ -165,10 +175,10 @@ function shotProps(L, sc, shot) {
     row("angle", "text"),
   ];
   const key = `more:${shot.id}`;
-  return [props(L.ctx, item, first.slice(0, 1)), whoKey([...first, ...played, ...rest].some((r) => r.by === "ai")),
-    h("div", { class: "row wrap st-played" }, h("h2", {}, "How it is played"), button(act("write_ai", "Have Claude work it out"), { small: true, title: "Claude fills in what is empty here, from the script and the shots around it. What you wrote stays.", onClick: () => askActing(L, sc, [shot]) })),
+  return [props(L.ctx, item, [action]), whoKey([action, ...first, ...played, ...rest].some((r) => r.by === "ai")),
+    playedHead(L, sc, shot),
     props(L.ctx, item, played),
-    h("h2", {}, "In the frame"), props(L.ctx, item, first.slice(1)),
+    h("h2", {}, "In the frame"), props(L.ctx, item, first),
     h("details", { class: "fold-p", open: L.open.has("more"), dataset: { key }, on: { toggle: (e) => L.open[e.currentTarget.open ? "add" : "delete"]("more") } }, h("summary", {}, "More about this shot"), props(L.ctx, item, rest))];
 }
 
@@ -241,6 +251,44 @@ function dropsPicture(L, el, shot) {
     if (e.dataTransfer.files[0]) ownPicture(L.ctx, shot, e.dataTransfer.files[0]);
   });
 }
+
+// ----------------------------------------------------------------------------- the scene rehearsed
+function paintRehearsal(L, sc) {
+  L.ctx.setFocus({ view: "story", label: `the rehearsal of ${sc.id}`, thread: `scene:${sc.id}` });
+  if (!L.stage) {
+    L.stage = rehearsal({
+      ctx: () => L.ctx, film: L.film,
+      facts: (id) => [sceneNow(L).shots.find((s) => s.id === id), known(`shot:${id}`)],
+      panel: ({ id }) => {
+        const scene = sceneNow(L);
+        const shot = scene.shots.find((s) => s.id === id);
+        if (!shot) return null;
+        const item = `shot:${id}`;
+        const { action, length, played } = actingRows(shot, rowOf(scene, shot));
+        return [h("h2", {}, h("a", { href: at(L, scene.id, id) }, titleOf(item))), props(L.ctx, item, [action, length]), playedHead(L, scene, shot), props(L.ctx, item, played)];
+      },
+      bar: () => {
+        const scene = sceneNow(L);
+        return { main: { label: act("open", "Next: Shoot"), href: go(L, "shoot", `scene:${scene.id}`) }, more: [...paidRuns(L, scene).map((j) => [act("rehearse", `Rehearse ${numberOf(`job:${j.id}`)} in H3`), () => rehearseRun(L.ctx, { ...j, scene: scene.id })]), actingItem(L, scene)] };
+      },
+    });
+    L.box.hidden = true;
+    L.el.appendChild(L.stage.el);
+  }
+  return L.stage.update(sc.id);
+}
+
+function endRehearsal(L) {
+  L.stage.stop();
+  L.stage.el.remove();
+  L.stage = null;
+  L.box.hidden = false;
+}
+
+/** The scene's runs that cost money: each can be seen first in H3, on this PC. */
+const paidRuns = (L, sc) => arr((arr(L.ctx.data && L.ctx.data.scenes).find((s) => s.id === sc.id) || {}).jobs).filter((j) => j.on_ladder && !["h3", "own"].includes(j.target) && arr(j.shots).length);
+
+const actingItem = (L, sc) => (sc.shots.length ? [act("write_ai", "Have Claude work out the acting"), () => askActing(L, sc, sc.shots)] : null);
 
 // ----------------------------------------------------------------------------- the scene itself
 const addedIn = (L, sc) => ({ scope: sc.id, kind: "beats", v: sc.rungs.beats.v, seen: sc.rungs.beats.seen, items: arr(sc.assumed), marked: sc.beats.filter((b) => b.added).length, what: "the beats", onDone: () => again(L) });
@@ -321,6 +369,7 @@ function paintScene(L, sc) {
     main = draft("Have Claude draft the run", "scenes-to-prompt");
     others = [add, { label: act("new", "New run"), onClick: () => openJobAdd(L.ctx, sc.id, (jid) => L.ctx.navigate(go(L, "shoot", jid)), bare.map((s) => s.id)) }];
   } else main = { label: act("open", "Next: Shoot"), href: go(L, "shoot", `scene:${sc.id}`) };
+  if (span > 0) others = [...others, { label: act("rehearse"), title: "Watch the scene's pictures at their lengths, with the lines read out, and change the timing. Nothing is rendered.", href: at(L, sc.id, "rehearse") }].slice(-2);
   const all = main.label.icon === "claude" && !sc.shots.length ? boardPress(L.ctx, "Have Claude finish the storyboard") : null;
   const only = all && [act("write_ai", wordsOf(main.label).replace("Have Claude", "Have Claude only")), main.onClick];
   if (all) main = all;
@@ -328,7 +377,8 @@ function paintScene(L, sc) {
   const order = (to) => () => write(L, { op: "scene.set", sid: sc.id, order: to.order }, "Moved."); // the tool puts the others behind it
   setBar({
     state: sc.shots.length ? `${sc.shots.length} ${sc.shots.length === 1 ? "shot" : "shots"}, ${num(span)} s` : "", main, others, what: titleOf(key),
-    more: [only,
+    more: [only, actingItem(L, sc),
+      others.includes(add) || !sc.shots.length ? null : [add.label, add.onClick],
       [act("ask"), () => L.ctx.discuss(key, titleOf(key), { mode: "do", text: "Change this scene: " })],
       sc.contact && sc.contact.exists ? [act("open", "Open the contact sheet"), () => openFile(sc.contact, L.project)] : null,
       [act("remind"), () => openFlagAdd(L.ctx, key)],
@@ -358,9 +408,12 @@ export default {
     const L = live;
     if (!L) return;
     L.ctx = ctx;
-    if (L.scenes) paint(L); // the thing that was chosen shows at once; what it holds is read again after
+    if (L.scenes && !(L.stage && L.ctx.params[1] === "rehearse")) paint(L); // the thing that was chosen shows at once; what it holds is read again after
     await refresh(L);
   },
 
-  unmount() { live = null; },
+  unmount() {
+    if (live && live.stage) endRehearsal(live);
+    live = null;
+  },
 };

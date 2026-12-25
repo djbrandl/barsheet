@@ -17,10 +17,10 @@ import { jobHref } from "../place.js";
 import { S, afterWrite, paintBar, hrefOf, modelJob, entryOf } from "../shootstate.js";
 import { continuityLines } from "../continuity.js";
 import { askDraft } from "../routines.js";
-import { setBar, afterSave, note, briefMessage, fillMessage, catchUp } from "../bar.js";
+import { setBar, afterSave, note, briefMessage, fillMessage, rehearseMessage, catchUp } from "../bar.js";
 import { redraw, props, madeBy, whoKey, nameHead, links, refList, plainHead, columns } from "../thing.js";
 import { ref, isIn, whyOf, fieldOf } from "../kinds.js";
-import { copyItem, removeItem, spentStays } from "../things.js";
+import { copyItem, removeItem, spentStays, rehearseRun } from "../things.js";
 import { openByHand } from "../byhand.js";
 import { ownVideo, openOwnVideo } from "../ownvideo.js";
 import { loraStack, sendLoras } from "../looks.js";
@@ -47,7 +47,7 @@ export function awaitRewrite(project, job) {
 
 function rewrite(job) {
   awaitRewrite(S.project, job);
-  S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: (job.prompt && job.prompt.v ? briefMessage : fillMessage)(job.id, job.target) });
+  S.ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: job.rehearses ? rehearseMessage(job.id, job.rehearses) : (job.prompt && job.prompt.v ? briefMessage : fillMessage)(job.id, job.target) });
 }
 
 /** The press that ties a run to its brief: {label, first, onClick}, when it does not send some of its shots' pictures, or its
@@ -165,7 +165,7 @@ export function showRun(job) {
   const m = modelJob(job);
   redraw(P.right, [known(thread(job)), job.shots.map((id) => known(`shot:${id}`)), job.made, job.target, job.settings, job.duration_s, job.grade, job.history, job.replaces, job.carries_on,
     job.guide && [job.guide.name, job.guide.exists], m && m.refs, arr(m && m.refs).map((r) => [entryOf(r.ref), pictureName(r.ref)])], () => factsView(job, m));
-  redraw(P.name, [known(thread(job)), job.replaces, job.history, job.shots.map((id) => known(`shot:${id}`)), known(`scene:${job.scene}`)], () => nameView(job));
+  redraw(P.name, [known(thread(job)), job.rehearses, rehearsalsOf(job).map((j) => [j.id, j.takes.length]), job.replaces, job.history, job.shots.map((id) => known(`shot:${id}`)), known(`scene:${job.scene}`)], () => nameView(job));
   if (P.kind === "own") {
     return void paintOwn(job);
   }
@@ -270,9 +270,12 @@ function openLoras(job, now) {
 /** What the run is, over its prompt: its name, where it belongs and what it films. */
 function nameView(job) {
   const old = job.replaces ? `It ${job.replaces}.` : job.history;
+  const played = rehearsalsOf(job).flatMap((j) => (j.takes.length ? [j.takes[j.takes.length - 1]].map((t) => ({ key: `take:${j.id}/${t.n}`, href: jobHref(S.ctx, j, t.n) })) : [{ key: `job:${j.id}`, href: jobHref(S.ctx, j) }]));
   return h("div", {}, nameHead(S.ctx, thread(job), (name) => ({ op: "job.set", scene: job.scene, id: job.id, name })),
     old ? h("p", { class: "muted small" }, say(old, job.scene)) : null,
-    links([LINKS.job.scene, [ref(`scene:${job.scene}`, hrefOf("storyboard", job.scene))]], [LINKS.job.shot, refList(job.shots.map((id) => `shot:${id}`), (k) => `${hrefOf("storyboard", job.scene)}/${enc(k.slice(5))}`), "no shots yet"]));
+    links([LINKS.job.scene, [ref(`scene:${job.scene}`, hrefOf("storyboard", job.scene))]], [LINKS.job.shot, refList(job.shots.map((id) => `shot:${id}`), (k) => `${hrefOf("storyboard", job.scene)}/${enc(k.slice(5))}`), "no shots yet"],
+      job.rehearses && known(`job:${job.rehearses}`) ? [LINKS.job.job, [ref(`job:${job.rehearses}`, jobHref(S.ctx, { id: job.rehearses }))]] : null,
+      played.length ? [LINKS.job.take, played.map((x) => ref(x.key, x.href))] : null));
 }
 
 /** What the run is made from and with, under its prompt: the pictures it sends, whom they show, its model and settings. */
@@ -601,8 +604,13 @@ const watchOf = (job) => {
 export function runBar(job) {
   const P = S.pane;
   if (!P || S.jobKey !== job.id) return null;
-  return { ...stands(job, P), watch: watchOf(job) };
+  return { ...stands(job, P), watch: watchOf(job), rehearse: rehearseOther(job), fresh: !!whyOf(thread(job)) };
 }
+
+/** A run that costs money can be seen first, made here. */
+const rehearsalsOf = (job) => arr(S.data && S.data.jobs).filter((j) => j.rehearses === job.id);
+const rehearseOther = (job) => (job.rehearses || !job.shots.length || !job.duration_s || ["h3", "own"].includes(job.target) ? null
+  : { label: act("rehearse", rehearsalsOf(job).some((j) => j.takes.length) ? "Rehearse in H3 again" : "Rehearse in H3 first"), key: "rehearse", title: "A quick, small take of the same shots by H3 on this PC, free. Claude writes its prompt; you start it.", onClick: () => rehearseRun(S.ctx, job) });
 
 function stands(job, P) {
   if (P.kind === "own") return { state: job.takes.length ? "" : "It waits for your video.", main: { label: act("upload", job.takes.length ? "Add another video" : "Add your video"), onClick: () => P.own.choose() } };

@@ -103,6 +103,7 @@ export const api = {
   check: (p, body) => request("POST", pUrl(p, "/check"), body),
 
   storyboard: (p, film) => request("GET", pUrl(p, "/storyboard" + filmQuery(film))),
+  rehearsal: (p, scene, film) => request("GET", pUrl(p, "/rehearsal?" + query({ scene, film }))),
   timeline: (p, scene, film) => request("GET", pUrl(p, "/timeline?" + query({ scene, film }))),
   /** body: {scope, text, t?}; scope = a scene, shot or job id. */
   note: (p, body) => request("POST", pUrl(p, "/note"), body),

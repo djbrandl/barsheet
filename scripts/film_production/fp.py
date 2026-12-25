@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from film_production.core import base, clock, cut, files as files_, idents, kinds, model, names as names_, paid, requests_store, sources, spoken, standing, stills  # noqa: E402
+from film_production.core import base, clock, cut, files as files_, idents, kinds, model, names as names_, paid, rehearsals, requests_store, sources, spoken, standing, stills  # noqa: E402
 from film_production.core import money as money_  # noqa: E402  (`money` is a figure in words here)
 
 LOCAL_CONFIG = "barsheet.local.json"  # at the root, never in the repository: this machine's own settings
@@ -1572,6 +1572,7 @@ def _scene_status(L: Ledger, scenes: list[dict]) -> list[str]:
                        + f"refs {len(jb['refs']) if isinstance(jb.get('refs'), list) else 0}  prompt {vcell(slot('job', jb, 'prompt'))}  "
                        f"takes {len(jb['takes'])}" + (f": {take_summary(jb)}" if jb["takes"] else "")
                        + ("" if jb["id"] in live else f"  ({replaces_words(open_)})" if (open_ := replacing(sc, jb))
+                          else f"  (a rehearsal of {jb['rehearses']})" if jb.get("rehearses")
                           else "  (its shots are carried by another job)" if jb.get("shots")
                           else "  (names no shots)"))
         for jb in sc["jobs"]:
@@ -4301,7 +4302,7 @@ JOB_USAGE = ("fp job <p> <sid> add <jid> ... | set <jid> ... | ref <jid> add <rN
              "ref <jid> set <rNNN> [--role R] [--new-role R2] [--at SEC|\"\"] [--pos k] [--by rNNN] | "
              "ref <jid> remove <rNNN> [--role R] | ref <jid> clear | ref <jid> fill | grade <jid> draft|final | "
              "segment <jid> add --panel rNNN [--seed N] [--pos k] | segment <jid> set <k> [--panel rNNN] [--seed N] | "
-             "segment <jid> remove <k> | segment <jid> clear")
+             "segment <jid> remove <k> | segment <jid> clear | rehearse <jid>")
 H3_SET_FLAGS = ("h3_mode", "h3_size", "h3_final", "continuity", "context_from", "frames_per_segment", "steps", "h3_seed", "h3_loras")
 JOB_SET_FLAGS = ("name", "shots", "duration", "target", "route", "quality", "aspect", "sound", "video", "images", "audio", *H3_SET_FLAGS)
 
@@ -4433,9 +4434,11 @@ def cmd_job(a):
     job = next((jb for jb in sc["jobs"] if jb["id"] == a.jid), None)
     if job is None:
         raise UserError(f"scene {sc['id']} has no job {a.jid}")
-    if a.op in ("set", "copy", "remove"):
+    if a.op in ("set", "copy", "remove", "rehearse"):
         if a.rest:
             raise UserError(f"unexpected argument '{a.rest[0]}'")
+        if a.op == "rehearse":
+            return _rehearse_job(L, sc, job)
         if a.op == "set":
             return _set_job(L, a, sc, job)
         return (things.copy_job if a.op == "copy" else things.remove_job)(sys.modules[__name__], L, sc, job)
@@ -4444,6 +4447,45 @@ def cmd_job(a):
     if a.op == "segment":
         return _job_segment(L, a, sc, job)
     return _grade_job(L, a, sc, job)
+
+
+def _rehearse_job(L: Ledger, sc: dict, job: dict) -> int:
+    """fp job rehearse: the local H3 runs that rehearse this one, made or brought up to its shots, length and pictures. Their prompt is
+    written after, from their own brief. Nothing of the run changes, and nothing is started."""
+    how = f"fp job {L.cli} {sc['id']} rehearse JID"
+    if job.get("rehearses"):
+        raise refusal(f"Job {job['id']} is a rehearsal itself.", how)
+    if job.get("target") in ("h3", OWN):
+        raise refusal(f"Job {job['id']} costs nothing as it is: start it, or add your video.")
+    if not job.get("duration_s") or not job.get("shots"):
+        raise refusal(f"Job {job['id']} has no {'length' if job.get('shots') else 'shots'} yet, so there is nothing to rehearse.")
+    times = {s["id"]: cut.range_of(s) for s in sc["shots"]}
+    timed = sorted((r[0], s, r[1] - r[0]) for s in job["shots"] if (r := times.get(s)))
+    pieces = rehearsals.parts([(s, n) for _, s, n in timed] if len(timed) == len(job["shots"]) else [], float(job["duration_s"]), load_targets().H3_MAX_SINGLE_S)
+    there, w_h = rehearsals.of(sc, job["id"]), rehearsals.size((L.data.get("format") or {}).get("aspect"))
+    ids, said = [jb["id"] for x in L.data["scenes"] for jb in x["jobs"]], []
+    for i, (shots, secs) in enumerate(pieces):
+        new = {"shots": shots or list(job["shots"]), "duration_s": num(round(secs, 3)), "refs": rehearsals.sent(job.get("refs") or [])}
+        if i < len(there):
+            if moved := [k for k, v in new.items() if there[i].get(k) != v]:
+                there[i].update(copy.deepcopy(new))
+                said.append(f"job {there[i]['id']} set: {', '.join({'duration_s': 'duration', 'refs': 'pictures'}.get(k, k) for k in moved)} as job {job['id']}")
+            continue
+        jid = free_id(L, ids, "j1", _taken_ids(L))
+        ids.append(jid)
+        sc["jobs"].append({"id": jid, "rehearses": job["id"], "route": default_route("h3"), "target": "h3", "grade": "draft", **new,
+                           **({"without": list(job["without"])} if job.get("without") else {}),
+                           "h3": {**no_h3("none"), "width": w_h[0], "height": w_h[1]}, "prompt": empty_slot(),
+                           "inputs": {"video": None, "images": 0, "audio": 0}, "takes": []})
+        said.append(f"job {jid} added, a rehearsal of {job['id']}")
+    for extra in there[len(pieces):]:  # the run is shorter now: a part that was filmed stays to be looked at
+        if not extra["takes"]:
+            sc["jobs"].remove(extra)
+            said.append(f"job {extra['id']} taken out: {job['id']} has no such part now")
+    if said:
+        L.save("; ".join(said))
+    print("; ".join(said) or f"the rehearsal of {job['id']} films what it films already")
+    return 0
 
 
 def _add_job(L: Ledger, a, sc: dict):
@@ -5505,6 +5547,8 @@ def cmd_take(a):
     take = find_take(job, args[0])
     verdict = "approved" if args[1] == "approve" else "rejected"
     sup = cut.decide(job["takes"], take, verdict)
+    if verdict == "approved" and job.pop("rehearses", None):  # used in the film after all: a run like any other
+        print(f"job {job['id']} is a run of the film now, no rehearsal")
     if symptoms:  # symptoms belong to the take's current rejection: a new verdict replaces or clears them
         take["symptoms"] = symptoms
     else:
@@ -9170,7 +9214,7 @@ def build_parser() -> Parser:
     s.add_argument("--json", action="store_true")
 
     s = sub("job", cmd_job, "sid")
-    s.add_argument("op", choices=["add", "set", "copy", "remove", "ref", "grade", "segment"])
+    s.add_argument("op", choices=["add", "set", "copy", "remove", "ref", "grade", "segment", "rehearse"])
     s.add_argument("jid")
     s.add_argument("rest", nargs="*", help="ref: add <rNNN> | remove <rNNN> | clear; grade: draft | final; "
                                            "segment: add | set <k> | remove <k> | clear")

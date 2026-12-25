@@ -33,7 +33,7 @@
 .tl-playbtn { min-width: 64px; justify-content: center; }
 .tl-momentbtn { min-width: 190px; justify-content: center; }
 .tl-seg { display: inline-flex; gap: 2px; }
-.tl-seg .btn[aria-pressed="true"], .tl-opts > .btn[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
+.tl-seg .btn[aria-pressed="true"], .tl-transport > .btn[aria-pressed="true"], .tl-opts > .btn[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
 
 /* ---------------------------------------------------------------- lanes */
 .tl-lanes { position: relative; overflow: auto; max-height: 30vh; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
@@ -134,6 +134,26 @@ button.tl-block:hover { background: var(--hover); border-color: var(--grey); }
 .tl-inbox-item audio { grid-column: 1 / -1; width: 100%; height: 32px; }
 .tl-block.selected { border-color: var(--text); box-shadow: 0 0 0 1px var(--text) inset; }
 @media (max-width: 760px) { .tl-view, .tl-top { display: block; } .tl-monitor { flex: none; width: 100%; } }
+
+/* ---------------------------------------------------------------- the rehearsal: pictures at their lengths, lines at their times */
+.rh-card { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 24px 40px 56px; text-align: center; color: var(--muted); font-size: 15px; line-height: 22px; overflow: hidden; }
+.rh-card[hidden], .tl-still[hidden] { display: none; }
+.rh-card b { color: var(--text); }
+.rh-card p { max-width: 52ch; }
+.rh-facts + div .st-played { margin-top: 8px; }
+.rh-caption { position: absolute; left: 0; right: 0; bottom: 14px; padding: 0 24px; text-align: center; white-space: pre-line; color: #fff; font-size: 17px; line-height: 23px; text-shadow: 0 0 3px #000, 0 1px 4px #000; pointer-events: none; }
+.rh-list { margin: 0; padding: 0; list-style: none; }
+.rh-list > li { padding: 7px 0; border-top: 1px solid var(--line-soft); }
+.rh-list > li:first-child { border-top: 0; }
+.rh-list .linkish { text-decoration: none; }
+.rh-list .linkish:hover { text-decoration: underline; }
+.rh-shot { cursor: pointer; padding-right: 14px; }
+.rh-grip { position: absolute; top: 0; bottom: 0; right: 0; left: auto; width: 10px; height: auto; margin: 0; border-radius: 0 3px 3px 0; background: var(--line); cursor: ew-resize; touch-action: none; }
+.rh-grip:hover, .rh-grip:focus-visible { background: var(--you); }
+.rh-lines .tl-track { height: 42px; }
+.rh-line { cursor: grab; touch-action: none; user-select: none; }
+.rh-line.guess { border-style: dashed; background: var(--panel); }
+.rh-line b { font-weight: 600; }
 
 /* a low window: the picture gets the room */
 @media (max-height: 820px) {

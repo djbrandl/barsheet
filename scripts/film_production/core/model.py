@@ -370,6 +370,16 @@ class Shot(Thing):
                 out.append(Fact(f"line {ln['id']}", f"{ln.get('who')} says, word for word", f"\"{ln['text']}\""))
         return out
 
+    def speaker(self, words: str) -> str | None:
+        """Who says these words in its action or a beat of it: the name before them, else the one person in the shot."""
+        who = self.value("cast") or []
+        for t in (self.words("action"), *(f.value for f in self.told() if f.key.startswith("beat"))):
+            if (at := (t or "").find(words)) >= 0:
+                said = [(m.end(), n) for n in who for m in re.finditer(rf"\b{re.escape(n)}\b", t[:at], re.I)]
+                if said:
+                    return max(said)[1]
+        return who[0] if len(who) == 1 else None
+
     def says(self) -> list[str]:
         """The words somebody says in it."""
         told = self.told()

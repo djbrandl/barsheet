@@ -80,8 +80,10 @@ def copy_job(jb: dict, jid: str, shots: dict[str, str]) -> dict:
 
 def carry_on(jobs: list[dict], names: dict[str, str]) -> None:
     """A copied local job that carries on from a take names the same take of that job's copy: one still to be made. A take
-    of a job that has no copy (history, another film) stays the one it is."""
+    of a job that has no copy (history, another film) stays the one it is. A rehearsal is of its run's copy."""
     for jb in jobs:
+        if jb.get("rehearses") in names:
+            jb["rehearses"] = names[jb["rehearses"]]
         h3 = jb.get("h3")
         src, sep, n = str(h3.get("context_from") or "").partition("/") if isinstance(h3, dict) else ("", "", "")
         if sep and src in names:

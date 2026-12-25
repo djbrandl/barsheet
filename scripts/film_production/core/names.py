@@ -55,6 +55,9 @@ def _spans(ns: list[int]) -> str:
 
 def run_name(jb: dict, order: dict, said: dict) -> str:
     """order: {shot id: its number in the scene}; said: {shot id: its name}."""
+    if jb.get("rehearses"):
+        of = run_name({"shots": jb.get("shots")}, order, said)
+        return "Rehearsal of " + (of if of in said.values() else of[0].lower() + of[1:])
     mine = [x for x in jb.get("shots") or [] if x in order]
     if not mine:
         return "No shots yet"

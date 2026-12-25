@@ -5,7 +5,7 @@
 import { LINKS } from "../schema.js";
 import { held, hold, letGo } from "../kept.js";
 import { api } from "../api.js";
-import { h, add, clear, fmt, button, field, toast, attempt, modal, isTyping, lightbox, openFile } from "../ui.js";
+import { h, add, clear, fmt, button, field, toast, attempt, modal, promptDialog, isTyping, lightbox, openFile } from "../ui.js";
 import { act, sign, relabel } from "../icons.js";
 import { activityItem } from "../activity.js";
 import { reportsBlock } from "../panels.js";
@@ -14,10 +14,10 @@ import { GOES_ON } from "../arrivals.js";
 import { jobHref } from "../place.js";
 import { S, afterWrite, redrawPage, hrefOf, modelJob, entryOf } from "../shootstate.js";
 import { approveTake, setTakeAside, routeHref, routeWords } from "../verdicts.js";
-import { setBar, note, undoButton } from "../bar.js";
+import { setBar, note, undoButton, briefMessage } from "../bar.js";
 import { redraw, props, nameHead, links, refList, plainHead, columns } from "../thing.js";
 import { isIn, stateOf } from "../kinds.js";
-import { titleOf, nameOf, inWords, known, say } from "../names.js";
+import { titleOf, numberOf, nameOf, inWords, known, say } from "../names.js";
 import { MODELS } from "../words.js";
 import { removeItem, spentStays } from "../things.js";
 import { compareView, compareHref, takesOfShots } from "./compare.js";
@@ -308,12 +308,36 @@ export function takeBar(job, take) {
   const rest = S.data.jobs.filter((j) => j.on_ladder || j.id === job.id).flatMap((j) => j.takes.map((t) => ({ job: j, take: t })))
     .filter((x) => isIn(takeKey(x.job, x.take), "waits") && takeKey(x.job, x.take) !== key);
   const of = "take";
+  const run = job.rehearses && S.data.jobs.find((j) => j.id === job.rehearses);
+  if (run) return { is, sig: JSON.stringify([known(key), run.id]), rehearsal: true,
+    tell: { of, label: act("ask", "Say what to change"), title: "Claude changes the shots, their acting or the wording. You start the next take.", onClick: () => tellRehearsal(job, take, run) },
+    carry: { of, label: act("open", `Take it to ${numberOf(`job:${run.id}`)}`), title: "Claude brings that run's prompt up to what the rehearsal settled. You start it there.", onClick: () => carryOver(job, take, run) },
+    use: { of, label: act("use"), title: "This take goes into the film, and the rehearsal is a run like any other from then on", onClick: () => approve(job, take) },
+    pin: { of, label: act("note", S.player ? `Note at ${mmss(S.rev.t)}` : "Write a note"), key: "note", onClick: () => startNote(job, take) } };
   return { is, sig: JSON.stringify(known(key)),
     use: { of, label: act("use"), title: "Key: A", onClick: () => approve(job, take) },
     aside: { of, label: act("aside"), title: "Key: R", onClick: () => asideNow(job, take) },
     pin: { of, label: act("note", S.player ? `Note at ${mmss(S.rev.t)}` : "Write a note"), key: "note", onClick: () => startNote(job, take) },
     next: rest[0] ? { of, label: act("watch", "Next one that waits"), href: jobHref(S.ctx, rest[0].job, rest[0].take.n), title: inWords(takeKey(rest[0].job, rest[0].take)) } : null,
     cut: { of, label: act("open", "Open the cut"), href: hrefOf("cut", job.scene) } };
+}
+
+/** What the director saw in a rehearsal goes where it belongs: the shots first, when it is they that do not play, else the words. */
+async function tellRehearsal(job, take, run) {
+  const ctx = S.ctx;
+  const said = await promptDialog({ title: "What should change?", label: "What you saw, and what you want instead", multiline: true, required: true, confirmLabel: "Send to Claude" });
+  if (typeof said !== "string") return;
+  const notes = arr(take.notes).filter((n) => n.by === "director").map((n) => `- ${typeof n.t === "number" ? `at ${n.t} s: ` : ""}${n.text}`);
+  awaitRewrite(S.project, job);
+  ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: `I watched take ${take.n} of job ${job.id}, the H3 rehearsal of job ${run.id}. ${said.trim()}${notes.length ? `\nMy notes on it:\n${notes.join("\n")}` : ""}\n\nDecide which it is: the scene itself (a beat, a shot's action, length, want, change, reaction or pause), or only how the prompt says it. Change the shots first where it is the scene (fp shot set, fp beat), then write a new version of job ${job.id}'s prompt from its brief. Leave the prompt of job ${run.id} as it is for now. Say in one line each what you changed and why. Start nothing.` });
+}
+
+/** The run that is paid for gets what the rehearsal settled. */
+function carryOver(job, take, run) {
+  const ctx = S.ctx;
+  awaitRewrite(S.project, run);
+  ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: `${briefMessage(run.id, run.target)}\nIt was rehearsed: take ${take.n} of job ${job.id}, on this PC. Read the prompt that take was made with${take.made_with && take.made_with.prompt && take.made_with.prompt.v ? ` (${take.made_with.prompt.v})` : ""}: what happens, when and how it is played there is what I settled on. Say the same in this model's own form, and say in one line each what you changed. When its prompt says all of it already, write nothing and say so.` });
+  ctx.navigate(jobHref(ctx, run));
 }
 
 /** The rest that can be done with a take, for More. */

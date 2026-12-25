@@ -106,7 +106,7 @@ class Things:
             return "in_cut" if on else "not_shown"
         if said in (cut.PICKED, cut.WAS_PICKED):
             return "was_in_cut"
-        return "waits" if any(x is t for x in self.waits(sc, jb)) else "not_picked"
+        return "rehearsal" if jb.get("rehearses") else "waits" if any(x is t for x in self.waits(sc, jb)) else "not_picked"
 
     def job(self, sc: dict, jb: dict) -> str:
         if (now := self.now(jb["id"])) in LIVE:
@@ -123,7 +123,7 @@ class Things:
                 return "part" if set(jb.get("shots") or []) & set(self.open_shots(sc)) else "in_cut"
             return "replaced" if jb.get("shots") else "none_picked"
         if cut.videos(jb):
-            return "none_picked"
+            return "rehearsal" if jb.get("rehearses") else "none_picked"
         return "no_video" if jb.get("target") == self.fp.OWN else "ready" if self.fp.has_words(jb) else "no_prompt"
 
     def owns(self, rid: str) -> list[tuple[str, str]]:

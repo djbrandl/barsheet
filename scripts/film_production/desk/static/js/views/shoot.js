@@ -219,10 +219,15 @@ function testsFold() {
 export function barFor(R, T) {
   const start = R.main ? [R.main] : [];
   const [mend = null, ...mends] = arr(R.mends);
-  const extra = [...mends, ...arr(R.extra)];
+  const extra = [...mends, R.rehearse, ...arr(R.extra)];
   if (T && T.only) return { state: T.state, main: T.main, others: T.others, over: [] };
   if (R.only) return { state: R.state, main: R.main, others: arr(R.others), over: [] };
-  if (!T) return { state: R.state, main: R.main, others: [mend, R.own].filter(Boolean), over: extra };
+  if (!T) return { state: R.state, main: R.main, others: [mend, R.rehearse, R.own].filter(Boolean).slice(0, 2), over: [mend && R.rehearse ? R.own : null, ...extra] };
+  if (T.rehearsal) { // it is watched, not chosen: told what to change and made again, until it goes to the run it rehearses
+    if (R.going) return { state: R.state, main: null, others: [T.tell, ...arr(R.others)], over: [T.carry, T.pin, ...extra] };
+    const [main, second] = R.fresh && R.main ? [R.main, T.carry] : [T.carry, R.main];
+    return { state: R.state, main, others: [T.tell, second].filter(Boolean), over: [mend, T.pin, T.use, R.own, ...extra] };
+  }
   if (R.going) return { state: R.state, main: T.is === "waits" ? T.use : null, others: [T.pin, ...(T.is === "waits" ? [T.aside] : []), ...arr(R.others)], over: [R.own, ...extra] };
   if (T.is === "waits") return { state: R.state, main: T.use, others: [T.pin, T.aside, ...start], over: [mend, R.own, ...extra] };
   if (R.watch) return { state: R.state, main: R.watch, others: [T.pin, ...start], over: [mend, R.own, ...extra] };

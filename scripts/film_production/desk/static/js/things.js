@@ -6,9 +6,10 @@ import { fieldOf } from "./kinds.js";
 import { act } from "./icons.js";
 import { api } from "./api.js";
 import { h, attempt, modal, toast, button, field } from "./ui.js";
-import { afterSave, note, carryNote } from "./bar.js";
+import { afterSave, note, carryNote, rehearseMessage } from "./bar.js";
 import { openTextForm } from "./forms.js";
 import { stepHref } from "./nav.js";
+import { jobHref } from "./place.js";
 import { titleOf, inWords } from "./names.js";
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -108,4 +109,17 @@ export function newTake(ctx, jobs, chosen) {
   if (one) return void open(one);
   if (!live.length) return void toast("Add a run first: a take is made by a run.", "info");
   const m = modal({ title: "A new take of which run?", body: h("div", { class: "row wrap" }, live.map((j) => button(titleOf(`job:${j.id}`), { onClick: () => { m.close(); open(j); } }))) });
+}
+
+/** A run that costs money made here first, small and by H3: its rehearsal is made or brought up to it, Claude writes the prompt it lacks,
+    and its page opens. Nothing is started. */
+export async function rehearseRun(ctx, job) {
+  const res = await attempt(() => api.set(ctx.project, { op: "job.rehearse", scene: job.scene, id: job.id }));
+  if (!res) return;
+  const [all] = await Promise.all([api.takes(ctx.project, ctx.film).catch(() => null), ctx.refreshAll().catch(() => {})]);
+  const made = arr(all && all.jobs).filter((j) => j.rehearses === job.id);
+  const bare = made.filter((j) => !j.prompt || !j.prompt.v);
+  if (!made.length) return;
+  if (bare.length) ctx.discuss("project", "The world's conversation", { mode: "do", send: true, text: bare.map((j) => rehearseMessage(j.id, job.id)).join("\n\n") });
+  ctx.navigate(jobHref(ctx, bare[0] || made[0]));
 }

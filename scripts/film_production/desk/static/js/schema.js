@@ -271,6 +271,10 @@ export const STATES = {
    "words": "no take in the cut",
    "mark": "ready"
   },
+  "rehearsal": {
+   "words": "rehearsed",
+   "mark": "off"
+  },
   "ready": {
    "words": "ready to start",
    "mark": "ready"
@@ -311,6 +315,10 @@ export const STATES = {
   },
   "not_picked": {
    "words": "not used",
+   "mark": "off"
+  },
+  "rehearsal": {
+   "words": "a rehearsal",
    "mark": "off"
   }
  },
@@ -440,7 +448,9 @@ export const LINKS = {
  "job": {
   "scene": "Belongs to",
   "shot": "Films",
-  "cast": "Shows"
+  "cast": "Shows",
+  "job": "Rehearsal of",
+  "take": "Rehearsed in"
  },
  "take": {
   "job": "Made by",
@@ -745,6 +755,10 @@ export const ACTS = {
  },
  "play": {
   "words": "Play",
+  "icon": "start"
+ },
+ "rehearse": {
+  "words": "Rehearse it",
   "icon": "start"
  },
  "pause": {

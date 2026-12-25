@@ -62,6 +62,7 @@ GET  /api/projects/<p>/takes/check-facts?job=  runs.py check_facts: what the pai
                                     ({ok, line}: whether the run can be what it says), notices (offline: nothing runs)
 GET  /api/projects/<p>/storyboard   per scene: rungs, contact sheet, structure, beats, plan shots with their pictures
                                     and job, earlier (history) shots
+GET  /api/projects/<p>/rehearsal?scene= one scene's shots at their planned times, with their pictures, what is said when, and what the clock says of it
 GET  /api/projects/<p>/timeline?scene=  one scene's cut: shots, structure, guide, animatic, ladder jobs with takes,
                                     audio, timed notes
 POST /api/projects/<p>/note         {scope, text, kind?, v?, t?}                     -> fp note (scene, shot, job, or a version)
@@ -296,7 +297,7 @@ import genesis  # noqa: E402  (reads a loaded ledger)
 import redraft  # noqa: E402  (reads a loaded ledger)
 import run_queue  # noqa: E402  (keeps an order; starts nothing)
 import review_run  # noqa: E402  (its reading of a file's length and sound only)
-from film_production.core import cut, files as files_, guides, money as money_, names as names_, paid, sends as sends_, standing, stills  # noqa: E402
+from film_production.core import cut, files as files_, guides, money as money_, names as names_, pace, paid, sends as sends_, standing, stills  # noqa: E402
 
 log = logging.getLogger("film-desk")
 
@@ -1778,6 +1779,7 @@ FIELD_OPS = {
     "job.add": _job_op("add", "{id}", args=(*JOB_FIELDS, Arg("grade", "choice", "--grade", choices=fp.GRADES),
                                                Arg("pictures", "rows", "--pictures", limit=20000))),  # those the form showed
     "job.set": _job_op("set", "{id}", args=(*JOB_FIELDS, *H3_FIELDS)),
+    "job.rehearse": _job_op("rehearse", "{id}", item=lambda v, b, a: f"job:{next((jb['id'] for sc in (a or b).data['scenes'] for jb in sc['jobs'] if jb.get('rehearses') == v['id']), v['id'])}"),
     "job.copy": _job_op("copy", "{id}", item=_added("jobs", "job")),
     "job.remove": _job_op("remove", "{id}"),
     "take.remove": Op(("take", P, "{id}", "{n}", "remove"), (JOB_ID, Arg("n", "int", required=True, lo=1, hi=100000)),
@@ -2493,9 +2495,9 @@ class App:
 
     def job_brief(self, sc: dict, jb: dict, on_ladder: bool) -> dict:
         return {"id": jb["id"], "shots": jb.get("shots", []), "route": jb.get("route"),
-                "duration_s": jb.get("duration_s"), "on_ladder": on_ladder,
+                "duration_s": jb.get("duration_s"), "on_ladder": on_ladder and not jb.get("rehearses"), "rehearses": jb.get("rehearses"), "target": jb.get("target"),
                 "replaces": fp.replaces_words(shots) if (shots := cut.replacing(sc, jb)) else None,
-                "history": None if on_ladder else "Another job carries its shots now."}
+                "history": None if on_ladder or jb.get("rehearses") else "Another job carries its shots now."}
 
     # ---- where things stand (core/standing.py), with what this desk knows of the runs
     def live(self, name: str, L: fp.Ledger, base: Path) -> dict[str, tuple[str, str]]:
@@ -3166,6 +3168,54 @@ class App:
                 "trims": {s["id"]: x for s in timed if (x := trim(s["id"]))},
                 "newest": lay(lambda sc_, shot: cut.newest(sc_, shot, newest_of)),
                 "said": self.cut_said(sc, cut_), "audio": audio, "notes": notes}
+
+    def rehearsal(self, name: str, scene: str | None, fid: str | None = None) -> dict:
+        """One scene as the storyboard has it, to be played before anything is filmed: each shot at its planned time, how it is played, its
+        picture and the rehearsal take that shows it; what is said, when, and its recorded voice; what the clock says of the timing (core/pace.py)."""
+        L, base = self.load(name)
+        sc = next((s for s in self.scenes_of(L, self.film_of(L, name, fid)) if s["id"] == scene), None)
+        if sc is None:
+            raise HttpError(404, "no such scene")
+        fmt, story = L.data.get("format") or {}, self.story_scene(L, name, base, sc)
+        one = fp.model.World(fp, L).scene(sc["id"])
+        objects = {s.id: s for s in one.shots}
+        # the newest take of each rehearsal, the newest first: the shot as it was played there
+        played = sorted(((jb, t, fp.shots_in(L, sc, jb, t).timed()) for jb in sc["jobs"] if jb.get("rehearses") for t in cut.videos(jb)[-1:]),
+                        key=lambda x: str(x[1].get("date") or ""), reverse=True)
+        shots = []
+        for s in sorted((s for s in story["shots"] if s["range_s"]), key=lambda s: s["range_s"][0]):
+            p = s["pictures"]
+            seen = next(((jb, t, at) for jb, t, starts in played if (at := starts.get(s["id"])) is not None), None)
+            shots.append({"id": s["id"], "played": seen and {"job": seen[0]["id"], "n": seen[1]["n"], "in_s": seen[2], "file": self.file_obj(name, base, seen[1].get("path"))},
+                          "start_s": s["range_s"][0], "end_s": s["range_s"][1], "picture": p["board"]["file"] if p["board"] and p["board"]["file"]
+                          else p["still"] or p["plate"] or (p["previs"] or [None])[0], **{k: s.get(k) for k in ("action", *fp.model.ACTING)}})
+        length = shots[-1]["end_s"] if shots else 0
+        lines, told = [], set()
+        flat = lambda t: fp.model.flat(t).strip(" .,!?")  # noqa: E731
+        of = lambda words: next((s for s in shots if s["id"] in objects and any(flat(words) == flat(x) for x in objects[s["id"]].says())), None)  # noqa: E731
+
+        def after(start: float) -> float:
+            """The first free moment from there on: a line whose time was never set follows what is said before it."""
+            return max([start, *(x["at_s"] + x["len_s"] + 0.3 for x in lines if x["at_s"] >= start - 1e-6)])
+
+        for ln in sorted(sc.get("lines") or [], key=lambda x: (x.get("at_s") is None, x.get("at_s") or 0)):
+            made = [x for x in fp.line_sounds(sc, ln["id"]) if fp.sound_is_current(L.data, ln, x)]
+            sound = self.file_obj(name, base, made[-1].get("path")) if made else None
+            at, shot = ln.get("at_s"), of(ln["text"])
+            told.add(flat(ln["text"]))
+            lines.append({"id": ln["id"], "who": ln.get("who"), "text": ln["text"], "note": ln.get("note"), "placed": at is not None,
+                          "at_s": fp.num(round(after(shot["start_s"] + 0.3 if shot else 0) if at is None else at, 3)),
+                          "len_s": pace.line_s(ln["text"]), "sound": sound, "in_s": made[-1].get("in_s") or 0 if made else 0})
+        for s in shots:  # words that stand in a shot's action alone
+            for words in objects[s["id"]].says() if s["id"] in objects else ():
+                if flat(words) not in told:
+                    told.add(flat(words))
+                    lines.append({"id": None, "who": objects[s["id"]].speaker(words), "text": words, "note": None, "placed": False,
+                                  "at_s": fp.num(round(after(s["start_s"] + 0.3), 3)), "len_s": pace.line_s(words), "sound": None, "in_s": 0})
+        lines.sort(key=lambda x: x["at_s"])
+        return {"scene": {"id": sc["id"], "name": sc.get("name")}, "fps": fmt.get("fps") or 24, "aspect": fmt.get("aspect"),
+                "bar_s": positive_number(fmt.get("bar_s")), "length_s": length, "shots": shots, "lines": lines,
+                "reading": pace.reading(shots, lines, length)}
 
     def cut_said(self, sc: dict, pieces: list[dict]) -> list[str]:
         """A line for the shots of the cut that several jobs hold an approved take of: the one that plays, and the others."""
@@ -5689,7 +5739,7 @@ class App:
         cur = fp.current(sl)
         inputs = jb.get("inputs") or {}
         lines = [f"job {q(jb['id'])} in scene {q(sc['id'])}, " + (f"it {fp.replaces_words(new)}" if (new := cut.replacing(sc, jb)) else
-                                                                      "it carries its shots" if on else "another job carries its shots"),
+                                                                      f"it is a rehearsal of job {q(jb['rehearses'])}, on this PC" if jb.get("rehearses") else "it carries its shots" if on else "another job carries its shots"),
                  "shots " + ", ".join(q(s) for s in jb.get("shots") or []),
                  f"route {q(jb.get('route'))}, duration {q(jb.get('duration_s'))} s",
                  (f"prompt {q(fp.version_words(cur))}, {self.path_of(name, base, cur.get('path'))}, "
@@ -7072,6 +7122,8 @@ def make_handler(app: App):
                 return self._json(200, app.takes(name, film))
             if sub == "storyboard":
                 return self._json(200, app.storyboard(name, film))
+            if sub == "rehearsal":
+                return self._json(200, app.rehearsal(name, (q.get("scene") or [None])[0] or None, film))
             if sub == "timeline":
                 return self._json(200, app.timeline(name, (q.get("scene") or [None])[0] or None, film))
             if sub == "threads":

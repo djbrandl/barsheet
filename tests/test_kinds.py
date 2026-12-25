@@ -230,3 +230,10 @@ def test_how_things_stand_to_each_other_is_worded_by_the_model_alone():
     assert rows == []
     for of in kinds.LINKS.values():
         assert set(of) <= set(kinds.KINDS) | {"cut"}
+
+
+def test_no_page_hides_the_words_of_the_acts_behind_a_name_of_its_own():
+    """act() words a button and draws its icon: a parameter or a variable of that name in a file that uses it breaks its buttons."""
+    ours = [f for f in PAGES if re.search(r'^import \{[^}]*\bact\b[^}]*\} from "[./]+icons\.js"', f.read_text(encoding="utf-8"), re.M)]
+    own = re.compile(r"\b(?:const|let|var) act\b|\(act, |, act\) =>|\(act\) =>|, act(?: = \w+)? \}(?: = \{\})?\) (?:\{|=>)")
+    assert len(ours) > 20 and [(f.name, m[0]) for f in ours for m in own.finditer(f.read_text(encoding="utf-8"))] == []
